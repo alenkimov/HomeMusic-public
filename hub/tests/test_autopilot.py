@@ -204,20 +204,142 @@ async def test_the_ai_s_decisions_done_by_itself_are_looked_over_by_a_person(env
 
     async def call_tool(self, *, system, user_content, tool_name, tool_description, parameters, max_tokens):
         items = json.loads(user_content.split("Items:\n", 1)[1])
-        return {"items": [{"id": q["id"], "name": "Михаил Круг", "sure": True, "why": "Транслит"}
-                          for q in items if q.get("name") == "Mikhail Krug"]}, LLMUsage(tokens_in=10, tokens_out=5, cost_usd=0.0001)
+        return {"items": [{"id": q["id"], "name": "Группа крови", "sure": True, "why": "Транслит"}
+                          for q in items if q.get("name") == "Gruppa krovi"]}, LLMUsage(tokens_in=10, tokens_out=5, cost_usd=0.0001)
 
     monkeypatch.setattr(ai, "available", lambda: True)
     monkeypatch.setattr(LLMClient, "call_tool", call_tool)
     c = env["client"]
-    await _add(artist="Mikhail Krug", title="Vladimirskiy central")
+    await _add(artist="Кино", title="Gruppa krovi")
     await _add(artist="Jin", title="Kagerou Days (Official Video)")  # a rule's: not looked over
     await _trust()
     await _scan(auto=True)
     assert (await c.get("/api/tidy")).json()["to_check"] == 1
     (p,) = (await c.get("/api/tidy/spot-check")).json()
-    assert (p["kind"], p["by"], p["auto"], p["to"]) == ("cyrillic", "ai", True, "Михаил Круг")
+    assert (p["kind"], p["by"], p["auto"], p["to"]) == ("cyrillic", "ai", True, "Группа крови")
     r = await c.post(f"/api/tidy/proposals/{p['id']}/confirm")
     assert r.status_code == 200 and r.json()["checked_at"]
     assert (await c.get("/api/tidy/spot-check")).json() == []
     assert (await c.get("/api/tidy")).json()["to_check"] == 0
+
+
+def _fake_ai(monkeypatch, answer):
+    """The AI faked: `answer(task_items)` -> the answer items of a call."""
+    import json
+
+    from app.ai.llm import LLMClient, LLMUsage
+    from app.tidy import ai
+
+    asked: list[dict] = []
+
+    async def call_tool(self, *, system, user_content, tool_name, tool_description, parameters, max_tokens):
+        items = json.loads(user_content.split("Items:\n", 1)[1])
+        asked.extend(items)
+        return {"items": answer(items)}, LLMUsage(tokens_in=10, tokens_out=5, cost_usd=0.0001)
+
+    monkeypatch.setattr(ai, "available", lambda: True)
+    monkeypatch.setattr(LLMClient, "call_tool", call_tool)
+    return asked
+
+
+async def _profile(artist_name: str, ref: str, catalog_name: str | None) -> None:
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.models import Artist, ArtistRef
+
+    async with session_scope() as s:
+        a = (await s.execute(select(Artist).where(Artist.name == artist_name))).scalar_one()
+        s.add(ArtistRef(ref=ref, artist_id=a.id, page_json={"artist": {"name": catalog_name}} if catalog_name else None))
+
+
+async def test_an_artist_s_name_in_cyrillic_is_the_catalog_s_by_rule_and_the_ai_s_only_asked(env, monkeypatch):
+    """«Valery Meladze» a catalog writes «Валерий Меладзе»: that, by rule, done by itself. «NILETTO» the AI would
+    write «НИЛЕТТО», sure of it — a stage name in Latin letters it cannot tell from a transliteration: asked."""
+    asked = _fake_ai(monkeypatch, lambda items: [{"id": q["id"], "name": "НИЛЕТТО", "sure": True, "why": "ИИ"}
+                                                 for q in items if q.get("type") == "artist" and q["name"] == "NILETTO"])
+    c = env["client"]
+    await _add(artist="NILETTO", title="Любимка")
+    await _add(artist="Valery Meladze", title="Сэра")
+    await _profile("Valery Meladze", "ym:1", "Валерий Меладзе")
+    await _trust()
+    await _scan(auto=True)
+    assert {q["name"] for q in asked if q.get("type") == "artist"} == {"NILETTO"}  # the catalog's said: not asked
+    (p,) = [p for p in await _open(c, "names") if p["was"] == "NILETTO"]
+    assert (p["to"], p["by"], p["sure"]) == ("НИЛЕТТО", "ai", False)
+    done = {p["was"]: (p["to"], p["by"]) for p in (await c.get("/api/tidy/journal")).json() if p["auto"]}
+    assert done["Valery Meladze"] == ("Валерий Меладзе", "rule")
+
+
+async def test_the_ai_sure_of_two_a_catalog_has_apart_is_asked_of_a_person(env, monkeypatch):
+    """«DRAM» and «Драма» read alike, the AI is sure they are one — but Spotify has them as two profiles: asked."""
+    _fake_ai(monkeypatch, lambda items: [{"id": q["id"], "sure": True, "why": "Транслитерация"} for q in items if "a_tracks" in q])
+    c = env["client"]
+    await _add(artist="DRAM", title="Broccoli")
+    for title in ("Песня", "Ещё одна"):
+        await _add(artist="Драма", title=title)
+    await _profile("DRAM", "sp:dram", None)
+    await _profile("Драма", "sp:drama", None)
+    await _trust()
+    await _scan(auto=True)
+    (p,) = [p for p in await _open(c, "artists") if p["by"] == "ai"]
+    assert not p["sure"] and p["why"].endswith("Но в каталоге это два разных профиля")
+
+
+async def test_a_proposal_is_taken_back_through_the_diagnostics(env, monkeypatch):
+    from app import config
+
+    c = env["client"]
+    a = await _add(artist="Jin", title="Kagerou Days (Official Video)")
+    await _trust()
+    await _scan(auto=True)
+    assert await _titles(a) == ["Kagerou Days"]
+    (p,) = (await c.get("/api/tidy/journal")).json()
+    monkeypatch.setenv("DIAG_TOKEN", "t")
+    config.get_settings.cache_clear()
+    r = await c.post(f"/api/diag/tidy/revert/{p['id']}", headers={"Authorization": "Bearer t"})
+    assert r.status_code == 200, r.text
+    assert await _titles(a) == ["Kagerou Days (Official Video)"]
+
+
+async def _lyrics(track_id: int, text: str, source: str = "lrclib") -> None:
+    from app.db import session_scope
+    from app.models import Lyrics
+
+    async with session_scope() as s:
+        s.add(Lyrics(track_id=track_id, kind="plain", source=source, plain=text, search_text=text.casefold()))
+
+
+def _sources(monkeypatch, texts: dict[str, list[str]]) -> None:
+    """The other sources of the text of a song (title -> what they have), as `candidates` gives them."""
+    from app.lyrics import service as lyrics_
+    from app.lyrics.providers import Found
+
+    async def candidates(s, track):
+        return [Found(source="netease", plain=x) for x in texts.get(track.title, [])]
+
+    monkeypatch.setattr(lyrics_, "candidates", candidates)
+
+
+async def test_a_line_about_an_advert_that_is_sung_is_not_taken_out_of_the_song(env, monkeypatch):
+    """«И рекламные погаснут огни» looks like an advert; another source of the song has it: sung — not proposed,
+    the AI not even asked. «Подписывайтесь на наш канал» another source of the song lacks, and the AI is sure: the
+    site's own — done by itself. A song no other source has: the AI is sure, a person decides."""
+    asked = _fake_ai(monkeypatch, lambda items: [{"id": q["id"], "drop": q["suspects"], "sure": True, "why": "Реклама"}
+                                                 for q in items if "suspects" in q])
+    c = env["client"]
+    sung = await _add(artist="Алла Пугачёва", title="Прости, поверь")
+    site = await _add(artist="Кино", title="Кукушка")
+    alone = await _add(artist="Никто", title="Неизвестная")
+    await _lyrics(sung, "Прости, поверь\nИ рекламные погаснут огни\nИ ночь придёт")
+    await _lyrics(site, "Песен ещё ненаписанных сколько\nПодписывайтесь на наш канал\nСкажи, кукушка, пропой")
+    await _lyrics(alone, "Строка одна\nСмотри мой TikTok\nСтрока другая")
+    _sources(monkeypatch, {"Прости, поверь": ["Прости, поверь\nИ рекламные погаснут огни\nИ ночь придёт"],
+                           "Кукушка": ["Песен ещё ненаписанных сколько\nСкажи, кукушка, пропой"]})
+    await _trust()
+    await _scan(auto=True)
+    assert {q["id"] for q in asked if "suspects" in q} == {site, alone}  # the sung line: not asked at all
+    done = [p["subject_id"] for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "lyrics" and p["auto"]]
+    assert done == [site]
+    (p,) = [p for p in await _open(c, "lyrics")]
+    assert (p["subject_id"], p["sure"]) == (alone, False) and "не подтвердили" in p["why"]

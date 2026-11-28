@@ -100,6 +100,7 @@ async def status(s: AsyncSession = Depends(get_session, scope="function")) -> di
     return {
         "version": version.version(), **version.build(), "role": cfg.hub_role, "alembic": alembic,
         "ai": {"configured": configured(cfg), "base_url": cfg.llm_base_url, "model": cfg.llm_model,
+               "price_in": cfg.llm_price_in, "price_out": cfg.llm_price_out,
                "available": tidy_ai.available(), "spent_month_usd": round(await tidy_ai.spent(s), 4),
                "limit_month_usd": cfg.tidy_ai_usd_month},
         "library": {"tracks": await count(Track), "files": await count(TrackFile), "albums": await count(Album),
@@ -205,3 +206,50 @@ async def tidy_scan(s: AsyncSession = Depends(get_session, scope="function")) ->
     await s.commit()
     notify()
     return {"queued": queued}
+
+
+async def _admin(s: AsyncSession):
+    from app.models import User
+
+    user = (await s.execute(select(User).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(409, "Нет администратора")
+    return user
+
+
+@router.post("/tidy/revert/{proposal_id}")
+async def tidy_revert(proposal_id: int, reopen: bool = False,
+                      s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
+    """A proposal of «Наведение порядка» taken back (as «Откатить» in the journal), by the admin's hands; `reopen`:
+    and asked again («Вернуть на рассмотрение»)."""
+    from app.jobs.queue import notify
+    from app.models import TidyProposal
+    from app.tidy import kinds
+
+    p = await s.get(TidyProposal, proposal_id)
+    if p is None:
+        raise HTTPException(404, "Нет такого предложения")
+    user = await _admin(s)
+    try:
+        after = await (kinds.review(s, user, p) if reopen else kinds.revert(s, user, p))
+    except kinds.Changed as e:
+        raise HTTPException(409, str(e)) from e
+    if after is not None:
+        await after.queue(s, user)
+    await s.commit()
+    notify()
+    return {"reverted": proposal_id, "state": p.state}
+
+
+@router.post("/tidy/revert-run/{run_id}")
+async def tidy_revert_run(run_id: int, s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
+    """All a look-through did by itself taken back (as «Откатить всю проверку»)."""
+    from app.jobs.queue import notify
+    from app.tidy import autopilot
+
+    user = await _admin(s)
+    back, failed, after = await autopilot.revert_run(s, user, run_id)
+    await after.queue(s, user)
+    await s.commit()
+    notify()
+    return {"reverted": back, "failed": failed}

@@ -8,6 +8,7 @@ The address and the token are read from `.env.dev` at the root of the repository
     python3 scripts/diag.py sql "SELECT kind, state, count(*) FROM tidy_proposals GROUP BY 1, 2"
     python3 scripts/diag.py logs --level WARNING --contains tidy --lines 100 [--process api|worker] [--since 60]
     python3 scripts/diag.py scan          # a look-through of «Наведение порядка» queued
+    python3 scripts/diag.py revert 123    # a proposal taken back; revert-run 7: all a look-through did by itself
 """
 
 from __future__ import annotations
@@ -74,6 +75,11 @@ def main() -> None:
     lg.add_argument("--lines", type=int, default=200)
     lg.add_argument("--since", type=int, help="minutes")
     sub.add_parser("scan")
+    rv = sub.add_parser("revert", help="take back a proposal of «Наведение порядка» by its id")
+    rv.add_argument("proposal_id", type=int)
+    rv.add_argument("--reopen", action="store_true", help="and ask it again")
+    rr = sub.add_parser("revert-run", help="take back all a look-through did by itself")
+    rr.add_argument("run_id", type=int)
     a = ap.parse_args()
 
     if a.cmd == "status":
@@ -98,6 +104,10 @@ def main() -> None:
             print(f"{r.get('ts', '')[:19]} {r.get('process', '')[:6]:6} {r.get('level', ''):7} {r.get('logger', '')}: {r.get('msg', '')}{extra}")
     elif a.cmd == "scan":
         print(json.dumps(_call("POST", "/tidy/scan"), ensure_ascii=False))
+    elif a.cmd == "revert":
+        print(json.dumps(_call("POST", f"/tidy/revert/{a.proposal_id}" + ("?reopen=true" if a.reopen else "")), ensure_ascii=False))
+    elif a.cmd == "revert-run":
+        print(json.dumps(_call("POST", f"/tidy/revert-run/{a.run_id}"), ensure_ascii=False))
 
 
 if __name__ == "__main__":

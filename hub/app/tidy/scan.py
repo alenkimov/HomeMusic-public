@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
@@ -154,6 +155,37 @@ def _cyrillic_answer(item: dict[str, Any], was: str) -> str | None:
     return name
 
 
+async def _catalog_names(s: AsyncSession, artist_ids: Iterable[int]) -> dict[int, list[str]]:
+    """How the catalogs tied to each artist write their name (the profiles' pages kept, `ArtistRef.page_json`)."""
+    from app.models import ArtistRef
+
+    ids = list(artist_ids)
+    out: dict[int, list[str]] = defaultdict(list)
+    if not ids:
+        return out
+    for artist_id, name in (await s.execute(select(ArtistRef.artist_id, ArtistRef.page_json["artist"]["name"].astext)
+                                            .where(ArtistRef.artist_id.in_(ids), ArtistRef.page_json.is_not(None)))).all():
+        if name and name.strip():
+            out[artist_id].append(name.strip())
+    return out
+
+
+async def _apart_in_a_catalog(s: AsyncSession, pairs: Iterable[tuple[int, int]]) -> set[tuple[int, int]]:
+    """The pairs of artists a catalog has as two profiles: each has a profile of it, none the other's. Catalogs do
+    split one artist at times — a sign for a person to weigh, not a proof."""
+    from app.models import ArtistRef
+
+    pairs = list(pairs)
+    ids = {i for p in pairs for i in p}
+    if not ids:
+        return set()
+    refs: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for artist_id, ref in (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).where(ArtistRef.artist_id.in_(ids)))).all():
+        refs[artist_id][ref.partition(":")[0]].add(ref)
+    return {(a, b) for a, b in pairs
+            if any(refs[a][src] and refs[b][src] and not (refs[a][src] & refs[b][src]) for src in refs[a])}
+
+
 async def _cyrillic(s: AsyncSession, budget: ai.Budget) -> int:
     """Russian names written in Latin letters: the artists first — whose music is Russian then tells which albums
     and tracks to ask about."""
@@ -167,8 +199,26 @@ async def _cyrillic(s: AsyncSession, budget: ai.Budget) -> int:
             sample[artist_id].append(title)
     n = 0
     russian = {i for i, a in who.items() if has_cyrillic(a.name)}
-    questions = [{"id": a.id, "type": "artist", "name": a.name, "tracks": sample.get(a.id, [])}
-                 for a in who.values() if rules.needs_cyrillic(a.name) and ("artist", a.id) not in busy]
+    # An artist's name is theirs, in every tag of their music: in Cyrillic when a catalog writes it so (by rule);
+    # what the AI says is asked of a person, never done by itself — «NILETTO», «MIA BOYKA» write themselves in
+    # Latin letters, «Dmitry Malikov» is a transliteration, and the AI tells the two apart no better than a coin (the
+    # catalogs neither: they write a Russian name in Latin letters where they are asked from abroad)
+    for p in (await s.execute(select(TidyProposal).where(
+            TidyProposal.kind == "cyrillic", TidyProposal.subject_type == "artist", TidyProposal.by == "ai",
+            TidyProposal.state == "open", TidyProposal.sure))).scalars():
+        p.sure = False
+    latin = [a for a in who.values() if rules.needs_cyrillic(a.name) and ("artist", a.id) not in busy]
+    said = await _catalog_names(s, (a.id for a in latin))
+    questions = []
+    for a in latin:
+        if cyr := next((x for x in said.get(a.id, []) if has_cyrillic(x) and _cyrillic_answer({"name": x}, a.name)), None):
+            russian.add(a.id)
+            n += await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=a.id, was={"name": a.name},
+                                   to={"name": cyr}, show={"what": "Исполнитель", "line": _tracks_word(music.get(a.id, 0)),
+                                                           "artist_id": a.id},
+                                   by="rule", sure=True, why=f"Так пишет каталог: «{cyr}»")
+        else:
+            questions.append({"id": a.id, "type": "artist", "name": a.name, "tracks": sample.get(a.id, [])})
     for item in await ai.ask(s, budget, "cyrillic", questions):
         a = who[item["id"]]
         if not (name := _cyrillic_answer(item, a.name)):
@@ -177,7 +227,7 @@ async def _cyrillic(s: AsyncSession, budget: ai.Budget) -> int:
         n += await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=a.id, was={"name": a.name},
                                to={"name": name}, show={"what": "Исполнитель", "line": _tracks_word(music.get(a.id, 0)),
                                                         "artist_id": a.id},
-                               by="ai", sure=bool(item.get("sure")), why=str(item.get("why") or "Русское имя латиницей"))
+                               by="ai", sure=False, why=str(item.get("why") or "Русское имя латиницей"))
     # an artist the AI was asked about before keeps telling: a proposal of their name, open or decided, says so
     russian |= set((await s.execute(select(TidyProposal.subject_id).where(TidyProposal.kind == "cyrillic",
                                                                            TidyProposal.subject_type == "artist"))).scalars())
@@ -453,6 +503,11 @@ async def _twins(s: AsyncSession, budget: ai.Budget | None) -> int:
                       "clues": [x["text"] for x in c["clues"]]}
                      for k in doubtful for c in [cases[k][0]]]
         judged = {item["id"]: item for item in await ai.ask(s, budget, "twin", questions)}
+        split = await _apart_in_a_catalog(s, ((cases[k][0]["into"], cases[k][0]["other"]) for k in judged))
+        for k, item in judged.items():
+            if item.get("sure") and (cases[k][0]["into"], cases[k][0]["other"]) in split:
+                item["sure"] = False
+                item["why"] = f"{item.get('why') or 'Похоже, один человек'}. Но в каталоге это два разных профиля"
         # asked and left out: the AI thinks they are two, or cannot tell (a call that failed is not asked: it stays)
         unanswered = {q["id"] for q in await ai.unasked(s, "twin", questions)}
         declined = {k for k in doubtful if k not in judged and k not in unanswered}
@@ -598,18 +653,36 @@ async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
                 sample[artist_id].append(title)
     questions = [{"id": k, "a": who[a].name, "a_tracks": sample.get(a, []), "b": who[b].name, "b_tracks": sample.get(b, [])}
                  for k, (a, b) in enumerate(pairs)]
-    for item in await ai.ask(s, budget, "artist", questions):
+    answers = await ai.ask(s, budget, "artist", questions)
+    split = await _apart_in_a_catalog(s, (pairs[item["id"]] for item in answers))
+    for item in answers:
         into, other = pairs[item["id"]]
-        n += await offer(into, other, "ai", bool(item.get("sure")), str(item.get("why") or "Похоже, один исполнитель"))
+        sure, why = bool(item.get("sure")), str(item.get("why") or "Похоже, один исполнитель")
+        if sure and (into, other) in split:  # the AI's word against the catalog's: a person decides
+            sure, why = False, f"{why}. Но в каталоге это два разных профиля"
+        n += await offer(into, other, "ai", sure, why)
     return n
 
 
 # ---------------------------------------------------------------- lyrics
 
 
+def _said(text: str) -> str:
+    """A line as it is compared across the sources of a text: its words alone, in one case."""
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
 async def _lyrics(s: AsyncSession, budget: ai.Budget | None) -> int:
-    """The lines of a text that are not the song: an address or a site's line (by rule), a call to subscribe or an
-    advert (the AI says which of the lines that look so are not sung). One proposal of a text: all its lines."""
+    """The lines of a text that are not the song. An address, a site's own line — by rule, sure. A line that only
+    looks like a call to subscribe or an advert («TikTok», «реклама», «подписка») is first laid against the other
+    sources of the text of the song: found there, it is sung («И рекламные погаснут огни») and nothing is proposed
+    of it; absent from a source that has the rest of the song, it is a site's own. Of what is left the AI says which
+    are not sung — sure only where the sources showed the line to be the site's: else a person decides. A text whose
+    sources are not looked at yet (`LOOKUPS` a look-through) waits; looked at once, until it changes. One proposal
+    of a text: all its lines."""
+    from app.lyrics import parse
+    from app.lyrics import service as lyrics_
+
     busy = await _busy(s, "lyrics")
     rows = (await s.execute(select(Lyrics).where(Lyrics.kind != "none"))).scalars().all()
     found: dict[int, tuple[list[str], list[rules.Junk]]] = {}
@@ -621,24 +694,69 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None) -> int:
             found[row.track_id] = (lines, junk)
     if not found:
         return 0
+    texts = {row.track_id: row for row in rows}
+    tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(list(found))))).scalars()}
+
+    # the suspect lines laid against the other sources of the song
+    sung: dict[int, set[int]] = defaultdict(set)  # found in another source: part of the song
+    alone: dict[int, set[int]] = defaultdict(set)  # absent from a source that has the rest of the song
+    looked: set[int] = set()
+    weak_of = {tid: [j.index for j in junk if not j.sure] for tid, (_, junk) in found.items()}
+    questions = [{"id": tid, "text": kinds.text_hash(texts[tid])} for tid, weak in weak_of.items() if weak and tid in tracks]
+    for q in (await ai.unasked(s, "lyrics-sources", questions))[:LOOKUPS]:
+        tid = q["id"]
+        lines, _ = found[tid]
+        try:
+            others = await lyrics_.candidates(s, tracks[tid])
+        except Exception as e:  # a source away: looked at again next time
+            log.info("tidy: the lyrics sources of %s failed: %r", tid, e)
+            continue
+        ours = {i: _said(x) for i, x in enumerate(lines) if _said(x)}
+        rest = [w for i, w in ours.items() if i not in weak_of[tid]]
+        for f in others:
+            if f.source == texts[tid].source:
+                continue
+            theirs = _said(parse.plain_of(f.lines, f.plain).replace("\n", " \n "))
+            whole = f" {theirs} "
+            if not theirs:
+                continue
+            for i in weak_of[tid]:
+                if ours.get(i) and f" {ours[i]} " in whole:
+                    sung[tid].add(i)
+            # the rest of the song is there: what is not, is this source's own
+            if rest and sum(1 for w in rest if f" {w} " in whole) * 2 >= len(rest):
+                alone[tid] |= {i for i in weak_of[tid] if ours.get(i) and f" {ours[i]} " not in whole}
+        alone[tid] -= sung[tid]
+        looked.add(tid)
+        await ai.mark_asked(s, "lyrics-sources", [q])
+    # texts whose sources were looked at in a look-through before: the AI may be asked (what it was asked before
+    # it is not again), never sure — what the sources said then is not kept
+    fresh = {x["id"] for x in await ai.unasked(s, "lyrics-sources", questions)}
+    looked |= {q["id"] for q in questions if q["id"] not in fresh}
+
     confirmed: dict[int, tuple[set[int], bool, str]] = {}
     if budget is not None:
-        questions = []
-        for track_id, (lines, junk) in found.items():
-            weak = [j.index for j in junk if not j.sure]
+        asked = []
+        for tid in looked:
+            lines, _ = found[tid]
+            weak = [i for i in weak_of[tid] if i not in sung[tid]]
             if not weak:
                 continue
             near = sorted({k for i in weak for k in range(max(0, i - 2), min(len(lines), i + 3))})
-            questions.append({"id": track_id, "lines": {str(k): lines[k] for k in near}, "suspects": weak})
-        for item in await ai.ask(s, budget, "lyrics", questions):
-            weak = {j.index for j in found[item["id"]][1] if not j.sure}
+            asked.append({"id": tid, "lines": {str(k): lines[k] for k in near}, "suspects": weak})
+        for item in await ai.ask(s, budget, "lyrics", asked):
+            tid = item["id"]
+            weak = set(weak_of[tid]) - sung[tid]
             drop = {int(i) for i in item.get("drop") or [] if isinstance(i, int) and i in weak}
             if drop:
-                confirmed[item["id"]] = (drop, bool(item.get("sure")), str(item.get("why") or "Не часть песни"))
-    tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(list(found))))).scalars()}
+                # sure only where the sources showed each line to be the site's own
+                sure = bool(item.get("sure")) and drop <= alone[tid]
+                why = str(item.get("why") or "Не часть песни")
+                if not sure:
+                    why += ". Другие источники текста этого не подтвердили" if not drop <= alone[tid] else ""
+                confirmed[tid] = (drop, sure, why)
     albums = await _albums(s)
     n = 0
-    texts = {row.track_id: row for row in rows}
     for track_id, (lines, junk) in found.items():
         strong = {j.index for j in junk if j.sure}
         more, sure, why = confirmed.get(track_id, (set(), True, ""))
