@@ -496,7 +496,10 @@ def known_of(c: Cand, p: Profile) -> dict[str, Any] | None:
 
 async def library_items() -> list[dict[str, str]]:
     async with session_scope() as s:
-        rows = (await s.execute(select(Track.nd_song_id, Track.path).where(Track.nd_song_id.is_not(None)))).all()
+        # `select_from`: the two are the main file's, read by subqueries tied to the track — with no track in the
+        # query's FROM they would be every track's
+        rows = (await s.execute(select(Track.nd_song_id, Track.path).select_from(Track)
+                                .where(Track.nd_song_id.is_not(None)))).all()
     return [{"key": embedder.song_key(song), "path": path} for song, path in rows]
 
 

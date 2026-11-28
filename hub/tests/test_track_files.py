@@ -186,3 +186,17 @@ async def test_a_replacement_that_fails_leaves_the_old_file(env, tmp_path, monke
         now = await files.main_of(s, track_id)
         assert (now.uid, now.path) == (uid, path) and library_abs(path).is_file()
         assert [e.kind for e in await files.history(s, track_id)] == ["added"]
+
+
+async def test_the_main_file_of_each_track_is_read_by_a_query_of_its_fields_alone(env):
+    """A track's song and path are its main file's, read by subqueries tied to the track: a query of these fields
+    alone (the sound term of a mix lists the library's songs) reads each track's, not «more than one row»."""
+    from app.db import session_scope
+    from app.mixes.build import library_items
+    from tests.support import filed_track
+
+    async with session_scope() as s:
+        s.add_all([filed_track(artist="A", title="One", fingerprint="a|one", path="a/one.mp3", nd_song_id="nd-1"),
+                   filed_track(artist="B", title="Two", fingerprint="b|two", path="b/two.mp3", nd_song_id="nd-2")])
+    got = await library_items()
+    assert sorted(x["path"] for x in got) == ["a/one.mp3", "b/two.mp3"]
