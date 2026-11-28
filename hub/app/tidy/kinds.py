@@ -575,8 +575,9 @@ async def revert(s: AsyncSession, user: User, p: TidyProposal) -> After:
 
 
 async def review(s: AsyncSession, user: User, p: TidyProposal) -> After | None:
-    """A decision taken back whatever it was — the proposal is a question again, in its section's list: an accepted one
-    is undone first, a rejected or a reverted one is just open. `Changed`: open already, or the subject is not what
+    """A decision taken back whatever it was — the proposal is a question again, in its section's list, a person's to
+    answer (not sure any more: the look-through does not do it by itself): an accepted one is undone first, a
+    rejected or a reverted one is just open. `Changed`: open already, or the subject is not what
     the proposal was made of any more (an accepted one is then undone all the same and stays «Откачено»)."""
     if p.state == "open":
         raise Changed("Это предложение уже на рассмотрении")
@@ -587,7 +588,8 @@ async def review(s: AsyncSession, user: User, p: TidyProposal) -> After | None:
         if after is not None:
             return after  # undone, but what it was made of is gone: it stays «Откачено»
         raise Changed("С тех пор это уже изменили — вернуть на рассмотрение нельзя")
-    p.state, p.decided_at, p.decided_by = "open", None, None
+    # put back to be looked at by a person: theirs to answer — not done by itself again, however sure it was
+    p.state, p.decided_at, p.decided_by, p.sure, p.auto, p.run_id = "open", None, None, False, False, None
     await s.flush()
     return after
 

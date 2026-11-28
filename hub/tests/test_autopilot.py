@@ -343,3 +343,18 @@ async def test_a_line_about_an_advert_that_is_sung_is_not_taken_out_of_the_song(
     assert done == [site]
     (p,) = [p for p in await _open(c, "lyrics")]
     assert (p["subject_id"], p["sure"]) == (alone, False) and "не подтвердили" in p["why"]
+
+
+async def test_what_a_person_puts_back_to_be_looked_at_is_not_done_by_itself_again(env):
+    """Done by itself, then «Вернуть на рассмотрение»: a question of the person's, however sure it was — the next
+    look-through does not do it again."""
+    c = env["client"]
+    a = await _add(artist="Jin", title="Kagerou Days (Official Video)")
+    await _trust()
+    await _scan(auto=True)
+    (p,) = (await c.get("/api/tidy/journal")).json()
+    assert (await c.post(f"/api/tidy/proposals/{p['id']}/review")).status_code == 200
+    await _scan(auto=True)
+    assert await _titles(a) == ["Kagerou Days (Official Video)"]
+    (q,) = await _open(c, "names")
+    assert (q["id"], q["sure"], q["auto"]) == (p["id"], False, False)
