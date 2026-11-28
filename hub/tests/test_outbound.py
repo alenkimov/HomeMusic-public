@@ -23,6 +23,19 @@ def test_a_host_is_of_its_service():
         assert outbound.service_of(own) is None
 
 
+def test_the_ai_is_wherever_its_address_is_set(monkeypatch):
+    """Cloudflare's gateway (or any other) set as LLM_BASE_URL is the AI: it goes through the AI's proxy."""
+    from app import config
+
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1")
+    config.get_settings.cache_clear()
+    try:
+        assert outbound.service_of("api.cloudflare.com") == "ai"
+        assert outbound.service_of("openrouter.ai") == "ai"  # the known ones stay the AI's
+    finally:
+        config.get_settings.cache_clear()
+
+
 def test_the_values_of_the_query_are_not_kept():
     path = outbound.clean_path("https://api.vk.com/method/audio.get?access_token=SECRET&v=5.131&owner_id=1")
     assert path == "/method/audio.get?access_token&v&owner_id" and "SECRET" not in path

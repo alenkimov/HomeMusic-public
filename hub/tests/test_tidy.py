@@ -698,3 +698,14 @@ async def test_the_spelling_an_artist_s_songs_are_written_in_stays(env):
     await _scan()
     pairs = {(p["show"]["name"], p["show"]["into_name"]) for p in await _open(c, "artists")}
     assert ("Zemfira", "Земфира") in pairs and ("Эминем", "Eminem") in pairs
+
+
+async def test_a_name_frayed_by_a_tag_never_stays_over_a_clean_one(env):
+    """«lovesickle\\» has more tracks, but its backslash is a tag's: the clean «lovesickle» stays."""
+    c = env["client"]
+    for title in ("One", "Two", "Three"):
+        await _add(artist="lovesickle\\", title=title)
+    await _add(artist="lovesickle", title="Four")
+    await _scan()
+    pairs = {(p["show"]["name"], p["show"]["into_name"]) for p in await _open(c, "artists")}
+    assert ("lovesickle\\", "lovesickle") in pairs

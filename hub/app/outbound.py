@@ -75,6 +75,12 @@ SERVICE_NAMES = {
 _SECRET_NAMES = ("token", "key", "secret", "password", "sign", "signature", "auth", "session", "sig", "code")
 
 
+def _ai_host() -> str:
+    from app.config import get_settings
+
+    return (urlsplit(get_settings().llm_base_url).hostname or "").lower()
+
+
 def service_of(host: str | None) -> str | None:
     """The service of a host; None: the Hub's own (a name without a dot, a private address) — not journaled."""
     h = (host or "").lower().rstrip(".")
@@ -85,6 +91,8 @@ def service_of(host: str | None) -> str | None:
             return None
     except ValueError:
         pass
+    if h == _ai_host():  # the AI is wherever LLM_BASE_URL says (Cloudflare's gateway, a provider of one's own)
+        return "ai"
     for service, patterns in SERVICES.items():
         for p in patterns:
             if (p.startswith("*.") and (h == p[2:] or h.endswith(p[1:]))) or h == p:

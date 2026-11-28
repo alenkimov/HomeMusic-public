@@ -489,6 +489,15 @@ async def _twins(s: AsyncSession, budget: ai.Budget | None) -> int:
 # ---------------------------------------------------------------- artists
 
 
+# what a tag leaves at the edges of a name that is no part of it: an escape's backslash, a stray question mark
+_FRAY = " \\/?*_|~^`\"'"
+
+
+def _frayed(name: str) -> bool:
+    """A name with something at its edges that is no part of it («lovesickle\\», «фрэнк?»)."""
+    return name != name.strip(_FRAY)
+
+
 async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     """Two artists who read the same in Latin letters are one (by rule); names that look alike are asked about."""
     busy = await _busy(s, "artists") | await _busy(s, "twins")  # a case of the two is their question
@@ -514,7 +523,8 @@ async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
         .join(Track, Track.id == TrackArtist.track_id).group_by(TrackArtist.artist_id))).all()}
 
     def stays(ids: Iterable[int]) -> list[int]:
-        """The spellings of one artist, the one that stays first. Of a name in Cyrillic and one in Latin letters,
+        """The spellings of one artist, the one that stays first. Never one frayed at its edges (`_frayed`: a tag's
+        «lovesickle\\», «фрэнк?») over a clean one. Of a name in Cyrillic and one in Latin letters,
         the one written as their songs are (most of the titles of all of them): «Земфира», not «Zemfira», though
         «Zemfira» has more tracks; «Eminem», not the «Эминем» a catalog wrote. Else the one with more music."""
         ids = list(ids)
@@ -522,8 +532,8 @@ async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
         n = sum(titles.get(i, (0, 0))[0] for i in ids)
         cyr = sum(titles.get(i, (0, 0))[1] for i in ids)
         want = (cyr * 2 >= n) if len(scripts) == 2 and n else None
-        return sorted(ids, key=lambda i: (want is not None and has_cyrillic(who[i].name) != want, -music.get(i, 0),
-                                          not has_cyrillic(who[i].name), i))
+        return sorted(ids, key=lambda i: (_frayed(who[i].name), want is not None and has_cyrillic(who[i].name) != want,
+                                          -music.get(i, 0), not has_cyrillic(who[i].name), i))
 
     def into_of(a: int, b: int) -> tuple[int, int]:
         x, y = stays((a, b))

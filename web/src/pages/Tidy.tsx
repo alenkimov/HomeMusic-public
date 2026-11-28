@@ -93,10 +93,11 @@ function Fused({ o }: { o: TidyOverviewOut }) {
     <div role="status" className="mx-4 mt-3 flex gap-3 rounded-2xl bg-warn/10 px-4 py-3 text-[14px] lg:mx-6">
       <Icon name="alert" size={20} className="mt-0.5 shrink-0 text-warn" />
       <span className="min-w-0">
-        <span className="block font-semibold">Остановился на предохранителе</span>
+        <span className="block font-semibold">Сработал предохранитель</span>
         <span className="block text-muted">
-          {kinds.map(([kind, n]) => `${KIND_TITLE[kind as TidyProposalOut['kind']] ?? kind}: нашлось ${n}`).join(' · ')} — подозрительно много за раз,
-          похоже на ошибку правила. Сделано не больше порога, остальное ждёт вас среди вопросов.
+          {kinds.map(([kind, n]) => `${KIND_TITLE[kind as TidyProposalOut['kind']] ?? kind}: нашлось ${n}`).join(' · ')}. За одну проверку
+          сама делается только часть — остальное следующими проверками. Если это похоже на ошибку правила, откатите проверку в журнале
+          и переведите область в «Доверии» на «Спросить».
         </span>
       </span>
     </div>
