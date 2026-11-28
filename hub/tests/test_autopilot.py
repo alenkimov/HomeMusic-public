@@ -86,3 +86,29 @@ async def test_a_twin_every_clue_of_which_agrees_is_joined_by_itself(env, monkey
     await _scan(auto=True)
     async with session_scope() as s:
         assert (await s.get(Artist, x["other"])).merged_into_id == x["into"]
+
+
+async def test_two_recordings_perhaps_one_are_asked_to_be_listened_to(env, monkeypatch):
+    """A pair alike but not surely the same is never done by itself: a person listens. «Одна» joins them as a double
+    is; «Разные» is not asked again."""
+    from app.db import session_scope
+    from app.library import acoustic
+    from app.models import Track
+
+    c = env["client"]
+    a = await _add(artist="Хвост", title="Орландина", path="x/a.mp3", codec="flac", bitrate_kbps=900)
+    b = await _add(artist="Хвост", title="Орландина", path="x/b.mp3", codec="mp3", bitrate_kbps=320)
+
+    async def pairs():
+        return [(a, b, 0.9)]
+
+    monkeypatch.setattr(acoustic, "listen_pairs", pairs)
+    await _trust()
+    await _scan(auto=True)
+    (p,) = [p for p in await _open(c, "versions") if p["kind"] == "listen"]
+    assert (p["subject_id"], p["show"]["keep_id"], p["show"]["likeness"], p["sure"]) == (b, a, 90, False)
+    assert (await c.post(f"/api/tidy/proposals/{p['id']}/reject")).status_code == 200
+    await _scan(auto=True)
+    assert not [p for p in await _open(c, "versions") if p["kind"] == "listen"]  # «Разные»: not asked again
+    async with session_scope() as s:
+        assert await s.get(Track, b) is not None

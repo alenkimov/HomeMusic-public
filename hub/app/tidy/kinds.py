@@ -453,6 +453,8 @@ KINDS: dict[str, Kind] = {
     "cyrillic": Kind("names", _name_now, _name_apply, _name_revert),  # a Russian name in Latin letters, by the AI
     "version": Kind("versions", _version_now, _version_apply, _version_revert),
     "double": Kind("versions", _double_now, _double_apply, _double_revert),
+    # perhaps one recording (a remaster, another master): a person listens; «one» is joined as a double is
+    "listen": Kind("versions", _double_now, _double_apply, _double_revert),
     "artist": Kind("artists", _artist_now, _artist_apply, _artist_revert),
     "twin": Kind("twins", _artist_now, _twin_apply, _twin_revert),  # one person under two names, with their music
     "lyrics": Kind("lyrics", _lyrics_now, _lyrics_apply, _lyrics_revert),  # lines that are not the song
@@ -604,7 +606,7 @@ async def drop_gone(s: AsyncSession) -> int:
     if not rows:
         return 0
     models = {"track": Track, "album": Album, "artist": Artist}
-    others = {"double": ("track", "keep"), "version": ("track", "of"), "artist": ("artist", "into"),
+    others = {"double": ("track", "keep"), "listen": ("track", "keep"), "version": ("track", "of"), "artist": ("artist", "into"),
               "twin": ("artist", "into")}
     wanted: dict[str, set[int]] = {k: set() for k in models}
     for p in rows:

@@ -292,8 +292,23 @@ class TrackFile(Base):
     warnings: Mapped[list[Any]] = mapped_column(JSONB, default=list)
     # the picture of its sound (app/library/acoustic.py): None — not drawn yet, empty — it could not be
     chroma: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    compared: Mapped[bool] = mapped_column(Boolean, default=False)  # its sound compared with the files of about its length
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     main: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+class RecordingLikeness(Base):
+    """How alike two files of the library sound (`app.library.acoustic`): 0.93 and over — one recording; between
+    0.87 and that — perhaps one (a remaster, another master: a person listens); from 0.80 — recordings over one
+    music (a version in another language, a cover over the original's backing). Pairs less alike are not kept. Each
+    pair once, the lower file id first; a file gone takes its pairs along."""
+
+    __tablename__ = "recording_likeness"
+    __table_args__ = (CheckConstraint("file_a < file_b", name="ck_recording_likeness_order"),)
+
+    file_a: Mapped[int] = mapped_column(ForeignKey("track_files.id", ondelete="CASCADE"), primary_key=True)
+    file_b: Mapped[int] = mapped_column(ForeignKey("track_files.id", ondelete="CASCADE"), primary_key=True, index=True)
+    likeness: Mapped[float] = mapped_column(Float)
 
 
 class TrackFileEvent(Base):

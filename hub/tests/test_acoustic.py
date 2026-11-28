@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import random
 
+import pytest
+
 from tests.support import filed_track
 from tests.test_plays import env as env  # the fixture
 
@@ -258,3 +260,43 @@ async def test_doubles_compares_each_new_file_once_and_keeps_what_it_found(hub_e
     assert len(calls) == 1
     assert await acoustic.doubles() == [sorted(ids[:2])]  # written down: nothing compared again
     assert len(calls) == 1
+
+
+@pytest.fixture
+async def db(hub_env):
+    from app import db as engine
+
+    engine.init_engine()
+    yield
+    await engine.dispose()
+
+
+async def test_files_alike_but_not_surely_the_same_are_for_a_person_to_listen_to(db):
+    """Two files that agree in about nine bits of ten — a remaster, another master — are not one recording for the
+    numbers (`doubles`), nor two: they are a pair to listen to (`listen_pairs`), and how alike is kept."""
+    import random
+
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.library import acoustic
+    from app.models import RecordingLikeness, Track, TrackFile
+
+    rnd = random.Random(7)
+    one = [rnd.getrandbits(32) for _ in range(400)]
+    # each value with 3 of its 32 bits flipped: about 0.906 alike
+    other = [v ^ (1 << rnd.randrange(32)) ^ (1 << rnd.randrange(32)) ^ (1 << rnd.randrange(32)) for v in one]
+    async with session_scope() as s:
+        ids = []
+        for title, picture in (("Original", one), ("Remaster", other)):
+            t = Track(title=title, artist="X", fingerprint=f"fp-{title}", duration_s=200)
+            s.add(t)
+            await s.flush()
+            s.add(TrackFile(track_id=t.id, uid=f"u-{title}", path=f"x/{title}.mp3", chroma=acoustic.pack(picture), main=True))
+            ids.append(t.id)
+    assert await acoustic.refresh() == []  # not the same recording
+    ((a, b, v),) = await acoustic.listen_pairs()
+    assert (a, b) == tuple(sorted(ids)) and acoustic.LISTEN <= v < acoustic.SAME
+    async with session_scope() as s:
+        (kept,) = (await s.execute(select(RecordingLikeness))).scalars().all()
+        assert kept.file_a < kept.file_b and abs(kept.likeness - v) < 1e-6

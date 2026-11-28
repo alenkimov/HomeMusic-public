@@ -124,7 +124,7 @@ def _words(p: TidyProposal, show: dict[str, Any]) -> tuple[str, str]:
         return p.was_json["name"], p.to_json["name"]
     if p.kind == "version":
         return show.get("title_now") or "", f"Версия «{p.to_json.get('label')}» трека «{show.get('of_title')}»"
-    if p.kind == "double":
+    if p.kind in ("double", "listen"):
         def copy(file: str | None, album: str | None) -> str:
             return " · ".join(x for x in (file, f"«{album}»" if album else "без альбома") if x)
 
@@ -228,7 +228,7 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
     track_ids = {p.subject_id for p in rows if p.subject_type == "track"}
     if track_ids:
         titles = dict((await s.execute(select(Track.id, Track.title).where(Track.id.in_(track_ids)))).all())
-    moves = await _moves(s, user, {p.subject_id for p in rows if p.kind == "double" and p.state == "open"})
+    moves = await _moves(s, user, {p.subject_id for p in rows if p.kind in ("double", "listen") and p.state == "open"})
     out = []
     for p in rows:
         show = dict(p.show_json or {})
@@ -251,7 +251,7 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
                 show["case"] = await _case(s, user, p)
             elif p.state == "accepted" and (p.undo_json or {}).get("project"):
                 show["answer"] = "project"
-        elif p.kind == "double":
+        elif p.kind in ("double", "listen"):
             show["keep_id"] = p.to_json.get("keep")  # the copy that stays: its own row beside the one that goes
             if p.subject_id in moves:
                 show["moves"] = moves[p.subject_id]

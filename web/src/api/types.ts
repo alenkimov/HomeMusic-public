@@ -1945,13 +1945,16 @@ export interface TidyShow {
   /** a version: the song's track it is a version of */
   of_title?: string;
   label?: string;
-  /** a double: its file, the one that stays */
+  /** a double: its file, the one that stays; its album and the other's */
   file?: string;
+  album?: string | null;
   keep_title?: string;
   keep_file?: string;
   keep_album?: string | null;
   /** a double: the library track that stays */
   keep_id?: number | null;
+  /** «Послушайте»: how alike the two sound, in per cent */
+  likeness?: number;
   /** a twin: what tells the two are one person */
   clues?: TwinClue[];
   /** a twin, still open: its albums and tracks as they are now */
@@ -1981,7 +1984,7 @@ export interface TidyShow {
 
 export interface TidyProposalOut {
   id: number;
-  kind: 'title' | 'cyrillic' | 'version' | 'double' | 'artist' | 'twin' | 'lyrics' | 'uncensor' | 'import_match';
+  kind: 'title' | 'cyrillic' | 'version' | 'double' | 'listen' | 'artist' | 'twin' | 'lyrics' | 'uncensor' | 'import_match';
   section: TidyProposalSection;
   subject_type: 'track' | 'album' | 'artist';
   subject_id: number;

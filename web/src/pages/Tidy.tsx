@@ -16,6 +16,7 @@ import { Link, albumPath, artistPath, goBack, navigate, useRoute } from '../lib/
 import { dropMark } from '../lib/tidyMarks';
 import { attempt, toast } from '../lib/ui';
 import { AlbumMergeSection } from './AlbumMerge';
+import { ListenCard } from './ListenCase';
 import { TwinCard } from './TwinCase';
 
 const SECTIONS: TidySectionId[] = ['names', 'twins', 'versions', 'artists', 'albums', 'lyrics', 'imports'];
@@ -194,7 +195,7 @@ export function TidyPage() {
 /** The tracks the proposals are about, as every list shows them: their cards, asked in one request. */
 /** The other track a proposal is about: a double's copy that stays, a version's original — its row is on the card
  * too. */
-const pairOf = (p: TidyProposalOut) => (p.kind === 'double' ? p.show.keep_id : p.kind === 'version' ? p.show.of_id : null) ?? null;
+const pairOf = (p: TidyProposalOut) => (p.kind === 'double' || p.kind === 'listen' ? p.show.keep_id : p.kind === 'version' ? p.show.of_id : null) ?? null;
 
 /** The cards of a list's tracks not had: said once, over the list, with the way to ask again. */
 function CardsFailed({ cards }: { cards: TrackCards }) {
@@ -460,6 +461,14 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
       <Button small variant="primary" busy={busy} onClick={() => onDecide('accept')} className="max-sm:flex-1">{double ? 'Объединить' : 'Принять'}</Button>
     </span>
   );
+
+  if (p.kind === 'listen') {
+    return <ListenCard p={p} track={track} pair={pair} busy={busy} onDecide={onDecide} journal={journal} lit={lit} actions={journal ? actions : (
+      <button type="button" disabled={busy} onClick={() => onDecide(p.state === 'accepted' ? 'revert' : 'reopen')} className="min-h-9 px-2 text-[13px] text-muted underline hover:text-fg disabled:opacity-50">
+        Отменить
+      </button>
+    )} />;
+  }
 
   if (p.kind === 'twin') {
     return <TwinCard p={p} busy={busy} onDecide={onDecide} journal={journal} lit={lit} actions={journal ? actions : (

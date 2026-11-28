@@ -20,7 +20,6 @@ import logging
 import shutil
 from array import array
 from pathlib import Path
-
 from typing import Any
 
 from sqlalchemy import select
@@ -39,6 +38,10 @@ LENGTH_S = 120  # of the file's start that is listened to
 # So «the same recording» is a high bar, and what is only alike is said to be alike, not the same.
 SAME = 0.93
 ALIKE = 0.80
+# Between the two bars nothing was measured: no two encodings of one master fell so low, no two recordings over one
+# backing rose so high. A remaster, another master of the record, a radio edit stand there — perhaps one recording,
+# perhaps not: what a person hears, not what a number tells (`listen_pairs`).
+LISTEN = 0.87
 SHIFT = 80  # frames (≈ 10 s) one file may start later than the other: silence before the music, a cut intro
 MIN_OVERLAP = 160  # frames (≈ 20 s) compared at the least
 NEAR_S = 8  # a twin is looked for among tracks whose length differs by no more than this
@@ -249,17 +252,16 @@ async def twin(s: AsyncSession, chroma: bytes | None, duration_s: float | None) 
     return (rows[at][0], rows[at][1], top) if at >= 0 and top >= ALIKE else None
 
 
-_STATE = "acoustic:doubles"  # catalog_cache: {"done": file ids compared, "edges": [[file, track, file, track], …] alike}
-_FOREVER = 10 * 365 * 86400
 _BATCH = 200  # new files compared at a go; what was found is written down after each
 API_BUDGET = 30  # new files a page's request compares itself; more — the worker's pass does it (`refresh`)
 _lock = asyncio.Lock()
 
 
-def _pairs(new: list[tuple[int, int, int, bytes]], every: list[tuple[int, int, int, bytes]], known: set[int]) -> list[list[int]]:
-    """The pairs of files that sound the same — [file, track, file, track] — each of a new file and another of about
-    its length (`every` is sorted by length): (file id, track id, seconds, picture) each. A new file is compared with
-    the ones compared before (`known`) and the new ones before it — so a pair is compared once."""
+def _pairs(new: list[tuple[int, int, int, bytes]], every: list[tuple[int, int, int, bytes]], known: set[int]) -> list[tuple[int, int, float]]:
+    """The pairs of files of two tracks that sound alike (`ALIKE` and over) — (file, file, likeness), the lower id
+    first — each of a new file and another of about its length (`every` is sorted by length): (file id, track id,
+    seconds, picture) each. A new file is compared with the ones compared before (`known`) and the new ones before
+    it — so a pair is compared once."""
     import bisect
 
     lengths = [d for _, _, d, _ in every]
@@ -270,44 +272,74 @@ def _pairs(new: list[tuple[int, int, int, bytes]], every: list[tuple[int, int, i
         for fb, tb, db, cb in every[lo:hi]:
             if ta == tb or not (fb in known or (fb in fresh and fb < fa)) or (da and db and abs(db - da) > NEAR_S):
                 continue
-            if likeness(ca, cb) >= SAME:
-                out.append([fa, ta, fb, tb])
+            if (v := likeness(ca, cb)) >= ALIKE:
+                out.append((min(fa, fb), max(fa, fb), round(v, 4)))
     return out
+
+
+async def compare_new(budget: int | None = API_BUDGET) -> int:
+    """Compare the files not compared yet with the files of about their length, and keep what is alike
+    (`RecordingLikeness`). `budget`: at most so many new files now (a page's request: a few; the worker's pass:
+    all, by batches) — none at all if there are more, the rest wait for the pass. Returns how many were compared."""
+    from sqlalchemy import update
+    from sqlalchemy.dialects.postgresql import insert
+
+    from app.db import session_scope
+    from app.models import RecordingLikeness
+
+    async with _lock:  # one comparing at a time
+        async with session_scope() as db:
+            files = (await db.execute(select(TrackFile.id, TrackFile.track_id, Track.duration_s, TrackFile.compared)
+                                      .join(Track, Track.id == TrackFile.track_id).where(TrackFile.chroma.is_not(None)))).all()
+        new = sorted(f for f, _, _, done in files if not done)
+        if not new or (budget is not None and len(new) > budget):
+            return 0
+        async with session_scope() as db:
+            pictures = dict((await db.execute(select(TrackFile.id, TrackFile.chroma).where(TrackFile.chroma.is_not(None)))).all())
+        every = sorted(((f, t, d or 0, pictures[f]) for f, t, d, _ in files if pictures.get(f)), key=lambda x: x[2])
+        by_id = {x[0]: x for x in every}
+        known = {f for f, _, _, done in files if done}
+        for k in range(0, len(new), _BATCH):
+            ids = new[k:k + _BATCH]
+            found = await asyncio.to_thread(_pairs, [by_id[f] for f in ids if f in by_id], every, set(known))
+            async with session_scope() as db:
+                if found:
+                    q = insert(RecordingLikeness).values([{"file_a": a, "file_b": b, "likeness": v} for a, b, v in found])
+                    await db.execute(q.on_conflict_do_update(index_elements=["file_a", "file_b"],
+                                                             set_={"likeness": q.excluded.likeness}))
+                await db.execute(update(TrackFile).where(TrackFile.id.in_(ids)).values(compared=True))
+            known.update(ids)
+            if len(new) > _BATCH:
+                log.info("likeness: %d of %d new files compared", min(k + _BATCH, len(new)), len(new))
+                await asyncio.sleep(1)  # the rest of the process breathes between batches
+        return len(new)
+
+
+async def _alike(at_least: float, below: float = 2.0) -> list[tuple[int, int, float]]:
+    """Pairs of tracks whose files sound alike within the bounds: (track, track, likeness), the likest pair of
+    files of each two tracks."""
+    from app.db import session_scope
+    from app.models import RecordingLikeness
+
+    fa, fb = TrackFile.__table__.alias("fa"), TrackFile.__table__.alias("fb")
+    async with session_scope() as db:
+        rows = (await db.execute(
+            select(fa.c.track_id, fb.c.track_id, RecordingLikeness.likeness)
+            .join(fa, fa.c.id == RecordingLikeness.file_a).join(fb, fb.c.id == RecordingLikeness.file_b)
+            .where(RecordingLikeness.likeness >= at_least, RecordingLikeness.likeness < below,
+                   fa.c.track_id != fb.c.track_id))).all()
+    best: dict[tuple[int, int], float] = {}
+    for a, b, v in rows:
+        key = (min(a, b), max(a, b))
+        best[key] = max(best.get(key, 0.0), v)
+    return [(a, b, v) for (a, b), v in best.items()]
 
 
 async def doubles(s: AsyncSession | None = None, *, budget: int | None = API_BUDGET) -> list[list[int]]:
     """The tracks that are one recording twice or more: groups of track ids, each of files that sound the same
-    (`SAME`). Each file is compared once, when it is new, with the files of about its length — what was found is
-    written down (`_STATE`), so a library of thousands is not gone through again whenever a file comes. `budget`:
-    at most so many new files are compared now (a page's request: a few; the worker's pass: all, by batches) — the
-    rest wait, and the groups are of what was compared. `s` is not used: the comparing holds no connection."""
-    from app.catalog.cache import cache_get, cache_set
-    from app.db import session_scope
-
-    async with _lock:  # one comparing at a time; who comes meanwhile gets what it found
-        async with session_scope() as db:
-            files = (await db.execute(select(TrackFile.id, TrackFile.track_id, Track.duration_s)
-                                      .join(Track, Track.id == TrackFile.track_id).where(TrackFile.chroma.is_not(None)))).all()
-        state = await cache_get(_STATE) or {}
-        done, edges = set(state.get("done") or []), [tuple(e) for e in state.get("edges") or [] if len(e) == 4]
-        new = sorted(f for f, _, _ in files if f not in done)
-        if new and (budget is None or len(new) <= budget):
-            async with session_scope() as db:
-                pictures = dict((await db.execute(select(TrackFile.id, TrackFile.chroma).where(TrackFile.chroma.is_not(None)))).all())
-            every = sorted(((f, t, d or 0, pictures[f]) for f, t, d in files if pictures.get(f)), key=lambda x: x[2])
-            by_id = {x[0]: x for x in every}
-            for k in range(0, len(new), _BATCH):
-                batch = [by_id[f] for f in new[k:k + _BATCH] if f in by_id]
-                found = await asyncio.to_thread(_pairs, batch, every, set(done))
-                edges += [tuple(e) for e in found]
-                done.update(new[k:k + _BATCH])
-                alive = {f for f, _, _ in files}  # a file gone takes what was found of it along
-                edges = [e for e in edges if e[0] in alive and e[2] in alive]
-                await cache_set(_STATE, {"done": sorted(done & alive), "edges": [list(e) for e in edges]}, _FOREVER)
-                if len(new) > _BATCH:
-                    log.info("doubles: %d of %d new files compared", min(k + _BATCH, len(new)), len(new))
-                    await asyncio.sleep(1)  # the rest of the process breathes between batches
-    alive = {f for f, _, _ in files}
+    (`SAME`). The files not compared yet are compared first, within `budget` (`compare_new`). `s` is not used: the
+    comparing holds no connection."""
+    await compare_new(budget)
     group: dict[int, int] = {}
 
     def top(x: int) -> int:
@@ -317,13 +349,17 @@ async def doubles(s: AsyncSession | None = None, *, budget: int | None = API_BUD
             x = group[x]
         return x
 
-    for fa, a, fb, b in edges:
-        if fa in alive and fb in alive:
-            group[top(b)] = top(a)
+    for a, b, _ in await _alike(SAME):
+        group[top(b)] = top(a)
     out: dict[int, list[int]] = {}
     for tid in list(group):
         out.setdefault(top(tid), []).append(tid)
     return sorted(sorted(g) for g in out.values() if len(g) > 1)
+
+
+async def listen_pairs() -> list[tuple[int, int, float]]:
+    """Pairs of tracks perhaps one recording, perhaps not (`LISTEN` to `SAME`): a person listens to tell."""
+    return sorted(await _alike(LISTEN, SAME), key=lambda x: -x[2])
 
 
 async def refresh() -> list[list[int]]:

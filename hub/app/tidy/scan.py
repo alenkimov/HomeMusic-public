@@ -301,6 +301,37 @@ async def _doubles(s: AsyncSession) -> int:
     return n
 
 
+async def _listen(s: AsyncSession) -> int:
+    """Two tracks that sound alike but not surely the same (`acoustic.listen_pairs`: a remaster, another master, a
+    radio edit): a person listens to the two and tells. One — they are joined as a double is (the better file
+    playing); two — not asked again."""
+    from app.library import acoustic
+
+    busy = await _busy(s, "versions")
+    pairs = await acoustic.listen_pairs()
+    if not pairs:
+        return 0
+    ids = [i for a, b, _ in pairs for i in (a, b)]
+    tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(ids)))).scalars()}
+    files = await library_files.mains(s, ids)
+    albums = await _albums(s)
+    n = 0
+    for a, b, likeness in pairs:
+        if a not in files or b not in files or ("track", a) in busy or ("track", b) in busy:
+            continue
+        keep, gone = sorted((a, b), key=lambda i: twins.better(files[i], tracks[i]), reverse=True)
+        t, k = tracks[gone], tracks[keep]
+        pct = round(likeness * 100)
+        show = _track_show(t, albums, file=_file_word(files[gone]), keep_title=k.title, keep_file=_file_word(files[keep]),
+                           album=albums[t.album_id].title if t.album_id in albums else None,
+                           keep_album=albums[k.album_id].title if k.album_id in albums else None, likeness=pct)
+        n += await kinds.offer(s, kind="listen", subject_type="track", subject_id=gone, was={"both": True},
+                               to={"keep": keep}, show=show, by="rule", sure=False,
+                               why=f"Звук похож на {pct} % — похоже, но не наверняка одна запись")
+        busy |= {("track", gone), ("track", keep)}
+    return n
+
+
 def _file_word(f: TrackFile) -> str:
     codec = (f.codec or "").upper()
     return " · ".join(x for x in (codec, f"{f.bitrate_kbps} kbps" if f.bitrate_kbps else "") if x)
@@ -597,7 +628,7 @@ async def request(s: AsyncSession) -> bool:
 
 # the steps of the look-through, each with the area of «Доверие» it looks for (`autopilot.AREAS`): an area not to be
 # touched is not looked for
-_RULE_STEPS = ((_titles, "titles"), (_twins, "artists"), (_doubles, "doubles"))
+_RULE_STEPS = ((_titles, "titles"), (_twins, "artists"), (_doubles, "doubles"), (_listen, "doubles"))
 _AI_STEPS = ((_versions, "versions"), (_artists, "artists"), (_lyrics, "lyrics"), (_uncensor, "lyrics"))
 
 
