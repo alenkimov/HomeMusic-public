@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -28,7 +29,7 @@ from app.api.schemas import (
     ServiceLinkOut,
 )
 from app.auth import current_user
-from app.catalog import banners, lookup, namesakes, popular, registry, release_matches
+from app.catalog import banners, lookup, namesakes, popular, profiles, registry, release_matches
 from app.catalog.identity import matched_track
 from app.catalog.models import (
     CATALOG_SERVICES,
@@ -685,6 +686,40 @@ async def namesakes_restore(body: NamesakeIn, user: User = Depends(current_user)
     n = await namesakes.restore(s, body.artist_ref, body.album_refs)
     await s.commit()
     return {"restored": n, "total": len(namesakes.of(body.artist_ref))}
+
+
+class HiddenArtistIn(BaseModel):
+    ref: str = Field(min_length=3, max_length=64, pattern=r"^[a-z]+:.+$")
+    name: str = Field(min_length=1, max_length=512)
+    picture_url: str | None = Field(None, max_length=1024)
+
+
+class HiddenArtistOut(BaseModel):
+    ref: str
+    name: str
+    picture_url: str | None = None
+    hidden_at: datetime
+
+
+@router.get("/hidden-artists", response_model=list[HiddenArtistOut])
+async def hidden_artists(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    """The artist profiles hidden from the search by hand («Скрытое»)."""
+    return await profiles.listed(s)
+
+
+@router.post("/hidden-artists", status_code=204)
+async def hide_artist(body: HiddenArtistIn, user: User = Depends(current_user),
+                      s: AsyncSession = Depends(get_session, scope="function")) -> None:
+    """«Скрыть из поиска»: for the whole server; «Показать скрытые» still shows it."""
+    await profiles.hide(s, user.id, body.ref, body.name, body.picture_url)
+    await s.commit()
+
+
+@router.delete("/hidden-artists/{ref}", status_code=204)
+async def show_artist(ref: str, user: User = Depends(current_user),
+                      s: AsyncSession = Depends(get_session, scope="function")) -> None:
+    await profiles.show(s, ref)
+    await s.commit()
 
 
 @router.get("/artist-named")

@@ -136,6 +136,7 @@ import type {
   WaveNextIn,
   WaveOut,
   WaveStartIn,
+  HiddenArtistOut,
 } from './types';
 
 export class ApiError extends Error {
@@ -722,6 +723,17 @@ export const api = {
   forgetListen: (uid: string) => request<OkOut>('DELETE', withQuery('/api/plays/history', { uid })),
   /** The lists the user last played from («Продолжить» of the home). */
   recentPlaces: (signal?: AbortSignal) => request<RecentPlaceOut[]>('GET', '/api/plays/places', { signal }),
+  /** Artist profiles hidden from the search by hand («Скрытое»). */
+  hiddenArtists: (signal?: AbortSignal) => request<HiddenArtistOut[]>('GET', '/api/catalog/hidden-artists', { signal }),
+  /** «Скрыть из поиска»: for everyone on the server; «Показать скрытые» still shows it. */
+  hideArtist: async (artist: { ref: string; name: string; picture_url?: string | null }) => {
+    await request<void>('POST', '/api/catalog/hidden-artists', { json: { ref: artist.ref, name: artist.name, picture_url: artist.picture_url ?? null } });
+    invalidateCache('/api/search');
+  },
+  showArtist: async (ref: string) => {
+    await request<void>('DELETE', `/api/catalog/hidden-artists/${enc(ref)}`);
+    invalidateCache('/api/search');
+  },
   /** Releases said to be a namesake's, of every artist («Скрытое»). */
   namesakes: (signal?: AbortSignal) => request<NamesakeOut[]>('GET', '/api/catalog/namesakes', { signal }),
   /** «Это другой TAK»: these releases are not this artist's — for everyone on the server. */

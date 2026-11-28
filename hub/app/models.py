@@ -1456,6 +1456,30 @@ class ArtistName(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class ArtistProfileCheck(Base):
+    """How many releases of its own a catalog's record of an artist has, as last looked (`app/catalog/profiles.py`):
+    none — an empty page («BONES» on Spotify with no music) that the search does not show among the artists."""
+
+    __tablename__ = "artist_profile_checks"
+
+    ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    releases: Mapped[int] = mapped_column(Integer)
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class HiddenArtistProfile(Base):
+    """A catalog's record of an artist hidden from the search by hand, for the whole server (a namesake with some
+    music nobody here wants to see): shown by «Показать скрытые», brought back in «Скрытое»."""
+
+    __tablename__ = "hidden_artist_profiles"
+
+    ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(512))
+    picture_url: Mapped[str | None] = mapped_column(String(1024))
+    hidden_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    hidden_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class ArtistRef(Base):
     """A catalog's own record of an artist ("dz:8874422"), and who that is here. An artist may have several."""
 

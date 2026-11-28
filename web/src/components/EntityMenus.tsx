@@ -1,3 +1,4 @@
+import { api } from '../api/client';
 import type { AlbumOut, CatalogArtist, NdAlbumOut, NdArtistOut } from '../api/types';
 import { startDownload } from '../lib/actions';
 import { setDisliked, useDisliked } from '../lib/dislikes';
@@ -5,7 +6,7 @@ import { albumPath, artistPath, enc, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { copyText } from '../lib/share';
 import { toggleLike, useLiked } from '../lib/stars';
-import { toast } from '../lib/ui';
+import { attempt, toast } from '../lib/ui';
 import { startWave } from '../lib/wave';
 import { BrandIcon } from './BrandIcon';
 import { ContextMenu, type MenuAt } from './ContextMenu';
@@ -45,7 +46,13 @@ export function AlbumMenu({ album, at, onClose }: { album: AlbumOut; at: MenuAt 
   );
 }
 
-export function ArtistMenu({ artist, at, onClose }: { artist: CatalogArtist; at: MenuAt | null; onClose: () => void }) {
+export function ArtistMenu({ artist, at, onClose, search }: {
+  artist: CatalogArtist;
+  at: MenuAt | null;
+  onClose: () => void;
+  /** in the search: whether the profile is hidden from it by hand, and what follows a change */
+  search?: { hidden: boolean; onChange: (hidden: boolean) => void };
+}) {
   const to = artistPath(artist);
   const canMap = !!useSession().me.artist_map;
   const follow = { targetType: 'artist' as const, ref: artist.ref, data: { name: artist.name } };
@@ -67,6 +74,13 @@ export function ArtistMenu({ artist, at, onClose }: { artist: CatalogArtist; at:
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'исполнителя') },
         'sep',
         { icon: 'ban', label: 'Не включать исполнителя', active: hidden, done: hidden, onSelect: () => void setDisliked(off, !hidden) },
+        search && {
+          icon: search.hidden ? 'search' : 'clear',
+          label: search.hidden ? 'Вернуть в поиск' : 'Скрыть из поиска',
+          onSelect: () => void attempt(() => (search.hidden ? api.showArtist(artist.ref) : api.hideArtist(artist)).then(() => true),
+            search.hidden ? 'Исполнитель снова в поиске' : 'Скрыт из поиска — вернуть можно в «Скрытом»')
+            .then((ok) => ok && search.onChange(!search.hidden)),
+        },
       ]}
     />
   );

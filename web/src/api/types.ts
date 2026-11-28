@@ -501,7 +501,8 @@ export type SearchTrackOut = TrackOut & { found_in: string[] };
 
 export interface SearchOut {
   library: LibTrackOut[];
-  artists: (CatalogArtist & { found_in: string[] })[];
+  /** the ones shown first; after them, kept apart (`hidden`): by hand — «hidden», a page with no music — «empty» */
+  artists: SearchArtistOut[];
   albums: AlbumOut[];
   tracks: SearchTrackOut[];
   playlists?: CatalogPlaylist[];
@@ -2159,4 +2160,14 @@ export interface ServiceChecksOut {
   /** services broken or answering otherwise: the count by the menu's line */
   attention: number;
   services: ServiceStateOut[];
+}
+
+export type SearchArtistOut = CatalogArtist & { found_in: string[]; hidden?: 'hidden' | 'empty' | null };
+
+/** An artist profile hidden from the search by hand («Скрытое»). */
+export interface HiddenArtistOut {
+  ref: string;
+  name: string;
+  picture_url?: string | null;
+  hidden_at: string;
 }

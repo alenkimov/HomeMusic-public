@@ -4,7 +4,8 @@ import type { NamesakeOut } from '../api/types';
 import { Icon } from '../components/Icon';
 import { AlbumRow } from '../components/Album';
 import { TrackItem } from '../components/Track';
-import { Button, Empty, PageHeader } from '../components/ui';
+import { Button, Cover, Empty, PageHeader } from '../components/ui';
+import { ServiceIcon } from '../components/ServiceBadge';
 import { refreshDislikes, setDisliked, useDislikes } from '../lib/dislikes';
 import { useAsync } from '../lib/hooks';
 import { Link, enc } from '../lib/router';
@@ -14,6 +15,8 @@ import { attempt } from '../lib/ui';
  * releases said to be a namesake's (those are the whole server's, `catalog/namesakes.py` of the Hub) — each can
  * be brought back here. An artist is hidden from their page or a track's menu; nothing of theirs plays by itself
  * after that (`lib/dislikes.ts`). */
+const CATALOG: Record<string, string> = { sp: 'spotify', dz: 'deezer', ym: 'yandex', hm: 'hitmoz' };
+
 export function HiddenPage() {
   const rows = useDislikes();
   useEffect(() => {
@@ -29,13 +32,18 @@ export function HiddenPage() {
   const bringBack = async (artistRef: string, albumRefs?: string[]) => {
     if (await attempt(() => api.namesakesRestore(artistRef, albumRefs), albumRefs ? 'Релиз возвращён исполнителю' : 'Релизы возвращены исполнителю')) others.reload(true);
   };
+  // artist profiles hidden from the search by hand
+  const profiles = useAsync((s) => api.hiddenArtists(s), []);
+  const unhide = async (ref: string) => {
+    if (await attempt(() => api.showArtist(ref).then(() => true), 'Исполнитель снова в поиске')) profiles.reload(true);
+  };
   const artists = rows.filter((d) => d.artist_ref);
   const tracks = rows.filter((d) => !d.artist_ref);
   return (
     <div>
       <PageHeader title="Скрытое" back="/more" />
       <div className="space-y-5 px-4 pb-6">
-        {!rows.length && !byArtist.length && <Empty icon="ban" title="Ничего не скрыто" text="Исполнителя можно скрыть на его странице, за тремя точками: его треки перестанут включаться сами." />}
+        {!rows.length && !byArtist.length && !profiles.data?.length && <Empty icon="ban" title="Ничего не скрыто" text="Исполнителя можно скрыть на его странице, за тремя точками: его треки перестанут включаться сами." />}
         {artists.length > 0 && (
           <section aria-label="Исполнители">
             <h2 className="px-1 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted">Исполнители · {artists.length}</h2>
@@ -57,6 +65,22 @@ export function HiddenPage() {
               ))}
             </ul>
             <p className="px-1 pt-2 text-xs text-dim">Треков этих исполнителей нет в волне, миксах и открытиях, а в плейлистах они пропускаются. Нажатый вручную трек играет.</p>
+          </section>
+        )}
+        {!!profiles.data?.length && (
+          <section aria-label="Скрыто из поиска">
+            <h2 className="px-1 pb-2 text-[13px] font-semibold uppercase tracking-wide text-muted">Скрыто из поиска · {profiles.data.length}</h2>
+            <ul className="overflow-hidden rounded-2xl bg-surface">
+              {profiles.data.map((a) => (
+                <li key={a.ref} className="flex min-h-14 items-center gap-3 border-b border-fg/5 pl-3 pr-2 last:border-0">
+                  <Cover src={a.picture_url} size={40} round icon="user" alt="" />
+                  <Link to={`/artist/${enc(a.ref)}`} className="min-w-0 flex-1 truncate py-2 hover:underline">{a.name}</Link>
+                  <ServiceIcon service={CATALOG[a.ref.split(':')[0]] ?? a.ref.split(':')[0]} size={16} className="text-muted" />
+                  <Button small variant="ghost" onClick={() => void unhide(a.ref)}>Вернуть</Button>
+                </li>
+              ))}
+            </ul>
+            <p className="px-1 pt-2 text-xs text-dim">Эти страницы исполнителей не показываются в поиске — у всех на этом сервере. Их видно по кнопке «Скрытые». Пустые страницы без музыки поиск убирает сам, их здесь нет.</p>
           </section>
         )}
         {byArtist.map(([artistRef, list]) => (

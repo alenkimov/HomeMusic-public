@@ -35,7 +35,7 @@ from app.api.schemas import (
     SearchTracksOut,
 )
 from app.auth import current_user
-from app.catalog import lookup, release_matches
+from app.catalog import lookup, profiles, release_matches
 from app.catalog.cache import cache_get, cache_set_many
 from app.catalog.identity import same_recording
 from app.catalog.models import CATALOG_SERVICES, CatalogAlbum, CatalogArtist, CatalogTrack, SearchResults
@@ -380,13 +380,21 @@ async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_
             return tied[a.ref][0] == tied[b.ref][0]
         return frozenset((a.ref, b.ref)) in peers
 
-    cards = []
-    for group in _search_groups(artists, same_artist, aliases=True):
+    groups = _search_groups(artists, same_artist, aliases=True)
+    # a profile hidden by hand, or one of a single catalog with no music of its own, goes apart
+    raw = [a.ref for group in groups for a in group]
+    at = await artist_names.addresses(s, raw)  # a card is hidden at the address it is shown by
+    by_hand = await profiles.hidden(s, [*raw, *at.values()])
+    empty = await profiles.empty(s, [group[0].ref for group in groups if len(group) == 1], look=complete)
+    cards, apart = [], []
+    for group in groups:
         head = group[0]
         picture = next((a for a in group if a.picture_url or a.picture_small_url), head)
-        cards.append(SearchArtistOut(**head.model_dump(), found_in=_services(group)).model_copy(update={
-            "picture_url": picture.picture_url, "picture_small_url": picture.picture_small_url,
-        }))
+        why = "hidden" if any(a.ref in by_hand or at.get(a.ref) in by_hand for a in group) else "empty" if len(group) == 1 and head.ref in empty else None
+        card = SearchArtistOut(**head.model_dump(), found_in=_services(group)).model_copy(update={
+            "picture_url": picture.picture_url, "picture_small_url": picture.picture_small_url, "hidden": why,
+        })
+        (apart if why else cards).append(card)
     released = await annotate_albums(s, [
         release_matches.combined(group).model_copy(update={"tracks": None})
         if group[0].ref in confirmed else group[0] for group in albums
@@ -394,10 +402,28 @@ async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_
     for album, group in zip(released, albums, strict=True):
         album.found_in = _services(group)
     return (
-        await artist_names.shown(s, cards, exact=True),
+        [*await _ranked(s, await artist_names.shown(s, cards, exact=True), query, user_id),
+         *await artist_names.shown(s, apart, exact=True)],
         released,
         await _search_track_rows(s, tracks, user_id),
     )
+
+
+async def _ranked(s: AsyncSession, cards: list[SearchArtistOut], query: str, user_id: int) -> list[SearchArtistOut]:
+    """The artists found, in the order they are looked for: the very name asked first; then the ones of the library
+    or followed; found in more catalogs; with more followers; else as the catalogs gave them."""
+    from app.releases import followed
+
+    asked = artist_names.key(query)
+    mine = set(await followed(s, user_id))
+    order = {id(c): i for i, c in enumerate(cards)}
+    return sorted(cards, key=lambda c: (
+        artist_names.key(c.name) != asked,
+        not (c.hub_artist_id or c.ref in mine),
+        -len(c.found_in),
+        -(c.nb_fans or 0),
+        order[id(c)],
+    ))
 
 
 def _with_library(library: list[SearchTrackOut], tracks: list[SearchTrackOut]) -> list[SearchTrackOut]:

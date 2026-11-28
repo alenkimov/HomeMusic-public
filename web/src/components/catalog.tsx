@@ -631,12 +631,12 @@ export function TrackRow({
   );
 }
 
-export function ArtistBubble({ artist }: { artist: CatalogArtist }) {
+export function ArtistBubble({ artist, search }: { artist: CatalogArtist; search?: { hidden: boolean; onChange: (hidden: boolean) => void } }) {
   const menu = useContextMenu();
   return (
     <>
       <ArtistCard artist={{ name: artist.name, to: artistPath(artist), photo: artist.picture_small_url || artist.picture_url }} onMenu={menu.openAt} />
-      {menu.shown && <ArtistMenu artist={artist} at={menu.at} onClose={menu.close} />}
+      {menu.shown && <ArtistMenu artist={artist} at={menu.at} onClose={menu.close} search={search} />}
     </>
   );
 }

@@ -575,6 +575,8 @@ class DiscographyOut(BaseModel):
 
 class SearchArtistOut(CatalogArtist):
     found_in: list[str] = []
+    # kept out of the artists shown (after them, for «Показать скрытые»): hidden — by hand; empty — a page with no music
+    hidden: Literal["hidden", "empty"] | None = None
 
 
 class SearchTrackOut(TrackOut):

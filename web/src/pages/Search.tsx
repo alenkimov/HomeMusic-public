@@ -1,7 +1,7 @@
 import { TrackTitle } from '../components/TrackTitle';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage, isAbort, peekCache, withQuery } from '../api/client';
-import type { Candidate, SearchOut, SearchRecent, SearchTrackOut, SearchTracksOut } from '../api/types';
+import type { Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchTrackOut, SearchTracksOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { SourceStatuses } from '../components/SourceStatuses';
@@ -351,6 +351,44 @@ function useMoreTracks(q: string, first: SearchOut | undefined) {
   return { tracks, trigger, sentinel, loading: cur.loading, failed: cur.failed, loadMore };
 }
 
+/** The artists found: the ones looked for, then «Скрытые · N» — the pages with no music and the ones hidden by hand,
+ * shown dimmed on a press. A profile is hidden from the search (and brought back) from its ⋯. */
+function FoundArtists({ artists, row }: { artists: SearchArtistOut[]; row: (el: HTMLElement | null) => void }) {
+  const [moved, setMoved] = useState<Record<string, boolean>>({}); // hidden or brought back by hand here
+  const [open, setOpen] = useState(false);
+  const why = (a: SearchArtistOut) => (a.ref in moved ? (moved[a.ref] ? 'hidden' : a.hidden === 'empty' ? 'empty' : null) : a.hidden ?? null);
+  const shown = artists.filter((a) => !why(a));
+  const apart = artists.filter((a) => why(a));
+  const bubble = (a: SearchArtistOut, dim: boolean) => (
+    <Opened key={a.ref} className={dim ? 'opacity-50 transition hover:opacity-100' : undefined} item={{ kind: 'artist', ref: a.ref, title: a.name, cover_url: a.picture_small_url ?? a.picture_url, link: artistPath(a) }}>
+      <ArtistBubble artist={a} search={{ hidden: why(a) === 'hidden', onChange: (hidden) => setMoved((m) => ({ ...m, [a.ref]: hidden })) }} />
+      <div className="mt-1 flex justify-center">
+        {dim ? <span className="text-[12px] text-dim">{why(a) === 'empty' ? 'пустая страница' : 'скрыт'}</span> : <CatalogSourceMarks services={a.found_in} />}
+      </div>
+    </Opened>
+  );
+  if (!shown.length && !apart.length) return null;
+  return (
+    <section aria-label="Исполнители">
+      <SectionTitle>Исполнители</SectionTitle>
+      <div ref={row} className="no-scrollbar flex gap-3 overflow-x-auto px-4 pb-1">
+        {shown.map((a) => bubble(a, false))}
+        {apart.length > 0 && (
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+            title={open ? 'Убрать скрытых' : 'Пустые страницы исполнителей и скрытые вручную'}
+            className="flex w-24 shrink-0 flex-col items-center justify-start gap-2 pt-8 text-center text-[13px] text-muted hover:text-fg">
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-fg/10">
+              <Icon name={open ? 'back' : 'more'} size={20} />
+            </span>
+            {open ? 'Свернуть' : `Скрытые · ${apart.length}`}
+          </button>
+        )}
+        {open && apart.map((a) => bubble(a, true))}
+      </div>
+    </section>
+  );
+}
+
 function CatalogResults({ q, search }: { q: string; search: SearchRun }) {
   const data = search.data && 'library' in search.data ? search.data : undefined;
   const more = useMoreTracks(q, data);
@@ -370,19 +408,7 @@ function CatalogResults({ q, search }: { q: string; search: SearchRun }) {
       )}
       {empty && !search.error && <Empty icon="search" title="Ничего не найдено" text="Попробуйте другое написание или поищите среди файлов в источниках." />}
 
-      {data.artists.length > 0 && (
-        <section aria-label="Исполнители">
-          <SectionTitle>Исполнители</SectionTitle>
-          <div ref={artistsRow} className="no-scrollbar flex gap-3 overflow-x-auto px-4 pb-1">
-            {data.artists.map((a) => (
-              <Opened key={a.ref} item={{ kind: 'artist', ref: a.ref, title: a.name, cover_url: a.picture_small_url ?? a.picture_url, link: artistPath(a) }}>
-                <ArtistBubble artist={a} />
-                <div className="mt-1 flex justify-center"><CatalogSourceMarks services={a.found_in} /></div>
-              </Opened>
-            ))}
-          </div>
-        </section>
-      )}
+      {data.artists.length > 0 && <FoundArtists key={q} artists={data.artists} row={artistsRow} />}
 
       {data.albums.length > 0 && (
         <section aria-label="Альбомы">
