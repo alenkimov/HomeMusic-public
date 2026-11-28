@@ -1873,6 +1873,8 @@ export interface TidyOverviewOut {
 export interface TwinClue {
   kind: 'alias' | 'sound' | 'album';
   text: string;
+  /** how much it says the two are one: the clues' sum against the bands decides */
+  weight: number;
 }
 
 /** An album of a twin case as it is now. */

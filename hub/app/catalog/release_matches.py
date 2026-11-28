@@ -17,9 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import registry
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
+from app.identity import names
+from app.identity.clues import Bands, Clue, Judgement, judge, veto
+from app.identity.tracklists import Item, align
 from app.library import album_names, artists
-from app.matching.normalize import normalize_title
 from app.models import Album, CatalogReleaseMatch
+from app.words import count
 
 log = logging.getLogger(__name__)
 _ORDER = {"sp": 0, "dz": 1, "ym": 2}
@@ -55,26 +58,65 @@ def _count(a: CatalogAlbum) -> int | None:
     return a.nb_tracks or (len(a.tracks) if a.tracks else None)
 
 
-def compatible(a: CatalogAlbum, b: CatalogAlbum, *, linked_profiles: bool = False) -> bool:
-    """Metadata that can rule out a match even when the catalogs use the same title."""
-    if (a.source == b.source and not linked_profiles) or _kind(a) != _kind(b):
-        return False
+# One release in two catalogs is joined, or not: nobody is asked. Sure at a barcode both carry, or the recording codes of
+# every track and the day, or — without codes, a catalog writing the song names in its own language — the day, every
+# track as long as its pair and the same cover.
+BANDS = Bands(sure=9, ask=9)
+
+
+def _metadata(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
+    """What two releases say of themselves, before their tracks are read: the vetoes that rule a match out even under
+    one title, and the barcode and the day they agree on."""
+    out: list[Clue] = []
+    if _kind(a) != _kind(b):
+        out.append(veto("kind", "Разный вид релиза"))
     if _count(a) and _count(b) and _count(a) != _count(b):
-        return False
-    if _upc(a) and _upc(b) and _upc(a) != _upc(b):
-        return False
-    if a.release_date and b.release_date and a.release_date != b.release_date:
-        return False
+        out.append(veto("count", "Разное число треков"))
+    if _upc(a) and _upc(b):
+        out.append(Clue("upc", 10, "Один штрихкод") if _upc(a) == _upc(b) else veto("upc", "Разные штрихкоды"))
+    if a.release_date and b.release_date:
+        out.append(Clue("day", 2, "Вышли в один день") if a.release_date == b.release_date else veto("day", "Вышли в разные дни"))
     year_a, year_b = a.release_date.year if a.release_date else a.year, b.release_date.year if b.release_date else b.year
     if year_a and year_b and year_a != year_b:
-        return False
+        out.append(veto("year", "Вышли в разные годы"))
     if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
+        out.append(veto("explicit", "Один с цензурой, другой без"))
+    if (set(_EDITIONS.findall(a.title.casefold())) != set(_EDITIONS.findall(b.title.casefold()))
+            or names.version(a.title) != names.version(b.title)):
+        out.append(veto("edition", "Разные издания"))
+    return out
+
+
+def _items(a: CatalogAlbum) -> list[Item]:
+    return [Item(length=t.duration_s, code=t.isrc, version=names.version(t.title), explicit=t.explicit) for t in _ordered(a)]
+
+
+def _tracklist(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
+    """What the two tracklists say, both of them whole: every track paired with one of the other in order — by its
+    recording code, else by its length (`identity.tracklists`) — or a veto."""
+    left, right = _ordered(a), _ordered(b)
+    if (not left or len(left) != _count(a) or len(right) != _count(b)
+            or len({t.ref for t in left}) != len(left) or len({t.ref for t in right}) != len(right)):
+        return [veto("tracks", "Трек-лист неполный")]
+    lined = align(_items(a), _items(b))
+    if not lined.whole:
+        return [veto("tracks", "Трек-листы расходятся")]
+    n = lined.left
+    out = [Clue("tracks", 3, f"{count(n, 'трек', 'трека', 'треков')} той же длины, в том же порядке")]
+    if lined.all_coded:
+        out.append(Clue("isrc", 5, "У всех треков те же ISRC"))
+    return out
+
+
+def compatible(a: CatalogAlbum, b: CatalogAlbum, *, linked_profiles: bool = False) -> bool:
+    """Nothing rules out that the two are one release — what they say of themselves, and their tracklists where
+    both are given whole."""
+    if a.source == b.source and not linked_profiles:
         return False
+    clues = _metadata(a, b)
     if a.tracks and b.tracks and len(a.tracks) == _count(a) and len(b.tracks) == _count(b):
-        if _tracklist(a, b) is None:
-            return False
-    return (set(_EDITIONS.findall(a.title.casefold())) == set(_EDITIONS.findall(b.title.casefold()))
-            and normalize_title(a.title).version == normalize_title(b.title).version)
+        clues += _tracklist(a, b)
+    return not any(c.veto for c in clues)
 
 
 def _same_artist(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader) -> bool:
@@ -99,37 +141,6 @@ def _ordered(a: CatalogAlbum) -> list[CatalogTrack]:
     if all(t.track_no for t in rows):
         rows.sort(key=lambda t: (t.disc_no or 1, t.track_no))
     return rows
-
-
-def _tracklist(a: CatalogAlbum, b: CatalogAlbum) -> bool | None:
-    """Two complete ordered tracklists that may be one: each track as long as the one in its place (or of the same
-    recording code), of the same version, disc and number. Returns whether every track's recording code agreed;
-    None: they are not one."""
-    left, right = _ordered(a), _ordered(b)
-    if not left or len(left) != _count(a) or len(right) != _count(b) or len(left) != len(right):
-        return None
-    if len({t.ref for t in left}) != len(left) or len({t.ref for t in right}) != len(right):
-        return None
-    codes_equal = True
-    for t, u in zip(left, right, strict=True):
-        has_codes = bool(t.isrc and u.isrc)
-        if has_codes and t.isrc.upper() != u.isrc.upper():
-            return None
-        if t.explicit is not None and u.explicit is not None and t.explicit != u.explicit:
-            return None
-        if ((t.disc_no and u.disc_no and t.disc_no != u.disc_no)
-                or (t.track_no and u.track_no and t.track_no != u.track_no)):
-            return None
-        nt, nu = normalize_title(t.title), normalize_title(u.title)
-        if nt.version != nu.version:
-            return None
-        if t.duration_s and u.duration_s:
-            if abs(t.duration_s - u.duration_s) > 2:
-                return None
-        elif not has_codes:
-            return None
-        codes_equal &= has_codes
-    return codes_equal
 
 
 def pixels(data: bytes) -> bytes:
@@ -157,23 +168,21 @@ async def _cover(album: CatalogAlbum) -> bytes | None:
     return await asyncio.to_thread(pixels, data) if data else None
 
 
-async def _confirmed(a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]]) -> bool:
-    codes_equal = _tracklist(a, b)
-    if codes_equal is None:
-        return False
-    if _upc(a) and _upc(a) == _upc(b):
-        return True
-    if not a.release_date or a.release_date != b.release_date:
-        return False
-    if codes_equal:
-        return True
-    # Without product or recording codes, one release in two catalogs is told by its signature: the same day, the
-    # same number of tracks, each as long as the one in its place (`_tracklist`), and the same cover. The song names
-    # are not asked to agree — a catalog writes them in its own language («Android Girl» / «アンドロイドガール»),
-    # and the lengths in their order say more than names: two releases of an artist that came out on one day with
-    # as many songs, each as long, under one picture, are one.
+async def judged(a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]]) -> Judgement:
+    """Whether the two are one release (`BANDS`), from what they say, their tracklists and — where that is not
+    sure yet — their covers."""
+    clues = _metadata(a, b) + _tracklist(a, b)
+    found = judge(clues, BANDS)
+    if found.one or found.vetoed:
+        return found
     left, right = await asyncio.gather(cover(a), cover(b))
-    return same_picture(left, right)
+    if same_picture(left, right):
+        clues.append(Clue("cover", 4, "Та же обложка"))
+    return judge(clues, BANDS)
+
+
+async def _confirmed(a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]]) -> bool:
+    return (await judged(a, b, cover)).one
 
 
 async def groups_for(s: AsyncSession, refs: Iterable[str]) -> dict[str, list[CatalogAlbum]]:

@@ -7,10 +7,13 @@ What tells it (the clues of a pair of artists):
 - one recording under both (told by the sound, `acoustic.doubles`): a track of one and a track of the other sound the
   same, where nobody else's credit tells them apart;
 - one album under both: an album of each of the same name (the same cover said so, where both have one) — or
-  named otherwise (a catalog's own language: «DecoMiku LIVE» / «デコミク LIVE») but the same by its signature: as
-  many tracks, each as long as the one in its place, under the same cover.
+  named otherwise (a catalog's own language: «DecoMiku LIVE» / «デコミク LIVE») but the same by its tracks: those of
+  the one with fewer (not all are downloaded) each paired in order with one as long of the other
+  (`identity.tracklists`), two at least, under the same cover.
 
-A pair with enough of them is a case (`find`). What joining it does is drawn from the library as it is when it is
+Each clue has its weight (`identity.clues`): their sum against `BANDS` says whether the two are surely one person
+(done by itself, once «Доверие» lets it), perhaps one (asked), or not a case. A pair with enough of them is a case
+(`find`). What joining it does is drawn from the library as it is when it is
 looked at (`plan`): the artist, then each album of the one that goes into the album of that name of the one that
 stays, then each recording of both into one track — the better file plays. It is done in that order, in one
 transaction, each step what it would be on its own (`artists.merge`, `editor.join_albums`, `tracks.join`), each
@@ -26,14 +29,22 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.identity import names
+from app.identity.clues import Bands, Clue, judge
+from app.identity.tracklists import Item, align
 from app.library import artists as artists_
 from app.library.quality import rank
-from app.matching.normalize import has_cyrillic, normalize_title
+from app.matching.normalize import has_cyrillic
 from app.models import Album, AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, Track, TrackArtist, TrackFile
+from app.words import count
 
 # «Алексей Хвостенко (Хвост)», «Yegor Letov [Егор Летов]»: a name and, in brackets, another one of the same person
 ALIAS = re.compile(r"^(.+?)\s*[(\[]\s*([^()\[\]]+?)\s*[)\]]\s*$")
-SOUND_ALONE = 2  # recordings under both that make a case by themselves
+# Sure: an alias and a recording and an album; or three recordings. Asked: two clues of any kind (or two recordings).
+BANDS = Bands(sure=9, ask=5)
+ALIAS_WEIGHT = 4
+SOUND_WEIGHT, SOUND_MOST = 3, 3  # each recording under both, the first three counted
+ALBUM_WEIGHT = {"title": 2, "title+cover": 3, "tracks+cover": 3}
 
 
 def better(f: TrackFile | None, t: Track) -> tuple:
@@ -44,10 +55,6 @@ def better(f: TrackFile | None, t: Track) -> tuple:
 
 def _pair(a: int, b: int) -> tuple[int, int]:
     return (a, b) if a < b else (b, a)
-
-
-def album_key(title: str | None) -> str:
-    return normalize_title(title).text
 
 
 async def _credits(s: AsyncSession, track_ids: set[int]) -> dict[int, set[int]]:
@@ -89,27 +96,31 @@ async def _cover(album: Album) -> bytes | None:
         return None
 
 
-async def _lengths(s: AsyncSession, album_ids: list[int]) -> dict[int, list[int | None]]:
-    """Album -> the lengths of its tracks in their order (disc, number)."""
-    out: dict[int, list[int | None]] = defaultdict(list)
-    for album_id, length in (await s.execute(select(Track.album_id, Track.duration_s).where(Track.album_id.in_(album_ids))
-                                             .order_by(Track.album_id, Track.disc_no, Track.track_no, Track.id))).all():
-        out[album_id].append(length)
+async def _tracklists(s: AsyncSession, album_ids: list[int]) -> dict[int, list[Item]]:
+    """Album -> its tracks as tracklists are compared, in their order (disc, number)."""
+    out: dict[int, list[Item]] = defaultdict(list)
+    for album_id, length, isrc, title in (await s.execute(
+            select(Track.album_id, Track.duration_s, Track.isrc, Track.title).where(Track.album_id.in_(album_ids))
+            .order_by(Track.album_id, Track.disc_no, Track.track_no, Track.id))).all():
+        out[album_id].append(Item(length=length, code=isrc, version=names.version(title)))
     return out
 
 
-def _same_lengths(x: list[int | None], y: list[int | None]) -> bool:
-    """Two tracklists of one release: as many tracks (two at least), each as long as the one in its place."""
-    return len(x) == len(y) >= 2 and all(a and b and abs(a - b) <= 2 for a, b in zip(x, y, strict=True))
+def _same_tracks(x: list[Item], y: list[Item]) -> bool:
+    """Two albums of one release as far as their tracks tell: those of the one with fewer (not all are downloaded)
+    each paired in order with one of the other — two at least."""
+    lined = align(x, y)
+    return len(lined.pairs) >= 2 and len(lined.pairs) == min(lined.left, lined.right)
 
 
-async def same_albums(s: AsyncSession, goes: list[Album], stays: list[Album]) -> list[tuple[Album, Album, bool]]:
-    """Each album of `goes` and the album of `stays` it is — `(goes, stays, same_cover)`: by its name (of several,
-    the one with more tracks), else by its signature (as many tracks, each as long, under the same cover)."""
+async def same_albums(s: AsyncSession, goes: list[Album], stays: list[Album]) -> list[tuple[Album, Album, str]]:
+    """Each album of `goes` and the album of `stays` it is — `(goes, stays, how)`, `how` one of `ALBUM_WEIGHT`: by
+    its name (of several, the one with more tracks; «title+cover» where the covers are one too), else by its tracks
+    under the same cover («tracks+cover»)."""
     from app.catalog.release_matches import same_picture
 
     ids = [a.id for a in (*goes, *stays)]
-    lengths = await _lengths(s, ids) if ids else {}
+    lists = await _tracklists(s, ids) if ids else {}
     covers: dict[int, bytes | None] = {}
 
     async def cover(a: Album) -> bytes | None:
@@ -118,32 +129,32 @@ async def same_albums(s: AsyncSession, goes: list[Album], stays: list[Album]) ->
         return covers[a.id]
 
     named: dict[str, Album] = {}
-    for a in sorted(stays, key=lambda a: (len(lengths.get(a.id, [])), -a.id)):
-        named[album_key(a.title)] = a
+    for a in sorted(stays, key=lambda a: (len(lists.get(a.id, [])), -a.id)):
+        named[names.title(a.title)] = a
     out = []
     for a in sorted(goes, key=lambda a: a.id):
-        if (b := named.get(album_key(a.title))) is not None and b.id != a.id:
-            out.append((a, b, same_picture(await cover(a), await cover(b))))
+        if (b := named.get(names.title(a.title))) is not None and b.id != a.id:
+            out.append((a, b, "title+cover" if same_picture(await cover(a), await cover(b)) else "title"))
             continue
         for b in stays:
-            if (b.id != a.id and _same_lengths(lengths.get(a.id, []), lengths.get(b.id, []))
+            if (b.id != a.id and _same_tracks(lists.get(a.id, []), lists.get(b.id, []))
                     and same_picture(await cover(a), await cover(b))):
-                out.append((a, b, True))
+                out.append((a, b, "tracks+cover"))
                 break
     return out
 
 
 async def find(s: AsyncSession, groups: list[list[int]], music: dict[int, int]) -> list[dict[str, Any]]:
-    """The cases of the library: `{"into", "other", "clues": [{"kind", "text"}], "sure"}` — `into` the artist who
-    stays (more music; a name without brackets). `groups`: the recordings told by the sound; `music`: tracks per
-    artist. Pairs said to be two people, or two projects of one, are not cases."""
+    """The cases of the library: `{"into", "other", "clues": [Clue.out()], "score", "sure"}` — `into` the artist who
+    stays (more music; a name without brackets), `sure` the band (`BANDS`). `groups`: the recordings told by the
+    sound; `music`: tracks per artist. Pairs said to be two people, or two projects of one, are not cases."""
     who = {a.id: a for a in (await s.execute(select(Artist).where(Artist.merged_into_id.is_(None),
                                                                   Artist.id.in_(list(music))))).scalars()}
     if len(who) < 2:
         return []
     off = {tuple(r) for r in (await s.execute(select(ArtistApart.low_id, ArtistApart.high_id))).all()}
     off |= {tuple(r) for r in (await s.execute(select(ArtistLink.low_id, ArtistLink.high_id))).all()}
-    clues: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    clues: dict[tuple[int, int], list[Clue]] = defaultdict(list)
 
     # an alias in the name, which is the other's name (or one of its spellings)
     holders: dict[str, set[int]] = defaultdict(set)
@@ -151,13 +162,14 @@ async def find(s: AsyncSession, groups: list[list[int]], music: dict[int, int]) 
         if artist_id in who:
             holders[name_key].add(artist_id)
     for a in who.values():
-        holders[artists_.key(a.name)].add(a.id)
+        holders[names.key(a.name)].add(a.id)
     for a in who.values():
         if (m := ALIAS.match(a.name)) is None:
             continue
         for part in m.groups():
-            for b in holders.get(artists_.key(part), set()) - {a.id}:
-                clues[_pair(a.id, b)].append({"kind": "alias", "text": f"В имени «{a.name}» — «{who[b].name}»"})
+            for b in holders.get(names.key(part), set()) - {a.id}:
+                if not any(c.kind == "alias" for c in clues[_pair(a.id, b)]):
+                    clues[_pair(a.id, b)].append(Clue("alias", ALIAS_WEIGHT, f"В имени «{a.name}» — «{who[b].name}»"))
 
     # one recording under both
     ids = {i for g in groups for i in g}
@@ -165,9 +177,9 @@ async def find(s: AsyncSession, groups: list[list[int]], music: dict[int, int]) 
     for pair, tracks in sound.items():
         if all(i in who for i in pair):
             n = len(tracks)
-            clues[pair].append({"kind": "sound", "text": f"{n} {_records(n)} звучат одинаково", "n": n})
+            clues[pair].append(Clue("sound", SOUND_WEIGHT * min(n, SOUND_MOST), f"{count(n, 'запись', 'записи', 'записей')} звучат одинаково"))
 
-    # one album under both
+    # one album under both — asked of the pairs something else tells already: an album of one name is no clue alone
     by_artist: dict[int, list[Album]] = defaultdict(list)
     for album, artist_id in (await s.execute(select(Album, AlbumArtist.artist_id)
                                              .join(AlbumArtist, AlbumArtist.album_id == Album.id))).all():
@@ -175,30 +187,25 @@ async def find(s: AsyncSession, groups: list[list[int]], music: dict[int, int]) 
             by_artist[artist_id].append(album)
     for pair in list(clues):
         a, b = pair
-        for x, y, same_cover in (await same_albums(s, by_artist.get(a, []), by_artist.get(b, [])))[:1]:
-            if album_key(x.title) == album_key(y.title):
-                text = f"Альбом «{y.title}»: " + ("та же обложка и название" if same_cover else "то же название")
-            else:
-                text = f"«{x.title}» и «{y.title}» — один альбом: те же треки по длительности и обложка"
-            clues[pair].append({"kind": "album", "text": text})
+        for x, y, how in (await same_albums(s, by_artist.get(a, []), by_artist.get(b, [])))[:1]:
+            text = {"title": f"Альбом «{y.title}»: то же название",
+                    "title+cover": f"Альбом «{y.title}»: та же обложка и название",
+                    "tracks+cover": f"«{x.title}» и «{y.title}» — один альбом: те же треки по длительности и обложка"}[how]
+            clues[pair].append(Clue("album", ALBUM_WEIGHT[how], text))
 
     out = []
     for (a, b), found in clues.items():
         if (a, b) in off:
             continue
-        kinds = {c["kind"] for c in found}
-        n = next((c["n"] for c in found if c["kind"] == "sound"), 0)
-        if not (n >= SOUND_ALONE or (n and len(kinds) >= 2) or {"alias", "album"} <= kinds):
+        judged = judge(found, BANDS)
+        if judged.band == "no":
             continue
         into, other = sorted((a, b), key=lambda i: (-music.get(i, 0), bool(ALIAS.match(who[i].name)),
                                                      not has_cyrillic(who[i].name), i))
-        out.append({"into": into, "other": other, "clues": sorted(found, key=lambda c: ("alias", "sound", "album").index(c["kind"])),
-                    "sure": len(kinds) == 3})
+        order = ("alias", "sound", "album")
+        out.append({"into": into, "other": other, "score": judged.score, "sure": judged.one,
+                    "clues": [c.out() for c in sorted(found, key=lambda c: order.index(c.kind))]})
     return out
-
-
-def _records(n: int) -> str:
-    return "запись" if n % 10 == 1 and n % 100 != 11 else "записи" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else "записей"
 
 
 async def plan(s: AsyncSession, other: int, into: int, groups: list[list[int]]) -> dict[str, Any]:

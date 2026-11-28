@@ -87,6 +87,7 @@ export function TwinCard({ p, busy, onDecide, journal, lit, actions }: {
               <li key={clue.kind} className="flex items-center gap-1.5 rounded-full bg-raised px-3 py-1.5 text-[13px]">
                 <Icon name={CLUE_ICON[clue.kind]} size={14} className="text-ai" />
                 {clue.text}
+                <span className="text-dim">+{clue.weight}</span>
               </li>
             ))}
           </ul>

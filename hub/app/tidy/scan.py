@@ -41,6 +41,7 @@ from app.models import (
     utcnow,
 )
 from app.tidy import ai, kinds, rules, twins
+from app.words import count
 
 log = logging.getLogger(__name__)
 
@@ -69,9 +70,7 @@ def _album_show(a: Album, **more: Any) -> dict[str, Any]:
 
 
 def _tracks_word(n: int) -> str:
-    tail = n % 100
-    word = "трек" if tail % 10 == 1 and tail != 11 else "трека" if 2 <= tail % 10 <= 4 and not 12 <= tail <= 14 else "треков"
-    return f"{n} {word}"
+    return count(n, "трек", "трека", "треков")
 
 
 # ---------------------------------------------------------------- the library, as the steps read it
