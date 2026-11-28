@@ -12,6 +12,7 @@ from __future__ import annotations
 import difflib
 import logging
 from collections import defaultdict
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import func, select
@@ -507,8 +508,25 @@ async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     def off(a: int, b: int) -> bool:
         return (min(a, b), max(a, b)) in pairs_off
 
-    def into_of(a: int, b: int) -> tuple[int, int]:  # the one with more music stays
-        x, y = sorted((a, b), key=lambda i: (-music.get(i, 0), not has_cyrillic(who[i].name), i))
+    # how many of each artist's track titles are written in Cyrillic: which spelling of one artist stays
+    titles: dict[int, tuple[int, int]] = {a: (n, cyr) for a, n, cyr in (await s.execute(
+        select(TrackArtist.artist_id, func.count(), func.count().filter(Track.title.op("~")("[А-Яа-яЁё]")))
+        .join(Track, Track.id == TrackArtist.track_id).group_by(TrackArtist.artist_id))).all()}
+
+    def stays(ids: Iterable[int]) -> list[int]:
+        """The spellings of one artist, the one that stays first. Of a name in Cyrillic and one in Latin letters,
+        the one written as their songs are (most of the titles of all of them): «Земфира», not «Zemfira», though
+        «Zemfira» has more tracks; «Eminem», not the «Эминем» a catalog wrote. Else the one with more music."""
+        ids = list(ids)
+        scripts = {has_cyrillic(who[i].name) for i in ids}
+        n = sum(titles.get(i, (0, 0))[0] for i in ids)
+        cyr = sum(titles.get(i, (0, 0))[1] for i in ids)
+        want = (cyr * 2 >= n) if len(scripts) == 2 and n else None
+        return sorted(ids, key=lambda i: (want is not None and has_cyrillic(who[i].name) != want, -music.get(i, 0),
+                                          not has_cyrillic(who[i].name), i))
+
+    def into_of(a: int, b: int) -> tuple[int, int]:
+        x, y = stays((a, b))
         return x, y
 
     async def offer(into: int, other: int, by: str, sure: bool, why: str) -> int:
@@ -532,7 +550,7 @@ async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     for ids in folded.values():
         if len(ids) < 2:
             continue
-        ordered = sorted(ids, key=lambda i: (-music.get(i, 0), not has_cyrillic(who[i].name), i))
+        ordered = stays(ids)
         into = ordered[0]
         for other in ordered[1:]:
             if off(into, other):

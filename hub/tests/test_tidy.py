@@ -682,3 +682,19 @@ def test_the_ai_s_cyrillic_is_held_to_the_name_it_was_asked_of(was, answer, kept
     from app.tidy.scan import _cyrillic_answer
 
     assert (_cyrillic_answer({"name": answer}, was) == answer) is kept
+
+
+async def test_the_spelling_an_artist_s_songs_are_written_in_stays(env):
+    """«Zemfira» has more tracks, but the songs are Russian: «Земфира» stays. «Эминем» a catalog wrote: «Eminem»
+    stays, his songs being in Latin letters."""
+    c = env["client"]
+    for title in ("Искала", "Хочешь?", "Ариведерчи"):
+        await _add(artist="Zemfira", title=title)
+    await _add(artist="Земфира", title="Небо Лондона")
+    for title in ("Lose Yourself", "Stan"):
+        await _add(artist="Eminem", title=title)
+    for title in ("Mockingbird", "Without Me", "The Real Slim Shady"):
+        await _add(artist="Эминем", title=title)
+    await _scan()
+    pairs = {(p["show"]["name"], p["show"]["into_name"]) for p in await _open(c, "artists")}
+    assert ("Zemfira", "Земфира") in pairs and ("Эминем", "Eminem") in pairs
