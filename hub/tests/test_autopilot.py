@@ -192,3 +192,32 @@ async def test_two_recordings_stay_two_whichever_of_them_would_stay(env, monkeyp
         await s.execute(update(TrackFile).where(TrackFile.track_id == b).values(codec="flac", bitrate_kbps=1411))
     await _scan()
     assert not [p for p in await _open(c, "versions") if p["kind"] == "double"]
+
+
+async def test_the_ai_s_decisions_done_by_itself_are_looked_over_by_a_person(env, monkeypatch):
+    """«Проверить выборочно»: what the AI decided and was done by itself is shown to be looked over; «Верно» takes it
+    off the list. What a rule did is not shown there."""
+    import json
+
+    from app.ai.llm import LLMClient, LLMUsage
+    from app.tidy import ai
+
+    async def call_tool(self, *, system, user_content, tool_name, tool_description, parameters, max_tokens):
+        items = json.loads(user_content.split("Items:\n", 1)[1])
+        return {"items": [{"id": q["id"], "name": "Михаил Круг", "sure": True, "why": "Транслит"}
+                          for q in items if q.get("name") == "Mikhail Krug"]}, LLMUsage(tokens_in=10, tokens_out=5, cost_usd=0.0001)
+
+    monkeypatch.setattr(ai, "available", lambda: True)
+    monkeypatch.setattr(LLMClient, "call_tool", call_tool)
+    c = env["client"]
+    await _add(artist="Mikhail Krug", title="Vladimirskiy central")
+    await _add(artist="Jin", title="Kagerou Days (Official Video)")  # a rule's: not looked over
+    await _trust()
+    await _scan(auto=True)
+    assert (await c.get("/api/tidy")).json()["to_check"] == 1
+    (p,) = (await c.get("/api/tidy/spot-check")).json()
+    assert (p["kind"], p["by"], p["auto"], p["to"]) == ("cyrillic", "ai", True, "Михаил Круг")
+    r = await c.post(f"/api/tidy/proposals/{p['id']}/confirm")
+    assert r.status_code == 200 and r.json()["checked_at"]
+    assert (await c.get("/api/tidy/spot-check")).json() == []
+    assert (await c.get("/api/tidy")).json()["to_check"] == 0

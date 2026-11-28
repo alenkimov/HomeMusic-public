@@ -129,6 +129,18 @@ _TASKS: dict[str, dict[str, Any]] = {
         ),
         "fields": {},
     },
+    "twin": {
+        "prompt": (
+            "Each item is two artists of the library that may be one person (or one band) under two names, with what "
+            "tells it (`clues`: an alias in a name, recordings that sound the same, an album of one name) and a few "
+            "of the tracks and albums of each. Find the ones that are surely one: a stage name and a real name, a "
+            "name and its transliteration, one band written two ways. Clues may mislead: namesakes are common, a "
+            "person and their band are two, a side project is another artist, a featured singer shares a recording "
+            "without being the same artist. Judge by all of it together; leave out the items you think are two, and "
+            "answer with sure=false when you cannot tell."
+        ),
+        "fields": {},
+    },
     "lyrics": {
         "prompt": (
             "Each item is a song's lyrics with some lines marked by their numbers in `suspects`. Find the marked "

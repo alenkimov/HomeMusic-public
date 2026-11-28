@@ -24,6 +24,7 @@ from app.models import TidyProposal, User
 from app.tidy import ai, kinds, scan
 
 router = APIRouter(prefix="/api/tidy", tags=["tidy"])
+SPOT_CHECK = 5  # decisions of the AI shown at a time to be looked over
 
 Section = Literal["names", "twins", "versions", "artists", "lyrics", "imports"]
 
@@ -57,6 +58,7 @@ class TidyOverviewOut(BaseModel):
     done_week: int  # done by itself in the last seven days
     done_areas: list[TidyAreaDoneOut]  # of them, by area
     fused: dict[str, int]  # where the last look-through's fuse stopped it: kind → how many it found
+    to_check: int  # done by itself as the AI judged it, this month, not looked over yet («Проверить выборочно»)
 
 
 class TidyAreaOut(BaseModel):
@@ -108,6 +110,7 @@ class TidyProposalOut(BaseModel):
     decided_by: str | None = None  # who answered; none and `auto` — it was done by itself
     auto: bool = False
     run_id: int | None = None  # the look-through that did it by itself
+    checked_at: datetime | None = None  # done by itself, then looked over and found right
 
 
 class AcceptSureIn(BaseModel):
@@ -261,7 +264,7 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
         out.append(TidyProposalOut(
             id=p.id, kind=p.kind, section=p.section, subject_type=p.subject_type, subject_id=p.subject_id, was=was,
             to=to, show=show, by=p.by, sure=p.sure, why=p.why, state=p.state, decided_at=p.decided_at,
-            decided_by=who.get(p.decided_by), auto=p.auto, run_id=p.run_id))
+            decided_by=who.get(p.decided_by), auto=p.auto, run_id=p.run_id, checked_at=p.checked_at))
     return out
 
 
@@ -316,6 +319,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         .group_by(TidyProposal.kind))).all())
     done_areas = [TidyAreaDoneOut(id=area, title=title, count=n) for area, (title, area_kinds) in autopilot.AREAS.items()
                   if (n := sum(done_by_kind.get(k, 0) for k in area_kinds))]
+    to_check = await s.scalar(select(func.count(TidyProposal.id)).where(_to_check())) or 0
     last = (await s.execute(select(TidyRun).where(TidyRun.finished_at.is_not(None))
                             .order_by(TidyRun.id.desc()).limit(1))).scalar_one_or_none()
     status = await scan.status(s)
@@ -327,7 +331,8 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         running=await scan.running(s), can_scan=user.is_admin,
         ai=TidyAiOut(state=state, spent_usd=round(spent, 4), limit_usd=limit),
         sections=sections, total=sum(x.count for x in sections),
-        done_week=sum(x.count for x in done_areas), done_areas=done_areas, fused=dict(last.fused) if last else {})
+        done_week=sum(x.count for x in done_areas), done_areas=done_areas, fused=dict(last.fused) if last else {},
+        to_check=to_check)
 
 
 @router.get("/proposals", response_model=list[TidyProposalOut])
@@ -463,6 +468,41 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
         after.playlists |= done.playlists or set()
     await _done(s, user, after)
     return AcceptSureOut(accepted=accepted, failed=failed)
+
+
+def _to_check():
+    """What was done by itself as the AI judged it, in the last thirty days, standing and not looked over."""
+    from datetime import timedelta
+
+    from app.models import utcnow
+
+    return (TidyProposal.auto & (TidyProposal.by == "ai") & (TidyProposal.state == "accepted")
+            & TidyProposal.checked_at.is_(None) & (TidyProposal.decided_at >= utcnow() - timedelta(days=30)))
+
+
+@router.get("/spot-check", response_model=list[TidyProposalOut])
+async def spot_check(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    """«Проверить выборочно»: a few of the AI's decisions done by itself, picked at random — a person looks them over
+    («Верно», or «Откатить»), and the AI's work is trusted as far as it is found right."""
+    rows = list((await s.execute(select(TidyProposal).where(_to_check(), _mine(user))
+                                 .order_by(func.random()).limit(SPOT_CHECK))).scalars())
+    return await _out(s, user, rows)
+
+
+@router.post("/proposals/{proposal_id}/confirm", response_model=TidyProposalOut)
+async def confirm(proposal_id: int, user: User = Depends(current_user),
+                  s: AsyncSession = Depends(get_session, scope="function")):
+    """«Верно»: a decision done by itself, looked over and found right."""
+    from app.models import utcnow
+
+    p = await _proposal(s, proposal_id, user)
+    if not (p.auto and p.state == "accepted"):
+        raise HTTPException(409, "Это не решение, сделанное само")
+    p.checked_at = p.checked_at or utcnow()
+    await s.commit()
+    bus.broadcast("tidy", {"kind": "decided"})
+    (out,) = await _out(s, user, [p])
+    return out
 
 
 @router.get("/trust", response_model=TidyTrustOut)

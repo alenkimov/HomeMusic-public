@@ -667,3 +667,18 @@ async def test_tidy_answers_two_artists_as_their_window_does(env):
     assert len(await _open(c, section)) == 3
     assert (await c.post(f"/api/tidy/proposals/{by[ids[0]]}/project")).status_code == 200
     assert (await c.post(f"/api/tidy/proposals/{by[ids[2]]}/accept")).status_code == 200
+
+
+@pytest.mark.parametrize(("was", "answer", "kept"), [
+    ("Rozovoye vino", "Розовое вино", True),
+    ("Splean", "Сплин", True),  # the least alike of the true ones
+    ("Kaspiyskiy Gruz", "Каспийский груз", True),
+    ("TAXI", "ОБЛАДАЕТ", False),  # the AI put the artist's name in the track's place, sure of it
+    ("My Street", "Пабло", False),
+    ("Love", "Любовь", False),  # a translation is not the name written in Cyrillic
+    ("Kino", "Kino", False),  # nothing in Cyrillic
+])
+def test_the_ai_s_cyrillic_is_held_to_the_name_it_was_asked_of(was, answer, kept):
+    from app.tidy.scan import _cyrillic_answer
+
+    assert (_cyrillic_answer({"name": answer}, was) == answer) is kept

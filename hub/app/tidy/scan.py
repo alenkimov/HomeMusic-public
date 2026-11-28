@@ -133,9 +133,24 @@ async def _titles(s: AsyncSession) -> int:
     return n
 
 
+# How alike the AI's Cyrillic and the Latin it was asked of read in Latin letters, at the least (rapidfuzz ratio).
+# Measured: transliterations read 73–100 alike («Splean» / «Сплин» the least of them, most 100), what is not one — the
+# artist's name put in a track's place, a translation («Love» / «Любовь») — 60 at the most.
+SAME_READING = 70
+
+
 def _cyrillic_answer(item: dict[str, Any], was: str) -> str | None:
+    """The AI's Cyrillic for a name, if it is that name written so: the two read alike in Latin letters
+    (`SAME_READING`). The AI has answered a track with its artist's name, sure of it — a rule holds it to the task."""
+    from rapidfuzz import fuzz
+
     name = " ".join(str(item.get("name") or "").split())
-    return name if name and has_cyrillic(name) and name != was else None
+    if not name or not has_cyrillic(name) or name == was:
+        return None
+    if fuzz.ratio(artists_.fold(name), artists_.fold(was)) < SAME_READING:
+        log.info("tidy: the AI's «%s» for «%s» is not that name written in Cyrillic: left out", name, was)
+        return None
+    return name
 
 
 async def _cyrillic(s: AsyncSession, budget: ai.Budget) -> int:
@@ -381,33 +396,92 @@ def _file_word(f: TrackFile) -> str:
 # ---------------------------------------------------------------- one person under two names
 
 
-async def _twins(s: AsyncSession) -> int:
-    """One person under two names, with their albums and tracks (`app/tidy/twins.py`): one case each. The plain
-    question of joining the two (section «Исполнители»), where it was open, is the case's now."""
+async def _sample(s: AsyncSession, artist_ids: set[int], n: int = 5) -> dict[int, dict[str, list[str]]]:
+    """A few of each artist's tracks and albums by name: what the AI is shown to tell who they are."""
+    out: dict[int, dict[str, list[str]]] = {i: {"tracks": [], "albums": []} for i in artist_ids}
+    if not artist_ids:
+        return out
+    for artist_id, title in (await s.execute(select(TrackArtist.artist_id, Track.title).join(Track, Track.id == TrackArtist.track_id)
+                                             .where(TrackArtist.artist_id.in_(artist_ids)).order_by(Track.id))).all():
+        if len(out[artist_id]["tracks"]) < n:
+            out[artist_id]["tracks"].append(title)
+    for artist_id, title in (await s.execute(select(AlbumArtist.artist_id, Album.title).join(Album, Album.id == AlbumArtist.album_id)
+                                             .where(AlbumArtist.artist_id.in_(artist_ids)).order_by(Album.id))).all():
+        if len(out[artist_id]["albums"]) < n:
+            out[artist_id]["albums"].append(title)
+    return out
+
+
+async def _twins(s: AsyncSession, budget: ai.Budget | None) -> int:
+    """One person under two names, with their albums and tracks (`app/tidy/twins.py`): one case each. A case the
+    rule is sure of is the rule's; one it would ask about is the AI's to judge first, from the clues and a few tracks
+    and albums of each — sure, it is the AI's sure answer (done by itself where «Доверие» lets it); else a person is
+    asked, the AI's word beside. A case found before the AI could be asked is judged so too while it is open. The
+    plain question of joining the two (section «Исполнители»), where it was open, is the case's now."""
     from sqlalchemy import delete, or_
 
     from app.library import acoustic
 
     busy = await _busy(s, "twins")
     music = await _music_counts(s)
-    n = 0
+    cases = []
     for case in await twins.find(s, await acoustic.doubles(budget=0), music):
         into, other = case["into"], case["other"]
-        if ("artist", other) in busy or ("artist", into) in busy:
+        if ("artist", into) in busy:
             continue
+        open_case = (await s.execute(select(TidyProposal).where(
+            TidyProposal.kind == "twin", TidyProposal.state == "open", TidyProposal.subject_id == other,
+            TidyProposal.to_json["into"].as_integer() == into))).scalar_one_or_none()
+        if ("artist", other) in busy and (open_case is None or open_case.sure or open_case.by == "ai"):
+            continue  # asked already, and nothing left to judge of it
         busy |= {("artist", other), ("artist", into)}
-        a, b = await s.get(Artist, other), await s.get(Artist, into)
+        cases.append((case, open_case))
+    if not cases:
+        return 0
+    who = {a.id: a for a in (await s.execute(select(Artist).where(
+        Artist.id.in_({i for c, _ in cases for i in (c["into"], c["other"])})))).scalars()}
+
+    judged: dict[int, dict] = {}
+    declined: set[int] = set()
+    doubtful = [k for k, (c, _) in enumerate(cases) if not c["sure"]]
+    if budget is not None and doubtful:
+        sample = await _sample(s, {i for k in doubtful for i in (cases[k][0]["into"], cases[k][0]["other"])})
+        questions = [{"id": k, "a": who[c["other"]].name, "a_tracks": sample[c["other"]]["tracks"],
+                      "a_albums": sample[c["other"]]["albums"], "b": who[c["into"]].name,
+                      "b_tracks": sample[c["into"]]["tracks"], "b_albums": sample[c["into"]]["albums"],
+                      "clues": [x["text"] for x in c["clues"]]}
+                     for k in doubtful for c in [cases[k][0]]]
+        judged = {item["id"]: item for item in await ai.ask(s, budget, "twin", questions)}
+        # asked and left out: the AI thinks they are two, or cannot tell (a call that failed is not asked: it stays)
+        unanswered = {q["id"] for q in await ai.unasked(s, "twin", questions)}
+        declined = {k for k in doubtful if k not in judged and k not in unanswered}
+
+    n = 0
+    for k, (case, open_case) in enumerate(cases):
+        into, other = case["into"], case["other"]
+        said = "; ".join(c["text"] for c in case["clues"])
+        by, sure, why = "rule", case["sure"], said
+        if k in judged:
+            by, sure = "ai", bool(judged[k].get("sure"))
+            why = str(judged[k].get("why") or "Похоже, один человек")
+        elif k in declined:
+            why = f"{said}. ИИ не подтвердил, что это один человек"
+        if open_case is not None:  # found before: judged now, the question stays the one asked
+            open_case.by, open_case.sure, open_case.why = by, sure, why[:300]
+            continue
+        a, b = who[other], who[into]
         made = await kinds.offer(
             s, kind="twin", subject_type="artist", subject_id=other, was={"apart": True}, to={"into": into},
             show={"what": "Исполнитель", "name": a.name, "line": _tracks_word(music.get(other, 0)), "artist_id": other,
                   "into_name": b.name, "into_line": _tracks_word(music.get(into, 0)), "clues": case["clues"]},
-            by="rule", sure=case["sure"], why="; ".join(c["text"] for c in case["clues"]))
+            by=by, sure=sure, why=why)
         if made:
             await s.execute(delete(TidyProposal).where(
                 TidyProposal.kind == "artist", TidyProposal.state == "open",
                 or_((TidyProposal.subject_id == other) & (TidyProposal.to_json["into"].as_integer() == into),
                     (TidyProposal.subject_id == into) & (TidyProposal.to_json["into"].as_integer() == other))))
             n += 1
+    await s.flush()
     return n
 
 
@@ -669,8 +743,8 @@ async def request(s: AsyncSession) -> bool:
 
 # the steps of the look-through, each with the area of «Доверие» it looks for (`autopilot.AREAS`): an area not to be
 # touched is not looked for
-_RULE_STEPS = ((_titles, "titles"), (_twins, "artists"), (_doubles, "doubles"), (_listen, "doubles"))
-_AI_STEPS = ((_versions, "versions"), (_artists, "artists"), (_lyrics, "lyrics"), (_uncensor, "lyrics"))
+_RULE_STEPS = ((_titles, "titles"), (_doubles, "doubles"), (_listen, "doubles"))
+_AI_STEPS = ((_twins, "artists"), (_versions, "versions"), (_artists, "artists"), (_lyrics, "lyrics"), (_uncensor, "lyrics"))
 
 
 async def run() -> dict[str, Any]:

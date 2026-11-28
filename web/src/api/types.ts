@@ -1872,6 +1872,8 @@ export interface TidyOverviewOut {
   done_areas: { id: string; title: string; count: number }[];
   /** where the last look-through's fuse stopped it: kind → how many it found */
   fused: Record<string, number>;
+  /** done by itself as the AI judged it, this month, not looked over yet («Проверить выборочно») */
+  to_check: number;
 }
 
 export type TidyLevel = 'auto' | 'ask' | 'off';
@@ -2001,6 +2003,8 @@ export interface TidyProposalOut {
   auto: boolean;
   /** the look-through that did it by itself */
   run_id: number | null;
+  /** done by itself, then looked over and found right («Верно») */
+  checked_at: string | null;
 }
 
 // --- «Резервные копии» (hub/app/api/backup.py) -----------------------------------------------------------------

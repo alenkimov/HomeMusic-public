@@ -166,6 +166,17 @@ def _jpeg(color: tuple[int, int, int], quality: int) -> bytes:
     return out.getvalue()
 
 
+async def _deco() -> None:
+    """DECO*27 and «デコニーナ (DECO*27)»: an alias, and one live album named in two languages — a case the rule
+    would ask about (no recording compared)."""
+    await _album("DecoMiku LIVE starring Hatsune Miku", "DECO*27", ["Reunion", "Android Girl", "Ghost Rule"],
+                 [77, 210, 209], _jpeg((40, 160, 220), 90))
+    await _album("Hello", "DECO*27", ["Hello", "Vampire", "Rabbit Hole"], [180, 190, 200])  # more music: the one who stays
+    await _album("デコミク LIVE starring 初音ミク『Hello』", "デコニーナ (DECO*27)",
+                 ["Reunion", "アンドロイドガール", "ゴーストルール"], [78, 211, 210], _jpeg((40, 160, 220), 60))
+    await _album("Another", "デコニーナ (DECO*27)", ["Other", "More"], [100, 120], _jpeg((200, 30, 30), 90))  # not that one
+
+
 async def test_an_album_named_in_another_language_is_the_same_by_its_tracks_and_cover(env, monkeypatch):
     """One release under both names, each catalog naming it its own way: as many tracks, each as long as the one
     in its place, under one cover (compressed otherwise) — it is the same album; another cover, and it is not."""
@@ -176,15 +187,82 @@ async def test_an_album_named_in_another_language_is_the_same_by_its_tracks_and_
 
     monkeypatch.setattr(acoustic, "doubles", doubles)
     c = env["client"]
-    await _album("DecoMiku LIVE starring Hatsune Miku", "DECO*27", ["Reunion", "Android Girl", "Ghost Rule"],
-                 [77, 210, 209], _jpeg((40, 160, 220), 90))
-    await _album("Hello", "DECO*27", ["Hello", "Vampire", "Rabbit Hole"], [180, 190, 200])  # more music: the one who stays
-    await _album("デコミク LIVE starring 初音ミク『Hello』", "デコニーナ (DECO*27)",
-                         ["Reunion", "アンドロイドガール", "ゴーストルール"], [78, 211, 210], _jpeg((40, 160, 220), 60))
-    await _album("Another", "デコニーナ (DECO*27)", ["Other", "More"], [100, 120], _jpeg((200, 30, 30), 90))  # not that one
+    await _deco()
     await _scan()
     (p,) = await _open(c, "twins")
     assert [k["kind"] for k in p["show"]["clues"]] == ["alias", "album"]
     assert "те же треки по длительности и обложка" in p["show"]["clues"][1]["text"]
     (pair,) = p["show"]["case"]["albums"]
     assert (pair["source"]["title"], pair["target"]["title"]) == ("デコミク LIVE starring 初音ミク『Hello』", "DecoMiku LIVE starring Hatsune Miku")
+
+
+def _the_ai(monkeypatch, answer):
+    """The AI faked: `answer(question)` -> an answer item or None (left out); a raise — the call failed."""
+    import json
+
+    from app.ai.llm import LLMClient, LLMUsage
+    from app.library import acoustic
+    from app.tidy import ai
+
+    async def doubles(s=None, *, budget=None):
+        return []
+
+    async def call_tool(self, *, system, user_content, tool_name, tool_description, parameters, max_tokens):
+        items = json.loads(user_content.split("Items:\n", 1)[1])
+        # the twin questions only (they carry the clues): the other tasks of the look-through find nothing here
+        out = [a for q in items if "clues" in q and (a := answer(q)) is not None]
+        return {"items": out}, LLMUsage(tokens_in=100, tokens_out=10, cost_usd=0.0001)
+
+    monkeypatch.setattr(acoustic, "doubles", doubles)
+    monkeypatch.setattr(ai, "available", lambda: True)
+    monkeypatch.setattr(LLMClient, "call_tool", call_tool)
+
+
+async def test_a_case_the_rule_doubts_and_the_ai_is_sure_of_is_done_by_itself(env, monkeypatch):
+    from app.db import session_scope
+    from app.models import Artist
+    from tests.test_autopilot import _trust
+
+    asked = []
+
+    def answer(q):
+        asked.append(q)
+        return {"id": q["id"], "sure": True, "why": "Псевдоним и тот же концертный альбом"}
+
+    _the_ai(monkeypatch, answer)
+    await _deco()
+    await _trust()
+    await _scan(auto=True)
+    (q,) = asked
+    assert (q["a"], q["b"]) == ("デコニーナ (DECO*27)", "DECO*27") and "Reunion" in q["a_tracks"] and q["clues"]
+    async with session_scope() as s:
+        other = (await s.execute(Artist.__table__.select().where(Artist.name == "デコニーナ (DECO*27)"))).one()
+        assert other.merged_into_id is not None
+    (done,) = [p for p in (await env["client"].get("/api/tidy/journal")).json() if p["kind"] == "twin"]
+    assert (done["by"], done["auto"], done["why"]) == ("ai", True, "Псевдоним и тот же концертный альбом")
+
+
+async def test_a_case_the_ai_does_not_confirm_waits_for_a_person_with_its_word(env, monkeypatch):
+    from tests.test_autopilot import _trust
+
+    _the_ai(monkeypatch, lambda q: None)
+    await _deco()
+    await _trust()
+    await _scan(auto=True)
+    (p,) = await _open(env["client"], "twins")
+    assert (p["by"], p["sure"]) == ("rule", False) and p["why"].endswith("ИИ не подтвердил, что это один человек")
+
+
+async def test_a_case_the_ai_could_not_be_asked_of_says_nothing_of_it(env, monkeypatch):
+    from app.ai.llm import LLMError
+    from tests.test_autopilot import _trust
+
+    def answer(q):
+        raise LLMError("Cloudflare не ответил")
+
+    _the_ai(monkeypatch, answer)
+    await _deco()
+    await _trust()
+    await _scan(auto=True)
+    (p,) = await _open(env["client"], "twins")
+    assert "ИИ" not in p["why"]  # not asked: nothing said of what it thinks

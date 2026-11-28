@@ -65,6 +65,11 @@ function Summary({ o }: { o: TidyOverviewOut }) {
         ) : (
           <span className="text-[13px] text-dim">Пока ничего — журнал покажет, что сделано</span>
         )}
+        {o.to_check > 0 && (
+          <span className="text-[13px] font-semibold text-info">
+            Проверить выборочно: {o.to_check} {plural(o.to_check, ['решение', 'решения', 'решений'])} ИИ ›
+          </span>
+        )}
       </Link>
       <div className="flex flex-col gap-2 rounded-2xl bg-raised/60 p-4">
         <span className="flex items-center gap-2 text-[14px] text-muted">
@@ -738,6 +743,55 @@ const WHO: { value: Who; label: string; test: (p: TidyProposalOut) => boolean }[
   { value: 'person', label: 'Ответили вы', test: (p) => !p.auto },
 ];
 
+/** «Проверить выборочно»: a few of the AI's decisions done by itself, at random — each looked over: «Верно» takes it
+ * off the list, «Откатить» (on the card) takes it back. Found right as far as they are, the AI is trusted so. */
+function SpotCheck({ onChange }: { onChange: () => void }) {
+  const res = useAsync((s) => api.tidySpotCheck(s), []);
+  const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  useEffect(() => { if (res.data) setRows(res.data); }, [res.data]);
+  const cards = useTrackCards(rows);
+  const shown = rows ?? [];
+  if (!shown.length) return null;
+  const drop = (id: number) => setRows((xs) => (xs ?? []).filter((x) => x.id !== id));
+  const confirm = async (p: TidyProposalOut) => {
+    setBusy(p.id);
+    const ok = await attempt(() => api.tidyConfirm(p.id));
+    setBusy(null);
+    if (ok) {
+      drop(p.id);
+      onChange();
+    }
+  };
+  const decide = async (p: TidyProposalOut, what: TidyDecision) => {
+    setBusy(p.id);
+    const next = await attempt(() => api.tidyDecide(p.id, what), 'Откачено');
+    setBusy(null);
+    if (next) {
+      drop(p.id);
+      onChange();
+    }
+  };
+  return (
+    <section aria-label="Проверить выборочно" className="mx-2 mt-3 rounded-2xl bg-info/10 p-2 lg:mx-4">
+      <div className="flex flex-wrap items-baseline gap-2 px-2 pb-2 pt-1">
+        <h2 className="flex-1 text-[16px] font-semibold">Проверить выборочно — {shown.length} {plural(shown.length, ['решение', 'решения', 'решений'])} ИИ</h2>
+        <span className="text-[13px] text-muted">что верно — «Верно», что нет — «Откатить»</span>
+      </div>
+      <ul className="space-y-2">
+        {shown.map((p) => (
+          <li key={p.id} className="space-y-1">
+            <ProposalCard p={p} journal busy={busy === p.id} onDecide={(what) => void decide(p, what)} cards={cards} />
+            <div className="flex justify-end px-2">
+              <Button small variant="primary" busy={busy === p.id} onClick={() => void confirm(p)}>Верно</Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** The latest look-throughs that did something by themselves: when, how much, of what; «Откатить всю проверку». */
 function Runs({ canUndo, onUndone }: { canUndo: boolean; onUndone: () => void }) {
   const res = useAsync((s) => api.tidyRuns(s), []);
@@ -821,6 +875,7 @@ export function TidyJournalPage() {
         <Empty icon="history" title="Пока ничего не решено" text="Здесь появится всё, что примут или отклонят в «Наведении порядка»." />
       ) : (
         <div className="max-w-4xl">
+          <SpotCheck onChange={() => first.reload(true)} />
           <Runs canUndo={!!trust.data?.can_edit} onUndone={() => first.reload(true)} />
           <div className="px-4 pt-4 lg:px-6">
             <Segmented<Who> label="Кто решил" value={who} onChange={setWho}

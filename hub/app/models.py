@@ -1388,6 +1388,7 @@ class TidyProposal(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     auto: Mapped[bool] = mapped_column(Boolean, default=False)  # done by the look-through itself, nobody asked
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime)  # done by itself, then looked over: «Верно»
     run_id: Mapped[int | None] = mapped_column(ForeignKey("tidy_runs.id", ondelete="SET NULL"), index=True)
     # whose question it is: one of the library, everybody's (None), or one of a listener's own (a match of their
     # transfer to look over, «import_match»): shown to them alone
