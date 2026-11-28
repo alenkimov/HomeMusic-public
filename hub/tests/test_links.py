@@ -45,7 +45,8 @@ async def test_ids_come_from_imports_and_the_source_map_and_stay(client):
 
     a = await add_track("a", ref="dz:111", source_url="https://www.youtube.com/watch?v=D3gOdoFWCdY")
     b = await add_track("b", source_url="https://soundcloud.com/x/y")
-    await add_track("c", source_url="https://ru.hitmoz.org/song/1")
+    await add_track("c", source="hitmoz", source_url="https://ru.hitmoz.org/song/1")
+    await add_track("d", source="yandex", source_url="https://music.yandex.ru/album/7/track/8")
     async with session_scope() as s:
         user = (await s.execute(select(User))).scalars().first()
         imp = Import(user_id=user.id, source="spotify", method="link", status="preview")
@@ -72,8 +73,11 @@ async def test_ids_come_from_imports_and_the_source_map_and_stay(client):
     # Local Spotify tracks have no catalog link. External audio pages are still tracked by service.
     r = (await client.get("/api/links", params={"nd_song_id": "b"})).json()
     assert r["links"] == [{"service": "soundcloud", "title": "SoundCloud", "url": "https://soundcloud.com/x/y"}]
+    # the page a file was downloaded from is the track's on that service too
     r = (await client.get("/api/links", params={"nd_song_id": "c"})).json()
-    assert r["links"] == []
+    assert r["links"] == [{"service": "hitmoz", "title": "hitmoz", "url": "https://ru.hitmoz.org/song/1"}]
+    r = (await client.get("/api/links", params={"nd_song_id": "d"})).json()
+    assert r["links"] == [{"service": "yandex", "title": "Яндекс Музыка", "url": "https://music.yandex.ru/album/7/track/8"}]
 
     # a catalog track that is not in the library
     r = (await client.get("/api/links", params={"ref": "dz:999"})).json()

@@ -19,17 +19,17 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.library.files import main_of
+from app.library import files
 from app.library.tracks import dz_id
 from app.models import Track, TrackIsrc, TrackLink, utcnow
 
 log = logging.getLogger(__name__)
 
 TITLES = {"spotify": "Spotify", "yandex": "Яндекс Музыка", "ytm": "YouTube Music", "deezer": "Deezer",
-          "youtube": "YouTube", "soundcloud": "SoundCloud"}
+          "youtube": "YouTube", "soundcloud": "SoundCloud", "hitmoz": "hitmoz", "hitmos_fm": "hitmos.fm"}
 URLS = {"spotify": "https://open.spotify.com/track/{}", "yandex": "https://music.yandex.ru/track/{}",
         "ytm": "https://music.youtube.com/watch?v={}", "deezer": "https://www.deezer.com/track/{}"}
-ORDER = ["spotify", "yandex", "ytm", "deezer", "youtube", "soundcloud"]
+ORDER = ["spotify", "yandex", "ytm", "deezer", "youtube", "soundcloud", "hitmoz", "hitmos_fm"]
 YOUTUBE_ID = re.compile(r"(?:youtube\.com/watch\?(?:.*&)?v=|youtu\.be/)([\w-]{11})")
 
 # Copy provider IDs from matched import rows. Local tracks have synthetic IDs and no catalog link.
@@ -96,16 +96,33 @@ async def of_track(s: AsyncSession, track: Track) -> dict[str, Any]:
         ids["deezer"] = str(dz_id(track.ref))
     if spotify:
         ids["spotify"] = spotify
+    return of_ids(ids, await _of_files(s, track.id, ids),
+                  open_url(deezer=ids.get("deezer"), isrc=track.isrc, spotify=ids.get("spotify"),
+                           artist=track.artist, title=track.title, album=track.album,
+                           version_label=await label_of(s, track.id)) or "")
+
+
+async def _of_files(s: AsyncSession, track_id: int, ids: dict[str, str]) -> dict[str, str]:
+    """Where the track's files were downloaded from (the main one first): Yandex Music (when no id of it is known
+    else), YouTube, SoundCloud, hitmoz, hitmos.fm — the very page."""
     urls: dict[str, str] = {}
-    file = await main_of(s, track.id)
-    src = (file.source_url if file else None) or ""
-    if m := YOUTUBE_ID.search(src):  # the upload the file is from
-        urls["youtube"] = f"https://www.youtube.com/watch?v={m.group(1)}"
-    elif "soundcloud.com/" in src:
-        urls["soundcloud"] = src
-    return of_ids(ids, urls, open_url(deezer=ids.get("deezer"), isrc=track.isrc, spotify=ids.get("spotify"),
-                                      artist=track.artist, title=track.title, album=track.album,
-                                      version_label=await label_of(s, track.id)) or "")
+    for file in await files.of_track(s, track_id):
+        src = file.source_url or ""
+        if not src.startswith("https://"):
+            continue
+        if m := YOUTUBE_ID.search(src):
+            service, url = "youtube", f"https://www.youtube.com/watch?v={m.group(1)}"
+        elif "soundcloud.com/" in src:
+            service, url = "soundcloud", src
+        elif "music.yandex." in src:
+            service, url = "yandex", src
+        elif file.source in ("hitmoz", "hitmos_fm"):
+            service, url = file.source, src
+        else:
+            continue
+        if service not in ids:
+            urls.setdefault(service, url)
+    return urls
 
 
 async def spotify_id(s: AsyncSession, *, track: Track | None = None, ref: str | None = None) -> str | None:
