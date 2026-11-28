@@ -1328,10 +1328,26 @@ class ArtistReleaseCheck(Base):
     picture_url: Mapped[str | None] = mapped_column(String(512))  # the artist's photo, as the catalog gave it
 
 
+class TidyRun(Base):
+    """One look-through of «Наведение порядка» (app/tidy/scan.py): when, what it found, what it did by itself
+    (`app/tidy/autopilot.py`) — and where the fuse stopped it (`fused`: kind → how many it found, more than one
+    look-through is let do of a kind). What it did is taken back as one (its proposals, `TidyProposal.run_id`)."""
+
+    __tablename__ = "tidy_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    found: Mapped[int] = mapped_column(Integer, default=0)
+    done: Mapped[int] = mapped_column(Integer, default=0)
+    fused: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
 class TidyProposal(Base):
     """A change «Наведение порядка» offers (app/tidy): to put a name right, to join two tracks as versions, two
-    artists as one, to drop a file twice there or the lines of a text that are not the song. Nothing is changed
-    until somebody accepts it, and an accepted one can be taken back (`undo_json`: what it takes).
+    artists as one, to drop a file twice there or the lines of a text that are not the song. A sure one is done by
+    the look-through itself where «Доверие» lets it (`auto`, `run_id`: which look-through); the rest wait for
+    somebody to accept them. An accepted one can be taken back (`undo_json`: what it takes).
 
     `key` is the question itself — the kind, the subject and what it is and would be: one asked and answered (even
     «нет») is not asked again, and a subject that has changed since is a new question."""
@@ -1356,6 +1372,8 @@ class TidyProposal(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    auto: Mapped[bool] = mapped_column(Boolean, default=False)  # done by the look-through itself, nobody asked
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("tidy_runs.id", ondelete="SET NULL"), index=True)
     # whose question it is: one of the library, everybody's (None), or one of a listener's own (a match of their
     # transfer to look over, «import_match»): shown to them alone
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)

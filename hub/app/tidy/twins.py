@@ -48,9 +48,10 @@ ALBUM_WEIGHT = {"title": 2, "title+cover": 3, "tracks+cover": 3}
 
 
 def better(f: TrackFile | None, t: Track) -> tuple:
-    """Which of the files of one recording plays when their tracks are one: the better sound, then one in an
-    album, then the older track."""
-    return (rank(f.codec, f.bitrate_kbps) or 0 if f else -1, t.album_id is not None, -t.id)
+    """Which of the files of one recording plays when their tracks are one: the one without censorship (always —
+    the library is listened to as the songs were sung), then the better sound, then one in an album, then the older
+    track."""
+    return (t.explicit is True, rank(f.codec, f.bitrate_kbps) or 0 if f else -1, t.album_id is not None, -t.id)
 
 
 def _pair(a: int, b: int) -> tuple[int, int]:

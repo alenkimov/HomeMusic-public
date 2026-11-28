@@ -41,13 +41,54 @@ class TidyAiOut(BaseModel):
     limit_usd: float
 
 
+class TidyAreaDoneOut(BaseModel):
+    id: str  # an area of «Доверие» (`autopilot.AREAS`)
+    title: str
+    count: int
+
+
 class TidyOverviewOut(BaseModel):
     checked_at: datetime | None = None
     running: bool
     can_scan: bool
     ai: TidyAiOut
     sections: list[TidySectionOut]
-    total: int
+    total: int  # waiting for an answer
+    done_week: int  # done by itself in the last seven days
+    done_areas: list[TidyAreaDoneOut]  # of them, by area
+    fused: dict[str, int]  # where the last look-through's fuse stopped it: kind → how many it found
+
+
+class TidyAreaOut(BaseModel):
+    id: str
+    title: str
+    level: Literal["auto", "ask", "off"]
+
+
+class TidyTrustOut(BaseModel):
+    areas: list[TidyAreaOut]
+    fuse: int
+    can_edit: bool
+
+
+class TidyTrustIn(BaseModel):
+    levels: dict[str, Literal["auto", "ask", "off"]]
+    fuse: int
+
+
+class TidyRunOut(BaseModel):
+    id: int
+    started_at: datetime
+    finished_at: datetime | None = None
+    found: int
+    done: int  # done by itself
+    kinds: dict[str, int]  # of them, by kind, still accepted
+    fused: dict[str, int]
+
+
+class TidyRunRevertOut(BaseModel):
+    reverted: int
+    failed: int
 
 
 class TidyProposalOut(BaseModel):
@@ -64,7 +105,9 @@ class TidyProposalOut(BaseModel):
     why: str
     state: str
     decided_at: datetime | None = None
-    decided_by: str | None = None
+    decided_by: str | None = None  # who answered; none and `auto` — it was done by itself
+    auto: bool = False
+    run_id: int | None = None  # the look-through that did it by itself
 
 
 class AcceptSureIn(BaseModel):
@@ -218,7 +261,7 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
         out.append(TidyProposalOut(
             id=p.id, kind=p.kind, section=p.section, subject_type=p.subject_type, subject_id=p.subject_id, was=was,
             to=to, show=show, by=p.by, sure=p.sure, why=p.why, state=p.state, decided_at=p.decided_at,
-            decided_by=who.get(p.decided_by)))
+            decided_by=who.get(p.decided_by), auto=p.auto, run_id=p.run_id))
     return out
 
 
@@ -262,6 +305,19 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
     albums = await split_waiting(s, user)
     sections = [TidySectionOut(id=sec, title=kinds.TITLES[sec], count=albums if sec == "albums" else counts.get(sec, (0, 0))[0],
                                sure=0 if sec == "albums" else counts.get(sec, (0, 0))[1]) for sec in kinds.SECTIONS]
+    from datetime import timedelta
+
+    from app.models import TidyRun, utcnow
+    from app.tidy import autopilot
+
+    done_by_kind = dict((await s.execute(
+        select(TidyProposal.kind, func.count(TidyProposal.id)).where(
+            TidyProposal.auto, TidyProposal.state == "accepted", TidyProposal.decided_at >= utcnow() - timedelta(days=7))
+        .group_by(TidyProposal.kind))).all())
+    done_areas = [TidyAreaDoneOut(id=area, title=title, count=n) for area, (title, area_kinds) in autopilot.AREAS.items()
+                  if (n := sum(done_by_kind.get(k, 0) for k in area_kinds))]
+    last = (await s.execute(select(TidyRun).where(TidyRun.finished_at.is_not(None))
+                            .order_by(TidyRun.id.desc()).limit(1))).scalar_one_or_none()
     status = await scan.status(s)
     spent = await ai.spent(s)
     limit = get_settings().tidy_ai_usd_month
@@ -270,7 +326,8 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         checked_at=datetime.fromisoformat(status["checked_at"]) if status.get("checked_at") else None,
         running=await scan.running(s), can_scan=user.is_admin,
         ai=TidyAiOut(state=state, spent_usd=round(spent, 4), limit_usd=limit),
-        sections=sections, total=sum(x.count for x in sections))
+        sections=sections, total=sum(x.count for x in sections),
+        done_week=sum(x.count for x in done_areas), done_areas=done_areas, fused=dict(last.fused) if last else {})
 
 
 @router.get("/proposals", response_model=list[TidyProposalOut])
@@ -404,6 +461,59 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
         after.playlists |= done.playlists or set()
     await _done(s, user, after)
     return AcceptSureOut(accepted=accepted, failed=failed)
+
+
+@router.get("/trust", response_model=TidyTrustOut)
+async def get_trust(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    """«Доверие»: what is done by itself, asked about, or not looked for — by area; and the fuse."""
+    from app.tidy import autopilot
+
+    level = await autopilot.trust(s)
+    return TidyTrustOut(areas=[TidyAreaOut(id=area, title=title, level=level.levels[area])
+                               for area, (title, _) in autopilot.AREAS.items()],
+                        fuse=level.fuse, can_edit=user.is_admin)
+
+
+@router.put("/trust", response_model=TidyTrustOut)
+async def put_trust(body: TidyTrustIn, user: User = Depends(admin_user),
+                    s: AsyncSession = Depends(get_session, scope="function")):
+    from app.tidy import autopilot
+
+    try:
+        await autopilot.set_trust(s, autopilot.Trust(levels=dict(body.levels), fuse=body.fuse))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    await s.commit()
+    bus.broadcast("tidy", {"kind": "trust"})
+    return await get_trust(user, s)
+
+
+@router.get("/runs", response_model=list[TidyRunOut])
+async def runs(limit: int = Query(20, ge=1, le=100), user: User = Depends(current_user),
+               s: AsyncSession = Depends(get_session, scope="function")):
+    """The latest look-throughs, and what each did by itself (still standing) by kind."""
+    from app.models import TidyRun
+
+    rows = list((await s.execute(select(TidyRun).order_by(TidyRun.id.desc()).limit(limit))).scalars())
+    by_run: dict[int, dict[str, int]] = {}
+    if rows:
+        for run_id, kind, n in (await s.execute(
+                select(TidyProposal.run_id, TidyProposal.kind, func.count(TidyProposal.id))
+                .where(TidyProposal.run_id.in_([r.id for r in rows]), TidyProposal.state == "accepted")
+                .group_by(TidyProposal.run_id, TidyProposal.kind))).all():
+            by_run.setdefault(run_id, {})[kind] = n
+    return [TidyRunOut(id=r.id, started_at=r.started_at, finished_at=r.finished_at, found=r.found, done=r.done,
+                       kinds=by_run.get(r.id, {}), fused=dict(r.fused or {})) for r in rows]
+
+
+@router.post("/runs/{run_id}/revert", response_model=TidyRunRevertOut)
+async def revert_run(run_id: int, user: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
+    """Take back all a look-through did by itself."""
+    from app.tidy import autopilot
+
+    back, failed, after = await autopilot.revert_run(s, user, run_id)
+    await _done(s, user, after)
+    return TidyRunRevertOut(reverted=back, failed=failed)
 
 
 @router.post("/scan", response_model=TidyOverviewOut)

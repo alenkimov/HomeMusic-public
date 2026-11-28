@@ -67,9 +67,14 @@ async def _add(**fields) -> int:
         return t.id
 
 
-async def _scan():
-    from app.tidy import scan
+async def _scan(*, auto: bool = False):
+    """A look-through. Not `auto`: every area asked about («Доверие»), so what it finds waits to be answered."""
+    from app.db import session_scope
+    from app.tidy import autopilot, scan
 
+    if not auto:
+        async with session_scope() as s:
+            await autopilot.set_trust(s, autopilot.Trust(levels=dict.fromkeys(autopilot.AREAS, "ask")))
     return await scan.run()
 
 

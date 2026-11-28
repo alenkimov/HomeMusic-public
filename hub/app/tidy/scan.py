@@ -265,8 +265,10 @@ async def _versions(s: AsyncSession, budget: ai.Budget | None) -> int:
 
 
 async def _doubles(s: AsyncSession) -> int:
-    """One recording in two files (told by the sound): the better file stays, the others go. Sure where they are
-    one song in one album (or in none); a single and the album's track are perhaps both wanted."""
+    """One recording in two tracks (told by the sound): they are joined into one, the better file playing
+    (`twins.better`: the one without censorship first). Sure: joining loses nothing of the listener's — the copy's
+    places, likes and listens go to the track that stays — and its file waits in the trash folder, back from
+    «Файлы трека»; that the two lie in different albums is said, not asked."""
     from app.library import acoustic
 
     busy = await _busy(s, "versions")
@@ -294,7 +296,7 @@ async def _doubles(s: AsyncSession) -> int:
                                album=albums[t.album_id].title if t.album_id in albums else None,
                                keep_album=albums[k.album_id].title if k.album_id in albums else None)
             n += await kinds.offer(s, kind="double", subject_type="track", subject_id=t.id, was={"both": True},
-                                   to={"keep": keep}, show=show, by="rule", sure=same,
+                                   to={"keep": keep}, show=show, by="rule", sure=True,
                                    why="Звучат одинаково" if same else "Звучат одинаково, но лежат в разных альбомах")
     return n
 
@@ -593,28 +595,51 @@ async def request(s: AsyncSession) -> bool:
     return True
 
 
+# the steps of the look-through, each with the area of «Доверие» it looks for (`autopilot.AREAS`): an area not to be
+# touched is not looked for
+_RULE_STEPS = ((_titles, "titles"), (_twins, "artists"), (_doubles, "doubles"))
+_AI_STEPS = ((_versions, "versions"), (_artists, "artists"), (_lyrics, "lyrics"), (_uncensor, "lyrics"))
+
+
 async def run() -> dict[str, Any]:
-    """Look through the library; each step in a transaction of its own. Returns the status written down."""
+    """Look through the library, each step in a transaction of its own; then do by itself what is sure in the
+    areas trusted to (`autopilot.apply`). Returns the status written down."""
+    from app.models import TidyRun
+    from app.tidy import autopilot
+
     async with session_scope() as s:
+        level = await autopilot.trust(s)
         dropped = await kinds.drop_stale(s)
+        row = TidyRun()
+        s.add(row)
+        await s.flush()
+        run_id = row.id
+    on = {area for area, lvl in level.levels.items() if lvl != "off"}
     found = 0
-    for step in (_titles, _twins, _doubles):
-        async with session_scope() as s:
-            found += await step(s)
+    for step, area in _RULE_STEPS:
+        if area in on:
+            async with session_scope() as s:
+                found += await step(s)
     use_ai = ai.available()
     async with session_scope() as s:
         budget = await ai.Budget.of_month(s) if use_ai else None
-    for step in (_versions, _artists, _lyrics, _uncensor):
-        async with session_scope() as s:
-            found += await step(s, budget)
-    if budget is not None:
+    for step, area in _AI_STEPS:
+        if area in on:
+            async with session_scope() as s:
+                found += await step(s, budget)
+    if budget is not None and "cyrillic" in on:
         async with session_scope() as s:
             found += await _cyrillic(s, budget)
+    done, fused = await autopilot.apply(run_id)
     ai_state = "off" if budget is None else "ok" if budget.left else "limit"
-    value = {"checked_at": utcnow().isoformat(), "found": found, "dropped": dropped, "ai": ai_state}
+    value = {"checked_at": utcnow().isoformat(), "found": found, "dropped": dropped, "ai": ai_state, "done": done,
+             "run_id": run_id}
     async with session_scope() as s:
+        row = await s.get(TidyRun, run_id)
+        row.finished_at, row.found, row.done, row.fused = utcnow(), found, done, fused
         await _save_status(s, value)
-    log.info("tidy: %s proposals found, %s dropped as stale, ai %s", found, dropped, ai_state)
+    log.info("tidy: %s proposals found, %s done by itself, %s dropped as stale, ai %s%s", found, done, dropped,
+             ai_state, f", fuse: {fused}" if fused else "")
     return value
 
 
