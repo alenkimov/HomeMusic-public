@@ -94,7 +94,8 @@ async def test_releases_keep_addresses_after_confirmation_and_catalog_shutdown(e
         opened = await open_album(addr)
         assert opened["release_id"] == first
         assert opened["ref"] == sp.ref
-        assert dz.title in opened["alternate_titles"]
+        # the name that reads best is shown; Spotify's Japanese one is among the others
+        assert (opened["title"], opened["alternate_titles"]) == (dz.title, [sp.title])
     assert (await open_album(expanded.ref))["release_id"] == third
 
 

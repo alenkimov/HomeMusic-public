@@ -1,4 +1,5 @@
 import { useScrubAt } from '../lib/seek';
+import { MainStar } from './MainStar';
 import { knownLyrics, loadLyrics, putLyrics } from '../lib/trackLyrics';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
@@ -727,7 +728,6 @@ function Variants({ trackId, current, onClose, onPicked }: { trackId: number; cu
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2">
                       <ServiceBadge service={r.id} label={r.title} className="text-sm font-semibold" />
-                      {r.id === current && <span className="text-xs text-accent">сейчас</span>}
                       <span className="text-xs tabular-nums text-muted">
                         {!a
                           ? `ищу… ${secs((performance.now() - r.since) / 1000)}`
@@ -746,10 +746,10 @@ function Variants({ trackId, current, onClose, onPicked }: { trackId: number; cu
                       !a && <p className="text-xs text-dim">{SOURCE_HINT[r.id] ?? ''}</p>
                     )}
                   </div>
-                  {a?.status === 'found' && (
-                    <Button small variant={r.id === current ? undefined : 'primary'} busy={busy === r.id} disabled={!!busy} onClick={() => void pick(r.id)}>
-                      Взять
-                    </Button>
+                  {(a?.status === 'found' || r.id === current) && (
+                    <MainStar main={r.id === current} onMake={() => void pick(r.id)} busy={busy === r.id} disabled={!!busy || a?.status !== 'found'}
+                      className="-my-2" label={r.id === current ? `Текст сейчас: ${r.title}` : `Взять текст: ${r.title}`}
+                      title={r.id === current ? 'Этот текст показывается сейчас' : 'Взять этот текст'} />
                   )}
                   {(a?.status === 'timeout' || a?.status === 'error') && (
                     <Button small disabled={!!busy} onClick={() => ask(r.id)}>

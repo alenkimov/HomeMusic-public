@@ -1270,6 +1270,8 @@ export interface TrackEditOut {
   catalog_title?: string | null;
   catalog_artist?: string | null;
   renamed: boolean;
+  /** a song of a catalog: its artist is renamed on the artist's page, not here */
+  artist_fixed: boolean;
   last_by?: string | null;
   last_at?: string | null;
   own_cover: boolean;
@@ -1332,6 +1334,8 @@ export interface AlbumEditOut {
   album_artist: string;
   names: AlternateNameOut[];
   can_edit: boolean;
+  /** a release of a catalog: its artist is renamed on the artist's page, not here */
+  artist_fixed: boolean;
 }
 
 /** An artist as the Hub knows them: the one name, the other spellings, the projects linked, and who looks like the

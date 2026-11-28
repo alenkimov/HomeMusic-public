@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { api } from '../api/client';
+import { useAsync } from '../lib/hooks';
 import type { AlbumOut, TrackOut } from '../api/types';
 import { recordTypeLabel, yearOf } from '../lib/format';
 import { Link, albumPath } from '../lib/router';
@@ -110,12 +112,19 @@ export function AlbumLink({ title, to, className }: { title?: string | null; to?
 }
 
 /** The head of an album's page: its kind, its name, each artist with their page, the facts after them. */
+/** The artist's small round picture before their name in the head of an album, as Spotify has it. */
+function ArtistFace({ who }: { who: string }) {
+  const photo = useAsync((signal) => api.catalogArtistPhoto(who, signal), [who]);
+  return photo.data?.url ? <Cover src={photo.data.url} size={24} round icon="user" alt="" className="mr-0.5 shrink-0" /> : null;
+}
+
 export function AlbumHero({ album, mark, artists, facts, onCover, tracks, context = 'album', right }: {
   album: AlbumLook;
   /** the library's album: the mark of «Наведение порядка» after its name */
   mark?: MarkSubject | null;
-  /** each credited artist and their page; `id`: the Hub's artist, for the mark after the name */
-  artists: { name: string; to?: string | null; id?: number | null }[];
+  /** each credited artist and their page; `id`: the Hub's artist, for the mark after the name; `photo`: whose
+   * picture is before the first name (a catalog's address or the Hub's number) */
+  artists: { name: string; to?: string | null; id?: number | null; photo?: string | null }[];
   /** year, how many tracks, how long */
   facts: (string | number | null | undefined)[];
   onCover?: () => void;
@@ -134,6 +143,7 @@ export function AlbumHero({ album, mark, artists, facts, onCover, tracks, contex
       right={right}
       sub={
         <span className="flex flex-wrap items-center gap-x-1.5">
+          {artists[0]?.photo && <ArtistFace who={artists[0].photo} />}
           {artists.map((a, i) => (
             <span key={`${a.name}:${i}`} className="font-semibold text-fg">
               {i > 0 && <span className="pr-1.5 font-normal text-muted">,</span>}

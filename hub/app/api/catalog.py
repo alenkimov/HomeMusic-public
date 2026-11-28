@@ -826,16 +826,21 @@ async def _release_record(
         alternatives = {track.ref: [track] for track in known.tracks or []}
         if group:
             alternatives.update((track.ref, tracks) for tracks in release_matches.track_groups(group) for track in tracks)
+        title, others = release_matches.readable(live.title, [
+            known.title, *known.alternate_titles, *(a.title for a in group),
+        ])
+
+        def one(t: CatalogTrack, alternatives: dict[str, list[CatalogTrack]] = alternatives) -> CatalogTrack:
+            name, names = release_matches.readable(t.title, [
+                *t.alternate_titles, *(n for m in alternatives.get(t.ref, []) for n in [m.title, *m.alternate_titles]),
+            ])
+            return release_matches.combined_track([t, *(m for m in alternatives.get(t.ref, []) if m.ref != t.ref)]) \
+                .model_copy(update={"title": name, "alternate_titles": names})
+
         live = live.model_copy(update={
-            "alternate_titles": release_matches.alternate_titles(live.title, [
-                known.title, *known.alternate_titles, *(a.title for a in group),
-            ]),
-            "tracks": [release_matches.combined_track([t, *(m for m in alternatives.get(t.ref, []) if m.ref != t.ref)])
-                       .model_copy(update={
-                           "alternate_titles": release_matches.alternate_titles(t.title, [
-                               *t.alternate_titles, *(n for m in alternatives.get(t.ref, []) for n in [m.title, *m.alternate_titles]),
-                           ]),
-                       }) for t in live.tracks] if live.tracks is not None else (
+            "title": title,
+            "alternate_titles": others,
+            "tracks": [one(t) for t in live.tracks] if live.tracks is not None else (
                            known.tracks if known.ref == live.ref else None
                        ),
         })

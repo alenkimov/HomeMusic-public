@@ -323,6 +323,8 @@ class TrackEditOut(BaseModel):
     catalog_title: str | None = None
     catalog_artist: str | None = None
     renamed: bool = False
+    # a song of a catalog: its artist is the catalog's — renamed as the artist, on their page, never here
+    artist_fixed: bool = False
     last_by: str | None = None  # who changed it last
     last_at: datetime | None = None
     own_cover: bool = False
@@ -341,6 +343,7 @@ class AlbumEditOut(BaseModel):
     album_artist: str
     names: list[AlternateNameOut] = []
     can_edit: bool = True
+    artist_fixed: bool = False  # a release of a catalog: its artist is the catalog's, renamed on their page
 
 
 class AlbumRenameIn(BaseModel):

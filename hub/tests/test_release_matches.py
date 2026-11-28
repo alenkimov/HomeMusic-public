@@ -53,8 +53,9 @@ async def test_localized_release_and_track_names_survive_catalog_results(db, mon
         discography = await catalog._artist_albums(s, [spotify, deezer])
         assert list(discography) == [spotify.ref]
         combined = discography[spotify.ref][0]
-        assert combined.alternate_titles == [deezer.title]
-        assert combined.tracks[0].alternate_titles == [deezer.tracks[0].title]
+        # the names that read best (Deezer's) are shown, Spotify's Japanese ones are their other names
+        assert (combined.title, combined.alternate_titles) == (deezer.title, [spotify.title])
+        assert (combined.tracks[0].title, combined.tracks[0].alternate_titles) == (deezer.tracks[0].title, [spotify.tracks[0].title])
     async with session_scope() as s:
         assert (await of_catalog(s, deezer.tracks[0])).id == local_id
         assert [row.name for row in (await album_names.listed(s, [album_id]))[album_id]] == [deezer.title]
@@ -143,7 +144,10 @@ async def test_catalog_album_names_can_be_edited_before_it_has_files(env, monkey
     edit_path = "/api/library/album-edit"
     target = {"ref": spotify.ref}
     initial = (await client.get(edit_path, params=target)).json()
-    assert (initial["album_id"], initial["title"]) == (None, spotify.title)
+    assert (initial["album_id"], initial["title"], initial["artist_fixed"]) == (None, spotify.title, True)
+    # the artist of a catalog's release is the catalog's: renamed as the artist, on their page, never here
+    other = await client.patch(edit_path, params=target, json={"title": spotify.title, "album_artist": "Кто-то другой"})
+    assert other.status_code == 409 and "странице" in other.json()["detail"]
     made = await client.post(f"{edit_path}/names", params=target, json={"name": "ダミーロマンス"})
     assert made.status_code == 200, made.text
     renamed = await client.patch(edit_path, params=target, json={"title": "ダミーロマンス"})
@@ -160,3 +164,13 @@ async def test_catalog_album_names_can_be_edited_before_it_has_files(env, monkey
     assert [a["id"] for a in hits] == [saved["album_id"]]
     dropped = await client.delete(f"{edit_path}/names/{manual['id']}", params=local_target)
     assert dropped.json() == saved
+
+
+def test_the_name_that_reads_best_is_shown():
+    """Of the names catalogs give a release, the one in Cyrillic, else in Latin letters; never one a listener here does
+    not read when another is there."""
+    assert release_matches.readable("デコミク LIVE starring 初音ミク『Hello』", ["DecoMiku LIVE starring Hatsune Miku"]) == (
+        "DecoMiku LIVE starring Hatsune Miku", ["デコミク LIVE starring 初音ミク『Hello』"])
+    assert release_matches.readable("Chernaya Rechka", ["Чёрная речка"]) == ("Чёрная речка", ["Chernaya Rechka"])
+    assert release_matches.readable("Reunion -Hello ver.-", ["Reunion -Hello ver.-"]) == ("Reunion -Hello ver.-", [])
+    assert release_matches.readable("아이유", []) == ("아이유", [])

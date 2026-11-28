@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { MainStar } from './MainStar';
 import { api } from '../api/client';
 import type { ArtistCardOut, ArtistOtherIn, ArtistPickOut, ArtistProfileOut } from '../api/types';
 import { forgetSavedPages, useAsync } from '../lib/hooks';
@@ -216,17 +217,9 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
           <ul>
             {card.names.map((n) => (
               <li key={n.id ?? n.name} className="flex min-h-12 items-center gap-1">
-                <button
-                  type="button"
-                  aria-pressed={n.main}
-                  disabled={n.main || n.id == null}
-                  aria-label={n.main ? `Основное имя: ${n.name}` : `Сделать основным: ${n.name}`}
-                  title={n.main ? 'Основное имя' : 'Сделать основным'}
-                  onClick={() => void makeMain(n.id as number, n.name)}
-                  className={cx('flex h-10 w-10 shrink-0 items-center justify-center rounded-full', n.main ? 'text-warn' : 'text-dim hover:bg-fg/10 hover:text-warn')}
-                >
-                  <Icon name="star" size={20} filled={n.main} />
-                </button>
+                <MainStar main={n.main} disabled={n.id == null} onMake={() => void makeMain(n.id as number, n.name)}
+                  label={n.main ? `Основное имя: ${n.name}` : `Сделать основным: ${n.name}`}
+                  title={n.main ? 'Основное имя' : 'Сделать основным'} />
                 <span className={cx('min-w-0 flex-1 truncate text-[15px]', n.main ? 'font-bold' : 'font-medium')}>{n.name}</span>
                 <span className={cx('shrink-0 text-[12px]', n.main ? 'text-warn' : 'text-dim')}>{n.main ? 'основное' : (SOURCE[n.source] ?? n.source)}</span>
                 {!n.main && n.id != null ? (

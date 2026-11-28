@@ -94,8 +94,9 @@ function Window({ track }: { track: EditedTrack }) {
             </div>
           </Field>
           <Field label="Исполнители (через запятую)">
-            <input className="input" value={artist} onChange={(e) => setArtist(e.target.value)} maxLength={300} autoComplete="off" />
+            <input className={info.artist_fixed ? 'input cursor-default opacity-60' : 'input'} value={artist} onChange={(e) => setArtist(e.target.value)} maxLength={300} autoComplete="off" readOnly={info.artist_fixed} />
           </Field>
+          {info.artist_fixed && <p className="-mt-1 text-[12px] text-dim">Исполнитель из каталога. Чтобы он назывался иначе, переименуйте его на странице исполнителя — изменится у всей его музыки.</p>}
           {fromCatalog && (
             <p className="text-[13px] text-muted">
               В каталоге: «<TrackTitle title={info.catalog_title} label={version ?? null} />»{info.catalog_artist && info.catalog_artist !== info.artist ? ` — ${info.catalog_artist}` : ''} ·{' '}
@@ -105,7 +106,7 @@ function Window({ track }: { track: EditedTrack }) {
             </p>
           )}
           {info.producer && <p className="text-[13px] text-muted">Продюсер: <span className="text-fg">{info.producer}</span></p>}
-          <OtherTitles subject="трек" names={info.names} busy={!!busy} maxLength={300}
+          <OtherTitles subject="трек" main={info.title} names={info.names} busy={!!busy} maxLength={300}
             onChoose={(name) => void save(name, artist)}
             onAdd={(name) => otherName(() => api.addTrackName(info.track_id, name))}
             onRemove={(id) => void otherName(() => api.dropTrackName(info.track_id, id))} />

@@ -117,6 +117,22 @@ def cover_url(track: Track) -> str | None:
     return f"/api/library/tracks/{track.id}/cover?v={track.cover_key}" if track.cover_key else None
 
 
+ARTIST_FIXED = ("Исполнитель из каталога — здесь его не переименовать. Чтобы он назывался иначе, переименуйте "
+                "самого исполнителя на его странице")
+
+
+def artist_fixed(track: Track) -> bool:
+    """A song of a catalog: who sings it is the catalog's — an artist is renamed as an artist (their names, on their
+    page), so that every song of theirs follows; never one song's tag by hand."""
+    cat = track.catalog or {}
+    return bool(cat.get("ref") or cat.get("title"))
+
+
+def catalog_artist(track: Track) -> str | None:
+    cat = track.catalog or {}
+    return ", ".join(cat.get("artists") or []) or cat.get("artist")
+
+
 async def info(s: AsyncSession, track: Track) -> dict[str, Any]:
     """What the window of a track's names shows: the names, what the catalog calls it, who changed it last."""
     cat = track.catalog or {}
@@ -126,8 +142,9 @@ async def info(s: AsyncSession, track: Track) -> dict[str, Any]:
     album = await s.get(Album, track.album_id) if track.album_id else None
     return {
         "track_id": track.id, "title": track.title, "artist": track.artist,
-        "catalog_title": cat.get("title"), "catalog_artist": ", ".join(cat.get("artists") or []) or cat.get("artist"),
+        "catalog_title": cat.get("title"), "catalog_artist": catalog_artist(track),
         "renamed": track.renamed_at is not None,
+        "artist_fixed": artist_fixed(track),
         "last_by": last[1] if last else None, "last_at": last[0].created_at if last else None,
         "own_cover": track.cover_key is not None,
         "cover_url": cover_url(track) or (album_cover_url(album) if album else None)

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { MainStar } from '../components/MainStar';
 import { api } from '../api/client';
 import type { FileEventOut, TrackFileOut, TrackFilesOut } from '../api/types';
 import { FileInfo, fileWords } from '../components/FileInfo';
@@ -77,21 +78,16 @@ function FileCard({ trackId, file, busy, onMain, onTrash }: { trackId: number; f
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-medium">
             {fileWords(file) || providerLabel(file.source)}
-            {file.main && <span className="ml-2 rounded-full bg-accent/15 px-2 py-0.5 align-[0.1em] text-[11px] font-medium text-accent">Играет</span>}
           </span>
           <span className="block truncate text-[13px] text-muted" title={file.name}>
             {[fileWords(file) && providerLabel(file.source), fmtWhen(file.acquired_at), file.name].filter(Boolean).join(' · ')}
           </span>
           {file.sounds_like_kbps ? <span className="block text-[13px] text-warn">По звуку около {file.sounds_like_kbps} кбит/с: похоже, файл сделан из худшего</span> : null}
         </span>
-        {!file.main && (
-          <>
-            <Button small busy={busy === `main:${file.id}`} disabled={!!busy} onClick={onMain}>
-              Сделать главным
-            </Button>
-            <IconButton icon="trash" label="В корзину" size={18} busy={busy === `trash:${file.id}`} disabled={!!busy} onClick={onTrash} />
-          </>
-        )}
+        <MainStar main={file.main} onMake={onMain} busy={busy === `main:${file.id}`} disabled={!!busy}
+          label={file.main ? 'Главный файл' : 'Сделать главным'}
+          title={file.main ? 'Главный файл: его слушают и его видят плееры' : 'Сделать главным — слушать этот файл'} />
+        {!file.main && <IconButton icon="trash" label="В корзину" size={18} busy={busy === `trash:${file.id}`} disabled={!!busy} onClick={onTrash} />}
       </div>
       {file.download_id ? (
         <>

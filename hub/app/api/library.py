@@ -352,7 +352,18 @@ async def _album_edit_info(
             if (key := artists.key(name)) and key != artists.key(title):
                 names[key] = {"id": None, "name": name, "source": "catalog"}
     return AlbumEditOut(album_id=local.id if local is not None else None, title=title, album_artist=artist,
-                        names=list(names.values()), can_edit=local is None or await access.owns_album(s, user, local))
+                        names=list(names.values()), can_edit=local is None or await access.owns_album(s, user, local),
+                        artist_fixed=await _of_catalog(s, local, release))
+
+
+async def _of_catalog(s: AsyncSession, local: Album | None, release: CatalogAlbum | None) -> bool:
+    """A release of a catalog (or the library's album of one): its artist is the catalog's."""
+    if release is not None or local is None:
+        return True
+    from app.models import CatalogRelease
+
+    return local.deezer_album_id is not None or bool(await s.scalar(
+        select(CatalogRelease.id).where(CatalogRelease.album_id == local.id).limit(1)))
 
 
 async def _ensure_album_edit(
@@ -392,6 +403,10 @@ async def get_album_edit(album_id: int | None = None, ref: str | None = None, us
 async def rename_album(body: AlbumRenameIn, album_id: int | None = None, ref: str | None = None,
                        user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     local, release = await _album_edit_target(s, album_id, ref)
+    was = local.album_artist if local is not None else release.artist if release is not None else ""
+    if body.album_artist is not None and artists.key(body.album_artist) != artists.key(was) \
+            and await _of_catalog(s, local, release):
+        raise HTTPException(409, edits.ARTIST_FIXED)
     local = await _ensure_album_edit(s, user, local, release)
     await edits.update_album(s, user, local, **body.model_dump(exclude_unset=True))
     await _keep_catalog_album_names(s, local, release)
@@ -522,6 +537,9 @@ async def move(body: TracksMoveIn, user: User = Depends(current_user), s: AsyncS
 async def patch_track(track_id: int, body: TrackPatchIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     t = await _track(s, track_id)
+    if body.artist is not None and edits.artist_fixed(t) and artists.key(body.artist) not in {
+            artists.key(t.artist), artists.key(edits.catalog_artist(t) or "")}:
+        raise HTTPException(409, edits.ARTIST_FIXED)
     try:
         await edits.update_track(s, user, t, **body.model_dump(exclude_unset=True))
     except ValueError as e:

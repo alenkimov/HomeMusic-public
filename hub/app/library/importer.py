@@ -156,7 +156,7 @@ async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
     deezer_id = next((item.id for item in group if item.source == "dz"), spec.deezer_album_id)
     refs = tuple(item.ref for item in group) or ((ref,) if ref else ())
     if group:
-        title = group[0].title
+        title = release_matches.combined(group).title  # the name that reads best
     a = await find_album(s, title=title, album_artist=album_artist, deezer_album_id=deezer_id,
                          upc=spec.upc, year=spec.year or (spec.release_date.year if spec.release_date else None),
                          catalog_refs=refs, track_refs=tuple(t.ref for item in group for t in item.tracks or []))

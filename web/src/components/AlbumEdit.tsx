@@ -92,9 +92,10 @@ export function AlbumEdit({ target, onClose, onSaved }: {
             <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={512} autoComplete="off" readOnly={!info.can_edit} />
           </Field>
           <Field label="Исполнитель альбома">
-            <input className="input" value={artist} onChange={(e) => setArtist(e.target.value)} maxLength={512} autoComplete="off" readOnly={!info.can_edit} />
+            <input className={info.artist_fixed ? 'input cursor-default opacity-60' : 'input'} value={artist} onChange={(e) => setArtist(e.target.value)} maxLength={512} autoComplete="off" readOnly={!info.can_edit || info.artist_fixed} />
           </Field>
-          <OtherTitles subject="альбом" names={info.names} readOnly={!info.can_edit} busy={!!busy} maxLength={512}
+          {info.can_edit && info.artist_fixed && <p className="-mt-1 text-[12px] text-dim">Исполнитель из каталога. Чтобы он назывался иначе, переименуйте его на странице исполнителя — изменится у всей его музыки.</p>}
+          <OtherTitles subject="альбом" main={info.title} names={info.names} readOnly={!info.can_edit} busy={!!busy} maxLength={512}
             onChoose={(name) => void save(name)}
             onAdd={(name) => editNames(() => api.addAlbumName(target, name))}
             onRemove={(id) => void editNames(() => api.dropAlbumName(target, id))} />

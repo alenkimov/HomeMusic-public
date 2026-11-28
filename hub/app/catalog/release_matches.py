@@ -21,6 +21,7 @@ from app.identity import names
 from app.identity.clues import Bands, Clue, Judgement, judge, veto
 from app.identity.tracklists import Item, align
 from app.library import album_names, artists
+from app.matching.normalize import has_cyrillic
 from app.models import Album, CatalogReleaseMatch
 from app.words import count
 
@@ -35,6 +36,27 @@ _EDITIONS = re.compile(
 
 def _order(a: CatalogAlbum) -> tuple[int, str]:
     return _ORDER.get(a.source, len(_ORDER)), a.ref
+
+
+# letters a listener here does not read: Japanese, Chinese, Korean, Hebrew, Arabic, Thai…
+_UNREAD = re.compile(r"[\u0590-\u08ff\u0e00-\u0eff\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af"
+                     r"\uf900-\ufaff\uff66-\uff9f]")
+
+
+def readability(title: str) -> int:
+    """How well a name reads here: Cyrillic 0, Latin 1, written in other letters (Japanese, Korean…) 2."""
+    if _UNREAD.search(title):
+        return 2
+    return 0 if has_cyrillic(title) else 1
+
+
+def readable(title: str, names: Iterable[str]) -> tuple[str, list[str]]:
+    """The name of a release (or a track) that is shown, of all the catalogs give it: the one that reads best
+    («DecoMiku LIVE starring Hatsune Miku» of Deezer rather than «デコミク LIVE starring 初音ミク『Hello』» of Spotify,
+    «Чёрная речка» rather than «Chernaya Rechka»); an equal one, the first. The rest are its other names."""
+    candidates = [title, *(n for n in names if n.strip())]
+    best = min(candidates, key=readability)
+    return best, alternate_titles(best, candidates)
 
 
 def alternate_titles(title: str, names: Iterable[str]) -> list[str]:
@@ -216,8 +238,10 @@ def combined(group: list[CatalogAlbum]) -> CatalogAlbum:
     head, *rest = sorted(group, key=_order)
     paired = track_groups(group)
     by_ref = {rows[0].ref: rows for rows in paired}
+    title, others = readable(head.title, [*head.alternate_titles, *(a.title for a in rest)])
     return head.model_copy(update={
-        "alternate_titles": alternate_titles(head.title, [*head.alternate_titles, *(a.title for a in rest)]),
+        "title": title,
+        "alternate_titles": others,
         "tracks": [combined_track(by_ref[t.ref]) for t in head.tracks] if head.tracks is not None and paired else head.tracks,
     })
 
@@ -229,8 +253,10 @@ def track_groups(group: list[CatalogAlbum]) -> list[list[CatalogTrack]]:
 def combined_track(group: list[CatalogTrack]) -> CatalogTrack:
     head, *others = group
     spotify = next((t for t in group if t.source == "sp"), None)
+    title, names = readable(head.title, [*head.alternate_titles, *(t.title for t in others)])
     return head.model_copy(update={
-        "alternate_titles": alternate_titles(head.title, [*head.alternate_titles, *(t.title for t in others)]),
+        "title": title,
+        "alternate_titles": names,
         "isrc": next((t.isrc for t in group if t.isrc), None),
         **({"spotify_id": spotify.id, "spotify_plays": spotify.spotify_plays} if spotify else {}),
     })

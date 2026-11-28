@@ -43,8 +43,12 @@ async def test_a_catalog_song_is_renamed_for_everyone_and_goes_back(env, monkeyp
     r = await c.patch(f"/api/library/tracks/{tid}", json={"title": " Группа крови ", "artist": "Кино"})
     assert r.status_code == 200 and r.json()["title"] == "Группа крови"
     assert (await c.patch(f"/api/library/tracks/{tid}", json={"title": "  "})).status_code == 422  # a name there must be
+    # who sings a catalog's song is the catalog's: renamed as the artist, on their page, never one song's tag
+    r = await c.patch(f"/api/library/tracks/{tid}", json={"title": "Группа крови", "artist": "Цой"})
+    assert r.status_code == 409 and "странице" in r.json()["detail"]
     info = (await c.get("/api/library/track-edit", params={"track_id": tid})).json()
-    assert (info["title"], info["catalog_title"], info["renamed"]) == ("Группа крови", "Группа крови (Remastered 2019)", True)
+    assert (info["title"], info["catalog_title"], info["renamed"], info["artist_fixed"]) == (
+        "Группа крови", "Группа крови (Remastered 2019)", True, True)
     assert info["last_by"] and info["last_at"]
 
     async with session_scope() as s:
