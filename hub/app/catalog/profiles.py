@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 RECHECK_DAYS = 30
 WAIT_S = 2.5  # the search waits for the answers this long
-CHECKS = 12  # profiles looked at in one search
+CHECKS = 24  # profiles looked at in one search (in the order given: the ones called as asked first)
 _running: dict[str, asyncio.Task[None]] = {}
 
 

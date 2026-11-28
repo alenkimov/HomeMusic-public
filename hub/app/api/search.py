@@ -385,7 +385,10 @@ async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_
     raw = [a.ref for group in groups for a in group]
     at = await artist_names.addresses(s, raw)  # a card is hidden at the address it is shown by
     by_hand = await profiles.hidden(s, [*raw, *at.values()])
-    empty = await profiles.empty(s, [group[0].ref for group in groups if len(group) == 1], look=complete)
+    # the ones called as asked are looked at first: an empty page is a namesake of the one looked for
+    asked = artist_names.key(query)
+    single = sorted((group[0] for group in groups if len(group) == 1), key=lambda a: artist_names.key(a.name) != asked)
+    empty = await profiles.empty(s, [a.ref for a in single], look=complete)
     cards, apart = [], []
     for group in groups:
         head = group[0]

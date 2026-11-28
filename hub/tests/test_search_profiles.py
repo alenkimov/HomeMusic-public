@@ -52,3 +52,20 @@ async def test_empty_and_hidden_profiles_go_apart_and_the_very_name_comes_first(
     assert [a["ref"] for a in (await c.get("/api/catalog/hidden-artists")).json()] == ["sp:noise"]
     assert (await c.delete("/api/catalog/hidden-artists/sp:noise")).status_code == 204
     assert ("sp:noise", None) in await found()
+
+
+async def test_the_profiles_called_as_asked_are_looked_at_first(env, monkeypatch):
+    """A search looks at `CHECKS` profiles at most: the namesakes of the one looked for first, whatever catalog."""
+    looked: list[str] = []
+
+    async def releases_of(ref):
+        looked.append(ref)
+        return 0
+
+    monkeypatch.setattr(profiles, "releases_of", releases_of)
+    monkeypatch.setattr(profiles, "CHECKS", 2)
+    spotify = SearchResults(artists=[artist("sp:a", "Boney M."), artist("sp:b", "BONESAW")])
+    yandex = SearchResults(artists=[artist("ym:1", "Bones"), artist("ym:2", "BONES")])
+    async with session_scope() as s:
+        await search._catalog_matches(s, [spotify, yandex], 1, "bones", complete=True)
+    assert sorted(looked) == ["ym:1", "ym:2"]
