@@ -120,7 +120,12 @@ _TASKS: dict[str, dict[str, Any]] = {
         "prompt": (
             "Each item is a pair of artists of the library whose names look alike, with a few of their tracks. Find "
             "the pairs that are one and the same artist written differently (another spelling, case, a "
-            "transliteration, a typo). Leave out different artists, side projects, and groups versus their members."
+            "transliteration, a typo). Names alike prove nothing by themselves: namesakes are common — a Russian "
+            "band and a foreign artist of one name, two rappers spelt alike. Judge by the tracks: one artist sings in "
+            "one language, in one manner, and the tracks of the two read as one body of work. If the tracks of the "
+            "two look like different artists (another language, nothing in common), they are namesakes: leave the "
+            "pair out. If the tracks tell too little to say, answer with sure=false. Leave out side projects, and "
+            "groups versus their members."
         ),
         "fields": {},
     },

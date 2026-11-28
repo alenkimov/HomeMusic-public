@@ -221,9 +221,9 @@ class LLMClient:
     async def _create(self, **kwargs: Any) -> Any:
         extra_body = {"usage": {"include": True}} if is_openrouter(self.base_url) else None
         try:
-            return await self._client.chat.completions.create(
-                model=self.model, temperature=0, extra_body=extra_body, **kwargs
-            )
+            # no `temperature`: the newer models refuse it (HTTP 400), and the answers are held to a tool's or a
+            # schema's shape anyway
+            return await self._client.chat.completions.create(model=self.model, extra_body=extra_body, **kwargs)
         except (openai.BadRequestError, openai.NotFoundError, openai.UnprocessableEntityError) as e:
             # typical answers of servers that do not implement tools / json_schema
             raise _ModeUnsupported(f"HTTP {e.status_code}: {_short(e)}") from e

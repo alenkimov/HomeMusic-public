@@ -241,7 +241,7 @@ async def llm(lines: list[str], target: str, *, artist: str = "", title: str = "
                 got: Any = None
                 for _ in range(2):  # a miscount is usually a one-off
                     resp = await client._client.chat.completions.create(
-                        model=client.model, temperature=0, extra_body=extra, **completion_limit(client.base_url, 4000),
+                        model=client.model, extra_body=extra, **completion_limit(client.base_url, 4000),
                         response_format={"type": "json_object"},
                         messages=[{"role": "system", "content": SYSTEM.format(language=language)},
                                   {"role": "user", "content": user}])
