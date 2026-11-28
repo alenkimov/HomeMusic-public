@@ -46,6 +46,7 @@ import { HomePage } from './pages/Home';
 import { ImportPage, ImportsPage } from './pages/Import';
 import { FilesPage } from './pages/Files';
 import { TidyJournalPage, TidyPage } from './pages/Tidy';
+import { TidyTrustPage } from './pages/TidyTrust';
 import { BackupPage } from './pages/Backup';
 import { OutboundPage } from './pages/Outbound';
 import { ServiceChecksPage } from './pages/ServiceChecks';
@@ -135,6 +136,7 @@ const ROUTES: RouteDef[] = [
   ['/library', 'library', () => <LibraryPage />, 'text'],
   ['/files', 'more', () => <FilesPage key="files" />],
   ['/tidy/journal', 'more', () => <TidyJournalPage />],
+  ['/tidy/trust', 'more', () => <TidyTrustPage />],
   ['/tidy', 'more', () => <TidyPage />],
   ['/quality', 'more', () => <QualityPage />],
   ['/upload', 'more', () => <UploadPage />],

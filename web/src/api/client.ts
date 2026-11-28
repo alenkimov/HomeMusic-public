@@ -115,9 +115,12 @@ import type {
   TrackFileOut,
   SplitAlbums,
   BackupOut,
+  TidyLevel,
   TidyOverviewOut,
   TidyProposalOut,
   TidyProposalSection,
+  TidyRunOut,
+  TidyTrustOut,
   TrackEditEntry,
   CoverSearchOut,
   TrackEditOut,
@@ -607,8 +610,16 @@ export const api = {
   backupRun: () => request<BackupOut>('POST', '/api/backup/run'),
   /** «Наведение порядка»: the sections and what waits in each, the last look-through, the AI's month. */
   tidy: (signal?: AbortSignal) => request<TidyOverviewOut>('GET', '/api/tidy', { signal }),
-  tidyProposals: (section: TidyProposalSection, signal?: AbortSignal) =>
-    request<TidyProposalOut[]>('GET', withQuery('/api/tidy/proposals', { section }), { signal }),
+  /** what waits for an answer: in the section, or in all of them (`null`: «Вопросы») */
+  tidyProposals: (section: TidyProposalSection | null, signal?: AbortSignal) =>
+    request<TidyProposalOut[]>('GET', withQuery('/api/tidy/proposals', { section: section ?? undefined }), { signal }),
+  /** «Доверие»: by area, done by itself / asked about / not looked for; and the fuse */
+  tidyTrust: (signal?: AbortSignal) => request<TidyTrustOut>('GET', '/api/tidy/trust', { signal }),
+  tidySetTrust: (body: { levels: Record<string, TidyLevel>; fuse: number }) =>
+    request<TidyTrustOut>('PUT', '/api/tidy/trust', { json: body }),
+  /** the latest look-throughs and what each did by itself */
+  tidyRuns: (signal?: AbortSignal) => request<TidyRunOut[]>('GET', '/api/tidy/runs', { signal }),
+  tidyRevertRun: (id: number) => request<{ reverted: number; failed: number }>('POST', `/api/tidy/runs/${id}/revert`),
   listenStorage: (signal?: AbortSignal) =>
     request<{ count: number; bytes: number; keep_days: number; limit_bytes: number }>('GET', '/api/listen/storage', { signal }),
   tidyMarks: (signal?: AbortSignal) => request<TidyProposalOut[]>('GET', '/api/tidy/marks', { signal }),

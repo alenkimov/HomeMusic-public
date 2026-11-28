@@ -1865,7 +1865,33 @@ export interface TidyOverviewOut {
   can_scan: boolean;
   ai: { state: 'ok' | 'limit' | 'off'; spent_usd: number; limit_usd: number };
   sections: TidySectionOut[];
+  /** waiting for an answer */
   total: number;
+  /** done by itself in the last seven days, and of it by area */
+  done_week: number;
+  done_areas: { id: string; title: string; count: number }[];
+  /** where the last look-through's fuse stopped it: kind → how many it found */
+  fused: Record<string, number>;
+}
+
+export type TidyLevel = 'auto' | 'ask' | 'off';
+
+/** «Доверие» of «Наведение порядка». */
+export interface TidyTrustOut {
+  areas: { id: string; title: string; level: TidyLevel }[];
+  fuse: number;
+  can_edit: boolean;
+}
+
+/** A look-through and what it did by itself (by kind, still standing); where its fuse stopped it. */
+export interface TidyRunOut {
+  id: number;
+  started_at: string;
+  finished_at: string | null;
+  found: number;
+  done: number;
+  kinds: Record<string, number>;
+  fused: Record<string, number>;
 }
 
 /** What a page draws of a proposal's subject; which of the keys there are depends on the kind. */
@@ -1967,7 +1993,11 @@ export interface TidyProposalOut {
   why: string;
   state: 'open' | 'accepted' | 'rejected' | 'reverted';
   decided_at: string | null;
+  /** who answered; none with `auto` — it was done by itself */
   decided_by: string | null;
+  auto: boolean;
+  /** the look-through that did it by itself */
+  run_id: number | null;
 }
 
 // --- «Резервные копии» (hub/app/api/backup.py) -----------------------------------------------------------------

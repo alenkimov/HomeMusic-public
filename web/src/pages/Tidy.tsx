@@ -5,7 +5,7 @@ import { TrackRow } from '../components/catalog';
 import { LyricsExcerpt } from '../components/LyricsExcerpt';
 import { ArtistAnswers } from '../components/ArtistNames';
 import { Icon } from '../components/Icon';
-import { ByMark } from '../components/TidyMark';
+import { ByMark, KIND_TITLE } from '../components/TidyMark';
 import { ServiceBadge } from '../components/ServiceBadge';
 import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, Segmented, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
@@ -20,9 +20,12 @@ import { TwinCard } from './TwinCase';
 
 const SECTIONS: TidySectionId[] = ['names', 'twins', 'versions', 'artists', 'albums', 'lyrics', 'imports'];
 const isSection = (x: string | null): x is TidySectionId => !!x && (SECTIONS as string[]).includes(x);
+/** a tab of the page: one section, or every question at once */
+type Tab = TidySectionId | 'all';
 
 /** What a section looks for, in a line under its tabs. */
-const ABOUT: Record<TidySectionId, string> = {
+const ABOUT: Record<Tab, string> = {
+  all: 'Всё, в чём Хаб уверен, он делает сам — это в журнале, и всё откатывается. Здесь — только то, где нужен ваш ответ.',
   names: 'Лишнее в названиях — «(Official Video)», «[Lyrics]», имя исполнителя — и русские названия, записанные латиницей.',
   twins: 'Один человек под двумя именами — с его альбомами и треками. Объединяется всё сразу, по порядку: исполнитель, альбомы, треки. Что не нужно — снимите галочку.',
   versions: 'Другие записи той же песни (Sped Up, Live, Remix…) — связать с оригиналом как версии. Одна запись дважды — объединить в один трек с лучшим файлом.',
@@ -44,9 +47,60 @@ function statusLine(o: TidyOverviewOut): string {
   return `${checked} · ${ai}`;
 }
 
-/** «Наведение порядка» (from «Меню»): what the Hub found to put right in the library, by sections — names, versions and
- * doubles, artists, albums in pieces, lyrics. Nothing changes until it is accepted; what was decided is in «Журнал» (the
- * header's button), where it can be taken back. The admins start a look-through by hand; it also runs every night. */
+/** What was done by itself this week and what waits for an answer: the two tiles on top of the page. */
+function Summary({ o }: { o: TidyOverviewOut }) {
+  return (
+    <div className="grid gap-3 px-4 pt-4 sm:grid-cols-2 lg:px-6">
+      <Link to="/tidy/journal" className="flex flex-col gap-2 rounded-2xl bg-raised/60 p-4 hover:bg-raised">
+        <span className="flex items-center gap-2 text-[14px] text-muted">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent/15"><Icon name="check" size={16} className="text-accent" /></span>
+          Сделано само за неделю
+        </span>
+        <span className="text-[34px] font-bold leading-none">{o.done_week}</span>
+        {o.done_areas.length > 0 ? (
+          <span className="flex flex-wrap gap-1.5">
+            {o.done_areas.map((a) => <span key={a.id} className="rounded-full bg-raised px-2.5 py-1 text-[12px]">{a.title} {a.count}</span>)}
+          </span>
+        ) : (
+          <span className="text-[13px] text-dim">Пока ничего — журнал покажет, что сделано</span>
+        )}
+      </Link>
+      <div className="flex flex-col gap-2 rounded-2xl bg-raised/60 p-4">
+        <span className="flex items-center gap-2 text-[14px] text-muted">
+          <span className={cx('flex h-7 w-7 items-center justify-center rounded-full', o.total ? 'bg-warn/15' : 'bg-raised')}>
+            <Icon name={o.total ? 'help' : 'check'} size={16} className={o.total ? 'text-warn' : 'text-dim'} />
+          </span>
+          Нужен ваш ответ
+        </span>
+        <span className="text-[34px] font-bold leading-none">{o.total}</span>
+        <span className="text-[13px] text-dim">{statusLine(o)}</span>
+      </div>
+    </div>
+  );
+}
+
+/** A look-through that stopped at its fuse: more of a kind than it is let do at once — the rest waits. */
+function Fused({ o }: { o: TidyOverviewOut }) {
+  const kinds = Object.entries(o.fused);
+  if (!kinds.length) return null;
+  return (
+    <div role="status" className="mx-4 mt-3 flex gap-3 rounded-2xl bg-warn/10 px-4 py-3 text-[14px] lg:mx-6">
+      <Icon name="alert" size={20} className="mt-0.5 shrink-0 text-warn" />
+      <span className="min-w-0">
+        <span className="block font-semibold">Остановился на предохранителе</span>
+        <span className="block text-muted">
+          {kinds.map(([kind, n]) => `${KIND_TITLE[kind as TidyProposalOut['kind']] ?? kind}: нашлось ${n}`).join(' · ')} — подозрительно много за раз,
+          похоже на ошибку правила. Сделано не больше порога, остальное ждёт вас среди вопросов.
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/** «Наведение порядка» (from «Меню»): what the Hub puts right in the library by itself, and what it asks. On top, what
+ * was done by itself this week (to «Журнал», where it is taken back) and what waits for an answer; then the questions —
+ * all at once, or a section's. «Доверие» says what is done by itself, asked or not looked for. The admins start a
+ * look-through by hand; it also runs every night. */
 export function TidyPage() {
   const route = useRoute();
   const asked = route.query.get('tab');
@@ -54,9 +108,9 @@ export function TidyPage() {
   const focus = Number(route.query.get('p')) || null;
   const overview = useAsync((s) => api.tidy(s), [], true, 'tidy');
   const o = overview.data;
-  // the tab asked for, else the first with something in it
-  const section: TidySectionId = isSection(asked) ? asked : (o?.sections.find((x) => x.count > 0)?.id ?? 'names');
-  const pick = (id: TidySectionId) => navigate(`/tidy?tab=${id}${focus ? `&p=${focus}` : ''}`, { replace: true });
+  // the tab asked for, else every question at once
+  const section: Tab = isSection(asked) ? asked : 'all';
+  const pick = (id: Tab) => navigate(`/tidy?tab=${id}${focus ? `&p=${focus}` : ''}`, { replace: true });
   const [scanning, setScanning] = useState(false);
 
   useHubEvent('tidy', () => overview.reload(true));
@@ -90,7 +144,8 @@ export function TidyPage() {
                 <IconButton icon="refresh" label="Проверить сейчас" busy={scanning || o.running} disabled={o.running} onClick={scan} className="sm:hidden" />
               </>
             )}
-            <IconButton icon="history" label="Журнал" title="Журнал: принятое и отклонённое" onClick={() => navigate('/tidy/journal')} className="mr-1" />
+            <IconButton icon="sliders" label="Доверие" title="Доверие: что делать самому, о чём спрашивать" onClick={() => navigate('/tidy/trust')} />
+            <IconButton icon="history" label="Журнал" title="Журнал: сделанное само и решённое" onClick={() => navigate('/tidy/journal')} className="mr-1" />
           </>
         }
       />
@@ -98,13 +153,16 @@ export function TidyPage() {
         overview.error ? <ErrorState text={overview.error} onRetry={() => overview.reload()} /> : <SkeletonRows n={6} />
       ) : (
         <>
-          <p className="px-4 text-[13px] text-muted lg:px-6">{statusLine(o)}</p>
-          <div className="px-4 pt-4 lg:px-6">
-            <Segmented<TidySectionId>
-              label="Что навести"
+          <Summary o={o} />
+          <Fused o={o} />
+          <h2 className="px-4 pt-6 text-[18px] font-bold lg:px-6">Вопросы</h2>
+          <div className="px-4 pt-3 lg:px-6">
+            <Segmented<Tab>
+              label="Какие вопросы"
               value={section}
               onChange={pick}
-              options={o.sections.map((x) => ({ value: x.id, label: x.title, count: x.count || null }))}
+              options={[{ value: 'all' as Tab, label: 'Все', count: o.total || null },
+                        ...o.sections.map((x) => ({ value: x.id as Tab, label: x.title, count: x.count || null }))]}
             />
           </div>
           {focus && (
@@ -118,8 +176,8 @@ export function TidyPage() {
           ) : (
             <Proposals
               key={section}
-              section={section}
-              sure={o.sections.find((x) => x.id === section)?.sure ?? 0}
+              section={section === 'all' ? null : section}
+              sure={section === 'all' ? 0 : o.sections.find((x) => x.id === section)?.sure ?? 0}
               focus={focus}
               checked={o.checked_at}
               onChange={() => overview.reload(true)}
@@ -191,7 +249,7 @@ function useTrackCards(rows: readonly TidyProposalOut[] | null | undefined): Tra
   };
 }
 
-function Proposals({ section, sure, focus, checked, onChange }: { section: TidyProposalSection; sure: number; focus: number | null; checked: string | null; onChange: () => void }) {
+function Proposals({ section, sure, focus, checked, onChange }: { section: TidyProposalSection | null; sure: number; focus: number | null; checked: string | null; onChange: () => void }) {
   const res = useAsync((s) => api.tidyProposals(section, s), [section]);
   const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
   const [busy, setBusy] = useState<number | 'sure' | null>(null);
@@ -224,6 +282,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
 
   const acceptSure = async () => {
     setBusy('sure');
+    if (!section) return;
     const r = await attempt(() => api.tidyAcceptSure(section));
     setBusy(null);
     if (r) {
@@ -239,7 +298,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
   return (
     <div className="max-w-4xl">
       <div className="flex flex-wrap items-center gap-3 px-4 pt-3 lg:px-6">
-        <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted max-sm:basis-full">{ABOUT[section]}</p>
+        <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted max-sm:basis-full">{ABOUT[section ?? 'all']}</p>
         {sure > 0 && waiting > 0 && (
           <Button small variant="primary" icon="check" busy={busy === 'sure'} onClick={acceptSure} className="whitespace-nowrap max-sm:w-full">
             Принять уверенные · {waiting}
@@ -249,7 +308,8 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
       {!shown ? (
         res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={5} />
       ) : shown.length === 0 ? (
-        <Empty icon="check" title="Здесь всё в порядке" text={checked ? `Хаб проверил библиотеку ${fmtWhen(checked)} и ничего не нашёл.` : 'Хаб проверяет библиотеку каждую ночь.'} />
+        <Empty icon="check" title={section ? 'Здесь всё в порядке' : 'Вопросов нет'}
+          text={!section ? 'Всё, в чём Хаб уверен, он сделал сам — это в журнале.' : checked ? `Хаб проверил библиотеку ${fmtWhen(checked)} и ничего не нашёл.` : 'Хаб проверяет библиотеку каждую ночь.'} />
       ) : (
         <>
           <CardsFailed cards={tracks} />
@@ -373,7 +433,8 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   );
 
   const double = p.kind === 'double';
-  const stateWord = p.state === 'accepted' ? (double ? 'Объединено' : 'Принято') : p.state === 'rejected' ? 'Отклонено' : p.state === 'reverted' ? (double ? 'Разъединено' : 'Откачено') : journal ? 'Снова на рассмотрении' : '';
+  const done = p.auto ? (p.by === 'ai' ? 'Сделано само · решил ИИ' : 'Сделано само') : double ? 'Объединено' : 'Принято';
+  const stateWord = p.state === 'accepted' ? done : p.state === 'rejected' ? 'Отклонено' : p.state === 'reverted' ? (double ? 'Разъединено' : 'Откачено') : journal ? 'Снова на рассмотрении' : '';
   const actions = journal ? (
     p.state !== 'open' && (
       <span className="flex flex-wrap gap-2 max-sm:w-full">
@@ -657,10 +718,61 @@ function GoneRow({ title, artist, cover }: { title: string; artist?: string | nu
 
 const PAGE = 50;
 
-/** «Журнал» of «Наведение порядка»: everything decided, the latest first — an accepted one with «Откатить», and each
- * with «Вернуть на рассмотрение» (the proposal back in its section's list, an accepted one undone first). */
+/** «Журнал» of «Наведение порядка»: everything done and decided, the latest first — what was done by itself (and by
+ * whom: a rule, the AI), what somebody answered. On top, the latest look-throughs that did something by themselves,
+ * each taken back at once by an admin; each accepted one with «Откатить», and each with «Вернуть на рассмотрение». */
+type Who = 'all' | 'auto' | 'ai' | 'person';
+const WHO: { value: Who; label: string; test: (p: TidyProposalOut) => boolean }[] = [
+  { value: 'all', label: 'Все', test: () => true },
+  { value: 'auto', label: 'Само', test: (p) => p.auto },
+  { value: 'ai', label: 'Решил ИИ', test: (p) => p.auto && p.by === 'ai' },
+  { value: 'person', label: 'Ответили вы', test: (p) => !p.auto },
+];
+
+/** The latest look-throughs that did something by themselves: when, how much, of what; «Откатить всю проверку». */
+function Runs({ canUndo, onUndone }: { canUndo: boolean; onUndone: () => void }) {
+  const res = useAsync((s) => api.tidyRuns(s), []);
+  const [busy, setBusy] = useState<number | null>(null);
+  const runs = (res.data ?? []).filter((r) => Object.keys(r.kinds).length > 0).slice(0, 5);
+  if (!runs.length) return null;
+  const undo = async (id: number) => {
+    setBusy(id);
+    const r = await attempt(() => api.tidyRevertRun(id));
+    setBusy(null);
+    if (r) {
+      toast(r.failed ? `Откачено: ${r.reverted}. Не получилось: ${r.failed} — уже изменились.` : `Откачено: ${r.reverted}`, 'success');
+      res.reload(true);
+      onUndone();
+    }
+  };
+  return (
+    <section aria-label="Проверки" className="mx-4 mt-3 overflow-hidden rounded-2xl bg-raised/60 lg:mx-6">
+      {runs.map((r) => {
+        const n = Object.values(r.kinds).reduce((a, b) => a + b, 0);
+        return (
+          <div key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-line px-4 py-3 [&+&]:border-t">
+            <span className="min-w-0 flex-1 basis-60">
+              <span className="block text-[15px] font-semibold">Проверка {fmtWhen(r.started_at)} · сделано само {n}</span>
+              <span className="block truncate text-[13px] text-dim">
+                {Object.entries(r.kinds).map(([kind, k]) => `${KIND_TITLE[kind as TidyProposalOut['kind']] ?? kind} ${k}`).join(' · ')}
+              </span>
+            </span>
+            {canUndo && (
+              <Button small variant="outline" busy={busy === r.id} disabled={busy !== null} onClick={() => void undo(r.id)} className="whitespace-nowrap">
+                Откатить всю проверку
+              </Button>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 export function TidyJournalPage() {
   const first = useAsync((s) => api.tidyJournal(undefined, s), []);
+  const trust = useAsync((s) => api.tidyTrust(s), []);
+  const [who, setWho] = useState<Who>('all');
   const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
   const [more, setMore] = useState(true);
   const [busy, setBusy] = useState<number | 'more' | null>(null);
@@ -700,10 +812,15 @@ export function TidyJournalPage() {
         <Empty icon="history" title="Пока ничего не решено" text="Здесь появится всё, что примут или отклонят в «Наведении порядка»." />
       ) : (
         <div className="max-w-4xl">
-          <p className="px-4 text-[13px] text-muted lg:px-6">{rows.length} {plural(rows.length, ['изменение', 'изменения', 'изменений'])}{more ? ' и раньше' : ''}</p>
+          <Runs canUndo={!!trust.data?.can_edit} onUndone={() => first.reload(true)} />
+          <div className="px-4 pt-4 lg:px-6">
+            <Segmented<Who> label="Кто решил" value={who} onChange={setWho}
+              options={WHO.map((w) => ({ value: w.value, label: w.label, count: w.value === 'all' ? null : rows.filter(w.test).length || null }))} />
+          </div>
+          <p className="px-4 pt-3 text-[13px] text-muted lg:px-6">{rows.length} {plural(rows.length, ['изменение', 'изменения', 'изменений'])}{more ? ' и раньше' : ''}</p>
           <CardsFailed cards={tracks} />
           <ul className="mt-3 space-y-2 px-2 lg:px-4">
-            {rows.map((p) => (
+            {rows.filter(WHO.find((w) => w.value === who)!.test).map((p) => (
               <li key={p.id}><ProposalCard p={p} journal busy={busy === p.id} onDecide={(what) => void decide(p, what)}
                 cards={tracks} /></li>
             ))}

@@ -331,14 +331,16 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
 
 
 @router.get("/proposals", response_model=list[TidyProposalOut])
-async def proposals(section: Section, user: User = Depends(current_user),
+async def proposals(section: Section | None = None, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
-    """What waits for an answer in the section: the sure ones first, then as they were found. Of something gone
-    since (a copy deleted, an artist joined) there is no question: dropped first."""
+    """What waits for an answer — in the section, or in all of them (the page's «Вопросы»): the sure ones first,
+    then as they were found. Of something gone since (a copy deleted, an artist joined) there is no question:
+    dropped first."""
     await _ready(s, user)
-    rows = list((await s.execute(select(TidyProposal).where(TidyProposal.section == section, TidyProposal.state == "open",
-                                                            _mine(user))
-                                 .order_by(TidyProposal.sure.desc(), TidyProposal.id))).scalars())
+    q = select(TidyProposal).where(TidyProposal.state == "open", _mine(user))
+    if section is not None:
+        q = q.where(TidyProposal.section == section)
+    rows = list((await s.execute(q.order_by(TidyProposal.sure.desc(), TidyProposal.id))).scalars())
     return await _out(s, user, rows)
 
 
