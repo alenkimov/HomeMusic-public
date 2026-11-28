@@ -36,7 +36,7 @@ let toastSeq = 0;
 
 /** An error shown to a listener is told to the Hub too (its log): what was said and on which page — so that «у меня
  * не работает» can be looked up, not guessed at. Nothing waits for it, and nothing comes of its failing. */
-function report(text: string) {
+export function report(text: string) {
   try {
     void hubFetch('/api/system/client-error', {
       method: 'POST',

@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { report } from '../lib/ui';
 
 /** The last word of the page: an error thrown while drawing unmounts the whole React tree, and what is left is the
  * manifest's background — a black screen with nothing to tap. Here the error is said, with a way back. Kept plain
@@ -12,6 +13,11 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('render failed', error, info.componentStack);
+    // the Hub's log is told where it broke too — the bundle's place of the throw and the components around it — so
+    // that «что-то сломалось» is looked up there, not asked of the listener's console
+    const at = (error.stack ?? '').split('\n').slice(1, 3).map((l) => l.trim()).join(' ');
+    const within = (info.componentStack ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3).join(' ');
+    report(`render failed: ${error.message || String(error)} | ${at} | ${within}`);
   }
 
   render() {

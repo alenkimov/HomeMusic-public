@@ -1,14 +1,20 @@
 /** What pages showed the last time (`useAsync`'s `keep`), kept on the device: the next start of the app shows a page
  * at once from it while the fresh answer is on its way. In IndexedDB: an answer is written as it is (no JSON on the
  * main thread) and «Любимое» of thousands of tracks is megabytes — past what localStorage holds. The answers read
- * longest ago leave first once there are more than `KEEP`. */
+ * longest ago leave first once there are more than `KEEP`.
+ *
+ * An answer is of the build of the app that kept it (`build`): the next build may ask the Hub for more, or for it
+ * otherwise, and draw a page from what an older one kept as from its own — after an update «Наведение порядка» fell
+ * on a summary without the fields the new one reads. Another build's answer is not shown: it is dropped. */
 
 const DB = 'homemusic-last';
 const STORE = 'answers';
 const KEEP = 80;
 let opened: Promise<IDBDatabase> | null = null;
 
-interface Kept { value: unknown; at: number }
+interface Kept { value: unknown; at: number; build?: string }
+
+const BUILD: string = __HM_BUILD__;
 
 function db(): Promise<IDBDatabase> {
   opened ??= new Promise((resolve, reject) => {
@@ -34,7 +40,12 @@ export async function readLast(key: string): Promise<unknown> {
     const tx = (await db()).transaction(STORE, 'readonly');
     const req = tx.objectStore(STORE).get(key);
     await done(tx);
-    return (req.result as Kept | undefined)?.value;
+    const kept = req.result as Kept | undefined;
+    if (kept && kept.build !== BUILD) {
+      void dropLast(key);
+      return undefined;
+    }
+    return kept?.value;
   } catch {
     return undefined;
   }
@@ -45,7 +56,7 @@ let writes = 0;
 export async function writeLast(key: string, value: unknown): Promise<void> {
   try {
     const tx = (await db()).transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put({ value, at: Date.now() } satisfies Kept, key);
+    tx.objectStore(STORE).put({ value, at: Date.now(), build: BUILD } satisfies Kept, key);
     await done(tx);
     if (++writes % 20 === 1) await prune();
   } catch {
