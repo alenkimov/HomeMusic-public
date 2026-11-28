@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import db
 from app.config import get_settings
-from app.logging_setup import setup_logging
+from app.logging_setup import log_file, setup_logging
 
 log = logging.getLogger("app")
 
@@ -34,7 +34,7 @@ def _import_handlers() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
-    setup_logging(s.log_level)
+    setup_logging(s.log_level, log_file(s.data_dir, s.hub_role))
     for d in (s.library_dir, s.staging_dir, s.trash_dir, s.backups_dir):
         d.mkdir(parents=True, exist_ok=True)
     from app import staging
@@ -250,6 +250,7 @@ def create_app() -> FastAPI:
         version as version_api,
     )
     from app.api import checks as checks_api
+    from app.api import diag as diag_api
 
     # no page that lists the Hub's commands: it is reached from the internet, and nobody but a guesser reads it
     from app.version import version as hub_version
@@ -258,7 +259,7 @@ def create_app() -> FastAPI:
                   redoc_url=None)
     for r in (auth.router, search.router, catalog.router, downloads.router, listen.router, library.router, medialib.router, file_picker.router,
               uploads.router, playlists.router, plays.router, playback_queue.router, playback_devices.router, mixes.router, wave.router, smart_shuffle.router, imports.router, events.router, system.router, admin.router,
-              artists.router, insights.router, telegram.router, lyrics.router, links.router, tags.router, stats.router, releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router, subsonic.router, integrations.router, tidy.router, backup.router, outbound_api.router, version_api.router, checks_api.router):
+              artists.router, insights.router, telegram.router, lyrics.router, links.router, tags.router, stats.router, releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router, subsonic.router, integrations.router, tidy.router, backup.router, outbound_api.router, version_api.router, checks_api.router, diag_api.router):
         app.include_router(r)
     app.include_router(integrations.callback_router)
 

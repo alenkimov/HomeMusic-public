@@ -1,0 +1,207 @@
+"""Looking into the Hub from outside, for whoever keeps it (`DIAG_TOKEN`): its state at a glance, its logs, read-only
+queries of its database, a look-through started. What is needed to tell why something is so is asked here, not of
+the person running the server.
+
+`Authorization: Bearer <DIAG_TOKEN>`; with no token set there are no such endpoints (404). Every call is logged.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+from collections import Counter
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.db import get_session
+
+log = logging.getLogger(__name__)
+
+
+def access(request: Request) -> None:
+    token = get_settings().diag_token
+    if not token:
+        raise HTTPException(404, "Not Found")
+    said = request.headers.get("authorization", "")
+    if not hmac.compare_digest(said.encode(), f"Bearer {token}".encode()):
+        raise HTTPException(401, "Нужен токен диагностики")
+    log.info("diag: %s %s", request.method, request.url.path)
+
+
+router = APIRouter(prefix="/api/diag", tags=["diag"], dependencies=[Depends(access)])
+
+
+def _plain(v: Any) -> Any:
+    """A value of the database as JSON says it."""
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if isinstance(v, Decimal):
+        return float(v)
+    if isinstance(v, (bytes, memoryview)):
+        return f"<{len(bytes(v))} bytes>"
+    if isinstance(v, UUID):
+        return str(v)
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    return v
+
+
+# ---------------------------------------------------------------- the state at a glance
+
+
+@router.get("/status")
+async def status(s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
+    """The Hub as it is: its version, what it is set to (the AI), its library, its queue of jobs and the latest of
+    their failures, «Наведение порядка» (the look-throughs, what waits by kind, «Доверие»)."""
+    from app import version
+    from app.ai.llm import configured
+    from app.models import (
+        Album,
+        Artist,
+        Job,
+        RecordingLikeness,
+        TidyProposal,
+        TidyRun,
+        Track,
+        TrackFile,
+    )
+    from app.tidy import ai as tidy_ai
+    from app.tidy import autopilot
+
+    cfg = get_settings()
+    alembic = (await s.execute(text("SELECT version_num FROM alembic_version"))).scalar_one_or_none()
+
+    async def count(model: Any, *where: Any) -> int:
+        return int(await s.scalar(select(func.count()).select_from(model).where(*where)) or 0)
+
+    jobs = [{"kind": k, "status": st, "n": n} for k, st, n in (await s.execute(
+        select(Job.kind, Job.status, func.count()).group_by(Job.kind, Job.status).order_by(Job.kind, Job.status))).all()]
+    failed = [_plain({"id": j.id, "kind": j.kind, "error": (j.last_error or "")[:300], "at": j.updated_at})
+              for j in (await s.execute(select(Job).where(Job.status == "failed").order_by(Job.id.desc()).limit(10))).scalars()]
+    runs = [_plain({"id": r.id, "started_at": r.started_at, "finished_at": r.finished_at, "found": r.found,
+                    "done": r.done, "fused": r.fused})
+            for r in (await s.execute(select(TidyRun).order_by(TidyRun.id.desc()).limit(5))).scalars()]
+    open_by = [{"kind": k, "by": b, "sure": sure, "n": n} for k, b, sure, n in (await s.execute(
+        select(TidyProposal.kind, TidyProposal.by, TidyProposal.sure, func.count())
+        .where(TidyProposal.state == "open").group_by(TidyProposal.kind, TidyProposal.by, TidyProposal.sure)
+        .order_by(TidyProposal.kind))).all()]
+    trust = await autopilot.trust(s)
+    return {
+        "version": version.version(), **version.build(), "role": cfg.hub_role, "alembic": alembic,
+        "ai": {"configured": configured(cfg), "base_url": cfg.llm_base_url, "model": cfg.llm_model,
+               "available": tidy_ai.available(), "spent_month_usd": round(await tidy_ai.spent(s), 4),
+               "limit_month_usd": cfg.tidy_ai_usd_month},
+        "library": {"tracks": await count(Track), "files": await count(TrackFile), "albums": await count(Album),
+                    "artists": await count(Artist, Artist.merged_into_id.is_(None)),
+                    "files_compared": await count(TrackFile, TrackFile.compared),
+                    "files_with_sound": await count(TrackFile, TrackFile.chroma.is_not(None)),
+                    "likeness_pairs": await count(RecordingLikeness)},
+        "jobs": jobs, "jobs_failed": failed,
+        "tidy": {"runs": runs, "open": open_by, "trust": {"levels": trust.levels, "fuse": trust.fuse}},
+    }
+
+
+# ---------------------------------------------------------------- read-only queries
+
+
+class SqlIn(BaseModel):
+    sql: str = Field(min_length=1, max_length=20_000)
+    limit: int = Field(default=500, ge=1, le=10_000)
+
+
+@router.post("/sql")
+async def sql(body: SqlIn, s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
+    """A query of the database, read-only (the transaction cannot write), a minute at the most: its columns and rows
+    (`limit` at the most; `more`: there were more)."""
+    await s.execute(text("SET TRANSACTION READ ONLY"))
+    await s.execute(text("SET LOCAL statement_timeout = '60s'"))
+    try:
+        res = await s.execute(text(body.sql))
+    except Exception as e:
+        await s.rollback()
+        raise HTTPException(400, f"{type(e).__name__}: {str(e).splitlines()[0][:500]}") from e
+    if not res.returns_rows:
+        await s.rollback()
+        return {"columns": [], "rows": [], "more": False}
+    columns = list(res.keys())
+    rows = res.fetchmany(body.limit + 1)
+    await s.rollback()
+    return {"columns": columns, "rows": [[_plain(v) for v in r] for r in rows[:body.limit]], "more": len(rows) > body.limit}
+
+
+# ---------------------------------------------------------------- the logs
+
+
+@router.get("/logs")
+async def logs(process: Literal["api", "worker", "all", "both"] = "both", lines: int = Query(200, ge=1, le=5000),
+               level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO", contains: str | None = None,
+               since_minutes: int | None = Query(None, ge=1)) -> dict[str, Any]:
+    """The latest lines of the Hub's logs (`logs/<role>.log` on the data volume, rotated): of the api, the worker or
+    both, from `level` up, with `contains` in them, of the last `since_minutes` — the newest last."""
+    import asyncio
+
+    from app.logging_setup import LOG_FILES, log_file
+
+    cfg = get_settings()
+    roles = {"both": ("api", "worker", "all"), "api": ("api",), "worker": ("worker",), "all": ("all",)}[process]
+    rank = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
+    least = rank[level]
+    since = (datetime.now().astimezone() - timedelta(minutes=since_minutes)) if since_minutes else None
+    needle = contains.casefold() if contains else None
+
+    def read() -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for role in roles:
+            base = log_file(cfg.data_dir, role)
+            for k in range(LOG_FILES - 1, -1, -1):  # the oldest file first
+                f = base if k == 0 else base.with_name(f"{base.name}.{k}")
+                if not f.is_file():
+                    continue
+                for raw in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                    try:
+                        rec = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if rank.get(rec.get("level", "INFO"), 20) < least:
+                        continue
+                    if needle and needle not in raw.casefold():
+                        continue
+                    if since is not None:
+                        try:
+                            if datetime.fromisoformat(rec["ts"]) < since:
+                                continue
+                        except (KeyError, ValueError):
+                            continue
+                    rec["process"] = role
+                    out.append(rec)
+        out.sort(key=lambda r: r.get("ts", ""))
+        return out[-lines:]
+
+    found = await asyncio.to_thread(read)
+    return {"lines": found, "levels": dict(Counter(r.get("level") for r in found))}
+
+
+# ---------------------------------------------------------------- doing
+
+
+@router.post("/tidy/scan")
+async def tidy_scan(s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
+    """A look-through of «Наведение порядка» queued now (as «Проверить сейчас»)."""
+    from app.jobs.queue import notify
+    from app.tidy import scan
+
+    queued = await scan.request(s)
+    await s.commit()
+    notify()
+    return {"queued": queued}

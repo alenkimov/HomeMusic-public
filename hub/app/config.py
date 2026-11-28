@@ -164,6 +164,10 @@ class Settings(BaseSettings):
     config_file: Path = Path("/config/config.yaml")
     static_dir: Path = Path(__file__).parent / "static"
 
+    # The diagnostic endpoints (`/api/diag`): a token that opens them to whoever looks into the Hub from outside —
+    # its state, its logs, read-only queries of its database. Unset: there are none.
+    diag_token: str = ""
+
     navidrome_url: str = "http://navidrome:4533"
     navidrome_admin_user: str = "admin"
     navidrome_admin_password: str = ""
