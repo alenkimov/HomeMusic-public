@@ -1521,6 +1521,27 @@ class ArtistApart(Base):
     high_id: Mapped[int] = mapped_column(ForeignKey("artists.id", ondelete="CASCADE"), primary_key=True)
 
 
+class TrackApart(Base):
+    """Two tracks a listener said are two recordings, not one («Разные»: of a pair alike by the sound, of a double):
+    not offered to be joined again, whichever of the two would stay."""
+
+    __tablename__ = "track_apart"
+
+    low_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    high_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+
+
+class TrackIsrc(Base):
+    """Another recording code a track is known by, beside its own (`Track.isrc`, the one its file is tagged with): of
+    a copy joined with it, of a catalog's record of it. A code is one recording's: one code under two tracks makes
+    them a double."""
+
+    __tablename__ = "track_isrcs"
+
+    isrc: Mapped[str] = mapped_column(String(16), primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+
+
 class TrackName(Base):
     """Another name a track is known by — the search reads them. `source`: renamed (the name it had) / file (what
     its file called it) / manual."""

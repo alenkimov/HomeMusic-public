@@ -112,3 +112,83 @@ async def test_two_recordings_perhaps_one_are_asked_to_be_listened_to(env, monke
     assert not [p for p in await _open(c, "versions") if p["kind"] == "listen"]  # «Разные»: not asked again
     async with session_scope() as s:
         assert await s.get(Track, b) is not None
+
+
+async def test_one_recording_code_under_two_tracks_is_a_double_without_hearing_them(env, monkeypatch):
+    """A single and the album's track under one ISRC: one recording, joined by itself — the sound need not be
+    compared."""
+    from app.db import session_scope
+    from app.library import acoustic
+    from app.models import Track
+
+    async def nothing(s=None, *, budget=None):
+        return []
+
+    monkeypatch.setattr(acoustic, "doubles", nothing)
+    a = await _add(artist="Кино", title="Кукушка", path="x/a.flac", codec="flac", bitrate_kbps=900, isrc="RUA111111111")
+    b = await _add(artist="Кино", title="Кукушка (сингл)", path="x/b.mp3", codec="mp3", bitrate_kbps=320, isrc="RUA111111111")
+    await _trust()
+    await _scan(auto=True)
+    async with session_scope() as s:
+        assert await s.get(Track, b) is None and await s.get(Track, a) is not None
+
+
+async def test_the_codes_of_a_copy_are_the_track_s_it_is_joined_with_and_go_back_with_it(env, monkeypatch):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.library import acoustic
+    from app.models import Track, TrackIsrc
+
+    a = await _add(artist="Кино", title="Кукушка", path="x/a.flac", codec="flac", bitrate_kbps=900, isrc="RUA111111111",
+                   nd_song_id="nd-a")
+    b = await _add(artist="Кино", title="Кукушка", path="x/b.mp3", codec="mp3", bitrate_kbps=320, isrc="RUA222222222")
+    from app.library.importer import library_abs
+
+    for rel in ("x/a.flac", "x/b.mp3"):  # the copy's file waits in the trash folder to be brought back
+        library_abs(rel).parent.mkdir(parents=True, exist_ok=True)
+        library_abs(rel).write_bytes(b"sound")
+
+    async def same(s=None, *, budget=None):
+        return [[a, b]]
+
+    monkeypatch.setattr(acoustic, "doubles", same)
+    c = env["client"]
+    await _trust()
+    await _scan(auto=True)
+    async with session_scope() as s:
+        assert [(r.isrc, r.track_id) for r in (await s.execute(select(TrackIsrc))).scalars()] == [("RUA222222222", a)]
+        from app import links
+
+        assert (await links.find(s, isrc="RUA-222-222-222")).id == a  # the copy's code finds the track it is now
+    (run,) = [r for r in (await c.get("/api/tidy/runs")).json() if r["kinds"]]
+    assert (await c.post(f"/api/tidy/runs/{run['id']}/revert")).json()["reverted"] == 1
+    async with session_scope() as s:
+        assert not (await s.execute(select(TrackIsrc))).scalars().all()
+        back = (await s.execute(select(Track).where(Track.isrc == "RUA222222222"))).scalar_one()
+        assert back.id != a
+
+
+async def test_two_recordings_stay_two_whichever_of_them_would_stay(env, monkeypatch):
+    """«Разные» of a double is of the two tracks: a better file of the other one does not ask it again."""
+    from app.db import session_scope
+    from app.library import acoustic
+    from app.models import TrackFile
+
+    a = await _add(artist="Кино", title="Кукушка", path="x/a.flac", codec="flac", bitrate_kbps=900)
+    b = await _add(artist="Кино", title="Кукушка", path="x/b.mp3", codec="mp3", bitrate_kbps=128)
+
+    async def same(s=None, *, budget=None):
+        return [[a, b]]
+
+    monkeypatch.setattr(acoustic, "doubles", same)
+    c = env["client"]
+    await _scan()
+    (p,) = [p for p in await _open(c, "versions") if p["kind"] == "double"]
+    assert (await c.post(f"/api/tidy/proposals/{p['id']}/reject")).status_code == 200
+    async with session_scope() as s:  # the other one is the better file now: the question would be the other way round
+        from sqlalchemy import update
+
+        await s.execute(update(TrackFile).where(TrackFile.track_id == b).values(codec="flac", bitrate_kbps=1411))
+    await _scan()
+    assert not [p for p in await _open(c, "versions") if p["kind"] == "double"]

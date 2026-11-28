@@ -488,7 +488,8 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
 
 async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
     """«Отклонить». Of two artists it is «Это другой»: they are not offered to be joined again — here, nor in the
-    window of either of them (`artists.apart`)."""
+    window of either of them (`artists.apart`). Of two tracks (a double, a pair to listen to) it is «Разные»: two
+    recordings, not offered again whichever of them would stay (`TrackApart`)."""
     if p.state != "open":
         raise Changed("Это предложение уже решено")
     if p.kind in ("artist", "twin"):
@@ -497,6 +498,13 @@ async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
         other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
         if other is not None and into is not None:
             await artists.apart(s, into, other)
+    elif p.kind in ("double", "listen"):
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        from app.models import TrackApart
+
+        low, high = sorted((p.subject_id, int(p.to_json["keep"])))
+        await s.execute(pg_insert(TrackApart).values(low_id=low, high_id=high).on_conflict_do_nothing())
     p.state, p.decided_at, p.decided_by = "rejected", utcnow(), user.id
     await s.flush()
 
@@ -521,14 +529,17 @@ async def project(s: AsyncSession, user: User, p: TidyProposal) -> None:
 
 
 async def _unreject(s: AsyncSession, p: TidyProposal) -> None:
-    """A rejection of two artists taken back: they may be offered to be joined again (`reject`)."""
+    """A rejection of two artists or two tracks taken back: they may be offered to be joined again (`reject`)."""
+    from sqlalchemy import delete
+
+    from app.models import ArtistApart, TrackApart
+
     if p.kind in ("artist", "twin"):
-        from sqlalchemy import delete
-
-        from app.models import ArtistApart
-
         low, high = sorted((p.subject_id, int(p.to_json["into"])))
         await s.execute(delete(ArtistApart).where(ArtistApart.low_id == low, ArtistApart.high_id == high))
+    elif p.kind in ("double", "listen"):
+        low, high = sorted((p.subject_id, int(p.to_json["keep"])))
+        await s.execute(delete(TrackApart).where(TrackApart.low_id == low, TrackApart.high_id == high))
 
 
 async def reopen(s: AsyncSession, p: TidyProposal) -> None:

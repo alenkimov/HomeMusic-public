@@ -158,14 +158,27 @@ def same_picture(left: bytes | None, right: bytes | None) -> bool:
                 and sum(abs(x - y) for x, y in zip(left, right, strict=True)) <= 6 * len(left))
 
 
+COVER_TTL_S = 180 * 86400  # a catalog's picture at one address does not change
+
+
 async def _cover(album: CatalogAlbum) -> bytes | None:
+    """The release's cover as covers are compared (`pixels`), kept by its address: a pair of releases is compared at
+    every look at an artist's page, the picture is fetched once."""
+    from app.catalog.cache import cache_get, cache_set
     from app.covers import allowed, fetch_cover
 
     url = album.cover_small_url or album.cover_url or ""
     if not allowed(url):
         return None
+    key = f"cover-pixels:{url}"
+    if (kept := await cache_get(key)) is not None:
+        return bytes.fromhex(kept)
     data = await fetch_cover(url, max_bytes=2_000_000)
-    return await asyncio.to_thread(pixels, data) if data else None
+    if not data:  # not had now (the network, the catalog): asked again next time
+        return None
+    small = await asyncio.to_thread(pixels, data)
+    await cache_set(key, small.hex(), COVER_TTL_S)
+    return small
 
 
 async def judged(a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]]) -> Judgement:

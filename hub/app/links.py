@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library.files import main_of
 from app.library.tracks import dz_id
-from app.models import Track, TrackLink, utcnow
+from app.models import Track, TrackIsrc, TrackLink, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -154,7 +154,9 @@ async def find(s: AsyncSession, *, deezer: str | None = None, isrc: str | None =
         queries.append(select(Track).join(TrackLink, TrackLink.track_id == Track.id)
                        .where(here, TrackLink.service == "spotify", TrackLink.external_id == spotify))
     if isrc:
-        queries.append(select(Track).where(here, Track.isrc == isrc.upper().replace("-", "")))
+        code = isrc.upper().replace("-", "")
+        known = select(TrackIsrc.track_id).where(TrackIsrc.isrc == code)
+        queries.append(select(Track).where(here, (Track.isrc == code) | Track.id.in_(known)))
     if artist and title and not spotify:
         queries.append(select(Track).where(here, Track.fingerprint == fingerprint(artist, title)))
     for q in queries:

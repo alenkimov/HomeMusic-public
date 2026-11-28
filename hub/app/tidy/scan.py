@@ -264,40 +264,80 @@ async def _versions(s: AsyncSession, budget: ai.Budget | None) -> int:
     return n
 
 
+async def _apart(s: AsyncSession) -> set[tuple[int, int]]:
+    """The pairs of tracks said to be two recordings («Разные»): not offered to be joined."""
+    from app.models import TrackApart
+
+    return {tuple(r) for r in (await s.execute(select(TrackApart.low_id, TrackApart.high_id))).all()}
+
+
+async def _by_code(s: AsyncSession) -> list[tuple[int, int]]:
+    """Pairs of tracks known by one recording code (their own, `Track.isrc`, or another they are known by,
+    `TrackIsrc`): one recording, whatever their names and albums say."""
+    from app.models import TrackIsrc
+
+    codes: dict[str, set[int]] = defaultdict(set)
+    for isrc, track_id in (await s.execute(select(Track.isrc, Track.id).where(Track.isrc.is_not(None), Track.isrc != ""))).all():
+        codes[isrc.upper()].add(track_id)
+    for isrc, track_id in (await s.execute(select(TrackIsrc.isrc, TrackIsrc.track_id))).all():
+        codes[isrc.upper()].add(track_id)
+    return [(min(a, b), max(a, b)) for ids in codes.values() if len(ids) > 1 for a in ids for b in ids if a < b]
+
+
 async def _doubles(s: AsyncSession) -> int:
-    """One recording in two tracks (told by the sound): they are joined into one, the better file playing
-    (`twins.better`: the one without censorship first). Sure: joining loses nothing of the listener's — the copy's
-    places, likes and listens go to the track that stays — and its file waits in the trash folder, back from
-    «Файлы трека»; that the two lie in different albums is said, not asked."""
+    """One recording in two tracks — told by the sound, or by one recording code under both: they are joined into
+    one, the better file playing (`twins.better`: the one without censorship first). Sure: joining loses nothing of
+    the listener's — the copy's places, likes and listens go to the track that stays — and its file waits in the
+    trash folder, back from «Файлы трека»; that the two lie in different albums is said, not asked. Pairs said to be
+    two recordings are not offered."""
     from app.library import acoustic
 
     busy = await _busy(s, "versions")
-    groups = await acoustic.doubles(budget=None)  # the worker: every new file compared
+    apart = await _apart(s)
+    coded = set(await _by_code(s))
+    group: dict[int, int] = {}
+
+    def top(x: int) -> int:
+        group.setdefault(x, x)
+        while group[x] != x:
+            group[x] = group[group[x]]
+            x = group[x]
+        return x
+
+    for g in await acoustic.doubles(budget=None):  # the worker: every new file compared
+        for i in g[1:]:
+            group[top(i)] = top(g[0])
+    for a, b in coded:
+        group[top(b)] = top(a)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in list(group):
+        groups[top(i)].append(i)
     if not groups:
         return 0
-    ids = [i for g in groups for i in g]
+    ids = list(group)
     tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(ids)))).scalars()}
     files = await library_files.mains(s, ids)  # the one that plays
     albums = await _albums(s)
 
     n = 0
-    for group in groups:
-        group = [i for i in group if i in tracks and i in files]
-        if len(group) < 2:
+    for members in groups.values():
+        members = [i for i in members if i in tracks and i in files]
+        if len(members) < 2:
             continue
-        keep = max(group, key=lambda i: twins.better(files.get(i), tracks[i]))
+        keep = max(members, key=lambda i: twins.better(files.get(i), tracks[i]))
         k, kf = tracks[keep], files[keep]
-        for i in group:
-            if i == keep or ("track", i) in busy:
+        for i in members:
+            if i == keep or ("track", i) in busy or (min(i, keep), max(i, keep)) in apart:
                 continue
             t, f = tracks[i], files[i]
             same = rules.song_key(t.title) == rules.song_key(k.title) and (t.album_id == k.album_id or not t.album_id or not k.album_id)
             show = _track_show(t, albums, file=_file_word(f), keep_title=k.title, keep_file=_file_word(kf),
                                album=albums[t.album_id].title if t.album_id in albums else None,
                                keep_album=albums[k.album_id].title if k.album_id in albums else None)
+            told = "Один код записи (ISRC)" if (min(i, keep), max(i, keep)) in coded else "Звучат одинаково"
             n += await kinds.offer(s, kind="double", subject_type="track", subject_id=t.id, was={"both": True},
                                    to={"keep": keep}, show=show, by="rule", sure=True,
-                                   why="Звучат одинаково" if same else "Звучат одинаково, но лежат в разных альбомах")
+                                   why=told if same else f"{told}, но лежат в разных альбомах")
     return n
 
 
@@ -308,7 +348,8 @@ async def _listen(s: AsyncSession) -> int:
     from app.library import acoustic
 
     busy = await _busy(s, "versions")
-    pairs = await acoustic.listen_pairs()
+    apart = await _apart(s)
+    pairs = [(a, b, v) for a, b, v in await acoustic.listen_pairs() if (min(a, b), max(a, b)) not in apart]
     if not pairs:
         return 0
     ids = [i for a, b, _ in pairs for i in (a, b)]

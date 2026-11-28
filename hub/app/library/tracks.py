@@ -326,7 +326,7 @@ async def join(s: AsyncSession, gone: Track, keep: Track, *, user_id: int | None
     from sqlalchemy import func, update
 
     from app.library import files, trash
-    from app.models import Album, TrackCover, TrackFileEvent
+    from app.models import Album, TrackCover, TrackFileEvent, TrackIsrc
 
     merged = await merge_into(s, gone, keep)
     record: dict[str, Any] = {"merged": merged, "track": trash.row_of(gone), "album": None, "cover": False}
@@ -343,6 +343,14 @@ async def join(s: AsyncSession, gone: Track, keep: Track, *, user_id: int | None
         keep.cover_key, record["cover"] = gone.cover_key, True
     # what stays on it after `merge_into` (its places where `keep` stands too, its tags) goes with its row: written down
     record["hung"] = await trash.hung_on(s, gone.id)
+    # the recording codes it was known by are `keep`'s: one recording, all its codes
+    record["codes"] = list((await s.execute(update(TrackIsrc).where(TrackIsrc.track_id == gone.id)
+                                            .values(track_id=keep.id).returning(TrackIsrc.isrc))).scalars())
+    own = (gone.isrc or "").upper()
+    record["code_added"] = None
+    if own and own != (keep.isrc or "").upper() and await s.get(TrackIsrc, own) is None:
+        s.add(TrackIsrc(isrc=own, track_id=keep.id))
+        record["code_added"] = own
     album = None
     if gone.album_id is not None and not (await s.execute(select(func.count(Track.id)).where(
             Track.album_id == gone.album_id, Track.id != gone.id))).scalar_one():
@@ -361,10 +369,10 @@ async def part(s: AsyncSession, keep: Track, record: dict[str, Any], *, user_id:
     """`join` taken back: the track that went is again, its files back from the trash folder, its journal and all
     that was its own its again (`unmerge`). `Parted`: a file of it is not in the trash folder any more (brought back
     to `keep` from its journal, or stirred out). Returns the track and the playlists that changed."""
-    from sqlalchemy import update
+    from sqlalchemy import delete, update
 
     from app.library import files, trash
-    from app.models import TrackCover, TrackFileEvent
+    from app.models import TrackCover, TrackFileEvent, TrackIsrc
 
     events = [await s.get(TrackFileEvent, i) for i in record.get("files") or []]
     if not events or any(e is None or e.track_id != keep.id or files.kept(e) is None for e in events):
@@ -385,6 +393,11 @@ async def part(s: AsyncSession, keep: Track, record: dict[str, Any], *, user_id:
     elif back.cover_key:
         back.cover_key = None  # its picture was not kept: `keep` had one of its own
     await trash.hang_back(s, back, record.get("hung") or {})
+    if record.get("codes"):
+        await s.execute(update(TrackIsrc).where(TrackIsrc.isrc.in_(record["codes"]), TrackIsrc.track_id == keep.id)
+                        .values(track_id=back.id))
+    if record.get("code_added"):
+        await s.execute(delete(TrackIsrc).where(TrackIsrc.isrc == record["code_added"], TrackIsrc.track_id == keep.id))
     playlists = await unmerge(s, back, keep, record["merged"])
     return back, playlists
 
