@@ -432,3 +432,35 @@ async def test_an_empty_page_of_a_catalog_is_untied_by_itself_and_never_tied_aga
     assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
     async with session_scope() as s:
         assert (await s.get(ArtistRef, "sp:empty")).artist_id == a.id  # taken back: tied again
+
+
+async def test_a_name_held_by_a_record_of_no_music_takes_that_record_along(env):
+    """«Igor Sklyar» (Spotify, a track) is to be «Игорь Скляр» — a name an artist of no music holds (only a Deezer
+    record): the record joins him, the name is his; taken back, the two are apart again, each with their name."""
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.library import artists
+    from app.models import Artist, ArtistRef
+    from app.tidy import kinds
+
+    c = env["client"]
+    await _add(artist="Igor Sklyar", title="Комарово")
+    await _profile("Igor Sklyar", "sp:igor", None)
+    async with session_scope() as s:
+        empty = await artists.who(s, "Игорь Скляр", "dz:igor")  # a catalog's record, no music
+        igor = (await s.execute(select(Artist).where(Artist.name == "Igor Sklyar"))).scalar_one()
+        await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=igor.id, was={"name": "Igor Sklyar"},
+                          to={"name": "Игорь Скляр"}, show={"what": "Исполнитель"}, by="rule", sure=True, why="каталог")
+        empty_id, igor_id = empty.id, igor.id
+    (p,) = [p for p in await _open(c, "names") if p["subject_id"] == igor_id]
+    r = await c.post(f"/api/tidy/proposals/{p['id']}/accept")
+    assert r.status_code == 200, r.text
+    async with session_scope() as s:
+        igor = await s.get(Artist, igor_id)
+        assert (igor.name, (await s.get(Artist, empty_id)).merged_into_id) == ("Игорь Скляр", igor_id)
+        assert (await s.get(ArtistRef, "dz:igor")).artist_id == igor_id
+    assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
+    async with session_scope() as s:
+        assert ((await s.get(Artist, igor_id)).name, (await s.get(Artist, empty_id)).merged_into_id) == ("Igor Sklyar", None)
+        assert (await s.get(Artist, empty_id)).name == "Игорь Скляр"
