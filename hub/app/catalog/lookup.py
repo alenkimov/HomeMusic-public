@@ -9,8 +9,8 @@ from dataclasses import dataclass
 
 from app.catalog.models import ArtistPage, CatalogArtist, CatalogTrack, SearchResults
 from app.config import get_settings
-from app.matching.normalize import clean_isrc, normalize_artist, normalize_title, version_kind
-from app.matching.score import artist_sim
+from app.matching.normalize import clean_isrc, isrc_conflicts, normalize_artist, normalize_title, version_kind
+from app.matching.score import MIN_TRACK_TITLE_SIMILARITY, artist_sim
 from app.matching.select import Verdict, classify_scores, match_catalog
 from app.providers.base import TrackQuery
 from app.services import svc
@@ -129,11 +129,35 @@ def _close_duration(q: TrackQuery, t: CatalogTrack, tolerance: int) -> bool:
     return not q.duration_s or not t.duration_s or abs(q.duration_s - t.duration_s) <= tolerance
 
 
+def _same_code(q: TrackQuery, t: CatalogTrack, credited: list[str]) -> bool:
+    code = clean_isrc(q.isrc)
+    return (code is not None and code == clean_isrc(t.isrc) and _close_duration(q, t, 5)
+            and _compatible(q, t, credited, ratio=1))
+
+
+def best_track_match(q: TrackQuery, tracks: list[CatalogTrack], credited: list[str]) -> TrackMatch | None:
+    cfg = get_settings().cfg.matching
+    candidates = [t for t in tracks if not isrc_conflicts(q.isrc, t.isrc)
+                  and _compatible(q, t, credited, ratio=cfg.artist_min_ratio)]
+    coded = [t for t in candidates if _same_code(q, t, credited)]
+    if len(coded) == 1:
+        return TrackMatch("auto", coded[0], 1.0)
+    scored = [(t, score) for t, score in match_catalog(
+        credited[0], q.title, candidates, album=q.album, duration=q.duration_s, version=q.version
+    ) if score.title >= MIN_TRACK_TITLE_SIMILARITY]
+    if not scored:
+        return None
+    track, score = scored[0]
+    verdict = classify_scores([s.total for _, s in scored], cfg)
+    if verdict == "auto" and not _close_duration(q, track, cfg.duration_tolerance_s):
+        verdict = "confirm"
+    return TrackMatch(verdict, track, score.total)
+
+
 async def match_track(q: TrackQuery, *, credited: list[str] | None = None) -> TrackMatch | None:
     names = credited or [q.artist]
     artist = names[0]
     calls = {}
-    cfg = get_settings().cfg.matching
     if svc.spotify is not None:
         async def spotify_tracks() -> list[CatalogTrack]:
             return (await svc.spotify.search(f"{artist} {q.title}", kinds=("track",), limit=10)).tracks
@@ -148,7 +172,7 @@ async def match_track(q: TrackQuery, *, credited: list[str] | None = None) -> Tr
                 except Exception as error:
                     log.info("Deezer ISRC lookup failed: %r", error)
                 else:
-                    if track is not None and _close_duration(q, track, 5) and _compatible(q, track, names, ratio=1):
+                    if track is not None and _same_code(q, track, names):
                         return [track]
             return await catalog.search_tracks(artist, q.title, limit=10)
 
@@ -157,21 +181,6 @@ async def match_track(q: TrackQuery, *, credited: list[str] | None = None) -> Tr
         calls["yandex"] = svc.yandex.search_tracks(artist, q.title, limit=10)
 
     found = await _read(calls)
-    matches: list[TrackMatch] = []
-    code = clean_isrc(q.isrc)
-    for shelf in found:
-        candidates = [t for t in shelf if _compatible(q, t, names, ratio=cfg.artist_min_ratio)]
-        coded = [t for t in candidates if code and clean_isrc(t.isrc) == code
-                 and _close_duration(q, t, 5) and _compatible(q, t, names, ratio=1)]
-        if len(coded) == 1:
-            matches.append(TrackMatch("auto", coded[0], 1.0))
-            continue
-        scored = match_catalog(artist, q.title, candidates, album=q.album, duration=q.duration_s, version=q.version)
-        if scored:
-            track, score = scored[0]
-            verdict = classify_scores([s.total for _, s in scored], cfg)
-            if verdict == "auto" and not _close_duration(q, track, cfg.duration_tolerance_s):
-                verdict = "confirm"
-            matches.append(TrackMatch(verdict, track, score.total))
+    matches = [match for shelf in found if (match := best_track_match(q, shelf, names)) is not None]
     levels = {"auto": 2, "confirm": 1, "not_found": 0}
     return max(matches, key=lambda m: (levels[m.verdict], m.score, -SOURCE_PRIORITY[m.track.source]), default=None)

@@ -41,11 +41,10 @@ from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
 from app.imports import apply
-from app.imports.resolve import Resolution, resolve_album, resolve_artist, resolve_track
+from app.imports.resolve import Resolution, owned_track, resolve_album, resolve_artist, resolve_track
 from app.imports.sources import spotify, vk, yandex
 from app.imports.sources.base import ITEM_KIND, AuthPending, Snapshot, SourceError
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, RetryLater, enqueue, handler, notify, on_final_failure
-from app.library.owned import find_owned
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, IntegrationConnection, Job, Playlist, utcnow
 from app.security import decrypt, encrypt
 
@@ -514,8 +513,7 @@ async def store_snapshot(s: AsyncSession, imp: Import, snap: Snapshot) -> int:
                 s.add(it)
                 fresh += 1
                 if sc.kind in ("likes", "playlist", "dislikes"):
-                    lib = await find_owned(s, artist=si.raw.get("artist") or "", title=si.raw.get("title") or "",
-                                              duration_s=si.raw.get("duration_s"))
+                    lib = await owned_track(s, si.raw)
                     if lib is not None:
                         it.match, it.track_id, it.score = "owned", lib.id, 1.0
             elif it.status == "skipped" and (it.raw_json or {}).get("removed"):

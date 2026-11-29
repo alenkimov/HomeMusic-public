@@ -762,8 +762,7 @@ async def test_transliterated_import_row_matches_by_isrc(env):
     assert svc.deezer.by_isrc == 1
 
 
-async def test_isrc_of_another_edit_falls_back_to_the_names(env):
-    """A reused code on a recording of another length is not trusted: the names decide."""
+async def test_isrc_of_another_edit_or_recording_is_not_a_match(env):
     from app.imports.resolve import catalog_track
 
     r = await catalog_track({"artist": "キノ", "artists": ["キノ"], "title": "血液型", "duration_s": 400,
@@ -771,7 +770,59 @@ async def test_isrc_of_another_edit_falls_back_to_the_names(env):
     assert r.match == "not_found"
     r = await catalog_track({"artist": "Кино", "artists": ["Кино"], "title": "Группа крови", "duration_s": 245,
                              "isrc": "XX0000000000"})
-    assert (r.match, r.ref) == ("exact", "dz:100")
+    assert (r.match, r.ref) == ("not_found", None)
+
+
+async def test_import_checks_title_evidence_before_reusing_a_match(env, monkeypatch):
+    from app.catalog.models import CatalogTrack
+    from app.db import session_scope
+    from app.imports.resolve import resolve_track
+    from app.mixes.resolve import remember_track
+    from app.models import SourceMap
+    from app.services import svc
+
+    other = CatalogTrack(ref="dz:999", source="dz", id="999", title="EYE", artist="Kanaria", duration_s=134)
+
+    async def search_tracks(*args, **kwargs):
+        return [other]
+
+    monkeypatch.setattr(svc.deezer, "search_tracks", search_tracks)
+    raw = track("Kanaria", "ENVY BABY", 136)
+    async with session_scope() as s:
+        await remember_track(other, s)
+        s.add(SourceMap(source="spotify", kind="track", external_id="envy", ref=other.ref,
+                        match="probable", score=0.667))
+    result = await resolve_track("spotify", "envy", raw)
+    assert (result.match, result.ref) == ("not_found", None)
+    async with session_scope() as s:
+        stored = await s.get(SourceMap, ("spotify", "track", "envy"))
+        assert (stored.match, stored.ref) == ("not_found", None)
+
+
+async def test_import_preview_does_not_reuse_local_file_with_another_isrc(env):
+    from app.db import session_scope
+    from app.imports.core import store_snapshot
+    from app.imports.resolve import resolve_track
+    from app.imports.sources.base import SnapCollection, SnapItem, Snapshot
+    from app.models import Import, ImportItem, Track
+
+    raw = {**GOROD, "isrc": "RUA1D8800002"}
+    record = {**raw, "ref": "sp:track", "source": "sp", "id": "track"}
+    raw["catalog"] = record
+    async with session_scope() as s:
+        local = await s.scalar(select(Track).where(Track.title == GOROD["title"]))
+        local.isrc = "RUA1D8800001"
+        local.ref = record["ref"]
+        imp = Import(user_id=1, source="spotify", method="link")
+        s.add(imp)
+        await s.flush()
+        await store_snapshot(s, imp, Snapshot(account=None, collections=[
+            SnapCollection("playlist", "playlist", "Test", [SnapItem("track", raw)]),
+        ]))
+        item = await s.scalar(select(ImportItem).where(ImportItem.import_id == imp.id))
+        assert item.track_id is None
+    result = await resolve_track("spotify", "track", raw)
+    assert (result.match, result.ref) == ("not_found", None)
 
 
 async def test_isrc_with_the_same_title_under_another_artist_is_rejected(env, monkeypatch):

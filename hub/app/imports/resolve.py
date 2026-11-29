@@ -22,8 +22,9 @@ from app.catalog.models import CatalogTrack, make_ref
 from app.config import get_settings
 from app.db import session_scope
 from app.library.owned import find_owned
-from app.matching.normalize import has_cyrillic
-from app.matching.score import score
+from app.library.tracks import by_ref
+from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title
+from app.matching.score import MIN_TRACK_TITLE_SIMILARITY, score, title_sim
 from app.matching.select import classify_scores, rank_candidates
 from app.models import SourceMap, Track, utcnow
 from app.providers.base import TrackQuery
@@ -63,56 +64,78 @@ async def _remember(s: AsyncSession, source: str, kind: str, external_id: str, r
     ))
 
 
-async def _owned(s: AsyncSession, raw: dict[str, Any], ref: str | None = None) -> Track | None:
+async def owned_track(s: AsyncSession, raw: dict[str, Any], ref: str | None = None) -> Track | None:
+    catalog = raw.get("catalog") or {}
     return await find_owned(s, artist=raw.get("artist") or "", title=raw.get("title") or "",
-                            duration_s=raw.get("duration_s"), catalog_ref=ref)
+                            duration_s=raw.get("duration_s"), isrc=raw.get("isrc") or catalog.get("isrc"),
+                            catalog_ref=ref or catalog.get("ref"))
+
+
+def track_query(raw: dict[str, Any]) -> TrackQuery:
+    artist, title = raw.get("artist") or "", raw.get("title") or ""
+    main = (raw.get("artists") or [artist])[0]
+    return TrackQuery(artist=main or artist, title=title, album=raw.get("album"), duration_s=raw.get("duration_s"),
+                      isrc=raw.get("isrc") or (raw.get("catalog") or {}).get("isrc"), explicit=raw.get("explicit"))
 
 
 async def catalog_track(raw: dict[str, Any]) -> Resolution:
     cfg = get_settings().cfg.matching
-    artist, title = raw.get("artist") or "", raw.get("title") or ""
-    main = (raw.get("artists") or [artist])[0]
-    q = TrackQuery(artist=main, title=title, album=raw.get("album"), duration_s=raw.get("duration_s"),
-                   isrc=raw.get("isrc"), explicit=raw.get("explicit"))
+    q = track_query(raw)
     best = await lookup.match_track(q, credited=raw.get("artists"))
     if best is not None and best.verdict != "not_found":
         return Resolution(VERDICT[best.verdict], best.track.ref, round(best.score, 3), catalog=best.track)
-    if has_cyrillic(artist + title) and (hm := svc.providers.get("hitmoz")) is not None:
+    if has_cyrillic(q.artist + q.title) and (hm := svc.providers.get("hitmoz")) is not None:
         try:
-            ranked = rank_candidates(q, await hm.search(q, limit=5), cfg)
+            title = normalize_title(q.title)
+            candidates = [c for c in await hm.search(q, limit=5)
+                          if title_sim(title, normalize_title(c.title)) >= MIN_TRACK_TITLE_SIMILARITY]
+            ranked = rank_candidates(q, candidates, cfg)
         except Exception as e:
-            log.info("import: hitmoz search failed for %s - %s: %r", artist, title, e)
+            log.info("import: hitmoz search failed for %s - %s: %r", q.artist, q.title, e)
             ranked = []
         if ranked and ranked[0].score >= cfg.auto_threshold:
-            return Resolution("probable", make_ref("hm", ranked[0].provider_id), round(ranked[0].score, 3))
+            c = ranked[0]
+            track = CatalogTrack(ref=make_ref("hm", c.provider_id), source="hm", id=c.provider_id,
+                                 title=c.title, artist=c.artist, duration_s=c.duration_s, album_title=c.album)
+            return Resolution("probable", track.ref, round(c.score, 3), catalog=track)
     return Resolution("not_found", None, round(best.score, 3) if best else None)
 
 
 async def resolve_track(source: str, external_id: str, raw: dict[str, Any]) -> Resolution:
+    from app.mixes.resolve import remember_track, remembered_track
+
+    record = raw.get("catalog") if source == "spotify" else None
     async with session_scope() as s:
-        lib = await _owned(s, raw)
-        known = await _remembered(s, source, "track", external_id)
+        lib = await owned_track(s, raw)
+        known = await _remembered(s, source, "track", external_id) if lib is None and not record else None
     if lib is not None:
-        return Resolution("owned", known.ref if known else None, 1.0, lib)
-    if known is not None:
-        r = Resolution(known.match, known.ref, known.score)
+        return Resolution("owned", lib.ref, 1.0, lib)
+    q = track_query(raw)
+    if record:
+        c = CatalogTrack.model_validate(record)
+        r = Resolution("exact", c.ref, 1.0, catalog=c)
     else:
-        if source == "spotify" and (record := raw.get("catalog")):
-            c = CatalogTrack.model_validate(record)
-            r = Resolution("exact", c.ref, 1.0, catalog=c)
-        else:
+        if known is not None and known.match == "not_found":
+            return Resolution("not_found", score=known.score)
+        r = None
+        # Cached verdicts can predate the checks for conflicting codes and weak title evidence.
+        if known is not None and known.ref and (cached := await remembered_track(known.ref)) is not None:
+            valid = lookup.best_track_match(q, [cached], raw.get("artists") or [q.artist])
+            if valid and valid.verdict != "not_found":
+                r = Resolution(known.match, known.ref, known.score)
+        if r is None:
             r = await catalog_track(raw)
+    if r.catalog is not None or r.match == "not_found":
         async with session_scope() as s:
             await _remember(s, source, "track", external_id, r)
             if r.catalog is not None:
-                # the catalog's own record is kept: the track the Hub makes of the row is named by it, not by the
-                # service
-                from app.mixes.resolve import remember_track
-
                 await remember_track(r.catalog, s)
     if r.ref:
         async with session_scope() as s:
-            lib = await _owned(s, raw, r.ref)
+            lib = await owned_track(s, raw, r.ref)
+            if (lib is None and q.isrc and (linked := await by_ref(s, r.ref)) is not None
+                    and isrc_conflicts(q.isrc, linked.isrc)):
+                return Resolution("not_found")
         if lib is not None:
             return Resolution("owned", r.ref, 1.0, lib)
     return r

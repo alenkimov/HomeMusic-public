@@ -18,7 +18,7 @@ from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.library.artwork import album_cover_url
 from app.library.tracks import by_ref as track_by_ref
 from app.library.tracks import tracks_by_refs
-from app.matching.normalize import fingerprint, normalize_artist, normalize_title
+from app.matching.normalize import clean_isrc, fingerprint, isrc_conflicts, normalize_artist, normalize_title
 from app.models import Album, DownloadItem, Track, TrackFile, TrackLink
 from app.providers.base import TrackQuery
 
@@ -135,17 +135,18 @@ async def find_owned(
     catalog_ref: str | None = None,
 ) -> Track | None:
     """Return the matching Hub track if the library has a file for it."""
-    if catalog_ref and (track := await track_by_ref(s, catalog_ref)) is not None and track.path:
+    if (catalog_ref and (track := await track_by_ref(s, catalog_ref)) is not None and track.path
+            and not isrc_conflicts(isrc, track.isrc)):
         return track
     newest = Track.id.desc()
     fp = fingerprint(artist, title)
-    if isrc:
-        known = await s.scalars(select(Track).where(Track.isrc == isrc.upper(), HAS_FILE).order_by(newest))
-        wanted = TrackQuery(artist=artist, title=title, duration_s=duration_s, isrc=isrc)
+    if code := clean_isrc(isrc):
+        known = await s.scalars(select(Track).where(Track.isrc == code, HAS_FILE).order_by(newest))
+        wanted = TrackQuery(artist=artist, title=title, duration_s=duration_s, isrc=code)
         if match := next((track for track in known if same_recording(wanted, track)), None):
             return match
     for t in (await s.execute(select(Track).where(Track.fingerprint == fp, HAS_FILE).order_by(newest))).scalars():
-        if _duration_ok(t.duration_s, duration_s):
+        if _duration_ok(t.duration_s, duration_s) and not isrc_conflicts(isrc, t.isrc):
             return t
     return None
 

@@ -11,6 +11,7 @@ from app.matching.normalize import Norm, normalize_artist, normalize_title, to_l
 W_TITLE, W_ARTIST, W_BONUS = 0.5, 0.35, 0.15
 VERSION_PENALTY = 0.2
 ALBUM_MATCH_RATIO = 0.85
+MIN_TRACK_TITLE_SIMILARITY = 0.75
 MIN_PREFIX_LEN = 3  # shorter truncated titles fall back to the plain ratio
 
 

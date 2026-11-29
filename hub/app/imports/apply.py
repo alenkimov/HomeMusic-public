@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CATALOGS, CatalogTrack, split_ref
 from app.favorites import parse_time
-from app.imports.resolve import Resolution
+from app.imports.resolve import Resolution, owned_track, track_query
 from app.jobs.queue import PRIORITY_IMPORT, enqueue
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.matching.normalize import normalize_artist
@@ -44,7 +44,6 @@ from app.models import (
     User,
     utcnow,
 )
-from app.providers.base import TrackQuery
 
 log = logging.getLogger(__name__)
 
@@ -108,12 +107,6 @@ async def _batch(s: AsyncSession, imp: Import) -> DownloadBatch:
         await s.flush()
         imp.options_json = {**opts, "batch_id": batch.id}
     return batch
-
-
-def track_query(raw: dict[str, Any]) -> TrackQuery:
-    main = (raw.get("artists") or [raw.get("artist") or ""])[0]
-    return TrackQuery(artist=main or raw.get("artist") or "", title=raw.get("title") or "", album=raw.get("album"),
-                      duration_s=raw.get("duration_s"), isrc=raw.get("isrc"))
 
 
 async def pick(s: AsyncSession, imp: Import, it: ImportItem) -> DownloadItem:
@@ -252,8 +245,7 @@ async def refresh_items(s: AsyncSession, imp: Import) -> None:
                ImportCollection.kind.in_(("likes", "playlist"))))).scalars().all()
     for it in waiting:
         raw = it.raw_json or {}
-        lib = await find_owned(s, artist=raw.get("artist") or "", title=raw.get("title") or "",
-                               duration_s=raw.get("duration_s"), catalog_ref=it.ref)
+        lib = await owned_track(s, raw, it.ref)
         if lib is not None:
             it.status, it.track_id = "done", lib.id
     await s.flush()

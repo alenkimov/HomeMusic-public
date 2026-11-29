@@ -419,3 +419,8 @@ def clean_isrc(value: str | None) -> str | None:
     """A recording's code as the catalog asks for it (no hyphens, capitals); None: not such a code."""
     isrc = (value or "").replace("-", "").strip().upper()
     return isrc if ISRC_RE.match(isrc) else None
+
+
+def isrc_conflicts(left: str | None, right: str | None) -> bool:
+    a, b = clean_isrc(left), clean_isrc(right)
+    return a is not None and b is not None and a != b
