@@ -46,11 +46,18 @@ async def update_track(s: AsyncSession, user: User, track: Track, **fields: Any)
         return track
     if any(k in NAMES for k in changes) and not (fields.get("title", track.title) and fields.get("artist", track.artist)):
         raise ValueError("У трека должны быть название и исполнитель")
-    await editor.update_track(s, track, **{k: v[1] for k, v in changes.items()})
+    if "artist" in changes:
+        await editor.lock_library(s)
+        track.artist = changes["artist"][1]
+        track.renamed_at = utcnow()
+        await artists.credit_track(s, track)
+        people = (await artists.track_credits(s, [track.id])).get(track.id, [])
+        await editor.retag_credits(s, track, track.artist, [a.name for a in people])
+    other = {k: v[1] for k, v in changes.items() if k != "artist"}
+    if other:
+        await editor.update_track(s, track, **other)
     if any(k in NAMES for k in changes):
         track.renamed_at = utcnow()
-    if "artist" in changes:
-        await artists.credit_track(s, track)
     if "title" in changes:  # the name it had is one it is still found by
         await artists.renamed(s, track, changes["title"][0])
     _journal(s, user.id, "track", track.id, changes)
@@ -224,9 +231,8 @@ async def set_track_artists(s: AsyncSession, user: User, track: Track, main: lis
     if line == track.artist and [a.id for a in had[0]] == [a.id for a in main] and [a.id for a in had[1]] == [a.id for a in feat]:
         return False
     changes = {"artist": [track.artist, line]} if line != track.artist else {}
-    if changes:
-        await editor.update_track(s, track, artist=line)
-        track.renamed_at = utcnow()
+    await editor.retag_credits(s, track, line, [a.name for a in [*main, *feat]])
+    track.renamed_at = utcnow()
     await artists.credit_track(s, track, [*main, *feat])
     _journal(s, user.id, "track", track.id, changes or {"artists": [[a.name for a in [*had[0], *had[1]]], [a.name for a in [*main, *feat]]]})
     await s.flush()

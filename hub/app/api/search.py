@@ -310,7 +310,13 @@ def _services(rows: list[CatalogArtist] | list[CatalogAlbum] | list[CatalogTrack
 
 
 async def _search_track_rows(s: AsyncSession, groups: list[list[CatalogTrack]], user_id: int) -> list[SearchTrackOut]:
-    annotated = await annotate_tracks(s, [release_matches.combined_track(group) for group in groups], user_id)
+    from app.mixes.resolve import remember_track
+
+    records = [release_matches.combined_track(group) for group in groups]
+    for group, record in zip(groups, records, strict=True):
+        if len(group) > 1 and record.artists != group[0].artists:
+            await remember_track(record, s)
+    annotated = await annotate_tracks(s, records, user_id)
     return [SearchTrackOut(**t.model_dump(), found_in=_services(group)) for t, group in zip(annotated, groups, strict=True)]
 
 
@@ -347,7 +353,18 @@ async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_
             current = [t.model_copy(update={"spotify_plays": spotify_plays[t.ref]})
                        if t.ref in spotify_plays else t for t in paired]
             confirmed_tracks.update((t.ref, current) for t in paired)
-    tracks = _with_confirmed(track_rows, confirmed_tracks, same_recording)
+    from app.library.tracks import tracks_by_refs
+    from app.matching.normalize import isrc_conflicts
+
+    library_refs = await tracks_by_refs(s, (t.ref for t in track_rows))
+
+    def same(a: CatalogTrack, b: CatalogTrack) -> bool:
+        own = library_refs.get(a.ref)
+        if own is not None and own is library_refs.get(b.ref):
+            return not isrc_conflicts(a.isrc, b.isrc)
+        return same_recording(a, b)
+
+    tracks = _with_confirmed(track_rows, confirmed_tracks, same)
     album_refs = {frozenset((a.album_ref, b.album_ref)) for group in tracks for a in group for b in group
                   if a.album_ref and b.album_ref and a.album_ref != b.album_ref}
 

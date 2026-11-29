@@ -273,12 +273,21 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     await lock_library(s)
     if require_missing and spec.track_id is not None and await main_of(s, spec.track_id) is not None:
         raise TrackAlreadyFiled()
+    known = await s.get(Track, spec.track_id) if spec.track_id else met
     # who the music is by — by the catalog's records of them where the catalog said, else by the names — and the
     # lines in their names: a spelling that is somebody's is filed under their name
-    refs = artists.beside(spec.artists, spec.artist_refs) or artists.refs_of(met.catalog if met else None)
-    spec.artist, by = await artists.credits(s, spec.artist, refs)
-    if spec.artists:
-        spec.artists = [a.name for a in [await artists.who(s, n, refs.get(artists.key(n))) for n in spec.artists] if a is not None]
+    refs = artists.beside(spec.artists, spec.artist_refs) or artists.refs_of(known.catalog if known else None)
+    theirs = artists.trusted_track_credits(
+        known, (await artists.track_credits(s, [known.id])).get(known.id, []),
+    ) if known else []
+    if theirs:
+        by = theirs
+        spec.artist = known.artist
+    else:
+        spec.artist, by = await artists.credits(s, spec.artist, refs, names=spec.artists)
+        if spec.artists and len(by) > 1:
+            spec.artist = ", ".join(a.name for a in by)
+    spec.artists = [a.name for a in by]
     album_by = None
     if spec.album_artist:
         spec.album_artist, album_by = await artists.credits(s, spec.album_artist, refs)
@@ -293,7 +302,6 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         cover = fallback_cover
 
     # a file of a song the Hub knows is one more file of that track: its tags, lyrics and places stay with it
-    known = await s.get(Track, spec.track_id) if spec.track_id else met
     track = known or Track(
         album_id=album.id,
         artist=spec.artist,
@@ -384,7 +392,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
             await bind_refs(s, track, [other.ref for other in versions])
             for other in versions:
                 await artists.add_title(s, track, other.title, "catalog")
-    await artists.credit_track(s, track, by if track.artist == spec.artist else None)
+    await artists.credit_track(s, track, by if track.artist == spec.artist or theirs else None)
     if album_by and album.album_artist == spec.album_artist:
         await artists.credit_album(s, album, album_by)
     file.track_id = track.id

@@ -242,6 +242,11 @@ async def complete_meta(meta: dict[str, Any]) -> dict[str, Any]:
         hit = next((x for x in album.tracks if x.id == t.id), None)
         if hit:
             t = t.model_copy(update={"track_no": hit.track_no or t.track_no, "disc_no": hit.disc_no or t.disc_no})
+    from app.catalog.release_matches import combined_track
+    from app.mixes.resolve import remembered_track
+
+    if saved := await remembered_track(t.ref):
+        t = combined_track([t, saved])
     merged = meta_from_catalog(t, album)
     # who the track is by is the catalog's word of this very track — the names and, beside each, its record: the
     # caller's own list of names (a service's, a search's with the first artist only) would stand beside the records
@@ -1143,6 +1148,11 @@ async def handle_expand_batch(job: Job) -> None:
         except CatalogNotFound as e:
             log.warning("expand_batch %s: skip track %s: %r", p["batch_id"], ref, e)
             continue
+        from app.catalog.release_matches import combined_track
+        from app.mixes.resolve import remembered_track
+
+        if saved := await remembered_track(ref):
+            t = combined_track([t, saved])
         entries.append((query_from_track(t), meta_from_catalog(t), None))
     async with session_scope() as s:
         batch = await s.get(DownloadBatch, int(p["batch_id"]))

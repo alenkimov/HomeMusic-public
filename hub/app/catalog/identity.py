@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.catalog.credits import combined_credit
 from app.catalog.models import CatalogTrack
 from app.matching.normalize import clean_isrc, normalize_artist, normalize_title, version_kind
 from app.matching.score import artist_sim
@@ -22,9 +23,12 @@ def same_recording(a: Any, b: Any) -> bool:
         return False
     names_a = getattr(a, "artists", None) or [a.artist]
     names_b = getattr(b, "artists", None) or [b.artist]
-    if not any(artist_sim(normalize_artist(x), normalize_artist(y)) == 1 for x in names_a for y in names_b):
-        return False
     code_a, code_b = clean_isrc(getattr(a, "isrc", None)), clean_isrc(getattr(b, "isrc", None))
+    names_agree = any(artist_sim(normalize_artist(x), normalize_artist(y)) == 1 for x in names_a for y in names_b)
+    if not names_agree:
+        if not (code_a and code_a == code_b and isinstance(a, CatalogTrack) and isinstance(b, CatalogTrack)
+                and combined_credit(a, b)):
+            return False
     if code_a and code_b:
         return code_a == code_b
     album_a = getattr(a, "album_title", None) or getattr(a, "album", None)

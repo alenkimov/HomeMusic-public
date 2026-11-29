@@ -7,6 +7,7 @@ import logging
 from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass
 
+from app.catalog.credits import contains_multiple_credits
 from app.catalog.models import ArtistPage, CatalogArtist, CatalogTrack, SearchResults
 from app.config import get_settings
 from app.matching.normalize import clean_isrc, isrc_conflicts, normalize_artist, normalize_title, version_kind
@@ -113,7 +114,7 @@ class TrackMatch:
     score: float
 
 
-def _compatible(q: TrackQuery, t: CatalogTrack, credited: list[str], *, ratio: float) -> bool:
+def _compatible(q: TrackQuery, t: CatalogTrack, credited: list[str], *, ratio: float, verified_code: bool = False) -> bool:
     if q.explicit is not None and t.explicit is not None and q.explicit != t.explicit:
         return False
     query_version = version_kind(q.version or normalize_title(q.title).version)
@@ -122,7 +123,9 @@ def _compatible(q: TrackQuery, t: CatalogTrack, credited: list[str], *, ratio: f
         return False
     want = [normalize_artist(name) for name in credited]
     got = [normalize_artist(name) for name in (t.artists or [t.artist])]
-    return any(artist_sim(a, b) >= ratio for a in want for b in got)
+    if any(artist_sim(a, b) >= ratio for a in want for b in got):
+        return True
+    return verified_code and any(contains_multiple_credits(name, credited) for name in t.artists or [t.artist])
 
 
 def _close_duration(q: TrackQuery, t: CatalogTrack, tolerance: int) -> bool:
@@ -132,14 +135,14 @@ def _close_duration(q: TrackQuery, t: CatalogTrack, tolerance: int) -> bool:
 def _same_code(q: TrackQuery, t: CatalogTrack, credited: list[str]) -> bool:
     code = clean_isrc(q.isrc)
     return (code is not None and code == clean_isrc(t.isrc) and _close_duration(q, t, 5)
-            and _compatible(q, t, credited, ratio=1))
+            and _compatible(q, t, credited, ratio=1, verified_code=True))
 
 
 def best_track_match(q: TrackQuery, tracks: list[CatalogTrack], credited: list[str]) -> TrackMatch | None:
     cfg = get_settings().cfg.matching
     candidates = [t for t in tracks if not isrc_conflicts(q.isrc, t.isrc)
                   and _compatible(q, t, credited, ratio=cfg.artist_min_ratio)]
-    coded = [t for t in candidates if _same_code(q, t, credited)]
+    coded = [t for t in tracks if _same_code(q, t, credited)]
     if len(coded) == 1:
         return TrackMatch("auto", coded[0], 1.0)
     scored = [(t, score) for t, score in match_catalog(
@@ -183,4 +186,12 @@ async def match_track(q: TrackQuery, *, credited: list[str] | None = None) -> Tr
     found = await _read(calls)
     matches = [match for shelf in found if (match := best_track_match(q, shelf, names)) is not None]
     levels = {"auto": 2, "confirm": 1, "not_found": 0}
-    return max(matches, key=lambda m: (levels[m.verdict], m.score, -SOURCE_PRIORITY[m.track.source]), default=None)
+    best = max(matches, key=lambda m: (levels[m.verdict], m.score, -SOURCE_PRIORITY[m.track.source]), default=None)
+    if best is None or best.verdict != "auto":
+        return best
+
+    from app.catalog.identity import same_recording
+    from app.catalog.release_matches import combined_track
+
+    peers = [m.track for m in matches if m is not best and same_recording(best.track, m.track)]
+    return TrackMatch(best.verdict, combined_track([best.track, *peers]), best.score) if peers else best

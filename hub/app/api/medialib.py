@@ -59,11 +59,12 @@ def artist_out(a: dict) -> NdArtistOut:
 async def with_artist_links(s: AsyncSession, pairs: Iterable[tuple[NdSongOut, Track | None]]) -> None:
     """Resolve each displayed credit using its own spelling and any catalog record for that spelling; a track
     without a file is named by the artists' names here."""
-    entries = [(out, artist_names.refs_of(track.catalog if track is not None else None)) for out, track in pairs]
-    reader = await artist_names.reader(s, (name for out, _ in entries for name in [out.artist, *out.artists]),
-                                      (ref for _, refs in entries for ref in refs.values()))
+    entries = [(out, track, artist_names.refs_of(track.catalog if track is not None else None)) for out, track in pairs]
+    credits = await artist_names.track_credits(s, (track.id for _, track, _ in entries if track is not None))
+    reader = await artist_names.reader(s, (name for out, _, _ in entries for name in [out.artist, *out.artists]),
+                                      (ref for _, _, refs in entries for ref in refs.values()))
 
-    for out, refs in entries:
+    for out, track, refs in entries:
         def address(name: str) -> tuple[int | None, str | None]:
             ref = refs.get(artist_names.key(name))
             local = reader.artist(name)
@@ -80,6 +81,8 @@ async def with_artist_links(s: AsyncSession, pairs: Iterable[tuple[NdSongOut, Tr
             # a track without a file speaks as the catalog spoke («Mikhail Krug»): in the names of the artists here
             # («Михаил Круг», the one that spelling is of), as a file's tags are written once the artists are joined
             artist_names.put_right(out, reader)
+        if track is not None:
+            artist_names.put_track_credits(out, track, credits.get(track.id, []))
 
 
 async def nd_call(user: User, fn, not_found: str = "Не найдено в библиотеке"):

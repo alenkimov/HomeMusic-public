@@ -68,8 +68,12 @@ async def relocate_track(s: AsyncSession, track: Track, album: Album, *, cover: 
         return
     old_abs = library_abs(file.path)
     if retag and old_abs.is_file():
+        from app.library.artists import track_credits, trusted_track_credits
+
         own = await _own_cover(s, track)  # the track's own picture, not the album's
-        await asyncio.to_thread(tagger.write_tags, old_abs, tagdata_for(track, album, file, cover=own or cover))
+        credits = trusted_track_credits(track, (await track_credits(s, [track.id])).get(track.id, []))
+        data = tagdata_for(track, album, file, cover=own or cover, artists=[a.name for a in credits])
+        await asyncio.to_thread(tagger.write_tags, old_abs, data)
     new_dir_rel = album_reldir(album)
     new_name = old_abs.name  # the name it came with: only the folder follows the album
     new_rel = PurePosixPath(new_dir_rel, new_name).as_posix()
@@ -240,6 +244,18 @@ async def update_track(s: AsyncSession, track: Track, **fields) -> Track:
     await relocate_track(s, track, album, cover=await _album_cover(album), move=False)
     await s.flush()
     return track
+
+
+async def retag_credits(s: AsyncSession, track: Track, line: str, names: list[str]) -> None:
+    """Write just the credits, including on alternate files of the recording."""
+    await lock_library(s)
+    for file in await of_track(s, track.id):
+        path = library_abs(file.path)
+        if path.is_file():
+            await asyncio.to_thread(tagger.update_tags, path, artist=line, artists=names)
+    track.artist = line
+    track.fingerprint = fingerprint(line, track.title)
+    await s.flush()
 
 
 async def trash_track(s: AsyncSession, track: Track, user_id: int | None = None, *, kept: bool = True) -> None:

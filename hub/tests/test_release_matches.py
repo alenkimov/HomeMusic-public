@@ -29,6 +29,32 @@ async def db(hub_env):
     await dispose()
 
 
+def test_confirmed_recording_uses_individually_credited_artists():
+    from app.catalog.identity import same_recording
+
+    deezer = CatalogTrack(source="dz", ref="dz:1", id="1", title="(Not) A Devil",
+                          artist="DECO*27, PinocchioP", artists=["DECO*27, PinocchioP"],
+                          artist_ref="dz:duo", artist_refs=["dz:duo"], duration_s=163, isrc="JP92Q2200968")
+    spotify = CatalogTrack(source="sp", ref="sp:1", id="1", title="デビルじゃないもん",
+                           artist="DECO*27", artists=["DECO*27", "PinocchioP", "Hatsune Miku"],
+                           artist_ref="sp:deco", artist_refs=["sp:deco", "sp:pinocchio", "sp:miku"],
+                           duration_s=164, isrc="JP92Q2200968")
+    assert same_recording(deezer, spotify)
+    assert not same_recording(deezer, spotify.model_copy(update={"isrc": "JP92Q2200969"}))
+    assert not same_recording(deezer, spotify.model_copy(update={"isrc": None}))
+    card = release_matches.combined_track([deezer, spotify])
+    assert (card.ref, card.artists, card.artist_refs) == (deezer.ref, spotify.artists, spotify.artist_refs)
+
+
+async def test_catalog_credit_with_a_comma_is_one_artist(db):
+    track = CatalogTrack(source="dz", ref="dz:1", id="1", title="September", artist="Earth, Wind & Fire",
+                         artists=["Earth, Wind & Fire"], artist_ref="dz:band", artist_refs=["dz:band"])
+    async with session_scope() as s:
+        local = await of_catalog(s, track)
+        credits = (await artists.track_credits(s, [local.id]))[local.id]
+        assert [a.name for a in credits] == ["Earth, Wind & Fire"]
+
+
 async def test_localized_release_and_track_names_survive_catalog_results(db, monkeypatch):
     deezer = release("dz", "original", "CHUKICHUKI POKOPOKO-PON", "CHUKICHUKI POKOPOKO-PON", isrc="JP92Q2502623")
     spotify = release("sp", "localized", "ちゅきちゅきポコポコポン", "ちゅきちゅきポコポコポン (feat. 初音ミク)")

@@ -16,6 +16,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import registry
+from app.catalog.credits import names as credit_names
+from app.catalog.credits import preferred as preferred_credits
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.identity import names
 from app.identity.clues import Bands, Clue, Judgement, judge, veto
@@ -252,11 +254,17 @@ def track_groups(group: list[CatalogAlbum]) -> list[list[CatalogTrack]]:
 
 def combined_track(group: list[CatalogTrack]) -> CatalogTrack:
     head, *others = group
+    credits = preferred_credits(group)
     spotify = next((t for t in group if t.source == "sp"), None)
     title, names = readable(head.title, [*head.alternate_titles, *(t.title for t in others)])
     return head.model_copy(update={
         "title": title,
         "alternate_titles": names,
+        "artist": credits.artist,
+        "artists": credit_names(credits),
+        "artist_ref": credits.artist_ref,
+        "artist_refs": credits.artist_refs,
+        "credits_complete": credits.credits_complete,
         "isrc": next((t.isrc for t in group if t.isrc), None),
         **({"spotify_id": spotify.id, "spotify_plays": spotify.spotify_plays} if spotify else {}),
     })

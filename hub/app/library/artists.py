@@ -46,6 +46,7 @@ from app.models import (
     Edit,
     Track,
     TrackArtist,
+    TrackCard,
     TrackFile,
     TrackName,
     utcnow,
@@ -320,9 +321,10 @@ def _line(text: str | None, parts: list[str], theirs: list[Artist]) -> str:
     return ", ".join(out)
 
 
-async def credits(s: AsyncSession, text: str | None, refs: dict[str, str] | None = None, source: str = "library") -> tuple[str, list[Artist]]:
+async def credits(s: AsyncSession, text: str | None, refs: dict[str, str] | None = None, source: str = "library",
+                  *, names: list[str] | None = None) -> tuple[str, list[Artist]]:
     """Who a line of credits names, and the line in their names. `refs`: the catalog's records by spelling."""
-    parts = split_artists(text)
+    parts = names or split_artists(text)
     theirs = [a for a in [await who(s, p, (refs or {}).get(key(p)), source) for p in parts] if a is not None]
     if len(theirs) != len(parts) or not parts:
         return (text or "").strip(), theirs
@@ -342,8 +344,48 @@ async def _set(s: AsyncSession, table: Any, column: Any, owner_id: int, theirs: 
 async def credit_track(s: AsyncSession, track: Track, theirs: list[Artist] | None = None) -> None:
     """Say who the track is by — as given, or as its line and the catalog's word of it tell."""
     if theirs is None:
-        _, theirs = await credits(s, track.artist, refs_of(track.catalog))
+        names = (track.catalog or {}).get("artists") if track.renamed_at is None else None
+        _, theirs = await credits(s, track.artist, refs_of(track.catalog), names=names)
     await _set(s, TrackArtist, TrackArtist.track_id, track.id, theirs)
+    await s.execute(update(TrackCard).where(TrackCard.track_id == track.id)
+                    .values(dirty=True, gen=TrackCard.gen + 1))
+
+
+async def track_credits(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, list[Artist]]:
+    ids = set(track_ids)
+    out: dict[int, list[Artist]] = {}
+    if ids:
+        rows = await s.execute(select(TrackArtist.track_id, Artist).join(Artist).where(
+            TrackArtist.track_id.in_(ids)).order_by(TrackArtist.track_id, TrackArtist.position))
+        for track_id, artist in rows:
+            out.setdefault(track_id, []).append(artist)
+    return out
+
+
+def trusted_track_credits(track: Track, credits: list[Artist]) -> list[Artist]:
+    """An old punctuation split cannot override a catalog's single identified artist."""
+    from app.catalog.credits import contains_multiple_credits
+
+    word = track.catalog or {}
+    names = word.get("artists") or []
+    if (track.renamed_at is None and len(names) == 1 and word.get("artist_ref")
+            and contains_multiple_credits(names[0], [a.name for a in credits])):
+        return []
+    return credits
+
+
+def put_track_credits(out: Any, track: Track, credits: list[Artist]) -> None:
+    credits = trusted_track_credits(track, credits)
+    if not credits:
+        return
+    refs = {i: r for i, r in zip(out.hub_artist_ids, out.artist_refs, strict=False) if i is not None and r}
+    if out.hub_artist_id and out.artist_ref:
+        refs.setdefault(out.hub_artist_id, out.artist_ref)
+    out.artists = [a.name for a in credits]
+    out.artist = ", ".join(out.artists)
+    out.hub_artist_ids = [a.id for a in credits]
+    out.artist_refs = [refs.get(a.id) for a in credits]
+    out.hub_artist_id, out.artist_ref = out.hub_artist_ids[0], out.artist_refs[0]
 
 
 async def credit_album(s: AsyncSession, album: Album, theirs: list[Artist] | None = None) -> None:
