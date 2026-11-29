@@ -85,9 +85,10 @@ function Summary({ o }: { o: TidyOverviewOut }) {
   );
 }
 
-/** A look-through that stopped at its fuse: more of a kind than it is let do at once — the rest waits. */
+/** A look-through that stopped at its fuse: people took back too much of what a kind did by itself — its sure
+ * proposals wait for them. */
 function Fused({ o }: { o: TidyOverviewOut }) {
-  const kinds = Object.entries(o.fused);
+  const kinds = o.fused;
   if (!kinds.length) return null;
   return (
     <div role="status" className="mx-4 mt-3 flex gap-3 rounded-2xl bg-warn/10 px-4 py-3 text-[14px] lg:mx-6">
@@ -95,9 +96,8 @@ function Fused({ o }: { o: TidyOverviewOut }) {
       <span className="min-w-0">
         <span className="block font-semibold">Сработал предохранитель</span>
         <span className="block text-muted">
-          {kinds.map(([kind, n]) => `${KIND_TITLE[kind as TidyProposalOut['kind']] ?? kind}: нашлось ${n}`).join(' · ')}. За одну проверку
-          сама делается только часть — остальное следующими проверками. Если это похоже на ошибку правила, откатите проверку в журнале
-          и переведите область в «Доверии» на «Спросить».
+          {kinds.map((f) => `${KIND_TITLE[f.kind as TidyProposalOut['kind']] ?? f.kind} (${f.by === 'ai' ? 'ИИ' : 'правило'}): откатили ${f.taken_back} из ${f.done}, ждут вас — ${f.waiting}`).join(' · ')}.
+          Это больше не делается само, пока откаченное не устареет (30 дней): решаете вы. Порог — в «Доверии».
         </span>
       </span>
     </div>

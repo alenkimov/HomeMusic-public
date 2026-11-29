@@ -1876,7 +1876,7 @@ export interface TidyOverviewOut {
   done_week: number;
   done_areas: { id: string; title: string; count: number }[];
   /** where the last look-through's fuse stopped it: kind → how many it found */
-  fused: Record<string, number>;
+  fused: TidyFusedOut[];
   /** done by itself as the AI judged it, this month, not looked over yet («Проверить выборочно») */
   to_check: number;
 }
@@ -1898,7 +1898,7 @@ export interface TidyRunOut {
   found: number;
   done: number;
   kinds: Record<string, number>;
-  fused: Record<string, number>;
+  fused: TidyFusedOut[];
 }
 
 /** What a page draws of a proposal's subject; which of the keys there are depends on the kind. */
@@ -2170,4 +2170,13 @@ export interface HiddenArtistOut {
   name: string;
   picture_url?: string | null;
   hidden_at: string;
+}
+
+/** A kind of one author that people took back too much of: its sure proposals wait for a person. */
+export interface TidyFusedOut {
+  kind: string;
+  by: 'rule' | 'ai';
+  taken_back: number;
+  done: number;
+  waiting: number;
 }

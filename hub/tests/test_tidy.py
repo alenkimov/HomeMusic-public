@@ -677,6 +677,9 @@ async def test_tidy_answers_two_artists_as_their_window_does(env):
     ("My Street", "Пабло", False),
     ("Love", "Любовь", False),  # a translation is not the name written in Cyrillic
     ("Kino", "Kino", False),  # nothing in Cyrillic
+    ("Rauf & Faik", "Раuf & Faik", False),  # half done: Latin letters left
+    ("teiqol", "теиқол", False),  # a letter not of Russian
+    ("Okean Elzy", "Океан Ельзі", True),  # Ukrainian letters are Cyrillic of here too
 ])
 def test_the_ai_s_cyrillic_is_held_to_the_name_it_was_asked_of(was, answer, kept):
     from app.tidy.scan import _cyrillic_answer

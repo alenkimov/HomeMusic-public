@@ -141,6 +141,11 @@ async def _titles(s: AsyncSession) -> int:
 SAME_READING = 70
 
 
+# what a name in Cyrillic of the AI must not have: a Latin letter left, a letter of the Cyrillic of other languages
+# than Russian, Ukrainian and Belarusian
+_NOT_RUSSIAN = re.compile(r"[A-Za-z]|[Ѐ-ӿ](?<![А-Яа-яЁёІіЇїЄєҐґЎў])")
+
+
 def _cyrillic_answer(item: dict[str, Any], was: str) -> str | None:
     """The AI's Cyrillic for a name, if it is that name written so: the two read alike in Latin letters
     (`SAME_READING`). The AI has answered a track with its artist's name, sure of it — a rule holds it to the task."""
@@ -148,6 +153,9 @@ def _cyrillic_answer(item: dict[str, Any], was: str) -> str | None:
 
     name = " ".join(str(item.get("name") or "").split())
     if not name or not has_cyrillic(name) or name == was:
+        return None
+    if _NOT_RUSSIAN.search(name):  # «Раuf & Faik», «рэппер sonah», «теиқол»: half done, or not Russian letters
+        log.info("tidy: the AI's «%s» for «%s» is not in Russian letters: left out", name, was)
         return None
     if fuzz.ratio(artists_.fold(name), artists_.fold(was)) < SAME_READING:
         log.info("tidy: the AI's «%s» for «%s» is not that name written in Cyrillic: left out", name, was)
@@ -200,13 +208,10 @@ async def _cyrillic(s: AsyncSession, budget: ai.Budget) -> int:
     n = 0
     russian = {i for i, a in who.items() if has_cyrillic(a.name)}
     # An artist's name is theirs, in every tag of their music: in Cyrillic when a catalog writes it so (by rule);
-    # what the AI says is asked of a person, never done by itself — «NILETTO», «MIA BOYKA» write themselves in
+    # what the AI is sure of is asked of a person, never done by itself — «NILETTO», «MIA BOYKA» write themselves in
     # Latin letters, «Dmitry Malikov» is a transliteration, and the AI tells the two apart no better than a coin (the
-    # catalogs neither: they write a Russian name in Latin letters where they are asked from abroad)
-    for p in (await s.execute(select(TidyProposal).where(
-            TidyProposal.kind == "cyrillic", TidyProposal.subject_type == "artist", TidyProposal.by == "ai",
-            TidyProposal.state == "open", TidyProposal.sure))).scalars():
-        p.sure = False
+    # catalogs neither: they write a Russian name in Latin letters where they are asked from abroad). What the AI is
+    # not sure of is not asked at all: «неясно, как исполнитель пишет имя сам» is no question for a person
     latin = [a for a in who.values() if rules.needs_cyrillic(a.name) and ("artist", a.id) not in busy]
     said = await _catalog_names(s, (a.id for a in latin))
     questions = []
@@ -221,7 +226,7 @@ async def _cyrillic(s: AsyncSession, budget: ai.Budget) -> int:
             questions.append({"id": a.id, "type": "artist", "name": a.name, "tracks": sample.get(a.id, [])})
     for item in await ai.ask(s, budget, "cyrillic", questions):
         a = who[item["id"]]
-        if not (name := _cyrillic_answer(item, a.name)):
+        if not item.get("sure") or not (name := _cyrillic_answer(item, a.name)):
             continue
         russian.add(a.id)
         n += await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=a.id, was={"name": a.name},
@@ -240,9 +245,9 @@ async def _cyrillic(s: AsyncSession, budget: ai.Budget) -> int:
     questions = [{"id": t.id, "type": "track", "name": t.title, "artist": t.artist} for t in tracks.values()]
     for item in await ai.ask(s, budget, "cyrillic", questions):
         t = tracks[item["id"]]
-        if name := _cyrillic_answer(item, t.title):
+        if item.get("sure") and (name := _cyrillic_answer(item, t.title)):  # the AI unsure: not asked
             n += await kinds.offer(s, kind="cyrillic", subject_type="track", subject_id=t.id, was={"name": t.title},
-                                   to={"name": name}, show=_track_show(t, albums), by="ai", sure=bool(item.get("sure")),
+                                   to={"name": name}, show=_track_show(t, albums), by="ai", sure=True,
                                    why=str(item.get("why") or "Русское название латиницей"))
     owner = dict((await s.execute(select(AlbumArtist.album_id, AlbumArtist.artist_id).where(AlbumArtist.position == 0))).all())
     cands = {a.id: a for a in albums.values() if rules.needs_cyrillic(a.title) and ("album", a.id) not in busy
@@ -250,9 +255,9 @@ async def _cyrillic(s: AsyncSession, budget: ai.Budget) -> int:
     questions = [{"id": a.id, "type": "album", "name": a.title, "artist": a.album_artist} for a in cands.values()]
     for item in await ai.ask(s, budget, "cyrillic", questions):
         a = cands[item["id"]]
-        if name := _cyrillic_answer(item, a.title):
+        if item.get("sure") and (name := _cyrillic_answer(item, a.title)):  # the AI unsure: not asked
             n += await kinds.offer(s, kind="cyrillic", subject_type="album", subject_id=a.id, was={"name": a.title},
-                                   to={"name": name}, show=_album_show(a), by="ai", sure=bool(item.get("sure")),
+                                   to={"name": name}, show=_album_show(a), by="ai", sure=True,
                                    why=str(item.get("why") or "Русское название латиницей"))
     return n
 
@@ -553,6 +558,11 @@ def _frayed(name: str) -> bool:
     return name != name.strip(_FRAY)
 
 
+ONE_NAME = "Одно имя, и ни в одном каталоге это не два разных исполнителя"
+ONE_NAME_APART = "Одно имя, но в каталоге это два разных профиля — возможно, тёзки"
+ONE_NAME_ASKED = "Два исполнителя с одним именем — возможно, это один"  # how it was asked before ONE_NAME was told
+
+
 async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     """Two artists who read the same in Latin letters are one (by rule); names that look alike are asked about."""
     busy = await _busy(s, "artists") | await _busy(s, "twins")  # a case of the two is their question
@@ -612,20 +622,34 @@ async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
                 folded[f].add(artist_id)
     n = 0
     joined: set[tuple[int, int]] = set()
+    same: list[tuple[int, int]] = []
     for ids in folded.values():
         if len(ids) < 2:
             continue
         ordered = stays(ids)
         into = ordered[0]
         for other in ordered[1:]:
-            if off(into, other):
-                continue
-            joined.add((min(into, other), max(into, other)))
-            if artists_.key(who[other].name) == artists_.key(who[into].name):
-                # one name, two records of the catalogs: perhaps one artist, perhaps namesakes — a person decides
-                n += await offer(into, other, "rule", False, "Два исполнителя с одним именем — возможно, это один")
-            else:
-                n += await offer(into, other, "rule", True, f"«{who[other].name}» и «{who[into].name}» читаются одинаково")
+            if not off(into, other):
+                joined.add((min(into, other), max(into, other)))
+                same.append((into, other))
+    # One name, two records: the catalogs found the artist apart (pyrokinesis of Deezer and Yandex, and of Spotify)
+    # — one artist, by rule. Namesakes are what a catalog itself has as two profiles (two «Mirèle» on Spotify): a
+    # person decides. The questions asked so before this was told are answered so too.
+    split = await _apart_in_a_catalog(s, same)
+    told = {(p.subject_id, int(p.to_json.get("into", 0))): p for p in (await s.execute(select(TidyProposal).where(
+        TidyProposal.kind == "artist", TidyProposal.by == "rule", TidyProposal.state == "open",
+        TidyProposal.why == ONE_NAME_ASKED))).scalars()}
+    for into, other in same:
+        if artists_.key(who[other].name) != artists_.key(who[into].name):
+            n += await offer(into, other, "rule", True, f"«{who[other].name}» и «{who[into].name}» читаются одинаково")
+            continue
+        apart = (into, other) in split
+        sure, why = (False, ONE_NAME_APART) if apart else (True, ONE_NAME)
+        if (p := told.get((other, into))) is not None:
+            p.sure, p.why = sure, why
+            busy.add(("artist", other))
+            continue
+        n += await offer(into, other, "rule", sure, why)
     if budget is None:
         return n
     # names that look alike: within the names that begin alike, those nearly the same
@@ -656,9 +680,11 @@ async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     answers = await ai.ask(s, budget, "artist", questions)
     split = await _apart_in_a_catalog(s, (pairs[item["id"]] for item in answers))
     for item in answers:
+        if not item.get("sure"):  # «мало данных», «разные группы»: no question for a person
+            continue
         into, other = pairs[item["id"]]
-        sure, why = bool(item.get("sure")), str(item.get("why") or "Похоже, один исполнитель")
-        if sure and (into, other) in split:  # the AI's word against the catalog's: a person decides
+        sure, why = True, str(item.get("why") or "Похоже, один исполнитель")
+        if (into, other) in split:  # the AI's word against the catalog's: a person decides
             sure, why = False, f"{why}. Но в каталоге это два разных профиля"
         n += await offer(into, other, "ai", sure, why)
     return n
@@ -676,8 +702,9 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None) -> int:
     """The lines of a text that are not the song. An address, a site's own line — by rule, sure. A line that only
     looks like a call to subscribe or an advert («TikTok», «реклама», «подписка») is first laid against the other
     sources of the text of the song: found there, it is sung («И рекламные погаснут огни») and nothing is proposed
-    of it; absent from a source that has the rest of the song, it is a site's own. Of what is left the AI says which
-    are not sung — sure only where the sources showed the line to be the site's: else a person decides. A text whose
+    of it; absent from a source that has the rest of the song, it is a site's own. Of these the AI says which are not
+    sung (sure: done by itself; else a person decides). A line no other source tells about is not proposed: the AI
+    alone took sung lines for adverts nearly every time. A text whose
     sources are not looked at yet (`LOOKUPS` a look-through) waits; looked at once, until it changes. One proposal
     of a text: all its lines."""
     from app.lyrics import parse
@@ -746,15 +773,11 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None) -> int:
             asked.append({"id": tid, "lines": {str(k): lines[k] for k in near}, "suspects": weak})
         for item in await ai.ask(s, budget, "lyrics", asked):
             tid = item["id"]
-            weak = set(weak_of[tid]) - sung[tid]
-            drop = {int(i) for i in item.get("drop") or [] if isinstance(i, int) and i in weak}
+            # only a line the sources showed to be the site's own: what the AI says of one nothing tells apart from
+            # the song is no proposal — on the server it wanted «Канализационный люк — моя дверь» gone
+            drop = {int(i) for i in item.get("drop") or [] if isinstance(i, int) and i in alone[tid]}
             if drop:
-                # sure only where the sources showed each line to be the site's own
-                sure = bool(item.get("sure")) and drop <= alone[tid]
-                why = str(item.get("why") or "Не часть песни")
-                if not sure:
-                    why += ". Другие источники текста этого не подтвердили" if not drop <= alone[tid] else ""
-                confirmed[tid] = (drop, sure, why)
+                confirmed[tid] = (drop, bool(item.get("sure")), str(item.get("why") or "Не часть песни"))
     albums = await _albums(s)
     n = 0
     for track_id, (lines, junk) in found.items():
@@ -812,7 +835,8 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None) -> int:
         for f in others:
             theirs = parse.plain_of(f.lines, f.plain).split("\n")
             for i, masks in hidden.items():
-                if i not in fixes[tid] and (u := rules.unmask(lines[i], theirs)) and len(u.words) == len(masks):
+                if (i not in fixes[tid] and (u := rules.unmask(lines[i], theirs)) and len(u.words) == len(masks)
+                        and not any(rules.is_mask(w) for w in u.words)):  # «(beep)» there too: nothing put back
                     fixes[tid][i] = (list(u.words), u.strict, f.source)
         await ai.mark_asked(s, "uncensor-sources", [q])
     if budget is not None:

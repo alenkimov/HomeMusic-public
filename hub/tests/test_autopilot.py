@@ -9,7 +9,7 @@ from tests.test_flow import src_mp3 as src_mp3  # its file
 from tests.test_tidy import _add, _open, _scan
 
 
-async def _trust(levels: dict[str, str] | None = None, fuse: int = 50) -> None:
+async def _trust(levels: dict[str, str] | None = None, fuse: int = 10) -> None:
     from app.db import session_scope
     from app.tidy import autopilot
 
@@ -59,21 +59,31 @@ async def test_an_area_asked_about_waits_and_one_not_to_be_touched_is_not_looked
 
     t = (await c.get("/api/tidy/trust")).json()
     assert {x["id"]: x["level"] for x in t["areas"]}["titles"] == "ask" and t["can_edit"]
-    r = await c.put("/api/tidy/trust", json={"levels": {"titles": "off"}, "fuse": 50})
+    r = await c.put("/api/tidy/trust", json={"levels": {"titles": "off"}, "fuse": 10})
     assert r.status_code == 200, r.text
     b = await _add(artist="Hayd", title="Superhero [Lyrics]")
     await _scan(auto=True)
     assert b not in [p["subject_id"] for p in await _open(c, "names")]
 
 
-async def test_the_fuse_stops_a_look_through_that_would_do_too_much_at_once(env):
+async def test_the_fuse_stops_a_kind_people_took_back_too_much_of_not_one_that_has_much_to_do(env):
+    """However much there is to do, it is done; when people took back enough of what a kind did by itself, its
+    sure proposals wait for a person, and the overview says why."""
     c = env["client"]
-    ids = [await _add(artist="Jin", title=f"Song {n} (Official Video)") for n in range(3)]
-    await _trust(fuse=2)
+    ids = [await _add(artist="Jin", title=f"Song {n} (Official Video)") for n in range(4)]
+    await _trust(fuse=50)
     await _scan(auto=True)
-    assert await _titles(*ids) == ["Song 0", "Song 1", "Song 2 (Official Video)"]
-    assert (await c.get("/api/tidy")).json()["fused"] == {"title": 3}
-    assert [p["subject_id"] for p in await _open(c, "names")] == [ids[2]]  # waits for a person
+    assert await _titles(*ids) == [f"Song {n}" for n in range(4)]  # no cap on how much
+    assert (await c.get("/api/tidy")).json()["fused"] == []
+    done = [p for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "title"]
+    for p in done[:3]:  # three of four taken back: 75 % — past the fuse
+        assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
+    more = await _add(artist="Jin", title="Song 9 (Official Video)")
+    await _scan(auto=True)
+    assert await _titles(more) == ["Song 9 (Official Video)"]
+    assert (await c.get("/api/tidy")).json()["fused"] == [
+        {"kind": "title", "by": "rule", "taken_back": 3, "done": 4, "waiting": 1}]
+    assert more in [p["subject_id"] for p in await _open(c, "names")]  # waits for a person
 
 
 async def test_a_twin_every_clue_of_which_agrees_is_joined_by_itself(env, monkeypatch):
@@ -324,7 +334,7 @@ def _sources(monkeypatch, texts: dict[str, list[str]]) -> None:
 async def test_a_line_about_an_advert_that_is_sung_is_not_taken_out_of_the_song(env, monkeypatch):
     """«И рекламные погаснут огни» looks like an advert; another source of the song has it: sung — not proposed,
     the AI not even asked. «Подписывайтесь на наш канал» another source of the song lacks, and the AI is sure: the
-    site's own — done by itself. A song no other source has: the AI is sure, a person decides."""
+    site's own — done by itself. A song no other source has: whatever the AI says, nothing is proposed."""
     asked = _fake_ai(monkeypatch, lambda items: [{"id": q["id"], "drop": q["suspects"], "sure": True, "why": "Реклама"}
                                                  for q in items if "suspects" in q])
     c = env["client"]
@@ -341,8 +351,7 @@ async def test_a_line_about_an_advert_that_is_sung_is_not_taken_out_of_the_song(
     assert {q["id"] for q in asked if "suspects" in q} == {site, alone}  # the sung line: not asked at all
     done = [p["subject_id"] for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "lyrics" and p["auto"]]
     assert done == [site]
-    (p,) = [p for p in await _open(c, "lyrics")]
-    assert (p["subject_id"], p["sure"]) == (alone, False) and "не подтвердили" in p["why"]
+    assert await _open(c, "lyrics") == []  # what no other source tells about: not proposed at all
 
 
 async def test_what_a_person_puts_back_to_be_looked_at_is_not_done_by_itself_again(env):
@@ -358,3 +367,37 @@ async def test_what_a_person_puts_back_to_be_looked_at_is_not_done_by_itself_aga
     assert await _titles(a) == ["Kagerou Days (Official Video)"]
     (q,) = await _open(c, "names")
     assert (q["id"], q["sure"], q["auto"]) == (p["id"], False, False)
+
+
+async def test_one_name_is_one_artist_unless_a_catalog_has_two_profiles(env, monkeypatch):
+    """«pyrokinesis» of Deezer and Yandex, and «pyrokinesis» of Spotify: the catalogs found them apart — one artist,
+    joined by itself. Two «Mirèle» Spotify has as two profiles: perhaps namesakes, asked. What the AI is not sure of
+    a Cyrillic name is not asked at all."""
+    _fake_ai(monkeypatch, lambda items: [{"id": q["id"], "name": "Пирокинезис", "sure": False, "why": "Неясно"}
+                                         for q in items if q.get("type") == "artist"])
+    c = env["client"]
+    await _add(artist="pyrokinesis", title="Легенда")
+    await _add(artist="Mirèle", title="Une")
+    await _profile("pyrokinesis", "dz:1", None)
+    await _profile("Mirèle", "sp:1", None)
+    # the second record of each name: an artist of their own, as a catalog of the other ones found them
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.models import Artist, ArtistRef, TrackArtist
+
+    for name, ref, title in (("pyrokinesis", "sp:2", "Ода"), ("Mirèle", "sp:3", "Deux")):
+        tid = await _add(artist=f"{name} tmp", title=title)
+        async with session_scope() as s:
+            other = Artist(name=name)
+            s.add(other)
+            await s.flush()
+            s.add(ArtistRef(ref=ref, artist_id=other.id))
+            (await s.execute(select(TrackArtist).where(TrackArtist.track_id == tid))).scalar_one().artist_id = other.id
+    await _trust()
+    await _scan(auto=True)
+    done = [p for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "artist" and p["auto"]]
+    assert [p["show"]["name"] for p in done] == ["pyrokinesis"]
+    (p,) = [p for p in await _open(c, "artists")]
+    assert (p["show"]["name"], p["sure"]) == ("Mirèle", False) and "тёзки" in p["why"]
+    assert not [p for p in await _open(c, "names") if p["kind"] == "cyrillic"]

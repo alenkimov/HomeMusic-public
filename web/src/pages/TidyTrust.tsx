@@ -23,7 +23,7 @@ const ABOUT: Record<string, string> = {
 
 /** «Доверие» of «Наведение порядка»: by area, whether what the Hub is sure of is done by itself («Сам»: a rule, or
  * the AI sure of it; the rest is asked), everything is asked («Спросить»), or the area is not looked for («Не
- * трогать»); and the fuse — how much of a kind one look-through may do by itself. An admin changes it; the others see
+ * трогать»); and the fuse — the share of what a kind did by itself that people took back past which it asks. An admin changes it; the others see
  * it. */
 export function TidyTrustPage() {
   const res = useAsync((s) => api.tidyTrust(s), []);
@@ -71,18 +71,18 @@ export function TidyTrustPage() {
           <section aria-label="Предохранитель" className="mx-4 mt-4 rounded-2xl bg-raised/60 px-4 py-4 lg:mx-6">
             <h2 className="text-[15px] font-semibold">Предохранитель</h2>
             <label className="mt-2 flex flex-wrap items-center gap-2 text-[14px] text-muted">
-              Остановиться и спросить, если за одну проверку больше
-              <input type="number" min={1} inputMode="numeric" value={fuse} disabled={!trust.can_edit}
+              Перестать делать самому и спрашивать, если откатили
+              <input type="number" min={1} max={100} inputMode="numeric" value={fuse} disabled={!trust.can_edit}
                 onChange={(e) => setFuse(e.target.value)}
                 onBlur={() => {
                   const n = Number(fuse);
-                  if (Number.isInteger(n) && n >= 1 && n !== trust.fuse) void save(levelsOf(trust), n);
+                  if (Number.isInteger(n) && n >= 1 && n <= 100 && n !== trust.fuse) void save(levelsOf(trust), n);
                   else setFuse(String(trust.fuse));
                 }}
                 className="h-10 w-20 rounded-lg border border-line bg-raised px-2 text-fg disabled:opacity-60" />
-              изменений одного вида
+              % сделанного самим
             </label>
-            <p className="mt-2 text-[13px] text-dim">Столько за раз — уже похоже на ошибку правила, а не на беспорядок в библиотеке: остальное подождёт вас. Откаченное само больше не делается.</p>
+            <p className="mt-2 text-[13px] text-dim">Смотрит отдельно на каждый вид правок и на то, кто их делал, правило или ИИ, за последние 30 дней — и только когда откачено хотя бы три. Сколько правок за раз — неважно: при первом наведении порядка их сотни. Ошибку правила выдаёт то, что вы откатываете. Откаченное само больше не делается.</p>
           </section>
         </div>
       )}

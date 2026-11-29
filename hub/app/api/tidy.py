@@ -48,6 +48,19 @@ class TidyAreaDoneOut(BaseModel):
     count: int
 
 
+class TidyFusedOut(BaseModel):
+    """A kind of one author that people took back too much of: its sure proposals wait for a person."""
+    kind: str
+    by: Literal["rule", "ai"]
+    taken_back: int  # of what it did by itself in the last days
+    done: int
+    waiting: int  # sure proposals of it that wait for a person
+
+
+def _fused(value: dict[str, Any] | None) -> list[TidyFusedOut]:
+    return [TidyFusedOut.model_validate(x) for x in (value or {}).values() if isinstance(x, dict)]
+
+
 class TidyOverviewOut(BaseModel):
     checked_at: datetime | None = None
     running: bool
@@ -57,7 +70,7 @@ class TidyOverviewOut(BaseModel):
     total: int  # waiting for an answer
     done_week: int  # done by itself in the last seven days
     done_areas: list[TidyAreaDoneOut]  # of them, by area
-    fused: dict[str, int]  # where the last look-through's fuse stopped it: kind → how many it found
+    fused: list[TidyFusedOut]  # where the last look-through's fuse stopped it
     to_check: int  # done by itself as the AI judged it, this month, not looked over yet («Проверить выборочно»)
 
 
@@ -85,7 +98,7 @@ class TidyRunOut(BaseModel):
     found: int
     done: int  # done by itself
     kinds: dict[str, int]  # of them, by kind, still accepted
-    fused: dict[str, int]
+    fused: list[TidyFusedOut]
 
 
 class TidyRunRevertOut(BaseModel):
@@ -331,7 +344,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         running=await scan.running(s), can_scan=user.is_admin,
         ai=TidyAiOut(state=state, spent_usd=round(spent, 4), limit_usd=limit),
         sections=sections, total=sum(x.count for x in sections),
-        done_week=sum(x.count for x in done_areas), done_areas=done_areas, fused=dict(last.fused) if last else {},
+        done_week=sum(x.count for x in done_areas), done_areas=done_areas, fused=_fused(last.fused if last else None),
         to_check=to_check)
 
 
@@ -545,7 +558,7 @@ async def runs(limit: int = Query(20, ge=1, le=100), user: User = Depends(curren
                 .group_by(TidyProposal.run_id, TidyProposal.kind))).all():
             by_run.setdefault(run_id, {})[kind] = n
     return [TidyRunOut(id=r.id, started_at=r.started_at, finished_at=r.finished_at, found=r.found, done=r.done,
-                       kinds=by_run.get(r.id, {}), fused=dict(r.fused or {})) for r in rows]
+                       kinds=by_run.get(r.id, {}), fused=_fused(r.fused)) for r in rows]
 
 
 @router.post("/runs/{run_id}/revert", response_model=TidyRunRevertOut)

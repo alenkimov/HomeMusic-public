@@ -5,9 +5,11 @@ by the AI sure of it — is accepted by the look-through, nobody asked), asked a
 an answer), or not looked for at all («off»). Whatever was done by itself is in the journal, marked so, with the
 look-through that did it (`TidyRun`): taken back one by one, or the whole look-through at once.
 
-The fuse: a look-through does at most `fuse` proposals of one kind by itself. More than that at once looks like a
-rule gone wrong rather than a library that has as much to put right: the first `fuse` are done, the rest wait for a
-person, and the look-through says where it stopped (`TidyRun.fused`).
+The fuse: what tells a rule (or the AI) gone wrong is people taking back what it did, not how much there is to do —
+a library put in order the first time has hundreds of the same thing to put right. A kind of proposal of one author
+(the rules of titles, the AI of lyrics…) stops being done by itself when people took back `FUSE_MIN` or more and
+`fuse` per cent or more of what it did by itself in the last `FUSE_DAYS` days: its sure proposals wait for a person
+then, and the look-through says so (`TidyRun.fused`). It is done by itself again when what was taken back gets old.
 
 A proposal taken back is not done again: its question was answered (`kinds.offer` does not ask it twice).
 """
@@ -16,13 +18,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Literal
+from datetime import timedelta
+from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
-from app.models import AppSetting, TidyProposal, User
+from app.models import AppSetting, TidyProposal, User, utcnow
 from app.tidy import kinds
 
 log = logging.getLogger(__name__)
@@ -30,7 +33,9 @@ log = logging.getLogger(__name__)
 Level = Literal["auto", "ask", "off"]
 LEVELS: tuple[Level, ...] = ("auto", "ask", "off")
 KEY = "tidy_trust"
-FUSE = 50
+FUSE = 10  # per cent of what a kind did by itself that people took back
+FUSE_MIN = 3  # taken back at the least, for the fuse to look
+FUSE_DAYS = 30
 
 # area -> its title on the page and its kinds, in the order the look-through does them by itself: the artists before
 # the doubles (a twin case joins the recordings of both itself)
@@ -60,11 +65,25 @@ async def trust(s: AsyncSession) -> Trust:
     said = dict(row.value_json) if row is not None else {}
     levels = {area: lvl if (lvl := (said.get("levels") or {}).get(area)) in LEVELS else "auto" for area in AREAS}
     fuse = said.get("fuse")
-    return Trust(levels=levels, fuse=fuse if isinstance(fuse, int) and fuse > 0 else FUSE)
+    return Trust(levels=levels, fuse=fuse if isinstance(fuse, int) and 1 <= fuse <= 100 else FUSE)
+
+
+async def taken_back(s: AsyncSession, fuse: int) -> dict[tuple[str, str], tuple[int, int]]:
+    """(kind, author) -> (taken back, done by itself) of the last `FUSE_DAYS` days, of those the fuse stops: people
+    took back `FUSE_MIN` or more and `fuse` per cent or more of what they did."""
+    since = utcnow() - timedelta(days=FUSE_DAYS)
+    rows = (await s.execute(
+        select(TidyProposal.kind, TidyProposal.by,
+               func.count().filter(TidyProposal.state == "reverted"), func.count())
+        .where(TidyProposal.auto, TidyProposal.state.in_(("accepted", "reverted")),
+               func.coalesce(TidyProposal.decided_at, TidyProposal.created_at) >= since)
+        .group_by(TidyProposal.kind, TidyProposal.by))).all()
+    return {(kind, by): (back, done) for kind, by, back, done in rows
+            if back >= FUSE_MIN and back * 100 >= fuse * done}
 
 
 async def set_trust(s: AsyncSession, value: Trust) -> None:
-    if set(value.levels) - set(AREAS) or any(v not in LEVELS for v in value.levels.values()) or value.fuse < 1:
+    if set(value.levels) - set(AREAS) or any(v not in LEVELS for v in value.levels.values()) or not 1 <= value.fuse <= 100:
         raise ValueError("Такого уровня доверия нет")
     data = {"levels": {area: value.levels.get(area, "auto") for area in AREAS}, "fuse": value.fuse}
     row = await s.get(AppSetting, KEY)
@@ -80,13 +99,15 @@ async def _actor(s: AsyncSession) -> int | None:
     return (await s.execute(select(User.id).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()
 
 
-async def apply(run_id: int) -> tuple[int, dict[str, int]]:
+async def apply(run_id: int) -> tuple[int, dict[str, dict[str, Any]]]:
     """Accept the sure proposals of the areas trusted to be done by themselves, each in a transaction of its own (a
     join of two artists holds the library while it is done, not the whole look-through). Returns how many were done
-    and where the fuse stopped it (kind → how many there were)."""
+    and where the fuse stopped it («kind:author» → the kind, the author, how much was taken back of how much done,
+    how many wait for a person)."""
     async with session_scope() as s:
         level = await trust(s)
         actor = await _actor(s)
+        stopped = await taken_back(s, level.fuse)
     if actor is None:
         return 0, {}
     done, fused = 0, {}
@@ -95,14 +116,17 @@ async def apply(run_id: int) -> tuple[int, dict[str, int]]:
             continue
         for kind in area_kinds:
             async with session_scope() as s:
-                ids = list((await s.execute(select(TidyProposal.id).where(
+                rows = (await s.execute(select(TidyProposal.id, TidyProposal.by).where(
                     TidyProposal.kind == kind, TidyProposal.state == "open", TidyProposal.sure,
-                    TidyProposal.user_id.is_(None)).order_by(TidyProposal.id))).scalars())
-            if len(ids) > level.fuse:
-                fused[kind] = len(ids)
-                ids = ids[:level.fuse]
-            for proposal_id in ids:
-                done += await _accept(proposal_id, actor, run_id)
+                    TidyProposal.user_id.is_(None)).order_by(TidyProposal.id))).all()
+            for by in sorted({b for _, b in rows}):
+                ids = [i for i, b in rows if b == by]
+                if (kind, by) in stopped:  # people took back too much of it: a person decides now
+                    back, of = stopped[(kind, by)]
+                    fused[f"{kind}:{by}"] = {"kind": kind, "by": by, "taken_back": back, "done": of, "waiting": len(ids)}
+                    continue
+                for proposal_id in ids:
+                    done += await _accept(proposal_id, actor, run_id)
     return done, fused
 
 
