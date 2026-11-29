@@ -702,13 +702,16 @@ def parse_time(value: Any) -> datetime | None:
 
 async def confirmed_unstars(nd, missing: Iterable[tuple[str, str]]) -> set[tuple[str, str]]:
     """Only a successful lookup of the very same object can confirm an unstar."""
+    return {target for target, starred in (await _checked_stars(nd, missing)).items() if not starred}
+
+
+async def _checked_stars(nd, targets: Iterable[tuple[str, str]]) -> dict[tuple[str, str], bool]:
+    """Return no state for timed-out, missing, or malformed individual lookups."""
     from app.library.navidrome import SubsonicError
 
-    if nd is None:
-        return set()
     methods = {"track": nd.get_song, "album": nd.get_album, "artist": nd.get_artist}
     limit = asyncio.Semaphore(8)
-    confirmed = set()
+    observed: dict[tuple[str, str], bool] = {}
 
     async def check(typ: str, nd_id: str) -> None:
         async with limit:
@@ -716,15 +719,17 @@ async def confirmed_unstars(nd, missing: Iterable[tuple[str, str]]) -> set[tuple
                 obj = await methods[typ](nd_id)
             except (httpx.HTTPError, SubsonicError, ValueError, TypeError):
                 return
-        if isinstance(obj, dict) and obj.get("id") == nd_id and obj.get("starred") in (None, ""):
-            confirmed.add((typ, nd_id))
+        if isinstance(obj, dict) and obj.get("id") == nd_id:
+            star = obj.get("starred")
+            if star is None or isinstance(star, str):
+                observed[(typ, nd_id)] = bool(star)
 
     try:
         async with asyncio.timeout(8):
-            await asyncio.gather(*(check(typ, nd_id) for typ, nd_id in set(missing)))
+            await asyncio.gather(*(check(typ, nd_id) for typ, nd_id in set(targets)))
     except TimeoutError:
         pass  # pending lookups have supplied no evidence
-    return confirmed
+    return observed
 
 
 async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | None = None, nd=None) -> int:
@@ -791,8 +796,12 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
         if state and state.event.mirror_pending:
             # A failed own delivery is retried, never interpreted as an outside unstar.
             if nd is not None and state.nd_id:
-                await (nd.star if state.liked else nd.unstar)(**{
-                    "song_ids" if state.target_type == "track" else state.target_type + "_ids": [state.nd_id]})
+                typ, nd_id = state.target_type, state.nd_id
+                if not (state.liked and target and getattr(target, ND_FIELDS[typ]) == nd_id):
+                    await (nd.star if state.liked else nd.unstar)(**{ND_LISTS[typ] + "_ids": [nd_id]})
+                    observed = await _checked_stars(nd, [(typ, nd_id)])
+                    if observed.get((typ, nd_id)) is not state.liked:
+                        continue
                 state.event.mirror_pending = False
             continue
         if state and now - state.received_at < GRACE:
@@ -839,15 +848,24 @@ async def deliver_pending(s: AsyncSession) -> None:
             continue
         nd = user_navidrome(user)
         try:
-            await nd.star(song_ids=[st.nd_id for st in ready])
+            ids = list(dict.fromkeys(st.nd_id for st in ready))
+            for k in range(0, len(ids), 200):
+                await nd.star(song_ids=ids[k:k + 200])
+            listed = {str(row["id"]) for row in (await nd.get_starred2()).get("song", []) if row.get("id")}
+            omitted = set(ids) - listed
+            if omitted:
+                checked = await _checked_stars(nd, (("track", nd_id) for nd_id in omitted))
+                listed.update(nd_id for (_, nd_id), starred in checked.items() if starred)
         except Exception as e:  # the next scan, or the next look at Navidrome's stars, delivers them
             log.warning("♥ of user %s not delivered to Navidrome: %r", user_id, e)
             continue
         finally:
             await nd.aclose()
-        for st in ready:
+        delivered = [st for st in ready if st.nd_id in listed]
+        for st in delivered:
             st.event.mirror_pending = False
-        bus.publish(user_id, "library", {"kind": "starred", "song_ids": [st.nd_id for st in ready]})
+        if delivered:
+            bus.publish(user_id, "library", {"kind": "starred", "song_ids": [st.nd_id for st in delivered]})
     await s.flush()
 
 

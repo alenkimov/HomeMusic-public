@@ -190,10 +190,37 @@ async def test_failed_mirror_retries_instead_of_synthesizing_unlike(ledger):
     async with session_scope() as s:
         ev = await record(s, user.id, FavoriteTarget(nd_song_id="s"), True, ts=NOW, mirror_pending=True)
         nd = AsyncMock()
-        assert await reconcile(s, user, {}, now=ev.received_at + timedelta(days=2), nd=nd) == 0
+        later = ev.received_at + timedelta(days=2)
+        nd.get_song.return_value = {}
+        assert await reconcile(s, user, {}, now=later, nd=nd) == 0
         nd.star.assert_awaited_once_with(song_ids=["s"])
+        assert ev.mirror_pending
+        nd.get_song.return_value = {"id": "s", "starred": "2026-10-26T12:00:00Z"}
+        assert await reconcile(s, user, {}, now=later, nd=nd) == 0
+        assert nd.star.await_count == 2
         assert not ev.mirror_pending
         assert next(iter((await snapshot(s, user.id)).values())).liked
+
+
+async def test_scan_acknowledges_only_stars_that_reached_navidrome(ledger, monkeypatch):
+    from app.db import session_scope
+    from app.favorites import deliver_pending
+
+    user, _ = ledger
+    nd = AsyncMock()
+    nd.get_starred2.return_value = {"song": [{"id": "visible"}]}
+    nd.get_song.return_value = {}
+    monkeypatch.setattr("app.auth.user_navidrome", lambda _: nd)
+    async with session_scope() as s:
+        visible = await record(s, user.id, FavoriteTarget(nd_song_id="visible"), True, ts=NOW, mirror_pending=True)
+        missing = await record(s, user.id, FavoriteTarget(nd_song_id="missing"), True, ts=NOW, mirror_pending=True)
+        await deliver_pending(s)
+        assert not visible.mirror_pending
+        assert missing.mirror_pending
+        nd.get_song.assert_awaited_once_with("missing")
+        nd.get_song.return_value = {"id": "missing", "starred": "2026-10-26T12:00:00Z"}
+        await deliver_pending(s)
+        assert not missing.mirror_pending
 
 
 async def test_command_repeat_and_stale_request_do_not_overwrite_newer_decision(ledger):
@@ -295,6 +322,7 @@ async def test_pending_album_is_delivered_after_verified_library_binding(ledger)
         await command(s, user, [FavoriteTarget(target_type="album", ref="dz:9")], liked=True, nd=nd)
         nd.star.assert_not_awaited()
         await remember(s, FavoriteTarget(target_type="album", ref="dz:9", nd_album_id="album9"))
+        nd.get_album.return_value = {"id": "album9", "starred": "2026-10-26T12:00:00Z"}
         await reconcile(s, user, {}, now=utcnow(), nd=nd)
         nd.star.assert_awaited_once_with(album_ids=["album9"])
         state = next(iter((await snapshot(s, user.id)).values()))
@@ -400,6 +428,7 @@ async def test_restoration_requeues_delivered_mirror_and_preserves_original_date
             return dict(event_id=eid, kind=kind, ts=NOW, nd_song_id="s",
                         client="app/1", reverts_event_id=target)
         nd = AsyncMock()
+        nd.get_song.return_value = {"id": "s"}
         assert (await record_events(s, user.id, [payload("c", "unlike", "a")])).accepted == 1
         assert not next(iter((await snapshot(s, user.id)).values())).liked
         await reconcile(s, user, {"song": [{"id": "s"}]}, nd=nd)
@@ -408,6 +437,7 @@ async def test_restoration_requeues_delivered_mirror_and_preserves_original_date
         assert (await record_events(s, user.id, [payload("r", "like", "c")])).accepted == 1
         state = next(iter((await snapshot(s, user.id)).values()))
         assert state.liked and state.since == NOW and original.mirror_pending
+        nd.get_song.return_value = {"id": "s", "starred": "2026-10-26T12:00:00Z"}
         await reconcile(s, user, {}, nd=nd)
         nd.star.assert_awaited_once_with(song_ids=["s"])
         assert not original.mirror_pending
