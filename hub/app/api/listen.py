@@ -148,12 +148,13 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
     if m.variant:
         variant["X-HomeMusic-Variant"] = m.variant
     if m.path is not None:
+        media_type = m.media_type or listen.local_media_type(m.path)
         if (inner := accel_path(request, m.path)) is not None:
             # the gateway (Caddy) sends the file itself: the Hub has only said which one (`accel_path`)
             return Response(status_code=200, headers={
                 "Cache-Control": "no-store", **variant, "X-Accel-Redirect": inner,
-                "Content-Type": m.media_type or listen.local_media_type(m.path)})
-        return FileResponse(m.path, media_type=m.media_type, headers={"Cache-Control": "no-store", **variant})
+                "Content-Type": media_type})
+        return FileResponse(m.path, media_type=media_type, headers={"Cache-Control": "no-store", **variant})
     headers = {**m.headers, "accept-ranges": "bytes", "cache-control": "no-store", **variant}
     if m.body is None:
         return Response(status_code=m.status, headers=headers)

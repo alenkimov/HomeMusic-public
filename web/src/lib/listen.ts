@@ -6,7 +6,7 @@ import { keptInfo, keptPlays } from './offline';
 import { heardInfo, heardPlays, isHeard, noteHeard } from './heard';
 import { OFFLINE_WAVE, waveAudio } from './offlineWave';
 import { ApiError, api, errorMessage, isAbort, listenStreamUrl } from '../api/client';
-import { ANY_FORMAT, CANT_ANY } from './formats';
+import { ANY_FORMAT } from './formats';
 import type { LaunchOrigin, ListenOut } from '../api/types';
 import { startDownload } from './actions';
 import { hubEvents } from './events';
@@ -469,7 +469,6 @@ function el(): HTMLAudioElement {
     reportStart();
     if (played?.started && played.anchor === null) played.anchor = performance.now();
   });
-  const suspendClock = () => { if (played?.started) { accrue(played); played.anchor = null; checkpoint(); } };
   a.addEventListener('seeking', suspendClock);
   a.addEventListener('seeked', () => {
     if (played?.started && !a.paused && a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) played.anchor = performance.now();
@@ -494,17 +493,31 @@ function el(): HTMLAudioElement {
   return a;
 }
 
+function suspendClock() {
+  if (!played?.started) return;
+  accrue(played);
+  played.anchor = null;
+  checkpoint();
+}
+
 function mediaFailed(a: HTMLAudioElement) {
   // The audio element has no HTTP status. Let the parallel lookup report the cause and decide whether to retry.
   if (!a.getAttribute('src') || resolving?.pending) return;
   // the browser said it plays the file's format (or Opus in MP4) and did not: once, the file comes as AAC
   const src = new URL(a.src, window.location.href);
-  if (a.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED && resolving && !resolving.anyFormat && !played?.started
-      && src.pathname === '/api/listen/stream' && !(src.searchParams.get('cant') === CANT_ANY && !src.searchParams.has('can'))) {
+  const code = a.error?.code;
+  if ((code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED || code === MediaError.MEDIA_ERR_DECODE)
+      && resolving && !resolving.anyFormat && src.pathname === '/api/listen/stream') {
     resolving.anyFormat = true;
     src.searchParams.set('cant', ANY_FORMAT.cant);
     src.searchParams.delete('can'); // nor Opus in MP4: AAC
+    src.searchParams.set('fresh', '1'); // the service worker must not hand back the rejected copy
     const paused = state.phase === 'paused';
+    if (played?.started) {
+      suspendClock();
+      pendingSeek = a.currentTime || pendingSeek || state.position;
+    }
+    if (!paused) set({ phase: 'loading' });
     a.src = src.href;
     if (paused) a.load();
     else play(a);

@@ -13,7 +13,7 @@ const TESTS: Record<string, string[]> = {
 };
 
 /** Every format the Hub can serve another way: for a browser that said it plays a file and then did not. */
-export const CANT_ANY = Object.keys(TESTS).join(',');
+const CANT_ANY = Object.keys(TESTS).join(',');
 
 export interface Formats {
   cant: string;
@@ -51,6 +51,9 @@ export const AS_IT_IS: Formats = { cant: '', can: '' };
 /** A copy kept on the device (its `Content-Type`) is in a format this browser does not play: one fetched before the
  * browser was told so — an Ogg Opus file kept on an iPhone before Safari was given Opus in MP4 or AAC. */
 export function cantPlayType(contentType: string | null | undefined): boolean {
-  const m = /^audio\/(ogg|webm)\b/i.exec((contentType ?? '').trim());
-  return !!m && formats().cant.split(',').includes(m[1].toLowerCase());
+  const type = (contentType ?? '').split(';')[0].trim().toLowerCase();
+  const sourceFormat: Record<string, string> = {
+    'audio/ogg': 'ogg', 'audio/opus': 'ogg', 'audio/webm': 'webm', 'audio/flac': 'flac',
+  };
+  return !!sourceFormat[type] && formats().cant.split(',').includes(sourceFormat[type]);
 }

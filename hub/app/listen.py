@@ -108,7 +108,8 @@ LOCAL_DIR = "listen"  # under staging: server copies, and copies of files of sou
 LOCAL_KEEP_S = 30 * 86400
 LOCAL_MAX_BYTES = 30 * 2**30
 LOCAL_MEDIA_TYPES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".opus": "audio/ogg",
-                     ".ogg": "audio/ogg", ".webm": "audio/webm", ".flac": "audio/flac"}
+                     ".ogg": "audio/ogg", ".webm": "audio/webm", ".flac": "audio/flac", ".aac": "audio/aac",
+                     ".wav": "audio/wav"}
 STREAM_SUFFIXES = {"audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/ogg": ".ogg", "audio/webm": ".webm",
                    "audio/flac": ".flac"}
 COPY_NAME = "stream"  # a server copy, in the folder of its ref under LOCAL_DIR
