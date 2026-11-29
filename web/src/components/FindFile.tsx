@@ -9,7 +9,7 @@ import { useAsync } from '../lib/hooks';
 import { isUpload, pause, useListen } from '../lib/listen';
 import { fileReplaced } from '../lib/heard';
 import { EDITED_EVENT } from '../lib/trackEdit';
-import { confirmDialog, toast, toastError } from '../lib/ui';
+import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { fileRef } from './candidate';
 import { FileInfo, fileWords } from './FileInfo';
 import { Icon } from './Icon';
@@ -199,10 +199,11 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   const [comparisonRef, setComparisonRef] = useState<string | null>(null);
   const [showLink, setShowLink] = useState(false);
   const [url, setUrl] = useState('');
-  const [busy, setBusy] = useState<string | null>(null);
+  const [pending, setPending] = useState<string[]>([]);
   const [progress, setProgress] = useState(0);
   const [saving, setSaving] = useState(false);
-  const request = useRef<AbortController | null>(null);
+  const requests = useRef(new Map<string, { controller: AbortController; result: Promise<PickOut | undefined> }>());
+  const latestAction = useRef(0);
   const saveLock = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -248,7 +249,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
 
   const close = useCallback(() => {
     if (saveLock.current) return;
-    request.current?.abort();
+    latestAction.current++;
     closeFindFile();
   }, []);
   useEffect(() => {
@@ -259,7 +260,8 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
     document.body.style.overflow = 'hidden';
     closeButton.current?.focus();
     return () => {
-      request.current?.abort();
+      for (const { controller } of requests.current.values()) controller.abort();
+      requests.current.clear();
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = old;
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
@@ -281,37 +283,49 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
     setComparisonRef(null);
   }
 
-  async function prepare(key: string, get: (signal: AbortSignal) => Promise<PickOut>, add = false) {
-    if (request.current) return;
+  function prepare(key: string, get: (signal: AbortSignal) => Promise<PickOut>, add = false) {
+    const existing = requests.current.get(key);
+    if (existing) return existing.result;
     const controller = new AbortController();
-    request.current = controller;
-    setBusy(key);
-    try {
-      const file = await get(controller.signal);
-      if (controller.signal.aborted) return;
+    setPending((previous) => [...previous, key]);
+    const result = get(controller.signal).then((file) => {
+      if (controller.signal.aborted) return undefined;
       setPrepared((previous) => ({ ...previous, [file.ref]: file }));
       if (add) setExtra((previous) => [file.ref, ...previous.filter((ref) => ref !== file.ref)]);
       return file;
-    } catch (error) {
-      if (!isAbort(error)) toastError(error);
-    } finally {
-      request.current = null;
-      if (!controller.signal.aborted) setBusy(null);
-    }
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted || isAbort(error)) return undefined;
+      throw error;
+    }).finally(() => {
+      if (controller.signal.aborted) return;
+      requests.current.delete(key);
+      setPending((previous) => previous.filter((ref) => ref !== key));
+    });
+    requests.current.set(key, { controller, result });
+    return result;
   }
 
   async function download(row: FileRow, play = false) {
-    const file = await prepare(row.ref, (signal) => api.filePrepare(id, { ref: row.ref }, signal));
-    if (!file) return;
-    if (main && file.ref !== main.ref) setComparisonRef(file.ref);
-    if (play) player.play(file.ref, audioUrl(file.ref));
+    const intent = ++latestAction.current;
+    try {
+      const file = await prepare(row.ref, (signal) => api.filePrepare(id, { ref: row.ref }, signal));
+      // An earlier download can still be used later, but cannot take over the comparison or playback.
+      if (!file || latestAction.current !== intent) return;
+      if (main && file.ref !== main.ref) setComparisonRef(file.ref);
+      if (play) player.play(file.ref, audioUrl(file.ref));
+    } catch (error) {
+      if (!play || latestAction.current === intent) toastError(error);
+    }
   }
 
   function hear(row: FileRow) {
+    if (saveLock.current) return;
     if (!ready(row.ref)) {
+      player.stop();
       void download(row, true);
       return;
     }
+    latestAction.current++;
     if (player.on?.ref === row.ref) {
       player.stop();
       return;
@@ -321,6 +335,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   }
 
   function choose(row: FileRow) {
+    latestAction.current++;
     player.stop();
     setSelected(row.ref);
     setComparisonRef(main?.ref ?? null);
@@ -328,24 +343,27 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
 
   async function addLink() {
     const link = url.trim();
-    if (!link) return;
-    const file = await prepare('link', (signal) => api.filePrepare(id, { url: link }, signal), true);
+    if (!link || requests.current.size) return;
+    const intent = ++latestAction.current;
+    const file = await attempt(() => prepare('link', (signal) => api.filePrepare(id, { url: link }, signal), true));
     if (!file) return;
     setShowLink(false);
     setUrl('');
-    if (main && main.ref !== file.ref) setComparisonRef(file.ref);
+    if (latestAction.current === intent && main && main.ref !== file.ref) setComparisonRef(file.ref);
   }
 
   async function upload(file: File | undefined) {
-    if (!file) return;
+    if (!file || requests.current.size) return;
+    const intent = ++latestAction.current;
     setProgress(0);
-    const picked = await prepare('upload', (signal) => api.fileUpload(id, file, setProgress, signal), true);
-    if (picked && main) setComparisonRef(picked.ref);
+    const picked = await attempt(() => prepare('upload', (signal) => api.fileUpload(id, file, setProgress, signal), true));
+    if (picked && main && latestAction.current === intent) setComparisonRef(picked.ref);
   }
 
   async function commit() {
     if (saveLock.current || !mine.data || !selected || selected === CURRENT || !ready(selected)) return;
     saveLock.current = true;
+    latestAction.current++;
     setSaving(true);
     player.stop();
     const existing = mine.data.file_uid;
@@ -382,8 +400,8 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
       <WaveLane label={label} main={mainLane} bars={data.peaks[index]} length={data.length[index]}
         marks={data.gaps.map((gap) => index === 'mine' ? [gap.at, gap.to] : [gap.other_at, gap.other_to])}
         preview={player.on?.ref === file.ref ? player.on : null}
-        onSeek={(at) => player.play(file.ref, audioUrl(file.ref), at)}
-        onExcerpt={(part) => player.play(file.ref, audioUrl(file.ref, part), undefined, part)} />
+        onSeek={(at) => { latestAction.current++; player.play(file.ref, audioUrl(file.ref), at); }}
+        onExcerpt={(part) => { latestAction.current++; player.play(file.ref, audioUrl(file.ref, part), undefined, part); }} />
     );
   }
 
@@ -410,17 +428,17 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="flex flex-wrap gap-1 border-b border-line px-3 py-1 lg:justify-end">
             <Button variant="ghost" small icon="link" aria-expanded={showLink} onClick={() => setShowLink(!showLink)}>Скачать по ссылке</Button>
-            <Button variant="ghost" small icon="upload" disabled={busy !== null} onClick={() => input.current?.click()}>Загрузить файл</Button>
+            <Button variant="ghost" small icon="upload" disabled={pending.length > 0} onClick={() => input.current?.click()}>Загрузить файл</Button>
             <input ref={input} type="file" accept="audio/*,.flac,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.aiff,.aif" hidden
               onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} />
           </div>
-          {busy === 'upload' && <div className="border-b border-line px-4 py-2" aria-label="Загрузка файла"><ProgressBar value={progress} /></div>}
+          {pending.includes('upload') && <div className="border-b border-line px-4 py-2" aria-label="Загрузка файла"><ProgressBar value={progress} /></div>}
           {showLink && (
             <form className="space-y-1.5 border-b border-line px-4 py-2" onSubmit={(e) => { e.preventDefault(); void addLink(); }}>
               <div className="flex items-center gap-2">
                 <input className="input min-w-0 flex-1" type="url" autoFocus required value={url} aria-label="Ссылка на страницу трека"
                   placeholder="https://…" onChange={(e) => setUrl(e.target.value)} />
-                <Button type="submit" small busy={busy === 'link'} disabled={busy !== null || !url.trim()}>Скачать</Button>
+                <Button type="submit" small busy={pending.includes('link')} disabled={pending.length > 0 || !url.trim()}>Скачать</Button>
               </div>
               <div className="text-xs text-muted"><AudioServiceList /></div>
             </form>
@@ -437,7 +455,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
               const isMain = main?.ref === row.ref;
               const isOther = other?.ref === row.ref;
               const playing = player.on?.ref === row.ref;
-              const wait = busy === row.ref;
+              const wait = pending.includes(row.ref);
               return (
                 <li key={row.ref} style={grid} className={cx('grid min-h-14 items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-fg/5 lg:gap-3', isOther && 'bg-fg/[0.07]')}>
                   {isMain || isOther ? (
@@ -447,14 +465,14 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
                     </span>
                   ) : <span className="text-center text-xs tabular-nums text-dim">{index + 1}</span>}
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <button type="button" disabled={wait || (!!busy && !ready(row.ref))}
+                    <button type="button" disabled={saving}
                       aria-label={(playing ? 'Пауза · ' : 'Слушать · ') + row.title}
                       className="group/cover relative h-10 w-10 shrink-0 rounded-md" aria-busy={wait || undefined}
                       onClick={() => hear(row)}>
                       <Cover src={row.cover_url || track.cover_url || mine.data?.cover_url} size={40} />
                       <span className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white',
                         desktop && !playing && !wait && 'opacity-0 group-hover/cover:opacity-100 group-focus-visible/cover:opacity-100')}>
-                        <Icon name={playing || wait ? 'pause' : 'play'} size={16} filled />
+                        {wait ? <Spinner size={16} /> : <Icon name={playing ? 'pause' : 'play'} size={16} filled />}
                       </span>
                     </button>
                     <div className="min-w-0">
@@ -471,14 +489,18 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
                   {desktop && <span className="text-right text-xs tabular-nums text-dim">{fmtDuration(row.duration_s)}</span>}
                   <div className="justify-self-end">
                     {isMain ? null : !ready(row.ref) ? (
-                      <Button variant="secondary" small busy={wait} disabled={busy !== null}
+                      <Button variant="secondary" small busy={wait} disabled={pending.length > 0 || saving}
                         onClick={() => void download(row)}>Скачать</Button>
                     ) : !main || isOther ? (
                       <Button variant="secondary" small disabled={!mine.data || saving} onClick={() => choose(row)}>
                         <Icon name="star" size={15} filled className="text-warn" />Выбрать
                       </Button>
                     ) : (
-                      <Button variant="secondary" small icon="search" onClick={() => { player.stop(); setComparisonRef(row.ref); }}>Сравнить</Button>
+                      <Button variant="secondary" small icon="search" onClick={() => {
+                        latestAction.current++;
+                        player.stop();
+                        setComparisonRef(row.ref);
+                      }}>Сравнить</Button>
                     )}
                   </div>
                 </li>
