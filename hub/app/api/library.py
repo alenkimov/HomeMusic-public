@@ -8,9 +8,9 @@ import asyncio
 import logging
 import uuid
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, select
@@ -546,10 +546,15 @@ async def drop_album_name(name_id: int, album_id: int | None = None, ref: str | 
 
 
 @router.put("/api/library/albums/{album_id}/cover", response_model=LibAlbumOut)
-async def put_cover(album_id: int, file: UploadFile = File(...), user: User = Depends(current_user),
-                    s: AsyncSession = Depends(get_session, scope="function")):
+async def put_cover(album_id: int, file: UploadFile = File(...), source: str = Form("upload"),
+                    user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    """The album's cover: uploaded (`source` «upload») or found by the search («search»)."""
     a = await _album(s, album_id)
-    return await save_album_cover(s, user, a, await read_cover_upload(file))
+    return await save_album_cover(s, user, a, await read_cover_upload(file), _how(source))
+
+
+def _how(source: str) -> dict[str, str]:
+    return {"source": "search" if source == "search" else "upload"}
 
 
 async def read_cover_upload(file: UploadFile) -> bytes:
@@ -559,9 +564,10 @@ async def read_cover_upload(file: UploadFile) -> bytes:
     return data
 
 
-async def save_album_cover(s: AsyncSession, user: User, a: Album, data: bytes) -> LibAlbumOut:
+async def save_album_cover(s: AsyncSession, user: User, a: Album, data: bytes,
+                           source: dict[str, str] | None = None) -> LibAlbumOut:
     try:
-        await edits.set_album_cover(s, user, a, data)
+        await edits.set_album_cover(s, user, a, data, source or {"source": "upload"})
     except Exception as e:
         raise HTTPException(400, f"Не удалось прочитать картинку: {e}") from e
     await _after_edit(s, user, a.id)
@@ -675,13 +681,13 @@ async def track_edit(track_id: int | None = None, ref: str | None = None, nd_son
 
 
 @router.put("/api/library/tracks/{track_id}/cover", response_model=TrackEditOut)
-async def put_track_cover(track_id: int, file: UploadFile = File(...), user: User = Depends(current_user),
-                          s: AsyncSession = Depends(get_session, scope="function")):
+async def put_track_cover(track_id: int, file: UploadFile = File(...), source: str = Form("upload"),
+                          user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """The track's own cover, for everyone: where the album's picture is not its."""
     t = await _track(s, track_id)
     data = await read_cover_upload(file)
     try:
-        await edits.set_track_cover(s, user, t, data)
+        await edits.set_track_cover(s, user, t, data, _how(source))
     except Exception as e:
         raise HTTPException(400, f"Не удалось прочитать картинку: {e}") from e
     await _after_edit(s, user, t.album_id)
@@ -696,6 +702,135 @@ async def delete_track_cover(track_id: int, user: User = Depends(current_user),
     await edits.set_track_cover(s, user, t, None)
     await _after_edit(s, user, t.album_id)
     return await edits.info(s, t)
+
+
+class CoverVariantOut(BaseModel):
+    id: int
+    url: str
+    width: int
+    height: int
+    size: int
+    sources: list[dict[str, Any]]
+    main: bool
+
+
+class CoversOut(BaseModel):
+    """The pictures of an album or a track, the main one (★) first. A track with no main one shows its album's."""
+    variants: list[CoverVariantOut]
+    album_id: int | None = None  # of a track: its album, whose picture it shows when it has none of its own
+    album_cover_url: str | None = None
+    follows_album: bool = False
+
+
+def _variant_out(v: Any) -> CoverVariantOut:
+    return CoverVariantOut(id=v.id, url=f"/api/library/covers/{v.id}/image?v={v.sha[:8]}", width=v.width,
+                           height=v.height, size=v.size, sources=list(v.sources or []), main=v.main)
+
+
+async def _covers_out(s: AsyncSession, subject_type: str, subject: Any) -> CoversOut:
+    from app.library import covers_kept
+
+    rows = await covers_kept.listed(s, subject_type, subject.id)
+    out = CoversOut(variants=[_variant_out(v) for v in rows])
+    if subject_type == "track":
+        album = await s.get(Album, subject.album_id) if subject.album_id else None
+        out.album_id = album.id if album else None
+        out.album_cover_url = album_cover_url(album) if album else None
+        out.follows_album = not any(v.main for v in rows)
+    return out
+
+
+async def _cover_subject(s: AsyncSession, album_id: int | None, track_id: int | None) -> tuple[str, Any]:
+    if (album_id is None) == (track_id is None):
+        raise HTTPException(422, "Укажи альбом или трек")
+    return ("album", await _album(s, album_id)) if album_id is not None else ("track", await _track(s, track_id))
+
+
+@router.get("/api/library/covers", response_model=CoversOut)
+async def covers_of(album_id: int | None = None, track_id: int | None = None, user: User = Depends(current_user),
+                    s: AsyncSession = Depends(get_session, scope="function")):
+    """The pictures an album or a track has been met with — looked for in its catalogs' releases now (each picture
+    got once, kept on the Hub's disk), the same picture of two places kept once, the better of them."""
+    from app.library import covers_kept
+
+    kind, subject = await _cover_subject(s, album_id, track_id)
+    if kind == "album":
+        await covers_kept.gather_album(s, subject, await _cover_bytes(s, subject))
+    else:
+        await covers_kept.gather_track(s, subject, await edits.track_cover(s, subject.id))
+    await s.commit()
+    return await _covers_out(s, kind, subject)
+
+
+async def _variant(s: AsyncSession, variant_id: int) -> Any:
+    from app.models import CoverVariant
+
+    v = await s.get(CoverVariant, variant_id)
+    if v is None:
+        raise HTTPException(404, "Обложка не найдена")
+    return v
+
+
+@router.post("/api/library/covers/{variant_id}/main", response_model=CoversOut)
+async def cover_main(variant_id: int, user: User = Depends(current_user),
+                     s: AsyncSession = Depends(get_session, scope="function")):
+    """★: this picture is the album's cover (in its files too), or the track's own."""
+    from app.library import covers_kept
+
+    v = await _variant(s, variant_id)
+    data = await covers_kept.image(v)
+    if data is None:
+        raise HTTPException(404, "Картинки обложки нет на диске")
+    if v.subject_type == "album":
+        a = await _album(s, v.subject_id)
+        await edits.set_album_cover(s, user, a, data)
+        await _after_edit(s, user, a.id)
+        return await _covers_out(s, "album", a)
+    t = await _track(s, v.subject_id)
+    await edits.set_track_cover(s, user, t, data)
+    await _after_edit(s, user, t.album_id)
+    return await _covers_out(s, "track", t)
+
+
+@router.post("/api/library/covers/follow", response_model=CoversOut)
+async def cover_follows_album(track_id: int, user: User = Depends(current_user),
+                              s: AsyncSession = Depends(get_session, scope="function")):
+    """«Как у альбома»: the track shows its album's picture again; its own ones stay to choose from."""
+    t = await _track(s, track_id)
+    await edits.set_track_cover(s, user, t, None)
+    await _after_edit(s, user, t.album_id)
+    return await _covers_out(s, "track", t)
+
+
+@router.delete("/api/library/covers/{variant_id}", response_model=CoversOut)
+async def cover_drop(variant_id: int, user: User = Depends(current_user),
+                     s: AsyncSession = Depends(get_session, scope="function")):
+    from app.library import covers_kept
+
+    v = await _variant(s, variant_id)
+    kind, subject_id = v.subject_type, v.subject_id
+    try:
+        await covers_kept.drop(s, v)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    await s.commit()
+    subject = await (_album(s, subject_id) if kind == "album" else _track(s, subject_id))
+    return await _covers_out(s, kind, subject)
+
+
+@router.get("/api/library/covers/{variant_id}/image")
+async def cover_image(variant_id: int, size: int | None = Query(None, ge=32, le=1000), user: User = Depends(current_user),
+                      s: AsyncSession = Depends(get_session, scope="function")):
+    from app.library import covers_kept
+
+    v = await _variant(s, variant_id)
+
+    async def load() -> bytes | None:
+        return await covers_kept.image(v)
+    data = await (covers.sized(f"variant:{v.sha}", size, load) if size else load())
+    if data is None:
+        raise HTTPException(404, "Нет картинки")
+    return Response(data, media_type=covers.image_type(data), headers={"Cache-Control": _FOR_GOOD})
 
 
 @router.get("/api/library/tracks/{track_id}/cover")

@@ -140,6 +140,7 @@ import type {
   AlbumArtistsOut,
   ArtistPick,
   TrackArtistsOut,
+  CoversOut,
 } from './types';
 
 export class ApiError extends Error {
@@ -584,14 +585,17 @@ export const api = {
   trackArtists: (id: number, signal?: AbortSignal) => request<TrackArtistsOut>('GET', `/api/library/tracks/${id}/artists`, { signal }),
   setTrackArtists: (id: number, artists: ArtistPick[], feat: ArtistPick[]) =>
     request<TrackArtistsOut>('PUT', `/api/library/tracks/${id}/artists`, { json: { artists, feat } }),
-  setAlbumCover: (id: number, file: File) => {
+  /** `source`: uploaded, or found by the search — where the variant came from */
+  setAlbumCover: (id: number, file: File, source: 'upload' | 'search' = 'upload') => {
     const form = new FormData();
     form.append('file', file);
+    form.append('source', source);
     return request<LibAlbumOut>('PUT', `/api/library/albums/${id}/cover`, { form });
   },
-  setCatalogAlbumCover: (ref: string, file: File) => {
+  setCatalogAlbumCover: (ref: string, file: File, source: 'upload' | 'search' = 'upload') => {
     const form = new FormData();
     form.append('file', file);
+    form.append('source', source);
     return request<LibAlbumOut>('PUT', `/api/catalog/album/${enc(ref)}/cover`, { form });
   },
   mergeAlbums: (body: AlbumMergeIn) => request<LibAlbumOut>('POST', '/api/library/albums/merge', { json: body }),
@@ -714,12 +718,20 @@ export const api = {
     form.append('file', file);
     return request<ArtistLooksOut>('POST', `/api/artists/${id}/banner`, { form });
   },
-  setTrackCover: (id: number, file: File) => {
+  setTrackCover: (id: number, file: File, source: 'upload' | 'search' = 'upload') => {
     const form = new FormData();
     form.append('file', file);
+    form.append('source', source);
     return request<TrackEditOut>('PUT', `/api/library/tracks/${id}/cover`, { form });
   },
   dropTrackCover: (id: number) => request<TrackEditOut>('DELETE', `/api/library/tracks/${id}/cover`),
+  /** The pictures of an album or a track (looked for in its catalogs' releases now), the main one (★) first. */
+  coverVariants: (of: { album_id?: number; track_id?: number }, signal?: AbortSignal) =>
+    request<CoversOut>('GET', withQuery('/api/library/covers', of), { signal }),
+  coverMain: (id: number) => request<CoversOut>('POST', `/api/library/covers/${id}/main`),
+  /** «Как у альбома»: the track shows its album's picture again. */
+  coverFollowAlbum: (trackId: number) => request<CoversOut>('POST', withQuery('/api/library/covers/follow', { track_id: trackId })),
+  coverDrop: (id: number) => request<CoversOut>('DELETE', `/api/library/covers/${id}`),
   star: (body: StarIn, signal?: AbortSignal) => request<StarOut>('POST', '/api/star', { json: body, signal }),
   starred: (signal?: AbortSignal) => request<StarredOut>('GET', '/api/starred', { signal }),
 

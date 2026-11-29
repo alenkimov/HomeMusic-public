@@ -70,8 +70,14 @@ async def update_album(s: AsyncSession, user: User, album: Album, **fields: Any)
     return album
 
 
-async def set_album_cover(s: AsyncSession, user: User, album: Album, image: bytes) -> Album:
+async def set_album_cover(s: AsyncSession, user: User, album: Album, image: bytes,
+                          source: dict[str, Any] | None = None) -> Album:
+    """The album's cover, for everyone and in its files — kept among its pictures as the main one (`covers_kept`;
+    `source`: where it came from, none: one of them chosen again)."""
+    from app.library import covers_kept
+
     await editor.set_album_cover(s, album, image)
+    await covers_kept.add(s, "album", album.id, image, source, main=True, user_id=user.id)
     _journal(s, user.id, "album", album.id, {"cover": [None, "new"]})
     await s.flush()
     return album
@@ -81,9 +87,17 @@ async def track_cover(s: AsyncSession, track_id: int) -> bytes | None:
     return (await s.execute(select(TrackCover.image).where(TrackCover.track_id == track_id))).scalar_one_or_none()
 
 
-async def set_track_cover(s: AsyncSession, user: User, track: Track, image: bytes | None) -> Track:
-    """The track's own cover (None: no cover of its own any more — the album's again). It goes into the file too."""
+async def set_track_cover(s: AsyncSession, user: User, track: Track, image: bytes | None,
+                          source: dict[str, Any] | None = None) -> Track:
+    """The track's own cover (None: no cover of its own any more — the album's again). It goes into the file too,
+    and is kept among its pictures as the main one (`covers_kept`)."""
+    from app.library import covers_kept
+
     cover = await asyncio.to_thread(tagger.prepare_cover, image) if image is not None else None
+    if image is not None:
+        await covers_kept.add(s, "track", track.id, image, source, main=True, user_id=user.id)
+    else:
+        await covers_kept.unmain(s, "track", track.id)
     await s.execute(delete(TrackCover).where(TrackCover.track_id == track.id))
     if cover is not None:
         track.cover_key = secrets.token_hex(4)

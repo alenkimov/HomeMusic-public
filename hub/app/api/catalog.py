@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
@@ -947,8 +947,8 @@ def release_spec(release: CatalogAlbum, user: User) -> ImportSpec:
 
 
 @router.put("/album/{ref}/cover", response_model=LibAlbumOut)
-async def put_catalog_cover(ref: str, file: UploadFile = File(...), user: User = Depends(current_user),
-                            s: AsyncSession = Depends(get_session, scope="function")):
+async def put_catalog_cover(ref: str, file: UploadFile = File(...), source: str = Form("upload"),
+                            user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """Keep the listener's cover in the library's record of this release, even before its files arrive."""
     data = await read_cover_upload(file)
     release, local = await editable_release(s, ref)
@@ -960,4 +960,4 @@ async def put_catalog_cover(ref: str, file: UploadFile = File(...), user: User =
         await lock_library(s)
         local = await get_or_create_album(s, release_spec(release, user))
         await s.commit()
-    return await save_album_cover(s, user, local, data)
+    return await save_album_cover(s, user, local, data, {"source": "search" if source == "search" else "upload"})

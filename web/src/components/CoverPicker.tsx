@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, errorMessage, invalidateCache, libraryCoverUrl } from '../api/client';
 import type { CoverInfo, CoverOption } from '../api/types';
-import { canEditAlbumArtwork, closeCoverPicker, openAlbumArtwork, useCoverPicker } from '../lib/coverPicker';
+import { canEditAlbumArtwork, closeCoverPicker, editArtwork, openAlbumArtwork, searchArtwork, useCoverPicker } from '../lib/coverPicker';
 import { pictureWords } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { EDITED_EVENT } from '../lib/trackEdit';
 import { toast } from '../lib/ui';
 import { titleWithVersion, useVersionLabel } from '../lib/versionLabels';
 import { Icon } from './Icon';
+import { MainStar } from './MainStar';
 import { CoverView } from './PlaylistMenu';
 import { ServiceBadge } from './ServiceBadge';
 import { TrackTitle } from './TrackTitle';
@@ -32,7 +33,119 @@ export function CoverPicker() {
       onChange={canEditAlbumArtwork(target) ? () => openAlbumArtwork(target, 'edit') : undefined} />;
   }
   if (target.kind === 'album' && !canEditAlbumArtwork(target)) return null;
-  return <Editor key={target.kind === 'album' ? `album:${target.albumId ?? target.catalogRef}` : `track:${target.library_track_id ?? target.ref ?? target.nd_song_id}`} target={target} />;
+  const key = target.kind === 'album' ? `album:${target.albumId ?? target.catalogRef}` : `track:${target.library_track_id ?? target.ref ?? target.nd_song_id}`;
+  // the variants of what the library has; a release of a catalog not in it yet, or a song only met, is searched for
+  if (view === 'edit' && kept(target)) return <Variants key={key} target={target} />;
+  return <Editor key={key} target={target} />;
+}
+
+/** The album or the track is the library's: its pictures are kept (`covers_kept` of the Hub). */
+const kept = (target: Target) => (target.kind === 'album' ? target.albumId != null : target.library_track_id != null);
+
+const SOURCE_WORDS: Record<string, string> = { file: 'из файла', upload: 'загружена', search: 'найдена' };
+
+/** The pictures an album or a track has been met with: ★ the one shown; «Найти другую», «Загрузить свою». */
+function Variants({ target }: { target: Target }) {
+  const of = target.kind === 'album' ? { album_id: target.albumId as number } : { track_id: target.library_track_id as number };
+  const res = useAsync((signal) => api.coverVariants(of, signal), []);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const changed = () => {
+    invalidateCache('/api/catalog/');
+    invalidateCache('/api/search');
+    window.dispatchEvent(new Event(EDITED_EVENT));
+  };
+  const run = async (what: string, change: () => Promise<unknown>, done: string) => {
+    setBusy(what);
+    try {
+      const next = await change();
+      if (next && typeof next === 'object' && 'variants' in next) res.setData(next as typeof res.data & object);
+      else res.reload(true);
+      changed();
+      toast(done, 'success');
+    } catch (e) {
+      toast(errorMessage(e), 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const upload = (file: File) => {
+    if (file.size > 20 * 1024 * 1024) { toast('Картинка слишком большая', 'error'); return; }
+    void run('upload', () => (target.kind === 'album' ? api.setAlbumCover(of.album_id as number, file, 'upload') : api.setTrackCover(of.track_id as number, file, 'upload')), 'Обложка загружена');
+  };
+  const d = res.data;
+  if (preview) return <CoverView src={preview} title={target.title} onClose={() => setPreview(null)} />;
+  const cell = 'relative flex min-w-0 flex-col gap-1 rounded-xl border p-1.5';
+  return (
+    <Sheet open wide onClose={closeCoverPicker} title={target.kind === 'album' ? 'Обложка альбома' : 'Обложка трека'} footer={
+      <div className="flex flex-wrap items-center gap-2">
+        <input ref={fileInput} type="file" accept="image/*" hidden onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) upload(file);
+        }} />
+        <Button small variant="secondary" icon="search" disabled={!!busy} onClick={() => searchArtwork(target)}>Найти другую</Button>
+        <Button small variant="secondary" icon="upload" busy={busy === 'upload'} disabled={!!busy} onClick={() => fileInput.current?.click()}>Загрузить свою</Button>
+        <Button small variant="ghost" className="ml-auto" onClick={closeCoverPicker}>Готово</Button>
+      </div>
+    }>
+      <p className="mb-3 truncate text-sm text-muted">{target.title} · {target.artist}</p>
+      {res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : !d ? (
+        <p className="flex items-center gap-2 text-sm text-muted" role="status"><Spinner size={14} />Собираю обложки из каталогов…</p>
+      ) : (
+        <>
+          <p className="mb-2 text-[13px] text-muted">
+            Звезда — обложка, которую видят все{target.kind === 'album' ? ' и которая записана в файлы' : ''}. Одна и та же картинка из разных мест хранится один раз, в лучшем качестве.
+          </p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {target.kind === 'track' && d.album_id != null && (
+              <div className={cx(cell, d.follows_album ? 'border-warn/60 bg-warn/5' : 'border-line')}>
+                <button type="button" className="cursor-zoom-in" aria-label="Открыть крупно" onClick={() => d.album_cover_url && setPreview(d.album_cover_url)}>
+                  <Cover src={d.album_cover_url} alt="" icon="disc" className="aspect-square w-full" />
+                </button>
+                <div className="flex items-center gap-1">
+                  <MainStar main={d.follows_album} size={18} className="!h-9 !w-9" busy={busy === 'follow'} disabled={!!busy}
+                    label={d.follows_album ? 'Как у альбома — сейчас' : 'Как у альбома'} title={d.follows_album ? 'Трек показывает обложку своего альбома' : 'Показывать обложку альбома'}
+                    onMake={() => void run('follow', () => api.coverFollowAlbum(of.track_id as number), 'Обложка как у альбома')} />
+                  <span className="min-w-0 truncate text-sm font-semibold">Как у альбома</span>
+                </div>
+              </div>
+            )}
+            {d.variants.map((v) => (
+              <div key={v.id} className={cx(cell, v.main ? 'border-warn/60 bg-warn/5' : 'border-line')}>
+                <button type="button" className="cursor-zoom-in" aria-label="Открыть крупно" onClick={() => setPreview(v.url)}>
+                  <Cover src={`${v.url}&size=400`} alt="" icon="image" className="aspect-square w-full" />
+                </button>
+                <div className="flex items-center gap-1">
+                  <MainStar main={v.main} size={18} className="!h-9 !w-9" busy={busy === `main:${v.id}`} disabled={!!busy}
+                    label={v.main ? 'Главная обложка' : 'Сделать главной'} title={v.main ? 'Главная обложка' : 'Сделать главной'}
+                    onMake={() => void run(`main:${v.id}`, () => api.coverMain(v.id), 'Обложка выбрана')} />
+                  <span className="min-w-0 flex-1 truncate text-xs tabular-nums text-muted">{v.width}×{v.height} · {pictureWords({ w: v.width, h: v.height, size: v.size })[1]}</span>
+                  {!v.main && (
+                    <button type="button" disabled={!!busy} aria-label="Убрать вариант" title="Убрать вариант"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-dim hover:bg-fg/10 hover:text-fg"
+                      onClick={() => void run(`drop:${v.id}`, () => api.coverDrop(v.id), 'Вариант убран')}>
+                      <Icon name="x" size={14} />
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-x-2 gap-y-0.5 px-1 pb-0.5 text-xs text-muted">
+                  {v.sources.map((x, i) => (
+                    <span key={i} className="inline-flex min-w-0 items-center gap-1" title={x.release ?? undefined}>
+                      {SOURCE_WORDS[x.source] ?? <ServiceBadge service={x.source} />}
+                      {x.release && target.kind === 'track' && <span className="truncate text-dim">«{x.release}»</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          {!d.variants.length && target.kind === 'album' && <p className="text-sm text-muted">Обложек пока нет — найдите или загрузите.</p>}
+        </>
+      )}
+    </Sheet>
+  );
 }
 
 function usePictureUrl(file?: File) {
@@ -127,7 +240,8 @@ function Editor({ target }: { target: Target }) {
   const results = useSearchCovers(queries, album && search.mode === 'name');
   const close = () => {
     if (busy) return;
-    if (target.kind === 'album') openAlbumArtwork(target);
+    if (kept(target)) editArtwork(target);  // «Найти другую» was opened from the variants
+    else if (target.kind === 'album') openAlbumArtwork(target);
     else closeCoverPicker();
   };
   const submit = (q: string, mode: SearchMode) => {
@@ -136,23 +250,26 @@ function Editor({ target }: { target: Target }) {
   };
   const apply = async (picture?: Picture) => {
     if (busy || (target.kind === 'track' && !info.data)) return;
+    const how = chosen?.key === 'upload' ? 'upload' : 'search';
     setBusy(true);
     try {
       let savedAlbum: { id: number; cover_url?: string | null } | null = null;
       if (target.kind === 'album') {
         if (!picture) return;
-        if (target.albumId != null) savedAlbum = await api.setAlbumCover(target.albumId, picture.file);
-        else if (target.catalogRef) savedAlbum = await api.setCatalogAlbumCover(target.catalogRef, picture.file);
+        if (target.albumId != null) savedAlbum = await api.setAlbumCover(target.albumId, picture.file, how);
+        else if (target.catalogRef) savedAlbum = await api.setCatalogAlbumCover(target.catalogRef, picture.file, how);
       } else if (info.data) {
-        if (picture) await api.setTrackCover(info.data.track_id, picture.file);
+        if (picture) await api.setTrackCover(info.data.track_id, picture.file, how);
         else await api.dropTrackCover(info.data.track_id);
       }
       invalidateCache('/api/catalog/');
       invalidateCache('/api/search');
       window.dispatchEvent(new Event(EDITED_EVENT));
       toast('Обложка обновлена', 'success');
-      if (target.kind === 'album' && savedAlbum) openAlbumArtwork({ ...target, albumId: savedAlbum.id,
+      // back to the variants: the picture is one of them now, the main one
+      if (target.kind === 'album' && savedAlbum) editArtwork({ ...target, albumId: savedAlbum.id,
         src: savedAlbum.cover_url || libraryCoverUrl(savedAlbum.id, 1000, Date.now()) });
+      else if (target.kind === 'track' && info.data) editArtwork({ ...target, library_track_id: info.data.track_id });
       else closeCoverPicker();
     } catch (e) {
       toast(errorMessage(e), 'error');

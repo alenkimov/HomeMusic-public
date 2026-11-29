@@ -1074,6 +1074,31 @@ class TrackCover(Base):
     image: Mapped[bytes] = mapped_column(LargeBinary)
 
 
+class CoverVariant(Base):
+    """A picture an album or a track has been met with (`app/library/covers_kept.py`): of a catalog's release of it,
+    of its file, found, or uploaded. One picture is one variant however many places gave it — the best of them is
+    kept (`same_picture`); the main one (★) is the album's cover, or the track's own (a track with none shows its
+    album's). The image lies on the Hub's disk (`data/covers/variants/<sha>.jpg`)."""
+
+    __tablename__ = "cover_variants"
+    __table_args__ = (UniqueConstraint("subject_type", "subject_id", "sha", name="uq_cover_variant"),
+                      Index("ix_cover_variants_subject", "subject_type", "subject_id"))
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_type: Mapped[str] = mapped_column(String(8))  # album / track
+    subject_id: Mapped[int] = mapped_column(Integer)
+    sha: Mapped[str] = mapped_column(String(64))  # of the image kept
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    size: Mapped[int] = mapped_column(Integer)  # bytes
+    pixels: Mapped[bytes] = mapped_column(LargeBinary)  # 16×16, as pictures are compared
+    # where it was met: [{"source": "spotify", "release": "Hello (Single)"}, …] — the places of one picture
+    sources: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    main: Mapped[bool] = mapped_column(Boolean, default=False)
+    added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Edit(Base):
     """A change a listener made to a track or an album (app/library/edits.py): who, when, and `changes_json`
     {field: [what it was, what it is]}. The last one is shown beside the name; any can be read back."""

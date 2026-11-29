@@ -2197,3 +2197,22 @@ export interface TrackArtistsOut {
   /** the guests: after «feat.» */
   feat: { id: number; name: string }[];
 }
+
+/** A picture an album or a track has been met with: where (the places of one picture), how large; ★ the main one. */
+export interface CoverVariantOut {
+  id: number;
+  url: string;
+  width: number;
+  height: number;
+  size: number;
+  sources: { source: string; release?: string | null }[];
+  main: boolean;
+}
+
+export interface CoversOut {
+  variants: CoverVariantOut[];
+  /** of a track: its album, whose picture it shows with no main one of its own («Как у альбома») */
+  album_id?: number | null;
+  album_cover_url?: string | null;
+  follows_album: boolean;
+}
