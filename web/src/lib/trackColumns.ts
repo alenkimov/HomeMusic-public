@@ -10,7 +10,6 @@ export interface TrackColumns {
   added: boolean;
   plays: boolean;
   spotify: boolean;
-  lastfm: boolean;
   /** the file: its source's mark, what it is, its bitrate */
   file: boolean;
   duration: boolean;
@@ -18,7 +17,7 @@ export interface TrackColumns {
 
 export const TRACK_COLUMN_LABELS: Record<keyof TrackColumns, string> = {
   album: 'Альбом', tagLang: 'Язык', tagGenre: 'Жанр', tagOwn: 'Теги', added: 'Дата добавления',
-  plays: 'Мои прослушивания', spotify: 'Прослушивания в Spotify', lastfm: 'Слушатели Last.fm',
+  plays: 'Мои прослушивания', spotify: 'Прослушивания в Spotify',
   file: 'Файл', duration: 'Длительность',
 };
 
@@ -26,7 +25,7 @@ const KEY = 'hm-track-columns';
 /** Shown until the user says otherwise: the tags and the listens are for those who want them. */
 const DEFAULTS: TrackColumns = {
   album: true, tagLang: false, tagGenre: false, tagOwn: false, added: true, plays: false,
-  spotify: true, lastfm: true, file: true, duration: true,
+  spotify: true, file: true, duration: true,
 };
 
 function load(): TrackColumns {
@@ -35,7 +34,7 @@ function load(): TrackColumns {
     return {
       album: saved.album !== false, tagLang: saved.tagLang === true, tagGenre: saved.tagGenre === true, tagOwn: saved.tagOwn === true,
       added: saved.added !== false, plays: saved.plays === true, file: saved.file !== false, duration: saved.duration !== false,
-      spotify: saved.spotify !== false, lastfm: saved.lastfm !== false,
+      spotify: saved.spotify !== false,
     };
   } catch {
     return DEFAULTS;
@@ -67,12 +66,12 @@ export type TrackTableKind = 'library' | 'album' | 'popular';
 
 const widths = {
   album: 8, tagLang: 6, tagGenre: 6.5, tagOwn: 9, added: 8.5, plays: 7.5,
-  spotify: 5.5, lastfm: 5.5, file: 6.5, duration: 3,
+  spotify: 5.5, file: 6.5, duration: 3,
 } satisfies Record<Column, number>;
-const leading: readonly Column[] = ['album', 'tagLang', 'tagGenre', 'tagOwn', 'added', 'plays', 'spotify', 'lastfm', 'file'];
-const albumOrder: readonly (readonly Column[])[] = [['lastfm'], ['spotify'], ['file'], ['duration']];
+const leading: readonly Column[] = ['album', 'tagLang', 'tagGenre', 'tagOwn', 'added', 'plays', 'spotify', 'file'];
+const albumOrder: readonly (readonly Column[])[] = [['spotify'], ['file'], ['duration']];
 const libraryOrder: readonly (readonly Column[])[] = [
-  ['tagLang', 'tagGenre', 'tagOwn'], ['lastfm'], ['spotify'], ['plays'], ['file'], ['added'], ['album'], ['duration'],
+  ['tagLang', 'tagGenre', 'tagOwn'], ['spotify'], ['plays'], ['file'], ['added'], ['album'], ['duration'],
 ];
 
 export function trackGridMinWidth(numbered: boolean, columns?: TrackColumns): number {

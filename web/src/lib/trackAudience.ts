@@ -7,13 +7,13 @@ export function audienceKey(track: TrackOut): string {
 }
 
 /** Fetch missing counts for visible rows in bounded batches, outside the list request. */
-export function useTrackAudience(root: RefObject<HTMLDivElement | null>, tracks: readonly TrackOut[], spotify: boolean, lastfm: boolean, twoLists: boolean) {
+export function useTrackAudience(root: RefObject<HTMLDivElement | null>, tracks: readonly TrackOut[], spotify: boolean, twoLists: boolean) {
   const cache = useRef(new Map<string, TrackAudience>());
   const [audience, setAudience] = useState<ReadonlyMap<string, TrackAudience>>(() => new Map());
 
   useEffect(() => {
     const table = root.current;
-    if ((!spotify && !lastfm) || !table || typeof IntersectionObserver === 'undefined') return;
+    if (!spotify || !table || typeof IntersectionObserver === 'undefined') return;
     const index = new Map(tracks.map((track) => [audienceKey(track), track]));
     const pending = new Map<string, TrackAudienceRequest>();
     const queued = new Set<string>();
@@ -29,15 +29,11 @@ export function useTrackAudience(root: RefObject<HTMLDivElement | null>, tracks:
       try {
         const result = await api.trackAudience(batch.map(([, input]) => input), controller.signal);
         if (controller.signal.aborted) return;
-        batch.forEach(([key, input], i) => {
+        batch.forEach(([key], i) => {
           const value = result[i];
           if (!value) return;
           const known = cache.current.get(key) ?? {};
-          cache.current.set(key, {
-            ...known,
-            ...(input.spotify ? { spotify_plays: value.spotify_plays ?? null } : {}),
-            ...(input.lastfm ? { lastfm_listeners: value.lastfm_listeners ?? null } : {}),
-          });
+          cache.current.set(key, { ...known, spotify_plays: value.spotify_plays ?? null });
         });
         setAudience(new Map(cache.current));
       } catch {
@@ -56,14 +52,12 @@ export function useTrackAudience(root: RefObject<HTMLDivElement | null>, tracks:
         const track = index.get(key);
         if (!track || queued.has(key)) continue;
         const known = cache.current.get(key);
-        const sp = spotify && track.spotify_plays == null && known?.spotify_plays === undefined;
-        const lf = lastfm && track.lastfm_listeners == null && known?.lastfm_listeners === undefined;
-        if (!sp && !lf) continue;
+        if (track.spotify_plays != null || known?.spotify_plays !== undefined) continue;
         queued.add(key);
         pending.set(key, {
           ref: track.ref, nd_song_id: track.nd_song_id, library_track_id: track.library_track_id,
           spotify_id: track.spotify_id, artist: (track.artists?.[0] || track.artist).slice(0, 512),
-          title: track.title.slice(0, 512), spotify: sp, lastfm: lf,
+          title: track.title.slice(0, 512),
         });
       }
       if (pending.size && timer === undefined) {
@@ -79,7 +73,7 @@ export function useTrackAudience(root: RefObject<HTMLDivElement | null>, tracks:
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [root, tracks, spotify, lastfm, twoLists]);
+  }, [root, tracks, spotify, twoLists]);
 
   return audience;
 }

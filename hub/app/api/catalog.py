@@ -8,7 +8,6 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
@@ -99,16 +98,7 @@ async def _tie_yandex(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
     def names(p: ArtistPage) -> set[str]:  # without what is written after a name («… (prod. by …)»)
         return {artists.fold(split_suffix(x.title)[0]) for x in [*p.albums, *p.top_tracks]}
 
-    mine = names(page)
-    if not mine and await popular.sources.lastfm_configured():
-        # a record with no music (the catalog knows the name and nothing else) tells nobody apart: what the artist
-        # is listened to by — Last.fm's top of the name — does
-        try:
-            names_ = await _tracked(progress, "lastfm", popular._top_names(who.name))
-            mine = {artists.fold(split_suffix(n)[0]) for n in names_}
-        except Exception as e:
-            log.info("artist %s: Last.fm's top not read: %r", page.artist.ref, e)
-    if mine & names(theirs):
+    if names(page) & names(theirs):
         await artists.tie_profile(s, who.id, found.ref)
 
 
@@ -476,9 +466,7 @@ class ArtistAssembly(BaseModel):
     found_in: dict[str, list[str]]  # of a release: the catalogs that have it
     ranked: list[RankedTrack]
     has_pages: bool
-    heard: int | None
     banner: str | None  # the wide picture found (the Hub's own choice is put over it when shown)
-    by_song: dict[str, int]
 
 
 def _excluded(records: list[str]) -> int:
@@ -522,17 +510,15 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
         return profile.banner_url or (await banners.url_of(
             profile, [t.title for p in pages for t in p.top_tracks] + [a.title for a in heads]) if pages else None)
 
-    heard, ranked, banner, by_song = await asyncio.gather(
-        popular.listeners(profile.name), popular.ranked(profile, pages), found_banner(), popular.heard(profile.name))
-    step("listeners and picture", t)
+    ranked, banner = popular.ranked(pages), await found_banner()
+    step("picture", t)
     log.info("artist %s (%s)%s: %.1f s — %s; %s", who.id, who.name, "" if tie else " without the search of records",
              time.monotonic() - t0, ", ".join(steps), timer.said())
     return ArtistAssembly(
         who_id=who.id, name=who.name, profile_refs=sorted(await artists.profiles(s, who.id)),
         excluded=_excluded(records), artist=profile, records=records, sources=sources, albums=heads,
         found_in={key: _album_sources(group) for key, group in groups.items()},
-        ranked=[RankedTrack(track=t, source=src) for t, src in ranked], has_pages=bool(pages),
-        heard=heard, banner=banner, by_song=by_song)
+        ranked=[RankedTrack(track=t, source=src) for t, src in ranked], has_pages=bool(pages), banner=banner)
 
 
 class _SourceTimer(SourceProgress):
@@ -597,20 +583,15 @@ async def present_artist(s: AsyncSession, who: Any, page: ArtistAssembly, user_i
     tracks = await annotate_tracks(s, [t for t, _ in ranked], user_id)
     top = await versions.once(s, [(t, source) for t, (_, source) in zip(tracks, ranked, strict=True)],
                               lambda row: row[0].library_track_id, replace=lambda first, preferred: (preferred[0], first[1]))
-    for t, _ in top:
-        t.lastfm_listeners = page.by_song.get(popular.song(t.title))
-    heard = page.heard
     return ArtistPageOut(
         artist=profile,
         top_tracks=[t for t, _ in top], top_track_sources=[source for _, source in top],
-        lastfm_listeners=heard, banner_url=banner,
+        banner_url=banner,
         albums=[a for a in albums if a.record_type == "album"],
         singles=[a for a in albums if a.record_type in ("single", "ep")],
         compilations=[a for a in albums if a.record_type == "compile"],
         excluded=page.excluded, profiles=page.records,
-        # where the artist is known: the catalog's records of them, and Last.fm — which knows an artist by the name
-        sources=[*page.sources, *([ArtistSourceOut(service="lastfm", name=profile.name, listeners=heard,
-                                                   url=f"https://www.last.fm/music/{quote(profile.name, safe='')}")] if heard else [])],
+        sources=page.sources,  # where the artist is known: the catalog's records of them
     )
 
 

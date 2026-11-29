@@ -54,13 +54,10 @@ export function TrackTable({ tracks, numbered = false, album = false, added = fa
   const listWidth = twoLists ? (width - 1) / 2 : width;
   const potential = fitTrackColumns(listWidth, numbered, allowed, kind);
   const compact = width < trackGridMinWidth(numbered);
-  const audience = useTrackAudience(root, tracks, desktop && !compact && potential.spotify,
-    desktop && !compact && (potential.lastfm || fitTrackColumns(listWidth, numbered, { ...allowed, spotify: false }, kind).lastfm),
-    twoLists);
+  const audience = useTrackAudience(root, tracks, desktop && !compact && potential.spotify, twoLists);
   const visible = fitTrackColumns(listWidth, numbered, {
     ...allowed,
     spotify: allowed.spotify && tracks.some((track) => (track.spotify_plays ?? audience.get(audienceKey(track))?.spotify_plays) != null),
-    lastfm: allowed.lastfm && tracks.some((track) => (track.lastfm_listeners ?? audience.get(audienceKey(track))?.lastfm_listeners) != null),
   }, kind);
 
   return (

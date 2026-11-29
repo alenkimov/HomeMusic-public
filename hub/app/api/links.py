@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import links
 from app.auth import current_user
-from app.catalog import popular
 from app.catalog.models import split_ref
 from app.catalog.spotify import ID as SPOTIFY_ID
 from app.db import get_session, session_scope
@@ -54,8 +53,6 @@ class AudienceTrackIn(BaseModel):
     spotify_id: str | None = Field(None, max_length=128)
     artist: str = Field(max_length=512)
     title: str = Field(max_length=512)
-    spotify: bool = False
-    lastfm: bool = False
 
 
 class AudienceIn(BaseModel):
@@ -64,7 +61,6 @@ class AudienceIn(BaseModel):
 
 class AudienceOut(BaseModel):
     spotify_plays: int | None = None
-    lastfm_listeners: int | None = None
 
 
 @router.get("", response_model=LinksOut)
@@ -116,21 +112,14 @@ async def _spotify_audience(track: AudienceTrackIn) -> int | None:
 
 @router.post("/track-audience", response_model=list[AudienceOut])
 async def track_audience(body: AudienceIn, user: User = Depends(current_user)):
-    """Fetch just the missing public metrics for the rows the listener can see."""
+    """How many plays Spotify counts of the rows the listener can see (the ones not known yet)."""
     async def read(track: AudienceTrackIn) -> AudienceOut:
-        async def metric(name: str) -> int | None:
-            try:
-                async with _audience_gate, asyncio.timeout(14):
-                    return (await _spotify_audience(track) if name == "spotify" else
-                            await popular.track_listeners(track.artist, track.title))
-            except Exception as error:
-                log.debug("%s audience for %s unavailable: %r", name, track.ref, error)
-                return None
-
-        fields = [name for name in ("spotify", "lastfm") if getattr(track, name)]
-        keys = {"spotify": "spotify_plays", "lastfm": "lastfm_listeners"}
-        values = await asyncio.gather(*(metric(name) for name in fields))
-        return AudienceOut(**{keys[name]: value for name, value in zip(fields, values, strict=True)})
+        try:
+            async with _audience_gate, asyncio.timeout(14):
+                return AudienceOut(spotify_plays=await _spotify_audience(track))
+        except Exception as error:
+            log.debug("Spotify plays of %s unavailable: %r", track.ref, error)
+            return AudienceOut()
 
     return await asyncio.gather(*(read(track) for track in body.tracks))
 

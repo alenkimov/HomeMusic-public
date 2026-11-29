@@ -168,15 +168,12 @@ export interface CatalogTrack {
   preview_url?: string | null;
   /** how much the track is listened to, as its catalog counts it (Deezer); none: the catalog does not say */
   rank?: number | null;
-  /** among an artist's most listened: how many listened to it on Last.fm */
-  lastfm_listeners?: number | null;
   spotify_id?: string | null;
   spotify_plays?: number | null;
 }
 
 export interface TrackAudience {
   spotify_plays?: number | null;
-  lastfm_listeners?: number | null;
 }
 
 export interface TrackAudienceRequest {
@@ -186,8 +183,6 @@ export interface TrackAudienceRequest {
   spotify_id?: string | null;
   artist: string;
   title: string;
-  spotify: boolean;
-  lastfm: boolean;
 }
 
 export interface CatalogAlbum {
@@ -309,21 +304,19 @@ export interface ArtistPageOut {
   compilations: AlbumOut[];
   /** releases said to be a namesake's: not among these */
   excluded?: number;
-  /** how many listened to the artist on Last.fm (not known: none) */
-  lastfm_listeners?: number | null;
   /** the wide picture over the page, kept on the Hub (none: the round photo is the page's head) */
   banner_url?: string | null;
   /** The ranking service for each track in top_tracks. Older cached pages may lack this field. */
   top_track_sources?: string[];
   /** the catalog's records the page is drawn of — one artist may have several; the first is the page's own address */
   profiles?: string[];
-  /** each of them, and Last.fm, as they show the artist */
+  /** each of them, as they show the artist */
   sources?: ArtistSourceOut[];
 }
 
-/** A place an artist is known in, as that place shows them: a record of a catalog, or Last.fm. */
+/** A place an artist is known in, as that place shows them: a record of a catalog. */
 export interface ArtistSourceOut {
-  service: 'deezer' | 'catalog' | 'lastfm' | string;
+  service: 'deezer' | 'catalog' | string;
   ref?: string | null;
   name: string;
   picture_url?: string | null;

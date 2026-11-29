@@ -1,6 +1,5 @@
 import { TrackTitle } from './TrackTitle';
 import { titleWithVersion, useVersionLabel } from '../lib/versionLabels';
-import { plural } from '../lib/format';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useOfHiddenArtist } from '../lib/dislikes';
 import { KeptMark, useUnreachable } from './Offline';
@@ -233,12 +232,6 @@ export function TrackRow({
     }
   } : undefined;
   const searchOnCover = !!findFile && (needsFile || phase === 'error');
-  // among an artist's most listened: how many listened to the track on Last.fm, after who it is by
-  const heard = track.lastfm_listeners ? (
-    <span className="shrink-0 whitespace-nowrap tabular-nums text-dim" title="Слушателей на Last.fm">
-      · {fmtNum(track.lastfm_listeners)} {plural(track.lastfm_listeners, ['слушатель', 'слушателя', 'слушателей'])}
-    </span>
-  ) : null;
   const spotify = track.spotify_plays != null ? (
     <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums text-dim"
       title={`${fmtNum(track.spotify_plays)} прослушиваний в Spotify`}
@@ -423,7 +416,7 @@ export function TrackRow({
   if (desktop && !table?.compact && !releaseFeed) {
     const visible = table?.visible ?? {
       ...cols, album: showAlbum && cols.album, added: showAdded && cols.added,
-      plays: playsOf !== undefined || (showPlays && cols.plays), spotify: false, lastfm: false,
+      plays: playsOf !== undefined || (showPlays && cols.plays), spotify: false,
       tagLang: showTags && cols.tagLang, tagGenre: showTags && cols.tagGenre, tagOwn: showTags && cols.tagOwn,
     };
     const audience = table?.audience.get(audienceKey(track));
@@ -501,7 +494,6 @@ export function TrackRow({
               <KeptMark refId={track.ref} />
               <span className="truncate">{artistLinks()}</span>
               {sourceMarks}
-              {!table && heard}
               {!table && spotify}
             </span>
             {note}
@@ -516,7 +508,6 @@ export function TrackRow({
         {visible.added && <span className="truncate text-sm text-muted" title={track.added_at ? parseTime(track.added_at).toLocaleString('ru-RU') : undefined}>{fmtAdded(track.added_at)}</span>}
         {visible.plays && <PlaysCell songId={track.nd_song_id} count={playsOf ?? ((track.nd_song_id && playCounts[track.nd_song_id]) || 0)} title={track.title} artist={track.artist} />}
         {visible.spotify && <AudienceCell value={track.spotify_plays ?? audience?.spotify_plays} label={TRACK_COLUMN_LABELS.spotify} />}
-        {visible.lastfm && <AudienceCell value={track.lastfm_listeners ?? audience?.lastfm_listeners} label={TRACK_COLUMN_LABELS.lastfm} />}
         {/* always a cell, so the columns line up: a track with no file of its own has it empty */}
         {visible.file && (
           <span className="truncate text-xs text-muted">
@@ -696,7 +687,7 @@ export function TrackTableHeader({ numbered = false, album = false, added = fals
   const cols = useTrackColumns();
   const visible = table?.visible ?? {
     ...cols, album: album && cols.album, added: added && cols.added, plays: !!playsLabel || (plays && cols.plays),
-    tagLang: tags && cols.tagLang, tagGenre: tags && cols.tagGenre, tagOwn: tags && cols.tagOwn, spotify: false, lastfm: false,
+    tagLang: tags && cols.tagLang, tagGenre: tags && cols.tagGenre, tagOwn: tags && cols.tagOwn, spotify: false,
   };
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -731,8 +722,8 @@ export function TrackTableHeader({ numbered = false, album = false, added = fals
     );
   const offered = (Object.keys(TRACK_COLUMN_LABELS) as (keyof TrackColumns)[]).filter((c) => (c !== 'album' || album)
     && (c !== 'added' || added) && (c !== 'plays' || (plays && !playsLabel)) && (!c.startsWith('tag') || tags)
-    && ((c !== 'spotify' && c !== 'lastfm') || table));
-  const audienceHeader = (metric: 'spotify' | 'lastfm', name: string) => (
+    && (c !== 'spotify' || table));
+  const audienceHeader = (metric: 'spotify', name: string) => (
     <span title={TRACK_COLUMN_LABELS[metric]} className="flex items-center justify-end gap-1 whitespace-nowrap">
       <ServiceIcon service={metric} size={13} />
       <span aria-hidden="true">{name}</span>
@@ -780,7 +771,6 @@ export function TrackTableHeader({ numbered = false, album = false, added = fals
         </button>
       ))}
       {visible.spotify && audienceHeader('spotify', 'Spotify')}
-      {visible.lastfm && audienceHeader('lastfm', 'Last.fm')}
       {visible.file && head(heads?.file, 'Файл', 'Откуда файл, его формат и битрейт')}
       <span />
       {visible.duration && <span className="text-right">Время</span>}

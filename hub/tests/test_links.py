@@ -146,8 +146,7 @@ async def test_a_homemusic_link_names_the_track_and_is_found_in_another_library(
     get_settings.cache_clear()
 
 
-async def test_track_audience_uses_linked_spotify_recording_and_only_requested_metrics(client, monkeypatch):
-    from app.catalog import popular
+async def test_track_audience_uses_linked_spotify_recording(client, monkeypatch):
     from app.catalog.models import CatalogTrack
     from app.db import session_scope
     from app.models import TrackLink
@@ -162,16 +161,16 @@ async def test_track_audience_uses_linked_spotify_recording_and_only_requested_m
         assert id_ == spotify_id
         return CatalogTrack(ref=f"sp:{id_}", source="sp", id=id_, title="Группа крови", artist="Кино", spotify_plays=420)
 
-    async def lastfm_listeners(artist, title):
-        assert (artist, title) == ("Кино", "Перемен")
-        return 0
+    async def no_recording(*args, **kwargs):
+        return None
 
     monkeypatch.setattr(svc.spotify, "track", spotify_track)
-    monkeypatch.setattr(popular, "track_listeners", lastfm_listeners)
+    from app import links
+
+    monkeypatch.setattr(links, "spotify_id", no_recording)
     r = await client.post("/api/links/track-audience", json={"tracks": [
-        {"ref": "dz:123", "library_track_id": track_id, "artist": "Кино", "title": "Группа крови", "spotify": True},
-        {"ref": "dz:173", "artist": "Кино", "title": "Перемен", "lastfm": True},
+        {"ref": "dz:123", "library_track_id": track_id, "spotify_id": spotify_id, "artist": "Кино", "title": "Группа крови"},
+        {"ref": "dz:173", "artist": "Кино", "title": "Перемен"},
     ]})
     assert r.status_code == 200, r.text
-    assert r.json() == [{"spotify_plays": 420, "lastfm_listeners": None},
-                        {"spotify_plays": None, "lastfm_listeners": 0}]
+    assert r.json() == [{"spotify_plays": 420}, {"spotify_plays": None}]

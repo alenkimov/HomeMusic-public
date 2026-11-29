@@ -489,8 +489,6 @@ class TrackOut(CatalogTrack):
     unavailable: bool = False  # a catalog track whose latest completed search yielded no playable recording
     # in a list: when the track was added to it (a playlist, the likes); else when it came into the library
     added_at: datetime | None = None
-    # among an artist's most listened: how many listened to it on Last.fm (None: Last.fm does not say)
-    lastfm_listeners: int | None = None
 
 
 class ServiceLinkOut(BaseModel):
@@ -514,10 +512,9 @@ class AlbumOut(CatalogAlbum):
 
 
 class ArtistSourceOut(BaseModel):
-    """A place an artist is known in, as that place shows them: a record of a catalog (one artist may have several),
-    or Last.fm, which knows an artist by the name."""
+    """A place an artist is known in, as that place shows them: a record of a catalog (one artist may have several)."""
 
-    service: str  # deezer / catalog / lastfm
+    service: str  # deezer / catalog
     ref: str | None = None  # the catalog's record
     name: str  # what they are called there
     picture_url: str | None = None
@@ -535,7 +532,6 @@ class ArtistPageOut(BaseModel):
     singles: list[AlbumOut] = []
     compilations: list[AlbumOut] = []
     excluded: int = 0  # releases said to be a namesake's: not among these
-    lastfm_listeners: int | None = None  # how many listened to the artist on Last.fm (None: not known)
     banner_url: str | None = None  # the wide picture over the page (None: there is none — the round photo then)
     top_track_sources: list[str] = []  # the ranking source for each displayed track, in list order
     # the catalog's records the page is drawn of — one artist may have several
