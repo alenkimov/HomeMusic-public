@@ -495,3 +495,77 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
     assert result.status_code == 200
     found_in["Движение"] = ["deezer", "spotify"]
     assert {a["title"]: a["found_in"] for a in result.json()["albums"]} == found_in
+
+
+async def test_popular_tracks_fill_missing_covers_from_the_library_and_catalog(env, monkeypatch):
+    from uuid import uuid4
+
+    from app import artist_pages
+    from app.api.catalog import ArtistAssembly, RankedTrack
+    from app.catalog.cache import cache_purge_expired, cache_set
+    from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack
+    from app.db import session_scope
+    from app.library import artists
+    from app.library.artwork import album_cover_url
+    from app.models import Album, Artist
+    from app.services import svc
+    from tests.support import filed_track
+
+    profile = CatalogArtist(ref="sp:artist", source="sp", id="artist", name="Example")
+    release_cover = "https://i.scdn.co/image/release"
+    track_cover = "https://i.scdn.co/image/track"
+    catalog_album = CatalogAlbum(ref="sp:release", source="sp", id="release", title="Release", artist=profile.name,
+                                 cover_url=release_cover)
+    library, release, remote = [
+        CatalogTrack(ref=f"sp:{key}", source="sp", id=key, title=title, artist=profile.name, spotify_plays=123)
+        for key, title in (("owned", "Owned"), ("album", "On an album"), ("remote", "Catalog only"))
+    ]
+    release.album_ref = catalog_album.ref
+    async with session_scope() as s:
+        who = Artist(name=profile.name)
+        album = Album(uid=str(uuid4()), title="Library album", album_artist=profile.name, cover_path="cover.jpg")
+        s.add_all([who, album])
+        await s.flush()
+        await artists.tie_profile(s, who.id, profile.ref)
+        s.add(filed_track(artist=profile.name, title=library.title, fingerprint="example|owned",
+                          ref=library.ref, album_id=album.id, nd_song_id="owned-file"))
+        local_cover = album_cover_url(album)
+        page = ArtistAssembly(who_id=who.id, name=who.name, profile_refs=[profile.ref], excluded=0,
+                              artist=profile, records=[profile.ref], sources=[], albums=[catalog_album],
+                              found_in={}, ranked=[RankedTrack(track=t, source="spotify") for t in (library, release, remote)],
+                              has_pages=True, banner=None)
+    await artist_pages.write(who.id, page.model_dump(mode="json"), complete=True)
+    await cache_set("sp:track:remote", {"cover_small_url": track_cover}, ttl_s=-1)
+
+    async def unexpected_fetch(ref):
+        raise AssertionError(f"The cover was already available for {ref}")
+
+    monkeypatch.setattr(svc, "track", unexpected_fetch)
+    c = env["client"]
+    got = await c.get(f"/api/catalog/artist/{who.id}")
+    assert got.status_code == 200, got.text
+    first, second, third = got.json()["top_tracks"]
+    assert [t["spotify_plays"] for t in (first, second, third)] == [123, 123, 123]
+    assert first["cover_small_url"] == f"{local_cover}&size=300"
+    assert second["cover_url"] == release_cover
+    result = await c.get(third["cover_small_url"], follow_redirects=False)
+    assert result.status_code == 307
+    assert result.headers["location"] == "/api/covers?url=https%3A%2F%2Fi.scdn.co%2Fimage%2Ftrack"
+    await cache_purge_expired()
+    again = await c.get(third["cover_small_url"], follow_redirects=False)
+    assert again.status_code == 307 and again.headers["location"] == result.headers["location"]
+
+
+async def test_catalog_track_cover_can_use_the_album_when_the_track_has_no_cover(env, monkeypatch):
+    from app.catalog.cache import cache_set
+    from app.catalog.models import CatalogTrack
+    from app.services import svc
+
+    async def get_track(ref):
+        return CatalogTrack(ref=ref, source="sp", id="unseen", title="Song", artist="Example", album_ref="sp:release")
+
+    monkeypatch.setattr(svc, "track", get_track)
+    await cache_set("sp:album:release", {"cover_url": "https://i.scdn.co/image/album"}, ttl_s=-1)
+    response = await env["client"].get("/api/catalog/track/sp:unseen/cover", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/api/covers?url=https%3A%2F%2Fi.scdn.co%2Fimage%2Falbum"

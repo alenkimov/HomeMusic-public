@@ -15,12 +15,12 @@ from app.db import session_scope
 from app.models import CatalogCache, utcnow
 
 
-async def cache_get(key: str) -> Any | None:
+async def cache_get(key: str, *, allow_expired: bool = False) -> Any | None:
     async with session_scope() as s:
         row = await s.get(CatalogCache, key)
         if row is None:
             return None
-        if row.fetched_at + timedelta(seconds=row.ttl_s) < utcnow():
+        if not allow_expired and row.fetched_at + timedelta(seconds=row.ttl_s) < utcnow():
             return None
         return row.payload_json.get("v")
 

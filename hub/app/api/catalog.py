@@ -8,13 +8,15 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import covers
 from app.api.library import read_cover_upload, save_album_cover
 from app.api.progress import EmitProgress, SourceProgress, SourceState, progress_stream
 from app.api.schemas import (
@@ -29,6 +31,7 @@ from app.api.schemas import (
 )
 from app.auth import current_user
 from app.catalog import banners, lookup, namesakes, popular, profiles, registry, release_matches
+from app.catalog.cache import cache_get, cache_set
 from app.catalog.identity import matched_track
 from app.catalog.models import (
     CATALOG_SERVICES,
@@ -51,6 +54,8 @@ from app.services import svc
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/catalog", tags=["catalog"])
 _artist_registration = asyncio.Lock()
+TRACK_COVER_CATALOGS = {"dz", "ym", "sp", "hm"}
+TRACK_COVER_TTL_S = 30 * 86400
 
 
 def _availability(result: object) -> SourceState:
@@ -403,6 +408,42 @@ async def get_album(ref: str, *, credited: bool = False) -> CatalogAlbum:
         raise http_error(e, src, "Альбом не найден") from e
 
 
+@router.get("/track/{ref}/cover")
+async def catalog_track_cover(ref: str, user: User = Depends(current_user)) -> RedirectResponse:
+    """Resolve artwork only when a browser needs it. Cached image URLs remain useful after the metadata expires."""
+    src, ident = _split(ref)
+    if src not in TRACK_COVER_CATALOGS:
+        raise HTTPException(404, "Нет обложки")
+
+    def image(card: dict) -> str | None:
+        return next((v for k in ("cover_small_url", "cover_url")
+                     if isinstance(v := card.get(k), str) and covers.allowed(v)), None)
+
+    async def cached_album_image(album_ref: str | None) -> str | None:
+        if not album_ref:
+            return None
+        album_src, album_id = split_ref(album_ref)
+        return image(await cache_get(f"{album_src}:album:{album_id}", allow_expired=True) or {})
+
+    key = f"track-cover:{ref}"
+    url = await cache_get(key)
+    if not isinstance(url, str) or not covers.allowed(url):
+        card = await cache_get(f"{src}:track:{ident}", allow_expired=True) or {}
+        try:
+            url = image(card) or await cached_album_image(card.get("album_ref"))
+            if url is None:
+                track = await svc.track(ref)
+                url = image(track.model_dump())
+                if url is None and track.album_ref:
+                    url = await cached_album_image(track.album_ref) or image((await svc.album(track.album_ref)).model_dump())
+        except Exception as exc:
+            raise http_error(exc, src, "Обложка не найдена") from exc
+        if url is None:
+            raise HTTPException(404, "Нет обложки", headers={"Cache-Control": "no-store"})
+        await cache_set(key, url, TRACK_COVER_TTL_S)
+    return RedirectResponse(f"/api/covers?{urlencode({'url': url})}", headers={"Cache-Control": "private, max-age=3600"})
+
+
 @router.get("/artist/{ref}", response_model=ArtistPageOut)
 async def artist(ref: str, request: Request, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
@@ -587,6 +628,14 @@ async def present_artist(s: AsyncSession, who: Any, page: ArtistAssembly, user_i
     tracks = await annotate_tracks(s, [t for t, _ in ranked], user_id)
     top = await versions.once(s, [(t, source) for t, (_, source) in zip(tracks, ranked, strict=True)],
                               lambda row: row[0].library_track_id, replace=lambda first, preferred: (preferred[0], first[1]))
+    album_art = {a.ref: a for a in albums if a.cover_url or a.cover_small_url}
+    for track, _ in top:
+        if track.cover_url or track.cover_small_url:
+            continue
+        if album := album_art.get(track.album_ref):
+            track.cover_url, track.cover_small_url = album.cover_url, album.cover_small_url
+        elif track.source in TRACK_COVER_CATALOGS:
+            track.cover_url = track.cover_small_url = f"/api/catalog/track/{quote(track.ref, safe='')}/cover"
     return ArtistPageOut(
         artist=profile,
         top_tracks=[t for t, _ in top], top_track_sources=[source for _, source in top],

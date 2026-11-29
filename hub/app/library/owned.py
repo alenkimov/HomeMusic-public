@@ -258,6 +258,7 @@ async def annotate_tracks(
         s, (t.album_ref for t in tracks if t.album_ref), (r.album_id for r in rows if r.album_id)
     )
     out: list[TrackOut] = []
+    cover_pairs: list[tuple[TrackOut, Track]] = []
     availability_refs: dict[str, list[str]] = {}
     for t in tracks:
         known = [row for ref in (t.ref, *variants.get(t.ref, [])) if (row := by_ref.get(ref))]
@@ -276,6 +277,8 @@ async def annotate_tracks(
         if hit is not None:
             o.library_track_id = hit.id  # the Hub knows the song; whether it has a file is `owned`
             put_right(o, hit)
+            if not (o.cover_url or o.cover_small_url):
+                cover_pairs.append((o, hit))
             artists.put_track_credits(o, hit, credits.get(hit.id, []))
             o.unknown = not hit.ref and not hit.path
         o.release_id = release_by_ref.get(t.album_ref) or (release_by_album.get(hit.album_id) if hit else None)
@@ -290,6 +293,7 @@ async def annotate_tracks(
             if aliases:
                 availability_refs[t.ref] = aliases
         out.append(o)
+    await with_cover_fallbacks(s, cover_pairs)
     await with_files(s, out)
     await with_recording_availability(s, out, availability_refs)
     from app.library import versions
