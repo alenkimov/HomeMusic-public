@@ -30,7 +30,9 @@ const ARTISTS = [
   { ref: 'dz:3', source: 'dz', id: '3', name: 'Три дня дождя', picture_url: cover('Три дня дождя'), picture_small_url: cover('Три дня дождя', 250), nb_albums: 9, nb_fans: 412345 },
   { ref: 'dz:1', source: 'dz', id: '1', name: 'Кино', picture_url: cover('Кино'), picture_small_url: cover('Кино', 250), nb_albums: 20, nb_fans: 1203456 },
   { ref: 'dz:2', source: 'dz', id: '2', name: 'Земфира', picture_url: cover('Земфира'), picture_small_url: cover('Земфира', 250), nb_albums: 12, nb_fans: 803456 },
-];
+].map((artist) => ({ ...artist, hub_artist_id: Number(artist.id) }));
+
+const libTrackArtists = new Map([[11, 3], [12, 3], [13, 3], [21, 1], [22, 1], [31, 2], [32, 2]]);
 
 type Rel = { title: string; type: 'album' | 'single' | 'ep' | 'compile'; year: number; owned: 'full' | 'partial' | 'none'; n: number; explicit?: boolean };
 const RELEASES: Rel[] = [
@@ -85,6 +87,7 @@ function trackOut(albumIdx: number, n: number) {
     artist: a.artist,
     artists: n === 3 ? [a.artist, 'Мона'] : [a.artist],
     artist_ref: a.artist_ref,
+    hub_artist_id: ARTISTS[0].hub_artist_id,
     album_ref: a.ref,
     album_title: a.title,
     duration_s: 150 + ((n * 37 + albumIdx * 13) % 120),
@@ -178,6 +181,7 @@ function ndSongOut(t: (typeof libTracks)[number]) {
     cover_url: a?.has_cover ? cover(`lib${t.album_id}`) : null, cover_small_url: a?.has_cover ? cover(`lib${t.album_id}`, 300) : null,
     owned: true, library_track_id: t.id, nd_song_id: `nd${t.id}`, downloading: false,
     nd_album_id: `ndal${t.album_id}`, nd_artist_id: ndArtistId(a?.album_artist ?? t.artist),
+    hub_artist_id: libTrackArtists.get(t.id) ?? null,
   };
 }
 
@@ -1132,7 +1136,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
   // catalog
   let mm = p.match(/^\/api\/catalog\/artist\/([^/]+)(\/discography)?$/);
   if (mm) {
-    const artist = ARTISTS.find((a) => a.ref === mm![1]) ?? ARTISTS[0];
+    const artist = ARTISTS.find((a) => a.ref === mm![1] || a.id === mm![1]) ?? ARTISTS[0];
     const all = RELEASES.map((_, i) => ({ ...albumOut(i, artist), found_in: i % 2 ? ['deezer'] : ['deezer', 'spotify'] }));
     if (mm[2]) {
       const albums = all.map((a, i) => ({ ...a, tracks: Array.from({ length: RELEASES[i].n }, (_, n) => trackOut(i, n + 1)) }));
@@ -1147,17 +1151,19 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
       emit('done', { artist, albums });
       return res.end(), true;
     }
-    return (
-      send(res, 200, {
-        artist,
-        top_tracks: [trackOut(0, 1), trackOut(2, 2), trackOut(0, 3), trackOut(3, 4), trackOut(5, 1), trackOut(1, 7), trackOut(0, 5)],
-        top_track_sources: ['spotify', 'spotify', 'spotify', 'deezer', 'deezer', 'lastfm', 'yandex'],
-        albums: all.filter((a) => a.record_type === 'album'),
-        singles: all.filter((a) => a.record_type === 'single' || a.record_type === 'ep'),
-        compilations: all.filter((a) => a.record_type === 'compile'),
-      }),
-      true
-    );
+    const page = {
+      artist,
+      top_tracks: [trackOut(0, 1), trackOut(2, 2), trackOut(0, 3), trackOut(3, 4), trackOut(5, 1), trackOut(1, 7), trackOut(0, 5)],
+      top_track_sources: ['spotify', 'spotify', 'spotify', 'deezer', 'deezer', 'lastfm', 'yandex'],
+      albums: all.filter((a) => a.record_type === 'album'),
+      singles: all.filter((a) => a.record_type === 'single' || a.record_type === 'ep'),
+      compilations: all.filter((a) => a.record_type === 'compile'),
+    };
+    if (!req.headers.accept?.includes('application/x-ndjson')) return send(res, 200, page), true;
+    const emit = mockProgressStream(res, ['deezer']);
+    emit('source', { service: 'deezer', state: 'ready' });
+    emit('done', page);
+    return res.end(), true;
   }
   mm = p.match(/^\/api\/catalog\/album\/dz:(\d+)$/);
   if (mm) {
@@ -1621,7 +1627,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     const artists = ndArtists().sort((a, b) => Number(b.starred) - Number(a.starred) || b.album_count - a.album_count);
     return send(res, 200, { recent: [...all].reverse(), frequent: all.slice(0, 3), newest: all, starred: all.filter((a) => a.starred), radio: artists }), true;
   }
-  if (p === '/api/nd/liked') {
+  const likedArtist = p.match(/^\/api\/nd\/liked\/artist\/(\d+)$/);
+  if (p === '/api/nd/liked' || likedArtist) {
     await delay(300);
     const subjects = [...favoriteSubjects.values()].filter((s) => s.target_type === 'track');
     const songs: Json[] = libTracks.filter((t) => {
@@ -1633,6 +1640,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
       const t = trackByRef(s.ref);
       songs.unshift({ ...t, ...s.target_data, artists: [String(s.target_data?.artist ?? t.artist)],
         ref: s.ref, owned: !!s.nd_id, nd_song_id: s.nd_id ?? null });
+    }
+    if (likedArtist) {
+      const id = Number(likedArtist[1]);
+      const artist = ARTISTS.find((a) => a.hub_artist_id === id);
+      if (!artist) return send(res, 404, { detail: 'Исполнитель не найден' }), true;
+      const found = songs.filter((t) => t.hub_artist_id === id);
+      return send(res, 200, { artist_id: id, artist_name: artist.name, count: found.length,
+        songs: url.searchParams.get('summary') === 'true' ? [] : found }), true;
     }
     return send(res, 200, { songs, albums: libAlbums.filter((a) => a.id === 2).map((a) => ndAlbumOut(a)), artists: ndArtists().filter((a) => a.starred) }), true;
   }

@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Playlist, PlaylistItem, Track, TrackFile, utcnow
+from app.models import Playlist, PlaylistItem, Track, TrackArtist, TrackFile, utcnow
 
 LIKED = "liked"
 USER = "user"
@@ -84,9 +84,12 @@ async def items(s: AsyncSession, playlist_id: int) -> list[tuple[PlaylistItem, T
         .where(PlaylistItem.playlist_id == playlist_id).order_by(PlaylistItem.position, PlaylistItem.id))).all()]
 
 
-async def track_ids(s: AsyncSession, playlist_id: int) -> list[int]:
-    return list((await s.execute(select(PlaylistItem.track_id).where(PlaylistItem.playlist_id == playlist_id)
-                                 .order_by(PlaylistItem.position, PlaylistItem.id))).scalars())
+async def track_ids(s: AsyncSession, playlist_id: int, *, artist_id: int | None = None) -> list[int]:
+    query = select(PlaylistItem.track_id).where(PlaylistItem.playlist_id == playlist_id)
+    if artist_id is not None:
+        query = query.where(select(TrackArtist.track_id).where(
+            TrackArtist.track_id == PlaylistItem.track_id, TrackArtist.artist_id == artist_id).exists())
+    return list(await s.scalars(query.order_by(PlaylistItem.position, PlaylistItem.id)))
 
 
 async def lock(s: AsyncSession, playlist_id: int) -> None:

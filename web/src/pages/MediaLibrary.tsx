@@ -4,7 +4,7 @@ import { imageUrl } from '../lib/img';
 import { useSoftCover } from '../lib/softCover';
 import { ArtistBanner, ArtistPage, BannerPicture } from './Artist';
 import { api } from '../api/client';
-import type { NdAlbumOut, NdArtistOut, NdSongOut, TrackOut } from '../api/types';
+import type { LikedArtistOut, NdAlbumOut, NdArtistOut, NdLikedOut, NdSongOut, TrackOut } from '../api/types';
 import { LibraryAlbumMenu } from '../components/AlbumEdit';
 import { playAll, TrackRow, TrackTableHeader, type ListSort } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
@@ -215,17 +215,20 @@ export function Hero({ cover, round, title, mark, sub, right, kicker, art, track
 }
 
 const plays = <T extends TrackOut>(tracks: readonly T[]): T[] => tracks.filter((t) => !needsTrackFile(t));
+const NO_SONGS: NdSongOut[] = [];
 
 // --- pages -------------------------------------------------------------------------------------------------
 
-export function LikedPage() {
+export function LikedPage({ artistId }: { artistId?: number }) {
   const { me } = useSession();
-  const res = useAsync((s) => api.ndLiked(s), [], true, 'liked');
+  const scoped = artistId !== undefined;
+  const res = useAsync<LikedArtistOut | NdLikedOut>((s) => scoped ? api.artistLiked(artistId, s) : api.ndLiked(s),
+    [artistId], true, scoped ? `liked:artist:${artistId}` : 'liked');
   useSmartPage('liked', null);
   // what only changes cards comes as their own event (`lib/cards.ts`): the list is not read again for it
   // a transfer sends an event per track: the list of thousands is read again once for a burst of them
   const later = useCoalesced(() => res.reload(true));
-  useHubEvent('library', (e) => listChanged(e) && later());
+  useHubEvent('library', (e) => (scoped || listChanged(e)) && later());
   useHubEvent('import', later);
   useCardUpdates(res.data?.songs, (cards) => res.setData((prev) => {
     if (!prev) return prev;
@@ -248,19 +251,11 @@ export function LikedPage() {
       window.removeEventListener('hm:hub-favorite', changed);
     };
   }, [res.reload]);
-  // «Вам нравится» of an artist's page (`/liked?artist=<name>&ref=<ref>`): the liked tracks that artist is on
-  const route = useRoute();
-  const by = route.query.get('artist');
-  const byRef = route.query.get('ref');
-  const songs = useMemo(() => {
-    const all = res.data?.songs ?? [];
-    if (!by) return all;
-    const want = by.trim().toLocaleLowerCase('ru');
-    return all.filter((t) => (!!byRef && (t.artist_ref === byRef || !!t.artist_refs?.includes(byRef))) || (t.artists?.length ? t.artists : [t.artist]).some((a) => a.trim().toLocaleLowerCase('ru') === want));
-  }, [res.data, by, byRef]);
+  const songs = res.data?.songs ?? NO_SONGS;
+  const by = res.data && 'artist_name' in res.data ? res.data : undefined;
   const length = useMemo(() => songs.reduce((sum, t) => sum + (t.duration_s ?? 0), 0), [songs]);
-  const title = by ? `Вам нравится · ${by}` : 'Любимое';
-  const back = by ? (byRef ? `/artist/${enc(byRef)}` : '/library') : '/library';
+  const title = by ? `Вам нравится · ${by.artist_name}` : scoped ? 'Вам нравится' : 'Любимое';
+  const back = scoped ? `/artist/${by?.artist_id ?? artistId}` : '/library';
   const search = useListSearch(songs);
   const [sort, setSort] = useListSort('liked');
   const [filter, setFilter] = useState<TagFilter>({});
@@ -272,7 +267,7 @@ export function LikedPage() {
   return (
     <div>
       {saving && <SaveSelection scope="liked" filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
-      <ListBar title={title} back={back} tracks={playing} context="liked" offline={by ? undefined : { key: 'liked', to: '/liked', tracks: plays(songs) }} search={songs.length ? search : undefined} tags={songs.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : songs.length } : undefined} />
+      <ListBar title={title} back={back} tracks={playing} context="liked" offline={scoped ? undefined : { key: 'liked', to: '/liked', tracks: plays(songs) }} search={songs.length ? search : undefined} tags={songs.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : songs.length } : undefined} />
       {res.data && !search.alone && (
         <PlaylistHero
           playlist={{ title, kind: by ? 'Из «Любимого»' : 'Плейлист', owners: [me.username], mark: LIKED_MARK }}

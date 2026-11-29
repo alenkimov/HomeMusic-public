@@ -113,6 +113,41 @@ async def test_liked_lists_the_newest_like_first(env):
     assert [a["id"] for a in d["albums"]] == ["alK"] and [a["name"] for a in d["artists"]] == ["Кино"]
 
 
+async def test_artist_liked_count_and_list_use_saved_credits(env):
+    from app.db import session_scope
+    from app.library import artists
+    from app.models import Track
+    from tests.support import tids
+
+    c = env["client"]
+    (track_id,) = await tids("ndK")
+    second_id = await add_track("Кино", "Совместная запись", "ndFeat")
+    async with session_scope() as s:
+        main = await artists.who(s, "Кино", "dz:1")
+        namesake = await artists.who(s, "Кино", "sp:another")
+        guest = await artists.who(s, "Гость", "dz:2")
+        original = await s.get(Track, track_id)
+        second = await s.get(Track, second_id)
+        await artists.credit_track(s, original, [main])
+        await artists.credit_track(s, second, [guest, main])
+        main_id, namesake_id, guest_id = main.id, namesake.id, guest.id
+        assert main_id != namesake_id
+
+    assert [t["nd_song_id"] for t in (await c.get("/api/nd/liked")).json()["songs"]] == ["ndZ", "ndK"]
+    # The extra Navidrome song has the same displayed name and no saved Hub track credit.
+    assert (await c.post("/api/star", json={"targets": [{"track_id": second_id}], "event_id": "like-feature"})).status_code == 200
+    calls = len(env["state"]["calls"])
+    for ident, expected in ((main_id, [second_id, track_id]), (namesake_id, []), (guest_id, [second_id])):
+        path = f"/api/nd/liked/artist/{ident}"
+        summary = await c.get(path, params={"summary": True})
+        listing = await c.get(path)
+        assert summary.status_code == listing.status_code == 200
+        assert summary.json()["count"] == listing.json()["count"] == len(expected)
+        assert summary.json()["songs"] == []
+        assert [song["library_track_id"] for song in listing.json()["songs"]] == expected
+    assert len(env["state"]["calls"]) == calls
+
+
 async def test_liked_asked_again_unchanged_is_not_sent_again_until_a_like_changes_it(env):
     c = env["client"]
     first = await c.get("/api/nd/liked")

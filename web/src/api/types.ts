@@ -1057,6 +1057,13 @@ export interface NdLikedOut {
   artists: NdArtistOut[];
 }
 
+export interface LikedArtistOut {
+  artist_id: number;
+  artist_name: string;
+  count: number;
+  songs: NdSongOut[];
+}
+
 export interface NdHomeOut {
   recent: NdAlbumOut[];
   frequent: NdAlbumOut[];

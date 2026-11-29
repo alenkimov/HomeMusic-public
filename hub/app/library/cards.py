@@ -315,11 +315,13 @@ async def ensure(s: AsyncSession, track_ids: list[int]) -> None:
         await build(s, stale)
 
 
-async def list_json(s: AsyncSession, playlist_id: int, user_id: int, *, extra: list[dict] | None = None) -> str:
+async def list_json(s: AsyncSession, playlist_id: int, user_id: int, *, extra: list[dict] | None = None,
+                    track_ids: list[int] | None = None) -> str:
     """A playlist's tracks as a list gives them — a JSON array, made by the database of the kept cards in the
     playlist's order: none of thousands of cards is parsed or written out here. Over each card: when it was put in
     the list, and whether the user's transfers found no file of it (`imports.review.unfound`). `extra`: tracks the list has beside
-    the playlist (drawn already, each with its `added_at`); with them the list is ordered by when each was added."""
+    the playlist (drawn already, each with its `added_at`); with them the list is ordered by when each was added.
+    `track_ids` restricts the Hub playlist rows to a previously selected subset."""
     import json
 
     from sqlalchemy import text
@@ -327,7 +329,7 @@ async def list_json(s: AsyncSession, playlist_id: int, user_id: int, *, extra: l
     from app import playlists
     from app.imports.review import unfound
 
-    ids = await playlists.track_ids(s, playlist_id)
+    ids = track_ids if track_ids is not None else await playlists.track_ids(s, playlist_id)
     await ensure(s, ids)
     failed = await unfound(s, user_id, set(ids))
     rows = """
@@ -337,6 +339,8 @@ async def list_json(s: AsyncSession, playlist_id: int, user_id: int, *, extra: l
                pi.added_at AS at, pi.position AS pos, pi.id AS id
         FROM playlist_items pi JOIN track_cards c ON c.track_id = pi.track_id
         WHERE pi.playlist_id = :pid"""
+    if track_ids is not None:
+        rows += " AND pi.track_id = ANY(:track_ids)"
     if extra:
         q = f"""
             WITH rows AS ({rows}
@@ -349,6 +353,8 @@ async def list_json(s: AsyncSession, playlist_id: int, user_id: int, *, extra: l
     params = {"pid": playlist_id, "failed": sorted(failed)}
     if extra:
         params["extra"] = json.dumps(extra)
+    if track_ids is not None:
+        params["track_ids"] = track_ids
     return (await s.execute(text(q), params)).scalar_one()
 
 

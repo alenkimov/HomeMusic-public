@@ -1065,6 +1065,13 @@ class NdLikedOut(BaseModel):
     artists: list[NdArtistOut] = []
 
 
+class LikedArtistOut(BaseModel):
+    artist_id: int
+    artist_name: str
+    count: int
+    songs: list[NdSongOut] = []
+
+
 class NdHomeOut(BaseModel):
     recent: list[NdAlbumOut] = []
     frequent: list[NdAlbumOut] = []

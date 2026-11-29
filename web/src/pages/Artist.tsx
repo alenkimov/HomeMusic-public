@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { AlbumOut, ArtistPageOut, TrackOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader } from '../components/catalog';
@@ -15,7 +15,7 @@ import { ContextMenu, useContextMenu } from '../components/ContextMenu';
 import { startDownload } from '../lib/actions';
 import { setDisliked, useDisliked } from '../lib/dislikes';
 import { plural, tracksWord } from '../lib/format';
-import { useAsync, useRememberScrollX, useSourceRequest } from '../lib/hooks';
+import { useAsync, useCoalesced, useRememberScrollX, useSourceRequest, useWindowEvent } from '../lib/hooks';
 import { useHubEvent } from '../lib/events';
 import { imageUrl } from '../lib/img';
 import { useSoftCover } from '../lib/softCover';
@@ -68,13 +68,15 @@ const KINDS: Array<{ value: Kind; label: string }> = [
 const kindOf = (a: AlbumOut): Kind => (a.record_type === 'single' || a.record_type === 'ep' ? 'single' : 'album');
 
 /** The user's liked tracks this artist is on (credited anywhere, not only first). */
-function useLikedBy(name: string | undefined, ref: string | undefined): number {
-  const liked = useAsync((s) => api.ndLiked(s), [], true, 'liked');
-  return useMemo(() => {
-    if (!name) return 0;
-    const want = name.trim().toLocaleLowerCase('ru');
-    return (liked.data?.songs ?? []).filter((t) => (!!ref && (t.artist_ref === ref || !!t.artist_refs?.includes(ref))) || (t.artists?.length ? t.artists : [t.artist]).some((a) => a.trim().toLocaleLowerCase('ru') === want)).length;
-  }, [liked.data, name, ref]);
+function useLikedBy(artistId: number | null | undefined): number {
+  const liked = useAsync(async (s) => artistId == null ? undefined : api.artistLiked(artistId, s, true),
+    [artistId], artistId != null);
+  const refresh = useCoalesced(() => { if (artistId != null) liked.reload(true); });
+  useWindowEvent('hm:hub-favorite', refresh);
+  useHubEvent('library', refresh);
+  useHubEvent('import', refresh);
+  useHubEvent('reconnect', refresh);
+  return liked.data && liked.data.artist_id === artistId ? liked.data.count : 0;
 }
 
 /** An artist known by the name alone (`/artist-named/<name>`, from a player): the catalog's artist of that name
@@ -117,7 +119,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
     return () => window.clearTimeout(t);
   }, [leaving, followed]);
   const hidden = useDisliked({ artist_ref: identityRef });
-  const likedBy = useLikedBy(artist?.name, catalogRef);
+  const likedBy = useLikedBy(artist?.hub_artist_id);
   useCanonicalPath(initialPath ?? `/artist/${enc(refId)}`, artist?.hub_artist_id ? artistPath(artist) : undefined);
   // the artist as the Hub knows them: the name everyone sees may be another spelling than the catalog's
   const names = useArtistCard(artist?.name, artist ? identityRef : undefined);
@@ -228,9 +230,9 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
               {followed ? 'Вы подписаны' : 'Подписаться'}
             </button>
           )}
-          {likedBy > 0 && (
+          {artist.hub_artist_id != null && likedBy > 0 && (
             <Link
-              to={`/liked?artist=${enc(artist.name)}&ref=${enc(artist.ref)}`}
+              to={`/liked/artist/${artist.hub_artist_id}`}
               title={`Вам нравится: ${tracksWord(likedBy)} этого исполнителя в «Любимом»`}
               className={buttonClass('outline', true, 'gap-1.5')}
             >

@@ -95,6 +95,7 @@ const LISTENING_ROUTES: RouteDef[] = [
   ['/home', 'home', () => <HomePage />],
   ['/player', null, () => <PlayerPage />],
   ['/liked', 'library', () => <LikedPage />],
+  ['/liked/artist/:id', 'library', (p) => <LikedPage key={p.id} artistId={Number(p.id)} />],
   ['/artists', 'library', () => <ArtistsPage />],
   ['/playlist/:id', 'library', (p) => <PlaylistPage key={p.id} id={p.id} />],
   ['/selection/:id', 'library', (p) => <SelectionPage key={p.id} id={p.id} />],

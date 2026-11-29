@@ -49,6 +49,7 @@ import type {
   InviteOut,
   LibAlbumOut,
   LibTrackOut,
+  LikedArtistOut,
   ListenOut,
   LoginIn,
   MeOut,
@@ -892,6 +893,8 @@ export const api = {
 
   // the Navidrome library
   ndLiked: (signal?: AbortSignal) => request<NdLikedOut>('GET', '/api/nd/liked', { signal }),
+  artistLiked: (id: number, signal?: AbortSignal, summary?: boolean) =>
+    request<LikedArtistOut>('GET', withQuery(`/api/nd/liked/artist/${id}`, { summary }), { signal }),
   trackCards: (ids: number[], signal?: AbortSignal) => request<NdSongOut[]>('POST', '/api/tracks/cards', { json: { ids }, signal }),
   ndArtists: (signal?: AbortSignal) => cachedGet<NdArtistOut[]>('/api/nd/artists', signal),
   ndArtist: (id: string, signal?: AbortSignal) => request<NdArtistPageOut>('GET', `/api/nd/artists/${enc(id)}`, { signal }),

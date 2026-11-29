@@ -5,6 +5,7 @@ from here (`web/src/pages/Home.tsx`, `MediaLibrary.tsx`). Everything is asked of
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Iterable
@@ -17,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut, NdLikedOut, NdSongOut
+from app.api.schemas import LikedArtistOut, NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut, NdLikedOut, NdSongOut
 from app.auth import current_user, user_navidrome
 from app.catalog import registry as releases
 from app.db import get_session
@@ -28,7 +29,7 @@ from app.library.artwork import album_cover_url
 from app.library.credits import split_artists
 from app.library.navidrome import NavidromeClient, SubsonicError
 from app.library.owned import HAS_FILE, put_right, with_cover_fallbacks, with_files
-from app.models import Album, Track, User
+from app.models import Album, Playlist, Track, User
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/nd", tags=["medialib"])
@@ -295,8 +296,6 @@ async def liked(request: Request, user: User = Depends(current_user),
     """«Любимое»: the tracks are the Hub's playlist of them (`favorites.project_liked`) — the newest like on top,
     one the library has no file of among the rest — given as the database makes them of their kept cards
     (`cards.list_json`). The albums and artists are Navidrome's stars."""
-    import json
-
     from sqlalchemy import text
 
     from app import playlists
@@ -346,6 +345,24 @@ async def liked(request: Request, user: User = Depends(current_user),
     return Response(f'{{"songs":{songs},"albums":{albums},"artists":{artists}}}',
                     media_type="application/json", headers=kept)
 
+
+@router.get("/liked/artist/{artist_id}", response_model=LikedArtistOut)
+async def liked_artist(artist_id: int, summary: bool = False, user: User = Depends(current_user),
+                       s: AsyncSession = Depends(get_session, scope="function")) -> LikedArtistOut:
+    """The user's liked tracks with a saved credit for this Hub artist."""
+    from app import playlists
+
+    artist = await artist_names.by_id(s, artist_id)
+    if artist is None:
+        raise HTTPException(404, "Исполнитель не найден")
+    pid = await s.scalar(select(Playlist.id).where(Playlist.user_id == user.id, Playlist.kind == playlists.LIKED))
+    if pid is None:
+        return LikedArtistOut(artist_id=artist.id, artist_name=artist.name, count=0)
+    ids = await playlists.track_ids(s, pid, artist_id=artist.id)
+    if summary or not ids:
+        return LikedArtistOut(artist_id=artist.id, artist_name=artist.name, count=len(ids))
+    songs = json.loads(await cards.list_json(s, pid, user.id, track_ids=ids))
+    return LikedArtistOut(artist_id=artist.id, artist_name=artist.name, count=len(songs), songs=songs)
 
 
 @router.get("/cover/{cover_id}")
