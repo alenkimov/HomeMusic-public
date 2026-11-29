@@ -319,7 +319,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
   );
 }
 
-const BANNER_H = 'h-[clamp(15rem,34vw,26rem)]';
+const BANNER_H = 'h-(--hm-artist-banner-height)';
 
 /** The artist's wide picture, standing still: a place of no height that sticks to the top of the window, with the
  * picture hanging from it. Nothing moves it — the page's own content, which has the page's colour under it, goes up
@@ -352,7 +352,7 @@ export function BannerPicture({ src, blurred }: { src: string; /** not a wide pi
   }, []);
   return (
     <div aria-hidden="true" className="pointer-events-none sticky top-(--page-top) z-0 h-0">
-      <div ref={box} className={cx('absolute inset-x-0 top-0 overflow-hidden', BANNER_H)}>
+      <div ref={box} className="absolute inset-x-0 top-0 h-[calc(var(--hm-artist-banner-height)+var(--hm-page-pull,0px))] overflow-hidden">
         {blurred ? (
           soft && <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${soft})` }}><div className="absolute inset-0 bg-black/45" /></div>
         ) : (
@@ -405,8 +405,8 @@ export function ArtistBanner({ name, photo, sub }: { name: string; photo?: strin
   const wide = photo === undefined;
   const title = useOneLine(name);
   return (
-    <div className={cx('relative isolate z-[1] -mt-[calc(3.5rem+env(safe-area-inset-top))] flex', wide ? cx('items-end', BANNER_H) : 'items-center pt-[calc(4rem+env(safe-area-inset-top))]')}>
-      <div aria-hidden="true" className="absolute inset-0 -z-10 bg-gradient-to-t from-bg via-bg/45 to-black/15" />
+    <div className={cx('relative isolate z-[1] -mt-(--hm-page-bar-height) flex', wide ? cx('items-end', BANNER_H) : 'items-center pt-[calc(0.5rem+var(--hm-page-bar-height))]')}>
+      <div aria-hidden="true" className="hm-artist-banner-shade pointer-events-none absolute inset-x-0 bottom-0 top-[calc(0px_-_var(--hm-page-pull,0px))] -z-10" />
       <div className={cx('flex w-full gap-4 px-4 pb-4 lg:gap-6 lg:px-6 lg:pb-5', wide ? 'items-end' : 'items-center')}>
         {!wide &&
           (photo ? (

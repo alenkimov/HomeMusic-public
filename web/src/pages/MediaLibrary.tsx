@@ -178,7 +178,7 @@ export function Hero({ cover, round, title, mark, sub, right, kicker, art, track
     );
   // it reaches up under the bar with «back»
   const light = (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-[calc(-5rem_-_var(--hm-page-pull,0px))] bottom-0 -z-10 overflow-hidden">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-[calc(0px_-_max(5rem,var(--hm-page-bar-height))_-_var(--hm-page-pull,0px))] bottom-0 -z-10 overflow-hidden">
       {soft ? <div className="absolute inset-0 bg-cover bg-center opacity-50" style={{ backgroundImage: `url(${soft})` }} /> : !cover && <div className="absolute inset-0 bg-accent/25" />}
       {/* it fades into the page below (a gradient over it: a mask is work for Safari as the filter was) */}
       <div className="absolute inset-0 bg-gradient-to-b from-transparent from-35% to-bg" />

@@ -194,7 +194,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
         Часть релизов Spotify пока недоступна.
       </p>}
       {picked ? (
-        <div className="sticky top-[calc(var(--page-top)+3.5rem)] z-10 flex flex-wrap items-center gap-2 bg-bg/95 px-4 py-2 backdrop-blur lg:px-6">
+        <div className="sticky top-[calc(var(--page-top)+var(--hm-page-bar-height))] z-10 flex flex-wrap items-center gap-2 bg-bg/95 px-4 py-2 backdrop-blur lg:px-6">
           <span className="mr-auto text-sm font-semibold">{picked.size ? `Выбрано: ${picked.size}` : 'Отметьте релизы другого исполнителя'}</span>
           <Button small variant="danger" busy={busy} disabled={!picked.size} onClick={() => void exclude()}>
             Это другой {d.artist.name}

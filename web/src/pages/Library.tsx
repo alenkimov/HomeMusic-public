@@ -37,7 +37,7 @@ export function LibraryPage() {
 
   return (
     <div className="px-4 pb-4">
-      <PageBar className="pt-safe flex items-center justify-between pb-1 pt-4">
+      <PageBar className="flex items-center justify-between pb-1 pt-[calc(var(--hm-safe-top)+1rem)]">
         <h1 className="text-3xl font-bold tracking-tight">Библиотека</h1>
         <span className="flex items-center">
           <IconButton icon="search" size={24} label="Поиск по библиотеке" onClick={() => navigate('/library/search')} />

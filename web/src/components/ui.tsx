@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { useDesktop } from '../lib/desktop';
 import { imageUrl } from '../lib/img';
@@ -186,10 +186,10 @@ export function HeroSkeleton({ round, buttons, center, rows = 8 }: { round?: boo
 // --- layout -----------------------------------------------------------------------------------
 
 /** The page's top controls sit before the space stretched by a mobile pull. */
-export function PageBar({ className, children, toolbar }: { className?: string; children: ReactNode; toolbar?: ReactNode }) {
+export function PageBar({ ref, className, children, toolbar }: { ref?: Ref<HTMLElement>; className?: string; children: ReactNode; toolbar?: ReactNode }) {
   return (
     <>
-      <header className={className}>{children}</header>
+      <header ref={ref} className={className}>{children}</header>
       {toolbar}
       <div aria-hidden="true" className="hm-page-pull-space" />
     </>

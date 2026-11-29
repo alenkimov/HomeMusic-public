@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { OfflineButton } from './Offline';
 import { createPortal } from 'react-dom';
 import type { TrackOut } from '../api/types';
@@ -12,12 +12,14 @@ import { TagFilterBody, type ListTags } from './Tags';
 import { Button, IconButton, PageBar, Sheet, cx } from './ui';
 
 /** The list's head has gone up under the bar: its name (`data-list-title` of `Hero`) is not seen any more. */
-function useHeadGone(): boolean {
+function useHeadGone(bar: RefObject<HTMLElement | null>): boolean {
   const [gone, setGone] = useState(false);
   useEffect(() => {
     const look = () => {
-      const name = document.querySelector('[data-list-title]');
-      setGone(!!name && name.getBoundingClientRect().bottom < 64);
+      const header = bar.current;
+      if (!header) return;
+      const name = header.closest('main')?.querySelector('[data-list-title]');
+      setGone(!!name && name.getBoundingClientRect().bottom < header.getBoundingClientRect().bottom);
     };
     look();
     window.addEventListener('scroll', look, { passive: true });
@@ -26,7 +28,7 @@ function useHeadGone(): boolean {
       window.removeEventListener('scroll', look);
       window.removeEventListener('resize', look);
     };
-  }, []);
+  }, [bar]);
   return gone;
 }
 
@@ -100,7 +102,8 @@ export function BarWindow({ icon, label, children }: { icon: IconName; label: st
  * are a line above the tracks (`TagFilterChips`, the page's own). */
 export function ListBar({ title, back, tracks, context, search, tags, extra, end, offline, plain, toolbar }: { /** what stands at the very end of the bar, after ▶ (an artist's ⋯): there whether the page is scrolled or not */ end?: ReactNode; /** a page with no head of its own («История»): the bar is its title, there from the start */ plain?: boolean; title: string; back: string; tracks?: readonly TrackOut[]; context?: string; search?: ListSearch; tags?: ListTags; /** the list can be kept on the device: its key, its page and all of its tracks (`components/Offline.tsx`) */ offline?: { key: string; to: string; tracks: readonly TrackOut[] }; /** a mark of the list's own, before the tags («Режим микса») */ extra?: ReactNode; toolbar?: ReactNode }) {
   const desktop = useDesktop();
-  const scrolled = useHeadGone();
+  const bar = useRef<HTMLElement>(null);
+  const scrolled = useHeadGone(bar);
   const gone = scrolled || !!plain;
   const [tagsOpen, setTagsOpen] = useState(false);
   const narrowed = !!tags && filterActive(tags.filter);
@@ -119,7 +122,7 @@ export function ListBar({ title, back, tracks, context, search, tags, extra, end
   // the windows are beside the bar, not in it: the bar is a layer of its own, under the player and the tabs
   return (
     <>
-    <PageBar className={cx('pt-safe sticky top-(--page-top) z-20 transition-colors', solid ? 'bg-bg' : 'bg-transparent')} toolbar={toolbar}>
+    <PageBar ref={bar} className={cx('pt-safe sticky top-(--page-top) z-20 transition-colors', solid ? 'bg-bg' : 'bg-transparent')} toolbar={toolbar}>
       <div className="relative flex min-h-14 items-center gap-1 px-2">
         {search?.alone ? (
           <>

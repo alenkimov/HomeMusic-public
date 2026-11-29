@@ -191,7 +191,7 @@
     padding-bottom: env(safe-area-inset-bottom);
   }
   .pt-safe {
-    padding-top: env(safe-area-inset-top);
+    padding-top: var(--hm-safe-top);
   }
 }
 
@@ -303,6 +303,14 @@
   --app-w: 42rem;
   --side-w: 0px; /* the left panel of a computer (`Sidebar`); a phone has none */
   --page-top: 0px; /* where the page starts, and its bars stick: a computer's page is a panel with room around it */
+  --hm-safe-top: env(safe-area-inset-top, 0px);
+  --hm-page-bar-height: calc(3.5rem + var(--hm-safe-top));
+  --hm-artist-banner-height: clamp(16rem, 48svh, 30rem);
+}
+.hm-artist-banner-shade {
+  background-image:
+    linear-gradient(to bottom, rgb(0 0 0 / 38%), rgb(0 0 0 / 12%) 26%, transparent 68%),
+    linear-gradient(to bottom, transparent 62%, color-mix(in srgb, var(--color-bg) 52%, transparent) 91%, var(--color-bg));
 }
 @media (pointer: coarse) {
   html,
@@ -326,6 +334,10 @@
     --side-w: 16rem;
     --tabbar-h: 84px; /* a computer has the player bar (`DesktopPlayer`) where a phone has the tab bar */
     --page-top: 8px;
+    --hm-artist-banner-height: clamp(15rem, 34vw, 26rem);
+  }
+  .hm-artist-banner-shade {
+    background-image: linear-gradient(to top, var(--color-bg), color-mix(in srgb, var(--color-bg) 45%, transparent), rgb(0 0 0 / 15%));
   }
   /* A computer's page is a panel a shade lighter than the window, as the side panel's cards are (`App.tsx`); what
    * lies on it is a shade lighter still. */
