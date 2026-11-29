@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { MainStar } from './MainStar';
 import { api } from '../api/client';
-import type { ArtistCardOut, ArtistOtherIn, ArtistPickOut, ArtistProfileOut } from '../api/types';
-import { forgetSavedPages, useAsync } from '../lib/hooks';
-import { plural } from '../lib/format';
+import type { ArtistCardOut, ArtistFindOut, ArtistOtherIn, ArtistProfileOut } from '../api/types';
+import { forgetSavedPages, useAsync, useDebounced } from '../lib/hooks';
+import { plural, tracksWord } from '../lib/format';
 import { imageUrl } from '../lib/img';
-import { Link } from '../lib/router';
+import { Link, artistPath } from '../lib/router';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
+import { ArtistRow } from './Artist';
+import { ArtistServiceButtons } from './ArtistSources';
 import { ServiceBadge, serviceName } from './ServiceBadge';
 import { Button, Sheet, cx } from './ui';
 
@@ -157,7 +159,7 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
   const project = (who: ArtistOtherIn) => run(() => api.artistAddProject(card.id, who), 'Проект добавлен');
   const addName = async (name: string) => {
     // a name that is somebody's: the two are joined, by the listener's word
-    const theirs = (await api.artistFind(name).catch(() => [] as ArtistPickOut[])).find((x) => x.id !== card.id && x.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
+    const theirs = (await api.artistFind(name).catch(() => [])).find((x) => x.id !== card.id && x.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
     return theirs ? merge({ other_id: theirs.id }, theirs.name) : run(() => api.artistAddName(card.id, name));
   };
 
@@ -238,7 +240,7 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
           )}
         </section>
 
-        <AddField card={card} onMerge={merge} onProject={project} onName={addName} />
+        <AddField card={card} onMerge={merge} onProject={project} onName={addName} onNavigate={onClose} />
 
         <p className="text-[12px] text-dim">Изменения видят все на этом сервере. Основное имя записывается и в файлы — так же исполнитель называется в Navidrome и других плеерах.</p>
       </div>
@@ -248,20 +250,21 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
 
 /** The one field: a name typed is looked for among the artists at once — each found one the same artist or a project
  * of theirs — and can be added as one more name of this one. */
-function AddField({ card, onMerge, onProject, onName }: {
+function AddField({ card, onMerge, onProject, onName, onNavigate }: {
   card: ArtistCardOut;
   onMerge: (who: ArtistOtherIn, name: string) => Promise<boolean>;
   onProject: (who: ArtistOtherIn) => Promise<boolean>;
   onName: (name: string) => Promise<boolean>;
+  onNavigate: () => void;
 }) {
   const [text, setText] = useState('');
   const typed = text.trim();
-  const picks = useAsync((s) => (typed.length > 1 ? api.artistFind(typed, s) : Promise.resolve([] as ArtistPickOut[])), [typed]);
+  const asked = useDebounced(typed, 200);
+  const picks = useAsync((s) => api.artistFind(asked, s), [asked], asked.length > 1);
   const taken = new Set([card.id, ...card.projects.map((p) => p.id)]);
-  const found = (picks.data ?? []).filter((x) => !taken.has(x.id));
+  const found = asked === typed && !picks.loading ? (picks.data ?? []).filter((x) => !taken.has(x.id)) : [];
   const known = card.names.some((n) => n.name.toLocaleLowerCase() === typed.toLocaleLowerCase());
   const done = (ok: boolean) => ok && setText('');
-  const btn = 'min-h-9 rounded-full border border-line px-3 text-[13px] font-semibold hover:border-fg/60 active:scale-95';
   return (
     <section>
       <label htmlFor="artist-add" className={cx(heading, 'block')}>Добавить</label>
@@ -279,11 +282,17 @@ function AddField({ card, onMerge, onProject, onName }: {
         <div className="space-y-1.5 pt-2">
           {found.length > 0 && <p className="px-1 text-[12px] text-dim">Есть в библиотеке</p>}
           {found.map((x) => (
-            <div key={x.id} className="space-y-2 rounded-xl bg-raised px-3 py-2.5">
-              <p className="truncate text-sm font-semibold">{x.name}</p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className={btn} onClick={() => void onMerge({ other_id: x.id }, x.name).then(done)}>Это он — объединить</button>
-                <button type="button" className={btn} onClick={() => void onProject({ other_id: x.id }).then(done)}>Его проект</button>
+            <div key={x.id} className="space-y-2 rounded-xl bg-raised px-3 pb-2.5">
+              <ArtistRow artist={{ name: x.name, to: artistPath({ hub_artist_id: x.id, ref: String(x.id) }), photo: x.picture_url }}
+                sub={artistTrackCount(x)} onNavigate={onNavigate} className="!px-0" />
+              {x.sources.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  <ArtistServiceButtons sources={x.sources} compact />
+                </div>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                <Button small variant="outline" onClick={() => void onMerge({ other_id: x.id }, x.name).then(done)}>Это он — объединить</Button>
+                <Button small variant="outline" onClick={() => void onProject({ other_id: x.id }).then(done)}>Его проект</Button>
               </div>
             </div>
           ))}
@@ -297,6 +306,17 @@ function AddField({ card, onMerge, onProject, onName }: {
       )}
     </section>
   );
+}
+
+function artistTrackCount(artist: ArtistFindOut): string {
+  if (artist.discography_tracks != null) {
+    return `${artist.discography_partial ? 'От ' : ''}${tracksWord(artist.discography_tracks)} в известных релизах`;
+  }
+  if (artist.discography_releases && !artist.library_tracks) {
+    const n = artist.discography_releases;
+    return `${n} ${plural(n, ['релиз', 'релиза', 'релизов'])}`;
+  }
+  return `${tracksWord(artist.library_tracks)} в Хабе`;
 }
 
 function LinkedProfiles({ card, onDetach }: { card: ArtistCardOut; onDetach: (profile: ArtistProfileOut) => void }) {

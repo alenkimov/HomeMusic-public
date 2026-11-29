@@ -322,6 +322,12 @@ ARTIST_URLS = {"dz": "https://www.deezer.com/artist/{}", "ym": "https://music.ya
                "sp": "https://open.spotify.com/artist/{}"}
 
 
+def artist_profile_url(ref: str) -> str | None:
+    source, _, ident = ref.partition(":")
+    template = ARTIST_URLS.get(source)
+    return template.format(quote(ident, safe="")) if template and ident else None
+
+
 async def _source(p: ArtistPage) -> ArtistSourceOut:
     """A record of a catalog as that catalog shows the artist: their name and picture there, how many follow them —
     and, where the catalog says it (Yandex), how many listened in the last month."""
@@ -335,7 +341,7 @@ async def _source(p: ArtistPage) -> ArtistSourceOut:
     return ArtistSourceOut(service=CATALOG_SERVICES[a.source] if a.source in ARTIST_URLS else "catalog", ref=a.ref, name=a.name,
                            picture_url=a.picture_small_url or a.picture_url, followers=a.nb_fans, listeners=heard,
                            monthly_listeners=a.monthly_listeners,
-                           releases=len(p.albums), url=ARTIST_URLS[a.source].format(a.id) if a.source in ARTIST_URLS else None)
+                           releases=len(p.albums), url=artist_profile_url(a.ref))
 
 
 ALBUM_URLS = {"dz": "https://www.deezer.com/album/{}", "ym": "https://music.yandex.ru/album/{}",

@@ -107,7 +107,7 @@ import type {
   ArtistProfileOut,
   ArtistLooksOut,
   ArtistOtherIn,
-  ArtistPickOut,
+  ArtistFindOut,
   PickOut,
   FileComparisonOut,
   QualityPeaks,
@@ -696,7 +696,7 @@ export const api = {
     invalidateCache('/api/search');
     return card;
   },
-  artistFind: (q: string, signal?: AbortSignal) => request<ArtistPickOut[]>('GET', withQuery('/api/artists/find', { q }), { signal }),
+  artistFind: (q: string, signal?: AbortSignal) => request<ArtistFindOut[]>('GET', withQuery('/api/artists/find', { q }), { signal }),
   artistAddName: (id: number, name: string) => request<ArtistCardOut>('POST', `/api/artists/${id}/names`, { json: { name } }),
   artistDropName: (id: number, nameId: number) => request<ArtistCardOut>('DELETE', `/api/artists/${id}/names/${nameId}`),
   artistMain: (id: number, nameId: number) => request<ArtistCardOut>('POST', `/api/artists/${id}/main`, { json: { name_id: nameId } }),

@@ -45,8 +45,9 @@ export function ArtistCard({ artist, sub, overlay, selected, onClick, button, on
 
 /** A round 48 px photo beside the artist's name and line. `lead` before the photo, `actions` after the name;
  * `onMenu`: their menu by a right click, a held finger and ⋯. */
-export function ArtistRow({ artist, sub, lead, actions, onMenu, picture, className }: {
+export function ArtistRow({ artist, sub, lead, actions, onMenu, onNavigate, picture, className }: {
   artist: ArtistLook; sub?: ReactNode; lead?: ReactNode; actions?: ReactNode; onMenu?: (at?: MenuAt) => void;
+  onNavigate?: () => void;
   /** the photo drawn by the place itself (one asked for as the row shows); null: none here (`lead` has it) */
   picture?: ReactNode; className?: string;
 }) {
@@ -63,7 +64,11 @@ export function ArtistRow({ artist, sub, lead, actions, onMenu, picture, classNa
   return (
     <div className={cx('flex min-h-16 select-none items-center gap-3 px-4 [-webkit-touch-callout:none]', className)} {...(onMenu ? menuPressProps(onMenu) : {})}>
       {lead}
-      {artist.to ? <Link to={artist.to} className={main}>{body}</Link> : <div className={main}>{body}</div>}
+      {artist.to ? (
+        <Link to={artist.to} className={main} onClick={(e) => {
+          if (!e.defaultPrevented && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) onNavigate?.();
+        }}>{body}</Link>
+      ) : <div className={main}>{body}</div>}
       {actions}
       {onMenu && <IconButton icon="more" size={20} label={`Меню исполнителя «${artist.name}»`} onClick={(e) => onMenu(menuAtButton(e.currentTarget))} className="!h-10 !w-10 shrink-0 text-muted" />}
     </div>

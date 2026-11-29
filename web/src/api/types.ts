@@ -1389,6 +1389,15 @@ export interface ArtistPickOut {
   name: string;
 }
 
+export interface ArtistFindOut extends ArtistPickOut {
+  picture_url?: string | null;
+  sources: ArtistSourceOut[];
+  library_tracks: number;
+  discography_releases: number;
+  discography_tracks?: number | null;
+  discography_partial: boolean;
+}
+
 /** Another artist: one the Hub knows, or a name. */
 export interface ArtistOtherIn {
   other_id?: number;

@@ -26,19 +26,19 @@ const people = (s: ArtistSourceOut) =>
  * records of one artist: then the button opens the list of them — each with its picture, the name the artist has
  * there and its own followers — and a tap on one opens that page. The list hangs under the button on a computer and
  * is a window at the foot of the screen on a phone. */
-export function ArtistServiceButtons({ sources }: { sources: ArtistSourceOut[] }) {
+export function ArtistServiceButtons({ sources, compact = false }: { sources: ArtistSourceOut[]; compact?: boolean }) {
   const services = [...new Set(sources.map((s) => s.service))];
   if (!services.length) return null;
   return (
     <>
       {services.map((service) => (
-        <ServiceButton key={service} service={service} records={sources.filter((s) => s.service === service)} />
+        <ServiceButton key={service} service={service} records={sources.filter((s) => s.service === service)} compact={compact} />
       ))}
     </>
   );
 }
 
-function ServiceButton({ service, records }: { service: string; records: ArtistSourceOut[] }) {
+function ServiceButton({ service, records, compact }: { service: string; records: ArtistSourceOut[]; compact: boolean }) {
   const desktop = useDesktop();
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null); // where the list hangs (a computer)
@@ -49,11 +49,12 @@ function ServiceButton({ service, records }: { service: string; records: ArtistS
     : total > 0 ? total : null;
   const audience = count == null ? '' : records.length === 1 ? people(records[0]) : `${num(count)} суммарно по профилям`;
   const name = NAMES[service] ?? service;
-  const box = 'flex h-9 items-center gap-2 rounded-full border border-fg/40 pl-1.5 pr-4 text-sm text-fg transition hover:border-fg active:scale-95';
+  const box = cx('flex items-center gap-2 rounded-full border border-fg/40 text-fg transition hover:border-fg active:scale-95',
+    compact ? 'h-8 px-2.5 text-xs' : 'h-9 pl-1.5 pr-4 text-sm');
   const body = (
     <>
-      <ServiceBadge service={service} label={name} size={18} />
-      {count != null && (
+      <ServiceBadge service={service} label={name} size={compact ? 15 : 18} />
+      {!compact && count != null && (
         <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums text-dim">
           <Icon name="headphones" size={14} />
           <span aria-hidden="true">{fmtCompactCount(count)}</span>

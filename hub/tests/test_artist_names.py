@@ -569,3 +569,46 @@ async def test_catalog_track_cover_can_use_the_album_when_the_track_has_no_cover
     response = await env["client"].get("/api/catalog/track/sp:unseen/cover", follow_redirects=False)
     assert response.status_code == 307
     assert response.headers["location"] == "/api/covers?url=https%3A%2F%2Fi.scdn.co%2Fimage%2Falbum"
+
+
+async def test_artist_picker_describes_each_namesake_using_its_own_saved_records(env, monkeypatch):
+    from app import artist_pages
+    from app.catalog.models import CatalogArtist
+    from app.db import session_scope
+    from app.models import Artist, ArtistLook, ArtistRef, Track, TrackArtist
+    from app.services import svc
+
+    photo = "https://i.scdn.co/image/artists"
+    async with session_scope() as s:
+        first, second = Artist(name="Lil Tear"), Artist(name="Lil Tear")
+        track = Track(artist="Lil Tear", title="Song", fingerprint="lil tear|song")
+        s.add_all([first, second, track])
+        await s.flush()
+        profile = CatalogArtist(ref="sp:test", source="sp", id="test", name=first.name, picture_small_url=photo)
+        s.add_all([
+            ArtistRef(ref=profile.ref, artist_id=first.id, page_json={"artist": profile.model_dump(mode="json")}),
+            ArtistRef(ref="dz:other", artist_id=second.id),
+            ArtistLook(artist_id=second.id, photo_choice="own", photo_key="second-cover"),
+            TrackArtist(track_id=track.id, artist_id=second.id, position=0),
+        ])
+    await artist_pages.write(first.id, {
+        "profile_refs": [profile.ref],
+        "albums": [{"ref": "sp:a", "nb_tracks": 7}, {"ref": "sp:b", "nb_tracks": None}],
+    }, complete=True)
+
+    async def unexpected_request(ref):
+        raise AssertionError(f"The artist picker must not request {ref} from a catalog")
+
+    monkeypatch.setattr(svc, "artist_page", unexpected_request)
+    response = await env["client"].get("/api/artists/find", params={"q": "Lil Tear"})
+    assert response.status_code == 200, response.text
+    picks = {a["id"]: a for a in response.json()}
+    assert picks.keys() == {first.id, second.id}
+    a, b = picks[first.id], picks[second.id]
+    assert a["picture_url"] == photo
+    assert a["discography_tracks"] == 7 and a["discography_partial"]
+    assert a["discography_releases"] == 2 and a["library_tracks"] == 0
+    assert [(p["service"], p["url"]) for p in a["sources"]] == [("spotify", "https://open.spotify.com/artist/test")]
+    assert b["picture_url"] == f"/api/artists/{second.id}/photo?v=second-cover"
+    assert b["discography_tracks"] is None and b["library_tracks"] == 1
+    assert [(p["service"], p["url"]) for p in b["sources"]] == [("deezer", "https://www.deezer.com/artist/other")]

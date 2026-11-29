@@ -20,6 +20,7 @@ import asyncio
 import io
 import secrets
 import time
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
@@ -83,9 +84,14 @@ async def _album_cover(s: AsyncSession, artist_id: int) -> str | None:
     return f"/api/library/albums/{album_id}/cover" if album_id else None
 
 
-async def photo(s: AsyncSession, artist: Artist, look: ArtistLook | None = None, *, chosen_only: bool = False) -> tuple[str, str] | None:
+async def photo(s: AsyncSession, artist: Artist, look: ArtistLook | None = None, *, chosen_only: bool = False,
+                cached_profiles: Mapping[str, CatalogArtist] | None = None) -> tuple[str, str] | None:
     """The artist's photo — (large, small) addresses — as chosen; where nothing was chosen (and not `chosen_only`):
-    the photo of the first record a catalog keeps of them, else the cover of an album of theirs here."""
+    the photo of the first record a catalog keeps of them, else the cover of an album of theirs here.
+    Passing cached profiles limits photo selection to local data, for artist pickers."""
+    async def card(ref: str) -> CatalogArtist | None:
+        return await profile_card(ref) if cached_profiles is None else cached_profiles.get(ref)
+
     look = look or await of(s, artist.id)
     choice = look.photo_choice if look else None
     if choice == "own" and look is not None and look.photo_key:
@@ -96,14 +102,14 @@ async def photo(s: AsyncSession, artist: Artist, look: ArtistLook | None = None,
         if url:
             return url, url
     if choice and choice.startswith("profile:"):
-        a = await profile_card(choice.partition(":")[2])
+        a = await card(choice.partition(":")[2])
         if a is not None and (a.picture_url or a.picture_small_url):
             return a.picture_url or a.picture_small_url, a.picture_small_url or a.picture_url
     if chosen_only:
         return None
-    refs = await artists.profiles(s, artist.id)
+    refs = await artists.profiles(s, artist.id) if cached_profiles is None else cached_profiles
     for ref in refs:
-        a = await profile_card(ref)
+        a = await card(ref)
         if a is not None and (a.picture_url or a.picture_small_url):
             return a.picture_url or a.picture_small_url, a.picture_small_url or a.picture_url
     url = await _album_cover(s, artist.id)
