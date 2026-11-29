@@ -34,6 +34,7 @@ from app.library.importer import ImportSpec, cleanup_dir, import_file, staging_d
 from app.library.navidrome import admin_client
 from app.library.owned import find_owned, origin, quiet
 from app.library.tracks import has_file
+from app.matching.normalize import normalize_title, same_version
 from app.matching.select import (
     classify,
     needs_uncensored,
@@ -41,7 +42,7 @@ from app.matching.select import (
     trusted_original,
     uploaded_in_time,
 )
-from app.models import DownloadBatch, DownloadItem, Job, PlayEvent, Track, TrackFile, utcnow
+from app.models import DownloadBatch, DownloadItem, ImportItem, Job, PlayEvent, Track, TrackFile, utcnow
 from app.net import in_background
 from app.providers.base import Candidate, Provider, ProviderError, TrackQuery, file_ref
 from app.services import svc
@@ -403,11 +404,20 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
         if qj.get("attachment_file") != job.payload_json.get("prepared_file"):
             return  # a retry or a different attachment superseded this job
         chosen = item.chosen_candidate_json
+        import_item_id = (qj.get("import") or {}).get("item")
+        uncertain = False
+        if import_item_id and not chosen and not qj.get("pick_only"):
+            imported = await s.get(ImportItem, import_item_id)
+            uncertain = (imported is not None and imported.match == "probable"
+                         and not (imported.raw_json or {}).get("match_reviewed"))
         force = item.force
         user_id = item.user_id
         again = bool(item.log_json)
         batch = await s.get(DownloadBatch, item.batch_id)
         origin = ORIGINS.get(batch.origin if batch else "", "")
+    if uncertain:
+        await update_item(item_id, status="needs_review", error="Совпадение записи нужно подтвердить")
+        return
     q = TrackQuery(**qj["query"])
     meta: dict[str, Any] = dict(qj.get("meta") or {})
     pick_only = bool(qj.get("pick_only"))
@@ -486,6 +496,15 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
     last_reason = ""
     providers = svc.provider_order(pq, for_download=True)
     mcfg = get_settings().cfg.matching
+    transfer = bool(qj.get("import"))
+
+    def automatic(candidates: list[Candidate]) -> list[Candidate]:
+        if not transfer:
+            return candidates
+        version = pq.version or normalize_title(pq.title).version
+        return [c for c in candidates if c.score >= mcfg.auto_threshold
+                and same_version(version, normalize_title(c.title).version)]
+
     guard = bool(meta) and not pick_only and not chosen and needs_uncensored(pq)
     held: list[Candidate] = []
     try:
@@ -504,7 +523,8 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                 await step(item_id, "warn", "Файл, который вы слушали, отложен: возможно, это цензурная версия", heard)
             if heard and meta and not pick_only and (not guard or trusted_original(heard, mcfg)):
                 await step(item_id, "info", "Сначала файл, который вы слушали", heard)
-                ok, last_reason = await try_candidates(item_id, user_id, q, meta, [heard], stage, force)
+                heard_matches = automatic(rank_candidates(pq, [heard], mcfg)) if transfer else [heard]
+                ok, last_reason = await try_candidates(item_id, user_id, q, meta, heard_matches, stage, force)
                 if ok:
                     return
             for p in providers:
@@ -518,7 +538,7 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                 await update_item(item_id, candidates_json=[c.model_dump(mode="json") for c in all_cands[:MAX_SHOWN]])
                 if pick_only or not meta or not cands:
                     continue  # without a catalog record we only collect candidates for the user (PLAN 8.5.3)
-                tries = cands[:MAX_TRIES_PER_PROVIDER]
+                tries = automatic(cands)[:MAX_TRIES_PER_PROVIDER]
                 if guard:
                     doubtful = [c for c in tries if not trusted_original(c, mcfg)]
                     held += doubtful
@@ -537,7 +557,7 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                     all_cands.extend(reups)
                     await update_item(item_id, candidates_json=[c.model_dump(mode="json") for c in shown])
                     await step(item_id, "info", f"Перезаливы без цензуры: {files_word(len(reups))}")
-                    ok, reason = await try_candidates(item_id, user_id, q, meta, reups[:MAX_TRIES_PER_PROVIDER],
+                    ok, reason = await try_candidates(item_id, user_id, q, meta, automatic(reups)[:MAX_TRIES_PER_PROVIDER],
                                                       stage, force)
                     if ok:
                         return
@@ -571,7 +591,7 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
         sure = classify(all_cands, get_settings().cfg.matching) == "auto"
         verdict = "Нет записи в каталоге — " + ("подтвердите файл" if sure else "выберите файл")
     else:
-        verdict = f"Ни один кандидат не подошёл ({last_reason})"
+        verdict = "Ни один кандидат не подошёл" + (f" ({last_reason})" if last_reason else "")
     await update_item(item_id, status="needs_review", error=verdict)
     await step(item_id, "bad", f"Итог: {verdict[0].lower()}{verdict[1:]}. Нужен ваш выбор")
 

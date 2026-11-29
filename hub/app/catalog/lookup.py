@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from app.catalog.credits import contains_multiple_credits
 from app.catalog.models import ArtistPage, CatalogArtist, CatalogTrack, SearchResults
 from app.config import get_settings
-from app.matching.normalize import clean_isrc, isrc_conflicts, normalize_artist, normalize_title, version_kind
+from app.matching.normalize import clean_isrc, isrc_conflicts, normalize_artist, normalize_title, same_version
 from app.matching.score import MIN_TRACK_TITLE_SIMILARITY, artist_sim
 from app.matching.select import Verdict, classify_scores, match_catalog
 from app.providers.base import TrackQuery
@@ -117,9 +117,7 @@ class TrackMatch:
 def _compatible(q: TrackQuery, t: CatalogTrack, credited: list[str], *, ratio: float, verified_code: bool = False) -> bool:
     if q.explicit is not None and t.explicit is not None and q.explicit != t.explicit:
         return False
-    query_version = version_kind(q.version or normalize_title(q.title).version)
-    track_version = version_kind(normalize_title(t.title).version)
-    if query_version != track_version:
+    if not same_version(q.version or normalize_title(q.title).version, normalize_title(t.title).version):
         return False
     want = [normalize_artist(name) for name in credited]
     got = [normalize_artist(name) for name in (t.artists or [t.artist])]

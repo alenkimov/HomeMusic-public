@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import same_recording
 from app.catalog.models import CATALOGS, CatalogTrack
-from app.matching.normalize import fingerprint
+from app.matching.normalize import fingerprint, isrc_conflicts, normalize_title, same_version
 from app.models import Track, TrackCatalogRef, TrackFile
 from app.providers.base import TrackQuery
 
@@ -59,23 +59,28 @@ def _names(c: CatalogTrack) -> dict:
         fingerprint=fingerprint(c.artist, title))
 
 
-async def _unnamed(s: AsyncSession, *, artist: str, title: str, duration_s: int | None, isrc: str | None) -> Track | None:
+async def _unnamed(s: AsyncSession, *, artist: str, title: str, duration_s: int | None, isrc: str | None,
+                   exclude_id: int | None = None) -> Track | None:
     """A track the Hub has under no catalog name that is this very song: the same ISRC, or the same names and
     length."""
     unnamed = select(Track).where(Track.ref.is_(None)).order_by(Track.id.desc())
+    if exclude_id is not None:
+        unnamed = unnamed.where(Track.id != exclude_id)
+    version = normalize_title(title).version
     if isrc:
         wanted = TrackQuery(artist=artist, title=title, duration_s=duration_s, isrc=isrc)
         for track in await s.scalars(unnamed.where(Track.isrc == isrc.upper())):
-            if same_recording(wanted, track):
+            if same_recording(wanted, track) and same_version(version, track.version or normalize_title(track.title).version):
                 return track
     for t in (await s.execute(unnamed.where(Track.fingerprint == fingerprint(artist, title)))).scalars():
-        if _same_length(t.duration_s, duration_s) and (not (isrc and t.isrc) or t.isrc == isrc.upper()):
+        if (_same_length(t.duration_s, duration_s) and not isrc_conflicts(isrc, t.isrc)
+                and same_version(version, t.version or normalize_title(t.title).version)):
             return t
     return None
 
 
 async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None = None, duration_s: int | None = None,
-                  isrc: str | None = None, user_id: int | None = None) -> Track:
+                  isrc: str | None = None, user_id: int | None = None, exclude_id: int | None = None) -> Track:
     """The track of a song known by its name alone — a row of a transfer the catalog has no record of: the one the
     Hub has under no catalog name that is this song, else a new one. With no file and no record of the catalog there
     is nothing of it to play, yet it is a track like any other: it has its places in playlists, its ♥ and its tags.
@@ -83,7 +88,7 @@ async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None
     the catalog (`of_catalog`)."""
     from app.library import artists
 
-    track = await _unnamed(s, artist=artist, title=title, duration_s=duration_s, isrc=isrc)
+    track = await _unnamed(s, artist=artist, title=title, duration_s=duration_s, isrc=isrc, exclude_id=exclude_id)
     if track is not None:
         return track
     track = Track(artist=artist, title=title, album=album, duration_s=duration_s, isrc=isrc.upper() if isrc else None,
@@ -95,7 +100,8 @@ async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None
     return track
 
 
-async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = None, word: bool = True) -> Track:
+async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = None, word: bool = True,
+                     exclude_id: int | None = None) -> Track:
     """The track of this catalog track; made if the Hub does not know the song. A track the Hub has under no
     catalog name yet (an uploaded file, say) that is this very song — the same ISRC, or the same names and length —
     takes the name instead of a second track being made. `word` False: `c` is what somebody else called the song
@@ -106,7 +112,7 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
 
     ref = c.ref if c.source != "nd" else None
     variants = []
-    if c.album_ref and ref:
+    if c.album_ref and ref and exclude_id is None:
         group = (await release_matches.groups_for(s, [c.album_ref])).get(c.album_ref)
         if group:
             variants = release_matches.track_versions(group, ref)
@@ -129,7 +135,7 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
         for other in variants:
             await artists.add_title(s, track, other.title, "catalog")
         return track
-    track = await _unnamed(s, artist=c.artist, title=c.title, duration_s=c.duration_s, isrc=c.isrc)
+    track = await _unnamed(s, artist=c.artist, title=c.title, duration_s=c.duration_s, isrc=c.isrc, exclude_id=exclude_id)
     if track is not None:
         if ref:
             track.ref = ref

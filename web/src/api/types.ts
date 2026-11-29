@@ -1937,6 +1937,7 @@ export interface TidyShow {
   artist?: string;
   duration_s?: number | null;
   item_id?: number;
+  separated_track_id?: number;
   what?: string;
   line?: string | null;
   cover?: string | null;

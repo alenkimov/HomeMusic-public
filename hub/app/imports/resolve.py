@@ -1,8 +1,7 @@
 """Matching an import's rows against the library and the catalog, the way the assistant does it (`match_catalog`,
 duration ±3 s, the album as a hint), but quietly and in batches.
 
-Verdicts: `owned` — in the library already; `exact` — a confident catalog match (goes to work without asking);
-`probable` — a weaker one (goes to work too, but the report lists it); `not_found` — waits for the user.
+An uncertain recording stays unresolved and waits for a file chosen by the listener.
 What a service id turned out to be is kept in `source_map` for every user: a second import of the same
 songs barely searches. The library is checked every time (it changes), the catalog once. No database connection
 is held while the catalog or a source is asked: their caches take connections of their own.
@@ -10,7 +9,6 @@ is held while the catalog or a source is asked: their caches take connections of
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,19 +16,16 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import lookup
-from app.catalog.models import CatalogTrack, make_ref
+from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
 from app.library.owned import find_owned
 from app.library.tracks import by_ref
-from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title
-from app.matching.score import MIN_TRACK_TITLE_SIMILARITY, score, title_sim
-from app.matching.select import classify_scores, rank_candidates
+from app.matching.normalize import isrc_conflicts, normalize_title, same_version
+from app.matching.score import score
+from app.matching.select import classify_scores
 from app.models import SourceMap, Track, utcnow
 from app.providers.base import TrackQuery
-from app.services import svc
-
-log = logging.getLogger(__name__)
 
 VERDICT = {"auto": "exact", "confirm": "probable", "not_found": "not_found"}
 NOT_FOUND_TTL_DAYS = 7  # a catalog miss is looked up again after this long (catalogs and sources grow)
@@ -64,7 +59,14 @@ async def _remember(s: AsyncSession, source: str, kind: str, external_id: str, r
     ))
 
 
-async def owned_track(s: AsyncSession, raw: dict[str, Any], ref: str | None = None) -> Track | None:
+async def owned_track(s: AsyncSession, raw: dict[str, Any], ref: str | None = None, *,
+                      source_key: tuple[str, str] | None = None) -> Track | None:
+    if source_key:
+        source, external_id = source_key
+        known = await _remembered(s, source, "track", external_id)
+        if known and known.ref and known.ref.startswith("lib:"):
+            target = await by_ref(s, known.ref)
+            return target if target and target.path else None
     catalog = raw.get("catalog") or {}
     return await find_owned(s, artist=raw.get("artist") or "", title=raw.get("title") or "",
                             duration_s=raw.get("duration_s"), isrc=raw.get("isrc") or catalog.get("isrc"),
@@ -79,25 +81,10 @@ def track_query(raw: dict[str, Any]) -> TrackQuery:
 
 
 async def catalog_track(raw: dict[str, Any]) -> Resolution:
-    cfg = get_settings().cfg.matching
     q = track_query(raw)
     best = await lookup.match_track(q, credited=raw.get("artists"))
-    if best is not None and best.verdict != "not_found":
-        return Resolution(VERDICT[best.verdict], best.track.ref, round(best.score, 3), catalog=best.track)
-    if has_cyrillic(q.artist + q.title) and (hm := svc.providers.get("hitmoz")) is not None:
-        try:
-            title = normalize_title(q.title)
-            candidates = [c for c in await hm.search(q, limit=5)
-                          if title_sim(title, normalize_title(c.title)) >= MIN_TRACK_TITLE_SIMILARITY]
-            ranked = rank_candidates(q, candidates, cfg)
-        except Exception as e:
-            log.info("import: hitmoz search failed for %s - %s: %r", q.artist, q.title, e)
-            ranked = []
-        if ranked and ranked[0].score >= cfg.auto_threshold:
-            c = ranked[0]
-            track = CatalogTrack(ref=make_ref("hm", c.provider_id), source="hm", id=c.provider_id,
-                                 title=c.title, artist=c.artist, duration_s=c.duration_s, album_title=c.album)
-            return Resolution("probable", track.ref, round(c.score, 3), catalog=track)
+    if best is not None and best.verdict == "auto":
+        return Resolution("exact", best.track.ref, round(best.score, 3), catalog=best.track)
     return Resolution("not_found", None, round(best.score, 3) if best else None)
 
 
@@ -106,8 +93,10 @@ async def resolve_track(source: str, external_id: str, raw: dict[str, Any]) -> R
 
     record = raw.get("catalog") if source == "spotify" else None
     async with session_scope() as s:
+        known = await _remembered(s, source, "track", external_id)
+        if known and known.ref and known.ref.startswith("lib:") and (target := await by_ref(s, known.ref)):
+            return Resolution("owned" if target.path else "not_found", target.ref, 1.0, target)
         lib = await owned_track(s, raw)
-        known = await _remembered(s, source, "track", external_id) if lib is None and not record else None
     if lib is not None:
         return Resolution("owned", lib.ref, 1.0, lib)
     q = track_query(raw)
@@ -119,9 +108,9 @@ async def resolve_track(source: str, external_id: str, raw: dict[str, Any]) -> R
             return Resolution("not_found", score=known.score)
         r = None
         # Cached verdicts can predate the checks for conflicting codes and weak title evidence.
-        if known is not None and known.ref and (cached := await remembered_track(known.ref)) is not None:
+        if known is not None and known.match == "exact" and known.ref and (cached := await remembered_track(known.ref)) is not None:
             valid = lookup.best_track_match(q, [cached], raw.get("artists") or [q.artist])
-            if valid and valid.verdict != "not_found":
+            if valid and valid.verdict == "auto":
                 r = Resolution(known.match, known.ref, known.score)
         if r is None:
             r = await catalog_track(raw)
@@ -133,9 +122,11 @@ async def resolve_track(source: str, external_id: str, raw: dict[str, Any]) -> R
     if r.ref:
         async with session_scope() as s:
             lib = await owned_track(s, raw, r.ref)
-            if (lib is None and q.isrc and (linked := await by_ref(s, r.ref)) is not None
-                    and isrc_conflicts(q.isrc, linked.isrc)):
-                return Resolution("not_found")
+            if lib is None and (linked := await by_ref(s, r.ref)) is not None:
+                if isrc_conflicts(q.isrc, linked.isrc) or not same_version(
+                    normalize_title(q.title).version, linked.version or normalize_title(linked.title).version,
+                ):
+                    return Resolution("not_found")
         if lib is not None:
             return Resolution("owned", r.ref, 1.0, lib)
     return r

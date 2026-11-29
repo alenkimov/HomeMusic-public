@@ -525,7 +525,7 @@ async def store_snapshot(s: AsyncSession, imp: Import, snap: Snapshot) -> int:
                 s.add(it)
                 fresh += 1
                 if sc.kind in ("likes", "playlist", "dislikes"):
-                    lib = await owned_track(s, si.raw)
+                    lib = await owned_track(s, si.raw, source_key=(imp.source, si.external_id))
                     if lib is not None:
                         it.match, it.track_id, it.score = "owned", lib.id, 1.0
             elif it.status == "skipped" and (it.raw_json or {}).get("removed"):
@@ -659,14 +659,12 @@ async def handle_resolve(job: Job) -> None:
                 it = await s.get(ImportItem, item_id)
                 if it is None or it.status != "pending":
                     return False, None
-                raw, external_id, owned = it.raw_json or {}, it.external_id, it.match == "owned" and bool(it.track_id)
+                raw, external_id = it.raw_json or {}, it.external_id
             try:
                 if kind == "albums":
                     r = await resolve_album(imp.source, external_id, raw)
                 elif kind == "artists":
                     r = await resolve_artist(imp.source, external_id, raw)
-                elif owned:
-                    return True, None
                 else:
                     r = await resolve_track(imp.source, external_id, raw)
             except CatalogUnavailable as e:

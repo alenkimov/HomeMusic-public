@@ -161,6 +161,19 @@ def version_kind(version: str | None) -> str | None:
     return None
 
 
+def same_version(left: str | None, right: str | None) -> bool:
+    """Identified versions must agree, including the name of the remix or edit."""
+    kind = version_kind(left)
+    if kind != version_kind(right):
+        return False
+    if kind is None:
+        return True
+    marker = next(rx for name, rx in _KIND_RES if name == kind)
+    return _clean(_MARKER_FILLER_RE.sub(" ", marker.sub(" ", left or ""))) == _clean(
+        _MARKER_FILLER_RE.sub(" ", marker.sub(" ", right or "")),
+    )
+
+
 def _is_pure_marker(c: str) -> bool:
     """True if `c` is only an explicit/clean marker, e.g. "Explicit", "Clean Version", "18+"."""
     if not (_EXPLICIT_RE.search(c) or _CLEAN_RE.search(c)):

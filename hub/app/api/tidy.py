@@ -399,6 +399,8 @@ async def _decide(s: AsyncSession, user: User, proposal_id: int, what: str,
             after = await kinds.accept(s, user, p, skip)
         elif what == "reject":
             await kinds.reject(s, user, p)
+            if p.kind == "import_match":
+                after = kinds.After(rewrite=set())
         elif what == "project":
             await kinds.project(s, user, p)
         elif what == "reopen":

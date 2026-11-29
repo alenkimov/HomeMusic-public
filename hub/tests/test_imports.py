@@ -622,15 +622,52 @@ async def test_matching_verdicts(env):
     }
     got = {k: await resolve_track("yandex", k, raw) for k, raw in cases.items()}
     assert (got["exact"].match, got["exact"].ref) == ("exact", "dz:100")
-    assert (got["probable"].match, got["probable"].ref) == ("probable", "dz:300")
+    assert (got["probable"].match, got["probable"].ref) == ("not_found", None)
     assert got["owned"].match == "owned" and got["owned"].track is not None
-    assert (got["hitmoz"].match, got["hitmoz"].ref) == ("probable", "hm:55")
+    assert (got["hitmoz"].match, got["hitmoz"].ref) == ("not_found", None)
     assert got["nothing"].match == "not_found"
 
     svc.deezer.down = True
     assert (await resolve_track("yandex", "exact", cases["exact"])).ref == "dz:100"  # remembered
     with pytest.raises(CatalogUnavailable):
         await resolve_track("yandex", "new", track("Кино", "Кукушка"))
+
+
+async def test_import_does_not_take_the_original_file_for_a_remix(env):
+    from app.imports.resolve import resolve_track
+
+    await add_library_track(KROVI, "original")
+    raw = track("Кино", "Группа крови - MARETU Remix", KROVI["duration_s"])
+    resolution = await resolve_track("spotify", "remix", raw)
+    assert (resolution.match, resolution.ref, resolution.track) == ("not_found", None, None)
+
+
+async def test_import_download_does_not_take_a_different_named_remix(env):
+    from app.db import session_scope
+    from app.jobs.downloads import handle_download_item
+    from app.models import DownloadBatch, DownloadItem, Import, Job
+    from app.services import svc
+
+    candidate = cand("other", "https://hitmoz.test/other.mp3", title="Группа крови - Other Remix")
+    svc.providers["hitmoz"].cands = [candidate]
+    async with session_scope() as s:
+        imp = Import(user_id=1, source="spotify", method="link")
+        batch = DownloadBatch(user_id=1, origin="import")
+        s.add_all([imp, batch])
+        await s.flush()
+        item = DownloadItem(batch_id=batch.id, user_id=1, import_id=imp.id, query_json={
+            "import": {"id": imp.id},
+            "meta": {"track_ref": "sp:remix"},
+            "query": {"title": "Группа крови - MARETU Remix", "artist": "Кино", "duration_s": candidate.duration_s},
+        })
+        s.add(item)
+        await s.flush()
+        item_id = item.id
+    await handle_download_item(Job(kind="download_item", payload_json={"item_id": item_id}))
+    row = (await env["client"].get(f"/api/downloads/{item_id}")).json()
+    assert row["status"] == "needs_review"
+    assert row["chosen"] is None
+    assert [c["provider_id"] for c in row["candidates"]] == ["other"]
 
 
 @pytest.mark.parametrize(("starred", "want", "again"), [
@@ -990,6 +1027,40 @@ async def test_a_transfers_doubt_is_a_question_of_tidy(env):
         owner = (await s.get(Import, imp["id"])).user_id
         assert await review.acknowledge(s, owner, got[0].id)
     assert (await c.get("/api/tidy/proposals", params={"section": "imports"})).json() == []
+
+
+async def test_rejecting_a_transfer_match_separates_its_recording(env):
+    from app.db import session_scope
+    from app.imports.resolve import resolve_track
+    from app.models import ImportItem, TrackApart, TrackFile
+
+    client = env["client"]
+    old = await add_library_track(KROVI, "ndWrong")
+    imp = await prepared(client)
+    playlist = imp["collections"][1]["id"]
+    started = await client.post(f"/api/imports/{imp['id']}/start", json={"collection_ids": [playlist]})
+    assert started.status_code == 200, started.text
+    await run_imports()
+    async with session_scope() as s:
+        item = await s.scalar(select(ImportItem).where(
+            ImportItem.collection_id == playlist, ImportItem.external_id == "1"))
+        assert item.track_id == old
+        item.match = "probable"
+    pid = next(p["id"] for p in (await client.get("/api/playlists")).json() if p["name"] == "Дорога")
+    before = (await client.get(f"/api/playlists/{pid}")).json()["tracks"]
+    proposal, = (await client.get("/api/tidy/proposals", params={"section": "imports"})).json()
+    result = await client.post(f"/api/tidy/proposals/{proposal['id']}/reject")
+    assert result.status_code == 200, result.text
+    new = result.json()["show"]["separated_track_id"]
+    assert new != old
+    after = (await client.get(f"/api/playlists/{pid}")).json()["tracks"]
+    assert [r["library_track_id"] for r in after] == [new if r["library_track_id"] == old else r["library_track_id"] for r in before]
+    assert next(r for r in after if r["library_track_id"] == new)["unavailable"]
+    again = await resolve_track("yandex", "1", KROVI)
+    assert again.track.id == new and again.match == "not_found"
+    async with session_scope() as s:
+        assert await s.get(TrackApart, tuple(sorted((new, old))))
+        assert await s.scalar(select(TrackFile.id).where(TrackFile.track_id == old))
 
 
 async def test_a_song_navidrome_hides_is_not_taken_out_of_the_playlist(env):

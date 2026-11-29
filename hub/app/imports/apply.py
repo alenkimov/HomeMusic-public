@@ -63,8 +63,7 @@ async def decide(s: AsyncSession, imp: Import, it: ImportItem, kind: str, r: Res
     """A matched row (`r`; None: owned since the fetch) → its status and, by the import's mode, a download."""
     if r is not None:
         it.match, it.ref, it.score = r.match, r.ref, r.score
-        if r.track is not None:
-            it.track_id = r.track.id
+        it.track_id = r.track.id if r.track is not None else None
     if kind == "dislikes":
         it.status = "skipped"  # never downloaded, never ♥: «Не нравится» for mixes and «Моя волна»
         track = await s.get(Track, it.track_id) if it.track_id else None

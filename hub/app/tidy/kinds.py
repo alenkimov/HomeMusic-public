@@ -594,6 +594,13 @@ async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
         other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
         if other is not None and into is not None:
             await artists.apart(s, into, other)
+    elif p.kind == "import_match":
+        from app.imports import review
+
+        target = await review.separate(s, user.id, int(p.was_json["item"]), p.subject_id)
+        if target is None:
+            raise Changed("Это совпадение уже проверили")
+        p.show_json = {**p.show_json, "separated_track_id": target}
     elif p.kind in ("double", "listen"):
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -630,6 +637,8 @@ async def _unreject(s: AsyncSession, p: TidyProposal) -> None:
 
     from app.models import ArtistApart, TrackApart
 
+    if p.kind == "import_match" and p.show_json.get("separated_track_id"):
+        raise Changed("Записи уже разделены")
     if p.kind in ("artist", "twin"):
         low, high = sorted((p.subject_id, int(p.to_json["into"])))
         await s.execute(delete(ArtistApart).where(ArtistApart.low_id == low, ArtistApart.high_id == high))
