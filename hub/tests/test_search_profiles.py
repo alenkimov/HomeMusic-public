@@ -69,3 +69,35 @@ async def test_the_profiles_called_as_asked_are_looked_at_first(env, monkeypatch
     async with session_scope() as s:
         await search._catalog_matches(s, [spotify, yandex], 1, "bones", complete=True)
     assert sorted(looked) == ["ym:1", "ym:2"]
+
+
+async def test_an_empty_profile_is_looked_at_again_ever_later(env, monkeypatch):
+    """Empty once: again after 30 days; empty again: after 90, then 180, then a year. One with music: after 30."""
+    from sqlalchemy import select
+
+    from app.models import ArtistProfileCheck
+
+    async with session_scope() as s:
+        for streak in (1, 2, 3, 4, 9):
+            await profiles.record(s, f"sp:e{streak}", 0)
+            row = await s.get(ArtistProfileCheck, f"sp:e{streak}")
+            row.empty_streak = streak
+        await profiles.record(s, "sp:full", 5)
+        await s.flush()
+        days = {r.ref: profiles._again(r).days for r in (await s.execute(select(ArtistProfileCheck))).scalars()}
+    assert days == {"sp:e1": 30, "sp:e2": 90, "sp:e3": 180, "sp:e4": 365, "sp:e9": 365, "sp:full": 30}
+    async with session_scope() as s:  # a second empty looking in a row
+        await profiles.record(s, "sp:e1", 0)
+        assert (await s.get(ArtistProfileCheck, "sp:e1")).empty_streak == 2
+        await profiles.record(s, "sp:e1", 3)  # music: the streak is over
+        assert (await s.get(ArtistProfileCheck, "sp:e1")).empty_streak == 0
+
+
+def test_only_a_profile_s_own_releases_count():
+    from app.catalog.models import CatalogAlbum
+
+    def rel(i, *refs):
+        return CatalogAlbum(ref=f"sp:a{i}", source="sp", id=f"a{i}", title=f"A{i}", artist="X",
+                            artist_ref=refs[0] if refs else None, artist_refs=list(refs))
+
+    assert profiles.own("sp:me", [rel(1, "sp:me"), rel(2, "sp:other", "sp:me"), rel(3)]) == 2  # a guest's: not own

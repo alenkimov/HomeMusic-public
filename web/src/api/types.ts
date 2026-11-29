@@ -1985,7 +1985,7 @@ export interface TidyShow {
 
 export interface TidyProposalOut {
   id: number;
-  kind: 'title' | 'cyrillic' | 'version' | 'double' | 'listen' | 'artist' | 'twin' | 'lyrics' | 'uncensor' | 'import_match';
+  kind: 'title' | 'cyrillic' | 'version' | 'double' | 'listen' | 'artist' | 'twin' | 'profile' | 'lyrics' | 'uncensor' | 'import_match';
   section: TidyProposalSection;
   subject_type: 'track' | 'album' | 'artist';
   subject_id: number;

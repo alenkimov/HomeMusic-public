@@ -496,6 +496,10 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
 
     timer = timer or _SourceTimer(progress)
     profile, records, sources, pages = await whole_artist(s, ref, progress=timer, tie=tie)
+    # what each record has of its own, as its page says — for nothing: an empty one is untied (`catalog.profiles`)
+    for page in pages:
+        if page.artist.source in ("sp", "dz", "ym"):
+            await profiles.record(s, page.artist.ref, profiles.own(page.artist.ref, page.albums))
     await s.commit()  # who the record is of is known from now on
     t = step("records", t0)
     groups = await _artist_albums(s, [a for page in pages for a in page.albums], timer)

@@ -1465,6 +1465,8 @@ class ArtistProfileCheck(Base):
     ref: Mapped[str] = mapped_column(String(64), primary_key=True)
     releases: Mapped[int] = mapped_column(Integer)
     checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # how many lookings in a row found it empty: an empty one is looked at again ever later (`profiles.AGAIN_DAYS`)
+    empty_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class HiddenArtistProfile(Base):

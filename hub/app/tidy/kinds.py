@@ -263,6 +263,47 @@ async def _artist_revert(s: AsyncSession, user: User, p: TidyProposal, after: Af
     after.rewrite |= {into.id, other.id}
 
 
+# ---------------------------------------------------------------- a catalog's empty page tied to an artist
+
+
+async def _profile_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
+    """The record is still the artist's."""
+    from app.models import ArtistRef
+
+    row = await s.get(ArtistRef, p.was_json["tied"])
+    return {"tied": row.ref} if row is not None and row.artist_id == p.subject_id else None
+
+
+async def _profile_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
+    """Untie the empty page: it is no longer the artist's, nor asked for with their page."""
+    from app import artist_pages
+    from app.models import ArtistRef
+
+    row = await s.get(ArtistRef, p.was_json["tied"])
+    was = {"artist_id": row.artist_id, "tied_at": row.tied_at.isoformat(), "page": row.page_json}
+    await s.delete(row)
+    await s.flush()
+    await artist_pages.drop(p.subject_id)
+    return was
+
+
+async def _profile_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
+    from datetime import datetime
+
+    from app import artist_pages
+    from app.models import ArtistRef
+
+    ref, undo = p.was_json["tied"], p.undo_json or {}
+    if await s.get(ArtistRef, ref) is not None:
+        raise Changed("Эту страницу каталога с тех пор привязали к исполнителю")
+    if await s.get(Artist, p.subject_id) is None:
+        raise Changed("Исполнителя уже нет")
+    s.add(ArtistRef(ref=ref, artist_id=p.subject_id, page_json=undo.get("page"),
+                    tied_at=datetime.fromisoformat(undo["tied_at"]) if undo.get("tied_at") else utcnow()))
+    await s.flush()
+    await artist_pages.drop(p.subject_id)
+
+
 # ---------------------------------------------------------------- one person under two names, with their music
 
 
@@ -457,6 +498,7 @@ KINDS: dict[str, Kind] = {
     "listen": Kind("versions", _double_now, _double_apply, _double_revert),
     "artist": Kind("artists", _artist_now, _artist_apply, _artist_revert),
     "twin": Kind("twins", _artist_now, _twin_apply, _twin_revert),  # one person under two names, with their music
+    "profile": Kind("artists", _profile_now, _profile_apply, _profile_revert),  # a catalog's empty page untied
     "lyrics": Kind("lyrics", _lyrics_now, _lyrics_apply, _lyrics_revert),  # lines that are not the song
     "uncensor": Kind("lyrics", _lyrics_now, _lyrics_apply, _lyrics_revert),  # words hidden by censorship
     "import_match": Kind("imports", _import_now, _import_apply, _import_revert),  # a transfer's probable match

@@ -401,3 +401,34 @@ async def test_one_name_is_one_artist_unless_a_catalog_has_two_profiles(env, mon
     (p,) = [p for p in await _open(c, "artists")]
     assert (p["show"]["name"], p["sure"]) == ("Mirèle", False) and "тёзки" in p["why"]
     assert not [p for p in await _open(c, "names") if p["kind"] == "cyrillic"]
+
+
+async def test_an_empty_page_of_a_catalog_is_untied_by_itself_and_never_tied_again(env):
+    """«почтисчастье» has the real Spotify profile and an empty one its twin brought: the empty one is untied
+    (journal, taken back), is no evidence of two profiles, and is not tied to anybody again while it is empty."""
+    from sqlalchemy import select
+
+    from app.catalog import profiles
+    from app.db import session_scope
+    from app.library import artists
+    from app.models import Artist, ArtistRef
+
+    c = env["client"]
+    await _add(artist="почтисчастье", title="Песня")
+    await _profile("почтисчастье", "sp:real", None)
+    await _profile("почтисчастье", "sp:empty", None)
+    async with session_scope() as s:
+        await profiles.record(s, "sp:real", 7)
+        await profiles.record(s, "sp:empty", 0)
+    await _trust()
+    await _scan(auto=True)
+    (p,) = [p for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "profile"]
+    assert (p["auto"], p["show"]["ref"]) == (True, "sp:empty")
+    async with session_scope() as s:
+        a = (await s.execute(select(Artist).where(Artist.name == "почтисчастье"))).scalar_one()
+        assert sorted(await artists.profiles(s, a.id)) == ["sp:real"]
+        await artists.tie_profile(s, a.id, "sp:empty")  # an empty page is nobody's
+        assert await s.get(ArtistRef, "sp:empty") is None
+    assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
+    async with session_scope() as s:
+        assert (await s.get(ArtistRef, "sp:empty")).artist_id == a.id  # taken back: tied again

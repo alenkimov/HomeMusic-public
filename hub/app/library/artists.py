@@ -102,7 +102,12 @@ async def by_id(s: AsyncSession, ident: int) -> Artist | None:
 
 
 async def tie_profile(s: AsyncSession, artist_id: int, ref: str) -> None:
-    """Associate an independently verified profile without moving someone else's profile."""
+    """Associate an independently verified profile without moving someone else's profile — never one last found
+    with no music of its own (`catalog.profiles`): an empty page is nobody's, and is tied again once it has music."""
+    from app.catalog import profiles as profiles_
+
+    if await profiles_.known_empty(s, [ref]):
+        return
     await s.execute(insert(ArtistRef).values(ref=ref, artist_id=artist_id).on_conflict_do_nothing())
 
 

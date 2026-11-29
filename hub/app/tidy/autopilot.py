@@ -42,7 +42,7 @@ FUSE_DAYS = 30
 AREAS: dict[str, tuple[str, tuple[str, ...]]] = {
     "titles": ("Лишнее в названиях", ("title",)),
     "cyrillic": ("Кириллица в названиях", ("cyrillic",)),
-    "artists": ("Исполнители и двойники", ("twin", "artist")),
+    "artists": ("Исполнители и двойники", ("twin", "artist", "profile")),
     "doubles": ("Одна запись дважды", ("double",)),
     "versions": ("Версии песен", ("version",)),
     "lyrics": ("Тексты песен", ("lyrics", "uncensor")),

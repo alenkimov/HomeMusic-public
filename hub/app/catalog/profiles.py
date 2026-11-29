@@ -1,28 +1,40 @@
-"""Artist profiles of the catalogs that are not shown among the search's artists.
+"""Artist profiles of the catalogs that have no music of their own: kept out of the search, never tied to an artist.
 
-Empty ones by themselves: a catalog keeps pages of an artist with no music at all (two «BONES» on Spotify beside
-the real one, with no release). How many releases of its own a profile has is looked once — in the search, at once
-and for a short while (`WAIT_S`; what is not answered by then is shown this once and kept when it comes) — and
-again after `RECHECK_DAYS`. Any by hand: «Скрыть из поиска» (for the whole server). Neither is gone: the search
-gives them apart, «Показать скрытые» shows them.
+A catalog keeps pages of an artist with no music at all (two «BONES» on Spotify beside the real one, with no release;
+«Почти счастье» beside «почтисчастье»). How many releases a profile has of its own (as the main artist: a guest's
+appearance or another's release on it is not its own) is known:
+
+- of a profile tied to an artist of the library — for nothing: its page is put together every few days anyway
+  (`app.artist_pages`), and what it says is written down (`record`); an empty one is untied by «Наведение порядка»
+  (`app.tidy.scan._profiles`) and is no longer asked for with the page;
+- of one in the search — looked at once, at once and for a short while (`WAIT_S`; what is not answered by then is
+  shown this once and kept when it comes), and again only when it is in the search again and its answer is old:
+  `RECHECK_DAYS` of one with music, ever longer of an empty one (`AGAIN_DAYS`) — an empty page in the search of
+  «Bones» costs a request a year, and nothing if nobody looks for that name.
+
+Neither is gone: the search gives them apart («Показать скрытые»), a profile untied is tied again when it has music.
+Any profile may also be hidden from the search by hand («Скрыть из поиска», for the whole server).
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterable
 from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.models import CatalogAlbum
 from app.db import session_scope
 from app.models import ArtistProfileCheck, HiddenArtistProfile, utcnow
 
 log = logging.getLogger(__name__)
 
-RECHECK_DAYS = 30
+RECHECK_DAYS = 30  # a profile with music: looked at again after this, when it is in the search
+AGAIN_DAYS = (30, 90, 180, 365)  # an empty one: after the first, second, third and every later looking in a row
 WAIT_S = 2.5  # the search waits for the answers this long
 CHECKS = 24  # profiles looked at in one search (in the order given: the ones called as asked first)
 _running: dict[str, asyncio.Task[None]] = {}
@@ -35,15 +47,45 @@ async def releases_of(ref: str) -> int | None:
     source, _, id_ = ref.partition(":")
     if source == "sp" and svc.spotify is not None:
         page = await svc.spotify.artist_page(id_)
-        if page.albums:
-            return len(page.albums)
+        if n := own(ref, page.albums):
+            return n
         albums, partial, pending = await svc.spotify.discography(id_)
-        return None if partial or pending else len(albums)
+        return None if partial or pending else own(ref, albums)
     if source == "dz" and svc.deezer is not None:
-        return len(await svc.deezer.get_artist_albums(id_, everyones=True))
+        return own(ref, await svc.deezer.get_artist_albums(id_, everyones=True))
     if source == "ym" and svc.yandex is not None:
-        return len((await svc.yandex.get_artist(id_)).albums)
+        return own(ref, (await svc.yandex.get_artist(id_)).albums)
     return None
+
+
+def own(ref: str, albums: Iterable[CatalogAlbum]) -> int:
+    """How many of the releases are the profile's own: it is their main artist (one with no artist said counts)."""
+    return sum(1 for a in albums if (a.artist_refs[0] if a.artist_refs else a.artist_ref) in (ref, None))
+
+
+def _again(row: ArtistProfileCheck) -> timedelta:
+    if row.releases:
+        return timedelta(days=RECHECK_DAYS)
+    return timedelta(days=AGAIN_DAYS[min(max(row.empty_streak, 1), len(AGAIN_DAYS)) - 1])
+
+
+async def record(s: AsyncSession, ref: str, releases: int) -> None:
+    """What a looking at the profile found: its own releases (an empty one in a row looked at again ever later)."""
+    streak = 0
+    if not releases:
+        streak = (await s.scalar(select(ArtistProfileCheck.empty_streak).where(ArtistProfileCheck.ref == ref)) or 0) + 1
+    await s.execute(insert(ArtistProfileCheck).values(ref=ref, releases=releases, checked_at=utcnow(), empty_streak=streak)
+                    .on_conflict_do_update(index_elements=["ref"], set_={"releases": releases, "checked_at": utcnow(),
+                                                                         "empty_streak": streak}))
+
+
+async def known_empty(s: AsyncSession, refs: Iterable[str]) -> set[str]:
+    """Of `refs`, the ones last found with no music of their own (however long ago)."""
+    refs = list(set(refs))
+    if not refs:
+        return set()
+    return set(await s.scalars(select(ArtistProfileCheck.ref).where(
+        ArtistProfileCheck.ref.in_(refs), ArtistProfileCheck.releases == 0)))
 
 
 async def _check(ref: str) -> None:
@@ -55,8 +97,7 @@ async def _check(ref: str) -> None:
     if n is None:
         return
     async with session_scope() as s:
-        await s.execute(insert(ArtistProfileCheck).values(ref=ref, releases=n, checked_at=utcnow())
-                        .on_conflict_do_update(index_elements=["ref"], set_={"releases": n, "checked_at": utcnow()}))
+        await record(s, ref, n)
 
 
 async def empty(s: AsyncSession, refs: list[str], *, look: bool) -> set[str]:
@@ -68,9 +109,9 @@ async def empty(s: AsyncSession, refs: list[str], *, look: bool) -> set[str]:
     known = {r.ref: r for r in (await s.execute(
         select(ArtistProfileCheck).where(ArtistProfileCheck.ref.in_(refs)))).scalars()}
     if look:
-        stale = utcnow() - timedelta(days=RECHECK_DAYS)
+        now = utcnow()
         due = [r for r in refs if r.partition(":")[0] in ("sp", "dz", "ym")
-               and (r not in known or known[r].checked_at < stale)][:CHECKS]
+               and (r not in known or known[r].checked_at + _again(known[r]) < now)][:CHECKS]
         jobs = []
         for ref in due:
             if ref not in _running:

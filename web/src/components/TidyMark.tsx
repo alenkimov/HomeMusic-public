@@ -15,6 +15,7 @@ export const KIND_TITLE: Record<TidyProposalOut['kind'], string> = {
   listen: 'Послушайте',
   artist: 'Один исполнитель',
   twin: 'Двойник исполнителя',
+  profile: 'Пустая страница каталога',
   lyrics: 'Лишние строки текста',
   uncensor: 'Слова под цензурой',
   import_match: 'Проверить совпадение',

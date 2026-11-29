@@ -181,15 +181,19 @@ async def _catalog_names(s: AsyncSession, artist_ids: Iterable[int]) -> dict[int
 async def _apart_in_a_catalog(s: AsyncSession, pairs: Iterable[tuple[int, int]]) -> set[tuple[int, int]]:
     """The pairs of artists a catalog has as two profiles: each has a profile of it, none the other's. Catalogs do
     split one artist at times — a sign for a person to weigh, not a proof."""
+    from app.catalog import profiles
     from app.models import ArtistRef
 
     pairs = list(pairs)
     ids = {i for p in pairs for i in p}
     if not ids:
         return set()
+    rows = (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).where(ArtistRef.artist_id.in_(ids)))).all()
+    empty = await profiles.known_empty(s, (ref for _, ref in rows))  # an empty page is nobody's: no profile of theirs
     refs: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
-    for artist_id, ref in (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).where(ArtistRef.artist_id.in_(ids)))).all():
-        refs[artist_id][ref.partition(":")[0]].add(ref)
+    for artist_id, ref in rows:
+        if ref not in empty:
+            refs[artist_id][ref.partition(":")[0]].add(ref)
     return {(a, b) for a, b in pairs
             if any(refs[a][src] and refs[b][src] and not (refs[a][src] & refs[b][src]) for src in refs[a])}
 
@@ -690,6 +694,37 @@ async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     return n
 
 
+# ---------------------------------------------------------------- the catalogs' empty pages
+
+
+_CATALOG = {"sp": "Spotify", "dz": "Deezer", "ym": "Яндекс Музыке"}
+
+
+async def _profiles(s: AsyncSession) -> int:
+    """A catalog's record tied to an artist that has no music of its own (as its page last said: `catalog.profiles`)
+    — an empty page («Почти счастье» on Spotify beside the real «почтисчастье»): untied, by rule. Nobody is asked
+    for it: its page is put together with the artist's anyway, every few days."""
+    from app.models import ArtistProfileCheck, ArtistRef
+
+    busy = await _busy(s, "artists")
+    rows = (await s.execute(
+        select(ArtistRef.ref, Artist.id, Artist.name).join(Artist, Artist.id == ArtistRef.artist_id)
+        .join(ArtistProfileCheck, ArtistProfileCheck.ref == ArtistRef.ref)
+        .where(ArtistProfileCheck.releases == 0, Artist.merged_into_id.is_(None)))).all()
+    music = await _music_counts(s)
+    n = 0
+    for ref, artist_id, name in rows:
+        if ("artist", artist_id) in busy:
+            continue
+        where = _CATALOG.get(ref.partition(":")[0], "каталоге")
+        n += await kinds.offer(
+            s, kind="profile", subject_type="artist", subject_id=artist_id, was={"tied": ref}, to={"untie": ref},
+            show={"what": "Исполнитель", "name": name, "artist_id": artist_id, "line": _tracks_word(music.get(artist_id, 0)),
+                  "ref": ref},
+            by="rule", sure=True, why=f"Пустая страница в {where}: ни одного своего релиза — отвязать")
+    return n
+
+
 # ---------------------------------------------------------------- lyrics
 
 
@@ -913,7 +948,7 @@ async def request(s: AsyncSession) -> bool:
 
 # the steps of the look-through, each with the area of «Доверие» it looks for (`autopilot.AREAS`): an area not to be
 # touched is not looked for
-_RULE_STEPS = ((_titles, "titles"), (_doubles, "doubles"), (_listen, "doubles"))
+_RULE_STEPS = ((_titles, "titles"), (_profiles, "artists"), (_doubles, "doubles"), (_listen, "doubles"))
 _AI_STEPS = ((_twins, "artists"), (_versions, "versions"), (_artists, "artists"), (_lyrics, "lyrics"), (_uncensor, "lyrics"))
 
 
