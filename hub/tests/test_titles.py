@@ -27,6 +27,9 @@ from tests.test_flow import src_mp3 as src_mp3  # its file
     ("Stay (with Justin Bieber)", "Stay (with Justin Bieber)", [], []),  # «with» is not read
     ("Song (Live)", "Song (Live)", [], []),
     ("(feat. A)", "(feat. A)", [], []),  # nothing but a credit: left as it is
+    ("Reunion -Hello ver.-", "Reunion -Hello ver.-", [], []),  # the name's own dashes stay
+    ("-閑話-", "-閑話-", [], []),
+    ("Wild Side -Anime Ver.- (feat. A)", "Wild Side -Anime Ver.-", ["A"], []),
 ])
 def test_a_name_is_cleaned_of_its_credits(raw, name, guests, producers):
     from app.library import titles

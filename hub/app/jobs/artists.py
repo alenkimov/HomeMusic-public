@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 
+from sqlalchemy import select
+
 from app.db import session_scope
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import handler, notify
@@ -49,3 +51,25 @@ async def handle_titles_clean(job: Job) -> None:
         if user_id:
             bus.publish(int(user_id), "library", {"kind": "changed", "album_id": None})
 
+
+
+@handler("tracks_retag")
+async def handle_tracks_retag(job: Job) -> None:
+    """The files of these tracks written again from their rows (the names, the album, the cover): after a change made
+    to the rows alone — a migration that put names right."""
+    from app.library.editor import relocate_track
+    from app.models import Album, Track
+
+    ids = [int(x) for x in job.payload_json.get("track_ids") or []]
+    n = 0
+    async with session_scope() as s:
+        for t in (await s.execute(select(Track).where(Track.id.in_(ids)))).scalars().all():
+            album = await s.get(Album, t.album_id) if t.album_id else None
+            if album is not None:
+                await relocate_track(s, t, album, move=False)
+                n += 1
+        if n:
+            await enqueue_scan(s)
+    log.info("retag: %s of %s tracks written", n, len(ids))
+    if n:
+        notify()

@@ -68,7 +68,9 @@ def clean(title: str | None) -> tuple[str, list[str], list[str]]:
         if cut == name:
             break
         name = cut
-    name = " ".join(name.split()).strip(" -–—")
+    # what a cut leaves dangling: a separator between spaces at an edge («Song -» of «Song - prod. by X»); a dash
+    # that is the name's own stays («Reunion -Hello ver.-», «-閑話-»), and a name nothing was cut of is as it was
+    name = re.sub(r"^\s*[-–—|]+\s+|(?:\s+[-–—|]+)+\s*$", "", " ".join(name.split())).strip() if name != raw else raw
     if not name:
         return raw, [], []
 
