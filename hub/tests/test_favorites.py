@@ -124,10 +124,51 @@ async def test_reconcile_bootstrap_import_provenance_restart_empty_and_grace(led
         assert st.liked and st.since == datetime(2020, 1, 1)
         assert await snapshot(s, other.id) == {}
         # received_at, not the 2020 timestamp, protects freshly delivered old history.
-        assert await reconcile(s, user, {}, now=st.received_at + timedelta(hours=23)) == 0
-        assert await reconcile(s, user, {}, now=st.received_at + timedelta(hours=25)) == 1
+        nd = AsyncMock()
+        nd.get_song.return_value = {"id": "own"}
+        assert await reconcile(s, user, {}, now=st.received_at + timedelta(hours=23), nd=nd) == 0
+        nd.get_song.assert_not_awaited()
+        assert await reconcile(s, user, {}, now=st.received_at + timedelta(hours=25), nd=nd) == 1
         assert not next(iter((await snapshot(s, user.id, st.received_at + timedelta(hours=25))).values())).liked
         assert (await s.get(NavidromeSync, user.id)).favorites_bootstrapped_at == NOW
+
+
+async def test_reconcile_keeps_a_star_named_by_the_current_file(ledger):
+    from app.db import session_scope
+
+    user, _ = ledger
+    async with session_scope() as s:
+        track = filed_track(artist="Artist", title="Song", fingerprint="artist|song",
+                            path="song.opus", nd_song_id="z-current")
+        s.add(track)
+        await s.flush()
+        await record(s, user.id, FavoriteTarget(track_id=track.id, nd_song_id="a-old"),
+                     False, ts=NOW - timedelta(days=1))
+        ev = await record(s, user.id, FavoriteTarget(track_id=track.id, nd_song_id="z-current"), True, ts=NOW)
+        later = ev.received_at + timedelta(days=2)
+        nd = AsyncMock()
+        nd.get_song.return_value = {"id": "z-current"}
+        assert await reconcile(s, user, {"song": [{"id": "z-current"}]}, now=later, nd=nd) == 0
+        nd.get_song.assert_not_awaited()
+        assert next(iter((await snapshot(s, user.id, later)).values())).liked
+
+
+@pytest.mark.parametrize("song", [
+    {"id": "s", "starred": "2026-10-26T12:00:00Z"}, {}, {"id": "wrong"},
+])
+async def test_reconcile_keeps_missing_star_without_confirmed_unstar(ledger, song):
+    from app.db import session_scope
+
+    user, _ = ledger
+    async with session_scope() as s:
+        ev = await record(s, user.id, FavoriteTarget(nd_song_id="s"), True, ts=NOW)
+        later = ev.received_at + timedelta(days=2)
+        nd = AsyncMock()
+        nd.get_song.return_value = song
+        assert await reconcile(s, user, {}, now=later) == 0
+        assert await reconcile(s, user, {}, now=later, nd=nd) == 0
+        nd.get_song.assert_awaited_once_with("s")
+        assert next(iter((await snapshot(s, user.id, later)).values())).liked
 
 
 async def test_old_star_cannot_resurrect_own_unlike_and_pending_has_no_nd(ledger):
@@ -408,11 +449,14 @@ async def test_a_like_whose_file_is_away_is_not_unliked_by_navidrome(ledger, tmp
         await s.flush()
         ev = await record(s, user.id, FavoriteTarget(nd_song_id="s1"), True, ts=NOW)
         later = ev.received_at + timedelta(hours=25)
-        assert await reconcile(s, user, {}, now=later) == 0  # the file is not on the disk: kept
+        nd = AsyncMock()
+        nd.get_song.return_value = {"id": "s1"}
+        assert await reconcile(s, user, {}, now=later, nd=nd) == 0  # the file is not on the disk: kept
+        nd.get_song.assert_not_awaited()
         assert next(iter((await snapshot(s, user.id, later)).values())).liked
         (tmp_path / "library" / "k").mkdir(parents=True)
         (tmp_path / "library" / "k" / "kukushka.mp3").write_bytes(b"sound")
-        assert await reconcile(s, user, {}, now=later) == 1  # it is: unliked in another app
+        assert await reconcile(s, user, {}, now=later, nd=nd) == 1  # it is: unliked in another app
         assert not next(iter((await snapshot(s, user.id, later)).values())).liked
     config.get_settings.cache_clear()
 
@@ -426,10 +470,13 @@ async def test_many_likes_gone_at_once_are_not_unliked(ledger):
     async with session_scope() as s:
         events = [await record(s, user.id, FavoriteTarget(nd_song_id=f"s{i}"), True, ts=NOW) for i in range(20)]
         later = max(e.received_at for e in events) + timedelta(hours=25)
-        assert await reconcile(s, user, {"song": [{"id": f"s{i}"} for i in range(5)]}, now=later) == 0
+        nd = AsyncMock()
+        nd.get_song.return_value = {"id": "s19"}
+        assert await reconcile(s, user, {"song": [{"id": f"s{i}"} for i in range(5)]}, now=later, nd=nd) == 0
+        nd.get_song.assert_not_awaited()
         assert all(st.liked for st in (await snapshot(s, user.id, later)).values())
         # one at a time is the listener's
-        assert await reconcile(s, user, {"song": [{"id": f"s{i}"} for i in range(19)]}, now=later) == 1
+        assert await reconcile(s, user, {"song": [{"id": f"s{i}"} for i in range(19)]}, now=later, nd=nd) == 1
 
 
 def test_how_many_gone_at_once_is_no_persons_doing():

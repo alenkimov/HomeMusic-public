@@ -82,7 +82,12 @@ async def env(hub_env, monkeypatch):
             state["stars"] = [x for x in state["stars"] if x not in ids] + (ids if ep == "star" else [])
             return reply()
         if ep == "getStarred2":
-            return reply(starred2={"song": [{"id": i} for i in state["stars"]]})
+            return reply(starred2={"song": [{"id": i} for i in state["stars"] if i not in state.get("hidden_stars", ())]})
+        if ep == "getSong":
+            song = {"id": p["id"]}
+            if p["id"] in state["stars"]:
+                song["starred"] = "2026-10-23T10:00:00Z"
+            return reply(song=song)
         return reply()
 
     async def fake_fetch(token, login, connection_id=None):
@@ -279,7 +284,7 @@ async def test_economy_import_likes_and_playlists_in_order(env):
     assert await playlist_tracks(c, "Дорога") == [("Группа крови", "ndC"), ("Город золотой", "ndA"), ("Нет такого", None), ("Осень", "ndB")]
     assert {x["status"] for x in await items(c, imp) if x["title"] == "Группа крови" and x["kind"] == "track"} == {"done"}
     # ♥ in Yandex's order: Группа крови was liked after Город золотой and before Осень, so Осень is starred again after it
-    assert state["star_log"][-3:] == [("unstar", ["ndC", "ndB"]), ("star", ["ndC"]), ("star", ["ndB"])]
+    assert state["star_log"] == [("star", ["ndA"]), ("star", ["ndB"]), ("star", ["ndC"]), ("star", ["ndB"])]
     assert state["stars"] == ["ndA", "ndC", "ndB"]
 
     # the user takes the ♥ off Город золотой in the app: the import leaves it alone from then on
@@ -288,15 +293,19 @@ async def test_economy_import_likes_and_playlists_in_order(env):
     from app.library.importer import library_abs
     from app.models import TrackFile
 
-    state["stars"].remove("ndA")
     # its file is gone from the disk (a drive away): Navidrome does not list it — no unlike of the listener's
     async with session_scope() as s:
         path = library_abs((await s.execute(select(TrackFile.path).where(TrackFile.nd_song_id == "ndA"))).scalar_one())
         await sync_likes(s, await s.get(Import, imp["id"]))
     assert {x["status"] for x in await items(c, imp, collection_id=likes) if x["title"] == "Город золотой"} == {"done"}
-    # the file is there: the unstar is the listener's
+    # A star omitted from the list but confirmed for the song is still there.
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"sound")
+    state["hidden_stars"] = {"ndA"}
+    async with session_scope() as s:
+        await sync_likes(s, await s.get(Import, imp["id"]))
+    assert {x["status"] for x in await items(c, imp, collection_id=likes) if x["title"] == "Город золотой"} == {"done"}
+    state["stars"].remove("ndA")
     async with session_scope() as s:
         await sync_likes(s, await s.get(Import, imp["id"]))
     assert {x["status"] for x in await items(c, imp, collection_id=likes) if x["title"] == "Город золотой"} == {"skipped"}

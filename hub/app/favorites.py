@@ -5,6 +5,7 @@ No scoring window is applied when folding state; consumers decide how old a cont
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import uuid
@@ -12,13 +13,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from app.catalog.models import CATALOGS
 
+import httpx
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import FavoriteTarget
+from app.catalog.models import CATALOGS
 from app.models import (
     Album,
     FavoriteSubject,
@@ -199,7 +201,12 @@ def fold(events: Iterable[PlayEvent], subjects: Iterable[FavoriteSubject] = (),
     Repeated states don't renew `since`. A rollback never becomes an independent opposite decision.
     Its target is checked as well as its id, so an unrelated object cannot be rolled back.
     """
-    subjects = list(subjects)
+    return _fold(events, list(subjects), now)[0]
+
+
+def _fold(
+    events: Iterable[PlayEvent], subjects: list[FavoriteSubject], now: datetime | None,
+) -> tuple[dict[tuple[str, str], State], AliasIndex]:
     rows, index, active, roots, ordered, redundant = _decision_inputs(events, subjects, now)
     def identity(e):
         return e.user_id, e.event_id
@@ -239,22 +246,26 @@ def fold(events: Iterable[PlayEvent], subjects: Iterable[FavoriteSubject] = (),
         names.setdefault(index.root(node), []).append(node[1])
     for key, st in out.items():
         st.aliases = sorted(names.get(key, ()))
-    return out
+    return out, index
 
 
 async def snapshot(s: AsyncSession, user_id: int, now: datetime | None = None, *, only: str | None = None):
     """The state of every like (`fold`). `only`: of one kind of thing ("artist", "album") — the kinds never share
     a name (`AliasIndex`), so theirs is the same state without reading the thousands of track likes."""
     now = now or utcnow()
+    events = await _favorite_events(s, user_id, now, only)
+    # a track's names are the library's: the albums' and the artists' (all of their records) are not read for it
+    return fold(events, await (_track_subjects(s, events) if only == "track" else subjects_of(s, events)), now)
+
+
+async def _favorite_events(s: AsyncSession, user_id: int, now: datetime, only: str | None = None) -> list[PlayEvent]:
     q = select(PlayEvent).where(PlayEvent.user_id == user_id, PlayEvent.kind.in_(("like", "unlike")))
     q = q.where(PlayEvent.ts <= now)
     if only == "track":  # a track's like may be told without its kind
         q = q.where(or_(PlayEvent.target_type == "track", PlayEvent.target_type.is_(None)))
     elif only is not None:
         q = q.where(PlayEvent.target_type == only)
-    events = list((await s.execute(q)).scalars())
-    # a track's names are the library's: the albums' and the artists' (all of their records) are not read for it
-    return fold(events, await (_track_subjects(s, events) if only == "track" else subjects_of(s, events)), now)
+    return list((await s.execute(q)).scalars())
 
 
 async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iterable[str] = (),
@@ -689,22 +700,47 @@ def parse_time(value: Any) -> datetime | None:
         return None
 
 
+async def confirmed_unstars(nd, missing: Iterable[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Only a successful lookup of the very same object can confirm an unstar."""
+    from app.library.navidrome import SubsonicError
+
+    if nd is None:
+        return set()
+    methods = {"track": nd.get_song, "album": nd.get_album, "artist": nd.get_artist}
+    limit = asyncio.Semaphore(8)
+    confirmed = set()
+
+    async def check(typ: str, nd_id: str) -> None:
+        async with limit:
+            try:
+                obj = await methods[typ](nd_id)
+            except (httpx.HTTPError, SubsonicError, ValueError, TypeError):
+                return
+        if isinstance(obj, dict) and obj.get("id") == nd_id and obj.get("starred") in (None, ""):
+            confirmed.add((typ, nd_id))
+
+    try:
+        async with asyncio.timeout(8):
+            await asyncio.gather(*(check(typ, nd_id) for typ, nd_id in set(missing)))
+    except TimeoutError:
+        pass  # pending lookups have supplied no evidence
+    return confirmed
+
+
 async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | None = None, nd=None) -> int:
-    """A complete, successful getStarred2 snapshot; callers must not pass transport failures as {}."""
+    """Read a successful getStarred2 snapshot and confirm missing likes separately."""
     now = now or utcnow()
     if not isinstance(body, dict) or any(k in body and not isinstance(body[k], list) for k in ND_LISTS.values()):
         raise ValueError("incomplete starred2 snapshot")
-    before = await snapshot(s, user.id, now)
+    if any(not isinstance(obj, dict) or not obj.get("id") for name in ND_LISTS.values() for obj in body.get(name, [])):
+        raise ValueError("incomplete starred2 object")
+    events = await _favorite_events(s, user.id, now)
     provenance = await imported_targets(s, user.id)
     # Old imports did not persist verified ND album/artist ids. Unknown objects of such
     # a type are quarantined until verified enrichment or a real own decision, never guessed.
-    named = [a for x in before.values() if x.target_type == "track" for a in x.aliases]
-    subjects = await subjects_of(
-        s, [x.event for x in before.values()],
-        refs=[a[4:] for a in named if a.startswith("ref:")],
-        songs=[*(a[3:] for a in named if a.startswith("nd:")),
-               *(str(x["id"]) for x in body.get("song", []) if isinstance(x, dict) and x.get("id"))])
-    index = AliasIndex([x.event for x in before.values()], subjects)
+    subjects = await subjects_of(s, events, songs=[str(x["id"]) for x in body.get("song", [])])
+    # The journal and Navidrome must share the same identity map, including names from older events.
+    before, index = _fold(events, subjects, now)
     verified_refs = {(x.target_type, f"ref:{x.ref}") for x in subjects if x.ref and x.nd_id}
     legacy_types = {typ for typ, key in provenance if typ != "track" and key.startswith("ref:") and
                     not any(index.root((typ, key)) == index.root(verified) for verified in verified_refs)}
@@ -713,37 +749,44 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
     dates = {}
     for typ, list_name in ND_LISTS.items():
         for obj in body.get(list_name, []):
-            if not isinstance(obj, dict) or not obj.get("id"):
-                raise ValueError("incomplete starred2 object")
             target = FavoriteTarget(target_type=typ, **{ND_FIELDS[typ]: str(obj["id"])},
                                     target_data={k: obj[k] for k in ("name", "artist", "title", "duration") if k in obj})
             key = index.key(target)
             have[key], dates[key] = target, parse_time(obj.get("starred"))
             if typ != "track":  # a track's names are the library's: nothing of it is kept (`remember`)
                 await remember(s, target)
-    # a ♥ Navidrome does not list any more is the listener's unstar in another app — unless the song's file is not
-    # on the disk (Navidrome hides what it does not find: a drive away for a while), or so many went at once that
-    # it is no person's doing (`app.library.presence`). Unliked so, it would stay unliked for good: a ♥ older than
-    # an unlike does not bring the like back
     from app.library import presence
+    from app.models import TrackFileEvent
 
     dropped = [(key, st) for key, st in before.items() if st.liked and st.nd_id and key not in have
                and not st.event.mirror_pending and now - st.received_at >= GRACE]
-    keep_liked: set[tuple[str, str]] = set()
-    if dropped:
-        off = await presence.away(s, [st.nd_id for _, st in dropped if st.target_type == "track"])
-        keep_liked = {key for key, st in dropped if st.target_type == "track" and st.nd_id in off}
-        if keep_liked:
-            log.warning("favorites of %s: %s liked songs are not on the disk: their likes kept", user.id, len(keep_liked))
+    confirmed: set[tuple[str, str]] = set()
+    if dropped and nd is not None:
+        file_targets: dict[tuple[str, str], set[str]] = {}
+        for subject in subjects:
+            if subject.target_type == "track":
+                key = index.root(("track", subject.canonical_key))
+                file_targets.setdefault(key, set()).update(a[3:] for a in subject.aliases if a.startswith("nd:"))
+        moving = {index.root(("track", f"t:{track_id}")) for track_id in (
+            await s.scalars(select(TrackFileEvent.track_id).where(TrackFileEvent.star_from.is_not(None)).distinct())
+        )}
+        candidates = {key: {(st.target_type, nd_id) for nd_id in file_targets.get(key) or {st.nd_id}}
+                      for key, st in dropped if key not in moving and (key not in file_targets or file_targets[key])}
+        off = await presence.away(s, (nd_id for targets in candidates.values()
+                                      for typ, nd_id in targets if typ == "track"))
+        candidates = {key: targets for key, targets in candidates.items() if
+                      not any(typ == "track" and nd_id in off for typ, nd_id in targets)}
         liked = sum(1 for st in before.values() if st.liked)
-        if presence.mass(len(dropped) - len(keep_liked), liked):
+        if presence.mass(len(candidates), liked):
             log.warning("favorites of %s: %s of %s likes gone from Navidrome at once: none unliked",
-                        user.id, len(dropped) - len(keep_liked), liked)
-            keep_liked = {key for key, _ in dropped}
+                        user.id, len(candidates), liked)
+        elif candidates:
+            unstarred = await confirmed_unstars(nd, set().union(*candidates.values()))
+            confirmed = {key for key, targets in candidates.items() if targets <= unstarred}
     changed = 0
     for key in sorted(before.keys() | have.keys()):
         state, target = before.get(key), have.get(key)
-        if key in keep_liked:
+        if state and state.liked and target is None and not state.event.mirror_pending and key not in confirmed:
             continue
         if state and state.event.mirror_pending:
             # A failed own delivery is retried, never interpreted as an outside unstar.

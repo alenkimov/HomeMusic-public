@@ -27,7 +27,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CATALOGS, CatalogTrack, split_ref
-from app.favorites import parse_time
+from app.favorites import confirmed_unstars, parse_time
 from app.imports.resolve import Resolution, owned_track, track_query
 from app.jobs.queue import PRIORITY_IMPORT, enqueue
 from app.library.owned import ACTIVE_STATUSES, find_owned
@@ -47,7 +47,6 @@ from app.models import (
 
 log = logging.getLogger(__name__)
 
-STAR_CHUNK = 200
 
 
 def _nd(user: User):
@@ -409,8 +408,6 @@ async def sync_likes(s: AsyncSession, imp: Import) -> None:
                 have = {x.get("id") for x in (await nd.get_starred2()).get("song", [])}
                 gone = set(prev) - have
                 if gone:
-                    # unstarred in another app — unless the file is not on the disk (Navidrome hides what it does not
-                    # find), or so many at once that it is no person's doing (`app.library.presence`)
                     from app.library import presence
 
                     gone -= await presence.away(s, gone)
@@ -418,6 +415,8 @@ async def sync_likes(s: AsyncSession, imp: Import) -> None:
                         log.warning("import %s: %s of %s likes gone from Navidrome at once: none taken as unliked",
                                     imp.id, len(gone), len(prev))
                         gone = set()
+                    elif gone:
+                        gone = {nd_id for _, nd_id in await confirmed_unstars(nd, (("track", x) for x in gone))}
                 if gone:
                     for i in items:
                         if i.status == "done" and songs.get(i.id) in gone:
@@ -425,8 +424,7 @@ async def sync_likes(s: AsyncSession, imp: Import) -> None:
                     prev = [x for x in prev if x not in gone]
             want = like_order(items, songs)
             again = restar_plan(prev, want)
-            for k in range(0, len(again), STAR_CHUNK):
-                await nd.unstar(song_ids=again[k:k + STAR_CHUNK])
+            # Navidrome refreshes starred_at on every star. There is no need for an unstar first.
             for song_id in again:
                 await nd.star(song_ids=[song_id])
         except Exception as e:
