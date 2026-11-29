@@ -142,7 +142,7 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
 
 async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
     from app.catalog import release_matches
-    from app.library import album_names
+    from app.library import album_names, titles
 
     if spec.album_id:
         a = await s.get(Album, spec.album_id)
@@ -157,6 +157,9 @@ async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
     refs = tuple(item.ref for item in group) or ((ref,) if ref else ())
     if group:
         title = release_matches.combined(group).title  # the name that reads best
+    # without the credits written into it, as a track's («Superlove (feat. Oh Wonder)» of a single): the catalog's
+    # whole name stays the album's other name (below)
+    title = titles.clean(title)[0] if title else title
     a = await find_album(s, title=title, album_artist=album_artist, deezer_album_id=deezer_id,
                          upc=spec.upc, year=spec.year or (spec.release_date.year if spec.release_date else None),
                          catalog_refs=refs, track_refs=tuple(t.ref for item in group for t in item.tracks or []))
@@ -178,6 +181,10 @@ async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
         a.deezer_album_id = deezer_id
     for item in group:
         await album_names.add(s, a, item.title, "catalog")
+    if not group and (spec.album or spec.title) and (spec.album or spec.title) != a.title:
+        # its whole name, credits and all: a catalog's where it is of one, a file's own else (which is no catalog's
+        # word: an album of one's own stays one's own)
+        await album_names.add(s, a, spec.album or spec.title, "catalog" if ref else "file")
     if refs:
         registered = select(CatalogReleaseRef.release_id).where(CatalogReleaseRef.ref.in_(refs))
         await s.execute(update(CatalogRelease).where(
