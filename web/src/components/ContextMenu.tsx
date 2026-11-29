@@ -192,7 +192,8 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
 
   if (popover) {
     return (
-      <Popover at={at!} label={head.title} box={box} onClose={onClose}>
+      <Popover at={at!} label={head.title} box={box} onClose={onClose}
+        wide={items.some((item) => item !== 'sep' && !!item.detail)}>
         {list}
         {sub && subItem?.submenu && (
           <SubPanel row={sub.row} parent={box} box={subBox} label={subItem.label}>
@@ -241,9 +242,9 @@ function useFit(box: RefObject<HTMLDivElement | null>, want: (w: number, h: numb
 }
 
 /** A computer's menu: at the point, kept inside the window, scrolled when it is taller than the window. */
-function Popover({ at, label, box, onClose, children }: { at: MenuAt; label: string; box: RefObject<HTMLDivElement | null>; onClose: () => void; children: ReactNode }) {
+function Popover({ at, label, box, onClose, children, wide }: { at: MenuAt; label: string; box: RefObject<HTMLDivElement | null>; onClose: () => void; children: ReactNode; wide: boolean }) {
   // below the point when it fits, else above it
-  const style = useFit(box, (w, h) => ({ left: at.right ? at.x - w : at.x, top: at.y + h + 8 <= window.innerHeight ? at.y : at.y - h }), [at]);
+  const style = useFit(box, (w, h) => ({ left: at.right ? at.x - w : at.x, top: at.y + h + 8 <= window.innerHeight ? at.y : at.y - h }), [at, wide]);
   return createPortal(
     <>
       <div
@@ -258,7 +259,8 @@ function Popover({ at, label, box, onClose, children }: { at: MenuAt; label: str
         ref={box}
         role="menu"
         aria-label={label}
-        className="fixed z-50 max-h-[calc(100dvh-16px)] w-72 overflow-y-auto rounded-md bg-raised p-1 text-sm shadow-2xl"
+        className={cx('fixed z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-md bg-raised p-1 text-sm shadow-2xl',
+          wide ? 'w-96' : 'w-72')}
         style={style}
         onContextMenu={(e) => e.preventDefault()}
       >
@@ -290,6 +292,10 @@ function SubPanel({ row, parent, box, label, children }: { row: DOMRect; parent:
     </div>,
     document.body,
   );
+}
+
+export function MenuDetailBadge({ text, title }: { text?: string | null; title?: string }) {
+  return text ? <span title={title} className="min-w-0 truncate rounded-full bg-fg/10 px-2 py-0.5 text-xs text-muted">{text}</span> : null;
 }
 
 /** A line of a menu as a submenu draws its own: the same look as the menu's. */

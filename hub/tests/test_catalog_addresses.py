@@ -42,12 +42,22 @@ async def test_album_artwork_prefers_the_library_cover_and_reuses_saved_catalog_
         result = await client.get(f"/api/catalog/album/{address}/artwork")
         assert result.status_code == 200, result.text
         assert result.json()["url"].startswith(f"/api/library/albums/{local_album_id}/cover?")
+        assert result.json()["name"] == "Local release"
     result = await client.get(f"/api/catalog/album/{remote_release_id}/artwork")
-    assert result.json() == {"url": saved.cover_small_url}
+    assert result.json() == {"url": saved.cover_small_url, "name": saved.title}
     assert requested == []
     result = await client.get("/api/catalog/album/sp:unopened/artwork")
-    assert result.json() == {"url": saved.cover_small_url}
+    assert result.json() == {"url": saved.cover_small_url, "name": saved.title}
     assert requested == [("sp:unopened", False)]
+
+
+async def test_artist_photo_includes_the_destination_name_without_a_picture(env):
+    async with session_scope() as s:
+        artist = await artists.who(s, "Canonical artist name")
+        ident = artist.id
+    result = await env["client"].get(f"/api/catalog/artist/{ident}/photo")
+    assert result.status_code == 200, result.text
+    assert result.json() == {"url": None, "name": "Canonical artist name"}
 
 
 async def test_search_then_open_artist_and_keep_its_address_without_deezer(env, monkeypatch):

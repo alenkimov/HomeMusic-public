@@ -679,21 +679,22 @@ async def artist_banner(ref: str, user: User = Depends(current_user)):
 
 @router.get("/artist/{ref}/photo")
 async def artist_photo(ref: str, user: User = Depends(current_user),
-                       s: AsyncSession = Depends(get_session, scope="function")):
+                       s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, str | None]:
     from app.library import artists, looks
 
     ident = registry.numeric_id(ref)
     who = await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
+    name = who.name if who else None
     if who is not None and (pic := await looks.photo(s, who)):
-        return {"url": pic[1]}
+        return {"url": pic[1], "name": name}
     if ident is not None:
         records = await artists.profiles(s, who.id) if who else []
         for record in records:
             if (a := await looks.profile_card(record)) and (url := a.picture_small_url or a.picture_url):
-                return {"url": url}
-        return {"url": None}
+                return {"url": url, "name": name}
+        return {"url": None, "name": name}
     a = await looks.profile_card(ref)
-    return {"url": (a.picture_small_url or a.picture_url) if a is not None else None}
+    return {"url": (a.picture_small_url or a.picture_url) if a else None, "name": name or (a.name if a else None)}
 
 
 @router.get("/namesakes", response_model=list[NamesakeOut])
@@ -953,34 +954,37 @@ async def album(ref: str, request: Request, user: User = Depends(current_user),
 @router.get("/album/{ref}/artwork")
 async def album_artwork(ref: str, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, str | None]:
-    """Artwork for menus, without building the album page or crediting its tracks."""
+    """A destination's name and artwork, without building the album page or crediting its tracks."""
     row = await registry.by_address(s, ref)
     local_id = row.album_id if row else None
     if ref.startswith("lib:"):
         local_id = registry.numeric_id(ref[4:])
     local = await s.get(Album, local_id) if local_id is not None else None
+    saved = (row.album_json or {}) if row else {}
+    name = local.title if local else saved.get("title")
     if local and (url := album_cover_url(local)):
-        return {"url": f"{url}&size=96"}
+        return {"url": f"{url}&size=96", "name": name}
     fallback = f"/api/library/albums/{local.id}/cover?size=96" if local else None
-    if row and (saved := row.album_json):
-        if url := saved.get("cover_small_url") or saved.get("cover_url"):
-            return {"url": url}
+    if url := saved.get("cover_small_url") or saved.get("cover_url"):
+        return {"url": url, "name": name}
     refs = await registry.refs(s, row.id) if row else [ref]
     await s.commit()
     external = [r for r in refs if ":" in r and r.partition(":")[0] in COVER_CATALOGS]
     for record in external:
         source, ident = _split(record)
         saved = await cache_get(f"{source}:album:{ident}", allow_expired=True) or {}
+        name = name or saved.get("title")
         if url := saved.get("cover_small_url") or saved.get("cover_url"):
-            return {"url": url}
+            return {"url": url, "name": name}
     for record in external:
         try:
             album = await get_album(record)
         except HTTPException:
             continue
+        name = name or album.title
         if url := album.cover_small_url or album.cover_url:
-            return {"url": url}
-    return {"url": fallback}
+            return {"url": url, "name": name}
+    return {"url": fallback, "name": name}
 
 
 async def _album_response(s: AsyncSession, ref: str, user_id: int,

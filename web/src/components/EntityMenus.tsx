@@ -10,7 +10,7 @@ import { attempt, toast } from '../lib/ui';
 import { startWave } from '../lib/wave';
 import { BrandIcon } from './BrandIcon';
 import { ContextMenu, type MenuAt } from './ContextMenu';
-import { ArtistMenuPhoto } from './MenuArtwork';
+import { useMenuDestination } from './MenuDestination';
 import { Cover } from './ui';
 
 /** The menus of an album and an artist where they stand as a card (search, discography, the library, «похожие»):
@@ -26,6 +26,7 @@ const serviceName = (s: string) => (s === 'yandex' ? 'Открыть в Янде
 export function AlbumMenu({ album, at, onClose }: { album: AlbumOut; at: MenuAt | null; onClose: () => void }) {
   const to = albumPath(album);
   const artistTo = album.artist_ref || album.hub_artist_id ? artistPath({ ref: album.artist_ref ?? '', hub_artist_id: album.hub_artist_id }) : null;
+  const artistDestination = useMenuDestination('artist', { refId: album.hub_artist_id || album.artist_ref }, album.artist);
   const full = album.owned_status === 'full';
   return (
     <ContextMenu
@@ -38,7 +39,7 @@ export function AlbumMenu({ album, at, onClose }: { album: AlbumOut; at: MenuAt 
           : { icon: 'download', label: album.owned_status === 'partial' ? 'Скачать недостающие' : 'Скачать альбом', shortcut: 'D', onSelect: () => void startDownload({ album_ref: String(album.release_id ?? album.ref) }) },
         'sep',
         artistTo && {
-          glyph: <ArtistMenuPhoto refId={album.hub_artist_id || album.artist_ref} />,
+          ...artistDestination,
           label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(artistTo),
         },
         album.artist_ref && { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ artist_ref: album.artist_ref! }, 'artist_menu') },
@@ -92,6 +93,7 @@ export function ArtistMenu({ artist, at, onClose, search }: {
 
 export function NdAlbumMenu({ album, at, onClose }: { album: NdAlbumOut; at: MenuAt | null; onClose: () => void }) {
   const to = `/lib/album/${enc(album.id)}`;
+  const artistDestination = useMenuDestination('artist', { ndId: album.artist_id }, album.artist);
   return (
     <ContextMenu
       at={at}
@@ -100,7 +102,7 @@ export function NdAlbumMenu({ album, at, onClose }: { album: NdAlbumOut; at: Men
       entries={[
         { icon: 'disc', label: 'Открыть альбом', onSelect: () => navigate(to) },
         album.artist_id && {
-          glyph: <ArtistMenuPhoto ndId={album.artist_id} />,
+          ...artistDestination,
           label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(`/lib/artist/${enc(album.artist_id!)}`),
         },
         album.artist_id && { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ nd_artist_id: album.artist_id! }, 'artist_menu') },

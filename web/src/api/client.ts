@@ -528,7 +528,7 @@ export const api = {
   album: (ref: string, signal?: AbortSignal, fresh = false, onSources?: (sources: SourceStatus[]) => void) =>
     catalogPage<AlbumOut>(`/api/catalog/album/${enc(ref)}`, 'Не удалось загрузить альбом', signal, fresh, onSources),
   albumArtwork: (ref: string, signal?: AbortSignal) =>
-    cachedGet<{ url: string | null }>(`/api/catalog/album/${enc(ref)}/artwork`, signal),
+    cachedGet<{ url: string | null; name: string | null }>(`/api/catalog/album/${enc(ref)}/artwork`, signal),
 
   // listening before download: picks the file (may take seconds), `stream_url` plays it
   /** `ahead`: the queue plays the track soon — the Hub opens its file and copies it to its disk now: 'whole' for
@@ -786,7 +786,7 @@ export const api = {
       interrupted: 'Загрузка дискографии прервалась',
     }),
   catalogArtistPhoto: (ref: string, signal?: AbortSignal) =>
-    cachedGet<{ url?: string | null }>(`/api/catalog/artist/${enc(ref)}/photo`, signal),
+    cachedGet<{ url: string | null; name: string | null }>(`/api/catalog/artist/${enc(ref)}/photo`, signal),
   /** How a track's file came to the library: the journal of its download. */
   trackFiles: (trackId: number, signal?: AbortSignal) => request<TrackFilesOut>('GET', `/api/library/tracks/${trackId}/files`, { signal }),
   fileSteps: (trackId: number, fileId: number, signal?: AbortSignal) =>

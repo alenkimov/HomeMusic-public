@@ -14,9 +14,9 @@ import { openTagsSheet, tagKey, useTags } from '../lib/tags';
 import { tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { closeTrackMenu, openTrackMenu, useTrackMenu, type TrackMenuState } from '../lib/trackMenu';
 import { artistSeed, startWave, trackSeed } from '../lib/wave';
-import { ContextMenu, menuAtButton, type MenuEntry } from './ContextMenu';
+import { ContextMenu, MenuDetailBadge, menuAtButton, type MenuEntry } from './ContextMenu';
 import { type IconName } from './Icon';
-import { AlbumMenuCover, ArtistMenuPhoto } from './MenuArtwork';
+import { useMenuDestination } from './MenuDestination';
 import { KIND_TITLE } from './TidyMark';
 import { PlaylistsSubmenu, TrackPlaylists } from './PlaylistsButton';
 import { Cover, IconButton, cx } from './ui';
@@ -41,6 +41,7 @@ export interface MenuTrack {
   artist_ref?: string | null;
   hub_artist_id?: number | null;
   album_ref?: string | null;
+  album_title?: string | null;
   release_id?: number | null;
   /** the song's Navidrome album and artist (the library pages of a browser) */
   nd_album_id?: string | null;
@@ -131,6 +132,15 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists }: TrackMenuState &
     : track.nd_album_id ? `/lib/album/${enc(track.nd_album_id)}` : null;
   const artistTo = track.artist_ref || track.hub_artist_id ? artistPath({ ref: track.artist_ref ?? '', hub_artist_id: track.hub_artist_id })
     : track.nd_artist_id ? `/lib/artist/${enc(track.nd_artist_id)}` : null;
+  const mainArtist = track.listen?.artists?.find((credit) =>
+    track.hub_artist_id ? credit.id === track.hub_artist_id
+      : track.artist_ref ? credit.ref === track.artist_ref : !!track.nd_artist_id && credit.nd === track.nd_artist_id);
+  const artistDestination = useMenuDestination('artist',
+    { refId: track.hub_artist_id || track.artist_ref || null, ndId: track.nd_artist_id },
+    mainArtist?.name ?? (track.artist.includes(',') ? null : track.artist));
+  const albumDestination = useMenuDestination('album',
+    { refId: track.release_id || track.album_ref || null, ndId: track.nd_album_id },
+    track.album_title || track.listen?.album);
   const fileId = track.has_file && track.library_track_id != null ? track.library_track_id : null;
   // what «Наведение порядка» offers for it, its name first, then its text: the line that leads there
   const marked = track.library_track_id ? { track: track.library_track_id } : null;
@@ -152,11 +162,11 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists }: TrackMenuState &
     trackWave && !track.unknown && { icon: 'wave', label: 'Волна по треку', shortcut: 'R', onSelect: () => void startWave(trackWave, inPlayer ? 'player' : trackWave.ref?.startsWith('file:') ? 'search_file' : 'track_menu') },
     artistWave && { label: 'Волна по исполнителю', onSelect: () => void startWave(artistWave, inPlayer ? 'player' : 'artist_menu') },
     artistTo && {
-      glyph: <ArtistMenuPhoto refId={track.hub_artist_id || track.artist_ref || null} ndId={track.nd_artist_id} />,
+      ...artistDestination,
       label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(artistTo),
     },
     albumTo && {
-      glyph: <AlbumMenuCover refId={track.release_id || track.album_ref || null} ndId={track.nd_album_id} />,
+      ...albumDestination,
       label: 'Перейти к альбому', shortcut: 'A', onSelect: () => navigate(albumTo),
     },
     canMap && track.artist_ref?.startsWith('dz:') && { icon: 'nodes', label: 'Карта похожих', onSelect: () => navigate(`/map/${enc(track.artist_ref!)}`) },
@@ -165,7 +175,7 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists }: TrackMenuState &
       icon: 'tag', label: 'Теги', shortcut: 'T', onSelect: () => openTagsSheet([key], track.title),
       detail: tags.length ? (
         <span title={tags.join(', ')} className="flex min-w-0 items-center gap-1 text-xs">
-          <span className="truncate rounded-full bg-fg/10 px-2 py-0.5 text-muted">{tags[0]}</span>
+          <MenuDetailBadge text={tags[0]} />
           {tags.length > 1 && <span className="shrink-0 tabular-nums text-muted">+{tags.length - 1}</span>}
         </span>
       ) : undefined,

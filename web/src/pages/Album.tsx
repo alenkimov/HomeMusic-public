@@ -8,7 +8,7 @@ import { ContextMenu, useContextMenu } from '../components/ContextMenu';
 import { addToQueue } from '../lib/listen';
 import { TrackTable } from '../components/TrackTable';
 import { ListBar } from '../components/ListBar';
-import { ArtistMenuPhoto } from '../components/MenuArtwork';
+import { useMenuDestination } from '../components/MenuDestination';
 import { BrandIcon } from '../components/BrandIcon';
 import { Cover, ErrorState, HeroSkeleton, IconButton, OwnedBadge, PageHeader } from '../components/ui';
 import { startDownload } from '../lib/actions';
@@ -35,6 +35,8 @@ export function AlbumPage({ refId }: { refId: string }) {
   const [artistsOpen, setArtistsOpen] = useState(false);
   const [rev, setRev] = useState(0);
   const { res, sources } = useSourceRequest(`album:${refId}`, (s, update) => api.album(refId, s, rev > 0, update), rev);
+  const artistDestination = useMenuDestination('artist',
+    { refId: res.data?.hub_artist_id || res.data?.artist_ref }, res.data?.artist, menu.shown);
   const status = sources.length > 0 && <SourceStatuses sources={sources} label="Статусы источников альбома" />;
   useCanonicalPath(`/album/${enc(refId)}`, res.data?.release_id ? albumPath(res.data) : undefined);
   const [dlBusy, setDlBusy] = useState(false);
@@ -189,7 +191,7 @@ export function AlbumPage({ refId }: { refId: string }) {
             playableTracks.length > 0 && { icon: 'queue', label: 'Добавить в очередь', shortcut: 'Q', onSelect: () => void addToQueue(playableTracks.map(listenTrack)) },
             'sep',
             (album.artist_ref || album.hub_artist_id) && {
-              glyph: <ArtistMenuPhoto refId={album.hub_artist_id || album.artist_ref} />,
+              ...artistDestination,
               label: 'Перейти к исполнителю', shortcut: 'Alt+A',
               onSelect: () => navigate(artistPath({ ref: album.artist_ref ?? '', hub_artist_id: album.hub_artist_id })),
             },
