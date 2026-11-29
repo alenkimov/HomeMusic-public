@@ -146,6 +146,7 @@ def _mmss(seconds: int | None) -> str:
 
 
 async def update_item(item_id: int, **fields: Any) -> DownloadItem | None:
+    resolved = []
     async with session_scope() as s:
         item = await s.get(DownloadItem, item_id)
         if item is None:
@@ -168,9 +169,15 @@ async def update_item(item_id: int, **fields: Any) -> DownloadItem | None:
             await into_playlists(s, item.user_id, item.query_json["playlists"], [item.track_id])
         await s.flush()
         await s.refresh(item)
+        if "status" in fields and item.import_id is not None and item.status in ("failed", "needs_review"):
+            from app.imports.core import reconcile_filed
+
+            resolved = await reconcile_filed(s, download_id=item.id)
         if "status" in fields and item.status in TERMINAL:
             await mixes_done(s, [item])
         links = (await item_links(s, [item]))[item.id]
+    if resolved:
+        notify()
     bus.publish(item.user_id, "download", item_out(item, links=links).model_dump(mode="json"))
     return item
 
@@ -913,8 +920,8 @@ async def handle_scan(job: Job) -> None:
                 item.status = "done"
                 done_items.append(item)
         await s.flush()
-        links = await item_links(s, done_items)
         from app.favorites import deliver_pending
+        from app.imports.core import reconcile_filed
         from app.plays import attach_tracks
 
         await attach_tracks(s)  # what was listened to from the catalog is this track's history now
@@ -922,11 +929,16 @@ async def handle_scan(job: Job) -> None:
         await files.move_stars(s)  # a track whose main file changed: the ♥ on it moves to the new file's song
         await imports_done(s, done_items)
         await mixes_done(s, done_items)
+        resolved = await reconcile_filed(s)
+        done_items.extend(resolved)
+        links = await item_links(s, done_items)
         still = (
             await s.execute(select(func.count()).select_from(TrackFile).where(TrackFile.nd_song_id.is_(None)))
         ).scalar_one()
     for item in done_items:
         bus.publish(item.user_id, "download", item_out(item, links=links[item.id]).model_dump(mode="json"))
+    if resolved:
+        notify()
     if not still:
         return
     # Navidrome may need another pass (file just landed while the scan was running) — a few, not forever: each pass is

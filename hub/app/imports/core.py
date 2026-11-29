@@ -23,8 +23,10 @@ import shutil
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import case, delete, func, insert, literal, select
+from sqlalchemy import case, delete, func, insert, literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app import integrations, links
 from app.api.schemas import (
@@ -45,7 +47,17 @@ from app.imports.resolve import Resolution, owned_track, resolve_album, resolve_
 from app.imports.sources import spotify, vk, yandex
 from app.imports.sources.base import ITEM_KIND, AuthPending, Snapshot, SourceError
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, RetryLater, enqueue, handler, notify, on_final_failure
-from app.models import DownloadItem, Import, ImportCollection, ImportItem, IntegrationConnection, Job, Playlist, utcnow
+from app.models import (
+    DownloadItem,
+    Import,
+    ImportCollection,
+    ImportItem,
+    IntegrationConnection,
+    Job,
+    Playlist,
+    TrackFile,
+    utcnow,
+)
 from app.security import decrypt, encrypt
 
 log = logging.getLogger(__name__)
@@ -792,6 +804,50 @@ async def downloads_done(s: AsyncSession, items: list[DownloadItem]) -> None:
     ids = {int(imp["id"]) for i in items if (imp := (i.query_json or {}).get("import"))}
     for import_id in ids:
         await enqueue_once(s, "import_playlists", import_id, delay_s=PLAYLISTS_DELAY_S)
+
+
+async def reconcile_filed(s: AsyncSession, *, track_id: int | None = None,
+                          download_id: int | None = None) -> list[DownloadItem]:
+    """A transfer can get the file for its track outside its own download."""
+    unresolved = ("waiting", "queued", "failed", "not_found")
+    filed = [
+        ImportCollection.id == ImportItem.collection_id, ImportCollection.selected,
+        ImportCollection.kind.in_(TRACK_KINDS), TrackFile.track_id == ImportItem.track_id, TrackFile.main,
+    ]
+    if track_id is not None:
+        filed.append(ImportItem.track_id == track_id)
+    if download_id is not None:
+        filed.append(ImportItem.download_item_id == download_id)
+
+    other = aliased(ImportItem)
+    shared_with_other_track = select(other.id).where(
+        other.download_item_id == DownloadItem.id, other.status != "skipped", other.track_id != ImportItem.track_id,
+    ).correlate(DownloadItem, ImportItem).exists()
+    log_entry = {"t": utcnow().isoformat(), "kind": "ok", "text": "Файл уже добавлен к треку в библиотеке"}
+    downloads = list(await s.scalars(
+        update(DownloadItem).where(
+            *filed, ImportItem.status.in_((*unresolved, "done")),
+            DownloadItem.id == ImportItem.download_item_id, DownloadItem.import_id == ImportItem.import_id,
+            DownloadItem.status.in_(("failed", "needs_review")), ~DownloadItem.force, ~DownloadItem.hidden,
+            ~shared_with_other_track,
+            (DownloadItem.track_id.is_(None) | (DownloadItem.track_id == ImportItem.track_id)),
+        ).values(
+            status="done", progress=1, error=None, track_id=ImportItem.track_id, provider=TrackFile.source,
+            warnings=TrackFile.warnings, chosen_candidate_json=None,
+            log_json=DownloadItem.log_json.concat(literal([log_entry], JSONB)),
+        ).returning(DownloadItem).execution_options(populate_existing=True)
+    ))
+    ids = set(await s.scalars(update(ImportItem).where(
+        *filed, ImportItem.status.in_(unresolved),
+        ~select(DownloadItem.id).where(
+            DownloadItem.id == ImportItem.download_item_id, DownloadItem.status == "done",
+            DownloadItem.track_id != ImportItem.track_id,
+        ).correlate(ImportItem).exists(),
+    ).values(status="done").returning(ImportItem.import_id)))
+    ids.update(item.import_id for item in downloads if item.import_id is not None)
+    for import_id in sorted(ids):
+        await enqueue_once(s, "import_playlists", import_id)
+    return downloads
 
 
 async def remove(s: AsyncSession, imp: Import) -> None:

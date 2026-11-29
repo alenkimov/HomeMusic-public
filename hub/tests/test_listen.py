@@ -703,8 +703,8 @@ async def test_file_picker_keeps_cover_from_the_selected_recording(env, monkeypa
     from app.db import session_scope
     from app.library import tagger
     from app.library.cards import draw_songs as songs_out
-    from app.library.probe import ProbeInfo
     from app.library.files import main_of
+    from app.library.probe import ProbeInfo
 
     image = io.BytesIO()
     Image.new("RGB", (360, 360), "seagreen").save(image, "PNG")
@@ -749,6 +749,53 @@ async def test_file_picker_keeps_cover_from_the_selected_recording(env, monkeypa
         await s.flush()
         scanned, = await songs_out(s, [{"id": "picked-song", "title": candidate.title, "artist": candidate.artist}])
         assert scanned.cover_url == row["cover_url"]
+
+
+async def test_file_picker_closes_the_transfers_old_download(env):
+    import io
+    import wave
+
+    from app.db import session_scope
+    from app.models import DownloadBatch, DownloadItem, Import, ImportCollection, ImportItem
+
+    client = env["client"]
+    track = await client.post("/api/quality/track/resolve", json={"ref": "dz:100"})
+    assert track.status_code == 200, track.text
+    track_id = track.json()["track_id"]
+    async with session_scope() as s:
+        transfer = Import(user_id=1, source="spotify", method="link", status="done")
+        batch = DownloadBatch(user_id=1, origin="import")
+        s.add_all([transfer, batch])
+        await s.flush()
+        collection = ImportCollection(import_id=transfer.id, kind="playlist", external_id="list", title="Перенос")
+        query = {"query": {"title": "Группа крови", "artist": "Кино"}}
+        old = DownloadItem(batch_id=batch.id, user_id=1, import_id=transfer.id,
+                           query_json=query, status="needs_review", error="Файл не найден")
+        separate = DownloadItem(batch_id=batch.id, user_id=1, query_json=query, status="needs_review")
+        s.add_all([collection, old, separate])
+        await s.flush()
+        s.add(ImportItem(import_id=transfer.id, collection_id=collection.id, external_id="100",
+                         track_id=track_id, download_item_id=old.id, status="done", match="exact"))
+        transfer_id, download_id, separate_id = transfer.id, old.id, separate.id
+
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        wav.writeframes(bytes(16000))
+    picker = f"/api/quality/track/{track_id}"
+    uploaded = await client.post(f"{picker}/upload", files={"file": ("picked.wav", audio.getvalue(), "audio/wav")})
+    assert uploaded.status_code == 200, uploaded.text
+    taken = await client.post(f"{picker}/take", json={"ref": uploaded.json()["ref"], "expected_file_uid": None})
+    assert taken.status_code == 200, taken.text
+
+    settled = (await client.get(f"/api/downloads/{download_id}")).json()
+    assert (settled["status"], settled["track_id"], settled["provider"], settled["error"]) == (
+        "done", track_id, "upload", None,
+    )
+    assert (await client.get(f"/api/downloads/{separate_id}")).json()["status"] == "needs_review"
+    overview = (await client.get("/api/downloads/overview")).json()
+    group = next(group for group in overview["groups"] if group["import_id"] == transfer_id)
+    assert (group["review"], group["done"]) == (0, 1)
 
 
 async def test_cover_search_and_saving_for_track_and_catalog_album(env):

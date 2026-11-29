@@ -14,7 +14,6 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from mutagen import MutagenError
 from pydantic import BaseModel, Field
-from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
@@ -28,13 +27,13 @@ from app.covers import fetch_cover
 from app.db import get_session
 from app.events import bus
 from app.imports import review
-from app.jobs.downloads import enqueue_scan
+from app.jobs.downloads import enqueue_scan, item_links, item_out
 from app.jobs.queue import notify
 from app.library import acoustic, probe, tagger, upgrade
 from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, library_abs, staging_dir_for
 from app.library.tracks import by_ref, of_catalog
-from app.models import ImportItem, Track, User
+from app.models import Track, User
 from app.providers.base import Candidate, TrackQuery, file_ref
 
 router = APIRouter(prefix="/api/quality/track", tags=["file picker"])
@@ -319,7 +318,7 @@ async def compare(track_id: int, body: CompareIn, user: User = Depends(current_u
 @router.post("/{track_id}/take")
 async def take(track_id: int, body: TakeIn, user: User = Depends(current_user),
                s: AsyncSession = Depends(get_session, scope="function")):
-    from app.imports.core import enqueue_once
+    from app.imports.core import reconcile_filed
 
     track = await _track(s, track_id)
     user_id = user.id
@@ -369,16 +368,15 @@ async def take(track_id: int, body: TakeIn, user: User = Depends(current_user),
                     await upgrade.put(s, track_id, path, user_id=user_id, **fields, attach=True, fallback_cover=fallback_cover)
                 except TrackAlreadyFiled as exc:
                     raise HTTPException(409, "У трека уже появился файл. Откройте окно заново.") from exc
-                imports = (await s.execute(update(ImportItem)
-                    .where(ImportItem.track_id == track_id, ImportItem.status.in_(("not_found", "failed", "waiting", "queued")))
-                    .values(status="done").returning(ImportItem.import_id))).scalars().all()
-                for import_id in set(imports):
-                    await enqueue_once(s, "import_playlists", import_id)
+            resolved = await reconcile_filed(s, track_id=track_id)
+            links = await item_links(s, resolved)
             if body.import_review_id is not None:
                 await review.acknowledge(s, user_id, body.import_review_id, track_id=track_id)
             await enqueue_scan(s)
             await s.commit()
     notify()
+    for item in resolved:
+        bus.publish(item.user_id, "download", item_out(item, links=links[item.id]).model_dump(mode="json"))
     bus.publish(user_id, "library", {"kind": "imported", "track_id": track_id})
     if body.import_review_id is not None:  # the question of «Наведение порядка» («Импорт») is answered by the file
         bus.publish(user_id, "tidy", {"kind": "answered"})
