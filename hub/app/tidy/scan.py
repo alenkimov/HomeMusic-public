@@ -694,6 +694,31 @@ async def _artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     return n
 
 
+# ---------------------------------------------------------------- the version a name's tail says
+
+
+async def _version_tails(s: AsyncSession, budget: ai.Budget | None) -> int:
+    """A name that ends in a tail with no word of a version in it («Valak Mountain (Night)», «Sweet Dreams (Are Made
+    Of This)», «(из фильма …)»): the AI says whether it is the version of the recording — shown grey after the name
+    then, as a tail with such a word is by rule (`version_tail`). A tail that is the name's or a note is left."""
+    from app.library import version_tail
+
+    if budget is None:
+        return 0
+    busy = await _busy(s, "versions")
+    tracks = {t.id: (t, said) for t in await _named_freely(s)
+              if t.version is None and ("track", t.id) not in busy and (said := version_tail.asked(t.title))}
+    questions = [{"id": i, "title": t.title, "artist": t.artist, "tail": said} for i, (t, said) in tracks.items()]
+    albums = await _albums(s)
+    n = 0
+    for item in await ai.ask(s, budget, "vtail", questions):
+        t, said = tracks[item["id"]]
+        n += await kinds.offer(s, kind="vtail", subject_type="track", subject_id=t.id, was={"version": None},
+                               to={"version": said}, show=_track_show(t, albums), by="ai", sure=bool(item.get("sure")),
+                               why=str(item.get("why") or "Версия записи"))
+    return n
+
+
 # ---------------------------------------------------------------- the catalogs' empty pages
 
 
@@ -949,7 +974,7 @@ async def request(s: AsyncSession) -> bool:
 # the steps of the look-through, each with the area of «Доверие» it looks for (`autopilot.AREAS`): an area not to be
 # touched is not looked for
 _RULE_STEPS = ((_titles, "titles"), (_profiles, "artists"), (_doubles, "doubles"), (_listen, "doubles"))
-_AI_STEPS = ((_twins, "artists"), (_versions, "versions"), (_artists, "artists"), (_lyrics, "lyrics"), (_uncensor, "lyrics"))
+_AI_STEPS = ((_twins, "artists"), (_versions, "versions"), (_version_tails, "versions"), (_artists, "artists"), (_lyrics, "lyrics"), (_uncensor, "lyrics"))
 
 
 async def run() -> dict[str, Any]:

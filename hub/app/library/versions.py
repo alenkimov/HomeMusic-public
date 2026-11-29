@@ -60,6 +60,16 @@ async def label_index(s: AsyncSession) -> list[dict[str, Any]]:
         )).all()
         for url, track_id in urls:
             out[track_id]["source_urls"].append(url)
+    # the version the AI or a person told of a name's tail (`version_tail`) is what the track is, before a label
+    told = (await s.execute(select(Track.id, Track.version, Track.ref, TrackFile.nd_song_id)
+                            .outerjoin(TrackFile, TrackFile.track_id == Track.id)
+                            .where(Track.version.is_not(None), Track.version != ""))).all()
+    for track_id, version, ref, nd in told:
+        entry = out.setdefault(track_id, {"track_id": track_id, "label": version, "ref": ref, "nd_song_ids": set(),
+                                          "source_urls": []})
+        entry["label"] = version
+        if nd:
+            entry["nd_song_ids"].add(nd)
     return [{**entry, "nd_song_ids": sorted(entry["nd_song_ids"])} for entry in out.values()]
 
 

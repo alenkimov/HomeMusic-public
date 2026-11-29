@@ -172,6 +172,29 @@ async def _name_revert(s: AsyncSession, user: User, p: TidyProposal, after: Afte
         after.rewrite.add(holder.id)
 
 
+# ---------------------------------------------------------------- the version a name's tail says
+
+
+async def _vtail_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
+    t = await s.get(Track, p.subject_id)
+    return {"version": t.version} if t is not None else None
+
+
+async def _vtail_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
+    t = await s.get(Track, p.subject_id)
+    t.version = p.to_json["version"]
+    await s.flush()
+    return {}
+
+
+async def _vtail_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
+    t = await s.get(Track, p.subject_id)
+    if t is None or t.version != p.to_json["version"]:
+        raise Changed("Версию трека с тех пор изменили")
+    t.version = None
+    await s.flush()
+
+
 # ---------------------------------------------------------------- a version of a song
 
 
@@ -523,6 +546,7 @@ KINDS: dict[str, Kind] = {
     "title": Kind("names", _name_now, _name_apply, _name_revert),  # a note in the name, by rule
     "cyrillic": Kind("names", _name_now, _name_apply, _name_revert),  # a Russian name in Latin letters, by the AI
     "version": Kind("versions", _version_now, _version_apply, _version_revert),
+    "vtail": Kind("versions", _vtail_now, _vtail_apply, _vtail_revert),  # a name's tail with no word of a version
     "double": Kind("versions", _double_now, _double_apply, _double_revert),
     # perhaps one recording (a remaster, another master): a person listens; «one» is joined as a double is
     "listen": Kind("versions", _double_now, _double_apply, _double_revert),

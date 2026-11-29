@@ -138,6 +138,8 @@ class AcceptSureOut(BaseModel):
 def _words(p: TidyProposal, show: dict[str, Any]) -> tuple[str, str]:
     if p.kind in ("title", "cyrillic"):
         return p.was_json["name"], p.to_json["name"]
+    if p.kind == "vtail":
+        return show.get("title_now") or "", f"Версия: {p.to_json.get('version')}"
     if p.kind == "version":
         return show.get("title_now") or "", f"Версия «{p.to_json.get('label')}» трека «{show.get('of_title')}»"
     if p.kind in ("double", "listen"):

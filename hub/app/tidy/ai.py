@@ -116,6 +116,18 @@ _TASKS: dict[str, dict[str, Any]] = {
         ),
         "fields": {"label": {"type": "string", "description": "what the version is («Sped Up»)"}},
     },
+    "vtail": {
+        "prompt": (
+            "Each item is a track: `title`, `artist`, and `tail` — what ends its name in brackets or after a dash. "
+            "Find the tails that say which version of the song this recording is: sped up, slowed, live, acoustic, "
+            "a remix, a remaster, instrumental, a demo, a cover, an alternative or another take, a day or night "
+            "variant of a game's theme («Valak Mountain (Night)»). Leave out tails that are a part of the song's "
+            "name («Sweet Dreams (Are Made Of This)», «No Mercy (Part Three)», «Around the World (La La La)»), and "
+            "tails that only say where the song is from — a film, a series, a game, an anime («из фильма «Бойцовский "
+            "клуб»», «From \"Shrek 2\"», «OST», «Opening Theme»): those are not versions."
+        ),
+        "fields": {},
+    },
     "artist": {
         "prompt": (
             "Each item is a pair of artists of the library whose names look alike, with a few of their tracks. Find "

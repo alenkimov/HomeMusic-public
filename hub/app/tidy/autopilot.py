@@ -44,7 +44,7 @@ AREAS: dict[str, tuple[str, tuple[str, ...]]] = {
     "cyrillic": ("Кириллица в названиях", ("cyrillic",)),
     "artists": ("Исполнители и двойники", ("twin", "artist", "profile")),
     "doubles": ("Одна запись дважды", ("double",)),
-    "versions": ("Версии песен", ("version",)),
+    "versions": ("Версии песен", ("version", "vtail")),
     "lyrics": ("Тексты песен", ("lyrics", "uncensor")),
 }
 AREA_OF = {kind: area for area, (_, ks) in AREAS.items() for kind in ks}

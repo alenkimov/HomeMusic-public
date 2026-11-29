@@ -11,6 +11,7 @@ export const KIND_TITLE: Record<TidyProposalOut['kind'], string> = {
   title: 'Лишнее в названии',
   cyrillic: 'Название кириллицей',
   version: 'Версия песни',
+  vtail: 'Версия в названии',
   double: 'Запись есть дважды',
   listen: 'Послушайте',
   artist: 'Один исполнитель',

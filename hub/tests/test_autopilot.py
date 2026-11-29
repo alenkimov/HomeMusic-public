@@ -464,3 +464,25 @@ async def test_a_name_held_by_a_record_of_no_music_takes_that_record_along(env):
     async with session_scope() as s:
         assert ((await s.get(Artist, igor_id)).name, (await s.get(Artist, empty_id)).merged_into_id) == ("Igor Sklyar", None)
         assert (await s.get(Artist, empty_id)).name == "Игорь Скляр"
+
+
+async def test_the_ai_says_a_tail_with_no_word_of_a_version_is_the_version(env, monkeypatch):
+    """«Valak Mountain (Night)»: the AI sure it is the version — told, shown grey; taken back, it is the name's."""
+    _fake_ai(monkeypatch, lambda items: [{"id": q["id"], "sure": True, "why": "Ночная версия темы"}
+                                         for q in items if q.get("tail") == "Night"])
+    from app.db import session_scope
+    from app.models import Track
+
+    c = env["client"]
+    tid = await _add(artist="Xenoblade", title="Valak Mountain (Night)")
+    other = await _add(artist="Eurythmics", title="Sweet Dreams (Are Made Of This)")
+    await _trust()
+    await _scan(auto=True)
+    async with session_scope() as s:
+        assert ((await s.get(Track, tid)).version, (await s.get(Track, other)).version) == ("Night", None)
+    labels = {x["track_id"]: x["label"] for x in (await c.get("/api/library/version-labels")).json()}
+    assert labels[tid] == "Night"
+    (p,) = [p for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "vtail"]
+    assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
+    async with session_scope() as s:
+        assert (await s.get(Track, tid)).version is None

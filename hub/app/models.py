@@ -234,6 +234,9 @@ class Track(Base):
     renamed_at: Mapped[datetime | None] = mapped_column(DateTime)
     # it has a cover of its own (`track_covers`); the key changes with the picture, for the caches of a page
     cover_key: Mapped[str | None] = mapped_column(String(16))
+    # the last tail of its name that is its version though no word of a version says so («(Night)» of «Valak
+    # Mountain (Night)»), as the AI or a person told (`app/library/version_tail.py`); the rest the rule reads
+    version: Mapped[str | None] = mapped_column(String(200))
     # its files: given with a new track they are saved with it. Never read through here (a query names them)
     files: Mapped[list[TrackFile]] = relationship(lazy="raise", passive_deletes=True, cascade="save-update, merge")
 
