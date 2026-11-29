@@ -246,7 +246,12 @@ def _parse_title(raw: str) -> tuple[str, list[str], list[str], bool]:
     for start, end, inner in _top_groups(s):
         out.append(s[pos:start])
         pos = end
-        kind, payload = _classify(_flatten(inner))
+        group = _flatten(inner)
+        names = re.split(r"[,;]", group, maxsplit=1)
+        if len(names) == 2 and _VERSION_RE.search(names[0]) and (feat := _BRACKET_FEAT_RE.match(names[1])):
+            guests += _split_guests(feat.group(1))
+            group = names[0]
+        kind, payload = _classify(group)
         if kind == "feat":
             guests += _split_guests(payload)
         elif kind == "version":

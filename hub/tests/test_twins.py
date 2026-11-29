@@ -63,7 +63,7 @@ async def _library(monkeypatch) -> dict[str, int]:
     orl, steamer, other = await _album("Орландина", "Хвост, Аукцыон", ["Орландина", "Пароход", "Ночь"])
     orl2, fish = await _album("Орландина", "Алексей Хвостенко (Хвост), Аукцыон", ["Орландина", "Рыба"])
 
-    async def doubles(s=None, *, budget=None):
+    async def doubles(s=None, *, budget=None, main_only=False):
         return [[orl, orl2]]
 
     monkeypatch.setattr(acoustic, "doubles", doubles)
@@ -182,7 +182,7 @@ async def test_an_album_named_in_another_language_is_the_same_by_its_tracks_and_
     in its place, under one cover (compressed otherwise) — it is the same album; another cover, and it is not."""
     from app.library import acoustic
 
-    async def doubles(s=None, *, budget=None):
+    async def doubles(s=None, *, budget=None, main_only=False):
         return []
 
     monkeypatch.setattr(acoustic, "doubles", doubles)
@@ -204,7 +204,7 @@ def _the_ai(monkeypatch, answer):
     from app.library import acoustic
     from app.tidy import ai
 
-    async def doubles(s=None, *, budget=None):
+    async def doubles(s=None, *, budget=None, main_only=False):
         return []
 
     async def call_tool(self, *, system, user_content, tool_name, tool_description, parameters, max_tokens):

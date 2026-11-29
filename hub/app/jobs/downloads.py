@@ -34,11 +34,11 @@ from app.library.importer import ImportSpec, cleanup_dir, import_file, staging_d
 from app.library.navidrome import admin_client
 from app.library.owned import find_owned, origin, quiet
 from app.library.tracks import has_file
-from app.matching.normalize import normalize_title, same_version
 from app.matching.select import (
     classify,
     needs_uncensored,
     rank_candidates,
+    same_recording,
     trusted_original,
     uploaded_in_time,
 )
@@ -403,7 +403,7 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
         qj = dict(item.query_json or {})
         if qj.get("attachment_file") != job.payload_json.get("prepared_file"):
             return  # a retry or a different attachment superseded this job
-        chosen = item.chosen_candidate_json
+        chosen = item.chosen_candidate_json if qj.get("selected_file") or prepared is not None else None
         import_item_id = (qj.get("import") or {}).get("item")
         uncertain = False
         if import_item_id and not chosen and not qj.get("pick_only"):
@@ -496,14 +496,8 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
     last_reason = ""
     providers = svc.provider_order(pq, for_download=True)
     mcfg = get_settings().cfg.matching
-    transfer = bool(qj.get("import"))
-
     def automatic(candidates: list[Candidate]) -> list[Candidate]:
-        if not transfer:
-            return candidates
-        version = pq.version or normalize_title(pq.title).version
-        return [c for c in candidates if c.score >= mcfg.auto_threshold
-                and same_version(version, normalize_title(c.title).version)]
+        return [c for c in candidates if same_recording(pq, c, duration_tolerance_s=mcfg.duration_tolerance_s)]
 
     guard = bool(meta) and not pick_only and not chosen and needs_uncensored(pq)
     held: list[Candidate] = []
@@ -521,10 +515,9 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
             heard = await listened_candidate(meta.get("track_ref"))
             if heard and meta and guard and not trusted_original(heard, mcfg):
                 await step(item_id, "warn", "Файл, который вы слушали, отложен: возможно, это цензурная версия", heard)
-            if heard and meta and not pick_only and (not guard or trusted_original(heard, mcfg)):
+            if heard and meta and not pick_only and automatic([heard]) and (not guard or trusted_original(heard, mcfg)):
                 await step(item_id, "info", "Сначала файл, который вы слушали", heard)
-                heard_matches = automatic(rank_candidates(pq, [heard], mcfg)) if transfer else [heard]
-                ok, last_reason = await try_candidates(item_id, user_id, q, meta, heard_matches, stage, force)
+                ok, last_reason = await try_candidates(item_id, user_id, q, meta, [heard], stage, force, match_query=pq)
                 if ok:
                     return
             for p in providers:
@@ -547,7 +540,7 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                         await step(item_id, "warn", f"Отложено как возможно цензурное: {files_word(len(doubtful))} из {p.name}")
                     if not tries:
                         continue
-                ok, reason = await try_candidates(item_id, user_id, q, meta, tries, stage, force)
+                ok, reason = await try_candidates(item_id, user_id, q, meta, tries, stage, force, match_query=pq)
                 if ok:
                     return
                 last_reason = reason or last_reason
@@ -558,14 +551,14 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                     await update_item(item_id, candidates_json=[c.model_dump(mode="json") for c in shown])
                     await step(item_id, "info", f"Перезаливы без цензуры: {files_word(len(reups))}")
                     ok, reason = await try_candidates(item_id, user_id, q, meta, automatic(reups)[:MAX_TRIES_PER_PROVIDER],
-                                                      stage, force)
+                                                      stage, force, match_query=pq)
                     if ok:
                         return
                     last_reason = reason or last_reason
                 if held:
                     await step(item_id, "warn", "Ничего надёжного не нашлось — беру отложенные файлы")
                     ok, reason = await try_candidates(item_id, user_id, q, meta, held, stage, force,
-                                                      warning=MAYBE_CENSORED)
+                                                      warning=MAYBE_CENSORED, match_query=pq)
                     if ok:
                         return
                     last_reason = reason or last_reason
@@ -689,7 +682,7 @@ async def search_reuploads(q: TrackQuery, item_id: int, states: dict[str, Source
 
 async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[str, Any], cands: list[Candidate],
                          stage: Path, force: bool, *, warning: str | None = None,
-                         prepared: Path | None = None) -> tuple[bool, str]:
+                         prepared: Path | None = None, match_query: TrackQuery | None = None) -> tuple[bool, str]:
     """Download candidates one by one until one passes the post-download check and is imported. `warning` goes
     to the imported track's warnings."""
     from app.listen import ListenError, stage_playback_file
@@ -755,6 +748,19 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
             path.unlink(missing_ok=True)
             await step(item_id, "bad", f"Не подошёл: {check.reason}", cand)
             continue
+        if match_query is not None and check.info and check.info.tags:
+            tags = check.info.tags
+            embedded = cand.model_copy(update={
+                "title": tags.get("title") or cand.title,
+                "artist": tags.get("artist") or cand.artist,
+                "extra": {"isrc": tags.get("isrc") or tags.get("tsrc") or cand.extra.get("isrc"),
+                          "version": cand.extra.get("version") if not tags.get("title") else None},
+            })
+            if not same_recording(match_query, embedded, duration_tolerance_s=pcfg.matching.duration_tolerance_s):
+                last_reason = "Теги скачанного файла не совпадают с записью"
+                path.unlink(missing_ok=True)
+                await step(item_id, "warn", last_reason, cand)
+                continue
         if check.blown_from_kbps and upgrade_of and not meta.get("identify"):  # made of a poorer file: no better than what there is
             last_reason = f"{cand.provider}: по звуку около {check.blown_from_kbps} кбит/с"
             path.unlink(missing_ok=True)
@@ -1092,6 +1098,8 @@ async def create_items(
     known: list[int] = []
     for q, meta, cand in entries:
         query_json: dict[str, Any] = {"query": q.model_dump(), "meta": meta}
+        if cand is not None:
+            query_json["selected_file"] = True
         track = await known_track(s, q, meta, batch.user_id)
         if track is not None:
             known.append(track.id)

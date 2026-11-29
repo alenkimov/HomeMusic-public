@@ -15,6 +15,7 @@ from app.catalog.cache import cached
 from app.config import get_settings
 from app.matching.normalize import has_cyrillic, is_russian_query
 from app.matching.score import score
+from app.matching.select import same_recording
 from app.providers.base import TrackQuery
 
 log = logging.getLogger(__name__)
@@ -85,6 +86,7 @@ def yandex_track_row(t: Any) -> dict[str, Any] | None:
         "title": f"{base} ({version})" if version else base,  # full, for matching
         "base": base,  # without the version ("Remix; feat. Oxxxymiron")
         "duration_s": round(ms / 1000) if ms else None,
+        "isrc": getattr(t, "isrc", None),
     }
 
 
@@ -103,9 +105,10 @@ async def _search_tracks(text: str) -> list[dict[str, Any]]:
     return [row for t in tracks[:SEARCH_LIMIT] if (row := yandex_track_row(t))]
 
 
-async def original_names(artist: str, title: str, duration_s: int | None) -> dict[str, Any] | None:
+async def original_names(q: TrackQuery) -> dict[str, Any] | None:
     """The same track on Yandex Music ({artist, title, duration_s}) if it matches confidently, else None."""
-    threshold = get_settings().cfg.matching.auto_threshold
+    cfg = get_settings().cfg.matching
+    artist, title, duration_s = q.artist, q.title, q.duration_s
 
     async def produce() -> dict[str, Any] | None:
         queries = [f"{artist} {title}"]
@@ -118,13 +121,14 @@ async def original_names(artist: str, title: str, duration_s: int | None) -> dic
                 log.warning("yandex search failed for %s: %r", text, e)
                 return None
             scored = [(score(artist, title, r["artist"], r["title"], query_duration=duration_s,
-                             cand_duration=r["duration_s"]).total, r) for r in rows]
+                             cand_duration=r["duration_s"]).total, r) for r in rows
+                      if same_recording(q, TrackQuery.model_validate(r), duration_tolerance_s=cfg.duration_tolerance_s)]
             best = max(scored, key=lambda x: x[0], default=(0.0, {}))
-            if best[0] >= threshold:
+            if best[0] >= cfg.auto_threshold:
                 return best[1]
         return {}  # "no match", cached too
 
-    found = await cached(f"ym:orig3:{artist}|{title}|{duration_s}", TTL_S, produce)
+    found = await cached(f"ym:orig4:{artist}|{title}|{duration_s}|{q.isrc}|{q.version}", TTL_S, produce)
     return found or None
 
 
@@ -137,7 +141,7 @@ async def russian_original(q: TrackQuery, upc: str | None = None) -> tuple[Track
     "ЛСП, Oxxxymiron Безумие (Remix; feat. Oxxxymiron)". A CIS barcode/ISRC alone -> Russian order, catalog names."""
     if is_russian_query(q):
         return q, q
-    found = await original_names(q.artist, q.title, q.duration_s)
+    found = await original_names(q)
     same = {"yandex_id": q.yandex_id or found.get("id")} if found else {}
     if found and has_cyrillic(found["artist"] + found["title"]):
         log.info("russian original for %s - %s: %s - %s", q.artist, q.title, found["artist"], found["title"])

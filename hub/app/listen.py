@@ -78,8 +78,8 @@ from app.jobs.downloads import (
 )
 from app.library.owned import find_owned
 from app.library.tracks import by_ref
-from app.matching.normalize import clean_isrc, explicit_marker, normalize_artist, normalize_title
-from app.matching.select import needs_uncensored, rank_candidates, trusted_original
+from app.matching.normalize import explicit_marker
+from app.matching.select import needs_uncensored, same_recording, trusted_original
 from app.models import CatalogCache, Track, utcnow
 from app.net import Priority, in_background, make_client, priority_context
 from app.providers.base import FILE_REF, Candidate, StreamSource, TrackQuery, file_ref
@@ -806,7 +806,7 @@ async def _resolve(ref: str, *, probe: bool, remembered: bool) -> Choice:
             await cache_delete(_key(ref))
         try:
             choice = await (_resolve_hitmoz(ref, id_, probe) if src == "hm" else
-                            _resolve_catalog(ref, probe, strict=not remembered))
+                            _resolve_catalog(ref, probe, prefer_original=not remembered))
         except RecordingUnavailable:
             await cache_set(_key(ref), {"kind": MISSING_RECORDING}, MISSING_RECORDING_S)
             raise
@@ -878,7 +878,7 @@ async def _resolve_song(ref: str, song_id: str | None = None, *, track_id: int |
     return choice
 
 
-async def _resolve_catalog(ref: str, probe: bool, *, strict: bool = False) -> Choice:
+async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = False) -> Choice:
     """A track of a catalog (Deezer, Yandex): the catalog says what the song is, the Hub's sources have the file."""
     t0 = time.monotonic()
     async with session_scope() as s:
@@ -962,7 +962,7 @@ async def _resolve_catalog(ref: str, probe: bool, *, strict: bool = False) -> Ch
     if probe:
         for p in providers:
             cands = await _search(ref, p, pq, trouble, recording=recording)
-            if strict:
+            if prefer_original:
                 cands = [cand for cand in cands if _same_recording(pq, cand)]
             if cands:
                 choice = full(cands)
@@ -983,7 +983,7 @@ async def _resolve_catalog(ref: str, probe: bool, *, strict: bool = False) -> Ch
     # The download fallback may have a full recording even when the regular sources fail.
     for p in fallback:
         cands = await _search(ref, p, pq, trouble, timeout_s=FALLBACK_TIMEOUT_S, recording=recording)
-        if strict:
+        if prefer_original:
             cands = [cand for cand in cands if _same_recording(pq, cand)]
         if cands:
             choice = full(cands)
@@ -1025,8 +1025,10 @@ async def _search(ref: str, p, pq: TrackQuery, trouble: list[str], *, timeout_s:
     if err:
         log.info("listen %s: %s", ref, err)
         trouble.append(err)
-    ready = [c for c in cands if not _deferred(recording, c)]
-    if cands and not ready:
+    tolerance = get_settings().cfg.matching.duration_tolerance_s
+    matching = [c for c in cands if same_recording(pq, c, duration_tolerance_s=tolerance)]
+    ready = [c for c in matching if not _deferred(recording, c)]
+    if matching and not ready:
         trouble.append(f"{p.name}: найденные файлы временно недоступны")
     return ready[:MAX_TRIES_PER_PROVIDER]
 
@@ -1095,19 +1097,10 @@ def _deferred(recording: str | None, candidate: Candidate) -> bool:
 
 def _same_recording(query: TrackQuery, candidate: Candidate) -> bool:
     """Require a close duration and exact normalized credits, title and edition for cross-source fallback."""
-    if not query.duration_s or not candidate.duration_s or abs(query.duration_s - candidate.duration_s) > 2:
-        return False
-    q_artist, c_artist = normalize_artist(query.artist), normalize_artist(candidate.artist)
-    q_title, c_title = normalize_title(query.title), normalize_title(candidate.title)
-    if (q_artist.latin != c_artist.latin or q_title.latin != c_title.latin
-            or (query.version or q_title.version) != c_title.version
-            or set(q_artist.featured + q_title.featured) != set(c_artist.featured + c_title.featured)):
+    if not query.duration_s or not candidate.duration_s or not same_recording(query, candidate, duration_tolerance_s=2):
         return False
     explicit = candidate.explicit if candidate.explicit is not None else explicit_marker(candidate.title)
     if query.explicit is not None and explicit is not None and query.explicit != explicit:
-        return False
-    other_isrc = candidate.extra.get("isrc")
-    if query.isrc and isinstance(other_isrc, str) and clean_isrc(other_isrc) not in (None, clean_isrc(query.isrc)):
         return False
     return not needs_uncensored(query) or trusted_original(candidate, get_settings().cfg.matching)
 
@@ -1767,7 +1760,7 @@ def _still_fits(c: Choice, enriched: Candidate) -> bool:
     q = TrackQuery(**c.pquery)
     if q.explicit and enriched.explicit is False:
         return False  # the censored copy of an explicit track
-    return bool(rank_candidates(q, [enriched], get_settings().cfg.matching))
+    return same_recording(q, enriched, duration_tolerance_s=get_settings().cfg.matching.duration_tolerance_s)
 
 
 async def _repick(c: Choice, provider) -> None:
@@ -1775,6 +1768,7 @@ async def _repick(c: Choice, provider) -> None:
     file is remembered for the next listen (the one playing now stays: a seek must hit the same file)."""
     assert c.pquery is not None
     cands, err = await search_provider(provider, TrackQuery(**c.pquery), 0, limit=SEARCH_LIMIT)
+    cands = [cand for cand in cands if _still_fits(c, cand)]
     if err or not cands:
         await cache_delete(_key(c.ref))
         return
@@ -1863,9 +1857,13 @@ async def _remembered(ref: str, *, library: bool = True) -> Choice | None:
         return None
     if c.kind == "full" and c.candidate is None:
         return None
-    if (c.kind == "full" and c.candidate is not None and c.pquery
-            and _outranked(c.candidate.provider, c.pquery, d.get("sources") or [])):
-        return None  # picked before a preferred source was added (YouTube after SoundCloud for Russian tracks)
+    if c.candidate is not None and c.pquery:
+        query = TrackQuery.model_validate(c.pquery)
+        tolerance = get_settings().cfg.matching.duration_tolerance_s
+        if (not same_recording(query, c.candidate, duration_tolerance_s=tolerance)
+                or _outranked(c.candidate.provider, c.pquery, d.get("sources") or [])):
+            return None
+        c.alternates = [a for a in c.alternates if same_recording(query, a, duration_tolerance_s=tolerance)]
     if library and c.query:
         path, nd_song_id = await _library_file(c.query)
         if path:

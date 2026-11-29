@@ -378,6 +378,9 @@ async def retry(item_id: int, body: RetryIn, user: User = Depends(current_user),
     chosen = candidate.model_dump(mode="json") if candidate else None
     query = dict(item.query_json or {})
     query.pop("attachment_file", None)
+    query.pop("selected_file", None)
+    if candidate is not None:
+        query["selected_file"] = True
     payload: dict = {"item_id": item.id}
     folder: Path | None = None
     try:
@@ -462,6 +465,7 @@ async def retry_many(body: DownloadIdsIn, user: User = Depends(current_user),
     for item in items:
         query = dict(item.query_json or {})
         query.pop("attachment_file", None)
+        query.pop("selected_file", None)
         item.query_json = query
         item.chosen_candidate_json, item.status, item.error, item.progress = None, "queued", None, 0
         await enqueue(s, "download_item", {"item_id": item.id})

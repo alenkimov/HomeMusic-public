@@ -77,7 +77,7 @@ def _candidate(t: Any) -> Candidate | None:
         duration_s=round(ms / 1000) if ms else None, bitrate_kbps=320, explicit=_explicit(t),
         page_url=f"https://music.yandex.ru/album/{album_id}/track/{t.id}" if album_id else f"https://music.yandex.ru/track/{t.id}",
         album=getattr(album, "title", None), year=getattr(album, "year", None),
-        extra={"source": "yandex"},
+        extra={"source": "yandex", "isrc": getattr(t, "isrc", None)},
     )
 
 

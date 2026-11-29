@@ -250,7 +250,7 @@ async def test_two_copies_become_one_track_and_part_again(env, monkeypatch):
         library_abs(p).parent.mkdir(parents=True, exist_ok=True)
         library_abs(p).write_bytes(b"sound")
 
-    async def doubles(s=None, *, budget=None):
+    async def doubles(s=None, *, budget=None, main_only=False):
         return [[good, bad]]
 
     monkeypatch.setattr(acoustic, "doubles", doubles)
@@ -582,21 +582,33 @@ async def test_a_proposal_of_something_gone_since_is_no_question(env):
     """A double whose copy was deleted between two look-throughs (from «Файлы»), or whose copy that stays was, is
     not shown nor counted: there is nothing to draw it with, and nothing to decide."""
     from app.db import session_scope
-    from app.models import Track
+    from app.library.files import mains
+    from app.models import Track, TrackApart, TrackFile
     from app.tidy import kinds
 
     c = env["client"]
-    ids = [await _add(artist="Кино", title=f"Группа крови {i}") for i in range(4)]
+    ids = [await _add(artist="Кино", title=f"Группа крови {i}") for i in range(6)]
     async with session_scope() as s:
-        for copy, keep in ((ids[0], ids[1]), (ids[2], ids[3])):
-            await kinds.offer(s, kind="double", subject_type="track", subject_id=copy, was={"both": True},
+        files = await mains(s, ids)
+        for copy, keep in zip(ids[::2], ids[1::2], strict=True):
+            await kinds.offer(s, kind="double", subject_type="track", subject_id=copy,
+                              was=kinds.compared_files(files, copy, keep),
                               to={"keep": keep}, show={"title": "Группа крови"}, by="rule", sure=True,
                               why="Звучат одинаково")
     section = kinds.KINDS["double"].section
-    assert len(await _open(c, section)) == 2
+    rows = await _open(c, section)
+    assert len(rows) == 3
+    replaced = next(row["id"] for row in rows if row["subject_id"] == ids[4])
     async with session_scope() as s:
         await s.delete(await s.get(Track, ids[0]))  # the copy that would go: gone already
         await s.delete(await s.get(Track, ids[3]))  # the one that would stay: gone
+        files = await mains(s, {ids[5]})
+        files[ids[5]].main = False
+        await s.flush()
+        s.add(TrackFile(track_id=ids[5], uid="replacement", path="new.mp3", main=True))
+    assert (await c.post(f"/api/tidy/proposals/{replaced}/reject")).status_code == 409
+    async with session_scope() as s:
+        assert await s.get(TrackApart, (ids[4], ids[5])) is None
     assert await _open(c, section) == []
     assert (await c.get("/api/tidy")).json()["total"] == 0
 

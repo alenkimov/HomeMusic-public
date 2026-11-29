@@ -131,7 +131,7 @@ async def test_one_recording_code_under_two_tracks_is_a_double_without_hearing_t
     from app.library import acoustic
     from app.models import Track
 
-    async def nothing(s=None, *, budget=None):
+    async def nothing(s=None, *, budget=None, main_only=False):
         return []
 
     monkeypatch.setattr(acoustic, "doubles", nothing)
@@ -159,7 +159,7 @@ async def test_the_codes_of_a_copy_are_the_track_s_it_is_joined_with_and_go_back
         library_abs(rel).parent.mkdir(parents=True, exist_ok=True)
         library_abs(rel).write_bytes(b"sound")
 
-    async def same(s=None, *, budget=None):
+    async def same(s=None, *, budget=None, main_only=False):
         return [[a, b]]
 
     monkeypatch.setattr(acoustic, "doubles", same)
@@ -188,7 +188,7 @@ async def test_two_recordings_stay_two_whichever_of_them_would_stay(env, monkeyp
     a = await _add(artist="Кино", title="Кукушка", path="x/a.flac", codec="flac", bitrate_kbps=900)
     b = await _add(artist="Кино", title="Кукушка", path="x/b.mp3", codec="mp3", bitrate_kbps=128)
 
-    async def same(s=None, *, budget=None):
+    async def same(s=None, *, budget=None, main_only=False):
         return [[a, b]]
 
     monkeypatch.setattr(acoustic, "doubles", same)

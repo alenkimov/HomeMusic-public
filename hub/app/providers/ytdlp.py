@@ -329,6 +329,8 @@ def entry_to_candidate(entry: dict, source: str = "ytsearch") -> Candidate | Non
         "acodec": entry.get("acodec") if entry.get("acodec") not in (None, "none") else None,
         "release_date": entry.get("release_date"),
     }
+    if code := entry.get("isrc"):
+        extra["isrc"] = code
     return Candidate(
         provider="ytdlp",
         provider_id=str(vid),

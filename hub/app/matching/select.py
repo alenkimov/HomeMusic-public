@@ -13,7 +13,10 @@ from app.matching.normalize import (
     explicit_marker,
     fingerprint,
     is_russian_query,
+    isrc_conflicts,
+    normalize_artist,
     normalize_title,
+    same_version,
     to_latin,
     version_kind,
 )
@@ -51,6 +54,38 @@ def _rejected(c: Candidate, q_hay: str, q_kind: str | None, cfg: MatchingCfg) ->
 
 def _explicit(c: Candidate) -> bool | None:
     return c.explicit if c.explicit is not None else explicit_marker(c.title)
+
+
+_VIDEO_NOTE = r"(?:official\s+)?(?:music\s+video|video|audio)"
+_VIDEO_LABEL = re.compile(rf"\s*(?:\({_VIDEO_NOTE}\)|\[{_VIDEO_NOTE}\]|\s+[-–—|]\s+{_VIDEO_NOTE})$", re.I)
+
+
+def same_recording(q: TrackQuery, c: Candidate | TrackQuery, *, duration_tolerance_s: int) -> bool:
+    """Require recording identity before automatically playing, saving or substituting a provider file."""
+    code = c.extra.get("isrc") if isinstance(c, Candidate) else c.isrc
+    if isinstance(code, str) and isrc_conflicts(q.isrc, code):
+        return False
+    if q.duration_s and c.duration_s and abs(q.duration_s - c.duration_s) > duration_tolerance_s:
+        return False
+    video = isinstance(c, Candidate) and c.provider in ("ytdlp", "yt_reupload")
+    clean = _VIDEO_LABEL.sub("", c.title) if video else c.title
+    qt, ct = normalize_title(q.title), normalize_title(clean)
+    source_version = c.extra.get("version") if isinstance(c, Candidate) else c.version
+    if not isinstance(source_version, str) or not version_kind(source_version):
+        source_version = ct.version
+    if (qt.truncated or ct.truncated or not qt.text or not ct.text
+            or not (qt.text == ct.text or (qt.latin and qt.latin == ct.latin))
+            or not same_version(q.version or qt.version, source_version)):
+        return False
+    qa, ca = normalize_artist(q.artist), normalize_artist(c.artist)
+    if qa.truncated or ca.truncated or not qa.text or not ca.text or not (
+        qa.text == ca.text or (qa.latin and qa.latin == ca.latin)
+    ):
+        return False
+    q_guests = {to_latin(name) or name for name in qa.featured + qt.featured}
+    c_guests = {to_latin(name) or name for name in ca.featured + ct.featured}
+    # Some sources list only the primary artist. If both provide guests, their credits must agree.
+    return not (q_guests and c_guests and q_guests != c_guests)
 
 
 # not of Russia: the law is not theirs (their tracks go by the Russian source order still — they are found there)

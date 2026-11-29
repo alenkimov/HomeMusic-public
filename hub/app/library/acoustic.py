@@ -315,19 +315,20 @@ async def compare_new(budget: int | None = API_BUDGET) -> int:
         return len(new)
 
 
-async def _alike(at_least: float, below: float = 2.0) -> list[tuple[int, int, float]]:
+async def _alike(at_least: float, below: float = 2.0, *, main_only: bool = False) -> list[tuple[int, int, float]]:
     """Pairs of tracks whose files sound alike within the bounds: (track, track, likeness), the likest pair of
     files of each two tracks."""
     from app.db import session_scope
     from app.models import RecordingLikeness
 
     fa, fb = TrackFile.__table__.alias("fa"), TrackFile.__table__.alias("fb")
+    query = (select(fa.c.track_id, fb.c.track_id, RecordingLikeness.likeness)
+             .join(fa, fa.c.id == RecordingLikeness.file_a).join(fb, fb.c.id == RecordingLikeness.file_b)
+             .where(RecordingLikeness.likeness >= at_least, RecordingLikeness.likeness < below, fa.c.track_id != fb.c.track_id))
+    if main_only:
+        query = query.where(fa.c.main, fb.c.main)
     async with session_scope() as db:
-        rows = (await db.execute(
-            select(fa.c.track_id, fb.c.track_id, RecordingLikeness.likeness)
-            .join(fa, fa.c.id == RecordingLikeness.file_a).join(fb, fb.c.id == RecordingLikeness.file_b)
-            .where(RecordingLikeness.likeness >= at_least, RecordingLikeness.likeness < below,
-                   fa.c.track_id != fb.c.track_id))).all()
+        rows = (await db.execute(query)).all()
     best: dict[tuple[int, int], float] = {}
     for a, b, v in rows:
         key = (min(a, b), max(a, b))
@@ -335,7 +336,7 @@ async def _alike(at_least: float, below: float = 2.0) -> list[tuple[int, int, fl
     return [(a, b, v) for (a, b), v in best.items()]
 
 
-async def doubles(s: AsyncSession | None = None, *, budget: int | None = API_BUDGET) -> list[list[int]]:
+async def doubles(s: AsyncSession | None = None, *, budget: int | None = API_BUDGET, main_only: bool = False) -> list[list[int]]:
     """The tracks that are one recording twice or more: groups of track ids, each of files that sound the same
     (`SAME`). The files not compared yet are compared first, within `budget` (`compare_new`). `s` is not used: the
     comparing holds no connection."""
@@ -349,7 +350,7 @@ async def doubles(s: AsyncSession | None = None, *, budget: int | None = API_BUD
             x = group[x]
         return x
 
-    for a, b, _ in await _alike(SAME):
+    for a, b, _ in await _alike(SAME, main_only=main_only):
         group[top(b)] = top(a)
     out: dict[int, list[int]] = {}
     for tid in list(group):
@@ -359,7 +360,7 @@ async def doubles(s: AsyncSession | None = None, *, budget: int | None = API_BUD
 
 async def listen_pairs() -> list[tuple[int, int, float]]:
     """Pairs of tracks perhaps one recording, perhaps not (`LISTEN` to `SAME`): a person listens to tell."""
-    return sorted(await _alike(LISTEN, SAME), key=lambda x: -x[2])
+    return sorted(await _alike(LISTEN, SAME, main_only=True), key=lambda x: -x[2])
 
 
 async def refresh() -> list[list[int]]:

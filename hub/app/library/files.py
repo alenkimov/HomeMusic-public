@@ -222,8 +222,9 @@ async def replace_main(s: AsyncSession, track_id: int, path: Path, spec: Any, *,
     takes the replacement back (`restore`). If the new file does not come in, the old one is put back where it
     was, and the caller's rollback brings its row back. `expected_file_uid`: the main file the caller saw — another
     one there is `TrackAlreadyFiled`."""
-    from app.library.importer import TrackAlreadyFiled, _move, import_file, library_abs
+    from app.library.importer import TrackAlreadyFiled, _move, import_file, library_abs, lock_library
 
+    await lock_library(s)
     main = await main_of(s, track_id)
     if expected_file_uid is not None and (main is None or main.uid != expected_file_uid):
         raise TrackAlreadyFiled()

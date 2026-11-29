@@ -378,7 +378,9 @@ async def take(track_id: int, body: TakeIn, user: User = Depends(current_user),
     for item in resolved:
         bus.publish(item.user_id, "download", item_out(item, links=links[item.id]).model_dump(mode="json"))
     bus.publish(user_id, "library", {"kind": "imported", "track_id": track_id})
-    if body.import_review_id is not None:  # the question of «Наведение порядка» («Импорт») is answered by the file
+    if body.expected_file_uid is not None:
+        bus.broadcast("tidy", {"kind": "answered"})
+    elif body.import_review_id is not None:
         bus.publish(user_id, "tidy", {"kind": "answered"})
     await listen.forget(f"lib:{track_id}")
     if track.ref:

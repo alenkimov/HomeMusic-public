@@ -11,12 +11,13 @@ import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows,
 import { useHubEvent } from '../lib/events';
 import { fmtDuration, fmtWhen, plural } from '../lib/format';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
-import { useAsync } from '../lib/hooks';
+import { useAsync, useWindowEvent } from '../lib/hooks';
 import { Link, albumPath, artistPath, goBack, navigate, useRoute } from '../lib/router';
 import { dropMark } from '../lib/tidyMarks';
+import { EDITED_EVENT } from '../lib/trackEdit';
 import { attempt, toast } from '../lib/ui';
 import { AlbumMergeSection } from './AlbumMerge';
-import { ListenCard } from './ListenCase';
+import { ListenCard, ReplaceComparedFile } from './ListenCase';
 import { TwinCard } from './TwinCase';
 
 const SECTIONS: TidySectionId[] = ['names', 'twins', 'versions', 'artists', 'albums', 'lyrics', 'imports'];
@@ -262,6 +263,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
   const [busy, setBusy] = useState<number | 'sure' | null>(null);
   useEffect(() => { if (res.data) setRows(res.data); }, [res.data]);
   useHubEvent('tidy', (d) => { if (d.kind === 'checked' || d.kind === 'answered') res.reload(true); });
+  useWindowEvent(EDITED_EVENT, () => res.reload(true));
 
   // the proposal a mark led to is brought into view once the list is there
   const lit = useRef<HTMLLIElement>(null);
@@ -614,8 +616,10 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
           <>
             {label(p.state === 'accepted' ? 'Была копией' : 'Копия', p.show.file, 'text-muted')}
             {row(track, p.show.title_now)}
+            {!decided && !journal && <div className="flex justify-end px-3 sm:px-4"><ReplaceComparedFile track={track} busy={busy} /></div>}
             {label(p.state === 'accepted' ? 'Стали этим треком' : 'Остаётся', p.show.keep_file, 'text-accent')}
             {row(pair, p.show.keep_title || p.show.title_now)}
+            {!decided && !journal && <div className="flex justify-end px-3 sm:px-4"><ReplaceComparedFile track={pair} busy={busy} /></div>}
             {!decided && <JoinedInto p={p} />}
           </>
         )}

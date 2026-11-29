@@ -320,6 +320,51 @@ async def test_explicit_russian_track_takes_an_uncensored_reupload_over_a_new_co
     assert item["warnings"] == []
 
 
+async def test_explicit_track_keeps_matching_copy_over_a_reupload_of_another_song(env):
+    reups = explicit_catalog_with_reuploads(env, hitmoz_uploaded=date(2026, 5, 1))
+    reups.cands = lambda q: [c.model_copy(update={"title": "Звезда по имени Солнце (Music Video)"})
+                            for c in reupload_found(q)]
+    item = await download_one(env["client"], {"artist": "Кино", "title": "Группа крови"})
+    assert item["status"] == "done"
+    assert item["provider"] == "hitmoz"
+    assert reups.fetched == 0
+
+
+async def test_automatic_download_collects_a_different_song_for_manual_review(env):
+    env["fake"].cands = lambda q: [found(q)[0].model_copy(update={"title": "Группа крови 2"})]
+    item = await download_one(env["client"], {"artist": "Кино", "title": "Группа крови"})
+    assert item["status"] == "needs_review"
+    assert item["candidates"][0]["title"] == "Группа крови 2"
+    assert env["fake"].fetched == 0
+
+
+async def test_resume_rechecks_automatic_choice_and_verifies_the_downloaded_file(env, monkeypatch):
+    from app.db import session_scope
+    from app.library import probe
+    from app.models import DownloadItem
+    from app.providers.base import TrackQuery
+
+    c, fake = env["client"], env["fake"]
+    response = await c.post("/api/downloads", json={"items": [{"artist": "Кино", "title": "Группа крови"}]})
+    assert response.status_code == 200, response.text
+    item, = (await c.get("/api/downloads")).json()
+    wrong = found(TrackQuery(artist="Кино", title="Другая песня"))[0]
+    async with session_scope() as s:
+        saved = await s.get(DownloadItem, item["id"])
+        saved.chosen_candidate_json = wrong.model_dump(mode="json")
+
+    async def tagged(*args, **kwargs):
+        return probe.PostcheckResult(ok=True, info=probe.ProbeInfo(duration_s=4, tags={"title": "Чужой трек"}))
+
+    monkeypatch.setattr(probe, "postcheck", tagged)
+    await drain_jobs()
+    result = (await c.get(f"/api/downloads/{item['id']}")).json()
+    assert fake.searched == fake.fetched == 1
+    assert result["chosen"]["title"] == "Группа крови"
+    assert result["status"] == "needs_review"
+    assert "Теги скачанного файла не совпадают" in result["error"]
+
+
 async def test_explicit_russian_track_without_reuploads_takes_the_new_copy_with_a_warning(env):
     from app.jobs.downloads import MAYBE_CENSORED
 

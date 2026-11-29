@@ -175,6 +175,7 @@ def sc_entry_to_candidate(e: dict) -> Candidate | None:
             "source": "soundcloud",
             "channel": e.get("uploader"),
             "view_count": e.get("view_count"),
+            "isrc": e.get("isrc"),
         }.items() if v is not None},
     )
 
@@ -216,6 +217,7 @@ class SoundcloudProvider(YtdlpProvider):
             "bitrate_kbps": round(max(abrs)) if abrs else c.bitrate_kbps,
             "upload_date": _parse_upload_date(info.get("upload_date")) or c.upload_date,
             "cover_url": info.get("thumbnail") or c.cover_url,
+            "extra": {**c.extra, "isrc": info.get("isrc") or c.extra.get("isrc")},
         })
 
     def media_url(self, c: Candidate) -> str:

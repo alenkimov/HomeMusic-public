@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.library.files import mains
 from app.models import (
     Album,
     Artist,
@@ -26,6 +27,7 @@ from app.models import (
     SongTrack,
     TidyProposal,
     Track,
+    TrackFile,
     User,
     utcnow,
 )
@@ -232,12 +234,24 @@ async def _version_revert(s: AsyncSession, user: User, p: TidyProposal, after: A
 # ---------------------------------------------------------------- one recording twice
 
 
-async def _double_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
-    from app.library.files import mains
+def compared_files(files: dict[int, TrackFile], a: int, b: int) -> dict[str, str] | None:
+    if a in files and b in files:
+        return {"file_uid": files[a].uid, "keep_file_uid": files[b].uid}
+    return None
 
+
+async def _double_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
     ids = [p.subject_id, p.to_json["keep"]]
-    files = await mains(s, ids)
-    return {"both": True} if all(i in files for i in ids) else None
+    return compared_files(await mains(s, ids), *ids)
+
+
+async def _lock_current_comparison(s: AsyncSession, p: TidyProposal) -> None:
+    from app.library.importer import lock_library
+
+    await lock_library(s)
+    current = await s.get(TidyProposal, p.id, populate_existing=True)
+    if current is None or current.state != "open":
+        raise Changed("Это предложение уже закрыто")
 
 
 async def _double_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
@@ -569,6 +583,8 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
     `Changed`: the subject is not what it was made of (the proposal is gone then)."""
     if p.state != "open":
         raise Changed("Это предложение уже решено")
+    if p.kind in ("double", "listen"):
+        await _lock_current_comparison(s, p)
     if not await holds(s, p):
         await s.delete(p)
         await s.flush()
@@ -602,6 +618,10 @@ async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
             raise Changed("Это совпадение уже проверили")
         p.show_json = {**p.show_json, "separated_track_id": target}
     elif p.kind in ("double", "listen"):
+        await _lock_current_comparison(s, p)
+        if not await holds(s, p):
+            await s.delete(p)
+            raise Changed("Файлы уже изменились — сравнение закрыто")
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
         from app.models import TrackApart
@@ -734,6 +754,8 @@ async def drop_gone(s: AsyncSession) -> int:
             wanted[o[0]].add(p.to_json[o[1]])
     there = {k: set((await s.execute(select(models[k].id).where(models[k].id.in_(ids)))).scalars()) if ids else set()
              for k, ids in wanted.items()}
+    pair_ids = {i for p in rows if p.kind in ("double", "listen") for i in (p.subject_id, p.to_json["keep"])}
+    files = await mains(s, pair_ids)
     n = 0
     for p in rows:
         o = others.get(p.kind)
@@ -742,7 +764,8 @@ async def drop_gone(s: AsyncSession) -> int:
             (o and isinstance(other, int) and other not in there[o[0]])
         # two artists answered already in their window (joined, projects, two people), a transfer's match looked
         # over or given another file: a few rows each, so asked
-        if gone or (p.kind in ("artist", "import_match") and not await holds(s, p)):
+        changed_files = p.kind in ("double", "listen") and compared_files(files, p.subject_id, other) != p.was_json
+        if gone or changed_files or (p.kind in ("artist", "import_match") and not await holds(s, p)):
             await s.delete(p)
             n += 1
     if n:

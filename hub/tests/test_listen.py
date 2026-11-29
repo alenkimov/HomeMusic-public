@@ -144,6 +144,21 @@ async def test_listen_picks_the_ranked_file_and_streams_ranges(env):
     assert await listened_candidate("dz:101") is None
 
 
+async def test_automatic_playback_skips_similar_title_and_conflicting_isrc(env):
+    from app.services import svc
+
+    c, hm, fm = env["client"], env["hm"], env["fm"]
+    svc.deezer.track = svc.deezer.track.model_copy(update={"isrc": "USAAA2612345"})
+    hm.cands = [
+        cand("1", "https://cdn.test/dead.mp3", title="Группа крови 2"),
+        cand("2", "https://cdn.test/dead.mp3").model_copy(update={"extra": {"isrc": "USZZZ2512345"}}),
+    ]
+    fm.cands = [cand("7", "https://cdn.test/good.mp3", provider="hitmos_fm")]
+    r = await c.get("/api/listen", params={"ref": "dz:100"})
+    assert r.status_code == 200, r.text
+    assert r.json()["provider"] == "hitmos_fm"
+
+
 async def test_slow_listen_releases_auth_connection_before_resolving_and_allows_likes(env, monkeypatch):
     from app import listen
     from app.db import engine

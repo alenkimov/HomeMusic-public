@@ -24,7 +24,7 @@ from app.jobs.queue import handler
 from app.library import artists as artists_
 from app.library import files as library_files
 from app.library.artwork import album_cover_url
-from app.matching.normalize import has_cyrillic
+from app.matching.normalize import has_cyrillic, isrc_conflicts
 from app.models import (
     Album,
     AlbumArtist,
@@ -379,7 +379,7 @@ async def _doubles(s: AsyncSession) -> int:
             x = group[x]
         return x
 
-    for g in await acoustic.doubles(budget=None):  # the worker: every new file compared
+    for g in await acoustic.doubles(budget=None, main_only=True):
         for i in g[1:]:
             group[top(i)] = top(g[0])
     for a, b in coded:
@@ -405,14 +405,18 @@ async def _doubles(s: AsyncSession) -> int:
             if i == keep or ("track", i) in busy or (min(i, keep), max(i, keep)) in apart:
                 continue
             t, f = tracks[i], files[i]
-            same = rules.song_key(t.title) == rules.song_key(k.title) and (t.album_id == k.album_id or not t.album_id or not k.album_id)
+            same_title = rules.song_key(t.title) == rules.song_key(k.title)
+            same = same_title and (t.album_id == k.album_id or not t.album_id or not k.album_id)
             show = _track_show(t, albums, file=_file_word(f), keep_title=k.title, keep_file=_file_word(kf),
                                album=albums[t.album_id].title if t.album_id in albums else None,
                                keep_album=albums[k.album_id].title if k.album_id in albums else None)
-            told = "Один код записи (ISRC)" if (min(i, keep), max(i, keep)) in coded else "Звучат одинаково"
-            n += await kinds.offer(s, kind="double", subject_type="track", subject_id=t.id, was={"both": True},
-                                   to={"keep": keep}, show=show, by="rule", sure=True,
-                                   why=told if same else f"{told}, но лежат в разных альбомах")
+            same_code = (min(i, keep), max(i, keep)) in coded
+            conflict = not same_code and not same_title and isrc_conflicts(t.isrc, k.isrc)
+            told = "Один код записи (ISRC)" if same_code else "Звучат одинаково"
+            why = "Звук совпадает, но у треков разные коды записи (ISRC)" if conflict else told if same else f"{told}, но лежат в разных альбомах"
+            n += await kinds.offer(s, kind="listen" if conflict else "double", subject_type="track", subject_id=t.id,
+                                   was=kinds.compared_files(files, i, keep),
+                                   to={"keep": keep}, show=show, by="rule", sure=not conflict, why=why)
     return n
 
 
@@ -433,7 +437,7 @@ async def _listen(s: AsyncSession) -> int:
     albums = await _albums(s)
     n = 0
     for a, b, likeness in pairs:
-        if a not in files or b not in files or ("track", a) in busy or ("track", b) in busy:
+        if a not in files or b not in files or a not in tracks or b not in tracks or ("track", a) in busy or ("track", b) in busy:
             continue
         keep, gone = sorted((a, b), key=lambda i: twins.better(files[i], tracks[i]), reverse=True)
         t, k = tracks[gone], tracks[keep]
@@ -441,9 +445,10 @@ async def _listen(s: AsyncSession) -> int:
         show = _track_show(t, albums, file=_file_word(files[gone]), keep_title=k.title, keep_file=_file_word(files[keep]),
                            album=albums[t.album_id].title if t.album_id in albums else None,
                            keep_album=albums[k.album_id].title if k.album_id in albums else None, likeness=pct)
-        n += await kinds.offer(s, kind="listen", subject_type="track", subject_id=gone, was={"both": True},
+        n += await kinds.offer(s, kind="listen", subject_type="track", subject_id=gone,
+                               was=kinds.compared_files(files, gone, keep),
                                to={"keep": keep}, show=show, by="rule", sure=False,
-                               why=f"Звук похож на {pct} % — похоже, но не наверняка одна запись")
+                               why=f"Сходство файлов — {pct} %")
         busy |= {("track", gone), ("track", keep)}
     return n
 
