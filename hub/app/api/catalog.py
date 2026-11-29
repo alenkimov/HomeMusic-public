@@ -46,6 +46,7 @@ from app.catalog.yandex import split_suffix
 from app.db import get_session, session_scope
 from app.errors import http_error
 from app.library import tagger
+from app.library.artwork import album_cover_url
 from app.library.importer import ImportSpec, find_album, get_or_create_album, lock_library
 from app.library.owned import annotate_albums, annotate_tracks
 from app.models import Album, AlbumArtist, ArtistRef, CatalogRelease, Track, TrackArtist, User
@@ -54,7 +55,7 @@ from app.services import svc
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/catalog", tags=["catalog"])
 _artist_registration = asyncio.Lock()
-TRACK_COVER_CATALOGS = {"dz", "ym", "sp", "hm"}
+COVER_CATALOGS = {"dz", "ym", "sp", "hm"}
 TRACK_COVER_TTL_S = 30 * 86400
 
 
@@ -418,7 +419,7 @@ async def get_album(ref: str, *, credited: bool = False) -> CatalogAlbum:
 async def catalog_track_cover(ref: str, user: User = Depends(current_user)) -> RedirectResponse:
     """Resolve artwork only when a browser needs it. Cached image URLs remain useful after the metadata expires."""
     src, ident = _split(ref)
-    if src not in TRACK_COVER_CATALOGS:
+    if src not in COVER_CATALOGS:
         raise HTTPException(404, "Нет обложки")
 
     def image(card: dict) -> str | None:
@@ -640,7 +641,7 @@ async def present_artist(s: AsyncSession, who: Any, page: ArtistAssembly, user_i
             continue
         if album := album_art.get(track.album_ref):
             track.cover_url, track.cover_small_url = album.cover_url, album.cover_small_url
-        elif track.source in TRACK_COVER_CATALOGS:
+        elif track.source in COVER_CATALOGS:
             track.cover_url = track.cover_small_url = f"/api/catalog/track/{quote(track.ref, safe='')}/cover"
     return ArtistPageOut(
         artist=profile,
@@ -947,6 +948,39 @@ async def album(ref: str, request: Request, user: User = Depends(current_user),
             return await _album_response(session, ref, user.id, SourceProgress(emit))
 
     return progress_stream(run, "Не удалось загрузить альбом")
+
+
+@router.get("/album/{ref}/artwork")
+async def album_artwork(ref: str, user: User = Depends(current_user),
+                        s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, str | None]:
+    """Artwork for menus, without building the album page or crediting its tracks."""
+    row = await registry.by_address(s, ref)
+    local_id = row.album_id if row else None
+    if ref.startswith("lib:"):
+        local_id = registry.numeric_id(ref[4:])
+    local = await s.get(Album, local_id) if local_id is not None else None
+    if local and (url := album_cover_url(local)):
+        return {"url": f"{url}&size=96"}
+    fallback = f"/api/library/albums/{local.id}/cover?size=96" if local else None
+    if row and (saved := row.album_json):
+        if url := saved.get("cover_small_url") or saved.get("cover_url"):
+            return {"url": url}
+    refs = await registry.refs(s, row.id) if row else [ref]
+    await s.commit()
+    external = [r for r in refs if ":" in r and r.partition(":")[0] in COVER_CATALOGS]
+    for record in external:
+        source, ident = _split(record)
+        saved = await cache_get(f"{source}:album:{ident}", allow_expired=True) or {}
+        if url := saved.get("cover_small_url") or saved.get("cover_url"):
+            return {"url": url}
+    for record in external:
+        try:
+            album = await get_album(record)
+        except HTTPException:
+            continue
+        if url := album.cover_small_url or album.cover_url:
+            return {"url": url}
+    return {"url": fallback}
 
 
 async def _album_response(s: AsyncSession, ref: str, user_id: int,

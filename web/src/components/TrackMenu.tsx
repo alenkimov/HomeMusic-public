@@ -10,12 +10,13 @@ import { albumPath, artistPath, enc, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { openShare } from '../lib/shareTrack';
 import { toggleLike, useLiked, type LikeTarget } from '../lib/stars';
-import { openTagsSheet, tagKey } from '../lib/tags';
+import { openTagsSheet, tagKey, useTags } from '../lib/tags';
 import { tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { closeTrackMenu, openTrackMenu, useTrackMenu, type TrackMenuState } from '../lib/trackMenu';
 import { artistSeed, startWave, trackSeed } from '../lib/wave';
 import { ContextMenu, menuAtButton, type MenuEntry } from './ContextMenu';
 import { type IconName } from './Icon';
+import { AlbumMenuCover, ArtistMenuPhoto } from './MenuArtwork';
 import { KIND_TITLE } from './TidyMark';
 import { PlaylistsSubmenu, TrackPlaylists } from './PlaylistsButton';
 import { Cover, IconButton, cx } from './ui';
@@ -110,6 +111,11 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists }: TrackMenuState &
   const trackWave = trackSeed(track);
   const artistWave = artistSeed(track);
   const key = track.key ?? tagKey(track);
+  const { map, byId } = useTags();
+  const tags = (key ? map[key] ?? [] : []).flatMap((id) => {
+    const tag = byId.get(id);
+    return tag?.group === 'own' ? [tag.name] : [];
+  });
   const target: DislikeTarget = { track_id: key ? Number(key) : null, ref: track.ref, nd_song_id: track.nd_song_id, artist: track.artist, title: track.title };
   const artist: DislikeTarget | null = track.artist_ref ? { artist_ref: track.artist_ref, artist: track.artist } : null;
   const disliked = useDisliked(target);
@@ -145,11 +151,25 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists }: TrackMenuState &
     'sep',
     trackWave && !track.unknown && { icon: 'wave', label: 'Волна по треку', shortcut: 'R', onSelect: () => void startWave(trackWave, inPlayer ? 'player' : trackWave.ref?.startsWith('file:') ? 'search_file' : 'track_menu') },
     artistWave && { label: 'Волна по исполнителю', onSelect: () => void startWave(artistWave, inPlayer ? 'player' : 'artist_menu') },
-    artistTo && { icon: 'user', label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(artistTo) },
-    albumTo && { icon: 'disc', label: 'Перейти к альбому', shortcut: 'A', onSelect: () => navigate(albumTo) },
+    artistTo && {
+      glyph: <ArtistMenuPhoto refId={track.hub_artist_id || track.artist_ref || null} ndId={track.nd_artist_id} />,
+      label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(artistTo),
+    },
+    albumTo && {
+      glyph: <AlbumMenuCover refId={track.release_id || track.album_ref || null} ndId={track.nd_album_id} />,
+      label: 'Перейти к альбому', shortcut: 'A', onSelect: () => navigate(albumTo),
+    },
     canMap && track.artist_ref?.startsWith('dz:') && { icon: 'nodes', label: 'Карта похожих', onSelect: () => navigate(`/map/${enc(track.artist_ref!)}`) },
     'sep',
-    key && { icon: 'tag', label: 'Теги', shortcut: 'T', onSelect: () => openTagsSheet([key], track.title) },
+    key && {
+      icon: 'tag', label: 'Теги', shortcut: 'T', onSelect: () => openTagsSheet([key], track.title),
+      detail: tags.length ? (
+        <span title={tags.join(', ')} className="flex min-w-0 items-center gap-1 text-xs">
+          <span className="truncate rounded-full bg-fg/10 px-2 py-0.5 text-muted">{tags[0]}</span>
+          {tags.length > 1 && <span className="shrink-0 tabular-nums text-muted">+{tags.length - 1}</span>}
+        </span>
+      ) : undefined,
+    },
     tidy && { icon: 'sparkle', label: `Исправить: ${KIND_TITLE[tidy.kind].toLowerCase()}`, onSelect: () => navigate(tidyPath(tidy)) },
     known && { icon: 'edit', label: 'Переименовать', shortcut: 'F2', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
     // a track of one's own (no catalog's record): who it is by is the person's to say

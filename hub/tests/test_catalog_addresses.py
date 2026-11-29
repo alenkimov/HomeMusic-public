@@ -1,19 +1,53 @@
 import json
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.api import catalog, search
-from app.catalog import release_matches
+from app.catalog import registry, release_matches
 from app.catalog.models import ArtistPage, CatalogArtist, SearchResults
 from app.db import session_scope
 from app.library import artists
-from app.models import Artist, CatalogRelease, Track
+from app.models import Album, Artist, CatalogRelease, Track
 from app.services import svc
 from tests.test_flow import download_one
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 from tests.test_release_matches import release
+
+
+async def test_album_artwork_prefers_the_library_cover_and_reuses_saved_catalog_images(env, monkeypatch):
+    saved = release("sp", "saved", "Saved release", "Song").model_copy(
+        update={"cover_small_url": "https://i.scdn.co/image/saved"},
+    )
+    async with session_scope() as s:
+        local = Album(uid=str(uuid4()), title="Local release", album_artist="Artist", cover_path="cover.jpg")
+        s.add(local)
+        await s.flush()
+        local_album_id = local.id
+        linked = await registry.remember(s, saved, [saved.ref], local_album_id)
+        remote = await registry.remember(s, saved.model_copy(update={"ref": "sp:cached"}), ["sp:cached"])
+        local_release_id, remote_release_id = linked.id, remote.id
+
+    requested = []
+
+    async def get_album(ref, *, credited=False):
+        requested.append((ref, credited))
+        return saved
+
+    monkeypatch.setattr(catalog, "get_album", get_album)
+    client = env["client"]
+    for address in (str(local_release_id), f"lib:{local_album_id}", saved.ref):
+        result = await client.get(f"/api/catalog/album/{address}/artwork")
+        assert result.status_code == 200, result.text
+        assert result.json()["url"].startswith(f"/api/library/albums/{local_album_id}/cover?")
+    result = await client.get(f"/api/catalog/album/{remote_release_id}/artwork")
+    assert result.json() == {"url": saved.cover_small_url}
+    assert requested == []
+    result = await client.get("/api/catalog/album/sp:unopened/artwork")
+    assert result.json() == {"url": saved.cover_small_url}
+    assert requested == [("sp:unopened", False)]
 
 
 async def test_search_then_open_artist_and_keep_its_address_without_deezer(env, monkeypatch):

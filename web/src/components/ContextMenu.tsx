@@ -12,6 +12,7 @@ export interface MenuItemSpec {
   /** a picture of its own in place of the icon (a service's logo) */
   glyph?: ReactNode;
   label: string;
+  detail?: ReactNode;
   /** what the menu shows and the keyboard presses while it is open: a letter ('Q'), 'Alt+A', 'Del', 'F2' */
   shortcut?: string;
   active?: boolean;
@@ -318,8 +319,9 @@ export function MenuLine({ item, big = false, open = false, onRun, onHover }: { 
       {item.glyph ? <span className={cx('flex shrink-0 justify-center', big ? 'w-[22px]' : 'w-[18px]')}>{item.glyph}</span>
         : item.icon ? <Icon name={item.icon} size={big ? 22 : 18} className={cx('shrink-0', iconTone)} /> : <span className={cx('shrink-0', big ? 'w-[22px]' : 'w-[18px]')} />}
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="truncate">{item.label}</span>
+        <span className={cx('truncate', !!item.detail && 'shrink-0')}>{item.label}</span>
         {item.dot && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-ai" />}
+        {item.detail && <span className="ml-auto flex min-w-0 items-center">{item.detail}</span>}
       </span>
       {item.shortcut && !big && <span className="shrink-0 text-xs text-muted">{item.shortcut.replace('+', ' ')}</span>}
       {item.done && <Icon name="check" size={big ? 20 : 18} stroke={3} className="shrink-0 text-accent" />}

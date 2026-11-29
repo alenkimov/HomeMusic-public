@@ -8,6 +8,7 @@ import { ContextMenu, useContextMenu } from '../components/ContextMenu';
 import { addToQueue } from '../lib/listen';
 import { TrackTable } from '../components/TrackTable';
 import { ListBar } from '../components/ListBar';
+import { ArtistMenuPhoto } from '../components/MenuArtwork';
 import { BrandIcon } from '../components/BrandIcon';
 import { Cover, ErrorState, HeroSkeleton, IconButton, OwnedBadge, PageHeader } from '../components/ui';
 import { startDownload } from '../lib/actions';
@@ -187,7 +188,11 @@ export function AlbumPage({ refId }: { refId: string }) {
               : { icon: 'download', label: owned.length ? `Скачать недостающие (${missing.length})` : 'Скачать альбом', shortcut: 'D', onSelect: () => void downloadAlbum() }),
             playableTracks.length > 0 && { icon: 'queue', label: 'Добавить в очередь', shortcut: 'Q', onSelect: () => void addToQueue(playableTracks.map(listenTrack)) },
             'sep',
-            (album.artist_ref || album.hub_artist_id) && { icon: 'user', label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(artistPath({ ref: album.artist_ref ?? '', hub_artist_id: album.hub_artist_id })) },
+            (album.artist_ref || album.hub_artist_id) && {
+              glyph: <ArtistMenuPhoto refId={album.hub_artist_id || album.artist_ref} />,
+              label: 'Перейти к исполнителю', shortcut: 'Alt+A',
+              onSelect: () => navigate(artistPath({ ref: album.artist_ref ?? '', hub_artist_id: album.hub_artist_id })),
+            },
             'sep',
             { icon: 'edit', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
             own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },

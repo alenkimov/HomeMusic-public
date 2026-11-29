@@ -10,6 +10,7 @@ import { attempt, toast } from '../lib/ui';
 import { startWave } from '../lib/wave';
 import { BrandIcon } from './BrandIcon';
 import { ContextMenu, type MenuAt } from './ContextMenu';
+import { ArtistMenuPhoto } from './MenuArtwork';
 import { Cover } from './ui';
 
 /** The menus of an album and an artist where they stand as a card (search, discography, the library, «похожие»):
@@ -36,7 +37,10 @@ export function AlbumMenu({ album, at, onClose }: { album: AlbumOut; at: MenuAt 
         full ? { icon: 'download', label: 'Скачано', active: true, done: true, disabled: true, onSelect: () => {} }
           : { icon: 'download', label: album.owned_status === 'partial' ? 'Скачать недостающие' : 'Скачать альбом', shortcut: 'D', onSelect: () => void startDownload({ album_ref: String(album.release_id ?? album.ref) }) },
         'sep',
-        artistTo && { icon: 'user', label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(artistTo) },
+        artistTo && {
+          glyph: <ArtistMenuPhoto refId={album.hub_artist_id || album.artist_ref} />,
+          label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(artistTo),
+        },
         album.artist_ref && { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ artist_ref: album.artist_ref! }, 'artist_menu') },
         'sep',
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'релиз') },
@@ -95,7 +99,10 @@ export function NdAlbumMenu({ album, at, onClose }: { album: NdAlbumOut; at: Men
       onClose={onClose}
       entries={[
         { icon: 'disc', label: 'Открыть альбом', onSelect: () => navigate(to) },
-        album.artist_id && { icon: 'user', label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(`/lib/artist/${enc(album.artist_id!)}`) },
+        album.artist_id && {
+          glyph: <ArtistMenuPhoto ndId={album.artist_id} />,
+          label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(`/lib/artist/${enc(album.artist_id!)}`),
+        },
         album.artist_id && { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ nd_artist_id: album.artist_id! }, 'artist_menu') },
         'sep',
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'альбом') },
