@@ -9,6 +9,8 @@ export interface EditedTrack {
   library_track_id?: number | null;
   ref?: string | null;
   nd_song_id?: string | null;
+  /** open on «Исполнители» (a track of one's own) */
+  artists?: boolean;
 }
 
 let state: EditedTrack | null = null;

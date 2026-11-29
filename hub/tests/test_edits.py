@@ -47,7 +47,7 @@ async def test_a_catalog_song_is_renamed_for_everyone_and_goes_back(env, monkeyp
     r = await c.patch(f"/api/library/tracks/{tid}", json={"title": "Группа крови", "artist": "Цой"})
     assert r.status_code == 409 and "странице" in r.json()["detail"]
     info = (await c.get("/api/library/track-edit", params={"track_id": tid})).json()
-    assert (info["title"], info["catalog_title"], info["renamed"], info["artist_fixed"]) == (
+    assert (info["title"], info["catalog_title"], info["renamed"], info["from_catalog"]) == (
         "Группа крови", "Группа крови (Remastered 2019)", True, True)
     assert info["last_by"] and info["last_at"]
 

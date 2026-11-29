@@ -18,11 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
 from app.api.schemas import (
+    AlbumArtistsIn,
+    AlbumArtistsOut,
     AlbumCreateIn,
     AlbumEditOut,
     AlbumMergeIn,
+    AlbumNameIn,
     AlbumPatchIn,
     AlbumRenameIn,
+    ArtistShownOut,
     DownloadStepsOut,
     FileEventOut,
     FileOut,
@@ -31,6 +35,8 @@ from app.api.schemas import (
     LibTrackOut,
     StarIn,
     StarredOut,
+    TrackArtistsIn,
+    TrackArtistsOut,
     TrackEditOut,
     TrackFileOut,
     TrackFilesOut,
@@ -353,17 +359,22 @@ async def _album_edit_info(
                 names[key] = {"id": None, "name": name, "source": "catalog"}
     return AlbumEditOut(album_id=local.id if local is not None else None, title=title, album_artist=artist,
                         names=list(names.values()), can_edit=local is None or await access.owns_album(s, user, local),
-                        artist_fixed=await _of_catalog(s, local, release))
+                        from_catalog=await _of_catalog(s, local, release))
 
 
 async def _of_catalog(s: AsyncSession, local: Album | None, release: CatalogAlbum | None) -> bool:
-    """A release of a catalog (or the library's album of one): its artist is the catalog's."""
-    if release is not None or local is None:
+    """A release of a catalog (or the library's album of one): its artist is the catalog's. The library's own album
+    is given as a «release» too when opened by its address (`lib:…`): what it is, its album tells."""
+    if (release is not None and not release.ref.startswith("lib:")) or local is None:
         return True
-    from app.models import CatalogRelease
+    from app.models import AlbumName, CatalogRelease, CatalogReleaseRef
 
+    # a catalog's id, a catalog's record of the release the registry ties to it (the registry keeps one of an album
+    # of one's own too, with no record), or a name a catalog gave it
     return local.deezer_album_id is not None or bool(await s.scalar(
-        select(CatalogRelease.id).where(CatalogRelease.album_id == local.id).limit(1)))
+        select(CatalogReleaseRef.ref).join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
+        .where(CatalogRelease.album_id == local.id).limit(1))) or bool(await s.scalar(
+        select(AlbumName.id).where(AlbumName.album_id == local.id, AlbumName.source == "catalog").limit(1)))
 
 
 async def _ensure_album_edit(
@@ -403,10 +414,15 @@ async def get_album_edit(album_id: int | None = None, ref: str | None = None, us
 async def rename_album(body: AlbumRenameIn, album_id: int | None = None, ref: str | None = None,
                        user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     local, release = await _album_edit_target(s, album_id, ref)
-    was = local.album_artist if local is not None else release.artist if release is not None else ""
-    if body.album_artist is not None and artists.key(body.album_artist) != artists.key(was) \
-            and await _of_catalog(s, local, release):
-        raise HTTPException(409, edits.ARTIST_FIXED)
+    if await _of_catalog(s, local, release):
+        # a catalog's release: its artist is the catalog's, and its name one of those it is known by
+        was = local.album_artist if local is not None else release.artist if release is not None else ""
+        if body.album_artist is not None and artists.key(body.album_artist) != artists.key(was):
+            raise HTTPException(409, edits.ARTIST_FIXED)
+        known = {artists.key(n["name"]) for n in (await _album_edit_info(s, user, local, release)).model_dump()["names"]}
+        known.add(artists.key(local.title if local is not None else release.title))
+        if artists.key(body.title) not in known:
+            raise HTTPException(409, "Название альбома из каталога выбирают из его названий — своё сначала добавьте")
     local = await _ensure_album_edit(s, user, local, release)
     await edits.update_album(s, user, local, **body.model_dump(exclude_unset=True))
     await _keep_catalog_album_names(s, local, release)
@@ -422,6 +438,100 @@ async def add_album_name(body: AlternateNameIn, album_id: int | None = None, ref
     await _keep_catalog_album_names(s, local, release)
     await album_names.add(s, local, body.name, "manual")
     return await _album_edit_info(s, user, local, release)
+
+
+@router.patch("/api/library/album-edit/names/{name_id}", response_model=AlbumEditOut)
+async def edit_album_name(name_id: int, body: AlbumNameIn, album_id: int | None = None, ref: str | None = None,
+                          user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    """Put one of the names of an album of one's own right (the catalog's names of a catalog's release stay theirs)."""
+    local, release = await _album_edit_target(s, album_id, ref)
+    if local is None or await _of_catalog(s, local, release):
+        raise HTTPException(409, "Названия альбома из каталога не правят — можно добавить своё")
+    local = await _ensure_album_edit(s, user, local, release)
+    try:
+        await album_names.edit(s, local, name_id, body.name)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    return await _album_edit_info(s, user, local, release)
+
+
+async def _own_album(s: AsyncSession, user: User, album_id: int) -> Album:
+    a = await _album(s, album_id)
+    if await _of_catalog(s, a, None):
+        raise HTTPException(409, edits.ARTIST_FIXED)
+    if not await access.owns_album(s, user, a):
+        raise HTTPException(403, "Изменить исполнителей этого альбома может администратор")
+    return a
+
+
+async def _album_artists_out(s: AsyncSession, a: Album) -> AlbumArtistsOut:
+    theirs = await edits.artists_of_album(s, a)
+    ids = [x.id for x in theirs]
+    tracks = (await s.execute(select(Track).where(Track.album_id == a.id))).scalars().all()
+    same = 0
+    for t in tracks:
+        same += [x.id for x in (await edits.artists_of_track(s, t))[0]] == ids
+    return AlbumArtistsOut(album_id=a.id, title=a.title, artists=[ArtistShownOut(id=x.id, name=x.name) for x in theirs],
+                           tracks=same)
+
+
+@router.get("/api/library/albums/{album_id}/artists", response_model=AlbumArtistsOut)
+async def album_artists(album_id: int, user: User = Depends(current_user),
+                        s: AsyncSession = Depends(get_session, scope="function")):
+    """«Исполнители» of an album of one's own: who it is by, in order."""
+    return await _album_artists_out(s, await _own_album(s, user, album_id))
+
+
+@router.put("/api/library/albums/{album_id}/artists", response_model=AlbumArtistsOut)
+async def set_album_artists(album_id: int, body: AlbumArtistsIn, user: User = Depends(current_user),
+                            s: AsyncSession = Depends(get_session, scope="function")):
+    a = await _own_album(s, user, album_id)
+    try:
+        theirs = await edits.picked(s, [x.model_dump() for x in body.artists])
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    await edits.set_album_artists(s, user, a, theirs, tracks=body.tracks)
+    await _after_edit(s, user, a.id)
+    return await _album_artists_out(s, a)
+
+
+async def _own_track(s: AsyncSession, user: User, track_id: int) -> Track:
+    t = await _track(s, track_id)
+    if edits.from_catalog(t):
+        raise HTTPException(409, edits.ARTIST_FIXED)
+    await access.need_own_track(s, user, t.id)
+    return t
+
+
+async def _track_artists_out(s: AsyncSession, t: Track) -> TrackArtistsOut:
+    main, feat = await edits.artists_of_track(s, t)
+    album = await s.get(Album, t.album_id) if t.album_id else None
+    return TrackArtistsOut(track_id=t.id, title=t.title, album_title=album.title if album else None,
+                           artists=[ArtistShownOut(id=x.id, name=x.name) for x in main],
+                           feat=[ArtistShownOut(id=x.id, name=x.name) for x in feat])
+
+
+@router.get("/api/library/tracks/{track_id}/artists", response_model=TrackArtistsOut)
+async def track_artists(track_id: int, user: User = Depends(current_user),
+                        s: AsyncSession = Depends(get_session, scope="function")):
+    """«Исполнители» of a track of one's own: who it is by and its guests (feat.)."""
+    return await _track_artists_out(s, await _own_track(s, user, track_id))
+
+
+@router.put("/api/library/tracks/{track_id}/artists", response_model=TrackArtistsOut)
+async def set_track_artists(track_id: int, body: TrackArtistsIn, user: User = Depends(current_user),
+                            s: AsyncSession = Depends(get_session, scope="function")):
+    t = await _own_track(s, user, track_id)
+    try:
+        main = await edits.picked(s, [x.model_dump() for x in body.artists])
+        feat = await edits.picked(s, [x.model_dump() for x in body.feat]) if body.feat else []
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    await edits.set_track_artists(s, user, t, main, feat)
+    await _after_edit(s, user, t.album_id)
+    return await _track_artists_out(s, t)
 
 
 @router.delete("/api/library/album-edit/names/{name_id}", response_model=AlbumEditOut)
@@ -537,7 +647,7 @@ async def move(body: TracksMoveIn, user: User = Depends(current_user), s: AsyncS
 async def patch_track(track_id: int, body: TrackPatchIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     t = await _track(s, track_id)
-    if body.artist is not None and edits.artist_fixed(t) and artists.key(body.artist) not in {
+    if body.artist is not None and edits.from_catalog(t) and artists.key(body.artist) not in {
             artists.key(t.artist), artists.key(edits.catalog_artist(t) or "")}:
         raise HTTPException(409, edits.ARTIST_FIXED)
     try:

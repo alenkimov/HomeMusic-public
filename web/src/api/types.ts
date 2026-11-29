@@ -1264,8 +1264,8 @@ export interface TrackEditOut {
   catalog_title?: string | null;
   catalog_artist?: string | null;
   renamed: boolean;
-  /** a song of a catalog: its artist is renamed on the artist's page, not here */
-  artist_fixed: boolean;
+  /** a song of a catalog: its artists are the catalog's (renamed on an artist's page); else «Исполнители» changes them */
+  from_catalog: boolean;
   last_by?: string | null;
   last_at?: string | null;
   own_cover: boolean;
@@ -1328,8 +1328,9 @@ export interface AlbumEditOut {
   album_artist: string;
   names: AlternateNameOut[];
   can_edit: boolean;
-  /** a release of a catalog: its artist is renamed on the artist's page, not here */
-  artist_fixed: boolean;
+  /** a release of a catalog: its names are the catalog's (one is chosen, more may be added), its artists too; else
+   * every name is put right here and «Исполнители» changes who it is by */
+  from_catalog: boolean;
 }
 
 /** An artist as the Hub knows them: the one name, the other spellings, the projects linked, and who looks like the
@@ -2172,4 +2173,27 @@ export interface TidyFusedOut {
   taken_back: number;
   done: number;
   waiting: number;
+}
+
+/** An artist picked in «Исполнители»: one the Hub has (`id`), or a new name. */
+export interface ArtistPick {
+  id?: number | null;
+  name: string;
+}
+
+export interface AlbumArtistsOut {
+  album_id: number;
+  title: string;
+  artists: { id: number; name: string }[];
+  /** of its tracks, those by the album's artists: they follow when «И у треков альбома» */
+  tracks: number;
+}
+
+export interface TrackArtistsOut {
+  track_id: number;
+  title: string;
+  album_title?: string | null;
+  artists: { id: number; name: string }[];
+  /** the guests: after «feat.» */
+  feat: { id: number; name: string }[];
 }

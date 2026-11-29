@@ -41,3 +41,13 @@ def main_artist(line: str | None) -> str:
     """The first of them: whose track it is, and — where nothing else says — whose album."""
     names = split_artists(line)
     return names[0] if names else (line or "").strip()
+
+
+def main_count(line: str | None) -> int:
+    """How many of the line's artists are its own — before «feat.»; the rest are guests."""
+    return len(split_artists(_FEAT.split((line or "").strip())[0]))
+
+
+def line_of(main: list[str], feat: list[str]) -> str:
+    """A line of credits of these artists: «A, B feat. C»."""
+    return ", ".join(main) + (f" feat. {', '.join(feat)}" if feat else "")

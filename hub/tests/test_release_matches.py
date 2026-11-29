@@ -144,7 +144,7 @@ async def test_catalog_album_names_can_be_edited_before_it_has_files(env, monkey
     edit_path = "/api/library/album-edit"
     target = {"ref": spotify.ref}
     initial = (await client.get(edit_path, params=target)).json()
-    assert (initial["album_id"], initial["title"], initial["artist_fixed"]) == (None, spotify.title, True)
+    assert (initial["album_id"], initial["title"], initial["from_catalog"]) == (None, spotify.title, True)
     # the artist of a catalog's release is the catalog's: renamed as the artist, on their page, never here
     other = await client.patch(edit_path, params=target, json={"title": spotify.title, "album_artist": "Кто-то другой"})
     assert other.status_code == 409 and "странице" in other.json()["detail"]

@@ -323,8 +323,9 @@ class TrackEditOut(BaseModel):
     catalog_title: str | None = None
     catalog_artist: str | None = None
     renamed: bool = False
-    # a song of a catalog: its artist is the catalog's — renamed as the artist, on their page, never here
-    artist_fixed: bool = False
+    # a song of a catalog: its artists are the catalog's (renamed as an artist, on their page); else they are
+    # changed in «Исполнители»
+    from_catalog: bool = False
     last_by: str | None = None  # who changed it last
     last_at: datetime | None = None
     own_cover: bool = False
@@ -343,7 +344,49 @@ class AlbumEditOut(BaseModel):
     album_artist: str
     names: list[AlternateNameOut] = []
     can_edit: bool = True
-    artist_fixed: bool = False  # a release of a catalog: its artist is the catalog's, renamed on their page
+    # a release of a catalog: its names are the catalog's — one of them is shown, more may be added; its artists are
+    # the catalog's. Else every name is the person's to put right, and its artists are changed in «Исполнители»
+    from_catalog: bool = False
+
+
+class ArtistPickIn(BaseModel):
+    """An artist picked in a form: one the Hub has (`id`), or a name (the artist of that spelling, or a new one)."""
+    id: int | None = None
+    name: str = Field("", max_length=300)
+
+
+class ArtistShownOut(BaseModel):
+    id: int
+    name: str
+
+
+class AlbumArtistsOut(BaseModel):
+    album_id: int
+    title: str
+    artists: list[ArtistShownOut]
+    tracks: int  # of its tracks, those by the album's artists: they follow when «И у треков альбома»
+
+
+class AlbumArtistsIn(BaseModel):
+    artists: list[ArtistPickIn] = Field(min_length=1, max_length=20)
+    tracks: bool = True
+
+
+class TrackArtistsOut(BaseModel):
+    track_id: int
+    title: str
+    album_title: str | None = None
+    artists: list[ArtistShownOut]
+    feat: list[ArtistShownOut]  # the guests: after «feat.» in its line
+
+
+class TrackArtistsIn(BaseModel):
+    artists: list[ArtistPickIn] = Field(min_length=1, max_length=20)
+    feat: list[ArtistPickIn] = Field(default=[], max_length=20)
+
+
+class AlbumNameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=512)
 
 
 class AlbumRenameIn(BaseModel):

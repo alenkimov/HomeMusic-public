@@ -24,7 +24,7 @@ from app.library import album_names, editor, tagger
 from app.library.artwork import album_cover_url
 from app.library.files import main_of
 from app.library.importer import library_abs
-from app.models import Album, Edit, Track, TrackCover, User, utcnow
+from app.models import Album, AlbumArtist, Artist, Edit, Track, TrackArtist, TrackCover, User, utcnow
 
 NAMES = ("title", "artist")
 
@@ -121,7 +121,7 @@ ARTIST_FIXED = ("Исполнитель из каталога — здесь е�
                 "самого исполнителя на его странице")
 
 
-def artist_fixed(track: Track) -> bool:
+def from_catalog(track: Track) -> bool:
     """A song of a catalog: who sings it is the catalog's — an artist is renamed as an artist (their names, on their
     page), so that every song of theirs follows; never one song's tag by hand."""
     cat = track.catalog or {}
@@ -144,7 +144,7 @@ async def info(s: AsyncSession, track: Track) -> dict[str, Any]:
         "track_id": track.id, "title": track.title, "artist": track.artist,
         "catalog_title": cat.get("title"), "catalog_artist": catalog_artist(track),
         "renamed": track.renamed_at is not None,
-        "artist_fixed": artist_fixed(track),
+        "from_catalog": from_catalog(track),
         "last_by": last[1] if last else None, "last_at": last[0].created_at if last else None,
         "own_cover": track.cover_key is not None,
         "cover_url": cover_url(track) or (album_cover_url(album) if album else None)
@@ -160,3 +160,80 @@ async def _other_names(s: AsyncSession, track: Track) -> list[dict[str, Any]]:
     from app.library import artists
 
     return await artists.titles(s, track)
+
+
+# ---------------------------------------------------------------- who an album or a track of one's own is by
+# The artists of a catalog's release are the catalog's (renamed as an artist, on their page); an album or a track a
+# person put in the library with no catalog's record is theirs to say who it is by: these change its artists.
+
+
+async def artists_of_album(s: AsyncSession, album: Album) -> list[Artist]:
+    rows = (await s.execute(select(Artist).join(AlbumArtist, AlbumArtist.artist_id == Artist.id)
+                            .where(AlbumArtist.album_id == album.id).order_by(AlbumArtist.position))).scalars().all()
+    return list(rows)
+
+
+async def artists_of_track(s: AsyncSession, track: Track) -> tuple[list[Artist], list[Artist]]:
+    """Its artists and its guests (those after «feat.» in its line)."""
+    from app.library.credits import main_count
+
+    rows = list((await s.execute(select(Artist).join(TrackArtist, TrackArtist.artist_id == Artist.id)
+                                 .where(TrackArtist.track_id == track.id).order_by(TrackArtist.position))).scalars().all())
+    n = main_count(track.artist) or len(rows)
+    return rows[:n], rows[n:]
+
+
+async def picked(s: AsyncSession, picks: list[dict[str, Any]]) -> list[Artist]:
+    """The artists picked in a form: one the Hub has (`id`), or a name — the artist of that spelling, or a new one."""
+    from app.library import artists
+
+    out: list[Artist] = []
+    for p in picks:
+        a = await artists.by_id(s, int(p["id"])) if p.get("id") else await artists.who(s, str(p.get("name") or ""), source="manual")
+        if a is None:
+            raise ValueError("Такого исполнителя нет")
+        if a.id not in {x.id for x in out}:
+            out.append(a)
+    if not out:
+        raise ValueError("Нужен хотя бы один исполнитель")
+    return out
+
+
+async def set_track_artists(s: AsyncSession, user: User, track: Track, main: list[Artist], feat: list[Artist]) -> bool:
+    """Say who the track is by, its guests after; its line and its files follow. Returns whether anything changed."""
+    from app.library import artists
+    from app.library.credits import line_of
+
+    feat = [a for a in feat if a.id not in {m.id for m in main}]
+    line = line_of([a.name for a in main], [a.name for a in feat])
+    had = await artists_of_track(s, track)
+    if line == track.artist and [a.id for a in had[0]] == [a.id for a in main] and [a.id for a in had[1]] == [a.id for a in feat]:
+        return False
+    changes = {"artist": [track.artist, line]} if line != track.artist else {}
+    if changes:
+        await editor.update_track(s, track, artist=line)
+        track.renamed_at = utcnow()
+    await artists.credit_track(s, track, [*main, *feat])
+    _journal(s, user.id, "track", track.id, changes or {"artists": [[a.name for a in [*had[0], *had[1]]], [a.name for a in [*main, *feat]]]})
+    await s.flush()
+    return True
+
+
+async def set_album_artists(s: AsyncSession, user: User, album: Album, theirs: list[Artist], *, tracks: bool) -> int:
+    """Say who the album is by. `tracks`: its tracks that were by the album's artists are by these now (their guests
+    stay). Returns how many tracks changed."""
+    from app.library import artists
+
+    was = [a.id for a in await artists_of_album(s, album)]
+    line = ", ".join(a.name for a in theirs)
+    if line != album.album_artist:
+        await update_album(s, user, album, album_artist=line)
+    await artists.credit_album(s, album, theirs)
+    n = 0
+    if tracks and was != [a.id for a in theirs]:
+        for t in (await s.execute(select(Track).where(Track.album_id == album.id).order_by(Track.id))).scalars().all():
+            main, feat = await artists_of_track(s, t)
+            if [a.id for a in main] == was:
+                n += await set_track_artists(s, user, t, theirs, feat)
+    await s.flush()
+    return n

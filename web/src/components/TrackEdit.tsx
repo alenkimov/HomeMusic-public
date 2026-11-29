@@ -6,10 +6,13 @@ import type { TrackEditEntry, TrackEditOut } from '../api/types';
 import { fmtAdded } from '../lib/format';
 import { EDITED_EVENT, closeTrackEdit, useTrackEdit, type EditedTrack } from '../lib/trackEdit';
 import { attempt, toast } from '../lib/ui';
+import { TrackArtists } from './ArtistsEdit';
+import { Icon } from './Icon';
 import { OtherTitles } from './OtherTitles';
 import { Button, ErrorState, Field, Sheet, Spinner } from './ui';
 
-/** «Переименовать» of a track's menu: its name and artists, what the catalog calls it, and who changed it last.
+/** «Переименовать» of a track's menu: its names, what the catalog calls it, and who changed it last; its artists — a
+ * catalog's song's are the catalog's, one's own are changed in «Исполнители» (`ArtistsEdit`).
  * Drawn once (`components/Overlays.tsx`), asked for with `openTrackEdit` (`lib/trackEdit.ts`). */
 export function TrackEdit() {
   const track = useTrackEdit();
@@ -22,6 +25,7 @@ function Window({ track }: { track: EditedTrack }) {
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState(track.title);
   const [artist, setArtist] = useState(track.artist);
+  const [artists, setArtists] = useState(!!track.artists);
   const [busy, setBusy] = useState<string | null>(null);
   const [history, setHistory] = useState<TrackEditEntry[] | null>(null);
 
@@ -61,6 +65,7 @@ function Window({ track }: { track: EditedTrack }) {
   const same = !!info && title.trim() === info.title && artist.trim() === info.artist;
   const version = useVersionLabel(info ? { track_id: info.track_id } : track);
   const fromCatalog = !!info?.catalog_title && (info.catalog_title !== info.title || (info.catalog_artist ?? info.artist) !== info.artist);
+  if (artists && info) return <TrackArtists trackId={info.track_id} onClose={closeTrackEdit} />;
   return (
     <Sheet
       open
@@ -93,10 +98,20 @@ function Window({ track }: { track: EditedTrack }) {
               <VersionBadge label={version} />
             </div>
           </Field>
-          <Field label="Исполнители (через запятую)">
-            <input className={info.artist_fixed ? 'input cursor-default opacity-60' : 'input'} value={artist} onChange={(e) => setArtist(e.target.value)} maxLength={300} autoComplete="off" readOnly={info.artist_fixed} />
-          </Field>
-          {info.artist_fixed && <p className="-mt-1 text-[12px] text-dim">Исполнитель из каталога. Чтобы он назывался иначе, переименуйте его на странице исполнителя — изменится у всей его музыки.</p>}
+          {info.from_catalog ? (
+            <p className="flex items-start gap-1.5 text-[13px] text-muted">
+              <Icon name="lock" size={14} className="mt-0.5 shrink-0" />
+              <span><span className="text-fg">{info.artist}</span> — исполнитель из каталога: его переименовывают на его странице, и так изменится вся его музыка.</span>
+            </p>
+          ) : (
+            <button type="button" onClick={() => setArtists(true)} className="flex min-h-14 w-full items-center gap-3 rounded-xl bg-raised px-3.5 py-2 text-left hover:bg-fg/10">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] font-semibold">Исполнители: {info.artist}</span>
+                <span className="block text-[12px] text-muted">меняются в отдельном окне «Исполнители»</span>
+              </span>
+              <Icon name="chevron" size={18} className="text-muted" />
+            </button>
+          )}
           {fromCatalog && (
             <p className="text-[13px] text-muted">
               В каталоге: «<TrackTitle title={info.catalog_title} label={version ?? null} />»{info.catalog_artist && info.catalog_artist !== info.artist ? ` — ${info.catalog_artist}` : ''} ·{' '}

@@ -137,6 +137,9 @@ import type {
   WaveOut,
   WaveStartIn,
   HiddenArtistOut,
+  AlbumArtistsOut,
+  ArtistPick,
+  TrackArtistsOut,
 } from './types';
 
 export class ApiError extends Error {
@@ -570,6 +573,17 @@ export const api = {
     request<AlbumEditOut>('POST', withQuery('/api/library/album-edit/names', target), { json: { name } }),
   dropAlbumName: (target: AlbumEditTarget, id: number) =>
     request<AlbumEditOut>('DELETE', withQuery(`/api/library/album-edit/names/${id}`, target)),
+  /** One of the names of an album of one's own, put right. */
+  editAlbumName: (target: AlbumEditTarget, id: number, name: string) =>
+    request<AlbumEditOut>('PATCH', withQuery(`/api/library/album-edit/names/${id}`, target), { json: { name } }),
+  /** «Исполнители» of an album of one's own. */
+  albumArtists: (id: number, signal?: AbortSignal) => request<AlbumArtistsOut>('GET', `/api/library/albums/${id}/artists`, { signal }),
+  setAlbumArtists: (id: number, artists: ArtistPick[], tracks: boolean) =>
+    request<AlbumArtistsOut>('PUT', `/api/library/albums/${id}/artists`, { json: { artists, tracks } }),
+  /** «Исполнители» of a track of one's own: its artists and its guests. */
+  trackArtists: (id: number, signal?: AbortSignal) => request<TrackArtistsOut>('GET', `/api/library/tracks/${id}/artists`, { signal }),
+  setTrackArtists: (id: number, artists: ArtistPick[], feat: ArtistPick[]) =>
+    request<TrackArtistsOut>('PUT', `/api/library/tracks/${id}/artists`, { json: { artists, feat } }),
   setAlbumCover: (id: number, file: File) => {
     const form = new FormData();
     form.append('file', file);

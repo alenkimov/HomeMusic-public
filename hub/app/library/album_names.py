@@ -47,3 +47,19 @@ async def drop(s: AsyncSession, album: Album, name_id: int) -> None:
     await s.execute(delete(AlbumName).where(
         AlbumName.album_id == album.id, AlbumName.id == name_id, AlbumName.source != "catalog",
     ))
+
+
+async def edit(s: AsyncSession, album: Album, name_id: int, name: str) -> None:
+    """Put a name of an album of one's own right (never one of a catalog's): `ValueError` when it is taken."""
+    name = " ".join(name.split())
+    row = await s.get(AlbumName, name_id)
+    if row is None or row.album_id != album.id or row.source == "catalog":
+        raise LookupError("Название не найдено")
+    if not name:
+        raise ValueError("Пустое название")
+    k = key(name)
+    if k == key(album.title) or (k != row.key and await s.scalar(select(AlbumName.id).where(
+            AlbumName.album_id == album.id, AlbumName.key == k))):
+        raise ValueError("Такое название у альбома уже есть")
+    row.name, row.key = name, k
+    await s.flush()

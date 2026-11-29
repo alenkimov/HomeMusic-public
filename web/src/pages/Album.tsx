@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { AlbumEdit } from '../components/AlbumEdit';
+import { AlbumArtists } from '../components/ArtistsEdit';
 import { TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
 import { ContextMenu, useContextMenu } from '../components/ContextMenu';
 import { addToQueue } from '../lib/listen';
@@ -30,6 +31,7 @@ import { attempt, confirmDialog, toast } from '../lib/ui';
 export function AlbumPage({ refId }: { refId: string }) {
   const menu = useContextMenu();
   const [rename, setRename] = useState(false);
+  const [artistsOpen, setArtistsOpen] = useState(false);
   const [rev, setRev] = useState(0);
   const { res, sources } = useSourceRequest(`album:${refId}`, (s, update) => api.album(refId, s, rev > 0, update), rev);
   const status = sources.length > 0 && <SourceStatuses sources={sources} label="Статусы источников альбома" />;
@@ -78,6 +80,8 @@ export function AlbumPage({ refId }: { refId: string }) {
     );
 
   const album = res.data;
+  // an album of one's own: the library's, with no catalog's record — its artists are the person's to say
+  const own = album.ref.startsWith('lib:');
   const year = yearOf(album);
   const total = tracks.reduce((s, t) => s + (t.duration_s ?? 0), 0);
   const missing = tracks.filter((t) => !t.owned);
@@ -185,7 +189,8 @@ export function AlbumPage({ refId }: { refId: string }) {
             'sep',
             (album.artist_ref || album.hub_artist_id) && { icon: 'user', label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(artistPath({ ref: album.artist_ref ?? '', hub_artist_id: album.hub_artist_id })) },
             'sep',
-            { icon: 'edit', label: 'Переименовать', shortcut: 'F2', onSelect: () => setRename(true) },
+            { icon: 'edit', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
+            own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },
             { icon: 'image', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
             'sep',
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
@@ -200,6 +205,7 @@ export function AlbumPage({ refId }: { refId: string }) {
           ]}
         />
       )}
+      {artistsOpen && album.library_album_id != null && <AlbumArtists albumId={album.library_album_id} onClose={() => { setArtistsOpen(false); res.reload(true); }} />}
       {rename && <AlbumEdit target={{ ref: String(album.release_id ?? album.ref) }} onClose={() => setRename(false)} onSaved={(saved) => {
         res.setData((prev) => prev && { ...prev, title: saved.title, artist: saved.album_artist,
           artists: saved.album_artist === prev.artist ? prev.artists : [saved.album_artist], library_album_id: saved.album_id });
