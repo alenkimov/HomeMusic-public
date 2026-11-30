@@ -373,11 +373,12 @@ async def track_credits(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, 
     return out
 
 
-async def complete_track_credits(s: AsyncSession, track: Track, existing: list[Artist] | None = None) -> list[Artist]:
+async def complete_track_credits(s: AsyncSession, track: Track, existing: list[Artist] | None = None,
+                                 *, catalog: dict[str, Any] | None = None) -> list[Artist]:
     """Add identified catalog credits to an existing track, in catalog order after its saved credits."""
     if track.renamed_at is not None:
         return existing or []
-    catalog = track.catalog or {}
+    catalog = catalog or track.catalog or {}
     names, refs = catalog.get("artists") or [], catalog.get("artist_refs") or []
     if len(names) != len(refs) or len(set(r for r in refs if r)) < 2:
         return existing or []

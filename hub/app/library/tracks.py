@@ -424,10 +424,15 @@ async def fold(s: AsyncSession, stub: Track, into: Track) -> set[int]:
     playlists that changed. A track with a file is not folded."""
     if stub.id == into.id or await has_file(s, stub.id):
         return set()
+    from app.library import artists
+
+    catalog = stub.catalog
     record = await merge_into(s, stub, into)
     await s.delete(stub)
     await s.flush()
     await bind_merged(s, into, record)
+    if catalog:
+        await artists.complete_track_credits(s, into, catalog=catalog)
     return set(record["playlists"])
 
 

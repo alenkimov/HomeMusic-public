@@ -117,6 +117,52 @@ async def test_restore_performer_links_preserves_manual_credits_and_ignores_conf
         assert [a.id for a in got[conflict.id]] == [lead.id]
 
 
+async def test_folding_an_imported_recording_keeps_its_identified_guest(db):
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from app.library.tracks import fold
+    from app.models import Import, ImportCollection, ImportItem, User
+
+    catalog = CatalogTrack(source="sp", ref="sp:duet", id="duet", title="Duet", artist="Lead",
+                           artist_ref="sp:lead", artists=["Lead", "Guest"],
+                           artist_refs=["sp:lead", "sp:guest"], isrc="US0000000001")
+    single = catalog.model_copy(update={"id": "other", "ref": "sp:other",
+                                        "artists": ["Lead"], "artist_refs": ["sp:lead"]})
+    async with session_scope() as s:
+        stub = await of_catalog(s, catalog)
+        keep = await of_catalog(s, single)
+        await fold(s, stub, keep)
+        people = (await artists.track_credits(s, [keep.id]))[keep.id]
+        assert [a.name for a in people] == ["Lead", "Guest"]
+
+        # An older fold left the guest only in the transfer's original record.
+        await artists.credit_track(s, keep, people[:1])
+        user = User(nd_username="listener", nd_password_enc="unused")
+        s.add(user)
+        await s.flush()
+        imp = Import(user_id=user.id, source="spotify", method="profile")
+        s.add(imp)
+        await s.flush()
+        collection = ImportCollection(import_id=imp.id, kind="likes", external_id="likes", title="Likes")
+        s.add(collection)
+        await s.flush()
+        s.add(ImportItem(import_id=imp.id, collection_id=collection.id, external_id="duet", ref="sp:duet",
+                         match="exact", track_id=keep.id, raw_json={"catalog": catalog.model_dump(mode="json")}))
+        await s.flush()
+
+        def migrate(conn):
+            with Operations.context(MigrationContext.configure(conn)):
+                repair = import_module("migrations.versions.30a000000033_restore_import_credits")
+                repair.upgrade()
+                repair.upgrade()
+
+        await (await s.connection()).run_sync(migrate)
+        assert [a.name for a in (await artists.track_credits(s, [keep.id]))[keep.id]] == ["Lead", "Guest"]
+
+
 async def test_localized_release_and_track_names_survive_catalog_results(db, monkeypatch):
     deezer = release("dz", "original", "CHUKICHUKI POKOPOKO-PON", "CHUKICHUKI POKOPOKO-PON", isrc="JP92Q2502623")
     spotify = release("sp", "localized", "ちゅきちゅきポコポコポン", "ちゅきちゅきポコポコポン (feat. 初音ミク)")
