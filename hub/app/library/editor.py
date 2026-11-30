@@ -21,7 +21,7 @@ from app.config import get_settings
 from app.library import tagger
 from app.library.files import main_of, of_track
 from app.library.importer import _move, _write_cover_file, album_reldir, library_abs, lock_library, tagdata_for
-from app.library.layout import unique_path
+from app.library.layout import same_file, unique_path
 from app.matching.normalize import fingerprint
 from app.models import Album, Track, TrackCover, TrackFile, utcnow
 
@@ -79,6 +79,10 @@ async def relocate_track(s: AsyncSession, track: Track, album: Album, *, cover: 
     new_rel = PurePosixPath(new_dir_rel, new_name).as_posix()
     if move and new_rel != file.path and old_abs.is_file():
         dest = library_abs(new_rel)
+        # NTFS may resolve a differently cased album path to the file already there.
+        # Keep the actual location and Navidrome ID when there is no physical move.
+        if same_file(old_abs, dest):
+            return
         if dest.exists():
             dest = unique_path(dest.parent, new_name)
         await asyncio.to_thread(_move, old_abs, dest)

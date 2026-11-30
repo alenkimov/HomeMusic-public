@@ -133,6 +133,46 @@ async def test_reconcile_bootstrap_import_provenance_restart_empty_and_grace(led
         assert (await s.get(NavidromeSync, user.id)).favorites_bootstrapped_at == NOW
 
 
+async def test_linking_a_mirrored_star_keeps_the_imported_like_date(ledger):
+    from app import playlists
+    from app.db import session_scope
+    from app.favorites import project_liked
+    from app.library.files import main_of
+    from app.models import ImportCollection, ImportItem, PlaylistItem
+
+    user, _ = ledger
+    imported_at, mirrored_at, liked_again_at = (NOW - timedelta(days=n) for n in (900, 10, 1))
+    async with session_scope() as s:
+        track = filed_track(artist="Artist", title="Song", fingerprint="artist|song", ref="sp:1", path="song.opus")
+        imp = Import(user_id=user.id, source="spotify", method="session", status="done")
+        s.add_all([track, imp])
+        await s.flush()
+        collection = ImportCollection(import_id=imp.id, external_id="likes", title="Liked", kind="likes", selected=True)
+        s.add(collection)
+        await s.flush()
+        s.add(ImportItem(import_id=imp.id, collection_id=collection.id, external_id="1", position=0,
+                         raw_json={"liked_at": imported_at.isoformat()}, track_id=track.id, ref=track.ref, status="done"))
+        stars = [{"id": "mirrored", "starred": mirrored_at.isoformat()}]
+        await reconcile(s, user, {"song": stars}, now=NOW)
+        await project_liked(s, user.id, stars)
+        playlist = await playlists.liked(s, user.id)
+
+        async def added_at():
+            return (await s.execute(select(PlaylistItem.added_at)
+                                    .where(PlaylistItem.playlist_id == playlist.id))).scalar_one()
+
+        assert await added_at() == imported_at
+        (await main_of(s, track.id)).nd_song_id = "mirrored"
+        await s.flush()
+        await project_liked(s, user.id, stars)
+        assert await added_at() == imported_at
+        target = FavoriteTarget(track_id=track.id)
+        await record(s, user.id, target, False, ts=liked_again_at - timedelta(days=1))
+        await record(s, user.id, target, True, ts=liked_again_at)
+        await project_liked(s, user.id, stars)
+        assert await added_at() == liked_again_at
+
+
 async def test_reconcile_keeps_a_star_named_by_the_current_file(ledger):
     from app.db import session_scope
 

@@ -561,10 +561,7 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
     Returns whether the playlist changed."""
     from app import playlists
     from app.imports.apply import track_of
-    from app.models import PlaylistItem
-    from app.models import naive
-
-    from app.models import TrackFile
+    from app.models import PlaylistItem, TrackFile, naive
 
     p = await playlists.liked(s, user_id)
     inputs = await _liked_inputs(s, user_id, starred)
@@ -573,6 +570,7 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
     p.projected_from = inputs
 
     want: dict[int, datetime] = {}
+    bootstrapped: set[int] = set()
     decided: set[str] = set()  # what the user has decided about themself: an import or a star does not overrule it
     states = list((await snapshot(s, user_id, only="track")).values())
     for st in states:
@@ -583,8 +581,10 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
         track_id = next((int(a[2:]) for a in st.aliases if a.startswith("t:")), None)
         if track_id is None:
             track_id = await _liked_track(s, user_id, st.ref, st.nd_id, st.data)
-        if track_id is not None:
-            want.setdefault(track_id, st.since or st.event.ts)
+        if track_id is not None and track_id not in want:
+            want[track_id] = st.since or st.event.ts
+            if st.event.client == "navidrome" and st.event.context == "favorite:bootstrap":
+                bootstrapped.add(track_id)
     # the imports' liked rows: what is needed of them, not the whole of each (its service record) — a row whose track
     # is known is that track; only one that is not is gone through as a row (`track_of`, which may name it)
     rows = (await s.execute(
@@ -603,7 +603,7 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
     whole = {it.id: it for k in range(0, len(unnamed), 500)
              for it in (await s.execute(select(ImportItem).where(ImportItem.id.in_(unnamed[k:k + 500])))).scalars()}
     for position, (item_id, item_track, item_ref, import_id, liked_at, imported_at) in enumerate(rows):
-        if item_ref and f"ref:{item_ref}" in decided:
+        if item_ref and f"ref:{item_ref}" in decided and item_track not in bootstrapped:
             continue
         if item_track in songs_of:
             track_id, song = item_track, songs_of[item_track]
@@ -613,13 +613,13 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
                 continue
             whole[item_id].track_id = track.id
             track_id, song = track.id, track.nd_song_id
-        if track_id in want or (song and f"nd:{song}" in decided):
+        if track_id not in bootstrapped and (track_id in want or f"t:{track_id}" in decided
+                                             or (song and f"nd:{song}" in decided)):
             continue
-        if f"t:{track_id}" in decided:  # a track known by its name alone has no other name to be decided about by
-            continue
-        # the service lists the newest like first: without its dates the order of the list still holds
+        # The transfer can know when a song was liked before Navidrome first mirrored its star.
+        # Use that date for a bootstrap observation; an actual like or unlike still takes precedence.
         at = naive(parse_time(liked_at)) or imported_at - timedelta(seconds=position)
-        want[track_id] = at
+        want[track_id] = min(want[track_id], at) if track_id in bootstrapped else at
         if import_id == preserve_import_id:
             await record(s, user_id, FavoriteTarget(track_id=track_id), True, ts=min(at, utcnow()), normalize=False,
                          context="import", operation=f"import:{import_id}:liked:{track_id}",
@@ -627,6 +627,10 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
     # the playlist as it is: its rows, not their tracks
     have = list((await s.execute(select(PlaylistItem).where(PlaylistItem.playlist_id == p.id)
                                  .order_by(PlaylistItem.position, PlaylistItem.id))).scalars())
+    for item in have:
+        if item.track_id in bootstrapped:
+            # Discovery of a mirrored star does not change an established date in «Любимое».
+            want[item.track_id] = item.added_at
     if starred is not None:
         songs = {str(x["id"]): parse_time(x.get("starred")) for x in starred if x.get("id")}
         ids = list(songs)

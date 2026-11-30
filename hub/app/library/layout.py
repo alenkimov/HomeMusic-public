@@ -51,6 +51,14 @@ def _split_ext(name: str) -> tuple[str, str]:
     return name, ""
 
 
+def same_file(first: Path, second: Path) -> bool:
+    """Compare existing files using the library filesystem's actual identity rules."""
+    try:
+        return first.samefile(second)
+    except (OSError, ValueError):
+        return False
+
+
 def unique_path(dir: Path, name: str) -> Path:
     """`dir/name`, or `dir/stem (2).ext`, `dir/stem (3).ext`, ... if the name is already taken."""
     candidate = dir / name

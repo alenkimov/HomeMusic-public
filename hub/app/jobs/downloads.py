@@ -13,7 +13,7 @@ import logging
 import shutil
 import unicodedata
 from datetime import date, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from sqlalchemy import func, select, update
@@ -30,7 +30,8 @@ from app.events import bus
 from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_failure, on_retry
 from app.library import files, probe, upgrade
 from app.library.files import main_of
-from app.library.importer import ImportSpec, cleanup_dir, import_file, staging_dir_for
+from app.library.importer import ImportSpec, cleanup_dir, import_file, library_abs, staging_dir_for
+from app.library.layout import same_file
 from app.library.navidrome import admin_client
 from app.library.owned import find_owned, origin, quiet
 from app.library.tracks import has_file
@@ -985,11 +986,20 @@ async def handle_scan(job: Job) -> None:
 
 
 def _same_path(nd_path: str | None, rel: str) -> bool:
-    """Navidrome reports the real path with its music folder prefix (e.g. `/music/Artist/...`)."""
+    """Compare a Navidrome path (which may include its mount prefix) with a Hub library path."""
     if not nd_path:
         return False
-    nd_path, rel = _nfc(nd_path), _nfc(rel)
-    return nd_path == rel or nd_path.endswith("/" + rel)
+    reported, stored = PurePosixPath(nd_path), PurePosixPath(rel)
+    if stored.is_absolute() or not stored.parts or ".." in reported.parts or ".." in stored.parts:
+        return False
+    relative = PurePosixPath(*reported.parts[-len(stored.parts):])
+    if relative.is_absolute():
+        return False
+    if relative == stored:
+        return True
+    # Different spellings can be distinct files on case-sensitive filesystems.
+    return (_nfc(relative.as_posix()).casefold() == _nfc(stored.as_posix()).casefold()
+            and same_file(library_abs(relative), library_abs(stored)))
 
 
 async def link_unlinked(nd) -> int:

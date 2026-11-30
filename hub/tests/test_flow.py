@@ -846,6 +846,53 @@ async def test_a_song_of_the_same_title_album_and_length_is_not_another_files(en
         assert (await s.get(Track, second)).nd_song_id == "ndA"
 
 
+async def test_navidrome_links_another_path_spelling_only_for_the_same_file(env):
+    from app.db import session_scope
+    from app.jobs.downloads import link_unlinked
+    from app.library.importer import library_abs
+    from app.models import Track
+
+    rel = "Kizaru/Album/Song.mp3"
+    alternate = "kizaru/Album/Song.mp3"
+    file, other = library_abs(rel), library_abs(alternate)
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"audio")
+    if not other.exists():  # simulate both spellings reaching the same file on a case-sensitive test host
+        other.parent.mkdir(parents=True)
+        other.hardlink_to(file)
+    tid = await add_unlinked(rel, "Song")
+
+    class Nd:
+        async def search3(self, q, song_count):
+            return {"song": [{"id": "nd-same", "path": "/music/" + alternate}]}
+
+    assert await link_unlinked(Nd()) == 1
+    async with session_scope() as s:
+        assert (await s.get(Track, tid)).nd_song_id == "nd-same"
+
+
+async def test_navidrome_does_not_link_two_distinct_files_with_case_variant_paths(env):
+    from app.jobs.downloads import link_unlinked
+    from app.library.importer import library_abs
+
+    rel = "Kizaru/Album/Song.mp3"
+    alternate = "kizaru/Album/Song.mp3"
+    file, other = library_abs(rel), library_abs(alternate)
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"one")
+    if other.exists():
+        pytest.skip("Case-insensitive filesystem")
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"two")
+    await add_unlinked(rel, "Song")
+
+    class Nd:
+        async def search3(self, q, song_count):
+            return {"song": [{"id": "nd-other", "path": "/music/" + alternate}]}
+
+    assert await link_unlinked(Nd()) == 0
+
+
 async def test_a_track_navidrome_never_finds_stops_the_scans_after_a_few_passes(env):
     from sqlalchemy import func, select
 
