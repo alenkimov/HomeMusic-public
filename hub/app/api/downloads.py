@@ -292,17 +292,6 @@ async def candidate_from_url(url: str, q: TrackQuery) -> Candidate:
         raise HTTPException(400, "Источник отключён")
     try:
         enriched = await provider.enrich(cand)
-        if cand.provider == "hitmos_fm" and not enriched.download_url:
-            # the song page carries the file link in its RSC payload
-            from app.providers.hitmos_fm import parse_rsc_tracks
-
-            html, _ = await provider.fetch_page(f"/song/{cand.provider_id}")  # type: ignore[attr-defined]
-            obj = parse_rsc_tracks(html).get(cand.provider_id) or {}
-            enriched = enriched.model_copy(update={
-                "download_url": obj.get("download"),
-                "artist": obj.get("artist") or enriched.artist,
-                "title": obj.get("title") or enriched.title,
-            })
     except HTTPException:
         raise
     except Exception as e:

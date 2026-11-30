@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useDesktop } from '../lib/desktop';
 import { Icon, type IconName } from './Icon';
@@ -116,12 +116,12 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
   const box = useRef<HTMLDivElement>(null);
   const subBox = useRef<HTMLDivElement>(null);
   // the line whose submenu is open, and where that line is
-  const [sub, setSub] = useState<{ label: string; row: DOMRect } | null>(null);
+  const [sub, setSub] = useState<{ label: string; row: Element } | null>(null);
   const subItem = sub ? items.find((it): it is MenuItemSpec => it !== 'sep' && it.label === sub.label) : undefined;
 
   const openSub = (it: MenuItemSpec, row: Element | null, focus = false) => {
     if (!row) return;
-    setSub({ label: it.label, row: row.getBoundingClientRect() });
+    setSub({ label: it.label, row });
     if (focus) requestAnimationFrame(() => walkable(subBox.current)[0]?.focus());
   };
   const run = (it: MenuItemSpec, row?: Element | null) => {
@@ -193,13 +193,9 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
   if (popover) {
     return (
       <Popover at={at!} label={head.title} box={box} onClose={onClose}
-        wide={items.some((item) => item !== 'sep' && !!item.detail)}>
+        wide={items.some((item) => item !== 'sep' && !!item.detail)}
+        submenu={sub?.row.isConnected && subItem?.submenu ? { row: sub.row, label: subItem.label, box: subBox, content: subItem.submenu(onClose) } : null}>
         {list}
-        {sub && subItem?.submenu && (
-          <SubPanel row={sub.row} parent={box} box={subBox} label={subItem.label}>
-            {subItem.submenu(onClose)}
-          </SubPanel>
-        )}
       </Popover>
     );
   }
@@ -225,26 +221,51 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
   );
 }
 
-/** Keeps a box inside the window: at the point, or as near to it as the window lets. */
-function useFit(box: RefObject<HTMLDivElement | null>, want: (w: number, h: number) => { left: number; top: number }, deps: unknown[]) {
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+type MenuPosition = { left: number; top: number };
+const MENU_GAP = 8;
+const UNMEASURED = { left: -9999, top: 0 };
+
+function useFit(box: RefObject<HTMLDivElement | null>, want: (w: number, h: number) => MenuPosition, anchor?: Element) {
+  const [place, setPlace] = useState<MenuPosition>(UNMEASURED);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const gap = 8;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    const p = want(w, h);
-    setPlace({ left: Math.max(gap, Math.min(p.left, window.innerWidth - w - gap)), top: Math.max(gap, Math.min(p.top, window.innerHeight - h - gap)) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  return place ? { left: place.left, top: place.top } : { left: -9999, top: 0 };
+    const fit = () => {
+      const { offsetWidth: w, offsetHeight: h } = el;
+      const p = want(w, h);
+      const left = Math.max(MENU_GAP, Math.min(p.left, window.innerWidth - w - MENU_GAP));
+      const top = Math.max(MENU_GAP, Math.min(p.top, window.innerHeight - h - MENU_GAP));
+      setPlace((old) => old.left === left && old.top === top ? old : { left, top });
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    if (anchor) observer.observe(anchor);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', fit);
+    };
+  }, [box, want, anchor]);
+  return place;
 }
 
 /** A computer's menu: at the point, kept inside the window, scrolled when it is taller than the window. */
-function Popover({ at, label, box, onClose, children, wide }: { at: MenuAt; label: string; box: RefObject<HTMLDivElement | null>; onClose: () => void; children: ReactNode; wide: boolean }) {
+function Popover({ at, label, box, onClose, children, wide, submenu }: {
+  at: MenuAt;
+  label: string;
+  box: RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  children: ReactNode;
+  wide: boolean;
+  submenu: { row: Element; box: RefObject<HTMLDivElement | null>; label: string; content: ReactNode } | null;
+}) {
   // below the point when it fits, else above it
-  const style = useFit(box, (w, h) => ({ left: at.right ? at.x - w : at.x, top: at.y + h + 8 <= window.innerHeight ? at.y : at.y - h }), [at, wide]);
+  const want = useCallback((w: number, h: number) => ({
+    left: at.right ? at.x - w : at.x,
+    top: at.y + h + MENU_GAP <= window.innerHeight ? at.y : at.y - h,
+  }), [at]);
+  const style = useFit(box, want);
   return createPortal(
     <>
       <div
@@ -266,19 +287,32 @@ function Popover({ at, label, box, onClose, children, wide }: { at: MenuAt; labe
       >
         {children}
       </div>
+      {submenu && <SubPanel row={submenu.row} parent={box} parentPlace={style} box={submenu.box} label={submenu.label}>
+        {submenu.content}
+      </SubPanel>}
     </>,
     document.body,
   );
 }
 
 /** The submenu beside its line: to the right of the menu, to the left when the window ends there. */
-function SubPanel({ row, parent, box, label, children }: { row: DOMRect; parent: RefObject<HTMLDivElement | null>; box: RefObject<HTMLDivElement | null>; label: string; children: ReactNode }) {
-  const style = useFit(box, (w) => {
-    const menu = parent.current?.getBoundingClientRect();
-    const right = (menu?.right ?? row.right) + 4;
-    return { left: right + w <= window.innerWidth - 8 ? right : (menu?.left ?? row.left) - w - 4, top: row.top - 4 };
-  }, [row]);
-  return createPortal(
+function SubPanel({ row, parent, parentPlace, box, label, children }: {
+  row: Element;
+  parent: RefObject<HTMLDivElement | null>;
+  parentPlace: MenuPosition;
+  box: RefObject<HTMLDivElement | null>;
+  label: string;
+  children: ReactNode;
+}) {
+  const want = useCallback((w: number) => {
+    const right = parentPlace.left + (parent.current?.offsetWidth ?? 0) + 4;
+    return {
+      left: right + w <= window.innerWidth - MENU_GAP ? right : parentPlace.left - w - 4,
+      top: row.getBoundingClientRect().top - 4,
+    };
+  }, [row, parent, parentPlace]);
+  const style = useFit(box, want, row);
+  return (
     <div
       ref={box}
       role="menu"
@@ -289,8 +323,7 @@ function SubPanel({ row, parent, box, label, children }: { row: DOMRect; parent:
       onContextMenu={(e) => e.preventDefault()}
     >
       {children}
-    </div>,
-    document.body,
+    </div>
   );
 }
 

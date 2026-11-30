@@ -916,6 +916,68 @@ async def test_navidrome_does_not_link_two_distinct_files_with_case_variant_path
     assert await link_unlinked(Nd()) == 0
 
 
+async def test_navidrome_does_not_bind_a_path_that_changed_during_search(env):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.jobs.downloads import link_unlinked
+    from app.library.importer import lock_library
+    from app.models import TrackFile
+
+    old_path = "Artist/Old/Song.mp3"
+    moved_path = "Artist/New/Song.mp3"
+    track_id = await add_unlinked(old_path, "Song")
+
+    class Nd:
+        async def search3(self, q, song_count):
+            async with session_scope() as s:
+                await lock_library(s)
+                file = await s.scalar(select(TrackFile).where(TrackFile.track_id == track_id))
+                file.path = moved_path
+            return {"song": [{"id": "stale", "path": "/music/" + old_path}]}
+
+    assert await link_unlinked(Nd()) == 0
+    async with session_scope() as s:
+        file = await s.scalar(select(TrackFile).where(TrackFile.track_id == track_id))
+        assert (file.path, file.nd_song_id) == (moved_path, None)
+
+
+@pytest.mark.parametrize("confirmed_target,moved_owner", [(False, False), (True, False), (True, True)])
+async def test_navidrome_checks_the_owner_before_transferring_a_binding(env, confirmed_target, moved_owner):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.jobs.downloads import link_unlinked
+    from app.library.importer import lock_library
+    from app.models import TrackFile
+
+    target_path, owner_path = "Artist/Target/Song.mp3", "Artist/Other/Song.mp3"
+    target = await add_unlinked(target_path, "Target")
+    owner = await add_unlinked(owner_path, "Other track")
+    async with session_scope() as s:
+        file = await s.scalar(select(TrackFile).where(TrackFile.track_id == owner))
+        file.nd_song_id = "nd-song"
+
+    class Nd:
+        async def search3(self, q, song_count):
+            return {"song": [{"id": "nd-song", "path": "/music/" + target_path}]}
+
+        async def get_song(self, song_id):
+            assert song_id == "nd-song"
+            if moved_owner:
+                async with session_scope() as s:
+                    await lock_library(s)
+                    file = await s.scalar(select(TrackFile).where(TrackFile.track_id == owner))
+                    file.path = "Artist/Moved/Song.mp3"
+            return {"path": "/music/" + (target_path if confirmed_target else owner_path)}
+
+    transferred = confirmed_target and not moved_owner
+    assert await link_unlinked(Nd()) == int(transferred)
+    async with session_scope() as s:
+        bound = await s.scalar(select(TrackFile.track_id).where(TrackFile.nd_song_id == "nd-song"))
+        assert bound == (target if transferred else owner)
+
+
 async def test_a_track_navidrome_never_finds_stops_the_scans_after_a_few_passes(env):
     from sqlalchemy import func, select
 

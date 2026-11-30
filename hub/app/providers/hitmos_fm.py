@@ -248,8 +248,16 @@ class HitmosFmProvider:
         return parse_search(html, base)[:limit]
 
     async def enrich(self, c: Candidate) -> Candidate:
-        """No extra details on hitmos.fm: returns a copy marked enriched."""
-        return c.model_copy(update={"enriched": True})
+        if c.download_url:
+            return c.model_copy(update={"enriched": True})
+        html, _ = await self.fetch_page(f"/song/{c.provider_id}")
+        track = parse_rsc_tracks(html).get(c.provider_id, {})
+        return c.model_copy(update={
+            "enriched": True,
+            "download_url": track.get("download"),
+            "artist": track.get("artist") or c.artist,
+            "title": track.get("title") or c.title,
+        })
 
     async def fetch(self, c: Candidate, dest_dir: Path, on_progress: ProgressCb | None = None) -> Path:
         """Download the dwc1 MP3 to `dest_dir/hitmos_fm_<id>.mp3`."""

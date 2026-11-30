@@ -90,6 +90,21 @@ async def test_search_and_fetch(provider, tmp_path):
 
 
 @respx.mock
+async def test_manual_link_uses_the_providers_song_details(provider, monkeypatch):
+    from app.api.downloads import candidate_from_url
+    from app.services import svc
+
+    monkeypatch.setattr(svc, "providers", {"hitmos_fm": provider})
+    respx.get(f"{BASE}/").mock(return_value=httpx.Response(200, text="<html></html>"))
+    url = f"{BASE}/song/9355210"
+    song_page = respx.get(url).mock(return_value=httpx.Response(200, text=fx("search_kino.html")))
+
+    candidate = await candidate_from_url(url, TrackQuery(artist="Другой артист", title="Другой трек"))
+    assert candidate.enriched and song_page.called
+    assert (candidate.artist, candidate.title, candidate.download_url) == ("Кино", "Группа крови", DL)
+
+
+@respx.mock
 async def test_fetch_rejects_non_audio(provider, tmp_path):
     respx.get(DL).mock(return_value=httpx.Response(200, text="<html>nope</html>"))
     c = parse_search(fx("search_kino.html"), BASE)[0]

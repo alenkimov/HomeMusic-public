@@ -24,7 +24,7 @@ class SearchRecentIn(BaseModel):
     link: Annotated[str, StringConstraints(max_length=512, pattern=r"^/")] | None = None
 
     @model_validator(mode="after")
-    def _whole(self) -> "SearchRecentIn":
+    def _whole(self) -> SearchRecentIn:
         if self.kind == "query":
             if len(self.title) < 2:
                 raise ValueError("a query is two characters at least")
@@ -46,8 +46,6 @@ class SearchRecentOut(BaseModel):
 
 class SearchHistoryOut(BaseModel):
     items: list[SearchRecentOut]
-    # «Вы часто ищете»: what was come back to more than once, the most often first
-    frequent: list[SearchRecentOut] = []
 
 
 class LoginIn(BaseModel):

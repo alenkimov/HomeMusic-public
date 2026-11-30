@@ -30,7 +30,7 @@ from app.events import bus
 from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_failure, on_retry
 from app.library import files, probe, upgrade
 from app.library.files import main_of
-from app.library.importer import ImportSpec, cleanup_dir, import_file, library_abs, staging_dir_for
+from app.library.importer import ImportSpec, cleanup_dir, import_file, library_abs, lock_library, staging_dir_for
 from app.library.layout import same_file
 from app.library.navidrome import admin_client
 from app.library.owned import find_owned, origin, quiet
@@ -1005,36 +1005,60 @@ def _same_path(nd_path: str | None, rel: str) -> bool:
 
 
 async def link_unlinked(nd) -> int:
-    """Find Navidrome song ids for files that don't have one yet: search3 by title (else album, artist), the song
-    whose real path is the file's. By the path alone — a song of Navidrome is one file: a song of the same title,
-    album and length is somebody else's as often as not (two artists' «Run Rabbit», singles both), and a file given
-    another's song is drawn, played and liked as that one. Not found yet (Navidrome has not scanned it): the next
-    scan's pass looks again. A song a row of another file still names (a file Navidrome now has at that path) is
-    this file's: the other one is unlinked, to be looked for anew."""
+    """Resolve unlinked files by their full path after a scan."""
     async with session_scope() as s:
-        rows = (await s.execute(select(TrackFile, Track).join(Track, Track.id == TrackFile.track_id)
-                                .where(TrackFile.nd_song_id.is_(None)).limit(500))).all()
-        n = 0
-        for f, t in rows:
-            hit = None
-            # NFC: Navidrome finds nothing by a decomposed title («и» + U+0306 for «й»); its album and artist are
-            # asked next for a title it still can't find
-            for q in dict.fromkeys(_nfc(x) for x in (t.title, t.album, t.artist) if x and x.strip()):
-                try:
-                    res = await nd.search3(q, song_count=100)
-                except Exception as e:
-                    log.warning("search3 failed for track %s: %r", t.id, e)
-                    continue
-                hit = next((x for x in res.get("song", []) if _same_path(x.get("path"), f.path)), None)
-                if hit:
-                    break
+        rows = (await s.execute(
+            select(TrackFile.id, TrackFile.path, Track.id, Track.title, Track.album, Track.artist)
+            .join(Track, Track.id == TrackFile.track_id)
+            .where(TrackFile.nd_song_id.is_(None)).limit(500)
+        )).all()
+
+    n = 0
+    for file_id, path, track_id, title, album, artist in rows:
+        # Navidrome may miss a decomposed title (e.g. «и» + U+0306), so normalize each query to NFC.
+        for q in dict.fromkeys(_nfc(x) for x in (title, album, artist) if x and x.strip()):
+            try:
+                res = await nd.search3(q, song_count=100)
+            except Exception as e:
+                log.warning("search3 failed for track %s: %r", track_id, e)
+                continue
+            hit = next((song for song in res.get("song", []) if song.get("id") and _same_path(song.get("path"), path)), None)
             if hit:
-                await s.execute(update(TrackFile).where(TrackFile.nd_song_id == hit["id"], TrackFile.id != f.id)
-                                .values(nd_song_id=None))
-                f.nd_song_id = hit["id"]
-                await s.flush()
-                n += 1
-        return n
+                n += await _link_navidrome_file(nd, file_id, path, hit["id"], hit["path"])
+                break
+    return n
+
+
+async def _link_navidrome_file(nd, file_id: int, path: str, song_id: str, reported_path: str) -> bool:
+    async with session_scope() as s:
+        known_owner = (await s.execute(
+            select(TrackFile.id, TrackFile.path).where(TrackFile.nd_song_id == song_id)
+        )).one_or_none()
+    if known_owner is not None:
+        if known_owner.id == file_id or _same_path(reported_path, known_owner.path):
+            return False
+        # search3 may have returned an obsolete path. Verify the song directly before transferring its binding.
+        try:
+            reported_path = (await nd.get_song(song_id)).get("path")
+        except Exception as e:
+            log.warning("getSong failed for %s: %r", song_id, e)
+            return False
+        if not _same_path(reported_path, path):
+            return False
+
+    async with session_scope() as s:
+        await lock_library(s)
+        file = await s.get(TrackFile, file_id)
+        if file is None or file.nd_song_id is not None or file.path != path or not _same_path(reported_path, file.path):
+            return False
+        owner = await s.scalar(select(TrackFile).where(TrackFile.nd_song_id == song_id))
+        if owner is not None:
+            if known_owner != (owner.id, owner.path):
+                return False
+            owner.nd_song_id = None
+            await s.flush()
+        file.nd_song_id = song_id
+        return True
 
 
 def _nfc(text: str | None) -> str:

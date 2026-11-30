@@ -108,18 +108,17 @@ scrobbles, legacy_finishes, inferred_launches, inferred_playlist_mixes, reconstr
 
 ## Search and catalog
 History belongs to the authenticated Hub account and is shared by browser sessions and the app's embedded PWA.
-It keeps the latest 30 distinct queries (case-insensitive Unicode comparison), newest first; repeating a query
-moves it to the top and updates its spelling. The PWA records debounced queries independently of cached search
-results and the selected search tab. It shows 8 initially; «Показать ещё» below the list expands the rest.
+«Недавнее» shows up to 30 entries, newest first. It includes queries submitted with Enter and results opened by
+the user. Repeating a query (case-insensitive Unicode comparison) or reopening a result moves it to the top.
 History reads bypass client caches (`Cache-Control: no-store`). Saving and clearing commit before emitting
 `search_history` to that user's sessions; clients refetch on that event, reconnect and resume.
 The old unscoped `hm.recentSearches` localStorage key is not imported into an account: its owner is unknown.
 
 | Method | Path | Body → Response |
 |---|---|---|
-| GET | `/api/search/history` | → `SearchHistoryOut {queries: [string]}` (at most 30) |
-| POST | `/api/search/history` | `SearchHistoryIn {query}` → `{ok}`; trimmed, 2–512 characters, otherwise `422` |
-| DELETE | `/api/search/history` | → `{ok}`; clears only the current account's recent queries on every device |
+| GET | `/api/search/history` | → `SearchHistoryOut {items: SearchRecentOut[]}` (at most 30) |
+| POST | `/api/search/history` | `SearchRecentIn {kind?, title, subtitle?, ref?, cover_url?, link?}` → `{ok}`. A query has a 2–512 character title. Tracks, albums and artists require a reference. |
+| DELETE | `/api/search/history?key=` | → `{ok}`. Removes one entry by key. With no key, clears the account's history. |
 
 | Method | Path | Response |
 |---|---|---|

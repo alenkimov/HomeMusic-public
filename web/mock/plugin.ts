@@ -2,13 +2,13 @@
 // In-memory state, fake download progress and assistant pipeline, SSE on /api/events.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
-import type { FavoriteSubject, FavoriteTarget } from '../src/api/types.ts';
+import type { FavoriteSubject, FavoriteTarget, SearchRecent } from '../src/api/types.ts';
 import { insightsMock } from './insights.ts';
 
 type Json = Record<string, unknown>;
 
 const now = () => new Date().toISOString();
-let searchHistory: string[] = [];
+let searchHistory: SearchRecent[] = [];
 // `size` only shows in the address (the real Hub has 1000 px and 250 px covers): lists must ask for the small one
 const cover = (seed: string, size = 1000) => `/mock-cover/${encodeURIComponent(seed)}.svg?size=${size}`;
 
@@ -1054,19 +1054,34 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
   if (p === '/api/search/history') {
     if (m === 'POST') {
       const b = await readJson(req);
-      const q = typeof b.query === 'string' ? b.query.trim() : '';
-      if (q.length < 2 || q.length > 512) return send(res, 422, { detail: 'Запрос — от 2 до 512 символов' }), true;
-      searchHistory = [q, ...searchHistory.filter((v) => v.toLowerCase() !== q.toLowerCase())].slice(0, 30);
+      const kind = b.kind ?? 'query';
+      const title = typeof b.title === 'string' ? b.title.trim() : '';
+      const ref = kind !== 'query' && typeof b.ref === 'string' ? b.ref.trim() : null;
+      if (kind !== 'query' && kind !== 'track' && kind !== 'album' && kind !== 'artist') {
+        return send(res, 422, { detail: 'Неверный тип записи истории поиска' }), true;
+      }
+      if (title.length < (kind === 'query' ? 2 : 1) || title.length > 512 || (kind !== 'query' && !ref)) {
+        return send(res, 422, { detail: 'Неверная запись истории поиска' }), true;
+      }
+      const key = kind === 'query' ? `q:${title.toLowerCase()}` : `${kind}:${ref}`;
+      const item: SearchRecent = {
+        key, kind, title, ref,
+        subtitle: ref && typeof b.subtitle === 'string' ? b.subtitle : null,
+        cover_url: ref && typeof b.cover_url === 'string' ? b.cover_url : null,
+        link: ref && typeof b.link === 'string' && b.link.startsWith('/') ? b.link : null,
+      };
+      searchHistory = [item, ...searchHistory.filter((recent) => recent.key !== key)].slice(0, 300);
       emit('search_history', {});
       return send(res, 200, { ok: true }), true;
     }
     if (m === 'DELETE') {
-      searchHistory = [];
+      const key = url.searchParams.get('key');
+      searchHistory = key === null ? [] : searchHistory.filter((recent) => recent.key !== key);
       emit('search_history', {});
       return send(res, 200, { ok: true }), true;
     }
     res.setHeader('Cache-Control', 'no-store');
-    return send(res, 200, { queries: searchHistory }), true;
+    return send(res, 200, { items: searchHistory.slice(0, 30) }), true;
   }
   const scope = p === '/api/search/stream' ? url.searchParams.get('scope') ?? 'catalog' : null;
   if (p === '/api/search' || scope === 'catalog') {

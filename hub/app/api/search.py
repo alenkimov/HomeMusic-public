@@ -63,7 +63,6 @@ ROW_LIMIT = 12  # artists and albums: one horizontal row each
 TRACK_PAGE = 25  # tracks: the first page, then more as the list is scrolled (GET /api/search/tracks)
 HISTORY_LIMIT = 30  # the lines of «Недавнее» that are shown
 HISTORY_KEPT = 300
-FREQUENT_LIMIT = 8
 SearchScope = Literal["catalog", "sources", "reuploads"]
 
 
@@ -83,11 +82,7 @@ async def search_history(response: Response, user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
     response.headers["Cache-Control"] = "no-store"
     rows = (await s.execute(_recent_queries(user.id).limit(HISTORY_LIMIT))).scalars()
-    often = (await s.execute(
-        select(SearchHistory).where(SearchHistory.user_id == user.id, SearchHistory.times > 1)
-        .order_by(SearchHistory.times.desc(), SearchHistory.searched_at.desc(), SearchHistory.key).limit(FREQUENT_LIMIT)
-    )).scalars()
-    return SearchHistoryOut(items=[_recent_out(r) for r in rows], frequent=[_recent_out(r) for r in often])
+    return SearchHistoryOut(items=[_recent_out(r) for r in rows])
 
 
 @router.post("/history", response_model=dict[str, bool])
@@ -103,8 +98,7 @@ async def remember_search(body: SearchRecentIn, user: User = Depends(current_use
     )
     await s.execute(stmt.on_conflict_do_update(
         index_elements=[SearchHistory.user_id, SearchHistory.key],
-        set_={**{c: getattr(stmt.excluded, c) for c in ("kind", "title", "subtitle", "ref", "cover_url", "link", "searched_at")},
-              "times": SearchHistory.times + 1},
+        set_={c: stmt.excluded[c] for c in ("kind", "title", "subtitle", "ref", "cover_url", "link", "searched_at")},
     ))
     keep = _recent_queries(user.id).limit(HISTORY_KEPT).with_only_columns(SearchHistory.key)
     await s.execute(delete(SearchHistory).where(
