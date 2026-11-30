@@ -1,4 +1,4 @@
-"""«Умное перемешивание» (MIXES.md 8): a playlist or «Любимое» played shuffled, with recommendations "in the
+"""«Умное перемешивание»: a playlist or «Любимое» played shuffled, with recommendations "in the
 mood of the playlist" put between its own songs — Spotify's Smart Shuffle.
 
 - The Hub keeps all the logic, the clients only show. `start` gets the context (`playlist:<Navidrome id>` or

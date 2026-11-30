@@ -248,7 +248,6 @@ async def test_register_with_invite(env):
         # the code is spent
         r = await c.post("/api/auth/register", json={"code": inv["code"], "username": "anna2", "password": "secret1"})
         assert r.status_code == 400
-        # a regular user is not an admin
         assert (await c.get("/api/admin/invites")).status_code == 403
         assert (await c.get("/api/admin/users")).status_code == 403
     listed = (await env["admin"].get("/api/admin/invites")).json()

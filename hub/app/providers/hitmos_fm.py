@@ -1,4 +1,4 @@
-"""rus.hitmos.fm provider (PLAN.md 3.3, fallback): Next.js site, MP3 links live in the RSC payload.
+"""rus.hitmos.fm provider (fallback): Next.js site, MP3 links live in the RSC payload.
 
 Track objects in the `self.__next_f.push([1, "..."])` payload look like
 `{"id": 9355210, "title", "artist", "duration": 287, "play": "https://plc1.hitmos.fm/<b64>.mp3",

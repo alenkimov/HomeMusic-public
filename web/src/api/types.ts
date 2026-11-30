@@ -1514,7 +1514,7 @@ export interface HealthOut {
   today?: ISODate | null;
 }
 
-// --- listening data (MIXES.md 3.2) -----------------------------------------------------------------
+// --- listening data -----------------------------------------------------------------
 
 export type PlayKind = 'start' | 'progress' | 'interrupted' | 'error' | 'skip' | 'finish' | 'like' | 'unlike' | 'dislike' | 'undislike';
 
@@ -1545,13 +1545,13 @@ export interface PlayEventIn {
   /** the page the list was started on (`/playlist/12`): «История» names the list by it */
   page?: string | null;
   client: string;
-  /** analytics only (INSIGHTS.md 6.5): one id for every event of a launched list (`wave:<id>` for a wave) */
+  /** analytics only: one id for every event of a launched list (`wave:<id>` for a wave) */
   launch_id?: string | null;
   /** where the list was launched: `mix_page`, `mix_page_track`, `album`, `search`, `wave`… */
   launch_origin?: LaunchOrigin | null;
 }
 
-/** Where in the interface a list or a wave was launched (INSIGHTS.md 6.3, 6.5): `^[a-z][a-z0-9_]*$`, ≤ 32. */
+/** Where in the interface a list or a wave was launched: `^[a-z][a-z0-9_]*$`, ≤ 32. */
 export type LaunchOrigin = string;
 
 export interface PlayEventsOut {
@@ -1588,7 +1588,7 @@ export interface DislikeOut {
   artist_names?: string[];
 }
 
-// --- «Микс дня» and the taste (MIXES.md 6) ----------------------------------------------------------
+// --- «Микс дня» and the taste ----------------------------------------------------------
 
 export type MixMode = 'normal' | 'favorites' | 'discover';
 
@@ -1742,7 +1742,7 @@ export interface TasteOnboardingOut {
   source: 'server' | 'chart' | 'search';
 }
 
-// «Моя волна» (MIXES.md 7, hub/API.md «Моя волна»)
+// «Моя волна» (hub/API.md «Моя волна»)
 
 /** What a wave starts from («Волна по треку»): one of them. */
 export interface WaveSeedIn {
@@ -1780,7 +1780,7 @@ export interface WaveTrackOut extends TrackOut {
   sim?: number | null;
 }
 
-// «Умное перемешивание» (MIXES.md 8, hub/API.md «Умное перемешивание»)
+// «Умное перемешивание» (hub/API.md «Умное перемешивание»)
 
 export interface SmartStartIn {
   /** `liked` or `playlist:<Navidrome id>` */

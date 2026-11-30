@@ -1,4 +1,4 @@
-"""ffprobe/ffmpeg wrappers: file info, silence detection and post-download checks (PLAN.md 8.3)."""
+"""ffprobe/ffmpeg wrappers: file info, silence detection and post-download checks."""
 
 from __future__ import annotations
 

@@ -16,7 +16,7 @@ def test_what_is_behind_is_told_by_what_is_installed_now(monkeypatch):
         {"name": "yt-dlp", "installed": "2026.10.26", "latest": "2026.11.23", "why": "…"},
         {"name": "spotapi", "installed": "2.1.0", "latest": "2.1.3", "why": "…"},
         {"name": "yt-dlp-ejs", "installed": "0.8.0", "latest": None, "why": "…"},  # not asked
-        {"name": "bgutil-ytdlp-pot-provider", "installed": None, "latest": "2.0.2", "why": "…"},  # not installed
+        {"name": "bgutil-ytdlp-pot-provider", "installed": None, "latest": "2.0.2", "why": "…"},
         {"name": "HomeMusic", "installed": "2026.11.9", "latest": "2026.11.10", "why": "…"},
     ]}
     assert [(i["name"], i["installed"], i["latest"]) for i in updates.outdated(state)] == [

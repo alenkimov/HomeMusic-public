@@ -5,7 +5,7 @@ import { routeContext } from './plays';
 import { toast, toastError } from './ui';
 import { keep as keepChange, onDropped, onSettled, waiting, waits } from './outbox';
 
-/** «Не нравится» (MIXES.md 3.2): tracks and artists the user doesn't want in mixes and «Моя волна» — set here, in the
+/** «Не нравится»: tracks and artists the user doesn't want in mixes and «Моя волна» — set here, in the
  * app, or moved over with the dislikes of a Yandex import (`GET /api/dislikes`). A track is known by its catalog
  * ref and/or its Navidrome song; the Hub fills in the other id where it can. Marking shows a toast with «Отменить». */
 

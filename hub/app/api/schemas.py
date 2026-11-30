@@ -326,7 +326,7 @@ class TrackEditOut(BaseModel):
     # a song of a catalog: its artists are the catalog's (renamed as an artist, on their page); else they are
     # changed in «Исполнители»
     from_catalog: bool = False
-    last_by: str | None = None  # who changed it last
+    last_by: str | None = None
     last_at: datetime | None = None
     own_cover: bool = False
     cover_url: str | None = None
@@ -1268,10 +1268,10 @@ class HealthOut(BaseModel):
                                "listening_checkpoints_v1", "launch_events_v1", "wave_origin_v1", "smart_shuffle_v1"]
 
 
-# --- listening data (MIXES.md 3.2) -------------------------------------------------------------------------------
+# --- listening data -------------------------------------------------------------------------------
 
 PlayKind = Literal["start", "progress", "interrupted", "error", "skip", "finish", "like", "unlike", "dislike", "undislike"]
-# where in the interface a wave or a list was launched (INSIGHTS.md 6.3, 6.5): a code, unknown ones are kept as sent
+# where in the interface a wave or a list was launched: a code, unknown ones are kept as sent
 ORIGIN_PATTERN = r"^[a-z][a-z0-9_]*$"
 
 
@@ -1504,7 +1504,7 @@ class TasteArtistsIn(BaseModel):
     artist_refs: list[str] = Field(min_length=1, max_length=50)
 
 
-# --- «Моя волна» (MIXES.md 7) ---------------------------------------------------------------------------------------
+# --- «Моя волна» ---------------------------------------------------------------------------------------
 
 
 class WaveSeedIn(BaseModel):
@@ -1527,7 +1527,7 @@ class WaveSeedIn(BaseModel):
 class WaveStartIn(BaseModel):
     seed: WaveSeedIn | None = None  # none: the user's own wave, from the taste profile
     mode: MixMode | None = None  # the familiar share, as a mix's; none — the user's mix mode
-    # analytics only (INSIGHTS.md 6.3): where it was started (`home_card`, `track_menu`... `restart`), the client
+    # analytics only: where it was started (`home_card`, `track_menu`... `restart`), the client
     # ("pwa", "pwa-app", "app/<version>"), the session the app makes again after a 404
     origin: str | None = Field(default=None, max_length=32, pattern=ORIGIN_PATTERN)
     client: str | None = Field(default=None, min_length=1, max_length=32)
@@ -1568,7 +1568,7 @@ class WaveOut(BaseModel):
     recorded: PlayEventsOut | None = None  # what became of `played` (next only)
 
 
-# --- smart shuffle (MIXES.md 8) ------------------------------------------------------------------------------------
+# --- smart shuffle ------------------------------------------------------------------------------------
 
 
 class SmartStartIn(BaseModel):
@@ -1631,7 +1631,7 @@ class SmartAddOut(BaseModel):
     playlist_id: str | None = None
 
 
-# --- admin insights (INSIGHTS.md 7; read-only, admin only). Aggregate blocks stay dicts: their keys are in API.md.
+# --- admin insights (read-only, admin only). Aggregate blocks stay dicts: their keys are in API.md.
 
 
 class InsightsTrackName(BaseModel):

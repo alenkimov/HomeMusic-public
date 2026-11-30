@@ -1,4 +1,4 @@
-"""OpenAI-compatible LLM client (PLAN.md 3.6, 8.5.1, 8.5.6): OpenRouter by default, any `base_url` + `model` works.
+"""OpenAI-compatible LLM client: OpenRouter by default, any `base_url` + `model` works.
 
 Structured output is obtained by a forced tool call. Providers that ignore tool calling (some local models) get two
 fallbacks: `response_format=json_schema`, then a plain "return only JSON" instruction with the first JSON object

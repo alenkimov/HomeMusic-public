@@ -1,4 +1,4 @@
-"""Names of tracks without the network (INSIGHTS.md 7.4): what the Hub already has locally, in order of trust."""
+"""Names of tracks without the network: what the Hub already has locally, in order of trust."""
 from __future__ import annotations
 
 from collections.abc import Iterable

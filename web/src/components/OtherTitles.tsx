@@ -11,7 +11,6 @@ const sources: Record<string, string> = { renamed: 'прежнее', file: 'из
  * main one; added by hand or kept from before, a name can be taken away. */
 export function OtherTitles({ subject, main, names, readOnly, busy, maxLength, onChoose, onAdd, onRemove }: {
   subject: 'трек' | 'альбом';
-  /** the name it has now */
   main: string;
   names?: AlternateNameOut[];
   readOnly?: boolean;

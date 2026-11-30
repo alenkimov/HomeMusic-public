@@ -1,4 +1,4 @@
-"""Statistics of a period (INSIGHTS.md 5, 7.6 `/listening`, `/overview`). Counted listens follow
+"""Statistics of a period (`/listening`, `/overview`). Counted listens follow
 `listening_summary` exactly; days and hours are local (`Settings.timezone`)."""
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def _gen_block(offered: Counter, matched: list[tuple[str, Attempt]], liked: Coun
 
 def _adopted(h: History, kind: str, inside) -> int:
     """Tracks first heard from a mix / the wave in the period that got an own ♥ or ≥ 2 listens in self-chosen
-    contexts afterwards (INSIGHTS.md 5)."""
+    contexts afterwards."""
     first: dict[str, Attempt] = {}
     for a in h.attempts:
         if a.heard_at is not None and a.key not in first:

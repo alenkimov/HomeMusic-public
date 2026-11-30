@@ -630,7 +630,7 @@ function wavePick(w: { played: string[]; skipped: Set<string> }, queued: string[
   return out;
 }
 
-// «Умное перемешивание» (MIXES.md 8): the order of a list's own songs and recommendations between them — one after
+// «Умное перемешивание»: the order of a list's own songs and recommendations between them — one after
 // every 3 own songs (every 2 in a list of 15 or fewer), as the Hub does it; «−» hides a track for the list, «+» adds it
 const SMART_AHEAD = 3;
 const smartSessions = new Map<string, { context: string; own: string[]; artistOf: Map<string, string>; filled: Map<number, string>; used: Set<string>; skipped: Set<string> }>();

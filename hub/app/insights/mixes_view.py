@@ -1,4 +1,4 @@
-"""«Микс дня» for the admin (INSIGHTS.md 7.6): the funnel from `stats_json` as the build wrote it, the songs with
+"""«Микс дня» for the admin: the funnel from `stats_json` as the build wrote it, the songs with
 their score parts and what became of them. Old mixes without the stage-1 fields show `null`, never a recount."""
 from __future__ import annotations
 

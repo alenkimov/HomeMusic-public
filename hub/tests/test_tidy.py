@@ -154,7 +154,6 @@ async def test_a_decision_is_put_back_for_review(env):
     a, b = await _open(c, "names")
     assert (await c.post(f"/api/tidy/proposals/{a['id']}/accept")).status_code == 200
     assert (await c.post(f"/api/tidy/proposals/{b['id']}/reject")).status_code == 200
-    # the journal has both: what was accepted and what was rejected
     assert {x["id"]: x["state"] for x in (await c.get("/api/tidy/journal")).json()} == {a["id"]: "accepted", b["id"]: "rejected"}
 
     # accepted: undone, and a question again

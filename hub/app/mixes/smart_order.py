@@ -1,4 +1,4 @@
-"""The pure rules of the smart shuffle (MIXES.md 8): the order of the playlist's own songs and where the
+"""The pure rules of the smart shuffle: the order of the playlist's own songs and where the
 recommendations go. No database, no network — everything here is a function of its arguments.
 
 - «Fewer repeats» (Spotify's engineering blog, 2025): several random orders are made, each is given a staleness

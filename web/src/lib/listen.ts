@@ -29,7 +29,7 @@ import { flushOutbox, waits } from './outbox';
  * When music is already playing, the requested track starts muted on a second, reusable element. Only when it
  * can actually play does it take over. `play()` is still called within the tap whenever possible for Safari.
  *
- * What plays here is reported to the Hub for mixes (`lib/plays.ts`, MIXES.md 3.2): `start` once sound plays, then
+ * What plays here is reported to the Hub for mixes (`lib/plays.ts`): `start` once sound plays, then
  * `finish` (played to its end, or left after ≥ 90 %) or `skip` (left earlier: another track, the player closed),
  * with the screen the list was started from. */
 
@@ -331,7 +331,7 @@ window.addEventListener('pageshow', (event) => {
 /** The screen the playing list was started from. */
 let listPage = '';
 let listContext = 'other';
-/** The launch of the playing list: its tracks' events carry it (INSIGHTS.md 6.5). */
+/** The launch of the playing list: its tracks' events carry it. */
 let listLaunch: Launch = newLaunch(listContext);
 /** Which list was last started — another one each time the listener starts something: a thing that answers later
  * (a wave being picked) can tell it is no longer wanted. */
@@ -1424,7 +1424,6 @@ export function markOwn(ref: string) {
   set({ queue, track: queue[state.index] ?? state.track });
 }
 
-/** off → all → one → off. */
 export function cycleRepeat() {
   setModes({ repeat: state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off' });
   prefetchNext();

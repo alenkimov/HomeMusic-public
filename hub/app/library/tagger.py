@@ -1,4 +1,4 @@
-"""Audio tag writing/reading with mutagen (PLAN.md 8.4).
+"""Audio tag writing/reading with mutagen.
 
 All functions here are synchronous (file I/O + CPU); async callers wrap them in `asyncio.to_thread`.
 

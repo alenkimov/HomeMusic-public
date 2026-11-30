@@ -11,7 +11,7 @@ import { tastePath } from './taste';
 import { toast, toastError } from './ui';
 import { hubReachable, onHubBack, onHubReach } from './reach';
 
-/** «Моя волна» (MIXES.md 7): an endless stream the Hub picks for the user, 5 tracks at a time
+/** «Моя волна»: an endless stream the Hub picks for the user, 5 tracks at a time
  * (`POST /api/wave/start`, then `POST /api/wave/{id}/next`).
  *
  * The page's own mini player plays it (`lib/listen.ts`, context `wave:<id>`): each time a wave track starts, and after a ♥ of one, the events since the
@@ -180,7 +180,7 @@ function playFromReserve(s: Session): boolean {
 }
 
 /** Starts the user's own wave, or one from a track or an artist («Волна по треку»). `origin` — where it was started
- * (INSIGHTS.md 6.3: analytics only, the Hub keeps it with the session). */
+ * (analytics only, the Hub keeps it with the session). */
 export async function startWave(seed: WaveSeedIn | null | undefined, origin: WaveOrigin): Promise<boolean> {
   if (starting !== null) return false;
   if (!seed && !hubReachable()) {

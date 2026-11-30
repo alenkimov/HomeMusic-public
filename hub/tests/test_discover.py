@@ -37,7 +37,7 @@ async def test_only_the_unknown_and_the_little_known_first(monkeypatch):
         cand(7, "Ноунейм", pos=2, artist_ref="dz:a2", title="Вторая"),  # the second track of an artist
         b.Cand(track=known(50, "Слышанный").track, gens={"ytm_radio": 0}),  # heard
         cand(8, "Был На Прошлой Неделе"),          # in an earlier issue
-        cand(9, "Дуэт", title="Песня (Live)"),     # a live version
+        cand(9, "Дуэт", title="Песня (Live)"),
         cand(10, "Никто"),                         # nobody listens to: a stray upload, most likely
         cand(11, "Слышанный", title="Другая"),     # another track of an artist the profile knows
     ]

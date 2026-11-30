@@ -215,7 +215,7 @@ export function fmtUsd(v: number): string {
   return `$${v.toFixed(2)}`;
 }
 
-// --- admin insights (INSIGHTS.md 5): the codes of the API, labelled here ------------------------------------------
+// --- admin insights: the codes of the API, labelled here ------------------------------------------
 
 /** A whole number the Russian way: "1 204". */
 export const fmtNum = (n?: number | null): string => (n == null ? '—' : Math.round(n).toLocaleString('ru-RU'));

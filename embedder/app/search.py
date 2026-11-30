@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-# MIXES.md, section 5: sim = cos(to the positive center) − 0.5·cos(to the negative center)
+# sim = cos(to the positive center) − 0.5·cos(to the negative center)
 NEG_WEIGHT = 0.5
 
 

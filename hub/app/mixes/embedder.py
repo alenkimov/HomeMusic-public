@@ -1,4 +1,4 @@
-"""Client of the `embedder` service (MIXES.md 4.2): audio vectors of library songs and catalog candidates.
+"""Client of the `embedder` service: audio vectors of library songs and catalog candidates.
 
 Keys: `nd:<song_id>` for a library song (its file, `path` relative to the library), a catalog `ref` (`dz:…`) for a
 track known by its Deezer preview. The service did not answer — `EmbedderDown`: mixes are built without the audio

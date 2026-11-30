@@ -19,7 +19,7 @@ def unit(v: np.ndarray) -> np.ndarray | None:
 
 @dataclass(frozen=True)
 class Axes:
-    """Two principal axes of a set of centered vectors (for the 2D map, MIXES.md 4.2 `/v2/project`)."""
+    """Two principal axes of a set of centered vectors (for the 2D map, `/v2/project`)."""
     mean: np.ndarray
     axes: np.ndarray  # (dim, 2)
     explained: tuple[float, float]

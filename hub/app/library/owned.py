@@ -165,7 +165,6 @@ async def find_owned(
     return None
 
 
-# the track has a file (`Track.path` is the path of its newest one)
 HAS_FILE = Track.path.is_not(None)
 
 

@@ -85,7 +85,7 @@ class GpuBusy(RuntimeError):
 
 def pick_device(settings: Settings, free_mb=gpu_free_mb) -> str:
     """cuda | cpu as set; auto — the GPU when it has min_free_gpu_mb free, else GpuBusy. No fallback to CPU:
-    there the model needs ~6 GB of RAM and is 50× slower (MIXES.md 4.2), and the RAM is shared with Windows."""
+    there the model needs ~6 GB of RAM and is 50× slower, and the RAM is shared with Windows."""
     import torch
 
     if settings.device in ("cpu", "cuda"):
@@ -173,7 +173,7 @@ def _without_autocast(fn):
 class MuQMuLan:
     """OpenMuQ/MuQ-MuLan-large, 24 kHz. A song is cut into 10-second clips; clips of the whole batch go through
     the audio tower together and a song's vector is the mean of its clips. Weights stay fp32 (as the model's README
-    advises); on the GPU the audio tower runs under fp16 autocast (EMBEDDER_PRECISION) — MIXES.md 4.2."""
+    advises); on the GPU the audio tower runs under fp16 autocast (EMBEDDER_PRECISION)."""
 
     dim = 512
     sr = 24000

@@ -55,7 +55,6 @@ async def test_an_album_of_one_s_own_has_every_name_put_right_and_its_artists_ch
     assert ([a["name"] for a in lines[morning]["artists"]], [a["name"] for a in lines[morning]["feat"]]) == (
         ["Кирилл", "Друзья"], ["Ваня"])  # the guest stays
 
-    # a track's own artists and guests
     r = await c.put(f"/api/library/tracks/{night}/artists", json={"artists": [{"id": kirill}], "feat": [{"name": "Ваня"}]})
     assert r.status_code == 200, r.text
     info = (await c.get("/api/library/track-edit", params={"track_id": night})).json()

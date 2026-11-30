@@ -235,7 +235,6 @@ def test_write_read_roundtrip(audio_file: Path) -> None:
     assert r["has_cover"] is True
     assert r["duration_s"] == pytest.approx(3.0, abs=0.15)
     assert read_cover(audio_file) == t.cover
-    # full TagData survives a round trip
     assert TagData(**read_tag_fields(audio_file)) == t
 
 

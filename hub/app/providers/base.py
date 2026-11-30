@@ -1,4 +1,4 @@
-"""Download provider interface (PLAN.md 8.2)."""
+"""Download provider interface."""
 
 from __future__ import annotations
 

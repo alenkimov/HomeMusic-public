@@ -1,4 +1,4 @@
-"""HTTP API of the embedder (MIXES.md, section 4.2). Reachable only inside the compose network."""
+"""HTTP API of the embedder. Reachable only inside the compose network."""
 
 import asyncio
 import contextlib

@@ -1,4 +1,4 @@
-"""Candidate filtering, ranking and auto/confirm classification (PLAN.md 8.3, 8.5.3)."""
+"""Candidate filtering, ranking and auto/confirm classification."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""«Микс дня» and the taste onboarding (MIXES.md 6, 8): see app/mixes/."""
+"""«Микс дня» and the taste onboarding: see app/mixes/."""
 
 from __future__ import annotations
 

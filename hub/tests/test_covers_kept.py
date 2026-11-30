@@ -41,7 +41,7 @@ async def test_an_album_keeps_one_picture_once_the_better_and_another_beside(env
     got = (await c.get("/api/library/covers", params={"album_id": album_id})).json()["variants"]
     assert len(got) == 1 and got[0]["width"] == 900 and got[0]["main"]
     assert {x["source"] for x in got[0]["sources"]} >= {"upload", "search"}
-    assert (await put(picture(500, "darkgreen", "yellow"), "upload")).status_code == 200  # another picture
+    assert (await put(picture(500, "darkgreen", "yellow"), "upload")).status_code == 200
     got = (await c.get("/api/library/covers", params={"album_id": album_id})).json()["variants"]
     assert [(v["width"], v["main"]) for v in got] == [(500, True), (900, False)]
     navy = got[1]["id"]

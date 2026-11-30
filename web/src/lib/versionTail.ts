@@ -20,7 +20,6 @@ function tail(title: string): [string, string] | null {
   return [title.slice(0, m.index).trimEnd(), said];
 }
 
-/** [the name, its version or null] */
 export function splitVersion(title: string, said?: string | null): [string, string | null] {
   let name = title.trim();
   const parts: string[] = [];

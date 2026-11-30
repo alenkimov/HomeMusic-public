@@ -11,7 +11,7 @@ import { tastePicked } from '../lib/taste';
 import { attempt, toast } from '../lib/ui';
 import { startWave } from '../lib/wave';
 
-/** «Кого вы слушаете?» (MIXES.md 6.4): the page where a listener says whom they listen to. A newcomer comes here from
+/** «Кого вы слушаете?»: the page where a listener says whom they listen to. A newcomer comes here from
  * the button of «Моя волна» and from «Микс дня» — neither has anything to start from until a few artists are picked
  * (`lib/taste.ts`); anyone may come back and change the picks. The page of «Микс дня» itself is a list of «Для вас»
  * (`pages/ForYou.tsx`). */
@@ -120,7 +120,7 @@ export function TastePage() {
   };
 
   const left = PICK_MIN - picked.size;
-  const mapped = view === 'map' && !!center && !dq; // the map is on screen
+  const mapped = view === 'map' && !!center && !dq;
   const rows = dq || mapped ? [] : alike.filter((r) => r.artists?.length).slice(0, ROWS);
   const title = res.data?.source === 'server' ? 'Слушают на этом сервере' : res.data?.source === 'chart' ? 'Популярное' : null;
   return (

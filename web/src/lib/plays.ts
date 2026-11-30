@@ -3,7 +3,7 @@ import type { FavoriteTarget, LaunchOrigin, PlayEventIn, PlayKind } from '../api
 import { canSendPlayEvent, typedFavoritesSupported } from './capabilities';
 import { hubFetch, onHubBack } from './reach';
 
-/** Listening events for mixes and «Моя волна» (MIXES.md 3.2): what the page's own player plays, skips and plays to
+/** Listening events for mixes and «Моя волна»: what the page's own player plays, skips and plays to
  * the end, and ♥ / «Не нравится» set here. They gather for a few seconds and go to the Hub in one batch
  * (`POST /api/plays/events`); a batch that didn't get through waits in local storage and goes with the next one
  * (each event has its own id, so a batch sent twice is stored once). */
@@ -89,7 +89,7 @@ export function routeContext(): string {
   return 'other';
 }
 
-/** One launched list (INSIGHTS.md 6.5): every event of its tracks carries the same `launch_id`; `origin` — where it
+/** One launched list: every event of its tracks carries the same `launch_id`; `origin` — where it
  * was launched. Analytics only: the taste profile never reads them. */
 export interface Launch {
   id: string;

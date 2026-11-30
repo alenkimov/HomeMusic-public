@@ -1,4 +1,4 @@
-"""The taste map for the admin (INSIGHTS.md 8.2): the user's songs, the songs of a mix and of a wave session in the
+"""The taste map for the admin: the user's songs, the songs of a mix and of a wave session in the
 sound space (MuQ-MuLan), flattened by the embedder (`/v2/project`: no model load, no embedding). Two layouts: the
 PCA coordinates `x, y` and the «Грани» layout `fx, fy` that the Hub draws from the cosines to the facets."""
 from __future__ import annotations

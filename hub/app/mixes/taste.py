@@ -1,4 +1,4 @@
-"""The taste profile of a user (MIXES.md 5): what they listen to, like, download and dislike.
+"""The taste profile of a user: what they listen to, like, download and dislike.
 
 - Weights (M4, 2026-10-23): own ♥ +1, played to the end +2, skipped before 30 s −1, «Не нравится» −5; a skip after
   30 s — up to +2 by how much of the rest was heard, rising slowly at first and steeply near the end (`skip_weight`);

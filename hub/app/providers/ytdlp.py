@@ -1,4 +1,4 @@
-"""yt-dlp provider: YouTube Music / YouTube search and audio download (PLAN.md 3.4, 8.2).
+"""yt-dlp provider: YouTube Music / YouTube search and audio download.
 
 yt-dlp is synchronous, so every call runs in a worker thread with its own `YoutubeDL` instance
 (instances are not thread-safe). YouTube needs a JS runtime (Deno 2.3+ / Node 22+) for its player

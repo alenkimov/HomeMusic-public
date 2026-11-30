@@ -1,4 +1,4 @@
-"""On-disk library layout (PLAN.md 6.3): safe path components and file naming."""
+"""On-disk library layout: safe path components and file naming."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def unique_path(dir: Path, name: str) -> Path:
 
 
 def version_suffixed(name: str, suffix: str | int) -> str:
-    """Name for a new version placed next to a locked file (PLAN.md 8.6).
+    """Name for a new version placed next to a locked file.
 
     `version_suffixed("01-03 - Title.mp3", 2)` -> `"01-03 - Title [v2].mp3"`;
     a string suffix is used as is: `version_suffixed("a.mp3", "clean")` -> `"a [clean].mp3"`.

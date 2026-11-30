@@ -1,4 +1,4 @@
-"""Artist/title normalization for matching (PLAN.md 8.5.3).
+"""Artist/title normalization for matching.
 
 Pipeline: NFKC -> unify dashes/quotes -> `ё→е` -> trailing "..." sets `truncated` -> bracket groups and " - " suffixes
 are classified (guests / version / explicit-clean marker / kept text) -> unbracketed "feat." guests are cut ->

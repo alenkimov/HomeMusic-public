@@ -97,7 +97,7 @@ async def test_the_listener_makes_another_file_main_and_brings_one_back(env, tmp
         from app.models import Track
 
         t = await s.get(Track, track_id)
-        assert t.path == (await files.main_of(s, track_id)).path  # the track plays its main file
+        assert t.path == (await files.main_of(s, track_id)).path
 
 
 async def test_a_deleted_track_comes_back_with_its_journal(env, tmp_path):

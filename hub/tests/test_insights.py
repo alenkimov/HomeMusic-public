@@ -1,4 +1,4 @@
-"""Admin insights (INSIGHTS.md 7): weight breakdowns, launches, period statistics and the read-only admin API.
+"""Admin insights: weight breakdowns, launches, period statistics and the read-only admin API.
 
 All data is synthetic, with an explicit `NOW` (naive UTC) and the Hub's timezone (Europe/Moscow, UTC+3). The library
 has «Кино — Группа крови» (dz:100 / ndK, 245 s) and «Би-2 — Полковнику» (dz:200 / ndM, 200 s); «Ария — Беспечный

@@ -1,4 +1,4 @@
-"""«Умное перемешивание» (MIXES.md 8): see app/mixes/smart.py."""
+"""«Умное перемешивание»: see app/mixes/smart.py."""
 
 from __future__ import annotations
 

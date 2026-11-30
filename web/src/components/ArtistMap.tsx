@@ -252,7 +252,6 @@ export function ArtistMap({
       onPointerUp={up}
       onPointerCancel={up}
       onClickCapture={(e) => {
-        // the map was dragged, not pressed
         if (dragged.current) {
           e.stopPropagation();
           e.preventDefault();

@@ -699,7 +699,7 @@ class SourceMap(Base):
 
 
 class PlayEvent(Base):
-    """One listening event of a user (MIXES.md 3.2): start/skip/finish of a track, ♥, «Не нравится». From the app,
+    """One listening event of a user: start/skip/finish of a track, ♥, «Не нравится». From the app,
     the PWA's own player, or Navidrome's scrobble history (`client` "navidrome")."""
 
     __tablename__ = "play_events"
@@ -741,7 +741,7 @@ class PlayEvent(Base):
     page: Mapped[str | None] = mapped_column(String(128))
     client: Mapped[str] = mapped_column(String(32))  # app/<version>, pwa, navidrome
     received_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    # analytics (INSIGHTS.md 6.5): every event of one launched list shares `launch_id` ("wave:<sid>" for a wave);
+    # analytics: every event of one launched list shares `launch_id` ("wave:<sid>" for a wave);
     # `launch_origin` — where it was launched. The taste profile never reads them.
     launch_id: Mapped[str | None] = mapped_column(String(64))
     launch_origin: Mapped[str | None] = mapped_column(String(32))
@@ -793,7 +793,7 @@ class NavidromeSync(Base):
 
 
 class MixSettings(Base):
-    """A user's «Микс дня» settings (MIXES.md 6): mode, the hour of the build, the playlist, onboarding artists."""
+    """A user's «Микс дня» settings: mode, the hour of the build, the playlist, onboarding artists."""
 
     __tablename__ = "mix_settings"
 
@@ -808,7 +808,7 @@ class MixSettings(Base):
 
 
 class Mix(Base):
-    """One «Микс дня» of a user: lives until the next one (MIXES.md 6). `kind` "weekly": an issue of «Открытия
+    """One «Микс дня» of a user: lives until the next one. `kind` "weekly": an issue of «Открытия
     недели» kept the same way — its tracks downloaded quietly, its playlist in Navidrome, the unheard ones gone with
     the next issue."""
 
@@ -865,7 +865,7 @@ class MixItem(Base):
 
 
 class WaveSession(Base):
-    """One «Моя волна» of a user (MIXES.md 7): the endless stream the Hub picks 5 tracks at a time. `state_json` —
+    """One «Моя волна» of a user: the endless stream the Hub picks 5 tracks at a time. `state_json` —
     the pool of candidates, what was handed out and played, the session's skips and likes (`app.mixes.wave`)."""
 
     __tablename__ = "wave_sessions"
@@ -879,7 +879,7 @@ class WaveSession(Base):
     seed_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # {ref|nd_song_id|artist_ref, title}: «по треку»
     batch_id: Mapped[int | None] = mapped_column(ForeignKey("download_batches.id", ondelete="SET NULL"))
     state_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
-    # analytics (INSIGHTS.md 6.2–6.3): where the wave was started, by what client, the raw request; a session the
+    # analytics: where the wave was started, by what client, the raw request; a session the
     # app made again after a 404 names the old one (`origin` "restart"). Never read by the wave itself.
     origin: Mapped[str | None] = mapped_column(String(32))
     client: Mapped[str | None] = mapped_column(String(32))
@@ -892,7 +892,7 @@ class WaveSession(Base):
 
 
 class WaveItem(Base):
-    """A track a wave handed out (INSIGHTS.md 6.4), once per session: analytics only, the wave never reads it."""
+    """A track a wave handed out, once per session: analytics only, the wave never reads it."""
 
     __tablename__ = "wave_items"
     __table_args__ = (UniqueConstraint("session_id", "ref", name="uq_wave_items_session_ref"),)
@@ -918,7 +918,7 @@ class WaveItem(Base):
 
 
 class SmartSession(Base):
-    """One run of the smart shuffle of a playlist or of «Любимое» (MIXES.md 8): the order of the own songs
+    """One run of the smart shuffle of a playlist or of «Любимое»: the order of the own songs
     and the recommendations the Hub put between them. `state_json` — what the session needs to go on after a
     restart (`app.mixes.smart`); the rest is for the analytics."""
 

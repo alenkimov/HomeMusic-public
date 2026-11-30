@@ -1,4 +1,4 @@
-"""Fuzzy similarity and the candidate score (PLAN.md 8.5.3): 0.5*title + 0.35*artist + 0.15*bonus - version penalty."""
+"""Fuzzy similarity and the candidate score: 0.5*title + 0.35*artist + 0.15*bonus - version penalty."""
 
 from __future__ import annotations
 

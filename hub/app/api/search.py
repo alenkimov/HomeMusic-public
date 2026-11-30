@@ -1,4 +1,4 @@
-"""Unified search: library + catalog (Deezer, fallback hitmoz), and raw provider search."""
+"""Unified search: library + catalog, and raw provider search."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ router = APIRouter(prefix="/api/search", tags=["search"])
 ROW_LIMIT = 12  # artists and albums: one horizontal row each
 TRACK_PAGE = 25  # tracks: the first page, then more as the list is scrolled (GET /api/search/tracks)
 HISTORY_LIMIT = 30  # the lines of «Недавнее» that are shown
-HISTORY_KEPT = 300  # the lines that are kept: «Вы часто ищете» counts further back than «Недавнее» shows
+HISTORY_KEPT = 300
 FREQUENT_LIMIT = 8
 SearchScope = Literal["catalog", "sources", "reuploads"]
 

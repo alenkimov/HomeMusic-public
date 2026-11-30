@@ -665,7 +665,7 @@ async def test_legacy_state_bootstraps_seen_journal_without_replaying_old_skip(e
     assert wave._rt[sid].state.skips == before and wave._rt[sid].state.taste_model == "v1"
 
 
-# --- analytics (INSIGHTS.md 6.2–6.5): what is kept of a session, never read by the wave --------------------------
+# --- analytics: what is kept of a session, never read by the wave --------------------------
 
 
 async def wave_row(sid: str):

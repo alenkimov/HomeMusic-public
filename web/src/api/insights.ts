@@ -1,4 +1,4 @@
-// Admin insights (INSIGHTS.md 7–8, hub/API.md «Admin insights»): read-only, admin only. Times are naive UTC.
+// Admin insights (hub/API.md «Admin insights»): read-only, admin only. Times are naive UTC.
 import { request, withQuery } from './client';
 
 export type TasteModel = 'v1' | 'v2';

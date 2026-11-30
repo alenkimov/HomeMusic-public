@@ -1,4 +1,4 @@
-"""«Моя волна» (MIXES.md 7): see app/mixes/wave.py."""
+"""«Моя волна»: see app/mixes/wave.py."""
 
 from __future__ import annotations
 

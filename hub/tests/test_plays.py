@@ -1,4 +1,4 @@
-"""Listening data (MIXES.md 3.2): player events, «Не нравится», Navidrome's scrobble history.
+"""Listening data: player events, «Не нравится», Navidrome's scrobble history.
 
 The library has «Кино — Группа крови» (catalog dz:100, Navidrome song "ndK", 245 s) and a song known only to
 Navidrome ("ndX"). Navidrome is a mock that keeps the user's scrobbles (`state["scrobbles"]`).

@@ -1,4 +1,4 @@
-"""Sessions of «Моя волна» for the admin (INSIGHTS.md 7.6): where and from what they were started, what they handed
+"""Sessions of «Моя волна» for the admin: where and from what they were started, what they handed
 out and what became of it. Kept rows, cleared summaries and sessions known only by their events."""
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ NOT_RECORDED = "not_recorded"
 
 
 def seed_kind(w: WaveSession | None) -> str:
-    """`own` / `track` / `track_artist` / `artist` / `library_artist` / `file` (INSIGHTS.md 5); `unknown` for a
+    """`own` / `track` / `track_artist` / `artist` / `library_artist` / `file`; `unknown` for a
     session known only by its events."""
     if w is None:
         return "unknown"

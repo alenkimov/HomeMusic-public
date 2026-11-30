@@ -45,7 +45,7 @@ async def test_a_deleted_track_comes_back_with_its_places(env):
     assert [(x["title"], x["artist"], x["playlists"], x["days_left"]) for x in got] == [("Песня", "Кино", 2, 30)]
 
     r = await c.post(f"/api/library/trash/{got[0]['id']}/restore")
-    assert r.status_code == 200 and r.json()["track_id"] == tid  # under the id it had
+    assert r.status_code == 200 and r.json()["track_id"] == tid
     assert file.read_bytes() == b"not really music"
     async with session_scope() as s:
         t = await s.get(Track, tid)

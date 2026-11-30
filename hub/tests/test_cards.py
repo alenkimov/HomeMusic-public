@@ -67,7 +67,6 @@ async def test_what_a_card_is_drawn_from_marks_it_stale(env):
     # the track itself — but not what the card does not show
     assert await changed(update(Track).where(Track.id == bare).values(title="Renamed"), which=bare) == (True, False)
     assert await changed(update(Track).where(Track.id == bare).values(genres_checked_at=utcnow()), which=bare) == (False, False)
-    # its file
     assert await changed(update(TrackFile).where(TrackFile.track_id == owned).values(bitrate_kbps=128), which=owned) == (True, False)
     # an artist known by one of its names now
     async with db.session_scope() as s:

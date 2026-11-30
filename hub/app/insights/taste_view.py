@@ -1,4 +1,4 @@
-"""The taste profile as the admin sees it (INSIGHTS.md 7.2, 7.3, 7.6): the same code the mixes and the wave use
+"""The taste profile as the admin sees it: the same code the mixes and the wave use
 (`load_snapshot` + `calculate_profile`), with the breakdown of every weight; no network but the embedder's facets."""
 from __future__ import annotations
 

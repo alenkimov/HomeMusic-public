@@ -1,4 +1,4 @@
-// Dev-only mock of the admin insights API (INSIGHTS.md 9.4): synthetic data from a seeded generator — 3 users,
+// Dev-only mock of the admin insights API: synthetic data from a seeded generator — 3 users,
 // ~80 tracks with weights of both signs, 3 facets, mixes with a funnel, wave sessions of every kind, 30 days of events.
 // User 3 has no taste map (`available=false`).
 

@@ -60,7 +60,7 @@ export function NdAlbumCard({ album, showArtist = true }: { album: NdAlbumOut; s
  * and for a playlist or «Любимое» the smart one; ▶ starts the list as the button says. */
 export function PlayPair({ tracks, context }: { tracks: readonly TrackOut[]; context?: string }) {
   const canSmart = useSmartPossible() && (context === 'playlist' || context === 'liked');
-  const smart = useSmartForPage() && canSmart; // the shuffle is the smart one
+  const smart = useSmartForPage() && canSmart;
   const shuffleOn = useListen((s) => s.shuffle);
   return (
     <div className="flex shrink-0 items-center gap-1">

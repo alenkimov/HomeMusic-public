@@ -52,7 +52,7 @@ def visible_events(snapshot: TasteSnapshot, now: datetime, mode: str) -> tuple[T
 
 @dataclass(frozen=True)
 class Contribution:
-    """One input of a track's weight (INSIGHTS.md 7.3): `value` is what it added to `positive_raw` (side P) or to
+    """One input of a track's weight: `value` is what it added to `positive_raw` (side P) or to
     `negative` (side N, as a positive amount); side "0" — counted for nothing, `note` says why."""
 
     kind: str  # finish | skip | start | like | dislike | dislike_legacy | download | album_like

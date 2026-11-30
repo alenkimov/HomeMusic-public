@@ -146,7 +146,7 @@ services:
       start_period: 10s
     logging: *logging
 
-  # Audio/text vectors (MuQ-MuLan) for mixes and «Моя волна» — MIXES.md, section 4.2. Only the compose network
+  # Audio/text vectors (MuQ-MuLan) for mixes and «Моя волна». Only the compose network
   # reaches it (no published port): the Hub calls http://embedder:8090 (EMBEDDER_URL).
   embedder:
     build: ./embedder

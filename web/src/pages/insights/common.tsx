@@ -104,7 +104,6 @@ export function ScrollTable<T>({ rows, cols, rowKey, onRow, empty = 'Нет да
   );
 }
 
-/** The first `n` items and «Показать все». */
 export function ShowAll<T>({ items, n = 10, render }: { items: T[]; n?: number; render: (item: T, i: number) => ReactNode }) {
   const [all, setAll] = useState(false);
   if (!items.length) return <p className="text-sm text-muted">Нет данных</p>;
@@ -149,7 +148,6 @@ export function Swatch({ color, className }: { color: string; className?: string
   return <span className={cx('inline-block h-2.5 w-2.5 shrink-0 rounded-sm align-middle', className)} style={{ background: color }} />;
 }
 
-/** «Артист — Название» of a name block. */
 export const trackName = (t: VersionIdentity & { artist?: string | null; title?: string | null; key?: string | null }, prefix = '') =>
   <TrackTitle title={prefix + ([t.artist, t.title].filter(Boolean).join(' — ') || 'Неизвестный трек')} track={{ ...t, ref: t.ref ?? t.key }} />;
 

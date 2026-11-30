@@ -1,4 +1,4 @@
-"""The taste map (INSIGHTS.md 8.2): layers, the «Грани» layout and the embedder's projection. The embedder is mocked
+"""The taste map: layers, the «Грани» layout and the embedder's projection. The embedder is mocked
 with respx; the data is the synthetic users of test_insights.py."""
 from __future__ import annotations
 

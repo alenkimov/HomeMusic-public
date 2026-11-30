@@ -104,7 +104,7 @@ async def test_search_adds_the_catalog_after_the_library(env):
     songs = r.json()["subsonic-response"]["searchResult3"]["song"]
     assert songs[0] == LIB_SONG and songs[1]["id"] == ext() and songs[1]["title"] == "Группа крови"
     assert songs[1]["coverArt"] == ext() and songs[1]["duration"] == 245 and len(songs) == 6
-    assert songs[1]["albumId"] == ext("dz:10", "a")  # the song leads to its album
+    assert songs[1]["albumId"] == ext("dz:10", "a")
     albums = r.json()["subsonic-response"]["searchResult3"]["album"]
     assert albums == [{"id": ext("dz:10", "a"), "name": "Группа крови", "artist": "Кино", "coverArt": ext("dz:10", "a"),
                        "songCount": 1, "duration": 245, "year": 1988}]

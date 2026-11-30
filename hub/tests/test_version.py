@@ -48,7 +48,7 @@ def test_the_releases_are_read_newest_first_without_the_unreleased():
 def test_the_repository_has_a_version_and_its_release():
     v = version.version()
     assert re.fullmatch(r"\d{4}\.\d{1,2}\.\d+", v)
-    assert version.releases()[0]["version"] == v  # the newest release of CHANGELOG.md is the version
+    assert version.releases()[0]["version"] == v
 
 
 async def test_the_api_says_the_version_and_the_admin_more(env):

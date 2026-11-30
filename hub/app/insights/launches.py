@@ -1,4 +1,4 @@
-"""Attempts and launches of one user's history (INSIGHTS.md 5, 7.5), read from the local database only.
+"""Attempts and launches of one user's history, read from the local database only.
 
 An attempt — the events of one try to play a track: one `(device_id, playback_id)`; old events without them — a
 `start` and the next `skip`/`finish` of the same track on the same client. Listening is counted as in

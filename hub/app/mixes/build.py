@@ -1,4 +1,4 @@
-"""Building a «Микс дня» (MIXES.md 6.1): generators → filters → score → 50 songs (+ reserve) → order → name.
+"""Building a «Микс дня»: generators → filters → score → 50 songs (+ reserve) → order → name.
 
 - Generators give ranked lists of catalog tracks: «Любимое» (`favorites`), «Тайник» (`stash`), «Похожее»
   (`ytm_radio`, `lastfm_similar`, `deezer_radio`), «Незнакомое» (`yandex_similar`, `similar_artists`), «Новинки»
@@ -72,7 +72,7 @@ class Cand:
     library_track_id: int | None = None
     sim: float | None = None
     score: float = 0.0
-    # analytics of a mix's song (INSIGHTS.md 6.6), set by `build`: the parts of its score, what the profile knew of it
+    # analytics of a mix's song, set by `build`: the parts of its score, what the profile knew of it
     parts: dict[str, Any] | None = None
     known: dict[str, Any] | None = None
 
@@ -444,7 +444,7 @@ def keep_reason(c: Cand, p: Profile, cfg) -> str | None:
 
 
 def keep(c: Cand, p: Profile, cfg) -> bool:
-    """Filters (MIXES.md 6.1.2); sets `familiar`."""
+    """Filters; sets `familiar`."""
     return keep_reason(c, p, cfg) is None
 
 

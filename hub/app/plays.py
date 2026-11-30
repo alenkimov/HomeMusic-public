@@ -1,4 +1,4 @@
-"""Listening data for mixes and «Моя волна» (MIXES.md 3): events from the app and the PWA, «Не нравится», and the
+"""Listening data for mixes and «Моя волна»: events from the app and the PWA, «Не нравится», and the
 scrobble history of Navidrome (other clients) imported every hour.
 
 - An event names its track by a catalog `ref` and/or a Navidrome `nd_song_id`; the Hub fills in the other one where
@@ -392,7 +392,7 @@ async def _meet_listened(s: AsyncSession, user_id: int, events: list[Any]) -> No
 
 async def user_events(s: AsyncSession, user_id: int, days: float = 30, *, kinds: Iterable[str] | None = None,
                       now: datetime | None = None) -> list[PlayEvent]:
-    """The user's events of the last `days`, oldest first (the raw material of the taste profile, MIXES.md 5)."""
+    """The user's events of the last `days`, oldest first (the raw material of the taste profile)."""
     now = now or utcnow()
     q = select(PlayEvent).where(PlayEvent.user_id == user_id, PlayEvent.superseded_scrobble.is_(False),
                                 PlayEvent.ts >= now - timedelta(days=days), PlayEvent.ts <= now)

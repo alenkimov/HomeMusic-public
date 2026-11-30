@@ -1,4 +1,4 @@
-"""ru.hitmoz.org provider (PLAN.md 3.3): server-rendered HTML, needs `Accept-Language: ru`, 302 to a CDN for files."""
+"""ru.hitmoz.org provider: server-rendered HTML, needs `Accept-Language: ru`, 302 to a CDN for files."""
 
 from __future__ import annotations
 

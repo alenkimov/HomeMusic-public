@@ -1,4 +1,4 @@
-"""«Моя волна» (MIXES.md 7): an endless stream for the user's taste, handed out 5 tracks at a time and picked again
+"""«Моя волна»: an endless stream for the user's taste, handed out 5 tracks at a time and picked again
 after every action.
 
 - A session (`WaveSession`) keeps a pool of candidates made by the generators of «Микс дня» (`app.mixes.build`:
@@ -16,7 +16,7 @@ after every action.
   background (one lock per session). A pool running low is refilled from the radios of the next seeds.
 - Tracks play as a stream from the Hub (their files are prefetched); one played to its end is downloaded quietly,
   as an economy import downloads a track once listened to (a ♥ downloads it anyway: the clients' ♥).
-- For the admin's analytics (INSIGHTS.md 6.2–6.4) a session keeps where and by what client it was started, and every
+- For the admin's analytics a session keeps where and by what client it was started, and every
   track handed out goes to `wave_items`; a session not asked for `KEEP` has its heavy state cleared to a summary,
   the row stays. The wave itself never reads any of it.
 """
@@ -1158,7 +1158,7 @@ async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: build.Cand |
 
 async def save_items(s: AsyncSession, sid: str, user_id: int, tracks: list[build.Cand],
                      values: dict[str, float], now: datetime | None = None) -> None:
-    """What the wave handed out into `wave_items` (INSIGHTS.md 6.4): a track new to the session gets the next
+    """What the wave handed out into `wave_items`: a track new to the session gets the next
     position; one handed out again because the client still has it queued counts once more,
     with its latest score, closeness and value."""
     if not tracks:

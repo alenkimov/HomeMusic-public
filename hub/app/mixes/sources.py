@@ -1,4 +1,4 @@
-"""Sources of «similar» tracks for mixes (MIXES.md 4.1): YouTube Music radio, Last.fm, Yandex Music.
+"""Sources of «similar» tracks for mixes: YouTube Music radio, Last.fm, Yandex Music.
 
 Deezer's radio, related artists and releases are `DeezerClient` methods (they answer with catalog tracks already);
 everything here answers with names (`Hit`) that `app.mixes.resolve` matches with the catalog. Answers are kept in

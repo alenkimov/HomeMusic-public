@@ -101,7 +101,7 @@ class LibraryCfg(BaseModel):
 
 
 class MixesCfg(BaseModel):
-    """«Микс дня» (MIXES.md 6)."""
+    """«Микс дня»."""
 
     size: int = 50
     reserve: int = 20  # taken beyond `size`: a song that did not download is replaced by the next one
@@ -120,7 +120,7 @@ class MixesCfg(BaseModel):
 
 
 class AnalyticsCfg(BaseModel):
-    """The admin's insights (INSIGHTS.md 7)."""
+    """The admin's insights."""
 
     # Hub user names (`nd_username`) left out of the totals and the taste matrix by default (a QA account)
     exclude_users: list[str] = []
@@ -215,7 +215,7 @@ class Settings(BaseSettings):
     deezer_catalog: bool = True
     # Yandex Music as one more catalog (app/catalog/yandex_catalog.py): read without signing in, no key
     yandex_catalog: bool = True
-    # the audio vector service (MIXES.md 4.2) in the compose network; empty, or it doesn't answer — mixes are built
+    # the audio vector service in the compose network; empty, or it doesn't answer — mixes are built
     # without the audio term
     embedder_url: str = "http://embedder:8090"
     embedder_token: str = ""

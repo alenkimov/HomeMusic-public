@@ -19,7 +19,7 @@ import { onPlayEvent } from './plays';
 import { toggleLike } from './stars';
 import { toast, toastError } from './ui';
 
-/** «Умное перемешивание» (MIXES.md 8): a playlist or «Любимое» in the shuffle, with recommendations "in the mood
+/** «Умное перемешивание»: a playlist or «Любимое» in the shuffle, with recommendations "in the mood
  * of the list" put between its songs — one after every 3 own songs (every 2 in a list of 15 or fewer). All the logic
  * is the Hub's (`POST /api/smart-shuffle/*`); this module keeps the session, hands the Hub the events and the place of
  * the player, and puts what it answers in the page player's queue (`lib/listen.ts`).
