@@ -444,6 +444,8 @@ function hardPause(a: HTMLAudioElement) {
 }
 
 function makeAudio(): HTMLAudioElement {
+  const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+  if (audioSession) audioSession.type = 'playback';
   const a = new Audio();
   a.preload = 'auto';
   a.volume = state.volume;
