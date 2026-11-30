@@ -6,21 +6,31 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
  * of a store the rows read (a like, the track playing) went through all of them; the page's own layout (the mini
  * player measuring itself) was a layout of all of them.
  *
- * The page scrolls as a whole (the window), so does this list. Rows may differ in height: each drawn row is
- * measured, one not drawn yet is taken to be as tall as those measured are on average. */
+ * Rows may differ in height: each drawn row is measured unless its height is supplied. The window scrolls
+ * by default. A list inside a scrolling panel or sheet can follow that viewport instead. */
 
 /** What a row measured last, on average — the first guess of the next list (back to a page: its height is right at
  * once and the browser puts the scroll back where it was). */
 let lastAverage = 0;
 
-export function VirtualRows<T>({ items, rowKey, render, estimate = 56, overscan = 1.5, className }: {
+export function scrollContainer(element: HTMLElement): HTMLElement | null {
+  for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    if (/^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return null;
+}
+
+export function VirtualRows<T>({ items, rowKey, render, estimate = 56, rowHeight, overscan = 1.5, nested = false, className }: {
   items: readonly T[];
   rowKey: (item: T, index: number) => string;
   render: (item: T, index: number) => ReactNode;
   /** px: a row's height before any was measured */
   estimate?: number;
+  /** px: the exact height when the layout already defines it */
+  rowHeight?: (item: T) => number;
   /** screens drawn above and below the one seen */
   overscan?: number;
+  nested?: boolean;
   className?: string;
 }) {
   const list = useRef<HTMLUListElement>(null);
@@ -30,6 +40,11 @@ export function VirtualRows<T>({ items, rowKey, render, estimate = 56, overscan 
 
   // where each row begins (px from the list's top); the last entry is the list's height
   const offsets = useMemo(() => {
+    const out = new Float64Array(keys.length + 1);
+    if (rowHeight) {
+      for (let i = 0; i < keys.length; i++) out[i + 1] = out[i] + rowHeight(items[i]);
+      return out;
+    }
     const known = heights.current;
     let sum = 0;
     let count = 0;
@@ -39,43 +54,47 @@ export function VirtualRows<T>({ items, rowKey, render, estimate = 56, overscan 
     }
     const guess = count ? sum / count : lastAverage || estimate;
     if (count) lastAverage = guess;
-    const out = new Float64Array(keys.length + 1);
     for (let i = 0; i < keys.length; i++) out[i + 1] = out[i] + (known.get(keys[i]) ?? guess);
     return out;
-  }, [keys, measured, estimate]);
+  }, [keys, measured, estimate, items, rowHeight]);
 
   const [range, setRange] = useState<[number, number]>(() => [0, Math.min(items.length, 30)]);
 
-  const place = useCallback(() => {
+  useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
-    const screen = window.innerHeight;
-    const top = -el.getBoundingClientRect().top - screen * overscan;
-    const bottom = top + screen * (1 + 2 * overscan);
-    const n = offsets.length - 1;
-    const start = Math.max(0, Math.min(n, firstAfter(offsets, top) - 1));
-    const end = Math.max(start, Math.min(n, firstAfter(offsets, bottom)));
-    setRange((r) => (r[0] === start && r[1] === end ? r : [start, end]));
-  }, [offsets, overscan]);
-
-  useLayoutEffect(place, [place]);
-  useEffect(() => {
+    const viewport = nested ? scrollContainer(el) : null;
+    const place = () => {
+      const screen = viewport?.clientHeight ?? window.innerHeight;
+      const viewportTop = viewport ? viewport.getBoundingClientRect().top + viewport.clientTop : 0;
+      const top = viewportTop - el.getBoundingClientRect().top - screen * overscan;
+      const bottom = top + screen * (1 + 2 * overscan);
+      const n = offsets.length - 1;
+      const start = Math.max(0, Math.min(n, firstAfter(offsets, top) - 1));
+      const end = Math.max(start, Math.min(n, firstAfter(offsets, bottom)));
+      setRange((r) => (r[0] === start && r[1] === end ? r : [start, end]));
+    };
+    place();
     let frame = 0;
     const later = () => {
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); });
     };
-    window.addEventListener('scroll', later, { passive: true });
+    const scroller = viewport ?? window;
+    scroller.addEventListener('scroll', later, { passive: true });
     window.addEventListener('resize', later);
+    const resize = viewport && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(later) : null;
+    if (viewport) resize?.observe(viewport);
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener('scroll', later);
+      resize?.disconnect();
+      scroller.removeEventListener('scroll', later);
       window.removeEventListener('resize', later);
     };
-  }, [place]);
+  }, [nested, offsets, overscan]);
 
   // each drawn row tells its height; a change of any is counted once a frame
   const observer = useMemo(() => {
-    if (typeof ResizeObserver === 'undefined') return null;
+    if (rowHeight || typeof ResizeObserver === 'undefined') return null;
     let frame = 0;
     return new ResizeObserver((entries) => {
       let changed = false;
@@ -88,7 +107,7 @@ export function VirtualRows<T>({ items, rowKey, render, estimate = 56, overscan 
       }
       if (changed && !frame) frame = requestAnimationFrame(() => { frame = 0; remeasure(); });
     });
-  }, []);
+  }, [rowHeight]);
   useEffect(() => () => observer?.disconnect(), [observer]);
   const watch = useCallback((el: HTMLLIElement | null) => {
     if (!el || !observer) return;
@@ -101,7 +120,12 @@ export function VirtualRows<T>({ items, rowKey, render, estimate = 56, overscan 
   const end = Math.min(range[1], n);
   const rows: ReactNode[] = [];
   for (let i = start; i < end; i++) {
-    rows.push(<li key={keys[i]} data-row-key={keys[i]} ref={watch}>{render(items[i], i)}</li>);
+    rows.push(
+      <li key={keys[i]} data-row-key={keys[i]} ref={observer ? watch : undefined} aria-posinset={i + 1} aria-setsize={n}
+        style={rowHeight ? { height: offsets[i + 1] - offsets[i] } : undefined}>
+        {render(items[i], i)}
+      </li>,
+    );
   }
   return (
     <ul ref={list} className={className} style={{ paddingTop: offsets[start], paddingBottom: offsets[n] - offsets[end] }}>

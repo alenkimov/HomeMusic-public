@@ -2,7 +2,7 @@ import { tagKey } from '../lib/tags';
 import { PlayerLight } from '../components/PlayerLight';
 import { FileRow, PlayLine } from '../components/FileInfo';
 import { ChoosePlaybackFile } from '../components/FindFile';
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
@@ -10,14 +10,13 @@ import { PlaybackDevicesButton } from '../components/PlaybackDevices';
 import { Lyrics } from '../components/Lyrics';
 import { SaveButton } from '../components/PlaylistsButton';
 import { TrackMenuButton, menuTrackOf } from '../components/TrackMenu';
-import { trackMenuAt } from '../lib/trackMenu';
+import { QueueList } from '../components/QueueList';
 import { OtherVersions } from '../components/Versions';
 import { ServiceBadge } from '../components/ServiceBadge';
 import { ArtistRow } from '../components/Artist';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from '../components/NowPlaying';
-import { TrackCell } from '../components/Track';
 import { Cover, Empty, IconButton, Sheet, Spinner, cx } from '../components/ui';
-import { fmtDuration, fmtNum, tracksWord } from '../lib/format';
+import { fmtDuration, fmtNum } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { lyricsAsked, queueAsked } from '../lib/playerQueue';
 import { useSeek } from '../lib/seek';
@@ -27,24 +26,16 @@ import { isUpload,
   cycleRepeat,
   cycleShuffle,
   downloadRef,
-  getListenState,
   hasNext,
   hasPrev,
-  moveInQueue,
-  moveManualQueue,
   next,
-  playManualQueueAt,
-  playQueueAt,
   prev,
-  removeFromQueue,
   toggle,
   useListen,
   type ListenTrack,
   artistTo,
   creditedOf,
 } from '../lib/listen';
-import { removeManualQueue } from '../lib/manualQueue';
-import { useHubReachable } from '../lib/reach';
 import { Link, albumPath, enc, goBack } from '../lib/router';
 import type { ListenOut } from '../api/types';
 import { openShare } from '../lib/shareTrack';
@@ -448,122 +439,6 @@ function contextLabel(context: string): string {
   return (
     { album: 'Альбом', artist: 'Исполнитель', playlist: 'Плейлист', liked: 'Любимое', search: 'Поиск', queue: 'Очередь' } as Record<string, string>
   )[context] ?? 'Сейчас играет';
-}
-
-/** The queue: the track that plays and what comes after it. A tap plays a track, × takes it out, the handle on the
- * right drags it to another place — the order changes as it is dragged. */
-function QueueList({ queue, index, onWave, shuffle }: { queue: readonly ListenTrack[]; index: number; onWave: boolean; shuffle: boolean }) {
-  const manual = useListen((s) => s.manualQueue);
-  const canMoveManual = useHubReachable() && manual.every((entry) => entry.id != null);
-  const list = useRef<HTMLUListElement>(null);
-  const ids = useRef(new WeakMap<ListenTrack, number>());
-  const lastId = useRef(0);
-  const [dragged, setDragged] = useState<string | null>(null);
-  const following = queue.slice(index + 1);
-  // a row keeps its key as it is moved (the same track may stand in the queue twice: then the keys are counted)
-  const seen = new Map<number, number>();
-  const keyOf = (t: ListenTrack) => {
-    let id = ids.current.get(t);
-    if (id === undefined) ids.current.set(t, (id = ++lastId.current));
-    const nth = seen.get(id) ?? 0;
-    seen.set(id, nth + 1);
-    return `${id}:${nth}`;
-  };
-
-  const grab = (e: ReactPointerEvent, key: string, manualId?: string) => {
-    e.preventDefault();
-    setDragged(key);
-    let manualOver: string | undefined;
-    const move = (ev: PointerEvent) => {
-      const ul = list.current;
-      if (!ul) return;
-      const box = ul.closest('.overflow-y-auto');
-      if (box) {
-        const r = box.getBoundingClientRect();
-        if (ev.clientY < r.top + 56) box.scrollTop -= 14;
-        else if (ev.clientY > r.bottom - 56) box.scrollTop += 14;
-      }
-      const rows = [...ul.querySelectorAll<HTMLElement>(manualId == null ? 'li[data-i]' : 'li[data-manual]')];
-      const own = rows.find((r) => r.dataset.k === key);
-      const over = rows.find((r) => {
-        const b = r.getBoundingClientRect();
-        return ev.clientY >= b.top && ev.clientY < b.bottom;
-      });
-      if (manualId != null) {
-        manualOver = own && over && own !== over ? over.dataset.manual : undefined;
-        return;
-      }
-      if (!own || !over) return;
-      const from = Number(own.dataset.i);
-      const to = Number(over.dataset.i);
-      if (to !== from && to > getListenState().index) moveInQueue(from, to); // never above the track that plays
-    };
-    const drop = (ev: PointerEvent) => {
-      setDragged(null);
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', drop);
-      window.removeEventListener('pointercancel', drop);
-      if (ev.type === 'pointerup' && manualId != null && manualOver != null) void moveManualQueue(manualId, manualOver);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', drop);
-    window.addEventListener('pointercancel', drop);
-  };
-
-  const row = (t: ListenTrack, i?: number, manualId?: string) => {
-    const key = manualId == null ? keyOf(t) : `manual:${manualId}`;
-    const current = i === index;
-    const unqueue = () => (manualId != null ? void removeManualQueue([manualId]) : i != null && removeFromQueue(i));
-    // the menu of a queued track is the track's own, with «Убрать из очереди» among its lines
-    const menu = isUpload(t) ? null : menuTrackOf(t);
-    const extra = current ? undefined : [{ icon: 'x' as const, label: 'Убрать из очереди', shortcut: 'Del', onClick: unqueue }];
-    return (
-      <li key={key} data-i={i} data-manual={manualId} data-k={key} onContextMenu={menu ? trackMenuAt(menu, extra, true) : undefined} className={cx('flex min-h-14 items-center gap-1 rounded-lg', dragged === key && 'bg-fg/10')}>
-        <button type="button" onClick={() => manualId != null ? playManualQueueAt(manualId) : i != null && playQueueAt(i)} className="flex min-w-0 flex-1 items-center gap-3 py-1.5 text-left" aria-label={`Слушать «${t.title}»`}>
-          <TrackCell
-            track={{ title: t.title, cover: t.cover_small_url || t.cover_url, identity: t }}
-            playing={current}
-            sub={<span className="flex items-center gap-1">
-              {t.rec && <span title="Рекомендация" className="shrink-0 text-accent"><Icon name="sparkle" size={12} /></span>}
-              <span className="truncate">{t.artist}</span>
-            </span>}
-          />
-        </button>
-        {menu && <TrackMenuButton track={menu} extra={extra} inPlayer className="w-9" />}
-        {!current && (
-          <>
-            <IconButton icon="x" label="Убрать из очереди" onClick={unqueue} size={18} className="w-9 text-muted" />
-            {(manualId == null || canMoveManual) && <span
-              role="button"
-              aria-label={`Перетащить «${t.title}»`}
-              title="Перетащить"
-              onPointerDown={(e) => grab(e, key, manualId)}
-              className="-mr-2 flex h-11 w-9 shrink-0 cursor-grab touch-none items-center justify-center text-muted hover:text-fg active:cursor-grabbing"
-            >
-              <Icon name="grip" size={18} />
-            </span>}
-          </>
-        )}
-      </li>
-    );
-  };
-
-  return (
-    <ul ref={list} className={cx(dragged && 'select-none')}>
-      {queue[index] && row(queue[index], index)}
-      {manual.length > 0 && (
-        <li className="pb-1 pt-3 text-xs text-muted">Ручная очередь · {tracksWord(manual.length)}</li>
-      )}
-      {manual.map(({ key, track }) => row(track, undefined, key))}
-      {(onWave || following.length > 0) && (
-        <li className="flex items-center gap-1.5 pb-1 pt-3 text-xs text-muted">
-          {shuffle && !onWave && <Icon name="shuffle" size={13} />}
-          {onWave ? 'Далее · подбирается на ходу' : `${shuffle ? 'Вперемешку' : 'Далее'} · ${tracksWord(following.length)}`}
-        </li>
-      )}
-      {following.map((t, i) => row(t, index + 1 + i))}
-    </ul>
-  );
 }
 
 /** «Вперемешку» and «Повтор» at the foot of a phone's queue: the same switches as by the controls — here the new
