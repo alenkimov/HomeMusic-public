@@ -6,6 +6,7 @@ import { IconButton, cx } from './ui';
 /** Typed favorite toggle. A catalog track may download after ♥; album/artist favorites never download it.
  * `pending` is a legacy hint; an explicit own unlike always overrides it. */
 export function LikeButton({
+  trackId,
   songId,
   refId,
   pending,
@@ -16,6 +17,7 @@ export function LikeButton({
   ndId,
   data,
 }: {
+  trackId?: number | null;
   songId?: string | null;
   refId?: string | null;
   pending?: boolean;
@@ -30,9 +32,9 @@ export function LikeButton({
   useEffect(() => {
     if (targetType === 'track' && pending && refId && !songId) markLikePending(refId);
   }, [pending, refId, songId, targetType]);
-  const target = { targetType, ndId, songId, ref: refId, data };
+  const target = { targetType, trackId, ndId, songId, ref: refId, data };
   const liked = useLiked(target);
-  if (!songId && !ndId && !refId) return null;
+  if (!trackId && !songId && !ndId && !refId) return null;
   return (
     <IconButton
       icon="heart"

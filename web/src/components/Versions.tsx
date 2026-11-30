@@ -1,4 +1,5 @@
 import { TrackTitle } from './TrackTitle';
+import { LikeButton } from './LikeButton';
 import { MainStar } from './MainStar';
 import { TrackCell } from './Track';
 import { useEffect, useState } from 'react';
@@ -45,23 +46,19 @@ export function OtherVersions({ trackId, songId }: { trackId?: number | null; so
       <ul className="-mx-2">
         {versions.map((v) => {
           // Play the linked recording directly when it has a file indexed by Navidrome.
-          const ref = v.nd_song_id ? `nd:${v.nd_song_id}` : v.ref;
+          const ref = v.nd_song_id ? `nd:${v.nd_song_id}` : v.ref ?? (v.has_file ? `lib:${v.track_id}` : null);
           return (
-            <li key={v.track_id}>
+            <li key={v.track_id} className="flex items-center">
               <button
                 type="button"
                 aria-label={`Слушать: ${[v.title, v.label, v.artist].filter(Boolean).join(' · ')}`}
                 disabled={!ref}
                 onClick={() => ref && playVersion(v, ref)}
-                className="flex min-h-14 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left enabled:hover:bg-fg/5 focus-visible:bg-fg/10"
+                className="flex min-h-14 min-w-0 flex-1 items-center rounded-lg px-2 py-1.5 text-left enabled:cursor-pointer enabled:hover:bg-fg/5 focus-visible:bg-fg/10"
               >
-                <TrackCell track={{ title: v.title, cover: v.cover_url, label: v.label ?? null }} sub={[v.artist, fmtDuration(v.duration_s)].filter(Boolean).join(' · ')} />
-                {ref && (
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-fg/30" aria-hidden="true">
-                    <Icon name="play" size={14} filled />
-                  </span>
-                )}
+                <TrackCell track={{ title: v.title, artist: v.artist, cover: v.cover_url, label: v.label ?? null }} />
               </button>
+              <LikeButton trackId={v.track_id} songId={v.nd_song_id} refId={v.ref} title={v.title} />
             </li>
           );
         })}
