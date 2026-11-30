@@ -281,8 +281,8 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         known, (await artists.track_credits(s, [known.id])).get(known.id, []),
     ) if known else []
     if theirs:
-        by = theirs
-        spec.artist = known.artist
+        by = await artists.complete_track_credits(s, known, theirs)
+        spec.artist = known.artist if by == theirs else ", ".join(a.name for a in by)
     else:
         spec.artist, by = await artists.credits(s, spec.artist, refs, names=spec.artists)
         if spec.artists and len(by) > 1:

@@ -80,7 +80,8 @@ async def _unnamed(s: AsyncSession, *, artist: str, title: str, duration_s: int 
 
 
 async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None = None, duration_s: int | None = None,
-                  isrc: str | None = None, user_id: int | None = None, exclude_id: int | None = None) -> Track:
+                  isrc: str | None = None, user_id: int | None = None, exclude_id: int | None = None,
+                  credited: list[str] | None = None) -> Track:
     """The track of a song known by its name alone — a row of a transfer the catalog has no record of: the one the
     Hub has under no catalog name that is this song, else a new one. With no file and no record of the catalog there
     is nothing of it to play, yet it is a track like any other: it has its places in playlists, its ♥ and its tags.
@@ -96,7 +97,7 @@ async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None
     s.add(track)
     await s.flush()
     await s.refresh(track)
-    await artists.credit_track(s, track)
+    await artists.credit_track(s, track, credited=credited)
     return track
 
 
@@ -131,7 +132,12 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
             for k, v in _names(c).items():
                 setattr(track, k, v)
             track.catalog = said or track.catalog
-            await artists.credit_track(s, track)
+            await artists.credit_track(s, track, credited=c.artists)
+        elif said and track.ref == ref and track.renamed_at is None and not isrc_conflicts(c.isrc, track.isrc):
+            kept = track.catalog or {}
+            if not kept or sum(bool(r) for r in kept.get("artist_refs") or []) < sum(bool(r) for r in c.artist_refs):
+                track.catalog = said
+            await artists.complete_track_credits(s, track)
         for other in variants:
             await artists.add_title(s, track, other.title, "catalog")
         return track
@@ -141,13 +147,14 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
             track.ref = ref
         track.catalog = track.catalog or said
         await bind_refs(s, track, [ref, *(t.ref for t in variants)])
+        await artists.complete_track_credits(s, track)
         return track
     track = Track(ref=ref, **_names(c), catalog=said, created_by=user_id)
     s.add(track)
     await s.flush()
     await s.refresh(track)  # what is read with a track (its song, its path) is there to be read: none, for now
     await bind_refs(s, track, [ref, *(t.ref for t in variants)])
-    await artists.credit_track(s, track)
+    await artists.credit_track(s, track, credited=c.artists)
     for other in variants:
         await artists.add_title(s, track, other.title, "catalog")
     return track
@@ -157,8 +164,8 @@ async def fill_catalog(s: AsyncSession, tracks: Iterable[Track] | None = None, l
     """Tracks the catalog knows (`ref`) that do not keep what the catalog says of them get it now: who their artists
     are there, their album, their cover. Such are the tracks made before a track kept it, and the ones made of what
     somebody else called the song — a music service's row, a like that knew only the name: what they keep does not
-    say whose record the artist is. A track with no file yet is by whom the catalog says from then on (one with a
-    file was filed by the catalog's word already). `tracks`: these ones (an artist's page needs its few at once);
+    say whose record the artist is. Keep identified guest credits even when the track already has a file.
+    `tracks`: these ones (an artist's page needs its few at once);
     none: any that lack it, `limit` at a time. Returns how many were filled."""
     from app.library import artists
     from app.mixes.resolve import catalog_track
@@ -178,8 +185,11 @@ async def fill_catalog(s: AsyncSession, tracks: Iterable[Track] | None = None, l
             t.catalog = c.model_dump(mode="json")
             filled.append(t)
     for t in filled:
-        if not await has_file(s, t.id):
-            await artists.credit_track(s, t)
+        if t.renamed_at is None:
+            if await has_file(s, t.id):
+                await artists.complete_track_credits(s, t)
+            else:
+                await artists.credit_track(s, t)
     if filled:
         await s.flush()
     return len(filled)

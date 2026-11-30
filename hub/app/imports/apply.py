@@ -23,6 +23,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -88,6 +89,10 @@ async def decide(s: AsyncSession, imp: Import, it: ImportItem, kind: str, r: Res
         return
     if it.match == "owned":
         it.status = "done"
+        if r is not None and r.track is not None and it.ref == r.track.ref and (cat := await _import_catalog(it)):
+            from app.library import tracks as registry
+
+            await registry.of_catalog(s, cat, user_id=imp.user_id)
     elif it.match == "not_found":
         it.status = "not_found"
     elif imp.mode == "full":
@@ -156,7 +161,7 @@ async def queue_track(s: AsyncSession, imp: Import, it: ImportItem, kind: str, *
 
     raw = it.raw_json or {}
     src, id_ = split_ref(it.ref)
-    cat = await remembered_track(it.ref) if src in ("dz", "ym", "sp") else None
+    cat = await _import_catalog(it)
     if cat is not None:
         # the download is of the catalog's track the row was matched with — its names, its artists with their
         # records — as one asked for from the search is: what the service called the song found it, no more
@@ -277,6 +282,18 @@ def like_order(items: list[ImportItem], songs: dict[int, str]) -> list[str]:
     return list(out)
 
 
+async def _import_catalog(it: ImportItem) -> CatalogTrack | None:
+    if not it.ref or it.ref.partition(":")[0] not in ("dz", "ym", "sp"):
+        return None
+    record = (it.raw_json or {}).get("catalog")
+    if isinstance(record, dict) and record.get("ref") == it.ref:
+        try:
+            return CatalogTrack.model_validate(record)
+        except ValidationError:
+            log.warning("import item %s has invalid catalog metadata for %s", it.id, it.ref)
+    return await remembered_track(it.ref)
+
+
 async def track_of(s: AsyncSession, it: ImportItem, user_id: int) -> Track | None:
     """The Hub's track of an import's row: the track of the catalog track the row was matched with, made if the Hub
     has none. It is named as the catalog names it, by the record kept when the row was matched. Where no record was
@@ -295,11 +312,11 @@ async def track_of(s: AsyncSession, it: ImportItem, user_id: int) -> Track | Non
             return None
         q = track_query(raw)
         return await registry.by_name(s, artist=q.artist, title=q.title, album=q.album, duration_s=q.duration_s,
-                                      isrc=q.isrc, user_id=user_id)
+                                      isrc=q.isrc, user_id=user_id, credited=raw.get("artists"))
+    if (cat := await _import_catalog(it)) is not None:
+        return await registry.of_catalog(s, cat, user_id=user_id)
     if (track := await registry.by_ref(s, it.ref)) is not None:
         return track
-    if src in ("dz", "ym", "sp") and (cat := await remembered_track(it.ref)) is not None:
-        return await registry.of_catalog(s, cat, user_id=user_id)
     raw = it.raw_json or {}
     if not raw.get("title"):
         return None

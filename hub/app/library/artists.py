@@ -47,6 +47,7 @@ from app.models import (
     Track,
     TrackArtist,
     TrackCard,
+    TrackCatalogRef,
     TrackFile,
     TrackName,
     utcnow,
@@ -322,10 +323,14 @@ def _line(text: str | None, parts: list[str], theirs: list[Artist]) -> str:
 
 
 async def credits(s: AsyncSession, text: str | None, refs: dict[str, str] | None = None, source: str = "library",
-                  *, names: list[str] | None = None) -> tuple[str, list[Artist]]:
+                  *, names: list[str] | None = None,
+                  profile_refs: list[str | None] | None = None) -> tuple[str, list[Artist]]:
     """Who a line of credits names, and the line in their names. `refs`: the catalog's records by spelling."""
     parts = names or split_artists(text)
-    theirs = [a for a in [await who(s, p, (refs or {}).get(key(p)), source) for p in parts] if a is not None]
+    addresses = profile_refs if profile_refs and len(profile_refs) == len(parts) else [
+        (refs or {}).get(key(p)) for p in parts
+    ]
+    theirs = [a for a in [await who(s, p, ref, source) for p, ref in zip(parts, addresses, strict=True)] if a is not None]
     if len(theirs) != len(parts) or not parts:
         return (text or "").strip(), theirs
     return _line(text, parts, theirs), theirs
@@ -341,11 +346,17 @@ async def _set(s: AsyncSession, table: Any, column: Any, owner_id: int, theirs: 
     await s.flush()
 
 
-async def credit_track(s: AsyncSession, track: Track, theirs: list[Artist] | None = None) -> None:
+async def credit_track(s: AsyncSession, track: Track, theirs: list[Artist] | None = None,
+                       *, credited: list[str] | None = None) -> None:
     """Say who the track is by — as given, or as its line and the catalog's word of it tell."""
     if theirs is None:
-        names = (track.catalog or {}).get("artists") if track.renamed_at is None else None
-        _, theirs = await credits(s, track.artist, refs_of(track.catalog), names=names)
+        catalog = track.catalog or {}
+        names = (catalog.get("artists") or credited) if track.renamed_at is None else None
+        refs = catalog.get("artist_refs") if names else None
+        if refs and not refs[0] and key(names[0]) == key(catalog.get("artist")):
+            refs = [catalog.get("artist_ref"), *refs[1:]]
+        _, theirs = await credits(s, track.artist, refs_of(catalog), names=names,
+                                  profile_refs=refs)
     await _set(s, TrackArtist, TrackArtist.track_id, track.id, theirs)
     await s.execute(update(TrackCard).where(TrackCard.track_id == track.id)
                     .values(dirty=True, gen=TrackCard.gen + 1))
@@ -360,6 +371,40 @@ async def track_credits(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, 
         for track_id, artist in rows:
             out.setdefault(track_id, []).append(artist)
     return out
+
+
+async def complete_track_credits(s: AsyncSession, track: Track, existing: list[Artist] | None = None) -> list[Artist]:
+    """Add identified catalog credits to an existing track, in catalog order after its saved credits."""
+    if track.renamed_at is not None:
+        return existing or []
+    catalog = track.catalog or {}
+    names, refs = catalog.get("artists") or [], catalog.get("artist_refs") or []
+    if len(names) != len(refs) or len(set(r for r in refs if r)) < 2:
+        return existing or []
+    catalog_ref = catalog.get("ref")
+    if not catalog_ref or (catalog_ref != track.ref and await s.scalar(select(TrackCatalogRef.ref).where(
+            TrackCatalogRef.track_id == track.id, TrackCatalogRef.ref == catalog_ref)) is None):
+        return existing or []
+    if track.isrc and catalog.get("isrc") and track.isrc.upper() != catalog["isrc"].upper():
+        return existing or []
+    if existing is None:
+        existing = (await track_credits(s, [track.id])).get(track.id, [])
+    known = (await reader(s, [], refs)).tied
+    saved = {a.id for a in existing}
+    if existing and not any(ident in saved for ident, _ in known.values()):
+        return existing
+    additions = []
+    for name, ref in zip(names, refs, strict=True):
+        if not (name and ref) or (ref in known and known[ref][0] in saved):
+            continue
+        artist = await who(s, name, ref, "catalog", allow_name_match=False)
+        if artist is not None and artist.id not in saved:
+            additions.append(artist)
+            saved.add(artist.id)
+    if additions:
+        existing = [*existing, *additions]
+        await credit_track(s, track, existing)
+    return existing
 
 
 def trusted_track_credits(track: Track, credits: list[Artist]) -> list[Artist]:

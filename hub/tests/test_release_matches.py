@@ -55,6 +55,68 @@ async def test_catalog_credit_with_a_comma_is_one_artist(db):
         assert [a.name for a in credits] == ["Earth, Wind & Fire"]
 
 
+async def test_import_keeps_catalog_credit_refs_when_the_names_are_identical(db, monkeypatch):
+    from app.imports import apply
+    from app.models import ImportItem
+
+    async def no_cached_result(ref):
+        pytest.fail(f"The import row already has the Spotify record for {ref}")
+
+    monkeypatch.setattr(apply, "remembered_track", no_cached_result)
+    catalog_track = CatalogTrack(source="sp", ref="sp:song", id="song", title="Duet", artist="Bones",
+                                 artist_ref="sp:bones-a", artists=["Bones", "Bones"],
+                                 artist_refs=["sp:bones-a", "sp:bones-b"])
+    item = ImportItem(ref=catalog_track.ref, raw_json={"catalog": catalog_track.model_dump(mode="json")})
+    async with session_scope() as s:
+        local = await apply.track_of(s, item, None)
+        first = await artists.by_ref(s, "sp:bones-a")
+        second = await artists.by_ref(s, "sp:bones-b")
+        assert first.id != second.id
+        assert [a.id for a in (await artists.track_credits(s, [local.id]))[local.id]] == [first.id, second.id]
+        # A transfer matching an existing track can restore its identified guest too.
+        await artists.credit_track(s, local, [first])
+        assert (await apply.track_of(s, item, None)).id == local.id
+        assert [a.id for a in (await artists.track_credits(s, [local.id]))[local.id]] == [first.id, second.id]
+
+
+async def test_restore_performer_links_preserves_manual_credits_and_ignores_conflicts(db):
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from app.models import utcnow
+
+    repair = import_module("migrations.versions.30a000000032_restore_track_credits")
+    async with session_scope() as s:
+        lead = await artists.who(s, "Lead", "sp:lead")
+        guest = await artists.who(s, "Bones", "sp:guest")
+        namesake = await artists.who(s, "Bones", "sp:namesake")
+        tracks = []
+        for ident in ("missing", "manual", "conflict"):
+            c = CatalogTrack(source="sp", ref=f"sp:{ident}", id=ident, title=ident, artist="Lead",
+                             artist_ref="sp:lead", artists=["Lead", "Bones"], artist_refs=["sp:lead", "sp:guest"],
+                             isrc="US0000000001")
+            track = await of_catalog(s, c)
+            await artists.credit_track(s, track, [lead, namesake] if ident == "manual" else [lead])
+            tracks.append(track)
+        fixed, manual, conflict = tracks
+        manual.renamed_at = utcnow()
+        conflict.isrc = "US0000000002"
+        await s.flush()
+
+        def migrate(conn):
+            with Operations.context(MigrationContext.configure(conn)):
+                repair.upgrade()
+                repair.upgrade()
+
+        await (await s.connection()).run_sync(migrate)
+        got = await artists.track_credits(s, [t.id for t in tracks])
+        assert [a.id for a in got[fixed.id]] == [lead.id, guest.id]
+        assert [a.id for a in got[manual.id]] == [lead.id, namesake.id]
+        assert [a.id for a in got[conflict.id]] == [lead.id]
+
+
 async def test_localized_release_and_track_names_survive_catalog_results(db, monkeypatch):
     deezer = release("dz", "original", "CHUKICHUKI POKOPOKO-PON", "CHUKICHUKI POKOPOKO-PON", isrc="JP92Q2502623")
     spotify = release("sp", "localized", "ちゅきちゅきポコポコポン", "ちゅきちゅきポコポコポン (feat. 初音ミク)")
