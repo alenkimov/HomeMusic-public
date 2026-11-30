@@ -48,6 +48,7 @@ class QueueTrack(BaseModel):
 class QueueEntry(BaseModel):
     id: QueueId
     track: QueueTrack
+    source_key: str | None = None
 
 
 def from_track(track: Track) -> QueueTrack:
@@ -72,7 +73,8 @@ def _ordered(user_id: int):
 
 
 async def entries(s: AsyncSession, user_id: int) -> list[QueueEntry]:
-    return [QueueEntry(id=row.id, track=QueueTrack.model_validate(row.track))
+    return [QueueEntry(id=row.id, track=QueueTrack.model_validate(row.track),
+                       source_key=row.source_key if row.source_key and row.source_key.startswith("web:") else None)
             for row in await s.scalars(_ordered(user_id))]
 
 
@@ -80,10 +82,12 @@ async def _lock_order(s: AsyncSession, user_id: int) -> None:
     await s.execute(select(func.pg_advisory_xact_lock(7013423, user_id)))
 
 
-async def append(s: AsyncSession, user_id: int, tracks: list[QueueTrack], *, source_key: str | None = None) -> int:
+async def append(s: AsyncSession, user_id: int, tracks: list[QueueTrack], *, source_key: str | None = None,
+                 finished: set[int] | None = None) -> int:
     await _lock_order(s, user_id)
+    now = utcnow()
     await s.execute(delete(PlaybackQueueItem).where(
-        PlaybackQueueItem.user_id == user_id, PlaybackQueueItem.finished_at < utcnow() - timedelta(days=2)))
+        PlaybackQueueItem.user_id == user_id, PlaybackQueueItem.finished_at < now - timedelta(days=2)))
     requested = [int(t.ref[4:]) if t.ref.startswith("lib:") else t.library_track_id for t in tracks]
     ids = {key for key in requested if key is not None and 0 < key < 2**53}
     known = set(await s.scalars(select(Track.id).where(Track.id.in_(ids)))) if ids else set()
@@ -97,7 +101,7 @@ async def append(s: AsyncSession, user_id: int, tracks: list[QueueTrack], *, sou
                 continue
         else:
             data["library_track_id"] = track_id
-        rows.append(dict(user_id=user_id, track_id=track_id, track=data,
+        rows.append(dict(user_id=user_id, track_id=track_id, track=data, finished_at=now if finished and index in finished else None,
                          source_key=f"{source_key}:{index}" if source_key else None))
     if not rows:
         return 0
@@ -106,10 +110,11 @@ async def append(s: AsyncSession, user_id: int, tracks: list[QueueTrack], *, sou
     return len((await s.scalars(statement)).all())
 
 
-async def remove(s: AsyncSession, user_id: int, ids: list[int]) -> int:
+async def remove(s: AsyncSession, user_id: int, ids: list[int], source_keys: list[str]) -> int:
     await _lock_order(s, user_id)
     statement = update(PlaybackQueueItem).where(
-        *_pending(user_id), PlaybackQueueItem.id.in_(ids)).values(finished_at=utcnow()).returning(PlaybackQueueItem.id)
+        *_pending(user_id), or_(PlaybackQueueItem.id.in_(ids), PlaybackQueueItem.source_key.in_(source_keys)),
+    ).values(finished_at=utcnow()).returning(PlaybackQueueItem.id)
     return len((await s.scalars(statement)).all())
 
 

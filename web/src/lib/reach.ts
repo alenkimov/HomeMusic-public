@@ -34,6 +34,7 @@ let retryTimer: number | undefined;
 let retryDelay = RETRY_FIRST_MS;
 
 function set(next: boolean) {
+  if (!navigator.onLine) next = false;
   if (!next) scheduleRetry();
   if (next === reachable) return;
   reachable = next;

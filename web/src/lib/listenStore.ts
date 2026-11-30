@@ -1,4 +1,5 @@
 import type { ListenTrack } from './listen';
+import type { RemoteQueueEntry } from './manualQueue';
 
 /** The page player's queue kept on the device for the next start (`lib/listen.ts`, `persistListening`). In
  * IndexedDB, not localStorage: a queue of «Любимое» is thousands of tracks — megabytes of JSON written on the main
@@ -41,3 +42,8 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 export const saveQueue = (account: number, saved: SavedQueue): Promise<unknown> => run('readwrite', (s) => s.put(saved, account));
 export const loadQueue = (account: number): Promise<SavedQueue | undefined> => run('readonly', (s) => s.get(account));
 export const dropQueue = (account: number): Promise<unknown> => run('readwrite', (s) => s.delete(account));
+
+export const saveManualQueue = (account: number, entries: RemoteQueueEntry[]): Promise<unknown> =>
+  run('readwrite', (s) => s.put(entries, `manual:${account}`));
+export const loadManualQueue = (account: number): Promise<RemoteQueueEntry[] | undefined> =>
+  run('readonly', (s) => s.get(`manual:${account}`));

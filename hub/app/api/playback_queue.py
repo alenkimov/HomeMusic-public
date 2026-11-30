@@ -1,5 +1,7 @@
 """Manual playback queue shared by a user's players."""
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,10 +18,13 @@ class AppendIn(BaseModel):
     tracks: list[queue.QueueTrack] = Field(min_length=1, max_length=400)
     expected_user_id: queue.QueueId
     request_id: str = Field(min_length=1, max_length=48)
+    finished: set[Annotated[int, Field(ge=0, lt=400)]] = Field(default_factory=set, max_length=400)
 
 
 class RemoveIn(BaseModel):
-    ids: list[queue.QueueId] = Field(min_length=1, max_length=400)
+    expected_user_id: queue.QueueId
+    ids: list[queue.QueueId] = Field(default_factory=list, max_length=400)
+    source_keys: list[Annotated[str, Field(pattern=r"^web:.+:[0-9]{1,3}$", max_length=64)]] = Field(default_factory=list, max_length=400)
 
 
 class MoveIn(BaseModel):
@@ -42,8 +47,12 @@ async def append(body: AppendIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
     if body.expected_user_id != user.id:
         raise HTTPException(409, "Очередь принадлежит другому аккаунту")
-    count = await queue.append(s, user.id, body.tracks, source_key=f"web:{body.request_id}")
-    if count:
+    count = await queue.append(s, user.id, body.tracks, source_key=f"web:{body.request_id}", finished=body.finished)
+    # A previous upload may have succeeded without its response reaching the device.
+    removed = 0
+    if body.finished and count < len(body.tracks):
+        removed = await queue.remove(s, user.id, [], [f"web:{body.request_id}:{i}" for i in body.finished if i < len(body.tracks)])
+    if count or removed:
         await s.commit()
         queue.publish(user.id)
     return {"count": count}
@@ -52,7 +61,9 @@ async def append(body: AppendIn, user: User = Depends(current_user),
 @router.post("/remove")
 async def remove(body: RemoveIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
-    count = await queue.remove(s, user.id, body.ids)
+    if body.expected_user_id != user.id:
+        raise HTTPException(409, "Очередь принадлежит другому аккаунту")
+    count = await queue.remove(s, user.id, body.ids, body.source_keys)
     if count:
         await s.commit()
         queue.publish(user.id)

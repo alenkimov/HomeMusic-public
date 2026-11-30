@@ -2,8 +2,8 @@ import { useSyncExternalStore } from 'react';
 import { subscribeVersionLabels, titleWithVersion } from './versionLabels';
 import { imageUrl } from './img';
 import { ofHiddenArtist } from './dislikes';
-import { keptInfo, keptPlays } from './offline';
-import { heardInfo, heardPlays, isHeard, noteHeard } from './heard';
+import { initOffline, keptInfo, keptPlays } from './offline';
+import { heardInfo, heardPlays, heardRef, initHeard, noteHeard } from './heard';
 import { OFFLINE_WAVE, waveAudio } from './offlineWave';
 import { ApiError, api, errorMessage, isAbort, listenStreamUrl } from '../api/client';
 import { ANY_FORMAT } from './formats';
@@ -12,8 +12,11 @@ import { startDownload } from './actions';
 import { hubEvents } from './events';
 import { listeningAccount, newEventId, newLaunch, playEvent, routeContext, type Launch } from './plays';
 import { toast } from './ui';
-import { hubReachable, onHubBack, recheckHub } from './reach';
+import { hubReachable, onHubReach, recheckHub } from './reach';
 import { dropQueue, loadQueue, saveQueue } from './listenStore';
+import { onManualQueueChange, pendingManualQueue, refreshManualQueue, removeManualQueue, restoreManualQueue,
+  type ManualQueueEntry } from './manualQueue';
+import { flushOutbox, waits } from './outbox';
 
 /** Listening to catalog tracks before downloading them, in the page itself (one `<audio>`): the Hub picks the
  * file a download would take and streams it (GET /api/listen).
@@ -65,11 +68,6 @@ export interface ListenTrack {
   year?: number;
   duration_s?: number | null;
   spotify_plays?: number | null;
-}
-
-export interface ManualQueueEntry {
-  id: number;
-  track: ListenTrack;
 }
 
 /** A file on «Загрузить файлы» that is played before it is brought in (`up:<upload>`): it is no track of the library
@@ -363,7 +361,7 @@ function reportStart() {
   p.anchor = performance.now();
   warmArtists();
   playEvent('start', { ref: p.ref, nd_song_id: p.ndSongId, track_id: p.trackId }, { context: p.context, page: p.page, playback_id: p.playbackId, device_id: deviceId, listened_ms: 0, track_metadata: metadata(), account: p.account, launch_id: p.launch.id, launch_origin: p.launch.origin,
-    ...(p.manual ? { queue_entry_id: p.manual.id, queue_claim: p.manual.token } : {}) });
+    ...(p.manual?.server ? { queue_entry_id: p.manual.server.id, queue_claim: p.manual.server.token } : {}) });
   checkpoint();
 }
 
@@ -540,7 +538,7 @@ function playbackFailed(message: string) {
   if (audio) hardPause(audio);
   if (autoAdvanceOnFailure) {
     if (activeManual && !activeManual.started) {
-      failedManualEntries.add(activeManual.id);
+      failedManualEntries.add(activeManual.key);
       releaseManualPlayback();
     }
     advance(true, false);
@@ -601,9 +599,10 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
   pendingSeek = typeof position === 'function' ? position() : position;
   set({ track, queue, index, context: listContext, page: listPage, phase: autoplay ? 'resolving' : 'paused', info: null,
     error: null, position: pendingSeek, duration: track.duration_s ?? 0,
-    ...(claim ? { manualQueue: state.manualQueue.filter((entry) => entry.id !== claim.id) } : {}) });
+    ...(claim ? { manualQueue: state.manualQueue.filter((entry) => entry.key !== claim.key) } : {}) });
   const reserve = listContext.startsWith('wave:') ? waveAudio(track.ref) : null;
-  const ref = reserve ? track.ref : playbackRef(track);
+  const deviceRef = hubReachable() ? undefined : onDeviceRef(track);
+  const ref = reserve ? track.ref : deviceRef ?? playbackRef(track);
   // heard lately and still the track's file: it plays from the device (`lib/heard.ts`)
   a.src = reserve?.url ?? listenStreamUrl(ref) + (heardPlays(ref, track.file) ? '&heard=1' : '');
   if (autoplay) play(a);
@@ -615,7 +614,8 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
   prefetching.clear();
   // a track kept on the device (`lib/offline.ts`) plays from it: when the Hub cannot be asked, what it said of the
   // file when the track was kept is shown
-  (reserve ? Promise.resolve(reserve.info) : api.listen(ref, ctl.signal)).catch((e: unknown) => {
+  const deviceInfo = reserve?.info ?? (deviceRef ? keptInfo(deviceRef) ?? heardInfo(deviceRef) : null);
+  (deviceInfo ? Promise.resolve(deviceInfo) : api.listen(ref, ctl.signal)).catch((e: unknown) => {
     const kept = isAbort(e) ? null : keptInfo(track.ref) ?? heardInfo(ref);
     if (kept) return kept;
     if (e instanceof ApiError && e.status === 500 && !ctl.signal.aborted) {
@@ -659,7 +659,7 @@ function heard(t: ListenTrack, ref: string, file: { uid?: string | null } | null
 let refreshed: string | null = null;
 function refreshInfo() {
   const track = state.track;
-  if (!track || state.info?.kind !== 'full') return;
+  if (!track || !hubReachable() || state.info?.kind !== 'full') return;
   if (state.context.startsWith('wave:') && waveAudio(track.ref)) return;
   const ref = playbackRef(track);
   if (refreshed === ref) return;
@@ -679,7 +679,7 @@ function prefetchNext() {
   // the tracks the queue plays next, the nearest first: the Hub opens their files now (opening a source is what
   // takes seconds) — the next one whole, the ones after it only their start, so skipping through them is instant
   if (!state.track || !hubReachable() || state.context === OFFLINE_WAVE) return;
-  const ahead = state.manualQueue.filter((entry) => !failedManualEntries.has(entry.id)).slice(0, AHEAD).map((entry) => entry.track);
+  const ahead = state.manualQueue.filter((entry) => !failedManualEntries.has(entry.key)).slice(0, AHEAD).map((entry) => entry.track);
   for (let k = state.index + 1; ahead.length < AHEAD && k < state.queue.length; k++) ahead.push(state.queue[k]);
   if (!ahead.length && state.repeat === 'all' && !onWave()) {
     const first = state.queue.find((track) => !track.queued);
@@ -784,10 +784,11 @@ export function listen(track: ListenTrack, queue?: readonly ListenTrack[], conte
 
 /** Without the network only what is on the device plays: a track kept for offline, one heard lately (`lib/heard.ts`),
  * or one of «Моя волна»'s reserve when played as the wave. Anything else would only go looking for its file and fail. */
-function playableNow(track: ListenTrack, context: string): boolean {
-  return hubReachable() || !!keptInfo(track.ref) || isHeard(track.ref, track.library_track_id)
-    || (context.startsWith('wave:') && !!waveAudio(track.ref));
-}
+const onDeviceRef = (track: ListenTrack) => keptPlays(track) ? track.ref : heardRef(track.ref, track.library_track_id);
+const onDevice = (track: ListenTrack, context: string) => !!onDeviceRef(track) || (context.startsWith('wave:') && !!waveAudio(track.ref));
+const playableNow = (track: ListenTrack, context: string) => hubReachable() || onDevice(track, context);
+const manualPlayable = (entry: ManualQueueEntry, context: string) =>
+  context === OFFLINE_WAVE ? onDevice(entry.track, context) : playableNow(entry.track, context);
 
 /** A tap on what cannot play without the network: said, and what plays now goes on. */
 function notOnDevice() {
@@ -844,13 +845,11 @@ const SESSION_KEY = 'hm-listen-session:';
 const QUEUE_MIGRATION_KEY = 'hm-manual-queue-migration:';
 let sessionAccount: number | null = null;
 let lastSaved = 0;
-type ManualClaim = { id: number; token: string; started: boolean };
+type ManualClaim = { key: string; server?: { id: number; token: string }; started: boolean };
 let activeManual: ManualClaim | undefined;
-const failedManualEntries = new Set<number>();
+const failedManualEntries = new Set<string>();
 let manualOpening = false;
 let manualTransition = 0;
-let queueRead = 0;
-let queueWrites = Promise.resolve<unknown>(undefined);
 const queueConfirmations = new Map<number, string>();
 
 function cancelManualOpening() {
@@ -862,30 +861,26 @@ function releaseManualPlayback() {
   const claim = activeManual;
   activeManual = undefined;
   if (claim && !claim.started) {
-    void api.releaseManual(claim.id, claim.token).then(refreshManualQueue, () => undefined);
+    renderManualQueue();
+    if (claim.server) void api.releaseManual(claim.server.id, claim.server.token).then(refreshManualQueue, () => undefined);
   }
 }
 
-export async function refreshManualQueue() {
-  const account = sessionAccount;
-  if (account === null) return;
-  const read = ++queueRead;
-  try {
-    const entries = await api.manualQueue();
-    if (read !== queueRead || account !== sessionAccount) return;
-    for (const id of queueConfirmations.keys()) {
-      if (!entries.some((entry) => entry.id === id)) queueConfirmations.delete(id);
-    }
-    set({ manualQueue: entries.filter((entry) => entry.id !== activeManual?.id && !queueConfirmations.has(entry.id)) });
-    if (listenBusy()) prefetchNext();
-  } catch { /* The device keeps its last view until the Hub is reachable again. */ }
+function renderManualQueue() {
+  const entries = pendingManualQueue();
+  set({ manualQueue: entries.filter((entry) => entry.key !== activeManual?.key && (entry.id == null || !queueConfirmations.has(entry.id))) });
+  if (listenBusy()) prefetchNext();
 }
+onManualQueueChange(renderManualQueue);
 
 function flushQueueConfirmations() {
+  if (!hubReachable()) return;
   const account = sessionAccount;
   for (const [id, token] of queueConfirmations) {
     void api.confirmManual(id, token).then(() => {
-      if (account === sessionAccount) void refreshManualQueue();
+      if (account === sessionAccount) void refreshManualQueue().then(() => {
+        if (account === sessionAccount && !pendingManualQueue().some((entry) => entry.id === id)) queueConfirmations.delete(id);
+      });
     }, () => undefined);
   }
 }
@@ -893,7 +888,9 @@ function flushQueueConfirmations() {
 function confirmManualPlayback() {
   if (!activeManual || activeManual.started) return;
   activeManual.started = true;
-  queueConfirmations.set(activeManual.id, activeManual.token);
+  const { key, server } = activeManual;
+  if (server) queueConfirmations.set(server.id, server.token);
+  else void removeManualQueue([key]);
   persistListening(true);
   flushQueueConfirmations();
 }
@@ -913,13 +910,17 @@ export function watchManualQueue() {
   if (account === null) return;
   const fetchQueue = () => {
     flushQueueConfirmations();
+    if (hubReachable()) void flushOutbox();
     void refreshManualQueue();
   };
   const onVisible = () => { if (document.visibilityState === 'visible') fetchQueue(); };
   const offChanged = hubEvents.on('playback_queue', () => void refreshManualQueue());
   const offReconnect = hubEvents.on('reconnect', fetchQueue);
   const offPing = hubEvents.on('ping', () => void refreshManualQueue());
-  const offBack = onHubBack(fetchQueue);
+  const offReach = onHubReach((reachable) => {
+    renderManualQueue();
+    if (reachable) fetchQueue();
+  });
   document.addEventListener('visibilitychange', onVisible);
   const migration = async () => {
     try {
@@ -932,12 +933,15 @@ export function watchManualQueue() {
     } catch { /* A saved migration can be retried next time the player is opened. */ }
     fetchQueue();
   };
-  queueWrites = queueWrites.then(migration);
+  void migration();
+  void Promise.all([initOffline(), initHeard()]).then(() => {
+    if (sessionAccount === account) renderManualQueue();
+  });
   return () => {
     offChanged();
     offReconnect();
     offPing();
-    offBack();
+    offReach();
     document.removeEventListener('visibilitychange', onVisible);
   };
 }
@@ -1058,8 +1062,8 @@ export function restoreListening(account: number | null) {
   if (sessionAccount !== null) stopListening();
   queueConfirmations.clear();
   failedManualEntries.clear();
-  set({ manualQueue: [] });
   sessionAccount = account;
+  void restoreManualQueue(account);
   savedQueueOf = null;
   if (account === null) return;
   void restoreSaved(account);
@@ -1240,25 +1244,6 @@ export function cycleRepeat() {
   prefetchNext();
 }
 
-/** Adds to the end of the account's manual queue. */
-export function addToQueue(tracks: readonly ListenTrack[]): Promise<number> {
-  const account = sessionAccount;
-  if (!tracks.length || account === null) return Promise.resolve(0);
-  const requestId = newEventId();
-  const added = queueWrites.then(async () => {
-    try {
-      return await appendManualTracks(tracks, account, requestId);
-    } catch (e) {
-      toast(errorMessage(e), 'error');
-      return 0;
-    } finally {
-      if (sessionAccount === account) await refreshManualQueue();
-    }
-  });
-  queueWrites = added;
-  return added;
-}
-
 /** Takes a track that is not the current one out of the queue. */
 export function removeFromQueue(index: number) {
   if (index === state.index || index < 0 || index >= state.queue.length) return;
@@ -1277,28 +1262,16 @@ export function queuedRefs(): Set<string> {
 /** Takes these tracks out of what the user queued by hand (the list that plays keeps its own tracks). */
 export function unqueue(tracks: readonly ListenTrack[]): Promise<number> {
   const drop = new Set(tracks.map(manualQueueKey));
-  return removeManualQueue(state.manualQueue.filter((entry) => drop.has(manualQueueKey(entry.track))).map((entry) => entry.id));
+  return removeManualQueue(state.manualQueue.filter((entry) => drop.has(manualQueueKey(entry.track))).map((entry) => entry.key));
 }
 
-export async function removeManualQueue(ids: number[]) {
-  let count = 0;
-  try {
-    for (let i = 0; i < ids.length; i += 400) {
-      count += (await api.removeManualQueue(ids.slice(i, i + 400))).count;
-    }
-  } catch (e) {
-    toast(errorMessage(e), 'error');
-  } finally {
-    if (ids.length) await refreshManualQueue();
-  }
-  return count;
-}
-
-export async function moveManualQueue(id: number, overId: number) {
-  const rows = state.manualQueue;
-  const from = rows.findIndex((entry) => entry.id === id);
-  const to = rows.findIndex((entry) => entry.id === overId);
+export async function moveManualQueue(key: string, overKey: string) {
+  const rows = state.manualQueue.filter((entry) => entry.id != null);
+  const from = rows.findIndex((entry) => entry.key === key);
+  const to = rows.findIndex((entry) => entry.key === overKey);
   if (from < 0 || to < 0 || from === to) return;
+  const id = rows[from].id;
+  if (id == null || !hubReachable()) return;
   const before = rows[to + (from < to ? 1 : 0)]?.id ?? null;
   try {
     await api.moveManualQueue(id, before);
@@ -1315,13 +1288,25 @@ async function openManualQueue(entries: readonly ManualQueueEntry[], auto: boole
   manualOpening = true;
   try {
     for (const entry of entries) {
-      const token = newEventId();
-      const { ok } = await api.claimManual(entry.id, token);
-      if (epoch !== manualTransition) {
-        if (ok) void api.releaseManual(entry.id, token).catch(() => undefined);
-        return;
+      if (!manualPlayable(entry, state.context)) continue;
+      const claim: ManualClaim = { key: entry.key, started: false };
+      if (entry.id != null && hubReachable()) {
+        const id = entry.id;
+        const token = newEventId();
+        try {
+          const { ok } = await api.claimManual(id, token, AbortSignal.timeout(8_000));
+          if (epoch !== manualTransition) {
+            if (ok) void api.releaseManual(id, token).catch(() => undefined);
+            return;
+          }
+          if (!ok) continue;
+          claim.server = { id, token };
+        } catch (e) {
+          if (epoch !== manualTransition) return;
+          if (!waits(e)) throw e;
+          if (!onDevice(entry.track, state.context)) continue;
+        }
       }
-      if (!ok) continue;
       const track = { ...entry.track, queued: true };
       const at = state.track ? state.index + 1 : 0;
       const queue = [...state.queue.slice(0, at), track, ...state.queue.slice(at)];
@@ -1330,7 +1315,7 @@ async function openManualQueue(entries: readonly ManualQueueEntry[], auto: boole
         listPage = '/player';
         listLaunch = newLaunch('queue');
       }
-      start(queue, at, auto, 0, true, { id: entry.id, token, started: false });
+      start(queue, at, auto, 0, true, claim);
       return;
     }
     if (!fallback) toast('Очередь обновилась', 'info');
@@ -1345,11 +1330,11 @@ async function openManualQueue(entries: readonly ManualQueueEntry[], auto: boole
   }
 }
 
-export function playManualQueueAt(id: number) {
-  const entry = state.manualQueue.find((row) => row.id === id);
+export function playManualQueueAt(key: string) {
+  const entry = state.manualQueue.find((row) => row.key === key);
   if (entry) {
-    if (!hubReachable()) return notOnDevice(); // the account's queue is opened through the Hub
-    failedManualEntries.delete(id);
+    if (!manualPlayable(entry, state.context)) return notOnDevice();
+    failedManualEntries.delete(key);
     void openManualQueue([entry], false);
   }
 }
@@ -1395,7 +1380,7 @@ export function replaceUpcoming(list: readonly ListenTrack[]) {
 }
 
 export const hasNext = (s: ListenState) => s.index + 1 < s.queue.length ||
-  (hubReachable() && s.context !== OFFLINE_WAVE && s.manualQueue.some((entry) => !failedManualEntries.has(entry.id)));
+  s.manualQueue.some((entry) => !failedManualEntries.has(entry.key) && manualPlayable(entry, s.context));
 export const hasPrev = (s: ListenState) => s.index > 0;
 
 /** Plays the next track of the queue; false at its end. */
@@ -1405,8 +1390,8 @@ export function next(): boolean {
 
 function advance(auto: boolean, wrap = true): boolean {
   if (manualOpening) return true;
-  const entries = state.manualQueue.filter((entry) => !failedManualEntries.has(entry.id));
-  if (entries.length && sessionAccount !== null && hubReachable() && state.context !== OFFLINE_WAVE) {
+  const entries = state.manualQueue.filter((entry) => !failedManualEntries.has(entry.key) && manualPlayable(entry, state.context));
+  if (entries.length && sessionAccount !== null) {
     void openManualQueue(entries, auto, () => {
       if (!nextAutomatic(auto, wrap) && auto && state.phase !== 'error') set({ phase: 'ended' });
     });

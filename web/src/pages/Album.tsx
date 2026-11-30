@@ -5,7 +5,7 @@ import { AlbumEdit } from '../components/AlbumEdit';
 import { AlbumArtists } from '../components/ArtistsEdit';
 import { TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
 import { ContextMenu, useContextMenu } from '../components/ContextMenu';
-import { addToQueue } from '../lib/listen';
+import { addToQueue } from '../lib/manualQueue';
 import { TrackTable } from '../components/TrackTable';
 import { ListBar } from '../components/ListBar';
 import { useMenuDestination } from '../components/MenuDestination';

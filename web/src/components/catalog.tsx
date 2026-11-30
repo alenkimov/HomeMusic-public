@@ -8,7 +8,8 @@ import { filePickerTarget, needsTrackFile, openFindFile } from '../lib/findFile'
 import type { AlbumOut, CatalogArtist, TrackOut } from '../api/types';
 import { fmtAdded, fmtCompactCount, fmtDuration, fmtNum, parseTime } from '../lib/format';
 import { useDesktop } from '../lib/desktop';
-import { addToQueue, downloadRef, listen, listenAll, touchTrack, useListen, watchOnScreen, type ListenTrack } from '../lib/listen';
+import { downloadRef, listen, listenAll, touchTrack, useListen, watchOnScreen, type ListenTrack } from '../lib/listen';
+import { addToQueue } from '../lib/manualQueue';
 import { Link, albumPath, artistPath, enc, navigate } from '../lib/router';
 import { beginDragAction, dragActionOver, useDragMark } from '../lib/dragAction';
 import { beginDragSelect, dragSelectMoved, dragSelectOver, selectRange, showList, toggleSelected, useSelected, useSelectionCount, type SelTrack } from '../lib/selection';

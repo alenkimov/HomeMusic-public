@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { PickedTrack } from './PlaylistsButton';
 import { tracksWord } from '../lib/format';
 import { deleteFiles } from '../lib/deleteFile';
-import { addToQueue } from '../lib/listen';
+import { addToQueue } from '../lib/manualQueue';
 import { useRoute } from '../lib/router';
 import { clearSelection, playable, selData, selectAll, selectedTracks, useSelectionCount } from '../lib/selection';
 import { openShare } from '../lib/shareTrack';

@@ -1,7 +1,8 @@
 import { ApiError, api } from '../api/client';
 import type { DislikeIn, StarIn } from '../api/types';
+import type { ListenTrack } from './listen';
 import { listeningAccount } from './plays';
-import { onHubBack } from './reach';
+import { hubReachable, onHubBack } from './reach';
 import { toast } from './ui';
 
 /** What was done without the Hub — a ♥, «Не нравится», a track put into a playlist or taken out of it — kept on the
@@ -29,7 +30,11 @@ export type Change =
   /** `aliases`: of each of `body.targets`, the names the page knows it by (`lib/stars.ts`) */
   | { kind: 'star'; key: string; aliases: string[][]; liked: boolean; body: StarIn }
   | { kind: 'dislike'; key: string; on: boolean; body: DislikeIn }
-  | { kind: 'membership'; key: string; tracks: string[]; add: string[]; remove: string[] };
+  | { kind: 'membership'; key: string; tracks: string[]; add: string[]; remove: string[] }
+  | { kind: 'queue-add'; key: string; tracks: readonly ListenTrack[] }
+  | { kind: 'queue-remove'; key: string; ids: number[]; sourceKeys: string[] };
+
+export const queueSourceKey = (requestId: string, index: number) => `web:${requestId}:${index}`;
 
 interface Entry {
   id: string;
@@ -47,7 +52,7 @@ let sending = false;
 let failures = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const subs = new Set<() => void>();
-const settled = new Set<(change: Change, result: unknown) => void>();
+const settled = new Set<(change: Change, result: unknown, account: number) => void>();
 const dropped = new Set<(change: Change) => void>();
 
 function load(): Entry[] {
@@ -105,7 +110,7 @@ export function keep(change: Change): boolean {
     change = { ...now, add: [...add], remove: [...remove] };
   }
   for (const e of same) forget(e.id);
-  const entry: Entry = { id: newId(), at: Date.now(), account: listeningAccount(), change };
+  const entry: Entry = { id: newId(), at: Math.max(Date.now(), (entries.at(-1)?.at ?? 0) + 1), account: listeningAccount(), change };
   try {
     localStorage.setItem(PREFIX + entry.id, JSON.stringify(entry));
   } catch (e) {
@@ -126,7 +131,7 @@ export function onChange(fn: () => void): () => void {
   return () => void subs.delete(fn);
 }
 /** A change the Hub took: its answer (the ♥'s journal id). */
-export function onSettled(fn: (change: Change, result: unknown) => void): () => void {
+export function onSettled(fn: (change: Change, result: unknown, account: number) => void): () => void {
   settled.add(fn);
   return () => void settled.delete(fn);
 }
@@ -136,19 +141,30 @@ export function onDropped(fn: (change: Change) => void): () => void {
   return () => void dropped.delete(fn);
 }
 
-function send(c: Change): Promise<unknown> {
+async function send(c: Change, account: number): Promise<unknown> {
   const signal = AbortSignal.timeout(15_000);
   if (c.kind === 'star') return api.star(c.body, signal);
   if (c.kind === 'dislike') {
     const b = c.body;
     return c.on ? api.dislike(b) : api.undislike({ track_id: b.track_id, ref: b.ref, nd_song_id: b.nd_song_id, artist_ref: b.artist_ref });
   }
+  if (c.kind === 'queue-add') {
+    const removed = new Set(waiting().flatMap((change) => change.kind === 'queue-remove' ? change.sourceKeys : []));
+    const finished = c.tracks.flatMap((_, index) => removed.has(queueSourceKey(c.key, index)) ? [index] : []);
+    await api.appendManualQueue(c.tracks, account, c.key, finished, signal);
+    return api.manualQueue(signal);
+  }
+  if (c.kind === 'queue-remove') {
+    await api.removeManualQueue(c.ids, c.sourceKeys, account, signal);
+    return api.manualQueue(signal);
+  }
   return c.tracks.length === 1
     ? api.playlistMembership({ track: c.tracks[0], add: c.add, remove: c.remove })
     : api.playlistMembershipMany({ tracks: c.tracks, add: c.add, remove: c.remove });
 }
 
-const WHAT: Record<Change['kind'], string> = { star: 'отметку «Любимое»', dislike: 'отметку «Не нравится»', membership: 'изменение плейлистов' };
+const WHAT: Record<Change['kind'], string> = { star: 'отметку «Любимое»', dislike: 'отметку «Не нравится»',
+  membership: 'изменение плейлистов', 'queue-add': 'добавление в очередь', 'queue-remove': 'удаление из очереди' };
 
 async function drain(): Promise<void> {
   for (;;) {
@@ -159,11 +175,12 @@ async function drain(): Promise<void> {
     }
     const entry = entries.find((e) => e.account === account);
     if (!entry) return;
+    if (!hubReachable() && (entry.change.kind === 'queue-add' || entry.change.kind === 'queue-remove')) return;
     try {
-      const result = await send(entry.change);
+      const result = await send(entry.change, account);
       forget(entry.id);
       failures = 0;
-      settled.forEach((f) => f(entry.change, result));
+      settled.forEach((f) => f(entry.change, result, account));
       emit();
     } catch (e) {
       if (waits(e)) throw e;
@@ -200,5 +217,19 @@ function soon(ms: number) {
 if (typeof window !== 'undefined') {
   onHubBack(() => soon(1000));
   window.addEventListener('online', () => soon(1000));
+  window.addEventListener('storage', (event) => {
+    if (!event.key?.startsWith(PREFIX)) return;
+    let entry: Entry | null;
+    try { entry = JSON.parse(event.newValue ?? event.oldValue ?? 'null') as Entry | null; }
+    catch { return; }
+    if (entry?.change.kind !== 'queue-add' && entry?.change.kind !== 'queue-remove') return;
+    entries = entries.filter((e) => e.id !== entry.id);
+    if (event.newValue) {
+      entries.push(entry);
+      entries.sort((a, b) => a.at - b.at);
+      soon(1000);
+    }
+    emit();
+  });
   if (entries.length) soon(3000);
 }

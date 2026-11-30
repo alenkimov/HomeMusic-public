@@ -2,9 +2,10 @@ import { useSyncExternalStore } from 'react';
 import { request } from '../api/client';
 import { hubEvents } from './events';
 import {
-  finishOutgoingPlayback, getListenState, listenAudio, refreshManualQueue, snapshotForTransfer,
+  finishOutgoingPlayback, getListenState, listenAudio, snapshotForTransfer,
   startTransferredPlayback, stopListening, subscribeListening, type PlaybackSnapshot,
 } from './listen';
+import { refreshManualQueue } from './manualQueue';
 import { newEventId } from './plays';
 import { toast, toastError } from './ui';
 import { restorePlayerWave } from './wave';

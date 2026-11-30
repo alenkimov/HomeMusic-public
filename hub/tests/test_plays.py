@@ -138,6 +138,27 @@ async def test_manual_queue_resumes_on_another_device_in_order(env):
         assert [row["track"] for row in (await computer.get(path)).json()] == [*tracks[5:9], tracks[0]]
 
 
+async def test_manual_queue_sync_skips_tracks_played_offline_and_survives_retries(env):
+    client = env["client"]
+    path = "/api/playback/queue"
+    account = (await client.get("/api/auth/me")).json()["id"]
+    tracks = [{"ref": f"sp:{i}", "title": f"Track {i}", "artist": "Artist"} for i in range(3)]
+    body = {"expected_user_id": account, "request_id": "offline", "tracks": tracks, "finished": [1]}
+    assert (await client.post(path, json=body)).json() == {"count": 3}
+    rows = (await client.get(path)).json()
+    assert [row["track"] for row in rows] == [tracks[0], tracks[2]]
+    assert [row["source_key"] for row in rows] == ["web:offline:0", "web:offline:2"]
+
+    remove = {"expected_user_id": account, "source_keys": [rows[1]["source_key"]]}
+    assert (await client.post(f"{path}/remove", json={**remove, "expected_user_id": account + 1})).status_code == 409
+    assert (await client.post(f"{path}/remove", json=remove)).json() == {"count": 1}
+    assert (await client.post(f"{path}/remove", json=remove)).json() == {"count": 0}
+
+    # The first upload may have reached the server before the track played offline.
+    assert (await client.post(path, json={**body, "finished": [0, 1]})).json() == {"count": 0}
+    assert (await client.get(path)).json() == []
+
+
 async def test_listening_metadata_survives_library_deletion(env):
     from app.db import session_scope
     from app.models import Track

@@ -236,9 +236,13 @@ export async function clearHeard() {
 }
 
 /** The track (by the ref a row has, or the library's id) is on the device from listening. */
-export function isHeard(ref: string, libraryId?: number | null): boolean {
-  return index.has(ref) || byAlias.has(ref) || (libraryId != null && index.has(`lib:${libraryId}`));
+export function heardRef(ref: string, libraryId?: number | null): string | undefined {
+  if (index.has(ref)) return ref;
+  const lib = libraryId == null ? undefined : `lib:${libraryId}`;
+  return byAlias.get(ref) ?? (lib && index.has(lib) ? lib : undefined);
 }
+
+export const isHeard = (ref: string, libraryId?: number | null): boolean => heardRef(ref, libraryId) !== undefined;
 
 export function useHeard(ref: string, libraryId?: number | null): boolean {
   useSyncExternalStore(subscribe, () => version, () => 0);

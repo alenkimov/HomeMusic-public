@@ -37,13 +37,14 @@ import { isUpload,
   playQueueAt,
   prev,
   removeFromQueue,
-  removeManualQueue,
   toggle,
   useListen,
   type ListenTrack,
   artistTo,
   creditedOf,
 } from '../lib/listen';
+import { removeManualQueue } from '../lib/manualQueue';
+import { useHubReachable } from '../lib/reach';
 import { Link, albumPath, enc, goBack } from '../lib/router';
 import type { ListenOut } from '../api/types';
 import { openShare } from '../lib/shareTrack';
@@ -453,6 +454,7 @@ function contextLabel(context: string): string {
  * right drags it to another place — the order changes as it is dragged. */
 function QueueList({ queue, index, onWave, shuffle }: { queue: readonly ListenTrack[]; index: number; onWave: boolean; shuffle: boolean }) {
   const manual = useListen((s) => s.manualQueue);
+  const canMoveManual = useHubReachable() && manual.every((entry) => entry.id != null);
   const list = useRef<HTMLUListElement>(null);
   const ids = useRef(new WeakMap<ListenTrack, number>());
   const lastId = useRef(0);
@@ -468,10 +470,10 @@ function QueueList({ queue, index, onWave, shuffle }: { queue: readonly ListenTr
     return `${id}:${nth}`;
   };
 
-  const grab = (e: ReactPointerEvent, key: string, manualId?: number) => {
+  const grab = (e: ReactPointerEvent, key: string, manualId?: string) => {
     e.preventDefault();
     setDragged(key);
-    let manualOver: number | undefined;
+    let manualOver: string | undefined;
     const move = (ev: PointerEvent) => {
       const ul = list.current;
       if (!ul) return;
@@ -488,7 +490,7 @@ function QueueList({ queue, index, onWave, shuffle }: { queue: readonly ListenTr
         return ev.clientY >= b.top && ev.clientY < b.bottom;
       });
       if (manualId != null) {
-        manualOver = own && over && own !== over ? Number(over.dataset.manual) : undefined;
+        manualOver = own && over && own !== over ? over.dataset.manual : undefined;
         return;
       }
       if (!own || !over) return;
@@ -508,7 +510,7 @@ function QueueList({ queue, index, onWave, shuffle }: { queue: readonly ListenTr
     window.addEventListener('pointercancel', drop);
   };
 
-  const row = (t: ListenTrack, i?: number, manualId?: number) => {
+  const row = (t: ListenTrack, i?: number, manualId?: string) => {
     const key = manualId == null ? keyOf(t) : `manual:${manualId}`;
     const current = i === index;
     const unqueue = () => (manualId != null ? void removeManualQueue([manualId]) : i != null && removeFromQueue(i));
@@ -531,7 +533,7 @@ function QueueList({ queue, index, onWave, shuffle }: { queue: readonly ListenTr
         {!current && (
           <>
             <IconButton icon="x" label="Убрать из очереди" onClick={unqueue} size={18} className="w-9 text-muted" />
-            <span
+            {(manualId == null || canMoveManual) && <span
               role="button"
               aria-label={`Перетащить «${t.title}»`}
               title="Перетащить"
@@ -539,7 +541,7 @@ function QueueList({ queue, index, onWave, shuffle }: { queue: readonly ListenTr
               className="-mr-2 flex h-11 w-9 shrink-0 cursor-grab touch-none items-center justify-center text-muted hover:text-fg active:cursor-grabbing"
             >
               <Icon name="grip" size={18} />
-            </span>
+            </span>}
           </>
         )}
       </li>
@@ -552,7 +554,7 @@ function QueueList({ queue, index, onWave, shuffle }: { queue: readonly ListenTr
       {manual.length > 0 && (
         <li className="pb-1 pt-3 text-xs text-muted">Ручная очередь · {tracksWord(manual.length)}</li>
       )}
-      {manual.map(({ id, track }) => row(track, undefined, id))}
+      {manual.map(({ key, track }) => row(track, undefined, key))}
       {(onWave || following.length > 0) && (
         <li className="flex items-center gap-1.5 pb-1 pt-3 text-xs text-muted">
           {shuffle && !onWave && <Icon name="shuffle" size={13} />}

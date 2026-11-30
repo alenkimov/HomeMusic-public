@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { tracksWord } from './format';
-import { addToQueue, manualQueueKey, queuedRefs, unqueue } from './listen';
+import { manualQueueKey, queuedRefs, unqueue } from './listen';
+import { addToQueue } from './manualQueue';
 import { openPlaylistsSheet } from './playlistsSheet';
 import { playable, selData, type SelTrack } from './selection';
 import { openShare } from './shareTrack';

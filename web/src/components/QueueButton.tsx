@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { addToQueue, manualQueueKey, unqueue, useListen, type ListenTrack } from '../lib/listen';
+import { manualQueueKey, unqueue, useListen, type ListenTrack } from '../lib/listen';
+import { addToQueue } from '../lib/manualQueue';
 import { IconButton, cx } from './ui';
 
 /** Puts a track at the end of the account's manual queue, or takes it out again. The row is a
