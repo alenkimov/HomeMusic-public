@@ -40,6 +40,7 @@ interface Session {
 }
 
 let session: Session | null = null;
+let pendingSession: Session | null = null;
 let sessionAccount: number | null = null;
 const SESSION_KEY = 'hm-wave-session:';
 let starting: string | null = null; // the seed being started ('' — the user's own wave)
@@ -71,6 +72,7 @@ export function restoreWave(account: number | null) {
 
 export function restorePlayerWave() {
   session = null;
+  pendingSession = null;
   const account = sessionAccount;
   const st = getListenState();
   if (account !== null && st.track && st.context.startsWith('wave:') && st.context !== OFFLINE_WAVE) {
@@ -203,8 +205,8 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
     const tracks = w.tracks.map(listenTrack);
     // A wave is a new list even when its seed is already playing; listen() would only toggle pause.
     listenAll(tracks, { shuffle: false, context: s.context });
-    session = s;
-    if (s.personal) notePersonalWave(s.id);
+    if (getListenState().context === s.context) activate(s);
+    else if (getListenState().pending?.context === s.context) pendingSession = s;
     return true;
   } catch (e) {
     if (listStamp() !== stamp) return false;
@@ -267,20 +269,31 @@ async function ask() {
   }
 }
 
+function activate(s: Session) {
+  session = s;
+  if (s.personal) notePersonalWave(s.id);
+  emit();
+}
+
 function end() {
   session = null;
   emit();
 }
 
 subscribeListening(() => {
-  const s = session;
   const st = getListenState();
-  if (s && !st.track) return end();
+  if (pendingSession && st.pending?.context !== pendingSession.context) {
+    const nextSession = pendingSession;
+    pendingSession = null;
+    if (st.context === nextSession.context) activate(nextSession);
+  }
+  const s = session;
+  if (s && (!st.track || st.context !== s.context)) return end();
   if (st.track && st.phase === 'error' && (st.context === OFFLINE_WAVE || s?.usingReserve)
       && st.index + 1 < st.queue.length) {
     queueMicrotask(() => {
       const current = getListenState();
-      if (current.track === st.track && current.phase === 'error') next();
+      if (current.track === st.track && current.phase === 'error' && !current.pending) next();
     });
   }
   // A quick skip can exhaust the queue without producing a playback start event.

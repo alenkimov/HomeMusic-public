@@ -205,10 +205,13 @@ onPlayEvent((e) => {
 });
 
 registerSmart({
-  listStarted(context) {
-    generation++;
-    session = null;
-    listPage = (context === 'playlist' || context === 'liked') && page && (page.context === 'liked') === (context === 'liked') ? page : null;
+  prepareList(context) {
+    const fromPage = (context === 'playlist' || context === 'liked') && page && (page.context === 'liked') === (context === 'liked') ? page : null;
+    return () => {
+      generation++;
+      session = null;
+      listPage = fromPage;
+    };
   },
   canStart() {
     // a list of a playlist's / «Любимое» page, noted when it was started (or, for a restored one, the session)

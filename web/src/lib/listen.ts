@@ -18,7 +18,7 @@ import { onManualQueueChange, pendingManualQueue, refreshManualQueue, removeManu
   type ManualQueueEntry } from './manualQueue';
 import { flushOutbox, waits } from './outbox';
 
-/** Listening to catalog tracks before downloading them, in the page itself (one `<audio>`): the Hub picks the
+/** Listening to catalog tracks before downloading them, in the page itself: the Hub picks the
  * file a download would take and streams it (GET /api/listen).
  *
  * A tap in a list (album, search results) plays that list from the tapped track on: when a track ends the next
@@ -26,9 +26,8 @@ import { flushOutbox, waits } from './outbox';
  * The tracks on screen are named to the Hub as they appear (`watchOnScreen`): it picks their files in the
  * background and remembers them, so most taps start at once.
  *
- * `<audio src>` is set and `play()` is called within the tap itself: phone browsers (Safari first) allow sound
- * only from a user gesture, and the Hub picking the file may take seconds. The stream request waits for the
- * same pick that `api.listen` reports on.
+ * When music is already playing, the requested track starts muted on a second, reusable element. Only when it
+ * can actually play does it take over. `play()` is still called within the tap whenever possible for Safari.
  *
  * What plays here is reported to the Hub for mixes (`lib/plays.ts`, MIXES.md 3.2): `start` once sound plays, then
  * `finish` (played to its end, or left after ≥ 90 %) or `skip` (left earlier: another track, the player closed),
@@ -99,6 +98,7 @@ export type ListenPhase = 'resolving' | 'loading' | 'playing' | 'paused' | 'ende
 
 export interface ListenState {
   track: ListenTrack | null;
+  pending: { track: ListenTrack; context: string } | null;
   /** the list the track was started from (album, search results); `index` is the track's place in it */
   queue: readonly ListenTrack[];
   manualQueue: readonly ManualQueueEntry[];
@@ -156,6 +156,7 @@ let smartChosen = savedModes.smart;
 
 let state: ListenState = {
   track: null,
+  pending: null,
   queue: [],
   manualQueue: [],
   index: 0,
@@ -177,7 +178,7 @@ const subscribers = new Set<() => void>();
 function set(patch: Partial<ListenState>) {
   state = { ...state, ...patch };
   // Time updates are frequent; queue edits and controls must survive an immediate reload.
-  const playerKeys = Object.keys(patch).filter((key) => key !== 'manualQueue');
+  const playerKeys = Object.keys(patch).filter((key) => key !== 'manualQueue' && key !== 'pending');
   if (playerKeys.length) persistListening(playerKeys.some((key) => key !== 'position' && key !== 'duration'));
   for (const fn of subscribers) fn();
 }
@@ -190,7 +191,7 @@ export function subscribeListening(fn: () => void) {
 }
 
 /** The page's own player is playing or about to (a reload would cut the sound). */
-export const listenBusy = () => !!state.track && (state.phase === 'playing' || state.phase === 'resolving' || state.phase === 'loading');
+export const listenBusy = () => !!state.pending || (!!state.track && (state.phase === 'playing' || state.phase === 'resolving' || state.phase === 'loading'));
 
 export const getListenState = (): ListenState => state;
 
@@ -199,14 +200,19 @@ export function useListen<T>(select: (s: ListenState) => T): T {
   return useSyncExternalStore(subscribeListening, () => select(state));
 }
 
+export function useTrackListenPhase(ref: string): ListenPhase | null {
+  return useListen((s) => s.track?.ref === ref ? s.phase : s.pending?.track.ref === ref ? 'resolving' : null);
+}
+
 let audio: HTMLAudioElement | null = null;
+let standby: HTMLAudioElement | null = null;
 
 /** The page player's `<audio>` (null until the first track): `lib/waveAudio.ts` reads its loudness. */
 export const listenAudio = (): HTMLAudioElement | null => audio;
 let pendingSeek = 0;
 let pendingPosition: (() => number) | null = null;
 let seekRevision = 0;
-let resolving: { controller: AbortController; pending: boolean; retryMedia: boolean; anyFormat: boolean } | null = null;
+let resolving: { controller: AbortController; pending: boolean; retryMedia: boolean } | null = null;
 let autoAdvanceOnFailure = false;
 /** How many tracks of the queue are loaded ahead (`prefetchNext`): the next one whole, the rest only their start. */
 const AHEAD = 3;
@@ -302,6 +308,7 @@ function lockTab() {
 lockTab();
 setInterval(() => { checkpoint(); scanAbandoned(); }, 15_000);
 window.addEventListener('pagehide', () => {
+  cancelPendingPlayback();
   persistListening(true);
   checkpoint();
   reportEnd(false, false, true);
@@ -328,7 +335,8 @@ let listContext = 'other';
 let listLaunch: Launch = newLaunch(listContext);
 /** Which list was last started — another one each time the listener starts something: a thing that answers later
  * (a wave being picked) can tell it is no longer wanted. */
-export const listStamp = () => listLaunch.id;
+let listRevision = 0;
+export const listStamp = () => listRevision;
 
 function metadata() {
   const t = state.track;
@@ -435,14 +443,15 @@ function hardPause(a: HTMLAudioElement) {
   applyVolume();
 }
 
-function el(): HTMLAudioElement {
-  if (audio) return audio;
+function makeAudio(): HTMLAudioElement {
   const a = new Audio();
   a.preload = 'auto';
   a.volume = state.volume;
-  const sync = () =>
-    set({ position: pendingSeek || a.currentTime, duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : state.duration });
+  const sync = () => {
+    if (a === audio) set({ position: pendingSeek || a.currentTime, duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : state.duration });
+  };
   a.addEventListener('loadedmetadata', () => {
+    if (a !== audio) return;
     if (pendingPosition) {
       pendingSeek = pendingPosition();
       pendingPosition = null;
@@ -455,40 +464,45 @@ function el(): HTMLAudioElement {
   });
   a.addEventListener('timeupdate', sync);
   a.addEventListener('durationchange', sync);
-  a.addEventListener('playing', () => {
-    if (fadeInOnPlaying) {
-      fadeInOnPlaying = false;
-      fade(1, FADE_IN_MS);
-    }
-    if (resolving) resolving.retryMedia = false;
-    set({ phase: 'playing', error: null });
-    confirmManualPlayback();
-    refreshInfo();
-    reportStart();
-    if (played?.started && played.anchor === null) played.anchor = performance.now();
-  });
-  a.addEventListener('seeking', suspendClock);
+  a.addEventListener('playing', () => { if (a === audio) nowPlaying(); });
+  a.addEventListener('seeking', () => { if (a === audio) suspendClock(); });
   a.addEventListener('seeked', () => {
+    if (a !== audio) return;
     if (played?.started && !a.paused && a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) played.anchor = performance.now();
   });
   a.addEventListener('waiting', () => {
+    if (a !== audio) return;
     suspendClock();
     if (state.phase === 'playing') set({ phase: 'loading' });
   });
   // Pauses from outside (audio focus, lock screen); switching tracks also fires one, during 'resolving'.
   a.addEventListener('pause', () => {
+    if (a !== audio) return;
     suspendClock();
     if (!a.ended && (state.phase === 'playing' || state.phase === 'loading')) set({ phase: 'paused' });
   });
-  // the same element plays on: it was unlocked by the first tap, so the next track may start without one
   a.addEventListener('ended', () => {
+    if (a !== audio) return;
     reportEnd(true);
-    if (state.repeat === 'one') start(state.queue, state.index, true);
+    if (pendingPlayback || manualOpening) set({ phase: 'ended' });
+    else if (state.repeat === 'one') start(state.queue, state.index, { auto: true });
     else if (!advance(true)) set({ phase: 'ended' });
   });
-  a.addEventListener('error', () => mediaFailed(a));
-  audio = a;
+  a.addEventListener('error', () => { if (a === audio) mediaFailed(a); });
   return a;
+}
+
+function nowPlaying() {
+  if (fadeInOnPlaying) {
+    fadeInOnPlaying = false;
+    fade(1, FADE_IN_MS);
+  }
+  if (resolving) resolving.retryMedia = false;
+  set({ phase: 'playing', error: null });
+  confirmManualPlayback();
+  refreshInfo();
+  reportStart();
+  if (played?.started && played.anchor === null) played.anchor = performance.now();
 }
 
 function suspendClock() {
@@ -498,25 +512,29 @@ function suspendClock() {
   checkpoint();
 }
 
+function aacFallback(a: HTMLAudioElement): string | null {
+  const src = new URL(a.src, window.location.href);
+  const code = a.error?.code;
+  if ((code !== MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED && code !== MediaError.MEDIA_ERR_DECODE) ||
+      src.pathname !== '/api/listen/stream' || src.searchParams.has('fresh')) return null;
+  src.searchParams.set('cant', ANY_FORMAT.cant);
+  src.searchParams.delete('can');
+  src.searchParams.set('fresh', '1'); // the service worker must not hand back the rejected copy
+  return src.href;
+}
+
 function mediaFailed(a: HTMLAudioElement) {
   // The audio element has no HTTP status. Let the parallel lookup report the cause and decide whether to retry.
   if (!a.getAttribute('src') || resolving?.pending) return;
-  // the browser said it plays the file's format (or Opus in MP4) and did not: once, the file comes as AAC
-  const src = new URL(a.src, window.location.href);
-  const code = a.error?.code;
-  if ((code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED || code === MediaError.MEDIA_ERR_DECODE)
-      && resolving && !resolving.anyFormat && src.pathname === '/api/listen/stream') {
-    resolving.anyFormat = true;
-    src.searchParams.set('cant', ANY_FORMAT.cant);
-    src.searchParams.delete('can'); // nor Opus in MP4: AAC
-    src.searchParams.set('fresh', '1'); // the service worker must not hand back the rejected copy
+  const fallback = aacFallback(a);
+  if (fallback) {
     const paused = state.phase === 'paused';
     if (played?.started) {
       suspendClock();
       pendingSeek = a.currentTime || pendingSeek || state.position;
     }
     if (!paused) set({ phase: 'loading' });
-    a.src = src.href;
+    a.src = fallback;
     if (paused) a.load();
     else play(a);
     return;
@@ -536,7 +554,7 @@ function mediaFailed(a: HTMLAudioElement) {
 function playbackFailed(message: string) {
   set({ phase: 'error', error: message });
   if (audio) hardPause(audio);
-  if (autoAdvanceOnFailure) {
+  if (autoAdvanceOnFailure && !pendingPlayback) {
     if (activeManual && !activeManual.started) {
       failedManualEntries.add(activeManual.key);
       releaseManualPlayback();
@@ -559,7 +577,9 @@ function play(a: HTMLAudioElement, soft = false) {
     applyVolume();
   }
   // NotAllowedError (no user gesture): wait for the play button; AbortError: a newer track or a pause won.
+  const attempt = resolving;
   a.play().catch((e: unknown) => {
+    if (a !== audio || resolving !== attempt) return;
     if ((e as Error)?.name === 'NotAllowedError') set({ phase: 'paused' });
     if (a.paused) {
       fadeInOnPlaying = false;
@@ -569,10 +589,154 @@ function play(a: HTMLAudioElement, soft = false) {
   });
 }
 
-/** `auto`: reached by the previous track ending; a track that can't be played is then skipped. */
-function start(queue: readonly ListenTrack[], index: number, auto = false, position: number | (() => number) = 0, autoplay = true, claim?: ManualClaim) {
+type ListStart = { context: string; page: string; launch: Launch; order: readonly ListenTrack[] | null; startSmart?: () => void };
+type StartOptions = {
+  auto?: boolean; position?: number | (() => number); autoplay?: boolean; immediate?: boolean;
+  claim?: ManualClaim; list?: ListStart;
+};
+type MediaSource = ReturnType<typeof sourceOf>;
+let pendingPlayback: { deck: HTMLAudioElement; controller: AbortController; claim?: ManualClaim } | null = null;
+
+function sourceOf(track: ListenTrack, context: string) {
+  const reserve = context.startsWith('wave:') ? waveAudio(track.ref) : null;
+  const deviceRef = hubReachable() ? undefined : onDeviceRef(track);
+  const ref = reserve ? track.ref : deviceRef ?? playbackRef(track);
+  const url = reserve?.url ?? listenStreamUrl(ref) + (heardPlays(ref, track.file) ? '&heard=1' : '');
+  const info = reserve?.info ?? (deviceRef ? keptInfo(deviceRef) ?? heardInfo(deviceRef) : null);
+  return { ref, url, info, reserve };
+}
+
+function clearAudio(a: HTMLAudioElement) {
+  a.pause();
+  a.removeAttribute('src');
+  a.load();
+}
+
+function cancelPendingPlayback() {
+  const request = pendingPlayback;
+  if (!request) return;
+  pendingPlayback = null;
+  request.controller.abort();
+  clearAudio(request.deck);
+  releaseUnplayedClaim(request.claim);
+  set({ pending: null });
+  if (request.claim) renderManualQueue();
+}
+
+/** A request can change while the old track plays. Only the current request may switch the audio or the queue. */
+function start(queue: readonly ListenTrack[], index: number, options: StartOptions = {}) {
   const track = queue[index];
   cancelManualOpening();
+  cancelPendingPlayback();
+  const context = options.list?.context ?? listContext;
+  const source = sourceOf(track, context);
+  const canKeepPlaying = audio && !audio.paused && !audio.ended &&
+    (state.phase === 'playing' || (state.phase === 'loading' && played?.started));
+  if (options.immediate || options.autoplay === false || !canKeepPlaying) {
+    startNow(queue, index, options, source);
+    return;
+  }
+
+  const a = standby ??= makeAudio();
+  const controller = new AbortController();
+  const { signal } = controller;
+  pendingPlayback = { deck: a, controller, claim: options.claim };
+  set({ pending: { track, context } });
+  if (options.claim) renderManualQueue();
+  const sameQueue = !options.list && queue === state.queue;
+  const occurrence = sameQueue ? queue.slice(0, index).filter((entry) => entry === track).length : 0;
+  let preloading = false;
+  let failing = false;
+  let retriedServer = false;
+  let started = false;
+
+  function promote(playing: boolean) {
+    if (signal.aborted || a.seeking) return;
+    if (options.claim) {
+      [queue, index] = insertManualTrack(track);
+    } else if (sameQueue && queue !== state.queue) {
+      let remaining = occurrence;
+      queue = state.queue;
+      index = queue.findIndex((entry) => entry === track && remaining-- === 0);
+      if (index < 0) return cancelPendingPlayback();
+    }
+    const chosen = a.getAttribute('src') ?? source.url;
+    pendingPlayback = null;
+    controller.abort();
+    if (!playing) clearAudio(a);
+    startNow(queue, index, options, { ...source, url: chosen }, playing ? a : undefined);
+  }
+
+  function fail(message: string) {
+    if (signal.aborted) return;
+    if (options.claim) failedManualEntries.add(options.claim.key);
+    cancelPendingPlayback();
+    toast(`«${track.title}» — ${message}`, 'error');
+    if (state.phase === 'ended') advance(true);
+  }
+
+  async function mediaError() {
+    if (signal.aborted || failing) return;
+    failing = true;
+    try {
+      if (!source.info) await api.listen(source.ref, signal);
+      if (signal.aborted) return;
+      const fallback = aacFallback(a);
+      if (fallback) {
+        a.src = fallback;
+        requestPlay();
+        return;
+      }
+      fail('Не удалось воспроизвести');
+    } catch (e) {
+      if (signal.aborted) return;
+      if (e instanceof ApiError && e.status === 500 && !retriedServer) {
+        retriedServer = true;
+        a.load();
+        requestPlay();
+      } else fail(errorMessage(e));
+    } finally {
+      failing = false;
+    }
+  }
+
+  function ready() {
+    if (a.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
+    if (preloading) promote(false);
+    else if (started && !a.paused) promote(true);
+  }
+
+  function requestPlay() {
+    if (preloading) { a.load(); return; }
+    started = false;
+    void a.play().catch((e: unknown) => {
+      if (signal.aborted || isAbort(e)) return;
+      if ((e as Error)?.name === 'NotAllowedError') {
+        // Autoplay permission can belong to the current element. Let the second element buffer, then use that permission.
+        preloading = true;
+        if (a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) ready();
+        else a.load();
+      } else void mediaError();
+    });
+  }
+
+  a.addEventListener('loadedmetadata', () => {
+    const position = typeof options.position === 'function' ? options.position() : options.position ?? 0;
+    if (position > 0) a.currentTime = Number.isFinite(a.duration) ? Math.min(position, Math.max(0, a.duration - 0.1)) : position;
+  }, { signal });
+  a.addEventListener('playing', () => { started = true; ready(); }, { signal });
+  a.addEventListener('canplay', ready, { signal });
+  a.addEventListener('seeked', ready, { signal });
+  a.addEventListener('error', () => void mediaError(), { signal });
+  a.muted = true;
+  a.src = source.url;
+  requestPlay();
+}
+
+/** Commit playback and its metadata together, leaving the previous track's accounting intact until this point. */
+function startNow(queue: readonly ListenTrack[], index: number, { auto = false, position = 0, autoplay = true, claim, list }: StartOptions,
+                  source: MediaSource, prepared?: HTMLAudioElement) {
+  const track = queue[index];
   if (claim || track !== state.track) {
     releaseManualPlayback();
     activeManual = claim;
@@ -583,30 +747,45 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
     index = queue.slice(0, from).filter((entry) => !entry.queued).length;
     queue = queue.filter((entry, i) => i === from || !entry.queued);
   }
-  const a = el();
   reportEnd();
+  if (list) {
+    ({ context: listContext, page: listPage, launch: listLaunch, order: unshuffled } = list);
+    failedManualEntries.clear();
+    list.startSmart?.();
+  }
+  if (prepared && audio) {
+    const previous = audio;
+    hardPause(previous);
+    audio = prepared;
+    standby = previous;
+    clearAudio(previous);
+    applyVolume();
+  }
+  const a = audio ??= makeAudio();
   // a recommendation of the smart shuffle reports under its session, the playlist's own songs under their list
   played = { ref: track.ref, context: track.queued ? 'queue' : track.rec ? `smart:${track.rec.session}` : listContext,
     page: listPage, launch: listLaunch, started: false, playbackId: newEventId(), listenedMs: 0, anchor: null,
     account: listeningAccount(), manual: activeManual };
   resolving?.controller.abort();
   const ctl = new AbortController();
-  const resolution = { controller: ctl, pending: true, retryMedia: false, anyFormat: false };
+  const resolution = { controller: ctl, pending: true, retryMedia: false };
   resolving = resolution;
   refreshed = null;
   autoAdvanceOnFailure = auto;
-  pendingPosition = typeof position === 'function' ? position : null;
-  pendingSeek = typeof position === 'function' ? position() : position;
-  set({ track, queue, index, context: listContext, page: listPage, phase: autoplay ? 'resolving' : 'paused', info: null,
-    error: null, position: pendingSeek, duration: track.duration_s ?? 0,
+  pendingPosition = !prepared && typeof position === 'function' ? position : null;
+  pendingSeek = prepared ? 0 : typeof position === 'function' ? position() : position;
+  set({ track, pending: null, queue, index, context: listContext, page: listPage,
+    phase: autoplay ? 'resolving' : 'paused', info: null, ...(list ? { smart: false } : {}),
+    error: null, position: prepared?.currentTime ?? pendingSeek,
+    duration: prepared && Number.isFinite(prepared.duration) ? prepared.duration : track.duration_s || 0,
     ...(claim ? { manualQueue: state.manualQueue.filter((entry) => entry.key !== claim.key) } : {}) });
-  const reserve = listContext.startsWith('wave:') ? waveAudio(track.ref) : null;
-  const deviceRef = hubReachable() ? undefined : onDeviceRef(track);
-  const ref = reserve ? track.ref : deviceRef ?? playbackRef(track);
-  // heard lately and still the track's file: it plays from the device (`lib/heard.ts`)
-  a.src = reserve?.url ?? listenStreamUrl(ref) + (heardPlays(ref, track.file) ? '&heard=1' : '');
-  if (autoplay) play(a);
-  else a.load();
+  const { reserve, ref, url, info: deviceInfo } = source;
+  a.muted = false;
+  if (!prepared) {
+    a.src = url;
+    if (autoplay) play(a);
+    else a.load();
+  }
   mediaSession(track);
   // what was asked for ahead is asked anew from here (`prefetchNext`); an abort stops only the page's waiting,
   // the Hub goes on with what it has begun
@@ -614,7 +793,11 @@ function start(queue: readonly ListenTrack[], index: number, auto = false, posit
   prefetching.clear();
   // a track kept on the device (`lib/offline.ts`) plays from it: when the Hub cannot be asked, what it said of the
   // file when the track was kept is shown
-  const deviceInfo = reserve?.info ?? (deviceRef ? keptInfo(deviceRef) ?? heardInfo(deviceRef) : null);
+  if (list?.order && smartChosen && smartHooks?.canStart()) {
+    set({ smart: true });
+    smartHooks.begin(list.order, track);
+  }
+  if (prepared) nowPlaying();
   (deviceInfo ? Promise.resolve(deviceInfo) : api.listen(ref, ctl.signal)).catch((e: unknown) => {
     const kept = isAbort(e) ? null : keptInfo(track.ref) ?? heardInfo(ref);
     if (kept) return kept;
@@ -774,10 +957,19 @@ export function touchTrack(ref: string) {
 /** Tap on a catalog track: starts it (with `queue`, the list it belongs to, playing on after it), or
  * pauses/resumes it if it is the current one. `origin` — where the list was launched (by default by `context`). */
 export function listen(track: ListenTrack, queue?: readonly ListenTrack[], context?: string, origin?: LaunchOrigin) {
+  if (state.pending?.track.ref === track.ref) return cancelPendingPlayback();
   if (state.track?.ref === track.ref && state.phase !== 'error') return toggle();
   // taken to be offline: the Hub is asked once more before the track is refused (it may have been busy a moment)
   if (!playableNow(track, context ?? routeContext())) {
-    return void recheckHub().then((back) => (back ? startList(track, queue, context, origin) : notOnDevice()));
+    cancelManualOpening();
+    cancelPendingPlayback();
+    listRevision++;
+    const intent = manualTransition;
+    return void recheckHub().then((back) => {
+      if (intent !== manualTransition) return;
+      if (back) startList(track, queue, context, origin);
+      else notOnDevice();
+    });
   }
   startList(track, queue, context, origin);
 }
@@ -795,32 +987,20 @@ function notOnDevice() {
   toast('Нет связи с сервером — трека нет на устройстве');
 }
 
-function startList(track: ListenTrack, queue?: readonly ListenTrack[], context?: string, origin?: LaunchOrigin, page?: string) {
-  failedManualEntries.clear();
-  listContext = context ?? routeContext();
+function startList(track: ListenTrack, queue?: readonly ListenTrack[], context = routeContext(), origin?: LaunchOrigin, page?: string, position = 0) {
   // offline the list plays through what is on the device, not past tracks that each fail in turn
-  if (queue && !hubReachable()) queue = queue.filter((t) => t.ref === track.ref || playableNow(t, listContext));
-  listPage = page ?? location.hash.replace(/^#/, '').split('?')[0];
-  listLaunch = newLaunch(listContext === OFFLINE_WAVE ? 'other' : listContext, origin);
+  if (queue && !hubReachable()) queue = queue.filter((t) => t.ref === track.ref || playableNow(t, context));
+  listRevision++;
   const list = queue?.some((t) => t.ref === track.ref) ? queue : [track];
   const at = list.findIndex((t) => t.ref === track.ref);
-  smartHooks?.listStarted(listContext); // the previous list's smart session is over; this list may have its own
   // shuffle stays on for the next list: the tapped track first, the rest in random order
-  if (state.shuffle && !listContext.startsWith('wave:') && list.length > 1) {
-    unshuffled = list;
-    set({ smart: false });
-    start([list[at], ...shuffled(list.filter((_, i) => i !== at))], 0);
-    // the smart shuffle chosen and this list is a playlist / «Любимое»: the Hub orders it and puts recommendations
-    // in, a moment after the tapped track has started (the plain shuffle plays until then)
-    if (smartChosen && smartHooks?.canStart()) {
-      set({ smart: true });
-      smartHooks.begin(list, list[at]);
-    }
-  } else {
-    unshuffled = null;
-    set({ smart: false });
-    start(list, at);
-  }
+  const shuffle = state.shuffle && !context.startsWith('wave:') && list.length > 1;
+  start(shuffle ? [list[at], ...shuffled(list.filter((_, i) => i !== at))] : list, shuffle ? 0 : at, {
+    position,
+    list: { context, page: page ?? location.hash.replace(/^#/, '').split('?')[0],
+      launch: newLaunch(context === OFFLINE_WAVE ? 'other' : context, origin), order: shuffle ? list : null,
+      startSmart: smartHooks?.prepareList(context) },
+  });
 }
 
 /** «Слушать» of a whole list: from its first track (with shuffle on, a random one). `shuffle` sets the mode. */
@@ -862,13 +1042,18 @@ function releaseManualPlayback() {
   activeManual = undefined;
   if (claim && !claim.started) {
     renderManualQueue();
-    if (claim.server) void api.releaseManual(claim.server.id, claim.server.token).then(refreshManualQueue, () => undefined);
+    releaseUnplayedClaim(claim);
   }
+}
+
+function releaseUnplayedClaim(claim?: ManualClaim) {
+  if (claim?.server && !claim.started) void api.releaseManual(claim.server.id, claim.server.token).then(refreshManualQueue, () => undefined);
 }
 
 function renderManualQueue() {
   const entries = pendingManualQueue();
-  set({ manualQueue: entries.filter((entry) => entry.key !== activeManual?.key && (entry.id == null || !queueConfirmations.has(entry.id))) });
+  set({ manualQueue: entries.filter((entry) => entry.key !== activeManual?.key && entry.key !== pendingPlayback?.claim?.key &&
+    (entry.id == null || !queueConfirmations.has(entry.id))) });
   if (listenBusy()) prefetchNext();
 }
 onManualQueueChange(renderManualQueue);
@@ -993,7 +1178,7 @@ function placesOf(queue: readonly ListenTrack[], before: readonly ListenTrack[] 
 
 export function snapshotForTransfer() {
   const { track, queue, index, context, page, phase, shuffle, smart, repeat } = state;
-  if (!track || context === OFFLINE_WAVE || queue.some(isUpload) || !['playing', 'paused'].includes(phase)
+  if (!track || pendingPlayback || context === OFFLINE_WAVE || queue.some(isUpload) || !['playing', 'paused'].includes(phase)
     || (activeManual && !activeManual.started)) return null;
   const revision = seekRevision;
   const autoplay = phase === 'playing';
@@ -1002,13 +1187,14 @@ export function snapshotForTransfer() {
     position: pendingSeek || audio?.currentTime || 0,
     originalOrder: placesOf(queue, unshuffled),
   };
-  const isCurrent = () => state.queue === queue && state.index === index && state.track === track
+  const isCurrent = () => !pendingPlayback && state.queue === queue && state.index === index && state.track === track
     && state.shuffle === shuffle && state.repeat === repeat && state.smart === smart && seekRevision === revision
     && (autoplay ? state.phase === 'playing' || state.phase === 'loading' : state.phase === 'paused');
   return { snapshot, isCurrent };
 }
 
 export function startTransferredPlayback(snapshot: PlaybackSnapshot, position: () => number) {
+  listRevision++;
   failedManualEntries.clear();
   smartHooks?.end();
   unshuffled = snapshot.originalOrder?.map((i) => snapshot.queue[i]) ?? null;
@@ -1016,7 +1202,7 @@ export function startTransferredPlayback(snapshot: PlaybackSnapshot, position: (
   listPage = snapshot.page;
   listLaunch = newLaunch(listContext);
   set({ shuffle: snapshot.shuffle, smart: snapshot.smart, repeat: snapshot.repeat });
-  start(snapshot.queue, snapshot.index, false, position, snapshot.autoplay);
+  start(snapshot.queue, snapshot.index, { position, autoplay: snapshot.autoplay, immediate: true });
   smartHooks?.restored();
 }
 
@@ -1098,7 +1284,7 @@ async function restoreSaved(account: number) {
       ? { id: saved.launch.id, origin: typeof saved.launch.origin === 'string' ? saved.launch.origin : null }
       : newLaunch(saved.context);
     set({ shuffle: saved.shuffle === true, smart: saved.smart === true, repeat: saved.repeat === 'all' || saved.repeat === 'one' ? saved.repeat : 'off' });
-    start(queue, saved.index, false, saved.position, saved.autoplay === true);
+    start(queue, saved.index, { position: saved.position, autoplay: saved.autoplay === true, immediate: true });
     smartHooks?.restored();
     for (const fn of restoredSubs) fn();
   } catch { /* Ignore an incomplete or obsolete snapshot. */ }
@@ -1187,8 +1373,8 @@ export function cyclePageShuffle(canSmart: boolean) {
 
 /** The smart shuffle's own calls (`lib/smartShuffle.ts` registers them). */
 export interface SmartHooks {
-  /** a new list was started: its screen's smart context (a playlist, «Любимое») is noted, an old session ends */
-  listStarted(context: string): void;
+  /** Capture the screen now, switching smart sessions only when the new list plays. */
+  prepareList(context: string): () => void;
   /** the playing list can have a smart shuffle (and the setting is on) */
   canStart(): boolean;
   /** asks the Hub for the order and the recommendations of `list` (its own order) with `current` playing */
@@ -1308,14 +1494,13 @@ async function openManualQueue(entries: readonly ManualQueueEntry[], auto: boole
         }
       }
       const track = { ...entry.track, queued: true };
-      const at = state.track ? state.index + 1 : 0;
-      const queue = [...state.queue.slice(0, at), track, ...state.queue.slice(at)];
+      const [queue, at] = insertManualTrack(track);
       if (!state.track) {
         listContext = 'queue';
         listPage = '/player';
         listLaunch = newLaunch('queue');
       }
-      start(queue, at, auto, 0, true, claim);
+      start(queue, at, { auto, claim });
       return;
     }
     if (!fallback) toast('Очередь обновилась', 'info');
@@ -1330,10 +1515,17 @@ async function openManualQueue(entries: readonly ManualQueueEntry[], auto: boole
   }
 }
 
+function insertManualTrack(track: ListenTrack): [ListenTrack[], number] {
+  const at = state.track ? state.index + 1 : 0;
+  return [[...state.queue.slice(0, at), track, ...state.queue.slice(at)], at];
+}
+
 export function playManualQueueAt(key: string) {
   const entry = state.manualQueue.find((row) => row.key === key);
   if (entry) {
     if (!manualPlayable(entry, state.context)) return notOnDevice();
+    cancelManualOpening();
+    cancelPendingPlayback();
     failedManualEntries.delete(key);
     void openManualQueue([entry], false);
   }
@@ -1375,7 +1567,7 @@ export function replaceUpcoming(list: readonly ListenTrack[]) {
   if (!state.track) return;
   const ended = state.phase === 'ended';
   set({ queue: [...state.queue.slice(0, state.index + 1), ...list] });
-  if (ended && hasNext(state)) advance(true);
+  if (ended && !pendingPlayback && hasNext(state)) advance(true);
   else if (state.phase !== 'error') prefetchNext();
 }
 
@@ -1389,7 +1581,7 @@ export function next(): boolean {
 }
 
 function advance(auto: boolean, wrap = true): boolean {
-  if (manualOpening) return true;
+  if (manualOpening || (auto && pendingPlayback)) return true;
   const entries = state.manualQueue.filter((entry) => !failedManualEntries.has(entry.key) && manualPlayable(entry, state.context));
   if (entries.length && sessionAccount !== null) {
     void openManualQueue(entries, auto, () => {
@@ -1402,11 +1594,11 @@ function advance(auto: boolean, wrap = true): boolean {
 
 function nextAutomatic(auto: boolean, wrap: boolean): boolean {
   const after = ahead(state.index);
-  if (after < state.queue.length) start(state.queue, after, auto);
+  if (after < state.queue.length) start(state.queue, after, { auto });
   else if (wrap && state.repeat === 'all' && state.track && !onWave()) {
     const first = state.queue.findIndex((track) => !track.queued && !passed(track));
     if (first < 0) return false;
-    start(state.queue, first, auto);
+    start(state.queue, first, { auto });
   }
   else return false;
   return true;
@@ -1429,6 +1621,7 @@ function ahead(from: number, step: 1 | -1 = 1): number {
 export function prev() {
   if (hasPrev(state) && ahead(state.index, -1) >= 0 && (state.position < RESTART_AFTER_S || state.phase === 'error')) start(state.queue, ahead(state.index, -1));
   else if (state.track) {
+    cancelPendingPlayback();
     seek(0);
     if (state.phase === 'ended' || state.phase === 'paused') resume();
   }
@@ -1438,12 +1631,12 @@ export function prev() {
  * tapped where the text is not the player's (`components/LyricsExcerpt.tsx`). */
 export function listenFrom(track: ListenTrack, seconds: number) {
   if (state.track?.ref === track.ref && state.phase !== 'error') {
+    cancelPendingPlayback();
     seek(seconds);
     if (state.phase === 'paused' || state.phase === 'ended') resume();
     return;
   }
-  startList(track, [track]);
-  seek(seconds); // the element has nothing yet: the position waits for it (`pendingSeek`)
+  startList(track, [track], undefined, undefined, undefined, seconds);
 }
 
 export function toggle() {
@@ -1452,6 +1645,7 @@ export function toggle() {
 }
 
 function resume() {
+  cancelPendingPlayback();
   const a = audio;
   const track = state.track;
   if (!a || !track) return;
@@ -1466,6 +1660,8 @@ function resume() {
 
 /** The sound fades out, then the element pauses; the player shows the pause at once. */
 export function pause() {
+  cancelManualOpening();
+  cancelPendingPlayback();
   const a = audio;
   if (!a || !state.track || state.phase === 'error' || state.phase === 'ended') return;
   set({ phase: 'paused' });
@@ -1498,7 +1694,9 @@ export function seek(seconds: number) {
 
 /** Stops and hides the player. */
 export function stopListening() {
+  listRevision++;
   cancelManualOpening();
+  cancelPendingPlayback();
   releaseManualPlayback();
   reportEnd();
   resolving?.controller.abort();
@@ -1509,8 +1707,7 @@ export function stopListening() {
   pendingPosition = null;
   if (audio) {
     hardPause(audio);
-    audio.removeAttribute('src');
-    audio.load();
+    clearAudio(audio);
   }
   unshuffled = null;
   smartHooks?.end();

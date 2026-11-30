@@ -1,7 +1,7 @@
 import { isDesktop } from './desktop';
 
 /** Smoothed-loudness source for the «Моя волна» glow (`components/WaveGlow.tsx`): an
- * `AnalyserNode` on the page player's `<audio>` (`createMediaElementSource`). Once connected, the sound of that element
+ * `AnalyserNode` on the page player's audio elements (`createMediaElementSource`). Once connected, the sound of an element
  * goes only through the AudioContext, so this is careful:
  *  - only on a computer (`isDesktop()`): nothing else ever touches the `<audio>` there,
  *  - the element is connected only while it is playing and the context is already `running` (a suspended context
@@ -22,34 +22,39 @@ export function loudnessEnabled(): boolean {
 
 let ctx: AudioContext | null = null;
 let analyser: AnalyserNode | null = null;
-let source: MediaElementAudioSourceNode | null = null;
+const sources = new WeakSet<HTMLAudioElement>();
 let connecting = false;
 let buf: Float32Array<ArrayBuffer> | null = null;
 
 /** Connects the analyser to `a` (once). Safe to call on every `playing`; does nothing when it isn't safe. */
 export async function attachLoudness(a: HTMLAudioElement): Promise<void> {
-  if (source || connecting || !loudnessEnabled() || a.paused || !a.src) return;
+  if (sources.has(a) || connecting || !loudnessEnabled() || a.paused || !a.src) return;
   try {
     if (new URL(a.src, location.href).origin !== location.origin) return;
   } catch { return; }
   connecting = true;
   try {
-    const c = new AudioContext();
+    const c = ctx ?? new AudioContext();
     if (c.state !== 'running') await c.resume().catch(() => undefined);
     // Still not running (no user gesture yet): connecting would silence the player, so leave it as it is.
-    if (c.state !== 'running' || a.paused) { void c.close().catch(() => undefined); return; }
-    const an = c.createAnalyser();
-    an.fftSize = 1024;
-    an.smoothingTimeConstant = 0;
-    const src = c.createMediaElementSource(a);
-    src.connect(an);
-    an.connect(c.destination);
-    ctx = c; analyser = an; source = src;
-    buf = new Float32Array(new ArrayBuffer(an.fftSize * 4));
+    if (c.state !== 'running' || a.paused) {
+      if (!ctx) void c.close().catch(() => undefined);
+      return;
+    }
     const wake = () => { if (c.state !== 'running') void c.resume().catch(() => undefined); };
+    if (!analyser) {
+      analyser = c.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0;
+      analyser.connect(c.destination);
+      buf = new Float32Array(new ArrayBuffer(analyser.fftSize * 4));
+      ctx = c;
+      c.addEventListener('statechange', wake);
+    }
+    c.createMediaElementSource(a).connect(analyser);
+    sources.add(a);
     a.addEventListener('play', wake);
     a.addEventListener('playing', wake);
-    c.addEventListener('statechange', wake);
   } catch (e) {
     console.warn('Wave loudness is unavailable', e);
   } finally {

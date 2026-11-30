@@ -8,7 +8,7 @@ import { filePickerTarget, needsTrackFile, openFindFile } from '../lib/findFile'
 import type { AlbumOut, CatalogArtist, TrackOut } from '../api/types';
 import { fmtAdded, fmtCompactCount, fmtDuration, fmtNum, parseTime } from '../lib/format';
 import { useDesktop } from '../lib/desktop';
-import { downloadRef, listen, listenAll, touchTrack, useListen, watchOnScreen, type ListenTrack } from '../lib/listen';
+import { downloadRef, listen, listenAll, touchTrack, useListen, useTrackListenPhase, watchOnScreen, type ListenTrack } from '../lib/listen';
 import { addToQueue } from '../lib/manualQueue';
 import { Link, albumPath, artistPath, enc, navigate } from '../lib/router';
 import { beginDragAction, dragActionOver, useDragMark } from '../lib/dragAction';
@@ -138,7 +138,7 @@ export function playAll(list: readonly TrackOut[], opts: { shuffle?: boolean; co
 
 /** ▷ for a track that is not downloaded yet (or a provider's file): listens in the page (⏸ while it plays). */
 export function ListenButton({ track, onListen }: { track: { ref: string; title: string }; onListen: () => void }) {
-  const phase = useListen((s) => (s.track?.ref === track.ref ? s.phase : null));
+  const phase = useTrackListenPhase(track.ref);
   const waiting = phase === 'resolving' || phase === 'loading';
   const on = phase === 'playing' || waiting;
   return (
@@ -208,8 +208,8 @@ export function TrackRow({
 }) {
   const [busy, setBusy] = useState(false);
   const dl = useListen((s) => s.downloads.get(track.ref));
-  const phase = useListen((s) => s.track?.ref === track.ref ? s.phase : null);
-  const current = phase !== null;
+  const phase = useTrackListenPhase(track.ref);
+  const current = useListen((s) => s.track?.ref === track.ref);
   const waiting = phase === 'resolving' || phase === 'loading';
   const playing = phase === 'playing' || waiting;
   const rowRef = useRef<HTMLDivElement>(null);
@@ -253,7 +253,7 @@ export function TrackRow({
   const play = track.owned ? listenHere : undefined;
   const label = useVersionLabel(track);
   const displayTitle = titleWithVersion(track.title, track, label);
-  const playLabel = playing ? `Пауза «${displayTitle}»` : `Слушать «${displayTitle}»`;
+  const playLabel = waiting && !current ? `Отменить загрузку «${displayTitle}»` : playing ? `Пауза «${displayTitle}»` : `Слушать «${displayTitle}»`;
   const findLabel = `Найти файл: «${displayTitle}»`;
   const trackName = <TrackTitle title={releaseFeed ? <span className="line-clamp-2 whitespace-normal wrap-anywhere">{track.title}</span> : track.title} label={label} mark={track.owned ? track.library_track_id : null} />;
   const sourceMarks = foundIn?.length ? <CatalogSourceMarks services={foundIn} /> : null;
