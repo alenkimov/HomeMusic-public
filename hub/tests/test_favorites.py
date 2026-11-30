@@ -173,6 +173,33 @@ async def test_linking_a_mirrored_star_keeps_the_imported_like_date(ledger):
         assert await added_at() == liked_again_at
 
 
+async def test_liked_rebuilds_when_navidrome_changes_a_link_without_changing_file_count(ledger):
+    from app import playlists
+    from app.db import session_scope
+    from app.favorites import project_liked
+    from app.library.files import main_of
+    from app.models import PlaylistItem
+
+    user, _ = ledger
+    async with session_scope() as s:
+        track = filed_track(artist="Artist", title="Song", fingerprint="artist|song",
+                            path="song.opus", nd_song_id="retired-id")
+        s.add(track)
+        await s.flush()
+        stars = [{"id": "current-id", "starred": NOW.isoformat()}]
+        assert not await project_liked(s, user.id, stars)
+        playlist = await playlists.liked(s, user.id)
+        await s.commit()
+
+        (await main_of(s, track.id)).nd_song_id = "current-id"
+        await s.commit()
+
+        assert await project_liked(s, user.id, stars)
+        member = (await s.scalars(select(PlaylistItem).where(PlaylistItem.playlist_id == playlist.id))).one()
+        assert (member.track_id, member.added_at) == (track.id, NOW)
+        assert not await project_liked(s, user.id, stars)
+
+
 async def test_reconcile_keeps_a_star_named_by_the_current_file(ledger):
     from app.db import session_scope
 

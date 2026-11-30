@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -70,6 +71,9 @@ class ProviderUnavailable(ProviderError):
     """No healthy domain / service unreachable."""
 
 
+ProgressCb = Callable[[float], None]
+
+
 @runtime_checkable
 class Provider(Protocol):
     name: str
@@ -82,8 +86,8 @@ class Provider(Protocol):
         """Fetch extra details (e.g. hitmoz track page: h1 with Explicit, real bitrate). Returns a copy."""
         ...
 
-    async def fetch(self, c: Candidate, dest_dir: Path) -> Path:
-        """Download the audio file into dest_dir (streaming) and return its path."""
+    async def fetch(self, c: Candidate, dest_dir: Path, on_progress: ProgressCb | None = None) -> Path:
+        """Download the file into dest_dir and return its path. The callback can receive fractions from 0 to 1."""
         ...
 
     async def stream(self, c: Candidate) -> StreamSource:

@@ -197,8 +197,7 @@ class CatalogReleaseRef(Base):
 
 
 class Track(Base):
-    """A song the Hub knows (ARCHITECTURE.md): its names and length. Nothing here is about a file — a track has
-    none, one or several (`TrackFile`), and the one that plays is the newest."""
+    """A song the Hub knows (ARCHITECTURE.md). It can have zero or more `TrackFile` rows. The main file plays."""
 
     __tablename__ = "tracks"
     __table_args__ = (Index("ix_tracks_fingerprint", "fingerprint"),)

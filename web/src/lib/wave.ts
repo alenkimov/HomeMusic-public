@@ -310,7 +310,7 @@ onPlayEvent((e) => {
   if ((e.target_type && e.target_type !== 'track') || e.reverts_event_id) return;
   const s = session;
   if (!s) return;
-  if (getListenState().context !== s.context) return end(); // another list plays now
+  if (getListenState().context !== s.context) return end();
   if (!(e.ref && s.refs.has(e.ref)) && !(e.nd_song_id && s.songs.has(e.nd_song_id))) return;
   s.pending.push(e);
   persistWave();

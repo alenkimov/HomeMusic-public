@@ -26,7 +26,7 @@ from typing import Any
 
 from app.catalog.ym import YandexError
 from app.net import RateLimiter, make_client
-from app.providers.base import Candidate, ProviderError, StreamSource, TrackQuery
+from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery
 
 log = logging.getLogger(__name__)
 
@@ -144,7 +144,7 @@ class YandexProvider:
             raise ProviderError("Яндекс Музыка: файл не выдан")
         return file
 
-    async def fetch(self, c: Candidate, dest_dir: Path, on_progress: Any = None) -> Path:
+    async def fetch(self, c: Candidate, dest_dir: Path, on_progress: ProgressCb | None = None) -> Path:
         async with self._files:
             await self._gap.wait()
             file = await self._file(c)

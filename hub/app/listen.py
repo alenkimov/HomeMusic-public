@@ -879,7 +879,7 @@ async def _resolve_song(ref: str, song_id: str | None = None, *, track_id: int |
 
 
 async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = False) -> Choice:
-    """A track of a catalog (Deezer, Yandex): the catalog says what the song is, the Hub's sources have the file."""
+    """Resolve audio for a Hub or catalog track using the library and download sources."""
     t0 = time.monotonic()
     async with session_scope() as s:
         track = await by_ref(s, ref)

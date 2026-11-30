@@ -19,7 +19,7 @@ import ssl
 import threading
 import time
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import date
@@ -35,7 +35,7 @@ from yt_dlp.utils import DownloadCancelled, DownloadError, ExtractorError
 
 from app.config import YtdlpCfg
 from app.net import PrioritySemaphore, make_client
-from app.providers.base import Candidate, ProviderError, StreamSource, TrackQuery
+from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery
 
 log = logging.getLogger(__name__)
 
@@ -75,8 +75,6 @@ COOKIES_MESSAGE = (
     "Пока выберите другой источник."
 )
 RATE_MESSAGE = "YouTube временно ограничил запросы. Попробуйте позже или выберите другой источник."
-
-ProgressCb = Callable[[float], Any]
 
 
 class _YoutubeRefusal(ProviderError):
@@ -748,7 +746,10 @@ class YtdlpProvider:
         """The page yt-dlp downloads the candidate from."""
         return WATCH_URL.format(id=c.provider_id)
 
-    async def fetch(self, c: Candidate, dest_dir: Path, on_progress: ProgressCb | None = None) -> Path:
+    async def fetch(
+        self, c: Candidate, dest_dir: Path,
+        on_progress: ProgressCb | Callable[[float], Coroutine[None, None, None]] | None = None,
+    ) -> Path:
         dest_dir = Path(dest_dir)
         await asyncio.to_thread(dest_dir.mkdir, parents=True, exist_ok=True)
         loop = asyncio.get_running_loop()

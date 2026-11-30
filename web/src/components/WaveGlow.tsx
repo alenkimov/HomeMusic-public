@@ -36,7 +36,6 @@ export function WaveGlow({ playing, cover, center = [0.5, 0.5], zoom = 0.9, clas
   live.current.center = center;
   live.current.zoom = zoom;
 
-  // colors of the current cover
   useEffect(() => {
     live.current.colors = DEFAULT_COLORS;
     if (!cover) return;

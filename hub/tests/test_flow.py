@@ -846,6 +846,29 @@ async def test_a_song_of_the_same_title_album_and_length_is_not_another_files(en
         assert (await s.get(Track, second)).nd_song_id == "ndA"
 
 
+@pytest.mark.parametrize("reported", [
+    "/music/Other/Kizaru/Album/Song.mp3",
+    "/music-archive/Kizaru/Album/Song.mp3",
+    "Other/Kizaru/Album/Song.mp3",
+])
+async def test_navidrome_rejects_same_path_suffix_in_another_folder(env, reported):
+    from app.db import session_scope
+    from app.jobs.downloads import link_unlinked
+    from app.models import Track
+
+    rel = "Kizaru/Album/Song.mp3"
+    tid = await add_unlinked(rel, "Song")
+    songs = [{"id": "wrong", "path": reported}, {"id": "right", "path": "/music/" + rel}]
+
+    class Nd:
+        async def search3(self, q, song_count):
+            return {"song": songs}
+
+    assert await link_unlinked(Nd()) == 1
+    async with session_scope() as s:
+        assert (await s.get(Track, tid)).nd_song_id == "right"
+
+
 async def test_navidrome_links_another_path_spelling_only_for_the_same_file(env):
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked

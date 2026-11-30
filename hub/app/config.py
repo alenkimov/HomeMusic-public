@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 import yaml
@@ -169,6 +169,7 @@ class Settings(BaseSettings):
     diag_token: str = ""
 
     navidrome_url: str = "http://navidrome:4533"
+    navidrome_music_root: PurePosixPath = PurePosixPath("/music")
     navidrome_admin_user: str = "admin"
     navidrome_admin_password: str = ""
 

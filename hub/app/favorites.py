@@ -674,7 +674,7 @@ async def _liked_inputs(s: AsyncSession, user_id: int, starred: list[dict] | Non
     library's tracks and files (a liked name comes to be a track, a file to have its Navidrome song), the verified
     names and Navidrome's stars as given. The same answer: the same list — reading «Любимое» does not make it anew,
     which took a second and a half of a 4000 tracks' list on every read."""
-    from sqlalchemy import func, literal_column
+    from sqlalchemy import Text, func, literal_column
     from sqlalchemy.dialects.postgresql import aggregate_order_by
 
     from app.models import TrackFile
@@ -689,10 +689,12 @@ async def _liked_inputs(s: AsyncSession, user_id: int, starred: list[dict] | Non
         .join(Import, Import.id == ImportItem.import_id)
         .where(Import.user_id == user_id, ImportCollection.kind == "likes", ImportCollection.selected.is_(True)))).scalar()
     tracks = (await s.execute(select(func.max(Track.id), func.count()))).one()
-    files = (await s.execute(select(func.max(TrackFile.id), func.count(), func.count(TrackFile.nd_song_id)))).one()
+    # Include each binding's identity so relinks invalidate the projection even when counts stay the same.
+    binding = func.row(TrackFile.id, TrackFile.track_id, TrackFile.nd_song_id, TrackFile.main).cast(Text)
+    files = (await s.execute(select(func.bit_xor(func.hashtextextended(binding, 0))))).scalar_one()
     subjects = (await s.execute(select(func.max(FavoriteSubject.id), func.count()))).one()
     stars = None if starred is None else sorted((str(x.get("id")), str(x.get("starred"))) for x in starred if x.get("id"))
-    said = repr((tuple(likes), imported, tuple(tracks), tuple(files), tuple(subjects), stars))
+    said = repr((tuple(likes), imported, tuple(tracks), files, tuple(subjects), stars))
     return hashlib.sha256(said.encode()).hexdigest()
 
 

@@ -51,9 +51,8 @@ def track_with_file(t: Track) -> NdSongOut:
 
 
 async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
-    """Navidrome songs as tracks: the Hub's own record of the file gives the Deezer ref (mixes, «Моя волна» and
-    listening data know the song by it), the rest are `nd:<song>`. The second way to draw a track, beside `draw`
-    (which takes it for the tracks with a file): a list of Navidrome's songs reads kept cards (`of_songs`)."""
+    """Use the Hub track's reference for a linked Navidrome song and `nd:<song>` for an unlinked one.
+    Lists of Navidrome songs normally read persisted cards through `of_songs`."""
     from datetime import datetime
 
     from sqlalchemy import select

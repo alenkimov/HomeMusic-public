@@ -10,7 +10,6 @@ import os
 import random
 import re
 import time
-from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -21,7 +20,7 @@ from selectolax.lexbor import LexborNode as Node
 
 from app.config import HitmozCfg
 from app.net import RETRY_STATUSES, RateLimiter, make_client, request_with_backoff
-from app.providers.base import Candidate, ProviderError, ProviderUnavailable, StreamSource, TrackQuery
+from app.providers.base import Candidate, ProgressCb, ProviderError, ProviderUnavailable, StreamSource, TrackQuery
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +42,6 @@ _TITLE_YEAR_RE = re.compile(r"^(.*?)\s*\((\d{4})\)\s*$", re.DOTALL)
 _YANDEX_SIZE_RE = re.compile(r"/\d+x\d+$")
 _ARTIST_H1_SUFFIX_RE = re.compile(r"\s*-\s*слушать все песни\s*$", re.IGNORECASE)
 
-ProgressCb = Callable[[float], None]
 
 
 # ---------------------------------------------------------------- helpers

@@ -20,7 +20,7 @@ change to something described here changes this file in the same commit.
 |---|---|
 | **Catalog** | The outside world — Spotify, Deezer, Yandex Music, the sources of files. Read only, kept in `catalog_cache`. |
 | **Track** | A song the Hub knows: names, length, ISRC, its catalog ref. Exists without any file. |
-| **File** | A file on disk that plays a track (`track_files`). A track has none, one or several; the newest plays. |
+| **File** | A file on disk that plays a track (`track_files`). A track may have several files. The one marked `main` plays. |
 
 A catalog track becomes a Track the moment it matters to someone: put into a playlist (a ♥ too: «Любимое» is a
 playlist), tagged, downloaded, listened to for a counted listen. A search result nobody touched stays a catalog
@@ -32,6 +32,8 @@ every action takes either and makes the Track first. Navidrome's ids stay on the
 
 The mirror to Navidrome reads back before it writes: a song added or removed in another app is merged into the
 Hub's playlist, then the Hub's order is written. The Hub wins a conflict, but nothing done elsewhere is lost.
+
+The file binding and the rules for keeping favorites are documented in [ADR 0001](docs/adr/0001-track-file-and-navidrome-identity.md) and [ADR 0002](docs/adr/0002-favorites-state-and-navidrome-reconciliation.md).
 
 ## Two processes
 
@@ -62,6 +64,8 @@ On the device (`web/src/lib/offline.ts`, `heard.ts`, `public/sw.js`): lists kept
 up to date by themselves, as subscriptions) and what was heard lately (`hm-heard-v1`, LRU within a size the user
 sets). The service worker answers the stream address from them; a copy of another file than the track's now
 (`file_uid`), or in a format this browser does not play, is fetched anew.
+
+The player prepares a selected track while the current one plays and switches the audio and queue together. See [ADR 0003](docs/adr/0003-prepare-playback-before-switching-tracks.md).
 
 ## Where a file comes from
 

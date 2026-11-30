@@ -25,8 +25,8 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from app.config import HitmosFmCfg
 from app.net import RateLimiter, make_client, request_with_backoff
-from app.providers.base import Candidate, ProviderError, ProviderUnavailable, StreamSource, TrackQuery
-from app.providers.hitmoz import HEALTH_TTL_S, ProgressCb, abs_url, download_audio, parse_duration
+from app.providers.base import Candidate, ProgressCb, ProviderError, ProviderUnavailable, StreamSource, TrackQuery
+from app.providers.hitmoz import HEALTH_TTL_S, abs_url, download_audio, parse_duration
 
 log = logging.getLogger(__name__)
 

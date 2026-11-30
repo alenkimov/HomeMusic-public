@@ -734,7 +734,7 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                 if path is None:
                     if provider is None:
                         continue
-                    path = await provider.fetch(cand, stage, on_progress=on_progress)  # type: ignore[call-arg]
+                    path = await provider.fetch(cand, stage, on_progress=on_progress)
         except Exception as e:
             last_reason = f"{cand.provider}: {e}"
             log.warning("fetch failed %s: %r", cand.page_url, e, extra={"item_id": item_id})
@@ -986,20 +986,22 @@ async def handle_scan(job: Job) -> None:
 
 
 def _same_path(nd_path: str | None, rel: str) -> bool:
-    """Compare a Navidrome path (which may include its mount prefix) with a Hub library path."""
+    """Compare the complete library-relative paths under the Navidrome and Hub mounts."""
     if not nd_path:
         return False
     reported, stored = PurePosixPath(nd_path), PurePosixPath(rel)
     if stored.is_absolute() or not stored.parts or ".." in reported.parts or ".." in stored.parts:
         return False
-    relative = PurePosixPath(*reported.parts[-len(stored.parts):])
-    if relative.is_absolute():
-        return False
-    if relative == stored:
+    if reported.is_absolute():
+        try:
+            reported = reported.relative_to(get_settings().navidrome_music_root)
+        except ValueError:
+            return False
+    if reported == stored:
         return True
     # Different spellings can be distinct files on case-sensitive filesystems.
-    return (_nfc(relative.as_posix()).casefold() == _nfc(stored.as_posix()).casefold()
-            and same_file(library_abs(relative), library_abs(stored)))
+    return (_nfc(reported.as_posix()).casefold() == _nfc(stored.as_posix()).casefold()
+            and same_file(library_abs(reported), library_abs(stored)))
 
 
 async def link_unlinked(nd) -> int:
