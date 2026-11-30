@@ -1945,8 +1945,8 @@ export interface TwinCase {
 }
 
 export interface TidyShow {
-  /** two artists: «Это его проект» was the answer (accepted, not joined) */
-  answer?: 'project';
+  /** The choice made on a card that offered several ways to resolve a pair. */
+  answer?: 'project' | 'duplicate' | 'different_song';
   /** a transfer's match: the service it came from, the song as it named it, the transfer's row */
   source?: string;
   title?: string;
@@ -1962,6 +1962,7 @@ export interface TidyShow {
   title_now?: string;
   /** a version: the song's track it is a version of */
   of_title?: string;
+  of_artist?: string;
   label?: string;
   /** a double: its file, the one that stays; its album and the other's */
   file?: string;

@@ -278,7 +278,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
     setBusy(p.id);
     try {
       const next = await api.tidyDecide(p.id, what, skip);
-      if (what === 'accept' || what === 'reject' || what === 'project') dropMark(p.id);
+      if (next.state === 'accepted' || next.state === 'rejected') dropMark(p.id);
       setRows((xs) => (xs ?? []).map((x) => (x.id === p.id ? next : x)));
     } catch (e) {
       // what changed since is gone from the list: the Hub said why
@@ -374,9 +374,9 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
     );
   }
   // a track the Hub has no more (the copy a double deleted, in the journal): its row as the proposal names it
-  const row = (t: TrackOut | undefined, title: string | undefined) => t
+  const row = (t: TrackOut | undefined, title: string | undefined, artist = p.show.line, cover = p.show.cover) => t
     ? <TrackRow track={t} showAlbum />
-    : <GoneRow title={title || p.was} artist={p.show.line} cover={p.show.cover} />;
+    : <GoneRow title={title || p.was} artist={artist} cover={cover} />;
   const to = subjectLink(p);
   const head = [WHAT[p.subject_type], p.show.line].filter(Boolean).join(' · ');
   const decided = p.state !== 'open';
@@ -442,8 +442,11 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   );
 
   const double = p.kind === 'double';
-  const done = p.auto ? (p.by === 'ai' ? 'Сделано само · решил ИИ' : 'Сделано само') : double ? 'Объединено' : 'Принято';
-  const stateWord = p.state === 'accepted' ? done : p.state === 'rejected' ? 'Отклонено' : p.state === 'reverted' ? (double ? 'Разъединено' : 'Откачено') : journal ? 'Снова на рассмотрении' : '';
+  const merged = p.show.answer === 'duplicate';
+  const done = p.auto ? (p.by === 'ai' ? 'Сделано само · решил ИИ' : 'Сделано само') :
+    double || merged ? 'Объединено' : p.kind === 'version' ? 'Связаны как версии' : 'Принято';
+  const stateWord = p.state === 'accepted' ? done : p.state === 'rejected' ? (p.show.answer === 'different_song' ? 'Разные песни' : 'Отклонено') :
+    p.state === 'reverted' ? (double ? 'Разъединено' : 'Откачено') : journal ? 'Снова на рассмотрении' : '';
   const actions = journal ? (
     p.state !== 'open' && (
       <span className="flex flex-wrap gap-2 max-sm:w-full">
@@ -462,6 +465,12 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
       <button type="button" disabled={busy} onClick={() => onDecide(p.state === 'accepted' ? 'revert' : 'reopen')} className="min-h-9 px-2 underline hover:text-fg disabled:opacity-50">
         Отменить
       </button>
+    </span>
+  ) : p.kind === 'version' ? (
+    <span className="flex flex-wrap gap-2 max-sm:w-full max-sm:flex-col">
+      <Button small variant="outline" disabled={busy} onClick={() => onDecide('reject')}>Это разные песни</Button>
+      <Button small variant="outline" disabled={busy} onClick={() => onDecide('duplicate')} title="Объединить в один трек и оставить лучший файл">Это одна песня (дубликат)</Button>
+      <Button small variant="primary" disabled={busy} onClick={() => onDecide('accept')}>Это две версии одного трека</Button>
     </span>
   ) : (
     <span className="flex gap-2 max-sm:w-full">
@@ -603,14 +612,17 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
       <p className={cx('px-3 pt-2 text-[12px] font-semibold sm:px-4', tone)}>{text}{more ? <span className="font-normal text-muted"> · {more}</span> : null}</p>
     );
     const version = p.kind === 'version';
+    const originalKept = p.show.keep_id === p.show.of_id;
     return (
       <div className={cx('rounded-xl bg-raised/60 pb-2 pt-1 transition', lit && 'bg-ai/10 ring-2 ring-ai', decided && !journal && 'opacity-60')}>
         {version ? (
           <>
-            {label('Оригинал', undefined, 'text-muted')}
-            {row(pair, p.show.of_title)}
-            {label(p.state === 'accepted' ? 'Его версия' : 'Похоже на его версию', p.show.label ? `«${p.show.label}»` : undefined, 'text-ai')}
-            {row(track, p.show.title_now)}
+            {label(merged ? (originalKept ? 'Остался этот трек' : 'Был дубликатом') : 'Оригинал', undefined, 'text-muted')}
+            {row(merged && !originalKept ? undefined : pair, p.show.of_title, p.show.of_artist, pair?.cover_small_url ?? pair?.cover_url ?? null)}
+            {merged ? label(originalKept ? 'Был дубликатом' : 'Остался этот трек', undefined, 'text-muted') :
+              label(p.state === 'accepted' ? 'Его версия' : p.show.answer === 'different_song' ? 'Другая песня' : 'Похоже на его версию',
+                p.show.answer !== 'different_song' && p.show.label ? `«${p.show.label}»` : undefined, 'text-ai')}
+            {row(merged && originalKept ? undefined : track, p.show.title_now)}
           </>
         ) : (
           <>
@@ -635,7 +647,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
               </span>
             )}
           </div>
-          {actions && <div className="shrink-0 max-sm:w-full">{actions}</div>}
+          {actions && <div className={cx('shrink-0 max-sm:w-full', version && 'max-w-full')}>{actions}</div>}
         </div>
       </div>
     );

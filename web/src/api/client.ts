@@ -462,7 +462,7 @@ const enc = encodeURIComponent;
 // --- typed endpoints ------------------------------------------------------------------------------
 
 /** what can be done to a proposal of «Наведение порядка» (`review`: any decision taken back, the proposal open again) */
-export type TidyDecision = 'accept' | 'reject' | 'reopen' | 'revert' | 'review' | 'project';
+export type TidyDecision = 'accept' | 'duplicate' | 'reject' | 'reopen' | 'revert' | 'review' | 'project';
 
 export const api = {
   manualQueue: (signal?: AbortSignal) => request<RemoteQueueEntry[]>('GET', '/api/playback/queue', { signal }),

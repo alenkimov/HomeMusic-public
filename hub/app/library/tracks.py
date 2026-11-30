@@ -390,8 +390,8 @@ async def part(s: AsyncSession, keep: Track, record: dict[str, Any], *, user_id:
     from app.library import files, trash
     from app.models import TrackCover, TrackFileEvent, TrackIsrc
 
-    events = [await s.get(TrackFileEvent, i) for i in record.get("files") or []]
-    if not events or any(e is None or e.track_id != keep.id or files.kept(e) is None for e in events):
+    events = [await s.get(TrackFileEvent, i) for i in record["files"]]
+    if any(e is None or e.track_id != keep.id or files.kept(e) is None for e in events):
         raise Parted("Файла копии уже нет в корзине: его вернули к этому треку или он стёрт")
     from app.library.importer import lock_library
 

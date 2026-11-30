@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,9 +24,11 @@ from app.models import (
     Import,
     ImportItem,
     Lyrics,
+    Song,
     SongTrack,
     TidyProposal,
     Track,
+    TrackApart,
     TrackFile,
     User,
     utcnow,
@@ -231,6 +233,65 @@ async def _version_revert(s: AsyncSession, user: User, p: TidyProposal, after: A
     await versions.unlink(s, user.id, track)
 
 
+async def _version_duplicate(s: AsyncSession, user: User, p: TidyProposal, after: After) -> dict[str, Any]:
+    from app.library import trash
+    from app.tidy import twins
+
+    ids = [p.subject_id, p.to_json["of"]]
+    tracks = [await s.get(Track, track_id) for track_id in ids]
+    files = await mains(s, ids)
+    keep, gone = sorted(tracks, key=lambda t: (t.id in files, twins.better(files.get(t.id), t)), reverse=True)
+    moved = None
+    if member := await s.get(SongTrack, gone.id):
+        song = await s.get(Song, member.song_id)
+        if existing := await s.get(SongTrack, keep.id):
+            if existing.song_id == song.id:
+                raise Changed("Треки уже связаны как версии")
+            # Both recordings have other versions. Keep their links and record which ones move for undo.
+            ids_moved = list(await s.scalars(update(SongTrack).where(SongTrack.song_id == song.id, SongTrack.track_id != gone.id)
+                                            .values(song_id=existing.song_id).returning(SongTrack.track_id)))
+            moved = {"song_id": existing.song_id, "old_song": trash.row_of(song), "old_member": trash.row_of(member), "members": ids_moved}
+            await s.delete(song)
+        else:
+            preferred = song.preferred_track_id == gone.id
+            moved = {"song_id": member.song_id, "preferred": preferred}
+            member.track_id = keep.id
+            if preferred:
+                song.preferred_track_id = keep.id
+    joined = await _join_duplicate(s, user, gone, keep, after)
+    return {"joined": joined, "duplicate_keep": keep.id, "version_moved": moved}
+
+
+async def _version_duplicate_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
+    from app.library import trash
+    from app.library.importer import lock_library
+
+    await lock_library(s)
+    keep_id = p.undo_json["duplicate_keep"]
+    moved = p.undo_json.get("version_moved")
+    member = await s.get(SongTrack, keep_id) if moved else None
+    if moved and (member is None or member.song_id != moved["song_id"]):
+        raise Changed("Группу версий с тех пор изменили")
+    old_song = moved.get("old_song") if moved else None
+    if old_song is not None:
+        current = set(await s.scalars(select(SongTrack.track_id).where(SongTrack.song_id == moved["song_id"],
+                                                                     SongTrack.track_id.in_(moved["members"]))))
+        if current != set(moved["members"]) or await s.get(Song, old_song["id"]) is not None:
+            raise Changed("Группу версий с тех пор изменили")
+    back = await _restore_duplicate(s, user, p, after, keep_id)
+    if old_song is not None:
+        song = Song(**trash.back_of(Song, old_song))
+        s.add(song)
+        await s.flush()
+        s.add(SongTrack(**trash.back_of(SongTrack, moved["old_member"])))
+        await s.execute(update(SongTrack).where(SongTrack.track_id.in_(moved["members"])).values(song_id=song.id))
+    elif member is not None:
+        member.track_id = back.id
+        song = await s.get(Song, member.song_id)
+        if moved["preferred"] and song.preferred_track_id == keep_id:
+            song.preferred_track_id = back.id
+
+
 # ---------------------------------------------------------------- one recording twice
 
 
@@ -242,7 +303,10 @@ def compared_files(files: dict[int, TrackFile], a: int, b: int) -> dict[str, str
 
 async def _double_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
     ids = [p.subject_id, p.to_json["keep"]]
-    return compared_files(await mains(s, ids), *ids)
+    files = compared_files(await mains(s, ids), *ids)
+    if files is None or await s.get(TrackApart, tuple(sorted(ids))) is not None or await _together(s, *ids):
+        return None
+    return files
 
 
 async def _lock_current_comparison(s: AsyncSession, p: TidyProposal) -> None:
@@ -257,32 +321,41 @@ async def _lock_current_comparison(s: AsyncSession, p: TidyProposal) -> None:
 async def _double_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     """The two are one track (`tracks.join`): all of the copy that is the listener's is the kept one's, its file
     goes to the trash folder as a file of the kept one — from the kept one's «Файлы трека» it comes back."""
+    gone, keep = await s.get(Track, p.subject_id), await s.get(Track, p.to_json["keep"])
+    return {"joined": await _join_duplicate(s, user, gone, keep, after)}
+
+
+async def _join_duplicate(s: AsyncSession, user: User, gone: Track, keep: Track, after: After) -> dict[str, Any]:
     from app.library import access
     from app.library import tracks as registry
 
-    gone, keep = await s.get(Track, p.subject_id), await s.get(Track, p.to_json["keep"])
     may, _others, _mine = await access.keeping(s, user, gone.id)
     if not may:
         raise PermissionError("Этот файл хранит кто-то ещё: объединить может только администратор")
     joined = await registry.join(s, gone, keep, user_id=user.id)
     after.scan, after.playlists = True, set(joined["merged"]["playlists"])
-    return {"joined": joined}
+    return joined
 
 
 async def _double_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
+    await _restore_duplicate(s, user, p, after, p.to_json["keep"])
+
+
+async def _restore_duplicate(s: AsyncSession, user: User, p: TidyProposal, after: After, keep_id: int) -> Track:
     from app.library import tracks as registry
 
     joined = (p.undo_json or {}).get("joined")
     if joined is None:  # joined by the Hub before tracks were joined so: the copy is in «Корзина», brought back there
         raise Changed("Копия удалена прежней версией Хаба: верните её из «Корзины»")
-    keep = await s.get(Track, p.to_json["keep"])
+    keep = await s.get(Track, keep_id)
     if keep is None:
         raise Changed("Оставленного трека уже нет")
     try:
-        _back, playlists = await registry.part(s, keep, joined, user_id=user.id)
+        back, playlists = await registry.part(s, keep, joined, user_id=user.id)
     except registry.Parted as e:
         raise Changed(str(e)) from e
     after.scan, after.playlists = True, playlists
+    return back
 
 
 # ---------------------------------------------------------------- two artists who are one
@@ -578,19 +651,21 @@ async def holds(s: AsyncSession, p: TidyProposal) -> bool:
     return await KINDS[p.kind].now(s, p) == p.was_json
 
 
-async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[str] = frozenset()) -> After:
+async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[str] = frozenset(), *, duplicate: bool = False) -> After:
     """Do what the proposal says — of a case of several steps, all but the `skip`ped ones (`twins.apply`).
     `Changed`: the subject is not what it was made of (the proposal is gone then)."""
+    if duplicate and p.kind != "version":
+        raise ValueError("Так можно ответить только на предложение о версиях")
     if p.state != "open":
         raise Changed("Это предложение уже решено")
-    if p.kind in ("double", "listen"):
+    if p.kind in ("double", "listen", "version"):
         await _lock_current_comparison(s, p)
     if not await holds(s, p):
         await s.delete(p)
         await s.flush()
         raise Changed("С тех пор это уже изменили — предложение снято")
     after = After(rewrite=set())
-    undo = await KINDS[p.kind].apply(s, user, p, after, skip)
+    undo = await _version_duplicate(s, user, p, after) if duplicate else await KINDS[p.kind].apply(s, user, p, after, skip)
     if p.kind in ("lyrics", "uncensor"):
         undo["after"] = text_hash(await s.get(Lyrics, p.subject_id))
     p.undo_json, p.state, p.decided_at, p.decided_by = undo, "accepted", utcnow(), user.id
@@ -601,7 +676,8 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
 async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
     """«Отклонить». Of two artists it is «Это другой»: they are not offered to be joined again — here, nor in the
     window of either of them (`artists.apart`). Of two tracks (a double, a pair to listen to) it is «Разные»: two
-    recordings, not offered again whichever of them would stay (`TrackApart`)."""
+    recordings, not offered again whichever of them would stay (`TrackApart`). A version rejected as another song
+    also stays separate in future version searches."""
     if p.state != "open":
         raise Changed("Это предложение уже решено")
     if p.kind in ("artist", "twin"):
@@ -617,17 +693,16 @@ async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
         if target is None:
             raise Changed("Это совпадение уже проверили")
         p.show_json = {**p.show_json, "separated_track_id": target}
-    elif p.kind in ("double", "listen"):
+    elif p.kind in ("double", "listen", "version"):
         await _lock_current_comparison(s, p)
         if not await holds(s, p):
             await s.delete(p)
-            raise Changed("Файлы уже изменились — сравнение закрыто")
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-        from app.models import TrackApart
-
-        low, high = sorted((p.subject_id, int(p.to_json["keep"])))
-        await s.execute(pg_insert(TrackApart).values(low_id=low, high_id=high).on_conflict_do_nothing())
+            raise Changed("Данные уже изменились — сравнение закрыто")
+        other = p.to_json["of" if p.kind == "version" else "keep"]
+        low, high = sorted((p.subject_id, int(other)))
+        added = await s.scalar(insert(TrackApart).values(low_id=low, high_id=high).on_conflict_do_nothing().returning(TrackApart.low_id))
+        if p.kind == "version":
+            p.undo_json = {"different_song": True, "apart_added": added is not None}
     p.state, p.decided_at, p.decided_by = "rejected", utcnow(), user.id
     await s.flush()
 
@@ -655,15 +730,15 @@ async def _unreject(s: AsyncSession, p: TidyProposal) -> None:
     """A rejection of two artists or two tracks taken back: they may be offered to be joined again (`reject`)."""
     from sqlalchemy import delete
 
-    from app.models import ArtistApart, TrackApart
+    from app.models import ArtistApart
 
     if p.kind == "import_match" and p.show_json.get("separated_track_id"):
         raise Changed("Записи уже разделены")
     if p.kind in ("artist", "twin"):
         low, high = sorted((p.subject_id, int(p.to_json["into"])))
         await s.execute(delete(ArtistApart).where(ArtistApart.low_id == low, ArtistApart.high_id == high))
-    elif p.kind in ("double", "listen"):
-        low, high = sorted((p.subject_id, int(p.to_json["keep"])))
+    elif p.kind in ("double", "listen") or (p.kind == "version" and (p.undo_json or {}).get("apart_added")):
+        low, high = sorted((p.subject_id, int(p.to_json["of" if p.kind == "version" else "keep"])))
         await s.execute(delete(TrackApart).where(TrackApart.low_id == low, TrackApart.high_id == high))
 
 
@@ -693,7 +768,10 @@ async def revert(s: AsyncSession, user: User, p: TidyProposal) -> After:
     if p.state != "accepted":
         raise Changed("Это предложение не принято")
     after = After(rewrite=set())
-    await KINDS[p.kind].revert(s, user, p, after)
+    if p.kind == "version" and (p.undo_json or {}).get("duplicate_keep"):
+        await _version_duplicate_revert(s, user, p, after)
+    else:
+        await KINDS[p.kind].revert(s, user, p, after)
     p.state, p.decided_at, p.decided_by = "reverted", utcnow(), user.id
     await s.flush()
     return after

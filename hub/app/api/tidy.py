@@ -277,6 +277,11 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
                 show["moves"] = moves[p.subject_id]
         elif p.kind == "version":
             show["of_id"] = p.to_json.get("of")  # the original: its own row above the version
+            undo = p.undo_json or {}
+            if p.state == "accepted" and (keep := undo.get("duplicate_keep")) is not None:
+                show.update(answer="duplicate", keep_id=keep)
+            elif p.state == "rejected" and undo.get("different_song"):
+                show["answer"] = "different_song"
         was, to = _words(p, show)
         out.append(TidyProposalOut(
             id=p.id, kind=p.kind, section=p.section, subject_type=p.subject_type, subject_id=p.subject_id, was=was,
@@ -397,6 +402,8 @@ async def _decide(s: AsyncSession, user: User, proposal_id: int, what: str,
     try:
         if what == "accept":
             after = await kinds.accept(s, user, p, skip)
+        elif what == "duplicate":
+            after = await kinds.accept(s, user, p, duplicate=True)
         elif what == "reject":
             await kinds.reject(s, user, p)
             if p.kind == "import_match":
@@ -436,6 +443,12 @@ async def accept(proposal_id: int, body: AcceptIn | None = None, user: User = De
 @router.post("/proposals/{proposal_id}/reject", response_model=TidyProposalOut)
 async def reject(proposal_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     return await _decide(s, user, proposal_id, "reject")
+
+
+@router.post("/proposals/{proposal_id}/duplicate", response_model=TidyProposalOut)
+async def as_duplicate(proposal_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    """Merge a pair offered as versions after the listener identifies it as one recording."""
+    return await _decide(s, user, proposal_id, "duplicate")
 
 
 @router.post("/proposals/{proposal_id}/project", response_model=TidyProposalOut)

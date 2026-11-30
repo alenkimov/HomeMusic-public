@@ -273,6 +273,10 @@ async def _songs(s: AsyncSession) -> dict[int, int]:
     return dict((await s.execute(select(SongTrack.track_id, SongTrack.song_id))).all())
 
 
+def _same_song(songs: dict[int, int], a: int, b: int) -> bool:
+    return a in songs and songs.get(a) == songs.get(b)
+
+
 def _version_show(t: Track, of: Track, label: str, albums: dict[int, Album]) -> dict[str, Any]:
     return _track_show(t, albums, of_title=of.title, of_artist=of.artist, label=label)
 
@@ -283,12 +287,18 @@ async def _versions(s: AsyncSession, budget: ai.Budget | None) -> int:
     busy = await _busy(s, "versions")
     first = await _first_artist(s)
     song = await _songs(s)
+    different = {
+        frozenset((track, other)) for track, other in (await s.execute(select(
+            TidyProposal.subject_id, TidyProposal.to_json["of"].as_integer(),
+        ).where(TidyProposal.kind == "version", TidyProposal.state == "rejected",
+                TidyProposal.undo_json["different_song"].as_boolean().is_(True)))).all()
+    }
     albums = await _albums(s)
     with_file = set((await s.execute(select(TrackFile.track_id).distinct())).scalars())
     tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(list(first))))).scalars()}
 
-    def together(a: int, b: int) -> bool:
-        return a in song and song.get(a) == song.get(b)
+    def answered(a: int, b: int) -> bool:
+        return _same_song(song, a, b) or frozenset((a, b)) in different
 
     def original(cands: list[Track]) -> Track:  # the one to join the others to: a song's already, with a file
         return min(cands, key=lambda t: (t.id not in song, t.id not in with_file, t.id))
@@ -305,7 +315,7 @@ async def _versions(s: AsyncSession, budget: ai.Budget | None) -> int:
         of = original(plain)
         for t in group:
             v = rules.version_of(t.title)
-            if v is None or together(of.id, t.id) or ("track", t.id) in busy:
+            if v is None or answered(of.id, t.id) or ("track", t.id) in busy:
                 continue
             n += await kinds.offer(s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
                                    to={"of": of.id, "label": v.label}, show=_version_show(t, of, v.label, albums),
@@ -325,7 +335,7 @@ async def _versions(s: AsyncSession, budget: ai.Budget | None) -> int:
                 continue
             for other_key, t in items:
                 if (t.id != base.id and other_key.startswith(key + " ") and len(other_key) - len(key) <= 30
-                        and rules.version_of(t.title) is None and not together(base.id, t.id) and ("track", t.id) not in busy):
+                        and rules.version_of(t.title) is None and not answered(base.id, t.id) and ("track", t.id) not in busy):
                     pairs.append((base, t))
     questions = [{"id": i, "artist": t.artist, "title": base.title, "other": t.title} for i, (base, t) in enumerate(pairs)]
     for item in await ai.ask(s, budget, "version", questions):
@@ -393,6 +403,7 @@ async def _doubles(s: AsyncSession) -> int:
     tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(ids)))).scalars()}
     files = await library_files.mains(s, ids)  # the one that plays
     albums = await _albums(s)
+    songs = await _songs(s)
 
     n = 0
     for members in groups.values():
@@ -402,7 +413,7 @@ async def _doubles(s: AsyncSession) -> int:
         keep = max(members, key=lambda i: twins.better(files.get(i), tracks[i]))
         k, kf = tracks[keep], files[keep]
         for i in members:
-            if i == keep or ("track", i) in busy or (min(i, keep), max(i, keep)) in apart:
+            if i == keep or ("track", i) in busy or (min(i, keep), max(i, keep)) in apart or _same_song(songs, i, keep):
                 continue
             t, f = tracks[i], files[i]
             same_title = rules.song_key(t.title) == rules.song_key(k.title)
@@ -435,9 +446,10 @@ async def _listen(s: AsyncSession) -> int:
     tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(ids)))).scalars()}
     files = await library_files.mains(s, ids)
     albums = await _albums(s)
+    songs = await _songs(s)
     n = 0
     for a, b, likeness in pairs:
-        if a not in files or b not in files or a not in tracks or b not in tracks or ("track", a) in busy or ("track", b) in busy:
+        if a not in files or b not in files or a not in tracks or b not in tracks or ("track", a) in busy or ("track", b) in busy or _same_song(songs, a, b):
             continue
         keep, gone = sorted((a, b), key=lambda i: twins.better(files[i], tracks[i]), reverse=True)
         t, k = tracks[gone], tracks[keep]

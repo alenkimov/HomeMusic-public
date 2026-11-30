@@ -232,6 +232,90 @@ async def test_a_version_is_joined_to_its_song_and_parted_again(env):
         assert (await versions.card(s, await s.get(Track, plain)))["song_id"] is None
 
 
+@pytest.mark.parametrize(("copy_has_file", "own_group"), [(True, False), (True, True), (False, False)])
+async def test_version_answer_can_merge_as_duplicate_and_be_reopened(env, copy_has_file, own_group):
+    from app.db import session_scope
+    from app.library import artists, versions
+    from app.library.files import mains
+    from app.library.importer import library_abs
+    from app.models import Song, SongTrack, Track
+
+    c = env["client"]
+    original = await _add(artist="X", title="Song", path="orig.mp3", codec="mp3", bitrate_kbps=128)
+    live = await _add(artist="X", title="Song (Live)")
+    other_version = await _add(artist="X", title="Another release") if own_group else None
+    library_abs("orig.mp3").write_bytes(b"original")
+    async with session_scope() as s:
+        copy = (filed_track(path="copy.flac", codec="flac", bitrate_kbps=900, artist="X", title="Song (Remix)", fingerprint="x")
+                if copy_has_file else Track(artist="X", title="Song (Remix)", fingerprint="x", explicit=True))
+        if copy_has_file:
+            library_abs("copy.flac").write_bytes(b"copy")
+        s.add(copy)
+        await s.flush()
+        await artists.credit_track(s, copy)
+        await versions.link(s, None, await s.get(Track, original), await s.get(Track, live))
+        other = copy.id
+        song_id = (await s.get(SongTrack, original)).song_id
+        if own_group:
+            await versions.link(s, None, copy, await s.get(Track, other_version))
+        kept_song = (await s.get(SongTrack, other)).song_id if own_group else song_id
+
+    await _scan()
+    (p,) = await _open(c, "versions")
+    assert (p["subject_id"], p["show"]["of_id"]) == (other, original)
+    url = f"/api/tidy/proposals/{p['id']}"
+    keep, gone = (other, original) if copy_has_file else (original, other)
+    r = await c.post(f"{url}/duplicate")
+    assert r.status_code == 200, r.text
+    assert (r.json()["state"], r.json()["show"]["answer"], r.json()["show"]["keep_id"]) == ("accepted", "duplicate", keep)
+    async with session_scope() as s:
+        assert await s.get(Track, gone) is None
+        assert (await s.get(Song, kept_song)).preferred_track_id == keep
+        assert (await s.get(SongTrack, keep)).song_id == (await s.get(SongTrack, live)).song_id
+        if own_group:
+            assert await s.get(Song, song_id) is None
+            assert (await s.get(SongTrack, other_version)).song_id == kept_song
+        assert (await mains(s, [keep]))[keep].path == ("copy.flac" if copy_has_file else "orig.mp3")
+    r = await c.post(f"{url}/review")
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "open"
+    async with session_scope() as s:
+        assert await s.get(Track, gone) is not None
+        assert (await s.get(Song, song_id)).preferred_track_id == original
+        assert (await s.get(SongTrack, original)).song_id == song_id
+        if own_group:
+            assert (await s.get(SongTrack, other)).song_id == (await s.get(SongTrack, other_version)).song_id == kept_song
+        else:
+            assert await s.get(SongTrack, other) is None
+        assert set(await mains(s, [original, other])) == ({original, other} if copy_has_file else {original})
+
+
+async def test_different_songs_answer_is_remembered_across_version_offers(env):
+    from app.db import session_scope
+    from app.models import Track, TrackApart
+    from app.tidy import scan
+
+    c = env["client"]
+    original = await _add(artist="X", title="Song")
+    other = await _add(artist="X", title="Song (Remix)")
+    await _scan()
+    (p,) = await _open(c, "versions")
+    r = await c.post(f"/api/tidy/proposals/{p['id']}/reject")
+    assert r.status_code == 200, r.text
+    assert (r.json()["state"], r.json()["show"]["answer"]) == ("rejected", "different_song")
+    async with session_scope() as s:
+        assert await s.get(TrackApart, (original, other)) is not None
+        # A new label would produce a new proposal key for the same pair.
+        (await s.get(Track, other)).title = "Song (Live)"
+        await s.flush()
+        assert await scan._versions(s, None) == 0
+    r = await c.post(f"/api/tidy/proposals/{p['id']}/reopen")
+    assert r.status_code == 200, r.text
+    async with session_scope() as s:
+        assert await s.get(TrackApart, (original, other)) is None
+    assert (await c.post(f"/api/tidy/proposals/{p['id']}/accept")).status_code == 200
+
+
 async def test_two_copies_become_one_track_and_part_again(env, monkeypatch):
     """A copy (told by the sound) joined with the better one: all of it that is the listener's is the kept track's, its
     file goes to the trash folder as a file of the kept one. Taken back, the copy is again, as it was."""
