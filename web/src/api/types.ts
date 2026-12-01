@@ -160,6 +160,7 @@ export interface CatalogArtist {
 }
 
 export interface CatalogTrack {
+  verified_audio_ref?: string | null;
   alternate_titles?: string[];
   ref: string;
   source: CatalogSource;
@@ -626,6 +627,7 @@ export interface DownloadIn {
 
 /** GET /api/listen: what plays for a catalog track before it is downloaded. */
 export interface ListenOut {
+  audio_ref?: string | null;
   ref: string;
   /** full: the file a download would take; library: own file */
   kind: 'full' | 'library';
@@ -1334,6 +1336,7 @@ export interface TrackEditOut {
 
 /** A recording of a song: a track of its own, and what it is among the others (`components/Versions.tsx`). */
 export interface VersionOut {
+  verified_audio_ref?: string | null;
   track_id: number;
   title: string;
   artist: string;

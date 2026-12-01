@@ -167,6 +167,12 @@ class Choice:
     def fresh(self) -> bool:
         return time.monotonic() - self.at < MEM_TTL_S
 
+    @property
+    def audio_ref(self) -> str | None:
+        if self.candidate and self.candidate.provider == "yandex":
+            return f"ym:{self.candidate.provider_id}"
+        return None
+
 
 @dataclass
 class _Job[T]:
@@ -1863,6 +1869,13 @@ async def _remembered(ref: str, *, library: bool = True) -> Choice | None:
         return None
     if c.candidate is not None and c.pquery:
         query = TrackQuery.model_validate(c.pquery)
+        if library:
+            from app.catalog import corrections
+
+            async with session_scope() as s:
+                updated = await corrections.query(s, ref, query)
+            if updated != query:
+                return None
         tolerance = get_settings().cfg.matching.duration_tolerance_s
         if (not same_recording(query, c.candidate, duration_tolerance_s=tolerance)
                 or _outranked(c.candidate.provider, c.pquery, d.get("sources") or [])):

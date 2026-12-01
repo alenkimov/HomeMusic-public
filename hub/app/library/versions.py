@@ -14,7 +14,8 @@ track the others were joined to. What a listener likes is their own matter, and 
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -149,8 +150,14 @@ async def _cover(s: AsyncSession, t: Track) -> str | None:
 
 
 async def _out(s: AsyncSession, t: Track, row: SongTrack | None, preferred: bool, file: Any) -> dict[str, Any]:
+    from app.catalog import corrections
+    from app.providers.base import TrackQuery
+
+    q = TrackQuery(title=t.title, artist=t.artist)
+    verified = await corrections.query(s, f"lib:{t.id}", q) if not t.renamed_at else q
     return {
-        "track_id": t.id, "title": t.title, "artist": t.artist, "album": t.album, "duration_s": t.duration_s,
+        "track_id": t.id, "title": verified.title, "artist": t.artist, "album": t.album, "duration_s": t.duration_s,
+        "verified_audio_ref": f"ym:{verified.yandex_id}" if verified.yandex_id else None,
         "label": row.label if row else None, "preferred": preferred, "cover_url": await _cover(s, t),
         "ref": t.ref, "nd_song_id": file.nd_song_id if file is not None else None,
         "codec": file.codec if file is not None else None, "bitrate_kbps": file.bitrate_kbps if file is not None else None,

@@ -3,12 +3,15 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
+from app import listen
 from app.catalog import corrections, release_matches
+from app.catalog.cache import cache_set
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.yandex_catalog import album_of
 from app.db import session_scope
 from app.jobs.downloads import query_from_track
 from app.models import CatalogCorrection
+from app.providers.base import Candidate, TrackQuery
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 
@@ -63,6 +66,15 @@ async def test_external_tracklist_patches_only_the_remix_slot_and_pins_the_recor
         assert queried == ["sp:album"]
         saved = await s.scalar(select(CatalogCorrection))
         assert saved.before == "Wanderlust"
+
+    wrong = TrackQuery(artist="The Weeknd", title="Wanderlust", yandex_id="2")
+    candidate = Candidate(provider="yandex", provider_id="2", title=wrong.title, artist=wrong.artist,
+                          page_url="https://music.yandex.ru/track/2")
+    await cache_set("listen:sp:4", {
+        "kind": "full", "artist": wrong.artist, "title": wrong.title, "pquery": wrong.model_dump(),
+        "candidate": candidate.model_dump(mode="json"),
+    }, 60)
+    assert await listen._remembered("sp:4") is None
 
 
 async def test_confirmed_edition_allows_a_second_of_rounding_without_cover():

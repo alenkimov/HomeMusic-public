@@ -111,22 +111,23 @@ const uidOf = (file: { uid?: string | null } | null | undefined) => file?.uid ??
 
 /** The copy is the track's file (a track that does not say its file is taken to be the same), or the Hub cannot be
  * reached (the old file is better than none). */
-export function heardPlays(ref: string, file?: { uid?: string | null } | null): boolean {
+export function heardPlays(ref: string, file?: { uid?: string | null } | null, audioRef?: string | null): boolean {
   const h = index.get(ref);
   if (!h) return false;
   const uid = uidOf(file);
-  return !hubReachable() || !uid || !h.info.file_uid || h.info.file_uid === uid;
+  return !hubReachable() || (uid ? (!h.info.file_uid || h.info.file_uid === uid) : !audioRef || h.info.audio_ref === audioRef);
 }
 
 /** What the Hub said of the file when it was kept: the player shows it when the Hub cannot be asked. */
 export const heardInfo = (ref: string): ListenOut | null => index.get(ref)?.info ?? null;
 
 /** A track is played (or is next): touched if it is kept, else fetched — once it has had its moment to start. */
-export function noteHeard(ref: string, alias: string, like: LikeTarget, songId: string | null, file?: { uid?: string | null } | null, now = false) {
+export function noteHeard(ref: string, alias: string, like: LikeTarget, songId: string | null, file?: { uid?: string | null } | null,
+  audioRef?: string | null, now = false) {
   if (!offlineSupported() || ref.startsWith('upload:') || heardLimit() === 0) return;
   void initHeard().then(() => {
     const h = index.get(ref);
-    if (h && heardPlays(ref, file)) {
+    if (h && heardPlays(ref, file, audioRef)) {
       const next = { ...h, at: Date.now(), like, songId: songId ?? h.songId };
       put(next);
       void tx('readwrite', (s) => s.put(next)).catch(() => undefined);
@@ -166,8 +167,10 @@ async function fetchOne(ref: string, alias: string, like: LikeTarget, songId: st
   const blob = await res.blob();
   if (!blob.size) throw new Error('пустой файл');
   const type = res.headers.get('content-type') || 'audio/mpeg';
-  await (await caches.open(CACHE)).put(keyOf(ref), new Response(blob, { headers: { 'content-type': type, 'content-length': String(blob.size) } }));
-  const h: HeardTrack = { ref, alias, info, like, songId, size: blob.size, at: Date.now() };
+  const audioRef = res.headers.get('x-homemusic-audio-ref');
+  const headers = { 'content-type': type, 'content-length': String(blob.size), 'x-homemusic-audio-ref': audioRef ?? '' };
+  await (await caches.open(CACHE)).put(keyOf(ref), new Response(blob, { headers }));
+  const h: HeardTrack = { ref, alias, info: { ...info, audio_ref: audioRef }, like, songId, size: blob.size, at: Date.now() };
   await tx('readwrite', (s) => s.put(h));
   // the same track kept under another address (heard from the catalog, now the library's): one copy of it is enough
   const before = byAlias.get(alias);

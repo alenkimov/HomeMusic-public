@@ -87,6 +87,8 @@ export function listenTrack(t: TrackOut & { nd_album_id?: string | null; nd_arti
     ref: t.ref,
     nd_song_id: t.nd_song_id,
     library_track_id: t.library_track_id,
+    file: t.file,
+    verified_audio_ref: t.verified_audio_ref,
     title: t.title,
     artist: t.artists?.length ? t.artists.join(', ') : t.artist,
     cover_url: t.cover_url,

@@ -46,6 +46,7 @@ export interface ListenTrack {
   queued?: boolean;
   /** an owned track: which file it has (`FileOut.uid`) — a kept copy of another file is not played (`keptPlays`) */
   file?: { uid?: string | null } | null;
+  verified_audio_ref?: string | null;
   title: string;
   artist: string;
   cover_url?: string | null;
@@ -598,10 +599,15 @@ type MediaSource = ReturnType<typeof sourceOf>;
 let pendingPlayback: { deck: HTMLAudioElement; controller: AbortController; claim?: ManualClaim } | null = null;
 
 function sourceOf(track: ListenTrack, context: string) {
-  const reserve = context.startsWith('wave:') ? waveAudio(track.ref) : null;
-  const deviceRef = hubReachable() ? undefined : onDeviceRef(track);
+  const online = hubReachable();
+  const expectedAudio = online && !track.file?.uid ? track.verified_audio_ref : null;
+  const savedWave = context.startsWith('wave:') ? waveAudio(track.ref) : null;
+  const reserve = expectedAudio && savedWave?.info.audio_ref !== expectedAudio ? null : savedWave;
+  const deviceRef = online ? undefined : onDeviceRef(track);
   const ref = reserve ? track.ref : deviceRef ?? playbackRef(track);
-  const url = reserve?.url ?? listenStreamUrl(ref) + (heardPlays(ref, track.file) ? '&heard=1' : '');
+  const heard = heardPlays(ref, track.file, track.verified_audio_ref) ? '&heard=1' : '';
+  const recording = expectedAudio ? `&audio_ref=${encodeURIComponent(expectedAudio)}` : '';
+  const url = reserve?.url ?? (listenStreamUrl(ref) + heard + recording);
   const info = reserve?.info ?? (deviceRef ? keptInfo(deviceRef) ?? heardInfo(deviceRef) : null);
   return { ref, url, info, reserve };
 }
@@ -834,7 +840,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
 /** A track played or coming up goes into the device's cache of what was heard (`lib/heard.ts`). */
 function heard(t: ListenTrack, ref: string, file: { uid?: string | null } | null | undefined, now = false) {
   const id = t.library_track_id ?? (ref.startsWith('lib:') ? Number(ref.slice(4)) : null);
-  noteHeard(ref, t.ref, { targetType: 'track', trackId: id, songId: t.nd_song_id, ref: t.ref }, id != null ? String(id) : null, file, now);
+  noteHeard(ref, t.ref, { targetType: 'track', trackId: id, songId: t.nd_song_id, ref: t.ref }, id != null ? String(id) : null, file, t.verified_audio_ref, now);
 }
 
 /** The Hub opens the picked file only when the stream asks for it, and moves on to the next file if it doesn't

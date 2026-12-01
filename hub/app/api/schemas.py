@@ -306,6 +306,7 @@ class VersionOut(BaseModel):
     preferred: bool = False
     cover_url: str | None = None
     ref: str | None = None
+    verified_audio_ref: str | None = None
     nd_song_id: str | None = None
     codec: str | None = None
     bitrate_kbps: int | None = None
@@ -742,6 +743,7 @@ class ListenOut(BaseModel):
     codec: str | None = None
     sounds_like_kbps: int | None = None
     file_uid: str | None = None  # an own file: which one (`FileOut.uid`)
+    audio_ref: str | None = None
     page_url: str | None = None
     nd_song_id: str | None = None  # "library": the Navidrome song (♥, the app's player)
     track_id: int | None = None  # the Hub's track, if the Hub knows the song (tags, playlists)

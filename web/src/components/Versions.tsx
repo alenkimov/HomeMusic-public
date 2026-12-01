@@ -20,6 +20,7 @@ function playVersion(v: VersionOut, ref: string) {
     ref,
     nd_song_id: v.nd_song_id,
     library_track_id: v.track_id,
+    verified_audio_ref: v.verified_audio_ref,
     title: v.title,
     artist: v.artist,
     cover_url: v.cover_url,

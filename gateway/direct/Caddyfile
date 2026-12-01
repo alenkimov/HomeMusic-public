@@ -25,7 +25,7 @@
 			rewrite * {rp.header.X-Accel-Redirect}
 			# what the Hub said of the file goes with it (the audio's type, where it is from, the Hub's mark)
 			copy_response_headers {
-				include Content-Type Cache-Control X-HomeMusic-Hub X-HomeMusic-Listen-Kind X-HomeMusic-Source X-HomeMusic-Variant
+				include Content-Type Cache-Control X-HomeMusic-Hub X-HomeMusic-Listen-Kind X-HomeMusic-Source X-HomeMusic-Variant X-HomeMusic-Audio-Ref
 			}
 			file_server
 		}

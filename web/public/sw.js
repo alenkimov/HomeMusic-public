@@ -129,10 +129,14 @@ async function audio(req, url) {
   // After a decode error the player needs the Hub's compatible stream, including for every Range request.
   if (url.searchParams.get('fresh') === '1' || req.headers.get('x-homemusic-prefetch') === '1') return fetch(req);
   const ref = url.searchParams.get('ref');
+  const expectedAudio = url.searchParams.get('audio_ref');
+  const valid = (res) => res && (!expectedAudio || res.headers.get('x-homemusic-audio-ref') === expectedAudio);
   const wave = url.searchParams.get('wave');
   const reserved = wave ? await caches.match(url.href, { cacheName: WAVE_AUDIO }) : null;
   const kept = reserved || (ref ? await (await caches.open(AUDIO)).match(audioKey(ref)) : null);
-  const found = kept || (ref && url.searchParams.get('heard') === '1' ? await (await caches.open(HEARD)).match(audioKey(ref)) : null);
+  const heard = !valid(kept) && ref && url.searchParams.get('heard') === '1'
+    ? await (await caches.open(HEARD)).match(audioKey(ref)) : null;
+  const found = valid(kept) ? kept : valid(heard) ? heard : null;
   // a copy in a format the page says it cannot play (`cant`: Ogg Opus kept on an iPhone before the Hub served it
   // otherwise) is not played: the Hub's answer is, in a format it plays
   const hit = found && !cantPlay(found, url) ? found : null;

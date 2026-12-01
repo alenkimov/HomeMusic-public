@@ -66,6 +66,7 @@ async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant:
         codec=file.codec if file else None,
         sounds_like_kbps=file.sounds_like_kbps if file else None,
         file_uid=file.uid if file else None,
+        audio_ref=c.audio_ref,
         page_url=cand.page_url if cand else None,
         nd_song_id=c.nd_song_id,
         track_id=track_id,
@@ -145,6 +146,8 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
     variant = {"X-HomeMusic-Listen-Kind": m.choice.kind}
     if m.choice.candidate is not None:
         variant["X-HomeMusic-Source"] = m.choice.candidate.provider
+    if m.choice.audio_ref:
+        variant["X-HomeMusic-Audio-Ref"] = m.choice.audio_ref
     if m.variant:
         variant["X-HomeMusic-Variant"] = m.variant
     if m.path is not None:

@@ -4,6 +4,7 @@ import type { ListenOut, TrackOut } from '../api/types';
 import { AS_IT_IS, cantPlayType } from './formats';
 import { hubEvents } from './events';
 import { needsTrackFile } from './findFile';
+import type { ListenTrack } from './listen';
 import { hubFetch, hubReachable, onHubBack } from './reach';
 import { translatePrefs } from './lyrics';
 
@@ -168,8 +169,10 @@ async function fetchOne(ref: string): Promise<void> {
   if (!blob.size) throw new Error('пустой файл');
   if (!needed().has(ref)) return; // its list was let go meanwhile
   const type = res.headers.get('content-type') || 'audio/mpeg';
-  await (await caches.open(AUDIO)).put(audioKey(ref), new Response(blob, { headers: { 'content-type': type, 'content-length': String(blob.size) } }));
-  const kept: KeptTrack = { ref, info, track, size: blob.size, at: Date.now(), type };
+  const audioRef = res.headers.get('x-homemusic-audio-ref');
+  const headers = { 'content-type': type, 'content-length': String(blob.size), 'x-homemusic-audio-ref': audioRef ?? '' };
+  await (await caches.open(AUDIO)).put(audioKey(ref), new Response(blob, { headers }));
+  const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: blob.size, at: Date.now(), type };
   await tx('tracks', 'readwrite', (s) => s.put(kept));
   tracks.set(ref, kept);
   stale.delete(ref);
@@ -225,15 +228,16 @@ function pump() {
 
 /** The file a kept track was fetched with is not the track's file now. (A track without its file said — a list
  * that does not tell — is taken to be the same.) */
-function outdated(kept: KeptTrack, file: { uid?: string | null } | null | undefined): boolean {
-  return !!file?.uid && kept.info.file_uid !== file.uid;
+function outdated(kept: KeptTrack, track: Pick<ListenTrack, 'file' | 'verified_audio_ref'>): boolean {
+  if (track.file?.uid) return kept.info.file_uid !== track.file.uid;
+  return !!track.verified_audio_ref && kept.info.audio_ref !== track.verified_audio_ref;
 }
 
 function enqueue(items: readonly TrackOut[]) {
   for (const t of items) {
     wanted.set(t.ref, t);
     const kept = tracks.get(t.ref);
-    if (kept && outdated(kept, t.file)) stale.add(t.ref);
+    if (kept && outdated(kept, t)) stale.add(t.ref);
     if ((!kept || stale.has(t.ref)) && !busy.has(t.ref) && !waiting.includes(t.ref)) waiting.push(t.ref);
   }
   pump();
@@ -256,10 +260,10 @@ export function fileReplaced(track: { ref?: string | null; library_track_id?: nu
 
 /** The kept copy is what plays this track: it is the track's file — or the Hub cannot be reached (the old file is
  * better than none). Never a copy this browser does not play. */
-export function keptPlays(t: { ref: string; file?: { uid?: string | null } | null }): boolean {
+export function keptPlays(t: Pick<ListenTrack, 'ref' | 'file' | 'verified_audio_ref'>): boolean {
   const kept = tracks.get(t.ref);
   if (!kept || cantPlayType(kept.type)) return false;
-  return !hubReachable() || !(stale.has(t.ref) || outdated(kept, t.file));
+  return !hubReachable() || !(stale.has(t.ref) || outdated(kept, t));
 }
 
 /** Tracks no kept list has any more leave the device. */
