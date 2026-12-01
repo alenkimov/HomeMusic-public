@@ -406,7 +406,7 @@ unlike the wave). The rows are kept for the analytics: `smart_sessions`, `smart_
 | PUT | `/api/library/albums/{id}/cover` | multipart `file` (image) → `LibAlbumOut` |
 | GET | `/api/library/albums/{id}/cover?size=300` | image/jpeg |
 | POST | `/api/library/albums/merge` | `AlbumMergeIn` → `LibAlbumOut` (target) |
-| GET | `/api/catalog/album/{ref}/editions` | Edition cards with original titles, counts and catalog links, primary first |
+| GET | `/api/catalog/album/{ref}/editions` | Edition cards with original titles, catalog links and tracklists, primary first. Optional `compare_with` takes a Hub release ID and marks the tracks additional to that release. |
 | POST | `/api/catalog/album/{ref}/editions` | `{source_ref}` → `{release_id}`. Adds the source album and its editions to the destination and joins any local albums through the library merge |
 | POST | `/api/library/tracks/move` | `TracksMoveIn` → `LibAlbumOut` (target) |
 | PATCH | `/api/library/tracks/{id}` | `TrackPatchIn` → `LibTrackOut` |

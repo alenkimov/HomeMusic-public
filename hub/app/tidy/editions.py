@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import namesakes
-from app.catalog.identity import same_recording
+from app.catalog import namesakes, release_matches
+from app.catalog.identity import edition_pairs, edition_version
 from app.catalog.models import CatalogAlbum, CatalogTrack
-from app.matching.normalize import clean_isrc, normalize_artist, normalize_title, version_kind
+from app.matching.normalize import normalize_title, version_kind
 from app.models import ArtistCatalogRelease, ArtistRef, CatalogRelease, CatalogReleaseRef, TidyProposal, User
 
 if TYPE_CHECKING:
@@ -25,17 +25,6 @@ SPEED = re.compile(r"[\s\-–—([]+(sped\s*up|speed\s*up|slowed)(?:\s*[+&]\s*re
 def _tracklist(album: CatalogAlbum) -> list[CatalogTrack]:
     tracks = album.tracks or []
     return tracks if tracks and (album.nb_tracks is None or album.nb_tracks == len(tracks)) else []
-
-
-def _recording(a: CatalogTrack, b: CatalogTrack) -> bool:
-    if a.ref == b.ref or same_recording(a, b):
-        return True
-    if clean_isrc(a.isrc) and clean_isrc(b.isrc):
-        return False
-    return bool(a.duration_s and b.duration_s and abs(a.duration_s - b.duration_s) <= 2
-                and a.explicit == b.explicit and normalize_title(a.title).text == normalize_title(b.title).text
-                and version_kind(normalize_title(a.title).version) == version_kind(normalize_title(b.title).version)
-                and normalize_artist(a.artist).text == normalize_artist(b.artist).text)
 
 
 def _version(title: str) -> tuple[str, str | None]:
@@ -56,8 +45,7 @@ def evidence(target: CatalogAlbum, source: CatalogAlbum) -> str | None:
             return None
         if len(left) < 2 or len(right) < len(left):
             return None
-        remaining = iter(right)
-        if all(any(_recording(track, candidate) for candidate in remaining) for track in left):
+        if len(edition_pairs(left, right)) == len(left):
             extra = len(right) - len(left)
             return f"Издание Deluxe · основных треков совпало {len(left)} · дополнительных треков {extra}"
         return None
@@ -78,7 +66,7 @@ def _part(album: CatalogAlbum, ident: int) -> dict:
             "cover": album.cover_small_url or album.cover_url, "tracks": len(_tracklist(album))}
 
 
-async def _candidates(s: AsyncSession, artist_id: int, ids: set[int] | None = None) -> dict[int, CatalogAlbum]:
+async def _records(s: AsyncSession, artist_id: int, ids: set[int] | None = None) -> dict[int, list[CatalogAlbum]]:
     profiles = set(await s.scalars(select(ArtistRef.ref).where(ArtistRef.artist_id == artist_id)))
     query = (
         select(ArtistCatalogRelease.profile_ref, CatalogRelease.id, CatalogReleaseRef.album_json)
@@ -89,34 +77,71 @@ async def _candidates(s: AsyncSession, artist_id: int, ids: set[int] | None = No
         .order_by(CatalogRelease.id, CatalogReleaseRef.ref)
     )
     rows = await s.execute(query if ids is None else query.where(CatalogRelease.id.in_(ids)))
-    albums = {}
+    albums: dict[int, list[CatalogAlbum]] = {}
+    seen = set()
     for profile, ident, snapshot in rows:
-        if ident not in albums:
-            album = CatalogAlbum.model_validate(snapshot)
-            if album.artist_ref in profiles and album.ref not in namesakes.of(profile) and _tracklist(album):
-                albums[ident] = album
+        album = CatalogAlbum.model_validate(snapshot)
+        if (album.ref not in seen and album.artist_ref in profiles and album.ref not in namesakes.of(profile)
+                and _tracklist(album)):
+            albums.setdefault(ident, []).append(album)
+            seen.add(album.ref)
     return albums
 
 
-async def offer_for_artist(s: AsyncSession, artist_id: int) -> int:
+def _warning(album: CatalogAlbum, siblings: list[CatalogAlbum]) -> str | None:
+    for other in siblings:
+        if (album.ref == other.ref or normalize_title(album.title).text != normalize_title(other.title).text
+                or len(_tracklist(album)) != len(_tracklist(other))):
+            continue
+        for track, peer in zip(_tracklist(album), _tracklist(other), strict=True):
+            if (edition_version(track) and edition_version(track) != edition_version(peer)
+                    and normalize_title(track.title).text == normalize_title(peer.title).text):
+                return f"В похожем издании иначе подписана версия трека «{track.title}»"
+        year_a = album.release_date.year if album.release_date else album.year
+        year_b = other.release_date.year if other.release_date else other.year
+        if year_a and year_b and year_a < year_b and len(edition_pairs(_tracklist(album), _tracklist(other))) == len(_tracklist(album)):
+            return f"Каталоги указывают разные годы выпуска · {year_a} и {year_b}"
+    return None
+
+
+async def offer_for_artist(s: AsyncSession, artist_id: int, *, fetch_covers: bool = False) -> int:
     from app.tidy.kinds import offer
 
-    albums = await _candidates(s, artist_id)
+    records = await _records(s, artist_id)
+    if await release_matches.consolidate(s, records, fetch_covers=fetch_covers):
+        records = await _records(s, artist_id)
+    albums = {ident: copies[0] for ident, copies in records.items()}
     originals: dict[tuple[str, str], list[tuple[int, CatalogAlbum]]] = {}
+    editions: dict[tuple[str, str], list[CatalogAlbum]] = {}
     for ident, album in albums.items():
         key = _edition_key(album)
-        if key and not (DELUXE.search(album.title) or _version(album.title)[1]):
+        if not key:
+            continue
+        editions.setdefault(key, []).append(album)
+        if not (DELUXE.search(album.title) or _version(album.title)[1]):
             originals.setdefault(key, []).append((ident, album))
+    opened = {(p.subject_id, p.to_json["into"]): p for p in await s.scalars(select(TidyProposal).where(
+        TidyProposal.kind == "album_edition", TidyProposal.state == "open",
+        TidyProposal.was_json["artist_id"].as_integer() == artist_id,
+    ))}
     count = 0
     for ident, album in albums.items():
-        matches = [(target_id, target, reason) for target_id, target in originals.get(_edition_key(album), [])
-                   if ident != target_id and (reason := evidence(target, album))]
+        key = _edition_key(album)
+        matches = [(target_id, target, reason) for target_id, target in originals.get(key, [])
+                   if ident != target_id and (reason := next((why for a in records[target_id] for b in records[ident]
+                                                            if (why := evidence(a, b))), None))]
         if len(matches) == 1:
             target_id, target, reason = matches[0]
+            show = {"source_edition": _part(album, ident), "target_edition": _part(target, target_id),
+                    "edition_warning": _warning(album, editions.get(key, []))}
+            if proposal := opened.pop((ident, target_id), None):
+                proposal.show_json, proposal.why = show, reason
+                continue
             count += await offer(s, kind="album_edition", subject_type="release", subject_id=ident,
                                  was={"artist_id": artist_id, "into": target_id}, to={"into": target_id},
-                                 show={"source_edition": _part(album, ident), "target_edition": _part(target, target_id)},
-                                 by="rule", sure=False, why=reason)
+                                 show=show, by="rule", sure=False, why=reason)
+    for proposal in opened.values():
+        await s.delete(proposal)
     return count
 
 
@@ -138,8 +163,8 @@ async def scan(s: AsyncSession, artist_ids: Iterable[int] | None = None) -> int:
 
 async def now(s: AsyncSession, proposal: TidyProposal) -> dict | None:
     artist_id, target = proposal.was_json["artist_id"], proposal.to_json["into"]
-    albums = await _candidates(s, artist_id, {proposal.subject_id, target})
-    if proposal.subject_id in albums and target in albums and evidence(albums[target], albums[proposal.subject_id]):
+    records = await _records(s, artist_id, {proposal.subject_id, target})
+    if any(evidence(a, b) for a in records.get(target, []) for b in records.get(proposal.subject_id, [])):
         return proposal.was_json
     return None
 

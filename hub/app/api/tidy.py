@@ -240,6 +240,8 @@ async def _case(s: AsyncSession, user: User, p: TidyProposal) -> dict[str, Any]:
 
 
 async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[TidyProposalOut]:
+    from app.api.catalog import _edition_links, _edition_sources
+    from app.catalog import registry
     from app.models import Track
 
     who = {}
@@ -251,6 +253,8 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
     if track_ids:
         titles = dict((await s.execute(select(Track.id, Track.title).where(Track.id.in_(track_ids)))).all())
     moves = await _moves(s, user, {p.subject_id for p in rows if p.kind in ("double", "listen") and p.state == "open"})
+    edition_ids = {ident for p in rows if p.kind == "album_edition" for ident in (p.subject_id, p.to_json["into"])}
+    refs = await registry.edition_refs(s, edition_ids) if edition_ids else {}
     out = []
     for p in rows:
         show = dict(p.show_json or {})
@@ -273,6 +277,11 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
                 show["case"] = await _case(s, user, p)
             elif p.state == "accepted" and (p.undo_json or {}).get("project"):
                 show["answer"] = "project"
+        elif p.kind == "album_edition":
+            for key, ident in (("source_edition", p.subject_id), ("target_edition", p.to_json["into"])):
+                records = refs.get(ident, [])
+                show[key] = {**show[key], "sources": _edition_sources(records),
+                             "links": [link.model_dump() for link in _edition_links(records)]}
         elif p.kind in ("double", "listen"):
             show["keep_id"] = p.to_json.get("keep")  # the copy that stays: its own row beside the one that goes
             if p.subject_id in moves:
@@ -326,8 +335,12 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
     from app.api.library import split_waiting
 
     await _ready(s, user)  # a transfer's matches are counted; what is gone since the last look-through is not
+    from sqlalchemy import case
+
+    question = case((TidyProposal.section == "albums", TidyProposal.to_json["into"].as_integer()),
+                    else_=TidyProposal.id)
     counts = {sec: (n, sure) for sec, n, sure in (await s.execute(
-        select(TidyProposal.section, func.count(TidyProposal.id), func.count(TidyProposal.id).filter(TidyProposal.sure))
+        select(TidyProposal.section, func.count(question.distinct()), func.count(TidyProposal.id).filter(TidyProposal.sure))
         .where(TidyProposal.state == "open", _mine(user)).group_by(TidyProposal.section))).all()}
     albums = await split_waiting(s, user)
     sections = [TidySectionOut(id=sec, title=kinds.TITLES[sec], count=counts.get(sec, (0, 0))[0] + (albums if sec == "albums" else 0),

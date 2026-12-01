@@ -13,7 +13,7 @@ Of all the pairings the one with the most pairs is taken (the longest common sub
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 TOLERANCE = 2  # seconds
@@ -61,23 +61,32 @@ class Alignment:
         return self.whole and self.codes == len(self.pairs)
 
 
-def align(left: Sequence[Item], right: Sequence[Item]) -> Alignment:
-    """The pairing of the two lists with the most pairs (in order, gaps allowed)."""
+def pair_positions[T](left: Sequence[T], right: Sequence[T], weight: Callable[[T, T], int]) -> tuple[tuple[int, int], ...]:
+    """Pair in order, maximizing the number of matches and then their strength."""
     n, m = len(left), len(right)
+    weights = [[weight(a, b) for b in right] for a in left]
     best = [[0] * (m + 1) for _ in range(n + 1)]
+    pair_value = 1 + min(n, m) * max((max(row, default=0) for row in weights), default=0)
     for i in range(n - 1, -1, -1):
         for j in range(m - 1, -1, -1):
+            strength = weights[i][j]
             best[i][j] = max(best[i + 1][j], best[i][j + 1],
-                             best[i + 1][j + 1] + 1 if alike(left[i], right[j]) else 0)
+                             best[i + 1][j + 1] + pair_value + strength if strength else 0)
     pairs: list[tuple[int, int]] = []
     i = j = 0
     while i < n and j < m:
-        if alike(left[i], right[j]) and best[i][j] == best[i + 1][j + 1] + 1:
+        strength = weights[i][j]
+        if strength and best[i][j] == best[i + 1][j + 1] + pair_value + strength:
             pairs.append((i, j))
             i, j = i + 1, j + 1
         elif best[i + 1][j] >= best[i][j + 1]:
             i += 1
         else:
             j += 1
+    return tuple(pairs)
+
+
+def align(left: Sequence[Item], right: Sequence[Item]) -> Alignment:
+    pairs = pair_positions(left, right, alike)
     codes = sum(1 for i, j in pairs if left[i].code and right[j].code)
-    return Alignment(tuple(pairs), n, m, codes)
+    return Alignment(pairs, len(left), len(right), codes)

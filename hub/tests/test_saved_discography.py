@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 from alembic import command
 from sqlalchemy import create_engine, select, text
@@ -148,3 +149,60 @@ async def test_tidy_offers_only_clear_editions_and_merges_using_saved_releases(e
     async with session_scope() as s:
         assert (await registry.by_address(s, "sp:fast")).edition_of_id is None
         assert await editions.offer_for_artist(s, who.id) == 0
+
+
+async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env, monkeypatch):
+    songs = ["Track " + str(i) for i in range(1, 11)]
+    songs[6] = "Wanderlust"
+    original = release("kiss", "Kiss Land", songs)
+    deluxe = release("kiss-deluxe", "Kiss Land (Deluxe)", [*songs, "Wanderlust", "Odd Look"])
+    original.tracks[6].duration_s = deluxe.tracks[6].duration_s = 307
+    deluxe.tracks[10].duration_s = 306
+    async with session_scope() as s:
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        await discographies.save(s, [original, deluxe], {PROFILE.ref: {original.ref, deluxe.ref}}, set())
+        assert await editions.offer_for_artist(s, who.id) == 1
+        root = (await registry.by_address(s, original.ref)).id
+        other = (await registry.by_address(s, deluxe.ref)).id
+    monkeypatch.setattr(svc, "spotify", None)
+    c = env["client"]
+    response = await c.get(f"/api/catalog/album/{other}/editions", params={"compare_with": root})
+    assert response.status_code == 200, response.text
+    assert [t["title"] for t in response.json()[0]["tracks"] if t["additional"]] == ["Wanderlust", "Odd Look"]
+    merged = await c.post(f"/api/catalog/album/{root}/editions", json={"source_ref": str(other)})
+    assert merged.status_code == 200, merged.text
+    response = await c.get(f"/api/catalog/album/{root}")
+    assert response.status_code == 200, response.text
+    assert response.json()["edition_count"] == 2
+    tracks = response.json()["tracks"]
+    assert len(tracks) == 12
+    assert [t["ref"] for t in tracks if t["title"] == "Wanderlust"] == [original.tracks[6].ref, deluxe.tracks[10].ref]
+
+
+async def test_album_questions_reconcile_provider_copies_and_count_one_question_per_original(env):
+    main = release("main", "Album", ("One", "Two"))
+    copy = release("main-copy", "Album", ("One", "Two"))
+    short = release("short", "Album (Deluxe)", ("One", "Two", "Bonus"))
+    short_copy = release("short-copy", "Album (Deluxe)", ("One", "Two", "Bonus"))
+    long = release("long", "Album (Deluxe)", ("One", "Two", "Bonus", "Another bonus"))
+    records = [main, copy, short, short_copy, long]
+    for record in records:
+        record.release_date = date(2026, 9, 21)
+        record.cover_url = "https://i.scdn.co/image/front"
+    copy.release_date = date(2026, 9, 22)
+    async with session_scope() as s:
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        await discographies.save(s, records, {PROFILE.ref: {album.ref for album in records}}, set())
+        old_main = (await registry.by_address(s, copy.ref)).id
+        assert await editions.offer_for_artist(s, who.id) == 2
+        primary = (await registry.by_address(s, main.ref)).id
+        assert (await registry.by_address(s, copy.ref)).id == primary
+        assert (await registry.by_address(s, str(old_main))).id == primary
+        assert (await registry.by_address(s, short_copy.ref)).id == (await registry.by_address(s, short.ref)).id
+    c = env["client"]
+    overview = await c.get("/api/tidy")
+    assert next(row for row in overview.json()["sections"] if row["id"] == "albums")["count"] == 1
+    proposals = (await c.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    assert {row["show"]["target_edition"]["id"] for row in proposals} == {primary}
+    assert {row["show"]["source_edition"]["tracks"] for row in proposals} == {3, 4}
+    assert all(len(row["show"]["target_edition"]["links"]) == 2 for row in proposals)

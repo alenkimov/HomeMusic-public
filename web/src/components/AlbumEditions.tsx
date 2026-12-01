@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api/client';
-import type { AlbumOut } from '../api/types';
-import { tracksWord, yearOf } from '../lib/format';
+import type { AlbumEditionOut, AlbumEditionTrack, AlbumOut } from '../api/types';
+import { fmtDuration, tracksWord, yearOf } from '../lib/format';
 import { useAsync, useDebounced } from '../lib/hooks';
 import { attempt } from '../lib/ui';
 import { ServiceIcon, serviceName } from './ServiceBadge';
@@ -17,7 +17,7 @@ type Choice = {
   sources?: string[];
 };
 
-function Details({ album }: { album: Choice }) {
+export function EditionDetails({ album }: { album: Omit<Choice, 'ref'> }) {
   return (
     <>
       <Cover src={album.cover} size={48} icon="disc" />
@@ -29,6 +29,49 @@ function Details({ album }: { album: Choice }) {
       </span>
     </>
   );
+}
+
+export function EditionSources({ links = [], sources = [] }: {
+  links?: AlbumEditionOut['links'];
+  sources?: string[];
+}) {
+  return <div className="flex flex-wrap gap-2 text-xs">
+    {links.map((link, index) => {
+      const repeats = links.filter((item) => item.service === link.service);
+      const number = repeats.length > 1 ? ` ${links.slice(0, index + 1).filter((item) => item.service === link.service).length}` : '';
+      return <a key={link.url} href={link.url} target="_blank" rel="noreferrer"
+        className="inline-flex items-center gap-1 rounded-full bg-raised px-2 py-1 hover:bg-hover">
+        <ServiceIcon service={link.service} size={14} /> {serviceName(link.service)}{number}
+      </a>;
+    })}
+    {sources.filter((service) => !links.some((link) => link.service === service)).map((service) =>
+      <span key={service} className="inline-flex items-center gap-1 px-2 py-1">
+        <ServiceIcon service={service} size={14} /> {serviceName(service)}
+      </span>)}
+  </div>;
+}
+
+function EditionTracks({ tracks }: { tracks: AlbumEditionTrack[] }) {
+  const multiDisc = tracks.some((track) => (track.disc_no ?? 1) > 1);
+  return tracks.length ? <ol className="mt-2 max-h-80 divide-y divide-line overflow-auto text-sm">
+    {tracks.map((track, i) => <li key={i} className="flex items-start gap-2 py-1.5">
+      <span className="shrink-0 tabular-nums text-dim">{multiDisc ? `${track.disc_no ?? 1}.` : ''}{track.track_no ?? i + 1}</span>
+      <span className="min-w-0 flex-1 break-words">{track.title}</span>
+      {track.additional && <span className="shrink-0 text-xs text-accent">Доп. трек</span>}
+      {track.duration_s != null && <span className="shrink-0 tabular-nums text-muted">{fmtDuration(track.duration_s)}</span>}
+    </li>)}
+  </ol> : <p className="mt-2 text-sm text-muted">Треклист недоступен</p>;
+}
+
+export function EditionPreview({ release, compareWith }: { release: string; compareWith?: number }) {
+  const [open, setOpen] = useState(false);
+  const res = useAsync((signal) => api.albumEditions(release, signal, compareWith), [release, compareWith], open);
+  const edition = res.data?.find((row) => String(row.release_id) === release) ?? res.data?.[0];
+  return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="w-fit cursor-pointer py-1 text-xs text-muted hover:text-fg">Треклист</summary>
+    {!open ? null : res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} />
+      : edition ? <EditionTracks tracks={edition.tracks} /> : <Loading />}
+  </details>;
 }
 
 export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; onClose: () => void; onMerged: (id: number) => void }) {
@@ -79,16 +122,16 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
       <ul className="divide-y divide-line">
         {editions.data?.map((row, i) => <li key={row.release_id} className="py-2">
           <div className="flex items-center gap-3">
-            <Details album={{ ref: String(row.release_id), title: row.title, artist: row.artist, cover: row.cover_url, year: row.year, count: row.track_count }} />
+            <EditionDetails album={{ title: row.title, artist: row.artist, cover: row.cover_url, year: row.year, count: row.track_count }} />
             {i === 0 && <span className="shrink-0 text-xs text-muted">Основной</span>}
           </div>
-          {!!row.sources.length && <div className="ml-[3.75rem] mt-1 flex flex-wrap gap-2 text-xs">
-            {row.links.map((link) => <a key={link.url} href={link.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full bg-raised px-2 py-1 hover:bg-hover">
-              <ServiceIcon service={link.service} size={14} /> {serviceName(link.service)}
-            </a>)}
-            {row.sources.filter((service) => !row.links.some((link) => link.service === service)).map((service) =>
-              <span key={service} className="inline-flex items-center gap-1 px-2 py-1"><ServiceIcon service={service} size={14} /> {serviceName(service)}</span>)}
-          </div>}
+          <div className="ml-[3.75rem] mt-1 space-y-1">
+            <EditionSources links={row.links} sources={row.sources} />
+            <details>
+              <summary className="w-fit cursor-pointer py-1 text-xs text-muted hover:text-fg">Треклист</summary>
+              <EditionTracks tracks={row.tracks} />
+            </details>
+          </div>
         </li>)}
       </ul>
       {!search ? <Button variant="secondary" className="mt-4" onClick={() => setSearch(true)}>Добавить альбом</Button> : (
@@ -101,12 +144,15 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
               {results.data?.map((choice) => <li key={choice.ref}>
                 <button type="button" aria-pressed={picked?.ref === choice.ref} onClick={() => setPicked(choice)} disabled={busy}
                   className="flex w-full items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover aria-pressed:bg-accent/15">
-                  <Details album={choice} />
+                  <EditionDetails album={choice} />
                   {choice.sources?.map((service) => <ServiceIcon key={service} service={service} size={15} />)}
                 </button>
               </li>)}
             </ul>
           )}
+          {picked && <div className="mt-2 px-2">
+            <EditionPreview key={picked.ref} release={picked.ref} compareWith={album.release_id ?? undefined} />
+          </div>}
           {q.length >= 2 && query.trim() === q && !results.loading && !results.error && results.data?.length === 0 &&
             <p className="py-3 text-sm text-muted">Альбомы не найдены</p>}
         </div>

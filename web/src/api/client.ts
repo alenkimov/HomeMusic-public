@@ -540,8 +540,8 @@ export const api = {
     catalogPage<AlbumOut>(`/api/catalog/album/${enc(ref)}`, 'Не удалось загрузить альбом', signal, fresh, onSources),
   albumArtwork: (ref: string, signal?: AbortSignal) =>
     cachedGet<{ url: string | null; name: string | null }>(`/api/catalog/album/${enc(ref)}/artwork`, signal),
-  albumEditions: (ref: string, signal?: AbortSignal) =>
-    request<AlbumEditionOut[]>('GET', `/api/catalog/album/${enc(ref)}/editions`, { signal }),
+  albumEditions: (ref: string, signal?: AbortSignal, compareWith?: number) =>
+    request<AlbumEditionOut[]>('GET', withQuery(`/api/catalog/album/${enc(ref)}/editions`, { compare_with: compareWith }), { signal }),
   addAlbumEdition: async (ref: string, sourceRef: string) => {
     const result = await request<{ release_id: number }>('POST', `/api/catalog/album/${enc(ref)}/editions`, { json: { source_ref: sourceRef } });
     invalidateAlbumPages();

@@ -23,8 +23,8 @@ from app.identity import names
 from app.identity.clues import Bands, Clue, Judgement, judge, veto
 from app.identity.tracklists import Item, align
 from app.library import album_names, artists
-from app.matching.normalize import has_cyrillic
-from app.models import Album, CatalogReleaseMatch
+from app.matching.normalize import has_cyrillic, normalize_title
+from app.models import Album, CatalogRelease, CatalogReleaseMatch, CatalogReleaseRef
 from app.words import count
 
 log = logging.getLogger(__name__)
@@ -220,6 +220,104 @@ async def judged(a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum
 
 async def _confirmed(a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]]) -> bool:
     return (await judged(a, b, cover)).one
+
+
+async def _kept_cover(album: CatalogAlbum) -> bytes | None:
+    from app.catalog.cache import cache_get
+    from app.covers import allowed, kept_path
+
+    for url in dict.fromkeys((album.cover_small_url, album.cover_url)):
+        if not url or not allowed(url):
+            continue
+        if cached := await cache_get(f"cover-pixels:{url}"):
+            return bytes.fromhex(cached)
+        try:
+            path = kept_path(url)
+            return await asyncio.to_thread(lambda path=path: pixels(path.read_bytes()))
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _catalog_dates(a: CatalogAlbum, b: CatalogAlbum) -> bool:
+    left, right = a.release_date, b.release_date
+    if not left or not right or left.year != right.year:
+        return False
+    return abs((left - right).days) <= 1 or (
+        a.source != b.source and any(day.month == day.day == 1 for day in (left, right))
+    )
+
+
+async def _same_numbered_edition(
+    a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]],
+) -> bool:
+    metadata = _metadata(a, b)
+    if any(clue.veto and (clue.kind != "day" or not _catalog_dates(a, b)) for clue in metadata):
+        return False
+    tracks = _tracklist(a, b)
+    if any(clue.veto for clue in tracks):
+        return False
+    if judge(metadata + tracks, BANDS).one:
+        return True
+    same_titles = all(normalize_title(left.title).text == normalize_title(right.title).text
+                      for left, right in zip(_ordered(a), _ordered(b), strict=True))
+    if not same_titles and not any(clue.kind == "day" and not clue.veto for clue in metadata):
+        return False
+    if a.cover_small_url and a.cover_small_url == b.cover_small_url:
+        return True
+    if a.cover_url and a.cover_url == b.cover_url:
+        return True
+    return same_picture(*(await asyncio.gather(cover(a), cover(b))))
+
+
+async def consolidate(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False) -> bool:
+    """Reconcile complete saved copies of a named edition, including duplicate provider IDs."""
+    buckets: dict[tuple[str, str, int], list[tuple[int, CatalogAlbum]]] = defaultdict(list)
+    for ident, copies in releases.items():
+        for album in copies:
+            if album.tracks and len(album.tracks) == _count(album):
+                key = artists.fold(album.title), _kind(album), len(album.tracks)
+                buckets[key].append((ident, album))
+    pairs = [(a, b) for bucket in buckets.values() for (left, a), (right, b) in combinations(bucket, 2) if left != right]
+    if not pairs:
+        return False
+    refs = {a.ref for pair in pairs for a in pair}
+    saved = await groups_for(s, refs)
+    owners = dict((await s.execute(
+        select(CatalogReleaseRef.ref, CatalogRelease.album_id).join(CatalogRelease)
+        .where(CatalogReleaseRef.ref.in_(refs))
+    )).all())
+    pictures: dict[str, asyncio.Task[bytes | None]] = {}
+    cover_gate = asyncio.Semaphore(4)
+
+    async def load(album: CatalogAlbum) -> bytes | None:
+        async with cover_gate:
+            try:
+                async with asyncio.timeout(4):
+                    return await _kept_cover(album) or (await _cover(album) if fetch_covers else None)
+            except (OSError, ValueError, TimeoutError):
+                return None
+
+    async def cover(album: CatalogAlbum) -> bytes | None:
+        if album.ref not in pictures:
+            pictures[album.ref] = asyncio.create_task(load(album))
+        return await pictures[album.ref]
+
+    async def check(a: CatalogAlbum, b: CatalogAlbum) -> tuple[CatalogAlbum, CatalogAlbum] | None:
+        if any(other.ref == b.ref for other in saved.get(a.ref, [])):
+            return None
+        if owners.get(a.ref) and owners.get(b.ref) and owners[a.ref] != owners[b.ref]:
+            return None
+        if await _same_numbered_edition(a, b, cover):
+            return a, b
+        return None
+
+    checked = await asyncio.gather(*(check(a, b) for a, b in pairs))
+    matches = [pair for pair in checked if pair]
+    if not matches:
+        return False
+    await _save(s, matches)
+    return True
 
 
 async def groups_for(s: AsyncSession, refs: Iterable[str]) -> dict[str, list[CatalogAlbum]]:

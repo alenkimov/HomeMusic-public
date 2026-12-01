@@ -10,7 +10,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog.identity import edition_version, same_recording
+from app.catalog.identity import edition_pairs
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.models import Album, CatalogRelease, CatalogReleaseRef, Track
 
@@ -119,20 +119,15 @@ async def combined_edition(s: AsyncSession, rows: list[CatalogRelease]) -> Catal
     records = [record for record in [head, *rest] if record.source != "nd"]
     if library:
         records.append(library)
-    tracks: list[tuple[CatalogTrack, str | None]] = []
-    seen = set()
+    tracks: list[CatalogTrack] = []
     for record in records:
-        for track in record.tracks or []:
-            if track.ref in seen:
-                continue
-            seen.add(track.ref)
-            version = edition_version(track)
-            if any(version == previous and same_recording(track, other) for other, previous in tracks):
-                continue
-            tracks.append((track, version))
+        incoming = list({track.ref: track for track in record.tracks or []}.values())
+        used = {j for _, j in edition_pairs(tracks, incoming)}
+        seen = {track.ref for track in tracks}
+        tracks.extend(track for j, track in enumerate(incoming) if j not in used and track.ref not in seen)
     positions: Counter[int] = Counter()
     ordered = []
-    for track, _ in tracks:
+    for track in tracks:
         disc = track.disc_no or 1
         positions[disc] += 1
         ordered.append(track.model_copy(update={"track_no": positions[disc]}))

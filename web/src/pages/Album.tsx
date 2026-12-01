@@ -16,7 +16,7 @@ import { startDownload } from '../lib/actions';
 import { openAlbumArtwork } from '../lib/coverPicker';
 import { useHubEvent } from '../lib/events';
 import { needsTrackFile, withRecordingAvailability } from '../lib/findFile';
-import { fmtLength, tracksWord, yearOf } from '../lib/format';
+import { fmtLength, plural, tracksWord, yearOf } from '../lib/format';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { useSourceRequest } from '../lib/hooks';
 import { AlbumHero, catalogLook } from '../components/Album';
@@ -85,6 +85,7 @@ export function AlbumPage({ refId }: { refId: string }) {
     );
 
   const album = res.data;
+  const editionCount = album.edition_count ?? 1;
   // an album of one's own: the library's, with no catalog's record — its artists are the person's to say
   const own = album.ref.startsWith('lib:');
   const year = yearOf(album);
@@ -154,6 +155,10 @@ export function AlbumPage({ refId }: { refId: string }) {
         artists={(album.artists?.length ? album.artists.map((name, i) => ({ name, ref: album.artist_refs?.[i], id: album.hub_artist_ids?.[i] })) : [{ name: album.artist, ref: album.artist_ref, id: album.hub_artist_id }])
           .map((a) => ({ name: a.name, to: a.ref || a.id ? artistPath({ ref: a.ref ?? '', hub_artist_id: a.id }) : null, id: a.id, photo: a.id ? String(a.id) : a.ref }))}
         facts={facts}
+        afterFacts={editionCount > 1 && <button type="button" onClick={() => setEditionsOpen(true)}
+          className="ml-1 rounded-full border border-current px-2.5 py-0.5 text-xs font-medium text-fg hover:bg-fg/10">
+          {editionCount} {plural(editionCount, ['издание', 'издания', 'изданий'])}
+        </button>}
         onCover={() => openAlbumArtwork(artwork)}
         tracks={playableTracks}
       />

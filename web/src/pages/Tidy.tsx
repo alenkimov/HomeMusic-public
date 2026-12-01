@@ -4,11 +4,12 @@ import type { ImportSource, TidyOverviewOut, TidyProposalOut, TidyProposalSectio
 import { TrackRow } from '../components/catalog';
 import { LyricsExcerpt } from '../components/LyricsExcerpt';
 import { ArtistAnswers } from '../components/ArtistNames';
+import { EditionDetails, EditionPreview, EditionSources } from '../components/AlbumEditions';
 import { catalogService } from '../components/CatalogSourceMarks';
 import { Icon } from '../components/Icon';
 import { ByMark, KIND_TITLE } from '../components/TidyMark';
 import { ServiceBadge } from '../components/ServiceBadge';
-import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, Segmented, cx } from '../components/ui';
+import { Button, Checkbox, Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, Segmented, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { fmtDuration, fmtWhen, plural, tracksWord } from '../lib/format';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
@@ -255,6 +256,85 @@ function useTrackCards(rows: readonly TidyProposalOut[] | null | undefined): Tra
   };
 }
 
+function proposalCards(proposals: TidyProposalOut[]) {
+  const cards: TidyProposalOut[][] = [];
+  const albums = new Map<number, TidyProposalOut[]>();
+  for (const proposal of proposals) {
+    const target = proposal.kind === 'album_edition' ? proposal.show.target_edition?.id : undefined;
+    const grouped = target != null ? albums.get(target) : undefined;
+    if (grouped) {
+      grouped.push(proposal);
+    } else {
+      const card = [proposal];
+      cards.push(card);
+      if (target != null) albums.set(target, card);
+    }
+  }
+  return cards;
+}
+
+function EditionProposalCard({ proposals, lit, working, locked, onDecide }: {
+  proposals: TidyProposalOut[];
+  lit: boolean;
+  working: boolean;
+  locked: boolean;
+  onDecide: (proposals: TidyProposalOut[], what: TidyDecision) => void;
+}) {
+  const [picked, setPicked] = useState<Record<number, boolean>>({});
+  const target = proposals[0].show.target_edition!;
+  const chosen = (proposal: TidyProposalOut) => picked[proposal.id] ?? !proposal.show.edition_warning;
+  const selected = proposals.filter((proposal) => proposal.state === 'open' && chosen(proposal));
+  return <section className={cx('rounded-2xl bg-surface p-3 sm:p-4', lit && 'ring-2 ring-info')}>
+    <div className="rounded-lg bg-raised p-2">
+      <Link to={albumPath({ ref: '', release_id: target.id })} className="flex items-center gap-3 hover:underline">
+        <EditionDetails album={{ ...target, count: target.tracks }} />
+        <span className="shrink-0 text-xs text-accent">Основной</span>
+      </Link>
+      <div className="mt-1 pl-[3.75rem]">
+        <EditionSources links={target.links} sources={target.sources} />
+        <EditionPreview release={String(target.id)} />
+      </div>
+    </div>
+    <ul className="mt-2 divide-y divide-line">
+      {proposals.map((proposal) => {
+        const edition = proposal.show.source_edition!;
+        return <li key={proposal.id} className="py-2">
+          <div className="flex items-center gap-2 sm:gap-3">
+            {proposal.state === 'open' && <Checkbox checked={chosen(proposal)} disabled={locked}
+              label={`Выбрать «${edition.title}» · ${tracksWord(edition.tracks)}`}
+              onChange={(value) => setPicked((prev) => ({ ...prev, [proposal.id]: value }))} />}
+            <Link to={albumPath({ ref: '', release_id: edition.id })} className="flex min-w-0 flex-1 items-center gap-3 hover:underline">
+              <EditionDetails album={{ ...edition, count: edition.tracks }} />
+            </Link>
+          </div>
+          <div className="mt-1 space-y-1 px-2">
+            <EditionSources links={edition.links} sources={edition.sources} />
+            <p className="text-xs text-muted">{proposal.why}</p>
+            {proposal.show.edition_warning && <p className="text-xs text-warn">{proposal.show.edition_warning}</p>}
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <EditionPreview release={String(edition.id)} compareWith={target.id} />
+              {proposal.state === 'open'
+                ? <Button small variant="outline" disabled={locked} onClick={() => onDecide([proposal], 'reject')}>Оставить отдельно</Button>
+                : <div className="flex items-center gap-2 text-xs text-muted">
+                  <span role="status">{proposal.state === 'accepted' ? 'Объединено' : proposal.state === 'rejected' ? 'Оставлено отдельно' : 'Отменено'}</span>
+                  <button type="button" disabled={locked} className="min-h-8 px-2 underline"
+                    onClick={() => onDecide([proposal], proposal.state === 'accepted' ? 'revert' : 'reopen')}>
+                    {proposal.state === 'reverted' ? 'Вернуть на рассмотрение' : 'Отменить'}
+                  </button>
+                </div>}
+            </div>
+          </div>
+        </li>;
+      })}
+    </ul>
+    {proposals.some((proposal) => proposal.state === 'open') && <div className="mt-2 flex justify-end">
+      <Button small busy={working} disabled={locked || selected.length === 0} onClick={() => onDecide(selected, 'accept')}>
+        Объединить выбранные
+      </Button>
+    </div>}
+  </section>;
+}
+
 function Proposals({ section, sure, focus, checked, onChange }: { section: TidyProposalSection | null; sure: number; focus: number | null; checked: string | null; onChange: () => void }) {
   const res = useAsync((s) => api.tidyProposals(section, s), [section]);
   const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
@@ -272,16 +352,17 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
     lit.current.scrollIntoView({ block: 'center', behavior: 'smooth' });
   });
 
-  const decide = async (p: TidyProposalOut, what: TidyDecision, skip?: string[]) => {
-    setBusy(p.id);
-    try {
-      const next = await api.tidyDecide(p.id, what, skip);
-      if (next.state === 'accepted' || next.state === 'rejected') dropMark(p.id);
-      setRows((xs) => (xs ?? []).map((x) => (x.id === p.id ? next : x)));
-    } catch (e) {
-      // what changed since is gone from the list: the Hub said why
-      toast(e instanceof Error ? e.message : 'Не получилось', 'error');
-      if ((e as { status?: number }).status === 409) setRows((xs) => (xs ?? []).filter((x) => x.id !== p.id));
+  const decide = async (proposals: TidyProposalOut[], what: TidyDecision, skip?: string[]) => {
+    setBusy(proposals[0].id);
+    for (const p of proposals) {
+      try {
+        const next = await api.tidyDecide(p.id, what, skip);
+        if (next.state === 'accepted' || next.state === 'rejected') dropMark(p.id);
+        setRows((xs) => (xs ?? []).map((x) => (x.id === p.id ? next : x)));
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Не получилось', 'error');
+        if ((e as { status?: number }).status === 409) setRows((xs) => (xs ?? []).filter((x) => x.id !== p.id));
+      }
     }
     setBusy(null);
     onChange();
@@ -322,12 +403,17 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
         <>
           <CardsFailed cards={tracks} />
           <ul className="mt-3 space-y-2 px-2 lg:px-4">
-            {shown.map((p) => (
-              <li key={p.id} ref={p.id === focus ? lit : undefined}>
-                <ProposalCard p={p} lit={p.id === focus} busy={busy === p.id} onDecide={(what, skip) => decide(p, what, skip)}
-                  cards={tracks} />
-              </li>
-            ))}
+            {proposalCards(shown).map((group) => {
+              const proposal = group[0];
+              const active = group.some((p) => p.id === focus);
+              return <li key={proposal.id} ref={active ? lit : undefined}>
+                {proposal.kind === 'album_edition' && proposal.show.target_edition && proposal.show.source_edition
+                  ? <EditionProposalCard proposals={group} lit={active} working={group.some((p) => p.id === busy)}
+                    locked={busy !== null} onDecide={decide} />
+                  : <ProposalCard p={proposal} lit={active} busy={busy === proposal.id}
+                    onDecide={(what, skip) => decide(group, what, skip)} cards={tracks} />}
+              </li>;
+            })}
           </ul>
         </>
       )}

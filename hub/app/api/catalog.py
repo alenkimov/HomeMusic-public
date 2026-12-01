@@ -34,7 +34,7 @@ from app.api.schemas import (
 from app.auth import current_user
 from app.catalog import banners, discographies, lookup, namesakes, popular, profiles, registry, release_matches
 from app.catalog.cache import cache_get, cache_set
-from app.catalog.identity import matched_track
+from app.catalog.identity import edition_pairs, matched_track
 from app.catalog.models import (
     CATALOG_SERVICES,
     ArtistPage,
@@ -912,9 +912,9 @@ async def _refresh_discography(
     await _artist_albums(s, detailed, progress)
     from app.tidy import editions
 
-    found = await editions.offer_for_artist(s, artist.id)
+    found = await editions.offer_for_artist(s, artist.id, fetch_covers=wait)
     await s.commit()
-    if found:
+    if found or wait:
         from app.events import bus
 
         bus.broadcast("tidy", {"kind": "checked"})
@@ -1095,9 +1095,11 @@ async def album_artwork(ref: str, user: User = Depends(current_user),
 async def _album_response(s: AsyncSession, ref: str, user_id: int,
                           progress: SourceProgress | None = None) -> AlbumOut:
     a, group, registered, refs = await _release_record(s, ref, progress=progress)
-    if registered and len(await registry.editions(s, registered)) > 1:
-        out = (await annotate_albums(s, [a], user_id))[0]
-        return _edition_out(out, registered, refs)
+    if registered:
+        count = len(await registry.editions(s, registered))
+        if count > 1:
+            out = (await annotate_albums(s, [a], user_id))[0]
+            return _edition_out(out, registered, refs, count)
     if group:
         links = [ServiceLinkOut(service=CATALOG_SERVICES[b.source], url=ALBUM_URLS[b.source].format(b.id))
                  for b in sorted(group, key=lambda b: b.ref != a.ref) if b.source in ALBUM_URLS]
@@ -1127,9 +1129,10 @@ def _edition_links(refs: list[str]) -> list[ServiceLinkOut]:
             and (ident := ref.partition(":")[2])]
 
 
-def _edition_out(out: AlbumOut, root: CatalogRelease, refs: list[str]) -> AlbumOut:
+def _edition_out(out: AlbumOut, root: CatalogRelease, refs: list[str], count: int) -> AlbumOut:
     out.release_id = root.id
     out.library_album_id = root.album_id
+    out.edition_count = count
     out.links = _edition_links(refs)
     out.found_in = _edition_sources(refs)
     return out
@@ -1164,7 +1167,8 @@ async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: in
         combined.append(album)
     annotated = await annotate_albums(s, combined, user_id)
     cards = {
-        root.id: _edition_out(out, root, [ref for row in (root, *members[root.id]) for ref in refs.get(row.id, [])])
+        root.id: _edition_out(out, root, [ref for row in (root, *members[root.id]) for ref in refs.get(row.id, [])],
+                              1 + len(members[root.id]))
         for root, out in zip(roots, annotated, strict=True)
     }
     active = {album.release_id for album in albums if not album.catalog_unlisted}
@@ -1191,15 +1195,21 @@ async def _registered_edition(s: AsyncSession, ref: str, user_id: int) -> Catalo
 
 
 @router.get("/album/{ref}/editions", response_model=list[AlbumEditionOut])
-async def album_editions(ref: str, user: User = Depends(current_user),
+async def album_editions(ref: str, compare_with: int | None = None, user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
+    from app.api.schemas import AlbumEditionTrackOut
+
     row = await registry.by_address(s, ref)
     root = await registry.primary(s, row) if row else await _registered_edition(s, ref, user.id)
     members = await registry.editions(s, root)
     refs = await registry.edition_refs(s, [member.id for member in members])
+    original = await registry.by_address(s, str(compare_with)) if compare_with is not None else root
+    base_tracks = registry.edition_snapshot(original).tracks if original and original.album_json else None
     out = []
     for member in members:
         album = registry.edition_snapshot(member)
+        tracks = album.tracks or []
+        matching = {j for _, j in edition_pairs(base_tracks, tracks)} if base_tracks else set()
         out.append(AlbumEditionOut(
             release_id=member.id, title=album.title, artist=album.artist,
             year=album.year or (album.release_date.year if album.release_date else None),
@@ -1207,6 +1217,8 @@ async def album_editions(ref: str, user: User = Depends(current_user),
             track_count=album.nb_tracks if album.nb_tracks is not None else len(album.tracks) if album.tracks else None,
             sources=_edition_sources(refs.get(member.id, [])),
             links=_edition_links(refs.get(member.id, [])),
+            tracks=[AlbumEditionTrackOut(title=t.title, duration_s=t.duration_s, disc_no=t.disc_no, track_no=t.track_no,
+                                         additional=bool(base_tracks and j not in matching)) for j, t in enumerate(tracks)],
         ))
     return out
 

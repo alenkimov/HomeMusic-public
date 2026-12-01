@@ -255,6 +255,14 @@ class AlbumEditionIn(BaseModel):
     source_ref: str = Field(min_length=1, max_length=128)
 
 
+class AlbumEditionTrackOut(BaseModel):
+    title: str
+    duration_s: int | None = None
+    disc_no: int | None = None
+    track_no: int | None = None
+    additional: bool = False
+
+
 class AlbumEditionOut(BaseModel):
     release_id: int
     title: str
@@ -264,6 +272,7 @@ class AlbumEditionOut(BaseModel):
     track_count: int | None = None
     sources: list[str]
     links: list[ServiceLinkOut]
+    tracks: list[AlbumEditionTrackOut]
 
 
 class TracksDeleteIn(BaseModel):
@@ -556,6 +565,7 @@ class ServiceLinkOut(BaseModel):
 
 class AlbumOut(CatalogAlbum):
     catalog_unlisted: bool = False
+    edition_count: int = 1
     owned_status: OwnedStatus = "none"
     library_album_id: int | None = None
     release_id: int | None = None

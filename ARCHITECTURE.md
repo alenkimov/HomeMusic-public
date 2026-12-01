@@ -32,9 +32,11 @@ every action takes either and makes the Track first. Navidrome's ids stay on the
 
 The discography comes from `artist_catalog_releases` and the source snapshots in `catalog_release_refs`. Once
 populated, the page reads the saved catalog and schedules an update when due. Incomplete responses preserve what
-was known, including tracklists. The request cache in `catalog_cache` limits calls to providers. Album-edition
-suggestions in «Наведение порядка» use the saved tracklists. A decision and a manual merge go through the same
-operation and keep the catalog records of each edition.
+was known, including tracklists. The request cache in `catalog_cache` limits calls to providers. The Hub reconciles
+confirmed copies of an edition, including copies from the same provider, before suggesting related editions in
+«Наведение порядка». A decision and a manual merge go through the same operation. The combined album pairs
+tracks in order, at most once per edition. Additional recordings remain in the combined tracklist and each
+edition retains its own catalog records and tracklist.
 
 The mirror to Navidrome reads back before it writes: a song added or removed in another app is merged into the
 Hub's playlist, then the Hub's order is written. The Hub wins a conflict, but nothing done elsewhere is lost.

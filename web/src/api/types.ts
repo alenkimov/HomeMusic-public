@@ -283,6 +283,7 @@ export interface TrackOut extends CatalogTrack {
 }
 
 export interface AlbumOut extends CatalogAlbum {
+  edition_count?: number;
   catalog_unlisted?: boolean;
   release_id?: number | null;
   hub_artist_id?: number | null;
@@ -306,6 +307,15 @@ export interface AlbumEditionOut {
   track_count?: number | null;
   sources: string[];
   links: { service: string; url: string }[];
+  tracks: AlbumEditionTrack[];
+}
+
+export interface AlbumEditionTrack {
+  title: string;
+  duration_s?: number | null;
+  disc_no?: number | null;
+  track_no?: number | null;
+  additional: boolean;
 }
 
 export interface ArtistPageOut {
@@ -1961,6 +1971,7 @@ export interface TwinCase {
 export interface TidyShow {
   source_edition?: TidyEdition;
   target_edition?: TidyEdition;
+  edition_warning?: string | null;
   /** The choice made on a card that offered several ways to resolve a pair. */
   answer?: 'project' | 'duplicate' | 'different_song';
   /** a transfer's match: the service it came from, the song as it named it, the transfer's row */
@@ -2022,6 +2033,8 @@ interface TidyEdition {
   title: string;
   artist: string;
   source: CatalogSource;
+  sources?: string[];
+  links?: AlbumEditionOut['links'];
   cover?: string | null;
   tracks: number;
 }
