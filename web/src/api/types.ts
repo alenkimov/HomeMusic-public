@@ -160,6 +160,7 @@ export interface CatalogArtist {
 }
 
 export interface CatalogTrack {
+  album_bonus?: boolean;
   verified_audio_ref?: string | null;
   alternate_titles?: string[];
   ref: string;
@@ -325,6 +326,9 @@ export interface AlbumEditionOut {
   title: string;
   artist: string;
   year?: number | null;
+  release_date?: string | null;
+  record_type?: string | null;
+  attached: boolean;
   cover_url?: string | null;
   track_count?: number | null;
   sources: string[];
@@ -1336,6 +1340,7 @@ export interface TrackEditOut {
 
 /** A recording of a song: a track of its own, and what it is among the others (`components/Versions.tsx`). */
 export interface VersionOut {
+  catalog_link?: boolean;
   verified_audio_ref?: string | null;
   track_id: number;
   title: string;
@@ -1996,6 +2001,7 @@ export interface TidyShow {
   source_edition?: TidyEdition;
   target_edition?: TidyEdition;
   edition_warning?: string | null;
+  attachment?: boolean;
   /** The choice made on a card that offered several ways to resolve a pair. */
   answer?: 'project' | 'duplicate' | 'different_song';
   /** a transfer's match: the service it came from, the song as it named it, the transfer's row */
@@ -2061,6 +2067,7 @@ interface TidyEdition {
   links?: AlbumEditionOut['links'];
   cover?: string | null;
   tracks: number;
+  date?: string | null;
 }
 
 export interface TidyProposalOut {

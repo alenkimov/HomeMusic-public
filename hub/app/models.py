@@ -197,6 +197,21 @@ class CatalogReleaseRef(Base):
     album_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
+class CatalogReleaseTrackLink(Base):
+    __tablename__ = "catalog_release_track_links"
+    __table_args__ = (
+        CheckConstraint("(relation = 'same' AND label IS NULL) OR (relation = 'version' AND label IS NOT NULL)",
+                        name="ck_catalog_release_track_relation"),
+        Index("ix_catalog_release_track_original", "album_track_ref", "relation"),
+    )
+
+    release_id: Mapped[int] = mapped_column(ForeignKey("catalog_releases.id", ondelete="CASCADE"), primary_key=True)
+    track_ref: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
+    album_track_ref: Mapped[str] = mapped_column(String(64))
+    relation: Mapped[str] = mapped_column(String(8))
+    label: Mapped[str | None] = mapped_column(String(64))
+
+
 class ArtistCatalogRelease(Base):
     __tablename__ = "artist_catalog_releases"
 

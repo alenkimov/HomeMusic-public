@@ -77,12 +77,17 @@ async def with_files(s: AsyncSession, tracks: list[Any]) -> None:
 
 
 async def _track_variants(s: AsyncSession, tracks: Iterable[CatalogTrack]) -> dict[str, list[str]]:
-    from app.catalog import release_matches
+    from app.catalog import release_links, release_matches
 
     tracks = list(tracks)
     groups = await release_matches.groups_for(s, (t.album_ref for t in tracks if t.album_ref))
-    return {t.ref: [other.ref for other in release_matches.track_versions(groups[t.album_ref], t.ref)
-                    if other.ref != t.ref] for t in tracks if t.album_ref in groups}
+    aliases = await release_links.recording_aliases(s, {t.ref for t in tracks})
+    for t in tracks:
+        if t.album_ref in groups:
+            peers = [other.ref for other in release_matches.track_versions(groups[t.album_ref], t.ref) if other.ref != t.ref]
+            if peers:
+                aliases.setdefault(t.ref, []).extend(peers)
+    return aliases
 
 
 async def with_recording_availability(s: AsyncSession, tracks: Iterable[TrackOut],
@@ -149,9 +154,17 @@ async def find_owned(
             version, track.version or normalize_title(track.title).version,
         )
 
-    if (catalog_ref and (track := await track_by_ref(s, catalog_ref)) is not None and track.path
-            and compatible(track)):
-        return track
+    if catalog_ref:
+        from app.catalog.release_links import recording_aliases
+
+        if (track := await track_by_ref(s, catalog_ref)) is not None and track.path and compatible(track):
+            return track
+        aliases = (await recording_aliases(s, {catalog_ref})).get(catalog_ref, ())
+        if aliases:
+            candidates = await tracks_by_refs(s, aliases)
+            if match := next((candidates[ref] for ref in aliases if ref in candidates
+                              and candidates[ref].path and compatible(candidates[ref])), None):
+                return match
     newest = Track.id.desc()
     fp = fingerprint(artist, title)
     if code := clean_isrc(isrc):

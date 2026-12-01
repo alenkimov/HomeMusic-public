@@ -15,15 +15,27 @@ track the others were joined to. What a listener likes is their own matter, and 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Integer, case, cast, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.library import edits
 from app.library.files import mains
 from app.matching.normalize import split_version
-from app.models import Album, CatalogCorrection, Edit, Song, SongTrack, Track, TrackCatalogRef, TrackFile
+from app.models import (
+    Album,
+    CatalogCorrection,
+    CatalogReleaseTrackLink,
+    Edit,
+    Song,
+    SongTrack,
+    Track,
+    TrackCatalogRef,
+    TrackFile,
+)
 
 
 async def _row(s: AsyncSession, track_id: int) -> SongTrack | None:
@@ -46,7 +58,12 @@ async def _verified_members(s: AsyncSession, track_ids: Iterable[int]) -> dict[i
 
 
 async def label_of(s: AsyncSession, track_id: int) -> str | None:
-    return await s.scalar(select(SongTrack.label).where(SongTrack.track_id == track_id))
+    label = await s.scalar(select(SongTrack.label).where(SongTrack.track_id == track_id))
+    return label or await s.scalar(
+        select(CatalogReleaseTrackLink.label).join(TrackCatalogRef, TrackCatalogRef.ref == CatalogReleaseTrackLink.track_ref)
+        .where(TrackCatalogRef.track_id == track_id, CatalogReleaseTrackLink.relation == "version")
+        .order_by(CatalogReleaseTrackLink.release_id).limit(1),
+    )
 
 
 async def label_index(s: AsyncSession) -> list[dict[str, Any]]:
@@ -89,19 +106,88 @@ async def label_index(s: AsyncSession) -> list[dict[str, Any]]:
     return [{**entry, "nd_song_ids": sorted(entry["nd_song_ids"])} for entry in out.values()]
 
 
-async def counts(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, int]:
-    """How many versions the song of each of these tracks has (only the tracks that are a version of something)."""
-    ids = list({i for i in track_ids if i})
+@dataclass
+class _Group:
+    members: set[int] = field(default_factory=set)
+    manual: dict[int, SongTrack] = field(default_factory=dict)
+    originals: set[int] = field(default_factory=set)
+    labels: dict[int, str] = field(default_factory=dict)
+
+
+async def _groups(s: AsyncSession, ids: set[int]) -> tuple[dict[int, _Group], dict[int, tuple[int, int]]]:
     if not ids:
-        return {}
-    mine = dict((await s.execute(select(SongTrack.track_id, SongTrack.song_id).where(SongTrack.track_id.in_(ids)))).all())
-    if missing := set(ids) - mine.keys():
-        mine.update({alias: song for alias, (_, song) in (await _verified_members(s, missing)).items()})
-    if not mine:
-        return {}
-    size = dict((await s.execute(
-        select(SongTrack.song_id, func.count(SongTrack.track_id)).where(SongTrack.song_id.in_(set(mine.values()))).group_by(SongTrack.song_id))).all())
-    return {tid: size.get(sid, 1) for tid, sid in mine.items()}
+        return {}, {}
+    original, alternate = aliased(TrackCatalogRef), aliased(TrackCatalogRef)
+    original_local, alternate_local = aliased(Track), aliased(Track)
+    relation = CatalogReleaseTrackLink
+    base_id = func.coalesce(original.track_id, original_local.id)
+    version_id = func.coalesce(alternate.track_id, alternate_local.id)
+    aliases = await _verified_members(s, ids)
+    remaining = ids | {member for member, _ in aliases.values()}
+    seen: set[int] = set()
+    manuals: dict[int, SongTrack] = {}
+    edges: dict[tuple[int, int], str] = {}
+    while remaining:
+        seen.update(remaining)
+        song_ids = select(SongTrack.song_id).where(SongTrack.track_id.in_(remaining))
+        manuals.update((row.track_id, row) for row in await s.scalars(
+            select(SongTrack).where(SongTrack.song_id.in_(song_ids)),
+        ))
+        rows = await s.execute(
+            select(base_id, version_id, relation.label)
+            .select_from(relation)
+            .outerjoin(original, original.ref == relation.album_track_ref)
+            .outerjoin(alternate, alternate.ref == relation.track_ref)
+            .outerjoin(original_local, original_local.id == cast(case(
+                (relation.album_track_ref.startswith("lib:"), func.substr(relation.album_track_ref, 5)),
+            ), Integer))
+            .outerjoin(alternate_local, alternate_local.id == cast(case(
+                (relation.track_ref.startswith("lib:"), func.substr(relation.track_ref, 5)),
+            ), Integer))
+            .where(relation.relation == "version", base_id != version_id,
+                   base_id.in_(remaining) | version_id.in_(remaining))
+            .order_by(relation.release_id, relation.track_ref),
+        )
+        for base, other, label in rows:
+            edges.setdefault((base, other), label)
+        remaining = (manuals.keys() | {i for edge in edges for i in edge}) - seen
+
+    links: dict[int, set[int]] = {}
+    first: dict[int, int] = {}
+    for tid, row in manuals.items():
+        base = first.setdefault(row.song_id, tid)
+        links.setdefault(base, set()).add(tid)
+        links.setdefault(tid, set()).add(base)
+    for base, other in edges:
+        links.setdefault(base, set()).add(other)
+        links.setdefault(other, set()).add(base)
+    groups: dict[int, _Group] = {}
+    for tid in links:
+        if tid in groups:
+            continue
+        group, pending = _Group(), [tid]
+        while pending:
+            member = pending.pop()
+            if member in group.members:
+                continue
+            group.members.add(member)
+            groups[member] = group
+            pending.extend(links[member] - group.members)
+    for tid, row in manuals.items():
+        groups[tid].manual[tid] = row
+    for (base, other), label in edges.items():
+        groups[base].originals.add(base)
+        groups[other].labels.setdefault(other, label)
+    for tid, (member, _) in aliases.items():
+        if tid not in groups and member in groups:
+            groups[tid] = groups[member]
+    return groups, aliases
+
+
+async def counts(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, int]:
+    ids = {i for i in track_ids if i}
+    groups, _ = await _groups(s, ids)
+    return {tid: len(groups[tid].members) for tid in ids if tid in groups}
 
 
 async def songs_of(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, tuple[int, int | None]]:
@@ -185,21 +271,31 @@ async def _out(s: AsyncSession, t: Track, row: SongTrack | None, preferred: bool
 async def card(s: AsyncSession, track: Track) -> dict[str, Any]:
     """The song a track is, as the window shows it: every version — the preferred one first, then as they were
     joined — with what each is and what it plays from. A track that is nobody's version is the only one."""
-    row = await _row(s, track.id)
-    if row is None and (peer := (await _verified_members(s, [track.id])).get(track.id)) is not None:
-        row = await _row(s, peer[0])
-    if row is None:
+    groups, aliases = await _groups(s, {track.id})
+    group = groups.get(track.id)
+    if group is None:
         files = await mains(s, [track.id])
         return {"track_id": track.id, "song_id": None, "title": track.title,
                 "versions": [await _out(s, track, None, True, files.get(track.id))]}
-    song = await s.get(Song, row.song_id)
-    rows = (await s.execute(select(SongTrack, Track).join(Track, Track.id == SongTrack.track_id)
-                            .where(SongTrack.song_id == row.song_id).order_by(SongTrack.joined_at, SongTrack.track_id))).all()
-    preferred = song.preferred_track_id if song is not None and any(t.id == song.preferred_track_id for _, t in rows) else rows[0][1].id
-    files = await mains(s, [t.id for _, t in rows])
-    out = [await _out(s, t, r, t.id == preferred, files.get(t.id)) for r, t in rows]
-    out.sort(key=lambda v: not v["preferred"])
-    return {"track_id": row.track_id, "song_id": row.song_id, "title": next(v["title"] for v in out if v["preferred"]), "versions": out}
+    member = track.id if track.id in group.members else aliases[track.id][0]
+    row = group.manual.get(member)
+    manual = sorted(group.manual.values(), key=lambda entry: (entry.joined_at, entry.track_id))
+    song = await s.get(Song, (row or manual[0]).song_id) if manual else None
+    preferred = song.preferred_track_id if song and song.preferred_track_id in group.members else min(
+        group.originals or {manual[0].track_id if manual else member},
+    )
+    order = [preferred, *(entry.track_id for entry in manual if entry.track_id != preferred)]
+    order.extend(sorted(group.members - set(order)))
+    tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(order)))}
+    files = await mains(s, order)
+    out = []
+    for tid in order:
+        entry = group.manual.get(tid)
+        version = await _out(s, tracks[tid], entry, tid == preferred, files.get(tid))
+        if entry is None:
+            version.update(label=group.labels.get(tid), catalog_link=True)
+        out.append(version)
+    return {"track_id": member, "song_id": song.id if song else None, "title": out[0]["title"], "versions": out}
 
 
 def _journal(s: AsyncSession, user_id: int | None, track_id: int, changes: dict[str, list[Any]]) -> None:
@@ -280,8 +376,9 @@ async def candidates(s: AsyncSession, track: Track, q: str, limit: int = 12) -> 
     """Tracks of the library that may be joined to the song as its versions: found by the words, not its versions yet."""
     from app.library import artists
 
-    row = await _row(s, track.id)
-    taken = set((await s.execute(select(SongTrack.track_id).where(SongTrack.song_id == row.song_id))).scalars()) if row else {track.id}
+    groups, _ = await _groups(s, {track.id})
+    group = groups.get(track.id)
+    taken = group.members | {track.id} if group else {track.id}
     found = [t for t, _ in await artists.found(s, q, limit + len(taken)) if t.id not in taken][:limit]
     files = await mains(s, [t.id for t in found])
     return [await _out(s, t, None, False, files.get(t.id)) for t in found]

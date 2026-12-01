@@ -151,6 +151,67 @@ async def test_tidy_offers_only_clear_editions_and_merges_using_saved_releases(e
         assert await editions.offer_for_artist(s, who.id) == 0
 
 
+async def test_tidy_attaches_singles_and_remixes_to_original_album(env, monkeypatch):
+    album = release("album", "Studio Album", ("One", "Two"))
+    album.release_date = date(2020, 3, 20)
+    album.tracks[0].isrc = "USABC1900001"
+    album.tracks[0].explicit = True
+    collection = release("collection", "Collected Songs", ("One", "Else"))
+    collection.release_date = date(2021, 2, 5)
+    single = release("single", "One", ("One",), "single")
+    single.release_date = date(2019, 11, 29)
+    single.tracks[0].isrc = album.tracks[0].isrc
+    single.tracks[0].explicit = True
+    collection.tracks[0] = single.tracks[0]
+    bundle = release("bundle", "One (Remixes)", ("One", "One - Alice Radio Edit", "One - Alice Extended Mix"), "ep")
+    bundle.tracks[0] = single.tracks[0]
+    bundle.tracks[1].duration_s = 140
+    bundle.tracks[2].duration_s = 370
+    clean = release("clean", "One (Clean)", ("One",), "single")
+    clean.tracks[0].explicit = False
+    unrelated = release("unrelated", "One (Different Recording)", ("One",), "single")
+    unrelated.tracks[0].isrc = "USABC1900002"
+    records = [album, collection, single, bundle, clean, unrelated]
+    async with session_scope() as s:
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
+        assert await editions.offer_for_artist(s, who.id) == 2
+        root = (await registry.by_address(s, album.ref)).id
+    monkeypatch.setattr(svc, "spotify", None)
+    client = env["client"]
+    proposals = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    assert {p["was"] for p in proposals} == {single.title, bundle.title}
+    for proposal in proposals:
+        assert proposal["show"]["attachment"] and proposal["show"]["target_edition"]["id"] == root
+        answer = await client.post(f"/api/tidy/proposals/{proposal['id']}/accept")
+        assert answer.status_code == 200, answer.text
+
+    response = await client.get(f"/api/catalog/album/{root}")
+    assert response.status_code == 200, response.text
+    tracks = response.json()["tracks"]
+    assert [(t["title"], t["track_no"], t["album_bonus"]) for t in tracks] == [
+        ("One", 1, False), ("Two", 2, False), ("One - Alice Radio Edit", None, True),
+        ("One - Alice Extended Mix", None, True),
+    ]
+    assert [t["versions"] for t in tracks] == [3, 0, 3, 3]
+    related = await client.get("/api/library/versions", params={"ref": bundle.tracks[1].ref})
+    assert related.status_code == 200, related.text
+    assert [v["ref"] for v in related.json()["versions"]] == [album.tracks[0].ref, bundle.tracks[1].ref, bundle.tracks[2].ref]
+    assert related.json()["versions"][0]["preferred"]
+
+    all_editions = (await client.get(f"/api/catalog/album/{root}/editions")).json()
+    saved = next(e for e in all_editions if e["title"] == single.title)
+    assert saved["attached"] and saved["release_date"] == "2019-11-29" and saved["links"]
+    item = next(p for p in proposals if p["was"] == bundle.title)
+    reverted = await client.post(f"/api/tidy/proposals/{item['id']}/revert")
+    assert reverted.status_code == 200, reverted.text
+    response = await client.get(f"/api/catalog/album/{root}")
+    assert [t["title"] for t in response.json()["tracks"]] == ["One", "Two"]
+    assert response.json()["edition_count"] == 2
+    related = await client.get("/api/library/versions", params={"ref": album.tracks[0].ref})
+    assert len(related.json()["versions"]) == 1
+
+
 async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env, monkeypatch):
     songs = ["Track " + str(i) for i in range(1, 11)]
     songs[6] = "Wanderlust"

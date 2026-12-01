@@ -268,6 +268,9 @@ class AlbumEditionOut(BaseModel):
     title: str
     artist: str
     year: int | None = None
+    release_date: date | None = None
+    record_type: str | None = None
+    attached: bool = False
     cover_url: str | None = None
     track_count: int | None = None
     sources: list[str]
@@ -304,6 +307,7 @@ class VersionOut(BaseModel):
     duration_s: int | None = None
     label: str | None = None  # what it is, in a word: «старая версия», «Deluxe»
     preferred: bool = False
+    catalog_link: bool = False
     cover_url: str | None = None
     ref: str | None = None
     verified_audio_ref: str | None = None

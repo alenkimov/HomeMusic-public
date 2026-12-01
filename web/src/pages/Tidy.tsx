@@ -34,7 +34,7 @@ const ABOUT: Record<Tab, string> = {
   twins: 'Один человек под двумя именами — с его альбомами и треками. Объединяется всё сразу, по порядку: исполнитель, альбомы, треки. Что не нужно — снимите галочку.',
   versions: 'Другие записи той же песни (Sped Up, Live, Remix…) — связать с оригиналом как версии. Одна запись дважды — объединить в один трек с лучшим файлом.',
   artists: 'Один исполнитель под разными написаниями — объединить. Прежние написания останутся: по ним тоже найдётся.',
-  albums: 'Издания одного альбома и синглы с версиями одной песни.',
+  albums: 'Издания одного альбома, его синглы и релизы с ремиксами.',
   lyrics: 'Строки текста, которые не поются (ссылки, призывы подписаться, реклама), и слова, скрытые цензурой: «б***ь», «[цензура]».',
   imports: 'Песни ваших импортов, для которых нашёлся похожий трек, но не наверняка: та ли это песня — «Совпадает», если нет — найти другой файл.',
 };
@@ -316,7 +316,7 @@ function EditionProposalCard({ proposals, lit, working, locked, onDecide }: {
               {proposal.state === 'open'
                 ? <Button small variant="outline" disabled={locked} onClick={() => onDecide([proposal], 'reject')}>Оставить отдельно</Button>
                 : <div className="flex items-center gap-2 text-xs text-muted">
-                  <span role="status">{proposal.state === 'accepted' ? 'Объединено' : proposal.state === 'rejected' ? 'Оставлено отдельно' : 'Отменено'}</span>
+                  <span role="status">{proposal.state === 'accepted' ? (proposal.show.attachment ? 'Добавлено к альбому' : 'Объединено') : proposal.state === 'rejected' ? 'Оставлено отдельно' : 'Отменено'}</span>
                   <button type="button" disabled={locked} className="min-h-8 px-2 underline"
                     onClick={() => onDecide([proposal], proposal.state === 'accepted' ? 'revert' : 'reopen')}>
                     {proposal.state === 'reverted' ? 'Вернуть на рассмотрение' : 'Отменить'}
@@ -329,7 +329,7 @@ function EditionProposalCard({ proposals, lit, working, locked, onDecide }: {
     </ul>
     {proposals.some((proposal) => proposal.state === 'open') && <div className="mt-2 flex justify-end">
       <Button small busy={working} disabled={locked || selected.length === 0} onClick={() => onDecide(selected, 'accept')}>
-        Объединить выбранные
+        {selected.length > 0 && selected.every((proposal) => proposal.show.attachment) ? 'Добавить к альбому' : 'Объединить выбранные'}
       </Button>
     </div>}
   </section>;

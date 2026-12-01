@@ -15,16 +15,18 @@ type Choice = {
   cover?: string | null;
   count?: number | null;
   sources?: string[];
+  date?: string | null;
 };
 
 export function EditionDetails({ album }: { album: Omit<Choice, 'ref'> }) {
+  const date = album.date ? new Date(album.date).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric', day: 'numeric' }) : album.year;
   return (
     <>
       <Cover src={album.cover} size={48} icon="disc" />
       <span className="min-w-0 flex-1 text-left">
         <span className="block truncate font-semibold">{album.title}</span>
         <span className="block truncate text-xs text-muted">
-          {[album.artist, album.year, album.count != null ? tracksWord(album.count) : null].filter(Boolean).join(' · ')}
+          {[album.artist, date, album.count != null ? tracksWord(album.count) : null].filter(Boolean).join(' · ')}
         </span>
       </span>
     </>
@@ -102,7 +104,7 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
   const merge = async () => {
     if (!picked || busy) return;
     setBusy(true);
-    const result = await attempt(() => api.addAlbumEdition(ref, picked.ref), 'Альбомы объединены');
+    const result = await attempt(() => api.addAlbumEdition(ref, picked.ref), 'Релизы объединены');
     setBusy(false);
     if (!result) return;
     setPicked(null);
@@ -122,8 +124,9 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
       <ul className="divide-y divide-line">
         {editions.data?.map((row, i) => <li key={row.release_id} className="py-2">
           <div className="flex items-center gap-3">
-            <EditionDetails album={{ title: row.title, artist: row.artist, cover: row.cover_url, year: row.year, count: row.track_count }} />
+            <EditionDetails album={{ title: row.title, artist: row.artist, cover: row.cover_url, year: row.year, date: row.release_date, count: row.track_count }} />
             {i === 0 && <span className="shrink-0 text-xs text-muted">Основной</span>}
+            {row.attached && <span className="shrink-0 text-xs text-muted">{row.record_type === 'ep' ? 'EP' : 'Сингл'}</span>}
           </div>
           <div className="ml-[3.75rem] mt-1 space-y-1">
             <EditionSources links={row.links} sources={row.sources} />
@@ -134,9 +137,9 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
           </div>
         </li>)}
       </ul>
-      {!search ? <Button variant="secondary" className="mt-4" onClick={() => setSearch(true)}>Добавить альбом</Button> : (
+      {!search ? <Button variant="secondary" className="mt-4" onClick={() => setSearch(true)}>Добавить релиз</Button> : (
         <div className="mt-4 border-t border-line pt-4">
-          <input type="search" aria-label="Найти альбом для слияния" placeholder="Название или исполнитель" value={query} autoFocus
+          <input type="search" aria-label="Найти релиз для слияния" placeholder="Название или исполнитель" value={query} autoFocus
             onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
             className="w-full rounded-lg bg-raised px-3 py-2 outline-none focus:ring-1 focus:ring-accent" />
           {query.trim().length >= 2 && (results.loading || query.trim() !== q ? <Loading /> : results.error ? <ErrorState text={results.error} onRetry={() => results.reload()} /> :
@@ -154,7 +157,7 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
             <EditionPreview key={picked.ref} release={picked.ref} compareWith={album.release_id ?? undefined} />
           </div>}
           {q.length >= 2 && query.trim() === q && !results.loading && !results.error && results.data?.length === 0 &&
-            <p className="py-3 text-sm text-muted">Альбомы не найдены</p>}
+            <p className="py-3 text-sm text-muted">Релизы не найдены</p>}
         </div>
       )}
     </Sheet>

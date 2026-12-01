@@ -149,6 +149,7 @@ def _track(row: Any, *, artist: CatalogArtist | None = None, album: CatalogAlbum
     names = _credits(row) or ([(artist.name, artist.ref)] if artist else [])
     release = getattr(row, "album_of_track", None)
     count = str(getattr(row, "playcount", "") or "")
+    rating = getattr(getattr(row, "content_rating", None), "label", None)
     return CatalogTrack(
         ref=f"sp:{id_}", source="sp", id=id_, title=row.name, spotify_id=id_,
         artist=names[0][0] if names else "", artists=[n for n, _ in names], artist_refs=[r for _, r in names],
@@ -159,6 +160,7 @@ def _track(row: Any, *, artist: CatalogArtist | None = None, album: CatalogAlbum
         cover_url=album.cover_url if album else _image(getattr(release, "cover_art", None)),
         cover_small_url=album.cover_small_url if album else _image(getattr(release, "cover_art", None), 240),
         duration_s=round(row.duration.total_milliseconds / 1000) if row.duration else None,
+        explicit=rating == "EXPLICIT" if rating in {"EXPLICIT", "NONE"} else None,
         track_no=getattr(row, "track_number", None), disc_no=getattr(row, "disc_number", None),
         spotify_plays=int(count) if count.isdecimal() else None,
     )

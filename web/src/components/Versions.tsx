@@ -127,7 +127,10 @@ function Window({ of }: { of: VersionsOf }) {
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className={cx('min-w-0 truncate text-[15px]', on && 'text-accent')}><TrackTitle title={v.title} track={joined ? undefined : v} /></span>
-            {joined &&
+            {joined && v.catalog_link && v.label && (
+              <span className="shrink-0 rounded-full bg-fg/10 px-2 text-[11px] text-muted">{v.label}</span>
+            )}
+            {joined && !v.catalog_link &&
               (writing === v.track_id ? (
                 <input
                   autoFocus
@@ -180,7 +183,7 @@ function Window({ of }: { of: VersionsOf }) {
             {d.versions.map((v) =>
               row(
                 v,
-                many ? (
+                many && !v.catalog_link ? (
                   <>
                     <MainStar main={v.preferred} size={18} className="h-9 w-9"
                       label={v.preferred ? 'Предпочитаемая версия' : `Сделать предпочитаемой: ${v.title}`}

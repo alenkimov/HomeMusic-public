@@ -101,10 +101,14 @@ async def remember_library(s: AsyncSession, album: Album) -> CatalogRelease:
 
 
 async def join_editions(s: AsyncSession, source: CatalogRelease, root: CatalogRelease) -> list[int]:
+    from app.catalog import release_links
+
     children = (await editions(s, source))[1:]
+    attached = await release_links.links(s, [row.id for row in children])
     for row in [source, *children]:
         row.edition_of_id = root.id
-        row.album_id = None
+        if row.id not in attached:
+            row.album_id = None
     await s.flush()
     return [row.id for row in children]
 
@@ -113,10 +117,13 @@ def edition_snapshot(row: CatalogRelease) -> CatalogAlbum:
     return CatalogAlbum.model_validate(row.album_json)
 
 
-async def combined_edition(s: AsyncSession, rows: list[CatalogRelease]) -> CatalogAlbum:
-    from app.catalog import corrections
+async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, include_attached: bool = True) -> CatalogAlbum:
+    from app.catalog import corrections, release_links
 
-    head, *rest = await corrections.albums(s, [edition_snapshot(row) for row in rows])
+    attached = await release_links.links(s, [row.id for row in rows[1:]])
+    included = [row for row in rows if include_attached or row.id not in attached]
+    albums = await corrections.albums(s, [edition_snapshot(row) for row in included])
+    head, *rest = [album for row, album in zip(included, albums, strict=True) if row.id not in attached]
     library = await library_album(s, rows[0].album_id) if rows[0].album_id is not None else None
     records = [record for record in [head, *rest] if record.source != "nd"]
     if library:
@@ -133,12 +140,31 @@ async def combined_edition(s: AsyncSession, rows: list[CatalogRelease]) -> Catal
         disc = track.disc_no or 1
         positions[disc] += 1
         ordered.append(track.model_copy(update={"track_no": positions[disc]}))
+    at = {track.ref: i for i, track in enumerate(ordered)}
+    for row, album in zip(included, albums, strict=True):
+        if row.id not in attached:
+            continue
+        for track in album.tracks or []:
+            link = attached[row.id].get(track.ref)
+            if link is None:
+                continue
+            if link.relation == "same":
+                if (pos := at.get(link.album_track_ref)) is not None:
+                    original = ordered[pos]
+                    names = list(dict.fromkeys([*original.alternate_titles, track.title, *track.alternate_titles]))
+                    ordered[pos] = original.model_copy(update={"alternate_titles": [n for n in names if n != original.title]})
+                continue
+            match = next((i for i, t in enumerate(ordered) if release_links.recording_weight(t, track)), None)
+            if match is None:
+                ordered.append(track.model_copy(update={"album_bonus": True, "track_no": None, "disc_no": None}))
+            elif ordered[match].album_bonus and track.explicit is True and ordered[match].explicit is not True:
+                ordered[match] = track.model_copy(update={"album_bonus": True, "track_no": None, "disc_no": None})
     return head.model_copy(update={
         "title": library.title if library else head.title,
         "cover_url": (library.cover_url if library else None) or head.cover_url,
         "alternate_titles": list(dict.fromkeys([*head.alternate_titles, *(a.title for a in rest)])),
         "tracks": ordered if any(record.tracks is not None for record in records) else None,
-        "nb_tracks": len(tracks) if tracks else head.nb_tracks,
+        "nb_tracks": len(ordered) if ordered else head.nb_tracks,
     })
 
 

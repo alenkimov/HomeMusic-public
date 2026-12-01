@@ -59,16 +59,19 @@ export function AlbumPage({ refId }: { refId: string }) {
   }));
 
   const tracks = useMemo(() => res.data?.tracks ?? [], [res.data]);
-  const playableTracks = useMemo(() => tracks.filter((track) => !needsTrackFile(track)), [tracks]);
+  const mainTracks = useMemo(() => tracks.filter((track) => !track.album_bonus), [tracks]);
+  const bonusTracks = useMemo(() => tracks.filter((track) => track.album_bonus), [tracks]);
+  const playableTracks = useMemo(() => mainTracks.filter((track) => !needsTrackFile(track)), [mainTracks]);
+  const playableBonus = useMemo(() => bonusTracks.filter((track) => !needsTrackFile(track)), [bonusTracks]);
   const discs = useMemo(() => {
     const m = new Map<number, TrackOut[]>();
-    for (const t of tracks) {
+    for (const t of mainTracks) {
       const d = t.disc_no ?? 1;
       if (!m.has(d)) m.set(d, []);
       m.get(d)!.push(t);
     }
     return [...m.entries()].sort((a, b) => a[0] - b[0]);
-  }, [tracks]);
+  }, [mainTracks]);
 
   if (res.loading && !res.data)
     return (
@@ -172,19 +175,30 @@ export function AlbumPage({ refId }: { refId: string }) {
       )}
 
       <section aria-label="Треки" className="pt-2">
-        <TrackTable tracks={tracks} numbered kind="album">
-          {tracks.length > 0 && <TrackTableHeader numbered />}
+        <TrackTable tracks={mainTracks} numbered kind="album">
+          {mainTracks.length > 0 && <TrackTableHeader numbered />}
           {discs.map(([disc, list]) => (
             <div key={disc}>
               {discs.length > 1 && <div className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {disc}</div>}
               {list.map((t, i) => (
-                <TrackRow key={t.ref} track={t} number={t.track_no ?? i + 1} link={false} queue={playableTracks} rows={tracks} />
+                <TrackRow key={t.ref} track={t} number={t.track_no ?? i + 1} link={false} queue={playableTracks} rows={mainTracks} />
               ))}
             </div>
           ))}
         </TrackTable>
-        {!tracks.length && <p className="px-4 py-6 text-center text-muted">Треклист недоступен</p>}
+        {!mainTracks.length && <p className="px-4 py-6 text-center text-muted">Треклист недоступен</p>}
       </section>
+
+      {bonusTracks.length > 0 && (
+        <section aria-labelledby="album-bonus-tracks" className="pt-6">
+          <h2 id="album-bonus-tracks" className="px-4 pb-2 text-lg font-bold lg:px-6">Дополнительные треки</h2>
+          <TrackTable tracks={bonusTracks} kind="album">
+            {bonusTracks.map((track) => (
+              <TrackRow key={track.ref} track={track} link={false} queue={playableBonus} rows={bonusTracks} />
+            ))}
+          </TrackTable>
+        </section>
+      )}
 
       {album.release_date && <p className="px-4 pb-4 pt-4 text-xs text-dim lg:px-6">{new Date(album.release_date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}</p>}
 

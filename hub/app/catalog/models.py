@@ -93,6 +93,7 @@ class CatalogTrack(BaseModel):
     spotify_plays: int | None = None
     corrections: list[CatalogCorrectionOut] = []
     verified_audio_ref: str | None = None
+    album_bonus: bool = False
 
 
 class CatalogAlbum(BaseModel):
