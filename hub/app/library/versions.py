@@ -23,11 +23,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.library import edits
 from app.library.files import mains
 from app.matching.normalize import split_version
-from app.models import Album, Edit, Song, SongTrack, Track, TrackFile
+from app.models import Album, CatalogCorrection, Edit, Song, SongTrack, Track, TrackCatalogRef, TrackFile
 
 
 async def _row(s: AsyncSession, track_id: int) -> SongTrack | None:
     return await s.get(SongTrack, track_id)
+
+
+async def _verified_members(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, tuple[int, int]]:
+    rows = (await s.execute(
+        select(Track.id, SongTrack.track_id, SongTrack.song_id).select_from(Track)
+        .join(CatalogCorrection, CatalogCorrection.audio_ref == Track.ref)
+        .join(TrackCatalogRef, TrackCatalogRef.ref == CatalogCorrection.ref)
+        .join(SongTrack, SongTrack.track_id == TrackCatalogRef.track_id)
+        .where(Track.id.in_(track_ids), CatalogCorrection.field == "track_title", CatalogCorrection.active)
+        .distinct()
+    )).all()
+    matched: dict[int, set[tuple[int, int]]] = {}
+    for alias, member, song in rows:
+        matched.setdefault(alias, set()).add((member, song))
+    return {alias: next(iter(members)) for alias, members in matched.items() if len(members) == 1}
 
 
 async def label_of(s: AsyncSession, track_id: int) -> str | None:
@@ -80,6 +95,8 @@ async def counts(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, int]:
     if not ids:
         return {}
     mine = dict((await s.execute(select(SongTrack.track_id, SongTrack.song_id).where(SongTrack.track_id.in_(ids)))).all())
+    if missing := set(ids) - mine.keys():
+        mine.update({alias: song for alias, (_, song) in (await _verified_members(s, missing)).items()})
     if not mine:
         return {}
     size = dict((await s.execute(
@@ -169,6 +186,8 @@ async def card(s: AsyncSession, track: Track) -> dict[str, Any]:
     """The song a track is, as the window shows it: every version — the preferred one first, then as they were
     joined — with what each is and what it plays from. A track that is nobody's version is the only one."""
     row = await _row(s, track.id)
+    if row is None and (peer := (await _verified_members(s, [track.id])).get(track.id)) is not None:
+        row = await _row(s, peer[0])
     if row is None:
         files = await mains(s, [track.id])
         return {"track_id": track.id, "song_id": None, "title": track.title,
@@ -180,7 +199,7 @@ async def card(s: AsyncSession, track: Track) -> dict[str, Any]:
     files = await mains(s, [t.id for _, t in rows])
     out = [await _out(s, t, r, t.id == preferred, files.get(t.id)) for r, t in rows]
     out.sort(key=lambda v: not v["preferred"])
-    return {"track_id": track.id, "song_id": row.song_id, "title": next(v["title"] for v in out if v["preferred"]), "versions": out}
+    return {"track_id": row.track_id, "song_id": row.song_id, "title": next(v["title"] for v in out if v["preferred"]), "versions": out}
 
 
 def _journal(s: AsyncSession, user_id: int | None, track_id: int, changes: dict[str, list[Any]]) -> None:
