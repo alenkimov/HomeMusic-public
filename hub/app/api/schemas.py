@@ -251,6 +251,21 @@ class AlbumMergeIn(BaseModel):
     cover_from: int | None = None
 
 
+class AlbumEditionIn(BaseModel):
+    source_ref: str = Field(min_length=1, max_length=128)
+
+
+class AlbumEditionOut(BaseModel):
+    release_id: int
+    title: str
+    artist: str
+    year: int | None = None
+    cover_url: str | None = None
+    track_count: int | None = None
+    sources: list[str]
+    links: list[ServiceLinkOut]
+
+
 class TracksDeleteIn(BaseModel):
     """The files of several tracks, deleted together. `dry`: nothing is deleted — only what would be is counted."""
 

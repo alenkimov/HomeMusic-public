@@ -399,7 +399,8 @@ async def annotate_albums(
             if len(compatible) == 1:
                 local = next(iter(compatible.values()))
         cover = None
-        o.release_id = release_by_ref.get(a.ref)
+        o.release_id = release_by_ref.get(a.ref) or next((release_by_ref[item.ref] for item in group
+                                                         if item.ref in release_by_ref), None)
         if local:
             o.library_album_id = local.id
             o.release_id = o.release_id or release_by_album.get(local.id)

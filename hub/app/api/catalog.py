@@ -17,9 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
-from app.api.library import read_cover_upload, save_album_cover
+from app.api.library import _after_edit, read_cover_upload, save_album_cover
 from app.api.progress import EmitProgress, SourceProgress, SourceState, progress_stream
 from app.api.schemas import (
+    AlbumEditionIn,
+    AlbumEditionOut,
     AlbumOut,
     ArtistPageOut,
     ArtistSourceOut,
@@ -45,7 +47,7 @@ from app.catalog.models import (
 from app.catalog.yandex import split_suffix
 from app.db import get_session, session_scope
 from app.errors import http_error
-from app.library import tagger
+from app.library import access, editor, tagger
 from app.library.artwork import album_cover_url
 from app.library.importer import ImportSpec, find_album, get_or_create_album, lock_library
 from app.library.owned import annotate_albums, annotate_tracks
@@ -616,6 +618,7 @@ async def present_artist(s: AsyncSession, who: Any, page: ArtistAssembly, user_i
     represented = {a.library_album_id for a in albums}
     local = [a for a in await _library_artist_albums(s, who.id) if int(a.id) not in represented]
     albums.extend(await annotate_albums(s, local, user_id))
+    albums = await collapse_editions(s, albums, user_id)
     albums.sort(key=lambda a: (a.release_date.year if a.release_date else a.year or 0,
                                a.release_date.month if a.release_date else 0,
                                a.release_date.day if a.release_date else 0), reverse=True)
@@ -858,6 +861,7 @@ async def _discography(s: AsyncSession, ref: str, user_id: int, progress: Source
     local = [a for a in await _library_artist_albums(s, profile.hub_artist_id, with_tracks=True)
              if int(a.id) not in represented]
     outs.extend(await annotate_albums(s, local, user_id))
+    outs = await collapse_editions(s, outs, user_id)
     outs.sort(key=lambda a: (a.release_date.year if a.release_date else a.year or 0,
                              a.release_date.month if a.release_date else 0,
                              a.release_date.day if a.release_date else 0), reverse=True)
@@ -872,11 +876,19 @@ async def _release_record(
     local_id = registry.numeric_id(ref[4:]) if ref.startswith("lib:") else None
     if local_id is not None:
         _, local = await registry.addresses(s, (), [local_id])
-        row = await registry.by_address(s, str(local[local_id])) if local_id in local else None
+        row = await registry.by_address(s, str(local[local_id]) if local_id in local else ref)
     else:
         row = await registry.by_address(s, ref)
     if ident is not None and row is None:
         raise HTTPException(404, "Альбом не найден")
+    if row:
+        row = await registry.primary(s, row)
+        members = await registry.editions(s, row)
+        if len(members) > 1:
+            refs = await registry.edition_refs(s, [member.id for member in members])
+            return (await registry.combined_edition(s, members),
+                    [registry.edition_snapshot(member) for member in members], row,
+                    [ref for member in members for ref in refs.get(member.id, [])])
     saved = CatalogAlbum.model_validate(row.album_json) if row and row.album_json else None
     external = await registry.refs(s, row.id) if row else ([ref] if local_id is None else [])
     matches = await release_matches.groups_for(s, external)
@@ -956,8 +968,10 @@ async def album_artwork(ref: str, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, str | None]:
     """A destination's name and artwork, without building the album page or crediting its tracks."""
     row = await registry.by_address(s, ref)
+    if row:
+        row = await registry.primary(s, row)
     local_id = row.album_id if row else None
-    if ref.startswith("lib:"):
+    if local_id is None and ref.startswith("lib:"):
         local_id = registry.numeric_id(ref[4:])
     local = await s.get(Album, local_id) if local_id is not None else None
     saved = (row.album_json or {}) if row else {}
@@ -990,6 +1004,9 @@ async def album_artwork(ref: str, user: User = Depends(current_user),
 async def _album_response(s: AsyncSession, ref: str, user_id: int,
                           progress: SourceProgress | None = None) -> AlbumOut:
     a, group, registered, refs = await _release_record(s, ref, progress=progress)
+    if registered and len(await registry.editions(s, registered)) > 1:
+        out = (await annotate_albums(s, [a], user_id))[0]
+        return _edition_out(out, registered, refs)
     if group:
         links = [ServiceLinkOut(service=CATALOG_SERVICES[b.source], url=ALBUM_URLS[b.source].format(b.id))
                  for b in sorted(group, key=lambda b: b.ref != a.ref) if b.source in ALBUM_URLS]
@@ -1011,6 +1028,121 @@ async def _album_response(s: AsyncSession, ref: str, user_id: int,
     out.found_in = _album_sources(group)
     out.links = links
     return out
+
+
+def _edition_links(refs: list[str]) -> list[ServiceLinkOut]:
+    return [ServiceLinkOut(service=CATALOG_SERVICES[source], url=ALBUM_URLS[source].format(ident))
+            for ref in dict.fromkeys(refs) if (source := ref.partition(":")[0]) in ALBUM_URLS
+            and (ident := ref.partition(":")[2])]
+
+
+def _edition_out(out: AlbumOut, root: CatalogRelease, refs: list[str]) -> AlbumOut:
+    out.release_id = root.id
+    out.library_album_id = root.album_id
+    out.links = _edition_links(refs)
+    out.found_in = _edition_sources(refs)
+    return out
+
+
+def _edition_sources(refs: list[str]) -> list[str]:
+    return list(dict.fromkeys(CATALOG_SERVICES[source] for ref in refs
+                              if (source := ref.partition(":")[0]) in CATALOG_SERVICES))
+
+
+async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: int) -> list[AlbumOut]:
+    ids = {album.release_id for album in albums if album.release_id is not None}
+    if not ids:
+        return albums
+    children = list(await s.scalars(select(CatalogRelease).where(
+        CatalogRelease.edition_of_id.in_(ids),
+    ).order_by(CatalogRelease.id)))
+    if not children:
+        return albums
+    members: dict[int, list[CatalogRelease]] = {}
+    for row in children:
+        members.setdefault(row.edition_of_id, []).append(row)
+    roots = list(await s.scalars(select(CatalogRelease).where(CatalogRelease.id.in_(members))))
+    refs = await registry.edition_refs(s, [row.id for row in [*roots, *children]])
+    with_tracks = {album.release_id for album in albums if album.tracks is not None}
+    combined = []
+    for root in roots:
+        group = [root, *members[root.id]]
+        album = await registry.combined_edition(s, group)
+        if root.id not in with_tracks:
+            album.tracks = None
+        combined.append(album)
+    annotated = await annotate_albums(s, combined, user_id)
+    cards = {
+        root.id: _edition_out(out, root, [ref for row in (root, *members[root.id]) for ref in refs.get(row.id, [])])
+        for root, out in zip(roots, annotated, strict=True)
+    }
+    out = []
+    seen = set()
+    for album in albums:
+        if album.release_id in cards:
+            if album.release_id not in seen:
+                out.append(cards[album.release_id])
+                seen.add(album.release_id)
+        else:
+            out.append(album)
+    return out
+
+
+async def _registered_edition(s: AsyncSession, ref: str, user_id: int) -> CatalogRelease:
+    album, _, row, refs = await _release_record(s, ref)
+    if row and len(await registry.editions(s, row)) > 1:
+        return row
+    library_id = row.album_id if row and row.album_id else (await annotate_albums(s, [album], user_id))[0].library_album_id
+    return await registry.opened(s, album, refs, library_id)
+
+
+@router.get("/album/{ref}/editions", response_model=list[AlbumEditionOut])
+async def album_editions(ref: str, user: User = Depends(current_user),
+                         s: AsyncSession = Depends(get_session, scope="function")):
+    row = await registry.by_address(s, ref)
+    root = await registry.primary(s, row) if row else await _registered_edition(s, ref, user.id)
+    members = await registry.editions(s, root)
+    refs = await registry.edition_refs(s, [member.id for member in members])
+    out = []
+    for member in members:
+        album = registry.edition_snapshot(member)
+        out.append(AlbumEditionOut(
+            release_id=member.id, title=album.title, artist=album.artist,
+            year=album.year or (album.release_date.year if album.release_date else None),
+            cover_url=album.cover_url if album.source != "nd" or member.album_id else None,
+            track_count=album.nb_tracks if album.nb_tracks is not None else len(album.tracks) if album.tracks else None,
+            sources=_edition_sources(refs.get(member.id, [])),
+            links=_edition_links(refs.get(member.id, [])),
+        ))
+    return out
+
+
+@router.post("/album/{ref}/editions")
+async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends(current_user),
+                            s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, int]:
+    target = await _registered_edition(s, ref, user.id)
+    source = await _registered_edition(s, body.source_ref, user.id)
+    await lock_library(s)
+    await registry.lock_editions(s)
+    target = await registry.primary(s, await s.get_one(CatalogRelease, target.id, populate_existing=True))
+    source = await registry.primary(s, await s.get_one(CatalogRelease, source.id, populate_existing=True))
+    if target.id == source.id:
+        return {"release_id": target.id}
+    target_album = await access.need_own_album(s, user, target.album_id) if target.album_id is not None else None
+    source_album = await access.need_own_album(s, user, source.album_id) if source.album_id is not None else None
+    if source_album and target_album is None:
+        target_album = await get_or_create_album(s, release_spec(registry.edition_snapshot(target), user))
+        target.album_id = target_album.id
+    if source_album and target_album and source_album.id != target_album.id:
+        await editor.merge_albums(s, [source_album.id], target_album)
+        _, local = await registry.addresses(s, (), [target_album.id])
+        target_id = local[target_album.id]
+    else:
+        await registry.join_editions(s, source, target)
+        target_id = target.id
+    if source_album:
+        await _after_edit(s, user, target_album.id if target_album else None)
+    return {"release_id": target_id}
 
 
 async def editable_release(s: AsyncSession, ref: str) -> tuple[CatalogAlbum, Album | None]:

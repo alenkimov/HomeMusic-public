@@ -14,16 +14,17 @@ import shutil
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import registry
 from app.config import get_settings
 from app.library import tagger
 from app.library.files import main_of, of_track
 from app.library.importer import _move, _write_cover_file, album_reldir, library_abs, lock_library, tagdata_for
 from app.library.layout import same_file, unique_path
 from app.matching.normalize import fingerprint
-from app.models import Album, Track, TrackCover, TrackFile, utcnow
+from app.models import Album, CatalogRelease, Track, TrackCover, TrackFile, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -170,6 +171,8 @@ async def join_albums(s: AsyncSession, source: Album, target: Album) -> dict:
 
     await lock_library(s)
     cover = await _album_cover(source)
+    source_release = await registry.remember_library(s, source)
+    target_release = await registry.remember_library(s, target)
     names = (await album_names.listed(s, [source.id])).get(source.id, [])
     had = set((await s.scalars(select(AlbumName.key).where(AlbumName.album_id == target.id))).all())
     record = {
@@ -181,6 +184,8 @@ async def join_albums(s: AsyncSession, source: Album, target: Album) -> dict:
         "tracks": list((await s.scalars(select(Track.id).where(Track.album_id == source.id))).all()),
     }
     title = source.title
+    children = await registry.join_editions(s, source_release, target_release)
+    record["editions"] = {"source": source_release.id, "target": target_release.id, "children": children}
     await move_tracks(s, record["tracks"], target)
     if (await s.get(Album, source.id)) is not None:  # no track: `move_tracks` did not see it go
         await s.delete(source)
@@ -228,6 +233,15 @@ async def part_albums(s: AsyncSession, target: Album, record: dict) -> Album:
     back = list((await s.scalars(select(Track.id).where(Track.id.in_(record.get("tracks") or []),
                                                         Track.album_id == target.id))).all())
     await move_tracks(s, back, album)
+    if edition := record.get("editions"):
+        await registry.lock_editions(s)
+        source = await s.get(CatalogRelease, edition["source"])
+        if source and source.edition_of_id == edition["target"]:
+            source.edition_of_id = None
+            source.album_id = album.id
+            await s.execute(update(CatalogRelease).where(
+                CatalogRelease.id.in_(edition["children"]), CatalogRelease.edition_of_id == edition["target"],
+            ).values(edition_of_id=source.id))
     return album
 
 

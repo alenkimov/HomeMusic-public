@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import Iterable
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.identity import edition_version, same_recording
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.models import Album, CatalogRelease, CatalogReleaseRef, Track
 
@@ -34,17 +36,128 @@ async def refs(s: AsyncSession, release_id: int) -> list[str]:
     ))
 
 
+async def lock_editions(s: AsyncSession) -> None:
+    await s.execute(select(func.pg_advisory_xact_lock(7013436)))
+
+
+async def primary(s: AsyncSession, row: CatalogRelease) -> CatalogRelease:
+    if row.merged_into_id is not None:
+        row = await s.get_one(CatalogRelease, row.merged_into_id)
+    return await s.get_one(CatalogRelease, row.edition_of_id) if row.edition_of_id is not None else row
+
+
+async def editions(s: AsyncSession, root: CatalogRelease) -> list[CatalogRelease]:
+    members = list(await s.scalars(select(CatalogRelease).where(
+        CatalogRelease.edition_of_id == root.id,
+    ).order_by(CatalogRelease.id)))
+    return [root, *members]
+
+
+async def edition_refs(s: AsyncSession, ids: Iterable[int]) -> dict[int, list[str]]:
+    out: dict[int, list[str]] = {}
+    for rid, ref in await s.execute(select(CatalogReleaseRef.release_id, CatalogReleaseRef.ref)
+                                   .where(CatalogReleaseRef.release_id.in_(ids)).order_by(CatalogReleaseRef.ref)):
+        out.setdefault(rid, []).append(ref)
+    return out
+
+
+async def remember_library(s: AsyncSession, album: Album) -> CatalogRelease:
+    await lock_editions(s)
+    external = set(await s.scalars(select(Track.catalog["album_ref"].as_string()).where(Track.album_id == album.id)))
+    if album.deezer_album_id:
+        external.add(f"dz:{album.deezer_album_id}")
+    external = {ref for ref in external if ref and ref.partition(":")[0] in {"dz", "ym", "sp", "hm", "mb"}}
+    rows = list(await s.scalars(select(CatalogRelease).where(
+        CatalogRelease.album_id == album.id, CatalogRelease.merged_into_id.is_(None),
+        CatalogRelease.edition_of_id.is_(None),
+    ).order_by(CatalogRelease.id)))
+    if external:
+        rows.extend(await s.scalars(select(CatalogRelease).join(CatalogReleaseRef).where(
+            CatalogReleaseRef.ref.in_(external), CatalogRelease.album_id.is_(None),
+            CatalogRelease.merged_into_id.is_(None), CatalogRelease.edition_of_id.is_(None),
+        ).distinct().order_by(CatalogRelease.id)))
+    if not rows:
+        snapshot = await library_album(s, album.id)
+        assert snapshot is not None
+        row = CatalogRelease(album_id=album.id, album_json=snapshot.model_dump(mode="json"))
+        s.add(row)
+        await s.flush()
+        rows = [row]
+    root = rows[0]
+    if any(row.album_json is None for row in rows):
+        snapshot = await library_album(s, album.id)
+        assert snapshot is not None
+        for row in rows:
+            if row.album_json is None:
+                row.album_json = snapshot.model_dump(mode="json")
+    root.album_id = album.id
+    if len(rows) > 1:
+        for row in rows[1:]:
+            await join_editions(s, row, root)
+    await s.execute(insert(CatalogReleaseRef).on_conflict_do_nothing(), [
+        {"ref": ref, "release_id": root.id} for ref in sorted(external | {f"lib:{album.id}"})
+    ])
+    return root
+
+
+async def join_editions(s: AsyncSession, source: CatalogRelease, root: CatalogRelease) -> list[int]:
+    children = (await editions(s, source))[1:]
+    for row in [source, *children]:
+        row.edition_of_id = root.id
+        row.album_id = None
+    await s.flush()
+    return [row.id for row in children]
+
+
+def edition_snapshot(row: CatalogRelease) -> CatalogAlbum:
+    return CatalogAlbum.model_validate(row.album_json)
+
+
+async def combined_edition(s: AsyncSession, rows: list[CatalogRelease]) -> CatalogAlbum:
+    head, *rest = [edition_snapshot(row) for row in rows]
+    library = await library_album(s, rows[0].album_id) if rows[0].album_id is not None else None
+    records = [record for record in [head, *rest] if record.source != "nd"]
+    if library:
+        records.append(library)
+    tracks: list[tuple[CatalogTrack, str | None]] = []
+    seen = set()
+    for record in records:
+        for track in record.tracks or []:
+            if track.ref in seen:
+                continue
+            seen.add(track.ref)
+            version = edition_version(track)
+            if any(version == previous and same_recording(track, other) for other, previous in tracks):
+                continue
+            tracks.append((track, version))
+    positions: Counter[int] = Counter()
+    ordered = []
+    for track, _ in tracks:
+        disc = track.disc_no or 1
+        positions[disc] += 1
+        ordered.append(track.model_copy(update={"track_no": positions[disc]}))
+    return head.model_copy(update={
+        "title": library.title if library else head.title,
+        "cover_url": (library.cover_url if library else None) or head.cover_url,
+        "alternate_titles": list(dict.fromkeys([*head.alternate_titles, *(a.title for a in rest)])),
+        "tracks": ordered if any(record.tracks is not None for record in records) else None,
+        "nb_tracks": len(tracks) if tracks else head.nb_tracks,
+    })
+
+
 async def addresses(
     s: AsyncSession, catalog_refs: Iterable[str], album_ids: Iterable[int] = (),
 ) -> tuple[dict[str, int], dict[int, int]]:
     catalog, local = list(set(catalog_refs)), list(set(album_ids))
     out_refs, out_local = {}, {}
     for start in range(0, len(catalog), 500):
-        out_refs.update((await s.execute(select(CatalogReleaseRef.ref, CatalogReleaseRef.release_id)
+        out_refs.update((await s.execute(select(CatalogReleaseRef.ref, func.coalesce(
+            CatalogRelease.edition_of_id, CatalogRelease.id)).join(CatalogRelease)
                                         .where(CatalogReleaseRef.ref.in_(catalog[start:start + 500])))).all())
     for start in range(0, len(local), 500):
         rows = await s.execute(select(CatalogRelease.album_id, CatalogRelease.id).where(
             CatalogRelease.album_id.in_(local[start:start + 500]), CatalogRelease.merged_into_id.is_(None),
+            CatalogRelease.edition_of_id.is_(None),
         ).order_by(CatalogRelease.id))
         for aid, rid in rows:
             out_local.setdefault(aid, rid)
@@ -56,6 +169,7 @@ async def remember(
     *, create: bool = True,
 ) -> CatalogRelease | None:
     """Register an opened release, or merge already registered addresses of confirmed duplicates."""
+    await lock_editions(s)
     external = set(external)
     rows = list(await s.scalars(select(CatalogRelease).join(CatalogReleaseRef).where(
         CatalogReleaseRef.ref.in_(external), CatalogRelease.merged_into_id.is_(None),
@@ -71,12 +185,22 @@ async def remember(
             rows = sorted([*rows, local], key=lambda r: r.id)
     if not rows and not create:
         return None
+    protected = []
+    if rows:
+        ids = [row.id for row in rows]
+        parents = set(await s.scalars(select(CatalogRelease.edition_of_id).where(CatalogRelease.edition_of_id.in_(ids))))
+        protected = [row for row in rows if row.edition_of_id is not None or row.id in parents]
+        if protected:
+            origin = await s.get(CatalogReleaseRef, album.ref)
+            release = next((row for row in protected if origin and row.id == origin.release_id), protected[0])
+            rows = [release, *(row for row in rows if row not in protected)]
     release = rows[0] if rows else CatalogRelease(album_id=album_id)
     if not rows:
         s.add(release)
         await s.flush()
-    release.album_id = album_id if album_id is not None else next((r.album_id for r in rows if r.album_id), None)
-    if album.tracks is not None or release.album_json is None:
+    if release.edition_of_id is None:
+        release.album_id = album_id if album_id is not None else next((r.album_id for r in rows if r.album_id), None)
+    if release.album_json is None or (album.tracks is not None and not protected):
         snapshot = album.model_dump(mode="json")
         for track in snapshot["tracks"] or []:
             track.pop("spotify_plays", None)

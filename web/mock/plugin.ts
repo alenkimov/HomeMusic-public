@@ -9,6 +9,7 @@ type Json = Record<string, unknown>;
 
 const now = () => new Date().toISOString();
 let searchHistory: SearchRecent[] = [];
+const albumEditions = new Map<number, number[]>();
 // `size` only shows in the address (the real Hub has 1000 px and 250 px covers): lists must ask for the small one
 const cover = (seed: string, size = 1000) => `/mock-cover/${encodeURIComponent(seed)}.svg?size=${size}`;
 
@@ -1180,11 +1181,40 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     emit('done', page);
     return res.end(), true;
   }
-  mm = p.match(/^\/api\/catalog\/album\/dz:(\d+)$/);
+  mm = p.match(/^\/api\/catalog\/album\/(?:dz:)?(\d+)(\/editions)?$/);
   if (mm) {
-    const i = Math.max(0, Math.min(RELEASES.length - 1, Number(mm[1]) - 100));
-    const tracks = Array.from({ length: RELEASES[i].n }, (_, k) => trackOut(i, k + 1));
-    return send(res, 200, { ...albumOut(i), tracks }), true;
+    const id = Number(mm[1]);
+    const root = [...albumEditions].find(([, members]) => members.includes(id))?.[0] ?? id;
+    const members = albumEditions.get(root) ?? [root];
+    if (id < 100 || id >= 100 + RELEASES.length) return send(res, 404, { detail: 'Альбом не найден' }), true;
+    if (mm[2] && m === 'POST') {
+      const b = await readJson(req);
+      const source = Number(String(b.source_ref).replace(/^dz:/, ''));
+      if (source < 100 || source >= 100 + RELEASES.length || !Number.isInteger(source)) {
+        return send(res, 404, { detail: 'Альбом не найден' }), true;
+      }
+      const other = [...albumEditions].find(([, ids]) => ids.includes(source))?.[0] ?? source;
+      if (root !== other) {
+        albumEditions.set(root, [...members, ...(albumEditions.get(other) ?? [other])]);
+        albumEditions.delete(other);
+      }
+      return send(res, 200, { release_id: root }), true;
+    }
+    if (mm[2]) return send(res, 200, members.map((member) => {
+      const album = albumOut(member - 100);
+      return {
+        release_id: member, title: album.title, artist: album.artist, cover_url: album.cover_url,
+        year: album.year, track_count: album.nb_tracks, sources: ['deezer'],
+        links: [{ service: 'deezer', url: `https://www.deezer.com/album/${member}` }],
+      };
+    })), true;
+    const tracks = members.flatMap((member) => Array.from({ length: RELEASES[member - 100].n }, (_, k) => trackOut(member - 100, k + 1)));
+    const album = { ...albumOut(root - 100), release_id: root, tracks };
+    if (!req.headers.accept?.includes('application/x-ndjson')) return send(res, 200, album), true;
+    const emit = mockProgressStream(res, ['deezer']);
+    emit('source', { service: 'deezer', state: 'ready' });
+    emit('done', album);
+    return res.end(), true;
   }
 
   // «Микс дня» and the taste onboarding

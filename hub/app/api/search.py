@@ -330,7 +330,7 @@ def _with_confirmed[T: (CatalogAlbum, CatalogTrack)](
 async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_id: int, query: str, *, complete: bool) -> tuple[
     list[SearchArtistOut], list[AlbumOut], list[SearchTrackOut],
 ]:
-    from app.api.catalog import get_album, same_release
+    from app.api.catalog import collapse_editions, get_album, same_release
 
     cached = await release_matches.search(s, query) if complete else SearchResults()
     track_rows = [*(t for c in catalogs for t in c.tracks), *cached.tracks]
@@ -418,7 +418,7 @@ async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_
     return (
         [*await _ranked(s, await artist_names.shown(s, cards, exact=True), query, user_id),
          *await artist_names.shown(s, apart, exact=True)],
-        released,
+        await collapse_editions(s, released, user_id),
         await _search_track_rows(s, tracks, user_id),
     )
 

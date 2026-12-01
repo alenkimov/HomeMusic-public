@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { AlbumEdit } from '../components/AlbumEdit';
+import { AlbumEditions } from '../components/AlbumEditions';
 import { AlbumArtists } from '../components/ArtistsEdit';
 import { TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
 import { ContextMenu, useContextMenu } from '../components/ContextMenu';
@@ -33,6 +34,7 @@ export function AlbumPage({ refId }: { refId: string }) {
   const menu = useContextMenu();
   const [rename, setRename] = useState(false);
   const [artistsOpen, setArtistsOpen] = useState(false);
+  const [editionsOpen, setEditionsOpen] = useState(false);
   const [rev, setRev] = useState(0);
   const { res, sources } = useSourceRequest(`album:${refId}`, (s, update) => api.album(refId, s, rev > 0, update), rev);
   const artistDestination = useMenuDestination('artist',
@@ -199,10 +201,11 @@ export function AlbumPage({ refId }: { refId: string }) {
             { icon: 'edit', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
             own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },
             { icon: 'image', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
+            { icon: 'merge', label: 'Слияние', onSelect: () => setEditionsOpen(true) },
             'sep',
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
             // every service that has the release: the catalog its record is of, and the other one where it is too
-            ...(album.links ?? []).map((x) => ({
+            ...(album.links ?? []).filter((x, i, links) => links.findIndex((link) => link.service === x.service) === i).map((x) => ({
               glyph: <BrandIcon service={x.service} size={18} />,
               label: x.service === 'yandex' ? 'Открыть в Яндекс Музыке' : x.service === 'spotify' ? 'Открыть в Spotify' : 'Открыть в Deezer',
               onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer'),
@@ -213,6 +216,10 @@ export function AlbumPage({ refId }: { refId: string }) {
         />
       )}
       {artistsOpen && album.library_album_id != null && <AlbumArtists albumId={album.library_album_id} onClose={() => { setArtistsOpen(false); res.reload(true); }} />}
+      {editionsOpen && <AlbumEditions album={album} onClose={() => setEditionsOpen(false)} onMerged={(id) => {
+        if (id !== album.release_id) navigate(albumPath({ ref: album.ref, release_id: id }));
+        setRev((r) => r + 1);
+      }} />}
       {rename && <AlbumEdit target={{ ref: String(album.release_id ?? album.ref) }} onClose={() => setRename(false)} onSaved={(saved) => {
         res.setData((prev) => prev && { ...prev, title: saved.title, artist: saved.album_artist,
           artists: saved.album_artist === prev.artist ? prev.artists : [saved.album_artist], library_album_id: saved.album_id });

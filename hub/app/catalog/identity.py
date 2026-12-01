@@ -10,6 +10,11 @@ from app.matching.normalize import clean_isrc, normalize_artist, normalize_title
 from app.matching.score import artist_sim
 
 
+def edition_version(track: CatalogTrack) -> str | None:
+    return (version_kind(normalize_title(track.title).version)
+            or version_kind(normalize_title(track.album_title).version))
+
+
 def same_recording(a: Any, b: Any) -> bool:
     if getattr(a, "spotify_id", None) and a.spotify_id == getattr(b, "spotify_id", None):
         return True

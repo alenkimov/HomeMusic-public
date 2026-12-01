@@ -542,6 +542,8 @@ async def _library_album_id(s: AsyncSession, ref: str | None) -> int | None:
     if not ref:
         return None
     record = await registry.by_address(s, ref)
+    if record:
+        record = await registry.primary(s, record)
     if record and record.album_id is not None:
         return record.album_id
     if registry.numeric_id(ref) is not None:

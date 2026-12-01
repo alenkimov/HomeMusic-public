@@ -97,6 +97,13 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
     from app.library.album_names import catalog_uid
     from app.library.artists import key
 
+    if catalog_refs:
+        registered = (select(func.coalesce(CatalogRelease.edition_of_id, CatalogRelease.id))
+                      .join(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(catalog_refs)))
+        if a := await s.scalar(select(Album).join(CatalogRelease).where(
+            CatalogRelease.id.in_(registered),
+        ).order_by(Album.id).limit(1)):
+            return a
     if deezer_album_id:
         a = (
             await s.execute(select(Album).where(Album.deezer_album_id == str(deezer_album_id)).limit(1))
@@ -141,7 +148,7 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
 
 
 async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
-    from app.catalog import release_matches
+    from app.catalog import registry, release_matches
     from app.library import album_names, titles
 
     if spec.album_id:
@@ -152,6 +159,19 @@ async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
     title = spec.album or spec.title
     album_artist = spec.album_artist or spec.artist
     ref = spec.catalog_album_ref or dz_ref(spec.deezer_album_id)
+    if ref and (release := await registry.by_address(s, ref)):
+        root = await registry.primary(s, release)
+        if root.id != release.id or len(await registry.editions(s, root)) > 1:
+            if root.album_id is not None and (current := await s.get(Album, root.album_id)):
+                return current
+            head = registry.edition_snapshot(root)
+            spec = spec.model_copy(update={
+                "album": head.title, "album_artist": head.artist, "year": head.year,
+                "release_date": head.release_date, "upc": head.upc, "genre": head.genre,
+                "release_type": "compilation" if head.record_type == "compile" else head.record_type,
+                "deezer_album_id": head.id if head.source == "dz" else None,
+            })
+            title, album_artist = head.title, head.artist
     group = (await release_matches.groups_for(s, [ref])).get(ref, []) if ref else []
     deezer_id = next((item.id for item in group if item.source == "dz"), spec.deezer_album_id)
     refs = tuple(item.ref for item in group) or ((ref,) if ref else ())
@@ -186,7 +206,8 @@ async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
         # word: an album of one's own stays one's own)
         await album_names.add(s, a, spec.album or spec.title, "catalog" if ref else "file")
     if refs:
-        registered = select(CatalogReleaseRef.release_id).where(CatalogReleaseRef.ref.in_(refs))
+        registered = (select(func.coalesce(CatalogRelease.edition_of_id, CatalogRelease.id))
+                      .join(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(refs)))
         await s.execute(update(CatalogRelease).where(
             CatalogRelease.id.in_(registered), CatalogRelease.album_id.is_(None),
         ).values(album_id=a.id))

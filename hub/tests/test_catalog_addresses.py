@@ -159,6 +159,76 @@ async def test_owned_track_plays_by_hub_id_with_deezer_off(env, monkeypatch):
         assert media.status_code == 206 and len(media.content) == 32
 
 
+async def test_manual_catalog_editions_keep_sources_and_distinct_recordings(env, monkeypatch):
+    head = release("sp", "original", "Single", "Song", isrc="USABC2500001")
+    sped = release("sp", "sped", "Single (Sped Up)", "Song (Sped Up)", isrc="USABC2500001")
+    deluxe = release("ym", "deluxe", "Single (Deluxe)", "Song", isrc="USABC2500001")
+    deluxe.tracks.append(deluxe.tracks[0].model_copy(update={
+        "id": "extra", "ref": "ym:extra", "title": "Bonus", "isrc": "USABC2500002", "track_no": 2,
+    }))
+    async with session_scope() as s:
+        rows = [await registry.remember(s, album, [album.ref]) for album in (head, sped, deluxe)]
+        primary_id, sped_id, deluxe_id = [row.id for row in rows]
+    monkeypatch.setattr(svc, "spotify", None)
+    monkeypatch.setattr(svc, "yandex", None)
+    c = env["client"]
+    for selected in (str(sped_id), deluxe.ref, sped.ref):
+        merged = await c.post(f"/api/catalog/album/{primary_id}/editions", json={"source_ref": selected})
+        assert merged.status_code == 200 and merged.json() == {"release_id": primary_id}, merged.text
+    for address in (head.ref, sped.ref, deluxe.ref, str(deluxe_id)):
+        opened = await c.get(f"/api/catalog/album/{address}")
+        assert opened.status_code == 200, opened.text
+        album = opened.json()
+        assert album["release_id"] == primary_id and album["title"] == "Single"
+        assert [x["title"] for x in album["tracks"]] == ["Song", "Song (Sped Up)", "Bonus"]
+        assert [x["track_no"] for x in album["tracks"]] == [1, 2, 3]
+        assert set(album["found_in"]) == {"spotify", "yandex"}
+    entries = (await c.get(f"/api/catalog/album/{primary_id}/editions")).json()
+    assert [a["title"] for a in entries] == [head.title, sped.title, deluxe.title]
+    assert {a["links"][0]["url"] for a in entries} == {
+        "https://open.spotify.com/album/original", "https://open.spotify.com/album/sped",
+        "https://music.yandex.ru/album/deluxe",
+    }
+    async with session_scope() as s:
+        _, cards, _ = await search._catalog_matches(s, [SearchResults(albums=[head, sped, deluxe])], 1, "Single", complete=False)
+        assert [(a.release_id, a.title) for a in cards] == [(primary_id, head.title)]
+        from app.library.importer import get_or_create_album, lock_library
+        from app.models import User
+
+        await lock_library(s)
+        user = await s.scalar(select(User).where(User.is_admin.is_(True)).limit(1))
+        local = await get_or_create_album(s, catalog.release_spec(sped, user))
+        assert local.title == head.title
+        assert (await get_or_create_album(s, catalog.release_spec(deluxe, user))).id == local.id
+
+
+async def test_library_merge_is_visible_in_the_same_editions_panel(env):
+    async with session_scope() as s:
+        first = Album(uid=str(uuid4()), title="Original", album_artist="Artist", deezer_album_id="101")
+        second = Album(uid=str(uuid4()), title="Deluxe", album_artist="Artist", deezer_album_id="102")
+        s.add_all([first, second])
+        await s.flush()
+        first_id, second_id = first.id, second.id
+        s.add_all([
+            Track(title="Song", artist="Artist", album=first.title, album_id=first.id, fingerprint="one"),
+            Track(title="Bonus", artist="Artist", album=second.title, album_id=second.id, fingerprint="two"),
+        ])
+    c = env["client"]
+    merged = await c.post("/api/library/albums/merge", json={"target_id": first_id, "source_ids": [second_id]})
+    assert merged.status_code == 200, merged.text
+    entries = await c.get("/api/catalog/album/dz:102/editions")
+    assert entries.status_code == 200, entries.text
+    assert [(a["title"], a["links"][0]["url"]) for a in entries.json()] == [
+        ("Original", "https://www.deezer.com/album/101"),
+        ("Deluxe", "https://www.deezer.com/album/102"),
+    ]
+    opened = await c.get("/api/catalog/album/dz:102")
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["library_album_id"] == first_id
+    assert {t["title"] for t in opened.json()["tracks"]} == {"Song", "Bonus"}
+    assert (await c.get(f"/api/catalog/album/lib:{second_id}")).json()["release_id"] == opened.json()["release_id"]
+
+
 async def test_artist_progress_reports_each_catalog(env, monkeypatch):
     from app.models import ArtistRef
 

@@ -296,6 +296,17 @@ export interface AlbumOut extends CatalogAlbum {
   found_in?: string[];
 }
 
+export interface AlbumEditionOut {
+  release_id: number;
+  title: string;
+  artist: string;
+  year?: number | null;
+  cover_url?: string | null;
+  track_count?: number | null;
+  sources: string[];
+  links: { service: string; url: string }[];
+}
+
 export interface ArtistPageOut {
   artist: CatalogArtist;
   top_tracks: TrackOut[];

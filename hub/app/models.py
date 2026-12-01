@@ -185,6 +185,7 @@ class CatalogRelease(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     album_id: Mapped[int | None] = mapped_column(ForeignKey("albums.id", ondelete="SET NULL"), index=True)
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("catalog_releases.id", ondelete="SET NULL", deferrable=True), index=True)
+    edition_of_id: Mapped[int | None] = mapped_column(ForeignKey("catalog_releases.id", ondelete="SET NULL"), index=True)
     album_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 

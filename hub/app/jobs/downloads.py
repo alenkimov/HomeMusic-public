@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.progress import SourceState
 from app.api.schemas import DownloadItemOut
+from app.catalog.identity import edition_version
 from app.catalog.models import CATALOGS, CatalogAlbum, CatalogNotFound, CatalogTrack, split_ref
 from app.catalog.yandex import russian_original
 from app.config import get_settings
@@ -1193,7 +1194,7 @@ async def handle_expand_batch(job: Job) -> None:
                                             key=lambda a: a.release_date or date.min)
                        if a.record_type in types]
     entries: list[tuple[TrackQuery, dict[str, Any], Candidate | None]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str | None]] = set()
     for ref in album_refs:
         try:
             album = await get_catalog_album(ref)
@@ -1201,7 +1202,7 @@ async def handle_expand_batch(job: Job) -> None:
             log.warning("expand_batch %s: skip album %s: %r", p["batch_id"], ref, e)
             continue
         for t in album.tracks or []:
-            key = t.isrc or f"{t.artist}|{t.title}".casefold()
+            key = (t.isrc or f"{t.artist}|{t.title}".casefold(), edition_version(t))
             if key in seen:
                 continue
             seen.add(key)

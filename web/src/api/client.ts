@@ -22,6 +22,8 @@ import type {
   CatalogArtist,
   AdminUsersOut,
   AlbumCreateIn,
+  AlbumEditionOut,
+  SearchOut,
   AlbumEditOut,
   AlbumEditTarget,
   AlbumMergeIn,
@@ -290,6 +292,11 @@ export function invalidateCache(prefix = '') {
   for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key);
 }
 
+function invalidateAlbumPages() {
+  invalidateCache('/api/catalog/album/');
+  invalidateCache('/api/catalog/artist/');
+}
+
 async function progressRequest<T>(path: string, signal: AbortSignal, opts: {
   onSources: (sources: SourceStatus[]) => void;
   onPartial?: (data: T) => void;
@@ -533,6 +540,17 @@ export const api = {
     catalogPage<AlbumOut>(`/api/catalog/album/${enc(ref)}`, 'Не удалось загрузить альбом', signal, fresh, onSources),
   albumArtwork: (ref: string, signal?: AbortSignal) =>
     cachedGet<{ url: string | null; name: string | null }>(`/api/catalog/album/${enc(ref)}/artwork`, signal),
+  albumEditions: (ref: string, signal?: AbortSignal) =>
+    request<AlbumEditionOut[]>('GET', `/api/catalog/album/${enc(ref)}/editions`, { signal }),
+  addAlbumEdition: async (ref: string, sourceRef: string) => {
+    const result = await request<{ release_id: number }>('POST', `/api/catalog/album/${enc(ref)}/editions`, { json: { source_ref: sourceRef } });
+    invalidateAlbumPages();
+    return result;
+  },
+  searchAlbums: (q: string, signal?: AbortSignal) =>
+    request<SearchOut>('GET', withQuery('/api/search', { q }), { signal }),
+  searchLibraryAlbums: (q: string, signal?: AbortSignal) =>
+    request<LibAlbumOut[]>('GET', withQuery('/api/library/albums', { q }), { signal }),
 
   // listening before download: picks the file (may take seconds), `stream_url` plays it
   /** `ahead`: the queue plays the track soon — the Hub opens its file and copies it to its disk now: 'whole' for
@@ -604,7 +622,11 @@ export const api = {
     form.append('source', source);
     return request<LibAlbumOut>('PUT', `/api/catalog/album/${enc(ref)}/cover`, { form });
   },
-  mergeAlbums: (body: AlbumMergeIn) => request<LibAlbumOut>('POST', '/api/library/albums/merge', { json: body }),
+  mergeAlbums: async (body: AlbumMergeIn) => {
+    const result = await request<LibAlbumOut>('POST', '/api/library/albums/merge', { json: body });
+    invalidateAlbumPages();
+    return result;
+  },
   /** «Все файлы»: every track with a file that one looks after, the newest file first. */
   libFiles: (signal?: AbortSignal) => request<FileRowOut[]>('GET', '/api/library/files', { signal }),
   /** The tracks that are one recording twice, told by the sound: groups of `library_track_id`s. */

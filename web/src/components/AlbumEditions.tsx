@@ -1,0 +1,116 @@
+import { useState } from 'react';
+import { api } from '../api/client';
+import type { AlbumOut } from '../api/types';
+import { tracksWord, yearOf } from '../lib/format';
+import { useAsync, useDebounced } from '../lib/hooks';
+import { attempt } from '../lib/ui';
+import { ServiceIcon, serviceName } from './ServiceBadge';
+import { Button, Cover, ErrorState, Loading, Sheet } from './ui';
+
+type Choice = {
+  ref: string;
+  title: string;
+  artist: string;
+  year?: number | string | null;
+  cover?: string | null;
+  count?: number | null;
+  sources?: string[];
+};
+
+function Details({ album }: { album: Choice }) {
+  return (
+    <>
+      <Cover src={album.cover} size={48} icon="disc" />
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block truncate font-semibold">{album.title}</span>
+        <span className="block truncate text-xs text-muted">
+          {[album.artist, album.year, album.count != null ? tracksWord(album.count) : null].filter(Boolean).join(' · ')}
+        </span>
+      </span>
+    </>
+  );
+}
+
+export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; onClose: () => void; onMerged: (id: number) => void }) {
+  const ref = String(album.release_id ?? album.ref);
+  const editions = useAsync((signal) => api.albumEditions(ref, signal), [ref]);
+  const [search, setSearch] = useState(false);
+  const [query, setQuery] = useState(album.title);
+  const [picked, setPicked] = useState<Choice | null>(null);
+  const [busy, setBusy] = useState(false);
+  const q = useDebounced(query.trim(), 300);
+  const results = useAsync(async (signal): Promise<Choice[]> => {
+    const [catalog, library] = await Promise.all([api.searchAlbums(q, signal), api.searchLibraryAlbums(q, signal)]);
+    const found = catalog.albums.filter((a) => a.ref !== album.ref && (
+      album.release_id == null || a.release_id !== album.release_id
+    ));
+    const represented = new Set(found.map((a) => a.library_album_id));
+    return [
+      ...found.map((a) => ({
+        ref: String(a.release_id ?? a.ref), title: a.title, artist: a.artist, year: yearOf(a),
+        cover: a.cover_small_url ?? a.cover_url, count: a.nb_tracks, sources: a.found_in,
+      })),
+      ...library.filter((a) => a.id !== album.library_album_id && !represented.has(a.id)).map((a) => ({
+        ref: `lib:${a.id}`, title: a.title, artist: a.album_artist, year: a.year, cover: a.cover_url, count: a.track_count,
+      })),
+    ];
+  }, [q, ref], search && q.length >= 2);
+
+  const merge = async () => {
+    if (!picked || busy) return;
+    setBusy(true);
+    const result = await attempt(() => api.addAlbumEdition(ref, picked.ref), 'Альбомы объединены');
+    setBusy(false);
+    if (!result) return;
+    setPicked(null);
+    setSearch(false);
+    editions.reload(true);
+    onMerged(result.release_id);
+  };
+
+  return (
+    <Sheet open wide title="Слияние" onClose={() => { if (!busy) onClose(); }}
+      footer={picked && <div className="flex items-center justify-between gap-3">
+        <span className="min-w-0 truncate text-sm text-muted">{picked.title}</span>
+        <Button busy={busy} onClick={() => void merge()}>Объединить</Button>
+      </div>}>
+      {editions.loading && !editions.data && <Loading />}
+      {editions.error && <ErrorState text={editions.error} onRetry={() => editions.reload()} />}
+      <ul className="divide-y divide-line">
+        {editions.data?.map((row, i) => <li key={row.release_id} className="py-2">
+          <div className="flex items-center gap-3">
+            <Details album={{ ref: String(row.release_id), title: row.title, artist: row.artist, cover: row.cover_url, year: row.year, count: row.track_count }} />
+            {i === 0 && <span className="shrink-0 text-xs text-muted">Основной</span>}
+          </div>
+          {!!row.sources.length && <div className="ml-[3.75rem] mt-1 flex flex-wrap gap-2 text-xs">
+            {row.links.map((link) => <a key={link.url} href={link.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-full bg-raised px-2 py-1 hover:bg-hover">
+              <ServiceIcon service={link.service} size={14} /> {serviceName(link.service)}
+            </a>)}
+            {row.sources.filter((service) => !row.links.some((link) => link.service === service)).map((service) =>
+              <span key={service} className="inline-flex items-center gap-1 px-2 py-1"><ServiceIcon service={service} size={14} /> {serviceName(service)}</span>)}
+          </div>}
+        </li>)}
+      </ul>
+      {!search ? <Button variant="secondary" className="mt-4" onClick={() => setSearch(true)}>Добавить альбом</Button> : (
+        <div className="mt-4 border-t border-line pt-4">
+          <input type="search" aria-label="Найти альбом для слияния" placeholder="Название или исполнитель" value={query} autoFocus
+            onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
+            className="w-full rounded-lg bg-raised px-3 py-2 outline-none focus:ring-1 focus:ring-accent" />
+          {query.trim().length >= 2 && (results.loading || query.trim() !== q ? <Loading /> : results.error ? <ErrorState text={results.error} onRetry={() => results.reload()} /> :
+            <ul className="mt-2">
+              {results.data?.map((choice) => <li key={choice.ref}>
+                <button type="button" aria-pressed={picked?.ref === choice.ref} onClick={() => setPicked(choice)} disabled={busy}
+                  className="flex w-full items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover aria-pressed:bg-accent/15">
+                  <Details album={choice} />
+                  {choice.sources?.map((service) => <ServiceIcon key={service} service={service} size={15} />)}
+                </button>
+              </li>)}
+            </ul>
+          )}
+          {q.length >= 2 && query.trim() === q && !results.loading && !results.error && results.data?.length === 0 &&
+            <p className="py-3 text-sm text-muted">Альбомы не найдены</p>}
+        </div>
+      )}
+    </Sheet>
+  );
+}
