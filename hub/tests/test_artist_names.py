@@ -183,8 +183,9 @@ async def test_discography_stream_reports_active_catalogs_and_pending_spotify(en
             assert r.status_code == 200 and r.headers["Content-Type"] == "application/x-ndjson"
             events = [json.loads(line) for line in r.text.splitlines()]
             states = {e["data"]["service"]: e["data"]["state"] for e in events if e["type"] == "source"}
-            assert states == {"deezer": "ready", "yandex": "error", "spotify": "searching" if pending else "ready"}
+            assert states == ({"deezer": "ready", "yandex": "error", "spotify": "searching"} if pending else {})
             assert events[-1]["type"] == "done" and events[-1]["data"]["spotify_pending"] is pending
+            assert events[-1]["data"]["refreshing"]
             assert {a["ref"] for a in events[-1]["data"]["albums"]} == {"dz:600", "sp:600"}
 
 
@@ -473,8 +474,12 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
     yandex = next(x for x in got["sources"] if x["service"] == "yandex")
     assert (yandex["listeners"], yandex["url"]) == (4321, "https://music.yandex.ru/artist/7")
 
+    from sqlalchemy import select
+
+    from app.catalog import discographies
     from app.db import session_scope
     from app.library import artists
+    from app.models import Job
 
     pages["sp:8"] = page("sp", 8, 0, [], [])
     async with session_scope() as s:
@@ -482,7 +487,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
         await artists.tie_profile(s, who.id, "sp:8")
         await s.commit()
 
-    async def spotify_discography(id_):
+    async def spotify_discography(id_, *, wait=False):
         assert id_ == "8"
         return page("sp", 8, 0, [(9, "Движение", "album")], []).albums, False, False
 
@@ -491,7 +496,13 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
 
     monkeypatch.setattr(svc.spotify, "discography", spotify_discography)
     monkeypatch.setattr(catalog, "get_album", get_album)
-    result = await env["client"].get("/api/catalog/artist/dz:1/discography")
+    path = "/api/catalog/artist/dz:1/discography"
+    saved = await env["client"].get(path)
+    assert saved.status_code == 200 and saved.json()["refreshing"]
+    async with session_scope() as s:
+        job = (await s.scalars(select(Job).where(Job.kind == discographies.JOB))).one()
+    await discographies.refresh(job)
+    result = await env["client"].get(path)
     assert result.status_code == 200
     found_in["Движение"] = ["deezer", "spotify"]
     assert {a["title"]: a["found_in"] for a in result.json()["albums"]} == found_in

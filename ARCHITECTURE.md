@@ -18,7 +18,7 @@ change to something described here changes this file in the same commit.
 
 | | What it is |
 |---|---|
-| **Catalog** | The outside world — Spotify, Deezer, Yandex Music, the sources of files. Read only, kept in `catalog_cache`. |
+| **Catalog** | External artist profiles and releases. Discovered discographies, source metadata and ordered tracklists are stored in the Hub database. |
 | **Track** | A song the Hub knows: names, length, ISRC, its catalog ref. Exists without any file. |
 | **File** | A file on disk that plays a track (`track_files`). A track may have several files. The one marked `main` plays. |
 
@@ -28,7 +28,13 @@ object. So a playlist, a tag, a ♥, lyrics hold songs with no file yet; «downl
 
 The web names a track by the Hub's `id` where the Hub knows it, else by its catalog `ref` (`dz:…`, `sp:…`, `ym:…`);
 every action takes either and makes the Track first. Navidrome's ids stay on the server. An artist is the Hub's
-`artists.id` with several records in the catalogs (`artist_refs`); a release opened is a `catalog_releases.id`.
+`artists.id` with several records in the catalogs (`artist_refs`); a discovered release has a `catalog_releases.id`.
+
+The discography comes from `artist_catalog_releases` and the source snapshots in `catalog_release_refs`. Once
+populated, the page reads the saved catalog and schedules an update when due. Incomplete responses preserve what
+was known, including tracklists. The request cache in `catalog_cache` limits calls to providers. Album-edition
+suggestions in «Наведение порядка» use the saved tracklists. A decision and a manual merge go through the same
+operation and keep the catalog records of each edition.
 
 The mirror to Navidrome reads back before it writes: a song added or removed in another app is merged into the
 Hub's playlist, then the Hub's order is written. The Hub wins a conflict, but nothing done elsewhere is lost.

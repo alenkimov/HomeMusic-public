@@ -4,12 +4,13 @@ import type { ImportSource, TidyOverviewOut, TidyProposalOut, TidyProposalSectio
 import { TrackRow } from '../components/catalog';
 import { LyricsExcerpt } from '../components/LyricsExcerpt';
 import { ArtistAnswers } from '../components/ArtistNames';
+import { catalogService } from '../components/CatalogSourceMarks';
 import { Icon } from '../components/Icon';
 import { ByMark, KIND_TITLE } from '../components/TidyMark';
 import { ServiceBadge } from '../components/ServiceBadge';
 import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, Segmented, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
-import { fmtDuration, fmtWhen, plural } from '../lib/format';
+import { fmtDuration, fmtWhen, plural, tracksWord } from '../lib/format';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { useAsync, useWindowEvent } from '../lib/hooks';
 import { Link, albumPath, artistPath, goBack, navigate, useRoute } from '../lib/router';
@@ -32,7 +33,7 @@ const ABOUT: Record<Tab, string> = {
   twins: 'Один человек под двумя именами — с его альбомами и треками. Объединяется всё сразу, по порядку: исполнитель, альбомы, треки. Что не нужно — снимите галочку.',
   versions: 'Другие записи той же песни (Sped Up, Live, Remix…) — связать с оригиналом как версии. Одна запись дважды — объединить в один трек с лучшим файлом.',
   artists: 'Один исполнитель под разными написаниями — объединить. Прежние написания останутся: по ним тоже найдётся.',
-  albums: '',
+  albums: 'Издания одного альбома и синглы с версиями одной песни.',
   lyrics: 'Строки текста, которые не поются (ссылки, призывы подписаться, реклама), и слова, скрытые цензурой: «б***ь», «[цензура]».',
   imports: 'Песни ваших импортов, для которых нашёлся похожий трек, но не наверняка: та ли это песня — «Совпадает», если нет — найти другой файл.',
 };
@@ -179,18 +180,15 @@ export function TidyPage() {
               Вернуться
             </button>
           )}
-          {section === 'albums' ? (
-            <AlbumMergeSection onChange={() => overview.reload(true)} />
-          ) : (
-            <Proposals
+          <Proposals
               key={section}
               section={section === 'all' ? null : section}
               sure={section === 'all' ? 0 : o.sections.find((x) => x.id === section)?.sure ?? 0}
               focus={focus}
               checked={o.checked_at}
               onChange={() => overview.reload(true)}
-            />
-          )}
+          />
+          {section === 'albums' && <AlbumMergeSection onChange={() => overview.reload(true)} />}
         </>
       )}
     </div>
@@ -304,6 +302,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
   const shown = rows ?? res.data;
   const tracks = useTrackCards(shown);
   const waiting = (shown ?? []).filter((p) => p.state === 'open' && p.sure).length;
+  if (section === 'albums' && shown?.length === 0) return null;
   return (
     <div className="max-w-4xl">
       <div className="flex flex-wrap items-center gap-3 px-4 pt-3 lg:px-6">
@@ -338,11 +337,12 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
 
 /** Where the subject leads: a track and an album — to their album, an artist — to their page. */
 function subjectLink(p: TidyProposalOut): string | null {
+  if (p.subject_type === 'release') return albumPath({ ref: '', release_id: p.subject_id });
   if (p.subject_type === 'artist') return artistPath({ ref: '', hub_artist_id: p.show.artist_id ?? p.subject_id });
   return p.show.album_id ? albumPath({ ref: `lib:${p.show.album_id}` }) : null;
 }
 
-const WHAT: Record<TidyProposalOut['subject_type'], string> = { track: 'Трек', album: 'Альбом', artist: 'Исполнитель' };
+const WHAT: Record<TidyProposalOut['subject_type'], string> = { track: 'Трек', album: 'Альбом', artist: 'Исполнитель', release: 'Релиз' };
 
 /** The subject as the proposal names it: its picture, what it is and whose; then «было → станет» in the kind's words. */
 export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
@@ -444,7 +444,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   const double = p.kind === 'double';
   const merged = p.show.answer === 'duplicate';
   const done = p.auto ? (p.by === 'ai' ? 'Сделано само · решил ИИ' : 'Сделано само') :
-    double || merged ? 'Объединено' : p.kind === 'version' ? 'Связаны как версии' : 'Принято';
+    double || merged || p.kind === 'album_edition' ? 'Объединено' : p.kind === 'version' ? 'Связаны как версии' : 'Принято';
   const stateWord = p.state === 'accepted' ? done : p.state === 'rejected' ? (p.show.answer === 'different_song' ? 'Разные песни' : 'Отклонено') :
     p.state === 'reverted' ? (double ? 'Разъединено' : 'Откачено') : journal ? 'Снова на рассмотрении' : '';
   const actions = journal ? (
@@ -474,10 +474,35 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
     </span>
   ) : (
     <span className="flex gap-2 max-sm:w-full">
-      <Button small variant="outline" disabled={busy} onClick={() => onDecide('reject')} className="max-sm:flex-1">Отклонить</Button>
-      <Button small variant="primary" busy={busy} onClick={() => onDecide('accept')} className="max-sm:flex-1">{double ? 'Объединить' : 'Принять'}</Button>
+      <Button small variant="outline" disabled={busy} onClick={() => onDecide('reject')} className="max-sm:flex-1">{p.kind === 'album_edition' ? 'Оставить отдельно' : 'Отклонить'}</Button>
+      <Button small variant="primary" busy={busy} onClick={() => onDecide('accept')} className="max-sm:flex-1">{double || p.kind === 'album_edition' ? 'Объединить' : 'Принять'}</Button>
     </span>
   );
+
+  if (p.kind === 'album_edition' && p.show.target_edition && p.show.source_edition) {
+    return (
+      <div className={cx(frame, 'p-3 sm:p-4')}>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {[p.show.target_edition, p.show.source_edition].map((edition) => (
+            <Link key={edition.id} to={albumPath({ ref: '', release_id: edition.id })}
+              className="flex min-w-0 items-center gap-3 rounded-lg bg-raised p-2 hover:bg-hover">
+              <Cover src={edition.cover} size={48} icon="disc" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{edition.title}</span>
+                <span className="block truncate text-xs text-muted">{edition.artist} · {tracksWord(edition.tracks)}</span>
+                {edition.id === p.show.target_edition?.id && <span className="text-xs text-accent">Основной</span>}
+              </span>
+              <ServiceBadge service={catalogService(edition.source)} />
+            </Link>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[13px] text-muted">{p.why}</p>
+          {actions}
+        </div>
+      </div>
+    );
+  }
 
   if (p.kind === 'listen') {
     return <ListenCard p={p} track={track} pair={pair} busy={busy} onDecide={onDecide} journal={journal} lit={lit} actions={journal ? actions : (

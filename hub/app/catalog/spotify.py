@@ -429,7 +429,7 @@ class SpotifyCatalog:
 
         return ArtistPage.model_validate(await cached(f"sp:artist:{id_}", ARTIST_TTL_S, read))
 
-    async def discography(self, id_: str) -> tuple[list[CatalogAlbum], bool, bool]:
+    async def discography(self, id_: str, *, wait: bool = False) -> tuple[list[CatalogAlbum], bool, bool]:
         page = await self.artist_page(id_)
         key = f"sp:discography:{id_}"
 
@@ -464,7 +464,7 @@ class SpotifyCatalog:
 
                 job.add_done_callback(finished)
             try:
-                result = await asyncio.wait_for(asyncio.shield(job), 2)
+                result = await asyncio.shield(job) if wait else await asyncio.wait_for(asyncio.shield(job), 2)
             except TimeoutError:
                 return page.albums, True, True
         return [CatalogAlbum.model_validate(a) for a in result["albums"]], result["partial"], False

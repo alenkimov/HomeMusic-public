@@ -14,6 +14,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 
@@ -53,7 +54,7 @@ def kept_path(url: str) -> Path:
 
 
 async def _read(p: Path, max_bytes: int | None) -> bytes | None:
-    if max_bytes is not None and p.stat().st_size > max_bytes:
+    if max_bytes is not None and (await asyncio.to_thread(p.stat)).st_size > max_bytes:
         return None
     return await asyncio.to_thread(p.read_bytes)
 
@@ -64,7 +65,7 @@ async def fetch_cover(url: str | None, *, max_bytes: int | None = None) -> bytes
     if not url:
         return None
     kept = kept_path(url)
-    if kept.is_file():
+    if await asyncio.to_thread(kept.is_file):
         return await _read(kept, max_bytes)
     # the same picture asked for by several at once (a list's rows): one request
     if (coming := _coming.get(url)) is None:
@@ -81,7 +82,7 @@ async def _download(url: str, kept: Path) -> bytes | None:
     if named:
         tries = list(dict.fromkeys(url.replace(named, h) for h in (*_DZ_HOSTS[1:], _DZ_HOSTS[0])))
         async with _dz_gate:
-            if kept.is_file():  # it came while this request waited its turn
+            if await asyncio.to_thread(kept.is_file):
                 return await _read(kept, None)
             for u in tries:
                 await asyncio.sleep(_DZ_PACE_S)
@@ -108,11 +109,18 @@ async def _get(u: str, kept: Path) -> bytes | None:
     except httpx.HTTPError as e:
         log.warning("cover download failed %s: %r", u, e)
         return None
-    kept.parent.mkdir(parents=True, exist_ok=True)
-    part = kept.with_suffix(".part")
-    await asyncio.to_thread(part.write_bytes, image)
-    part.replace(kept)  # whole or not at all: a reader never finds half a picture
+    await asyncio.to_thread(_keep, kept, image)
     return bytes(image)
+
+
+def _keep(path: Path, data: bytes | bytearray) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(f".{uuid4().hex}.part")
+    try:
+        part.write_bytes(data)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def image_type(data: bytes) -> str:
@@ -133,16 +141,13 @@ async def sized(key: str, size: int, load: Callable[[], Awaitable[bytes | None]]
     a new picture is to have a new key, the file's time in it). `load` gives the picture itself when the copy is to be
     made."""
     p = get_settings().staging_dir / "covers" / "sized" / f"{hashlib.md5(key.encode()).hexdigest()}-{size}.jpg"
-    if p.is_file():
+    if await asyncio.to_thread(p.is_file):
         return await asyncio.to_thread(p.read_bytes)
     data = await load()
     if data is None:
         return None
     small = await asyncio.to_thread(_resize, data, size)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    part = p.with_suffix(".part")
-    await asyncio.to_thread(part.write_bytes, small)
-    part.replace(p)
+    await asyncio.to_thread(_keep, p, small)
     return small
 
 

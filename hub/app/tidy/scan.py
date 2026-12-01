@@ -998,7 +998,7 @@ async def run() -> dict[str, Any]:
     """Look through the library, each step in a transaction of its own; then do by itself what is sure in the
     areas trusted to (`autopilot.apply`). Returns the status written down."""
     from app.models import TidyRun
-    from app.tidy import autopilot
+    from app.tidy import autopilot, editions
 
     async with session_scope() as s:
         level = await autopilot.trust(s)
@@ -1008,7 +1008,8 @@ async def run() -> dict[str, Any]:
         await s.flush()
         run_id = row.id
     on = {area for area, lvl in level.levels.items() if lvl != "off"}
-    found = 0
+    async with session_scope() as s:
+        found = await editions.scan(s)
     for step, area in _RULE_STEPS:
         if area in on:
             async with session_scope() as s:

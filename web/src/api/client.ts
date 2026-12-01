@@ -677,8 +677,11 @@ export const api = {
     request<TidyProposalOut[]>('GET', withQuery('/api/tidy/journal', { before }), { signal }),
   /** accept / reject / reopen (a rejection taken back) / revert (what an accepted one did, taken back) */
   /** `skip`: the steps of a case the listener left out (accepting a twin case): «artist», «album:<id>», «track:<id>» */
-  tidyDecide: (id: number, what: TidyDecision, skip?: string[]) =>
-    request<TidyProposalOut>('POST', `/api/tidy/proposals/${id}/${what}`, skip ? { json: { skip } } : {}),
+  tidyDecide: async (id: number, what: TidyDecision, skip?: string[]) => {
+    const result = await request<TidyProposalOut>('POST', `/api/tidy/proposals/${id}/${what}`, skip ? { json: { skip } } : {});
+    if (result.kind === 'album_edition') invalidateAlbumPages();
+    return result;
+  },
   tidyAcceptSure: (section: TidyProposalSection) =>
     request<{ accepted: number; failed: number }>('POST', '/api/tidy/accept-sure', { json: { section } }),
   tidyScan: () => request<TidyOverviewOut>('POST', '/api/tidy/scan'),

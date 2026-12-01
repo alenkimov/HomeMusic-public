@@ -555,6 +555,7 @@ class ServiceLinkOut(BaseModel):
 
 
 class AlbumOut(CatalogAlbum):
+    catalog_unlisted: bool = False
     owned_status: OwnedStatus = "none"
     library_album_id: int | None = None
     release_id: int | None = None
@@ -623,6 +624,8 @@ class DiscographyOut(BaseModel):
     profiles: list[str] = []  # as `ArtistPageOut.profiles`
     spotify_partial: bool = False
     spotify_pending: bool = False
+    refreshing: bool = False
+    observed_at: datetime | None = None
 
 
 class SearchArtistOut(CatalogArtist):

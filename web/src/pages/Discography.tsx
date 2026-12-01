@@ -7,8 +7,9 @@ import { AlbumSourceMarks } from '../components/CatalogSourceMarks';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ListBar } from '../components/ListBar';
 import { useSearchField } from '../components/ListSearch';
-import { Button, Checkbox, Empty, ErrorState, Loading, PageHeader, Segmented, cx } from '../components/ui';
-import { plural, tracksWord } from '../lib/format';
+import { Button, Checkbox, Empty, ErrorState, Loading, PageHeader, Segmented, Spinner, cx } from '../components/ui';
+import { useHubEvent } from '../lib/events';
+import { fmtWhen, plural, tracksWord } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { attempt, toast } from '../lib/ui';
 import { AlbumRow, catalogLook } from '../components/Album';
@@ -82,6 +83,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [busy, setBusy] = useState(false);
   const d = res.data;
+  useHubEvent('artist', ({ id }) => { if (d?.artist.hub_artist_id === id) res.reload(true); });
   const deezerRef = d?.profiles?.find((ref) => ref.startsWith('dz:'));
   const pick = (ref: string) =>
     setPicked((cur) => {
@@ -102,11 +104,13 @@ export function DiscographyPage({ refId }: { refId: string }) {
   const needle = sf.q.trim().toLocaleLowerCase('ru');
   const visibleSources = new Map(statuses.map((source) => [source.service, source]));
   if (d?.spotify_pending && !res.error) visibleSources.set('spotify', { service: 'spotify', state: 'searching' });
-  const sourceMarks = visibleSources.size > 0 && (
-    <SourceStatuses sources={[...visibleSources.values()]} label="Статусы источников дискографии" labels={SOURCE_LABELS} />
-  );
+  const sourceMarks = visibleSources.size > 0
+    ? <SourceStatuses sources={[...visibleSources.values()]} label="Статусы источников дискографии" labels={SOURCE_LABELS} />
+    : d?.refreshing
+      ? <span aria-label="Обновляем дискографию" role="status"><Spinner size={16} /></span>
+      : d?.observed_at && <span className="whitespace-nowrap text-xs text-muted">Сохранено {fmtWhen(d.observed_at)}</span>;
   useEffect(() => {
-    if (!d?.spotify_pending || res.loading || res.error) return;
+    if ((!d?.spotify_pending && !d?.refreshing) || res.loading || res.error) return;
     const timer = window.setTimeout(() => res.reload(true), 8000);
     return () => window.clearTimeout(timer);
   }, [d, res.loading, res.error, res.reload]);
@@ -173,6 +177,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
         showArtist={false}
         lead={picked && <Checkbox checked={picked.has(a.ref)} onChange={() => pick(a.ref)} label={`«${a.title}» — другого исполнителя`} />}
         actions={<AlbumSourceMarks album={a} />}
+        below={a.catalog_unlisted && <span className="text-xs text-muted">Сохранённый релиз · источник больше его не показывает</span>}
         menu={(at, onClose) => <AlbumMenu album={a} at={at} onClose={onClose} />}
       />
     </li>

@@ -13,7 +13,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
@@ -32,7 +32,7 @@ from app.api.schemas import (
     ServiceLinkOut,
 )
 from app.auth import current_user
-from app.catalog import banners, lookup, namesakes, popular, profiles, registry, release_matches
+from app.catalog import banners, discographies, lookup, namesakes, popular, profiles, registry, release_matches
 from app.catalog.cache import cache_get, cache_set
 from app.catalog.identity import matched_track
 from app.catalog.models import (
@@ -47,11 +47,23 @@ from app.catalog.models import (
 from app.catalog.yandex import split_suffix
 from app.db import get_session, session_scope
 from app.errors import http_error
+from app.jobs.queue import notify
 from app.library import access, editor, tagger
 from app.library.artwork import album_cover_url
 from app.library.importer import ImportSpec, find_album, get_or_create_album, lock_library
 from app.library.owned import annotate_albums, annotate_tracks
-from app.models import Album, AlbumArtist, ArtistRef, CatalogRelease, Track, TrackArtist, User
+from app.models import (
+    Album,
+    AlbumArtist,
+    Artist,
+    ArtistRef,
+    CatalogRelease,
+    CatalogReleaseRef,
+    Track,
+    TrackArtist,
+    User,
+    utcnow,
+)
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -186,6 +198,7 @@ async def _tie_deezer(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
 
 async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = True,
                        progress: SourceProgress | None = None, tie: bool = True,
+                       observed: set[str] | None = None,
                        ) -> tuple[CatalogArtist, list[str], list[ArtistSourceOut], list[ArtistPage]]:
     """The artist a record of the catalog is of, as one page: a catalog may keep several records of one artist (old
     releases under one spelling, new under another), and the Hub knows which are theirs (app/library/artists.py).
@@ -250,6 +263,8 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
                 await s.commit()
     if tie:
         await read_profiles()
+    if observed is not None:
+        observed.update(live)
     rows = list(await s.scalars(select(ArtistRef).where(ArtistRef.artist_id == who.id)
                                 .order_by(ArtistRef.tied_at, ArtistRef.ref)))
     saved = []
@@ -284,13 +299,14 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
 
 
 async def _artist_albums(
-    s: AsyncSession, albums: list[CatalogAlbum], progress: SourceProgress | None = None,
+    s: AsyncSession, albums: list[CatalogAlbum], progress: SourceProgress | None = None, *, discover: bool = True,
 ) -> dict[str, list[CatalogAlbum]]:
     by_ref: dict[str, CatalogAlbum] = {}
     for a in albums:
         by_ref.setdefault(a.ref, a)
     rows = list(by_ref.values())
-    confirmed = await release_matches.discover(s, rows, lambda a: _tracked(progress, a.source, get_album(a.ref)))
+    confirmed = (await release_matches.discover(s, rows, lambda a: _tracked(progress, a.source, get_album(a.ref)))
+                 if discover else await release_matches.groups_for(s, by_ref))
     groups: dict[str, list[CatalogAlbum]] = {}
     singles = []
     for a in rows:
@@ -545,7 +561,8 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
         return now
 
     timer = timer or _SourceTimer(progress)
-    profile, records, sources, pages = await whole_artist(s, ref, progress=timer, tie=tie)
+    observed: set[str] = set()
+    profile, records, sources, pages = await whole_artist(s, ref, progress=timer, tie=tie, observed=observed)
     # what each record has of its own, as its page says — for nothing: an empty one is untied (`catalog.profiles`)
     for page in pages:
         if page.artist.source in ("sp", "dz", "ym"):
@@ -553,6 +570,12 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
     await s.commit()  # who the record is of is known from now on
     t = step("records", t0)
     groups = await _artist_albums(s, [a for page in pages for a in page.albums], timer)
+    fresh_pages = [page for page in pages if page.artist.ref in observed and page.albums]
+    if fresh_pages:
+        await discographies.save(s, (a for page in fresh_pages for a in page.albums), {
+            page.artist.ref: {a.ref for a in page.albums} for page in fresh_pages
+        }, set(), summary=True)
+        await s.commit()
     t = step("releases", t)
     who = await artists.by_id(s, profile.hub_artist_id)
     heads = [group[0].model_copy(update={"tracks": None}) for group in groups.values()]
@@ -612,9 +635,11 @@ async def present_artist(s: AsyncSession, who: Any, page: ArtistAssembly, user_i
     from app.library import looks, versions
 
     profile = page.artist
-    albums = await annotate_albums(s, page.albums, user_id)
+    _, _, saved = await discographies.stored(s, who, with_tracks=False)
+    groups = await _artist_albums(s, [*saved, *page.albums], discover=False) if saved else {}
+    albums = await annotate_albums(s, [group[0] for group in groups.values()] if groups else page.albums, user_id)
     for album in albums:
-        album.found_in = page.found_in.get(album.ref, [])
+        album.found_in = list(dict.fromkeys([*page.found_in.get(album.ref, []), *_album_sources(groups.get(album.ref, []))]))
     represented = {a.library_album_id for a in albums}
     local = [a for a in await _library_artist_albums(s, who.id) if int(a.id) not in represented]
     albums.extend(await annotate_albums(s, local, user_id))
@@ -804,15 +829,40 @@ def _spotify_discography_state(result: tuple[list[CatalogAlbum], bool, bool]) ->
 
 
 async def _discography(s: AsyncSession, ref: str, user_id: int, progress: SourceProgress | None = None) -> DiscographyOut:
-    profile, records, _, pages = await whole_artist(s, ref, include_sources=False, progress=progress)
+    artist = await discographies.artist_for(s, ref)
+    if artist:
+        profile, records, albums = await discographies.stored(s, artist)
+        if albums:
+            refreshing = await discographies.request(s, artist.id)
+            await s.commit()
+            if refreshing:
+                notify()
+            return await _show_discography(s, profile, records, albums, user_id, refreshing=refreshing)
+    profile, records, albums, partial, pending = await _refresh_discography(s, ref, progress=progress)
+    refreshing = bool(records and await discographies.request(s, profile.hub_artist_id))
     await s.commit()
-    records_albums = [a for page in pages for a in page.albums]
+    if refreshing:
+        notify()
+    return await _show_discography(s, profile, records, albums, user_id, partial=partial, pending=pending,
+                                   refreshing=refreshing)
+
+
+async def _refresh_discography(
+    s: AsyncSession, ref: str, progress: SourceProgress | None = None, *, wait: bool = False,
+) -> tuple[CatalogArtist, list[str], list[CatalogAlbum], bool, bool]:
+    observed: set[str] = set()
+    profile, records, _, pages = await whole_artist(s, ref, include_sources=False, progress=progress, observed=observed)
+    by_profile = {page.artist.ref: {a.ref for a in page.albums} for page in pages if page.artist.ref in observed}
+    by_ref = {a.ref: a for page in pages for a in page.albums}
+    complete: set[str] = set()
     partial = pending = False
     if svc.spotify is not None:
         for spotify_ref in (r for r in records if r.startswith("sp:")):
             try:
                 releases, incomplete, in_progress = await _tracked(
-                    progress, "sp", svc.spotify.discography(spotify_ref.partition(":")[2]), _spotify_discography_state,
+                    progress, "sp", (svc.spotify.discography(spotify_ref.partition(":")[2], wait=True)
+                                     if wait else svc.spotify.discography(spotify_ref.partition(":")[2])),
+                    _spotify_discography_state,
                 )
             except Exception as e:
                 log.info("discography of %s: Spotify releases unavailable: %r", ref, e)
@@ -820,7 +870,12 @@ async def _discography(s: AsyncSession, ref: str, user_id: int, progress: Source
                 continue
             partial |= incomplete
             pending |= in_progress
-            records_albums.extend(releases)
+            if not (incomplete or in_progress):
+                by_profile[spotify_ref] = {a.ref for a in releases}
+                complete.add(spotify_ref)
+            else:
+                by_profile.setdefault(spotify_ref, set()).update(a.ref for a in releases)
+            by_ref.update((a.ref, a) for a in releases)
     gate = asyncio.Semaphore(DISCOGRAPHY_PARALLEL)
 
     async def whole(a: CatalogAlbum) -> CatalogAlbum:
@@ -828,7 +883,10 @@ async def _discography(s: AsyncSession, ref: str, user_id: int, progress: Source
             return a
         async def fetch() -> CatalogAlbum:
             async with gate:
-                return await get_album(a.ref)
+                album = await get_album(a.ref)
+                if a.nb_tracks and (not album.nb_tracks or album.nb_tracks < a.nb_tracks):
+                    return album.model_copy(update={"nb_tracks": a.nb_tracks})
+                return album
 
         try:
             return await _tracked(progress, a.source, fetch())
@@ -836,15 +894,40 @@ async def _discography(s: AsyncSession, ref: str, user_id: int, progress: Source
             log.info("discography of %s: no tracks of %s: %r", ref, a.ref, e)
             return a
 
-    by_ref: dict[str, CatalogAlbum] = {}
-    for a in records_albums:
-        by_ref.setdefault(a.ref, a)
-    saved = await release_matches.groups_for(s, by_ref)
-    for ref, group in saved.items():
-        if ref in by_ref:
-            by_ref[ref] = next(a for a in group if a.ref == ref)
+    artist = await s.get_one(Artist, profile.hub_artist_id)
+    _, _, stored = await discographies.stored(s, artist)
+    seen_now = set().union(*by_profile.values())
+    for record in stored:
+        if ((not wait or record.ref not in seen_now) and (fresh := by_ref.get(record.ref))
+                and fresh.tracks is None and record.tracks is not None
+                and (fresh.nb_tracks is None or fresh.nb_tracks == len(record.tracks))):
+            by_ref[record.ref] = fresh.model_copy(update={"tracks": record.tracks})
     detailed = list(await asyncio.gather(*(whole(a) for a in by_ref.values())))
-    groups = await _artist_albums(s, detailed, progress)
+    await discographies.save(s, detailed, by_profile, complete)
+    if wait:
+        failed = (partial or any(lookup.source_available(r) and r not in observed and r not in complete for r in records)
+                  or any(a.tracks is None for a in detailed))
+        artist.discography_refresh_after = utcnow() + (discographies.RETRY if failed else discographies.REFRESH)
+    await s.commit()
+    await _artist_albums(s, detailed, progress)
+    from app.tidy import editions
+
+    found = await editions.offer_for_artist(s, artist.id)
+    await s.commit()
+    if found:
+        from app.events import bus
+
+        bus.broadcast("tidy", {"kind": "checked"})
+    profile, records, albums = await discographies.stored(s, artist)
+    return profile, records, albums, partial, pending
+
+
+async def _show_discography(
+    s: AsyncSession, profile: CatalogArtist, records: list[str], releases: list[CatalogAlbum],
+    user_id: int, *, partial: bool = False, pending: bool = False, refreshing: bool = False,
+) -> DiscographyOut:
+    groups = await _artist_albums(s, releases, discover=False)
+    observed_at, unlisted = await discographies.observations(s, profile.hub_artist_id)
     albums = [group[0] for group in groups.values()]
     # ownership of every track in one go, then back to its release
     flat = [t for a in albums for t in (a.tracks or [])]
@@ -852,6 +935,7 @@ async def _discography(s: AsyncSession, ref: str, user_id: int, progress: Source
     outs = await annotate_albums(s, [a.model_copy(update={"tracks": None}) for a in albums], user_id)
     for o, a, group in zip(outs, albums, groups.values(), strict=True):
         o.found_in = _album_sources(group)
+        o.catalog_unlisted = all(record.ref in unlisted for record in group)
         if a.tracks is not None:
             o.tracks = [next(told) for _ in a.tracks]
             owned = sum(1 for t in o.tracks if t.owned)
@@ -866,7 +950,8 @@ async def _discography(s: AsyncSession, ref: str, user_id: int, progress: Source
                              a.release_date.month if a.release_date else 0,
                              a.release_date.day if a.release_date else 0), reverse=True)
     return DiscographyOut(artist=profile, albums=outs, excluded=sum(len(namesakes.of(r)) for r in records),
-                          profiles=records, spotify_partial=partial, spotify_pending=pending)
+                          profiles=records, spotify_partial=partial, spotify_pending=pending, refreshing=refreshing,
+                          observed_at=observed_at)
 
 
 async def _release_record(
@@ -890,6 +975,12 @@ async def _release_record(
                     [registry.edition_snapshot(member) for member in members], row,
                     [ref for member in members for ref in refs.get(member.id, [])])
     saved = CatalogAlbum.model_validate(row.album_json) if row and row.album_json else None
+    if row and (saved is None or saved.tracks is None):
+        stored = list(await s.scalars(select(CatalogReleaseRef.album_json).where(
+            CatalogReleaseRef.release_id == row.id, CatalogReleaseRef.album_json.is_not(None),
+        ).order_by(CatalogReleaseRef.ref)))
+        if stored:
+            saved = CatalogAlbum.model_validate(max(stored, key=lambda a: len(a.get("tracks") or [])))
     external = await registry.refs(s, row.id) if row else ([ref] if local_id is None else [])
     matches = await release_matches.groups_for(s, external)
     group = next((matches[r] for r in external if r in matches), [])
@@ -1076,6 +1167,9 @@ async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: in
         root.id: _edition_out(out, root, [ref for row in (root, *members[root.id]) for ref in refs.get(row.id, [])])
         for root, out in zip(roots, annotated, strict=True)
     }
+    active = {album.release_id for album in albums if not album.catalog_unlisted}
+    for ident, card in cards.items():
+        card.catalog_unlisted = ident not in active
     out = []
     seen = set()
     for album in albums:
@@ -1122,27 +1216,57 @@ async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends
                             s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, int]:
     target = await _registered_edition(s, ref, user.id)
     source = await _registered_edition(s, body.source_ref, user.id)
+    target_id, undo = await merge_release_editions(s, user, target.id, source.id)
+    if "library" in undo:
+        await _after_edit(s, user, undo["album_id"])
+    return {"release_id": target_id}
+
+
+async def merge_release_editions(s: AsyncSession, user: User, target_id: int, source_id: int) -> tuple[int, dict]:
     await lock_library(s)
     await registry.lock_editions(s)
-    target = await registry.primary(s, await s.get_one(CatalogRelease, target.id, populate_existing=True))
-    source = await registry.primary(s, await s.get_one(CatalogRelease, source.id, populate_existing=True))
+    target = await registry.primary(s, await s.get_one(CatalogRelease, target_id, populate_existing=True))
+    source = await registry.primary(s, await s.get_one(CatalogRelease, source_id, populate_existing=True))
     if target.id == source.id:
-        return {"release_id": target.id}
+        return target.id, {}
     target_album = await access.need_own_album(s, user, target.album_id) if target.album_id is not None else None
     source_album = await access.need_own_album(s, user, source.album_id) if source.album_id is not None else None
     if source_album and target_album is None:
         target_album = await get_or_create_album(s, release_spec(registry.edition_snapshot(target), user))
         target.album_id = target_album.id
     if source_album and target_album and source_album.id != target_album.id:
-        await editor.merge_albums(s, [source_album.id], target_album)
+        record = await editor.join_albums(s, source_album, target_album)
         _, local = await registry.addresses(s, (), [target_album.id])
-        target_id = local[target_album.id]
-    else:
-        await registry.join_editions(s, source, target)
-        target_id = target.id
-    if source_album:
-        await _after_edit(s, user, target_album.id if target_album else None)
-    return {"release_id": target_id}
+        return local[target_album.id], {"library": record, "album_id": target_album.id}
+    old_album_id = source.album_id
+    children = await registry.join_editions(s, source, target)
+    return target.id, {"source": source.id, "target": target.id, "children": children, "source_album_id": old_album_id}
+
+
+async def part_release_editions(s: AsyncSession, user: User, undo: dict) -> bool:
+    await lock_library(s)
+    await registry.lock_editions(s)
+    if record := undo.get("library"):
+        expected = record["editions"]
+        row = await s.get(CatalogRelease, expected["source"], populate_existing=True)
+        if row is None or row.edition_of_id != expected["target"]:
+            raise ValueError("Слияние уже изменилось")
+        target = await access.need_own_album(s, user, undo["album_id"])
+        await editor.part_albums(s, target, record)
+        return True
+    target = await s.get(CatalogRelease, undo["target"], populate_existing=True)
+    source = await s.get(CatalogRelease, undo["source"], populate_existing=True)
+    if not target or not source or source.edition_of_id != target.id:
+        raise ValueError("Слияние уже изменилось")
+    if target.album_id is not None:
+        await access.need_own_album(s, user, target.album_id)
+    if undo["source_album_id"] is not None:
+        await access.need_own_album(s, user, undo["source_album_id"])
+    source.edition_of_id, source.album_id = None, undo["source_album_id"]
+    await s.execute(update(CatalogRelease).where(
+        CatalogRelease.id.in_(undo["children"]), CatalogRelease.edition_of_id == target.id,
+    ).values(edition_of_id=source.id))
+    return False
 
 
 async def editable_release(s: AsyncSession, ref: str) -> tuple[CatalogAlbum, Album | None]:

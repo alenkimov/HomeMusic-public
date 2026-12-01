@@ -21,6 +21,7 @@ from app.models import (
     Album,
     Artist,
     ArtistName,
+    CatalogRelease,
     Import,
     ImportItem,
     Lyrics,
@@ -33,8 +34,8 @@ from app.models import (
     User,
     utcnow,
 )
+from app.tidy import editions
 
-# the sections of the page, in its order («Альбомы» is the page of «Объединение альбомов», not proposals)
 SECTIONS = ("names", "twins", "versions", "artists", "albums", "lyrics", "imports")
 TITLES = {"names": "Названия", "twins": "Двойники", "versions": "Версии и дубли", "artists": "Исполнители", "albums": "Альбомы",
           "lyrics": "Тексты", "imports": "Импорт"}
@@ -630,6 +631,7 @@ class Kind:
 
 
 KINDS: dict[str, Kind] = {
+    "album_edition": Kind("albums", editions.now, editions.apply, editions.revert),
     "title": Kind("names", _name_now, _name_apply, _name_revert),  # a note in the name, by rule
     "cyrillic": Kind("names", _name_now, _name_apply, _name_revert),  # a Russian name in Latin letters, by the AI
     "version": Kind("versions", _version_now, _version_apply, _version_revert),
@@ -660,6 +662,12 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
         raise Changed("Это предложение уже решено")
     if p.kind in ("double", "listen", "version"):
         await _lock_current_comparison(s, p)
+    if p.kind == "album_edition":
+        from app.catalog.registry import lock_editions
+        from app.library.importer import lock_library
+
+        await lock_library(s)
+        await lock_editions(s)
     if not await holds(s, p):
         await s.delete(p)
         await s.flush()
@@ -821,9 +829,9 @@ async def drop_gone(s: AsyncSession) -> int:
     rows = list((await s.execute(select(TidyProposal).where(TidyProposal.state == "open"))).scalars())
     if not rows:
         return 0
-    models = {"track": Track, "album": Album, "artist": Artist}
+    models = {"track": Track, "album": Album, "artist": Artist, "release": CatalogRelease}
     others = {"double": ("track", "keep"), "listen": ("track", "keep"), "version": ("track", "of"), "artist": ("artist", "into"),
-              "twin": ("artist", "into")}
+              "twin": ("artist", "into"), "album_edition": ("release", "into")}
     wanted: dict[str, set[int]] = {k: set() for k in models}
     for p in rows:
         if p.subject_type in wanted:
@@ -843,7 +851,7 @@ async def drop_gone(s: AsyncSession) -> int:
         # two artists answered already in their window (joined, projects, two people), a transfer's match looked
         # over or given another file: a few rows each, so asked
         changed_files = p.kind in ("double", "listen") and compared_files(files, p.subject_id, other) != p.was_json
-        if gone or changed_files or (p.kind in ("artist", "import_match") and not await holds(s, p)):
+        if gone or changed_files or (p.kind in ("artist", "import_match", "album_edition") and not await holds(s, p)):
             await s.delete(p)
             n += 1
     if n:

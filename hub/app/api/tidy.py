@@ -26,7 +26,7 @@ from app.tidy import ai, kinds, scan
 router = APIRouter(prefix="/api/tidy", tags=["tidy"])
 SPOT_CHECK = 5  # decisions of the AI shown at a time to be looked over
 
-Section = Literal["names", "twins", "versions", "artists", "lyrics", "imports"]
+Section = Literal["names", "twins", "versions", "artists", "albums", "lyrics", "imports"]
 
 
 class TidySectionOut(BaseModel):
@@ -136,6 +136,8 @@ class AcceptSureOut(BaseModel):
 
 
 def _words(p: TidyProposal, show: dict[str, Any]) -> tuple[str, str]:
+    if p.kind == "album_edition":
+        return show["source_edition"]["title"], show["target_edition"]["title"]
     if p.kind in ("title", "cyrillic"):
         return p.was_json["name"], p.to_json["name"]
     if p.kind == "vtail":
@@ -328,7 +330,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         select(TidyProposal.section, func.count(TidyProposal.id), func.count(TidyProposal.id).filter(TidyProposal.sure))
         .where(TidyProposal.state == "open", _mine(user)).group_by(TidyProposal.section))).all()}
     albums = await split_waiting(s, user)
-    sections = [TidySectionOut(id=sec, title=kinds.TITLES[sec], count=albums if sec == "albums" else counts.get(sec, (0, 0))[0],
+    sections = [TidySectionOut(id=sec, title=kinds.TITLES[sec], count=counts.get(sec, (0, 0))[0] + (albums if sec == "albums" else 0),
                                sure=0 if sec == "albums" else counts.get(sec, (0, 0))[1]) for sec in kinds.SECTIONS]
     from datetime import timedelta
 

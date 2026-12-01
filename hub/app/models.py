@@ -194,6 +194,17 @@ class CatalogReleaseRef(Base):
 
     ref: Mapped[str] = mapped_column(String(128), primary_key=True)
     release_id: Mapped[int] = mapped_column(ForeignKey("catalog_releases.id", ondelete="CASCADE"), index=True)
+    album_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class ArtistCatalogRelease(Base):
+    __tablename__ = "artist_catalog_releases"
+
+    profile_ref: Mapped[str] = mapped_column(ForeignKey("artist_refs.ref", ondelete="CASCADE"), primary_key=True)
+    release_ref: Mapped[str] = mapped_column(ForeignKey("catalog_release_refs.ref", ondelete="CASCADE"), primary_key=True,
+                                            index=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    listed: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
 
 class Track(Base):
@@ -1464,6 +1475,7 @@ class Artist(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(300))
+    discography_refresh_after: Mapped[datetime | None] = mapped_column(DateTime)
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("artists.id", deferrable=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

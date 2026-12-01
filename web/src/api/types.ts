@@ -283,6 +283,7 @@ export interface TrackOut extends CatalogTrack {
 }
 
 export interface AlbumOut extends CatalogAlbum {
+  catalog_unlisted?: boolean;
   release_id?: number | null;
   hub_artist_id?: number | null;
   hub_artist_ids?: (number | null)[];
@@ -1044,6 +1045,8 @@ export interface NdArtistOut {
 export interface DiscographyOut {
   spotify_partial?: boolean;
   spotify_pending?: boolean;
+  refreshing?: boolean;
+  observed_at?: string | null;
   artist: CatalogArtist;
   albums: AlbumOut[];
   /** releases said to be a namesake's: not among `albums` */
@@ -1873,7 +1876,7 @@ export interface DownloadsOverviewOut {
 // --- «Наведение порядка» (hub/app/api/tidy.py) ------------------------------------------------------------------
 
 export type TidySectionId = 'names' | 'twins' | 'versions' | 'artists' | 'albums' | 'lyrics' | 'imports';
-export type TidyProposalSection = Exclude<TidySectionId, 'albums'>;
+export type TidyProposalSection = TidySectionId;
 
 export interface TidySectionOut {
   id: TidySectionId;
@@ -1956,6 +1959,8 @@ export interface TwinCase {
 }
 
 export interface TidyShow {
+  source_edition?: TidyEdition;
+  target_edition?: TidyEdition;
   /** The choice made on a card that offered several ways to resolve a pair. */
   answer?: 'project' | 'duplicate' | 'different_song';
   /** a transfer's match: the service it came from, the song as it named it, the transfer's row */
@@ -2012,11 +2017,20 @@ export interface TidyShow {
   into_picture?: string | null;
 }
 
+interface TidyEdition {
+  id: number;
+  title: string;
+  artist: string;
+  source: CatalogSource;
+  cover?: string | null;
+  tracks: number;
+}
+
 export interface TidyProposalOut {
   id: number;
-  kind: 'title' | 'cyrillic' | 'version' | 'double' | 'listen' | 'artist' | 'twin' | 'profile' | 'vtail' | 'lyrics' | 'uncensor' | 'import_match';
+  kind: 'title' | 'cyrillic' | 'version' | 'double' | 'listen' | 'artist' | 'twin' | 'profile' | 'vtail' | 'lyrics' | 'uncensor' | 'import_match' | 'album_edition';
   section: TidyProposalSection;
-  subject_type: 'track' | 'album' | 'artist';
+  subject_type: 'track' | 'album' | 'artist' | 'release';
   subject_id: number;
   was: string;
   to: string;

@@ -9,8 +9,10 @@ const albumServices: Partial<Record<CatalogSource, string>> = {
   dz: 'deezer', sp: 'spotify', ym: 'yandex', hm: 'hitmoz', mb: 'musicbrainz', nd: 'library',
 };
 
+export const catalogService = (source: CatalogSource) => albumServices[source];
+
 export function AlbumSourceMarks({ album, className }: { album: AlbumOut; className?: string }) {
-  const main = albumServices[album.source];
+  const main = catalogService(album.source);
   const services = album.found_in?.length ? album.found_in : main ? [main] : [];
   return <CatalogSourceMarks services={services} label="Источники релиза" className={className} />;
 }

@@ -8,6 +8,7 @@ import { Badge, cx } from './ui';
 
 /** What each kind offers, in a few words: the head of a mark's card. */
 export const KIND_TITLE: Record<TidyProposalOut['kind'], string> = {
+  album_edition: 'Издания одного релиза',
   title: 'Лишнее в названии',
   cyrillic: 'Название кириллицей',
   version: 'Версия песни',
