@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from app.catalog import corrections
+from app.catalog import corrections, release_matches
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.yandex_catalog import album_of
 from app.db import session_scope
@@ -63,3 +63,19 @@ async def test_external_tracklist_patches_only_the_remix_slot_and_pins_the_recor
         assert queried == ["sp:album"]
         saved = await s.scalar(select(CatalogCorrection))
         assert saved.before == "Wanderlust"
+
+
+async def test_confirmed_edition_allows_a_second_of_rounding_without_cover():
+    def edition(source, last_duration):
+        songs = [CatalogTrack(ref=f"{source}:{i}", source=source, id=str(i), title=f"Song {i}",
+                              artist="The Weeknd", duration_s=last_duration if i == 9 else 210 + i, track_no=i)
+                 for i in range(1, 10)]
+        return CatalogAlbum(ref=f"{source}:album", source=source, id="album", title="Starboy (Deluxe)",
+                            artist="The Weeknd", release_date=date(2023, 3, 14), nb_tracks=9, tracks=songs)
+
+    async def no_cover(_album):
+        return None
+
+    spotify = edition("sp", 221)
+    assert await release_matches._same_numbered_edition(spotify, edition("ym", 222), no_cover)
+    assert not await release_matches._same_numbered_edition(spotify, edition("ym", 223), no_cover)

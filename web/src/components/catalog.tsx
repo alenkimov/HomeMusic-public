@@ -375,6 +375,7 @@ export function TrackRow({
       </span>
     ) : null;
   const nameClass = cx('min-w-0 text-[15px]', !releaseFeed && 'truncate', titleColor);
+  const correctionMark = track.corrections?.length ? <CatalogCorrectionMark corrections={track.corrections} /> : null;
   const names = (sub: ReactNode, separateAction = false) => (
     <span className="block min-w-0 flex-1">
       <span className="flex min-w-0 items-center gap-1.5">
@@ -388,7 +389,7 @@ export function TrackRow({
         ) : (
           <span className={nameClass}>{trackName}</span>
         )}
-        <CatalogCorrectionMark corrections={track.corrections} />
+        {correctionMark}
       </span>
       <span className={cx('flex items-center gap-1.5 text-[13px]', needsFile ? 'text-dim' : 'text-muted')}>
         <KeptMark refId={track.ref} />
@@ -494,6 +495,7 @@ export function TrackRow({
           <span className="block min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-1">
               {tap(cx('min-w-0 truncate text-left text-[15px]', titleColor), trackName)}
+              {correctionMark}
             </span>
             <span className="flex items-center gap-1.5 text-[13px] text-muted">
               <KeptMark refId={track.ref} />
@@ -602,7 +604,7 @@ export function TrackRow({
               {tap('flex min-h-11 shrink-0 items-center gap-2 rounded-md', lead(desktop), false)}
               {names(artistLinks(), true)}
             </>
-          ) : sourceMarks ? (
+          ) : (sourceMarks || correctionMark) ? (
             <div className="flex min-w-0 flex-1 items-center gap-3 py-2 text-left" onClick={openTrack}>
               {(showCover || number !== undefined) && tap('flex shrink-0 items-center gap-3', lead(false))}
               {names(artistLine, true)}

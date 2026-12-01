@@ -278,7 +278,8 @@ async def _same_numbered_edition(
     if not same_day or (a.release_date.month == a.release_date.day == 1):
         return False
     return (same_titles and len(set(titles) - {""}) >= 8
-            and all(left.duration_s and left.duration_s == right.duration_s for left, right in pairs))
+            and all(left.duration_s and right.duration_s and abs(left.duration_s - right.duration_s) <= 1
+                    for left, right in pairs))
 
 
 async def consolidate(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False) -> bool:
