@@ -443,11 +443,7 @@ function hardPause(a: HTMLAudioElement) {
   applyVolume();
 }
 
-const isIPhoneWebKit = /\biPhone\b/.test(navigator.userAgent) && /AppleWebKit/.test(navigator.userAgent);
-
 function makeAudio(): HTMLAudioElement {
-  const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
-  if (audioSession) audioSession.type = 'playback';
   const a = new Audio();
   a.preload = 'auto';
   a.volume = state.volume;
@@ -481,15 +477,9 @@ function makeAudio(): HTMLAudioElement {
   });
   // Pauses from outside (audio focus, lock screen); switching tracks also fires one, during 'resolving'.
   a.addEventListener('pause', () => {
-    if (a !== audio || !a.paused) return;
+    if (a !== audio) return;
     suspendClock();
-    if (!a.ended && (state.phase === 'playing' || state.phase === 'loading')) {
-      if (isIPhoneWebKit) {
-        cancelManualOpening();
-        cancelPendingPlayback();
-      }
-      set({ phase: 'paused' });
-    }
+    if (!a.ended && (state.phase === 'playing' || state.phase === 'loading')) set({ phase: 'paused' });
   });
   a.addEventListener('ended', () => {
     if (a !== audio) return;
@@ -1792,10 +1782,8 @@ function mediaSession(track: ListenTrack) {
     artwork: track.cover_url ? [{ src: imageUrl(track.cover_url), sizes: '500x500' }] : [],
   });
   try {
-    if (!isIPhoneWebKit) {
-      ms.setActionHandler('play', resume);
-      ms.setActionHandler('pause', pause);
-    }
+    ms.setActionHandler('play', resume);
+    ms.setActionHandler('pause', pause);
     ms.setActionHandler('seekto', (d) => d.seekTime !== undefined && seek(d.seekTime));
     ms.setActionHandler('nexttrack', hasNext(state) || state.repeat === 'all' ? () => void next() : null);
     ms.setActionHandler('previoustrack', prev);
