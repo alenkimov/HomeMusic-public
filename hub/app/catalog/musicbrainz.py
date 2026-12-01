@@ -136,3 +136,22 @@ class MusicBrainzClient:
 
         rows = await cached(_key("mb:artists", limit, q), TTL_S, produce)
         return [CatalogArtist.model_validate(x) for x in rows]
+
+    async def editions(self, artist: str, album: str, tracks: int, upc: str | None = None) -> list[dict]:
+        async def read() -> list[dict]:
+            title = f'release:"{_esc(album)}" AND artist:"{_esc(artist)}" AND tracks:{tracks}'
+            query = f'({title}) OR barcode:"{_esc(upc)}"' if upc else title
+            found = (await self._search("release", query, 8)).get("releases") or []
+            found.sort(key=lambda item: (item.get("barcode") != upc or not upc, -int(item.get("score") or 0)))
+            out = []
+            for item in [r for r in found if r.get("status") == "Official"][:4]:
+                resp = await request_with_backoff(
+                    self._client, "GET", f"{BASE_URL}/release/{item['id']}", limiter=self._limiter,
+                    params={"inc": "recordings+isrcs+artist-credits+release-groups", "fmt": "json"},
+                )
+                if resp.status_code != 200:
+                    raise MusicBrainzError(f"MB release lookup -> HTTP {resp.status_code}")
+                out.append(resp.json())
+            return out
+
+        return await cached(_key("mb:editions", artist, album, tracks, upc), TTL_S, read)

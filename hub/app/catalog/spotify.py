@@ -134,10 +134,12 @@ def _album(row: Any, artist: CatalogArtist | None = None) -> CatalogAlbum:
     names = _credits(row) or ([(artist.name, artist.ref)] if artist else [])
     dt, year = _date(getattr(row, "date", None))
     kind = {"SINGLE": "single", "EP": "ep", "COMPILATION": "compile"}.get((row.type or "").upper(), "album")
+    observed_date = getattr(row, "date", None)
     return CatalogAlbum(ref=f"sp:{id_}", source="sp", id=id_, title=row.name,
                         artist=names[0][0] if names else "", artist_ref=names[0][1] if names else None,
                         artists=[n for n, _ in names], artist_refs=[r for _, r in names], record_type=kind,
-                        release_date=dt, year=year, cover_url=_image(row.cover_art),
+                        release_date=dt, year=year, release_month=getattr(observed_date, "month", None),
+                        cover_url=_image(row.cover_art),
                         cover_small_url=_image(row.cover_art, 240),
                         nb_tracks=getattr(getattr(row, "tracks_v2", None), "total_count", None))
 

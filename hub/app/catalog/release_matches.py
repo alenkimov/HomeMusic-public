@@ -272,6 +272,9 @@ async def _same_numbered_edition(
     left_cover, right_cover = await asyncio.gather(cover(a), cover(b))
     if left_cover and right_cover:
         return same_picture(left_cover, right_cover)
+    if same_titles and any(left.verified_audio_ref == right.ref or right.verified_audio_ref == left.ref
+                           for left, right in pairs):
+        return True
     if not same_day or (a.release_date.month == a.release_date.day == 1):
         return False
     return (same_titles and len(set(titles) - {""}) >= 8
@@ -428,6 +431,12 @@ async def _save(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlbum]])
             changed[group[0].ref] = group
             saved.update((item.ref, group) for item in group)
         for ref, group in changed.items():
+            decorated = {a.ref for a in group if a.corrections or any(t.corrections for t in a.tracks or [])}
+            if decorated:
+                snapshots = dict((await s.execute(select(CatalogReleaseRef.ref, CatalogReleaseRef.album_json).where(
+                    CatalogReleaseRef.ref.in_(decorated), CatalogReleaseRef.album_json.is_not(None),
+                ))).all())
+                group = [CatalogAlbum.model_validate(snapshots[a.ref]) if a.ref in snapshots else a for a in group]
             stmt = insert(CatalogReleaseMatch)
             await s.execute(stmt.on_conflict_do_update(
                 index_elements=[CatalogReleaseMatch.ref],

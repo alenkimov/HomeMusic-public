@@ -207,6 +207,22 @@ class ArtistCatalogRelease(Base):
     listed: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
 
+class CatalogCorrection(Base):
+    __tablename__ = "catalog_corrections"
+    ref: Mapped[str] = mapped_column(String(128), primary_key=True)
+    field: Mapped[str] = mapped_column(String(32), primary_key=True)
+    before: Mapped[str] = mapped_column(Text)
+    value: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(32))
+    url: Mapped[str] = mapped_column(Text)
+    audio_ref: Mapped[str | None] = mapped_column(String(128))
+    original_date: Mapped[str | None] = mapped_column(String(10))
+    by: Mapped[str] = mapped_column(String(12), default="rule")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Track(Base):
     """A song the Hub knows (ARCHITECTURE.md). It can have zero or more `TrackFile` rows. The main file plays."""
 

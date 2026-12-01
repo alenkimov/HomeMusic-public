@@ -48,6 +48,23 @@ class CatalogArtist(BaseModel):
     banner_url: str | None = None
 
 
+class ReleaseDate(BaseModel):
+    year: int
+    month: int | None = None
+    day: int | None = None
+
+
+class CatalogCorrectionOut(BaseModel):
+    ref: str
+    field: Literal["edition_date", "track_title"]
+    before: str
+    value: str
+    reason: str
+    source: str
+    url: str
+    by: Literal["rule", "ai", "user"] = "rule"
+
+
 class CatalogTrack(BaseModel):
     ref: str
     source: Source
@@ -74,6 +91,8 @@ class CatalogTrack(BaseModel):
     rank: int | None = None  # Deezer popularity (mixes score with it)
     spotify_id: str | None = None
     spotify_plays: int | None = None
+    corrections: list[CatalogCorrectionOut] = []
+    verified_audio_ref: str | None = None
 
 
 class CatalogAlbum(BaseModel):
@@ -91,6 +110,9 @@ class CatalogAlbum(BaseModel):
     record_type: RecordType = "album"
     release_date: date | None = None
     year: int | None = None
+    release_month: int | None = None
+    original_release: ReleaseDate | None = None
+    source_year: int | None = None
     cover_url: str | None = None  # largest (Deezer cover_xl, 1000px)
     cover_small_url: str | None = None
     nb_tracks: int | None = None
@@ -98,6 +120,7 @@ class CatalogAlbum(BaseModel):
     upc: str | None = None
     genre: str | None = None
     tracks: list[CatalogTrack] | None = None  # filled by get_album
+    corrections: list[CatalogCorrectionOut] = []
 
 
 class ArtistPage(BaseModel):

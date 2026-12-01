@@ -15,7 +15,15 @@ from datetime import date
 from typing import Any
 
 from app.catalog.cache import cached
-from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogNotFound, CatalogTrack, SearchResults
+from app.catalog.models import (
+    ArtistPage,
+    CatalogAlbum,
+    CatalogArtist,
+    CatalogNotFound,
+    CatalogTrack,
+    ReleaseDate,
+    SearchResults,
+)
 from app.catalog.yandex import yandex_client, yandex_track_row
 from app.integrations import shared_search_credential
 
@@ -45,14 +53,12 @@ def _named(title: str | None, version: str | None) -> str:
 
 
 def _released(a: Any) -> tuple[date | None, int | None]:
-    """(the day, the year) of a release. Yandex's day is often the day a reissue came out, its year — the year of
-    the music: the day is kept only where the two agree."""
     year = getattr(a, "year", None)
     try:
         day = date.fromisoformat(str(getattr(a, "release_date", None) or "")[:10])
     except ValueError:
         day = None
-    return (day if day and (not year or day.year == year) else None), year or (day.year if day else None)
+    return day, day.year if day else year
 
 
 def artist_of(a: Any) -> CatalogArtist:
@@ -66,12 +72,17 @@ def artist_of(a: Any) -> CatalogArtist:
 def album_of(a: Any, tracks: list[CatalogTrack] | None = None) -> CatalogAlbum:
     who = [x for x in (a.artists or []) if getattr(x, "name", None)]
     day, year = _released(a)
+    source_year = getattr(a, "year", None)
+    original = getattr(a, "original_release_year", None)
+    if original is None and day and source_year and day.year > source_year:
+        original = source_year
     uri = getattr(a, "cover_uri", None)
     return CatalogAlbum(
         ref=_ref(a.id), source=SOURCE, id=str(a.id), title=_named(a.title, getattr(a, "version", None)),
         artist=who[0].name if who else "", artist_ref=_ref(who[0].id) if who else None,
         artists=[x.name for x in who], artist_refs=[_ref(x.id) for x in who],
         record_type=RECORD_TYPES.get(getattr(a, "type", None) or "", "album"), release_date=day, year=year,
+        original_release=ReleaseDate(year=original) if original else None, source_year=source_year,
         cover_url=_img(uri, COVER), cover_small_url=_img(uri, COVER_SMALL), nb_tracks=getattr(a, "track_count", None),
         explicit=getattr(a, "content_warning", None) == "explicit" or None, genre=getattr(a, "genre", None),
         tracks=tracks)
@@ -204,7 +215,7 @@ class YandexCatalog:
             tracks = [x for vol in (a.volumes or []) for t in vol if (x := track_of(t, a)) is not None]
             return album_of(a, tracks).model_dump(mode="json")
 
-        return CatalogAlbum.model_validate(await cached(f"ym:album:{album_id}", TTL_S, lambda: self._call(read)))
+        return CatalogAlbum.model_validate(await cached(f"ym:album2:{album_id}", TTL_S, lambda: self._call(read)))
 
     async def get_track(self, track_id: str | int) -> CatalogTrack:
         track_id = str(track_id)

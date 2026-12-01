@@ -910,6 +910,10 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
                 from app.errors import explain, service_of_ref
 
                 raise ListenError(502, str(explain(e, service_of_ref(external)))) from e
+    from app.catalog import corrections
+
+    async with session_scope() as s:
+        t = (await corrections.tracks(s, [t]))[0]
     q = query_from_track(t)
     query = {**q.model_dump(), "catalog_ref": t.ref}
     # An owned song never waits for optional album/name metadata from external services.

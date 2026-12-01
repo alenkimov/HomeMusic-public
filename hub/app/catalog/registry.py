@@ -114,7 +114,9 @@ def edition_snapshot(row: CatalogRelease) -> CatalogAlbum:
 
 
 async def combined_edition(s: AsyncSession, rows: list[CatalogRelease]) -> CatalogAlbum:
-    head, *rest = [edition_snapshot(row) for row in rows]
+    from app.catalog import corrections
+
+    head, *rest = await corrections.albums(s, [edition_snapshot(row) for row in rows])
     library = await library_album(s, rows[0].album_id) if rows[0].album_id is not None else None
     records = [record for record in [head, *rest] if record.source != "nd"]
     if library:

@@ -201,7 +201,9 @@ async def annotate_tracks(
     tracks = list(tracks)
     if not tracks:
         return []
-    from app.catalog import registry
+    from app.catalog import corrections, registry
+
+    tracks = await corrections.tracks(s, tracks)
 
     internal = {t.ref: ident for t in tracks if t.ref.startswith("lib:")
                 and (ident := registry.numeric_id(t.ref[4:])) is not None}
@@ -276,6 +278,8 @@ async def annotate_tracks(
         if hit is not None:
             o.library_track_id = hit.id  # the Hub knows the song; whether it has a file is `owned`
             put_right(o, hit)
+            if hit.renamed_at is not None:
+                o.corrections = []
             if not (o.cover_url or o.cover_small_url):
                 cover_pairs.append((o, hit))
             artists.put_track_credits(o, hit, credits.get(hit.id, []))
@@ -342,11 +346,14 @@ async def annotate_albums(
         else:
             unnamed.setdefault(k, local)
 
-    from app.catalog import registry, release_matches
+    from app.catalog import corrections, registry, release_matches
     from app.library import album_names, artists
     from app.models import CatalogRelease, CatalogReleaseRef
 
     confirmed = await release_matches.groups_for(s, (a.ref for a in albums))
+    peers = {a.ref: a for group in confirmed.values() for a in group}
+    fixed_peers = {a.ref: a for a in await corrections.albums(s, peers.values())}
+    albums = await corrections.albums(s, albums)
     album_refs = {a.ref for a in albums} | set(confirmed)
     release_by_ref, release_by_album = await registry.addresses(s, album_refs, by_id)
     saved_ref = Track.catalog["album_ref"].as_string()
@@ -376,6 +383,12 @@ async def annotate_albums(
         artists.put_right(o, spelt)
         k = _album_key(a.artist, a.title)
         group = confirmed.get(a.ref, [a])
+        related = [fixed_peers[row.ref] for row in group if row.ref in fixed_peers]
+        original_dates = {x.original_release.model_dump_json(): x.original_release for x in related if x.original_release}
+        if o.original_release is None and len(original_dates) == 1:
+            o.original_release = next(iter(original_dates.values()))
+        if not o.corrections:
+            o.corrections = next((x.corrections for x in related if x.corrections and x.release_date == a.release_date), [])
         local = by_deezer.get(a.id) if a.source == "dz" else None
         if a.ref.startswith("lib:") and (aid := registry.numeric_id(a.ref[4:])) in by_id:
             local = by_id[aid][0]
@@ -436,4 +449,4 @@ async def annotate_albums(
     return out
 
 
-__all__ = ["ACTIVE_STATUSES", "_dz_id", "annotate_albums", "annotate_tracks", "find_owned", "quiet"]
+__all__ = ["ACTIVE_STATUSES", "annotate_albums", "annotate_tracks", "find_owned", "quiet"]

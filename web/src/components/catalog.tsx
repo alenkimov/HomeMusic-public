@@ -1,4 +1,5 @@
 import { TrackTitle } from './TrackTitle';
+import { CatalogCorrectionMark } from './CatalogCorrectionMark';
 import { titleWithVersion, useVersionLabel } from '../lib/versionLabels';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useOfHiddenArtist } from '../lib/dislikes';
@@ -387,6 +388,7 @@ export function TrackRow({
         ) : (
           <span className={nameClass}>{trackName}</span>
         )}
+        <CatalogCorrectionMark corrections={track.corrections} />
       </span>
       <span className={cx('flex items-center gap-1.5 text-[13px]', needsFile ? 'text-dim' : 'text-muted')}>
         <KeptMark refId={track.ref} />

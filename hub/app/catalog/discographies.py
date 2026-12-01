@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
-from app.catalog import namesakes, registry
+from app.catalog import corrections, namesakes, registry
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist
 from app.db import session_scope
 from app.jobs.queue import enqueue, handler
@@ -75,7 +75,8 @@ def _snapshot(album: CatalogAlbum, previous: dict | None) -> dict:
     if previous and previous.get("tracks") and (not tracks or (expected and len(tracks) < expected)):
         record["tracks"] = previous["tracks"]
         record["nb_tracks"] = expected or previous.get("nb_tracks")
-    for key in ("artist_ref", "cover_url", "cover_small_url", "release_date", "year", "upc", "explicit", "genre", "nb_tracks"):
+    for key in ("artist_ref", "cover_url", "cover_small_url", "release_date", "release_month", "original_release",
+                "source_year", "year", "upc", "explicit", "genre", "nb_tracks"):
         if previous and record[key] is None:
             record[key] = previous.get(key)
     for key in ("artists", "artist_refs", "alternate_titles"):
@@ -88,6 +89,7 @@ async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict
                complete: set[str], *, summary: bool = False) -> None:
     albums = {album.ref: album for album in albums}
     await registry.lock_editions(s)
+    await corrections.observe_dates(s, albums.values())
     entries = {row.ref: row for row in await s.scalars(
         select(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(albums))
     )}

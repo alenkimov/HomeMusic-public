@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import namesakes, release_matches
+from app.catalog import corrections, namesakes, release_matches
 from app.catalog.identity import edition_pairs, edition_version
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.matching.normalize import normalize_title, version_kind
@@ -66,7 +66,7 @@ def _part(album: CatalogAlbum, ident: int) -> dict:
             "cover": album.cover_small_url or album.cover_url, "tracks": len(_tracklist(album))}
 
 
-async def _records(s: AsyncSession, artist_id: int, ids: set[int] | None = None) -> dict[int, list[CatalogAlbum]]:
+async def _records(s: AsyncSession, artist_id: int, ids: set[int] | None = None, *, raw: bool = False) -> dict[int, list[CatalogAlbum]]:
     profiles = set(await s.scalars(select(ArtistRef.ref).where(ArtistRef.artist_id == artist_id)))
     query = (
         select(ArtistCatalogRelease.profile_ref, CatalogRelease.id, CatalogReleaseRef.album_json)
@@ -85,7 +85,10 @@ async def _records(s: AsyncSession, artist_id: int, ids: set[int] | None = None)
                 and _tracklist(album)):
             albums.setdefault(ident, []).append(album)
             seen.add(album.ref)
-    return albums
+    if raw:
+        return albums
+    fixed = iter(await corrections.albums(s, (album for copies in albums.values() for album in copies)))
+    return {ident: [next(fixed) for _ in copies] for ident, copies in albums.items()}
 
 
 def _warning(album: CatalogAlbum, siblings: list[CatalogAlbum]) -> str | None:
@@ -107,6 +110,14 @@ def _warning(album: CatalogAlbum, siblings: list[CatalogAlbum]) -> str | None:
 async def offer_for_artist(s: AsyncSession, artist_id: int, *, fetch_covers: bool = False) -> int:
     from app.tidy.kinds import offer
 
+    if fetch_covers:
+        from app import listen
+
+        raw = await _records(s, artist_id, raw=True)
+        changed = await corrections.reconcile(s, [a for copies in raw.values() for a in copies])
+        await s.commit()
+        for ref in changed:
+            await listen.forget(ref)
     records = await _records(s, artist_id)
     if await release_matches.consolidate(s, records, fetch_covers=fetch_covers):
         records = await _records(s, artist_id)

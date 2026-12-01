@@ -116,6 +116,15 @@ _TASKS: dict[str, dict[str, Any]] = {
         ),
         "fields": {"label": {"type": "string", "description": "what the version is («Sped Up»)"}},
     },
+    "catalog_version": {
+        "prompt": (
+            "Each item has an album, a track position and numbered names from structured release catalogs. "
+            "If these names describe the same version and one is more precise, give its number as choice. "
+            "For example, 'Remix' and 'Pharrell Remix' can describe the same version. "
+            "Leave the item out when there are competing versions or the names don't support a choice."
+        ),
+        "fields": {"choice": {"type": "integer"}},
+    },
     "vtail": {
         "prompt": (
             "Each item is a track: `title`, `artist`, and `tail` — what ends its name in brackets or after a dash. "

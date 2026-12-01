@@ -38,6 +38,11 @@ confirmed copies of an edition, including copies from the same provider, before 
 tracks in order, at most once per edition. Additional recordings remain in the combined tracklist and each
 edition retains its own catalog records and tracklist.
 
+An edition keeps its date and the first release separately. For disputed metadata the background worker reads
+MusicBrainz and iTunes, aligns the tracklists, and stores supported corrections with their evidence in
+`catalog_corrections`. The catalog snapshots are retained. The API overlays the corrections and playback uses
+the verified catalog recording when one was identified.
+
 The mirror to Navidrome reads back before it writes: a song added or removed in another app is merged into the
 Hub's playlist, then the Hub's order is written. The Hub wins a conflict, but nothing done elsewhere is lost.
 

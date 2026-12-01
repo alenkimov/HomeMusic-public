@@ -129,6 +129,23 @@ export type CatalogSource = 'dz' | 'ym' | 'sp' | 'hm' | 'mb' | 'nd' | 'file';
 export type RecordType = 'album' | 'single' | 'ep' | 'compile';
 export type OwnedStatus = 'full' | 'partial' | 'none';
 
+export interface CatalogCorrection {
+  ref: string;
+  field: 'edition_date' | 'track_title';
+  before: string;
+  value: string;
+  reason: string;
+  source: string;
+  url: string;
+  by: 'rule' | 'ai' | 'user';
+}
+
+export interface ReleaseDate {
+  year: number;
+  month?: number | null;
+  day?: number | null;
+}
+
 export interface CatalogArtist {
   hub_artist_id?: number | null;
   ref: string;
@@ -170,6 +187,7 @@ export interface CatalogTrack {
   rank?: number | null;
   spotify_id?: string | null;
   spotify_plays?: number | null;
+  corrections?: CatalogCorrection[];
 }
 
 export interface TrackAudience {
@@ -199,6 +217,9 @@ export interface CatalogAlbum {
   record_type: RecordType;
   release_date?: ISODate | null;
   year?: number | null;
+  release_month?: number | null;
+  original_release?: ReleaseDate | null;
+  corrections?: CatalogCorrection[];
   cover_url?: string | null;
   cover_small_url?: string | null;
   nb_tracks?: number | null;

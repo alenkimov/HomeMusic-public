@@ -38,10 +38,11 @@ def test_a_track_is_named_as_yandex_names_it():
     assert ym.track_of(track(type="podcast-episode")) is None
 
 
-def test_a_release_keeps_the_year_of_the_music_not_the_day_of_a_reissue():
+def test_a_release_keeps_the_year_of_the_music_and_the_day_of_a_reissue():
     a = ym.album_of(album())
     assert isinstance(a, CatalogAlbum)
-    assert (a.ref, a.record_type, a.year, a.release_date) == ("ym:7", "album", 1999, None)
+    assert (a.ref, a.record_type, a.year, a.release_date.isoformat()) == ("ym:7", "album", 2023, "2023-12-30")
+    assert a.original_release.year == a.source_year == 1999
     assert (a.artist, a.artist_ref) == ("Король и Шут", "ym:1")
     b = ym.album_of(album(type="single", year=2023))
     assert (b.record_type, b.release_date.isoformat()) == ("single", "2023-12-30")

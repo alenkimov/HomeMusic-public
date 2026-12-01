@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { AlbumEdit } from '../components/AlbumEdit';
 import { AlbumEditions } from '../components/AlbumEditions';
+import { CatalogCorrectionMark } from '../components/CatalogCorrectionMark';
 import { AlbumArtists } from '../components/ArtistsEdit';
 import { TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
 import { ContextMenu, useContextMenu } from '../components/ContextMenu';
@@ -155,6 +156,7 @@ export function AlbumPage({ refId }: { refId: string }) {
         artists={(album.artists?.length ? album.artists.map((name, i) => ({ name, ref: album.artist_refs?.[i], id: album.hub_artist_ids?.[i] })) : [{ name: album.artist, ref: album.artist_ref, id: album.hub_artist_id }])
           .map((a) => ({ name: a.name, to: a.ref || a.id ? artistPath({ ref: a.ref ?? '', hub_artist_id: a.id }) : null, id: a.id, photo: a.id ? String(a.id) : a.ref }))}
         facts={facts}
+        yearMark={<CatalogCorrectionMark corrections={album.corrections} original={album.original_release} />}
         afterFacts={editionCount > 1 && <button type="button" onClick={() => setEditionsOpen(true)}
           className="ml-1 rounded-full border border-current px-2.5 py-0.5 text-xs font-medium text-fg hover:bg-fg/10">
           {editionCount} {plural(editionCount, ['издание', 'издания', 'изданий'])}

@@ -422,6 +422,13 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
         return
     q = TrackQuery(**qj["query"])
     meta: dict[str, Any] = dict(qj.get("meta") or {})
+    if not chosen and (ref := meta.get("track_ref") or (f"lib:{meta['track_id']}" if meta.get("track_id") else None)):
+        from app.catalog import corrections
+
+        async with session_scope() as s:
+            q = await corrections.query(s, ref, q)
+        if meta.get("title") == qj["query"]["title"]:
+            meta["title"] = q.title
     pick_only = bool(qj.get("pick_only"))
     await step(item_id, "info", "Ещё одна попытка" if again else f"Запрос{origin}: {q.artist} — {q.title}{_mmss(q.duration_s)}")
 
@@ -1158,19 +1165,21 @@ async def create_items(
 
 
 def query_from_track(t: CatalogTrack) -> TrackQuery:
+    audio_ref = t.verified_audio_ref or t.ref
     return TrackQuery(artist=t.artist, title=t.title, album=t.album_title, duration_s=t.duration_s, isrc=t.isrc,
-                      explicit=t.explicit, yandex_id=t.id if t.source == "ym" else None)
+                      explicit=t.explicit, yandex_id=audio_ref[3:] if audio_ref.startswith("ym:") else None)
 
 
 async def get_catalog_album(ref: str) -> CatalogAlbum:
     from fastapi import HTTPException
 
     from app.api.catalog import _release_record
+    from app.catalog import corrections
 
     try:
         async with session_scope() as s:
             album, _, _, _ = await _release_record(s, ref, credited=False)
-            return album
+            return (await corrections.albums(s, [album]))[0]
     except HTTPException as error:
         if error.status_code == 404:
             raise CatalogNotFound(ref) from error
