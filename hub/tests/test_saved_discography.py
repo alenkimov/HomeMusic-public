@@ -184,12 +184,14 @@ async def test_album_questions_reconcile_provider_copies_and_count_one_question_
     copy = release("main-copy", "Album", ("One", "Two"))
     short = release("short", "Album (Deluxe)", ("One", "Two", "Bonus"))
     short_copy = release("short-copy", "Album (Deluxe)", ("One", "Two", "Bonus"))
-    long = release("long", "Album (Deluxe)", ("One", "Two", "Bonus", "Another bonus"))
-    records = [main, copy, short, short_copy, long]
+    long = release("long", "Album (Deluxe)", ("One", "Two", *(f"Bonus {i}" for i in range(1, 9))))
+    long_copy = release("long-copy", long.title, [t.title for t in long.tracks])
+    records = [main, copy, short, short_copy, long, long_copy]
     for record in records:
         record.release_date = date(2026, 9, 21)
         record.cover_url = "https://i.scdn.co/image/front"
     copy.release_date = date(2026, 9, 22)
+    long_copy.cover_url = None
     async with session_scope() as s:
         who = await artists.who(s, PROFILE.name, PROFILE.ref)
         await discographies.save(s, records, {PROFILE.ref: {album.ref for album in records}}, set())
@@ -199,10 +201,11 @@ async def test_album_questions_reconcile_provider_copies_and_count_one_question_
         assert (await registry.by_address(s, copy.ref)).id == primary
         assert (await registry.by_address(s, str(old_main))).id == primary
         assert (await registry.by_address(s, short_copy.ref)).id == (await registry.by_address(s, short.ref)).id
+        assert (await registry.by_address(s, long_copy.ref)).id == (await registry.by_address(s, long.ref)).id
     c = env["client"]
     overview = await c.get("/api/tidy")
     assert next(row for row in overview.json()["sections"] if row["id"] == "albums")["count"] == 1
     proposals = (await c.get("/api/tidy/proposals", params={"section": "albums"})).json()
     assert {row["show"]["target_edition"]["id"] for row in proposals} == {primary}
-    assert {row["show"]["source_edition"]["tracks"] for row in proposals} == {3, 4}
+    assert {row["show"]["source_edition"]["tracks"] for row in proposals} == {3, 10}
     assert all(len(row["show"]["target_edition"]["links"]) == 2 for row in proposals)

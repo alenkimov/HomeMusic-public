@@ -259,15 +259,23 @@ async def _same_numbered_edition(
         return False
     if judge(metadata + tracks, BANDS).one:
         return True
-    same_titles = all(normalize_title(left.title).text == normalize_title(right.title).text
-                      for left, right in zip(_ordered(a), _ordered(b), strict=True))
-    if not same_titles and not any(clue.kind == "day" and not clue.veto for clue in metadata):
+    pairs = list(zip(_ordered(a), _ordered(b), strict=True))
+    titles = [normalize_title(left.title).text for left, _ in pairs]
+    same_titles = titles == [normalize_title(right.title).text for _, right in pairs]
+    same_day = a.release_date is not None and a.release_date == b.release_date
+    if not same_titles and not same_day:
         return False
     if a.cover_small_url and a.cover_small_url == b.cover_small_url:
         return True
     if a.cover_url and a.cover_url == b.cover_url:
         return True
-    return same_picture(*(await asyncio.gather(cover(a), cover(b))))
+    left_cover, right_cover = await asyncio.gather(cover(a), cover(b))
+    if left_cover and right_cover:
+        return same_picture(left_cover, right_cover)
+    if not same_day or (a.release_date.month == a.release_date.day == 1):
+        return False
+    return (same_titles and len(set(titles) - {""}) >= 8
+            and all(left.duration_s and left.duration_s == right.duration_s for left, right in pairs))
 
 
 async def consolidate(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False) -> bool:
