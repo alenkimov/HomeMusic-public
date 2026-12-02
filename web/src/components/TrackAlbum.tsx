@@ -1,0 +1,58 @@
+import { useState } from 'react';
+import { api } from '../api/client';
+import type { TrackAlbumChoice } from '../api/types';
+import { useAsync, useDebounced } from '../lib/hooks';
+import { imageUrl } from '../lib/img';
+import { EDITED_EVENT } from '../lib/trackEdit';
+import { attempt, confirmDialog } from '../lib/ui';
+import { AlbumRow } from './Album';
+import { ErrorState, Sheet, Spinner } from './ui';
+
+export async function detachTrackAlbum(trackId: number, album: string) {
+  if (!await confirmDialog({ title: 'Убрать из альбома?', body: `Трек останется в библиотеке без связи с «${album}».`,
+    okLabel: 'Убрать из альбома' })) return;
+  if (await attempt(() => api.setTrackAlbum(trackId, { album_id: null }), 'Трек теперь без альбома')) {
+    window.dispatchEvent(new Event(EDITED_EVENT));
+  }
+}
+
+export function TrackAlbum({ trackId, onClose }: { trackId: number; onClose: () => void }) {
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const q = useDebounced(query.trim(), 250);
+  const results = useAsync((signal) => api.trackAlbumSuggestions(trackId, q, signal), [trackId, q]);
+  const save = async (choice: TrackAlbumChoice) => {
+    setBusy(true);
+    const result = await attempt(() => api.setTrackAlbum(trackId, {
+      album_id: choice.album_id, release_id: choice.release_id ?? undefined,
+    }), 'Альбом привязан');
+    setBusy(false);
+    if (result) {
+      window.dispatchEvent(new Event(EDITED_EVENT));
+      onClose();
+    }
+  };
+  return (
+    <Sheet open onClose={onClose} title="Привязать к альбому">
+      <div className="space-y-3">
+        <input className="input w-full" type="search" aria-label="Поиск альбома" placeholder="Название или исполнитель"
+          value={query} onChange={(e) => setQuery(e.target.value)} />
+        {results.error ? <ErrorState text={results.error} onRetry={results.reload} />
+          : results.loading ? <div className="flex justify-center py-8"><Spinner /></div>
+          : !results.data?.length ? <p className="py-6 text-center text-sm text-muted">Альбомы не найдены</p>
+          : <div className="divide-y divide-line rounded-xl bg-surface">
+            {results.data.map((album) => (
+              <AlbumRow key={album.album_id == null ? `release:${album.release_id}` : `album:${album.album_id}`}
+                album={{ title: album.title, artist: album.artist, year: album.year, cover: imageUrl(album.cover_url) }}
+                disabled={busy} onClick={() => void save(album)}
+                actions={(album.cover_match || album.in_tracklist) && (
+                  <span className="max-w-[7rem] shrink-0 text-right text-xs text-accent">
+                    {album.cover_match ? 'Та же обложка' : 'Совпадение в треклисте'}
+                  </span>
+                )} />
+            ))}
+          </div>}
+      </div>
+    </Sheet>
+  );
+}

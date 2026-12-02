@@ -97,6 +97,8 @@ async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
         ))
         if t is not None:
             put_right(out[-1], t)  # Navidrome learns a new name at its next scan; the Hub knows it now
+            if t.album_id is None:
+                out[-1].album_title = out[-1].album_artist = out[-1].nd_album_id = None
     await with_artist_links(s, [(song, rows.get(song.nd_song_id)) for song in out])
     await with_files(s, out)
     await with_cover_fallbacks(s, [(o, rows[o.nd_song_id]) for o in out if o.nd_song_id in rows])

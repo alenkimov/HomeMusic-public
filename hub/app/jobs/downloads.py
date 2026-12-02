@@ -820,19 +820,19 @@ async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dic
     await update_item(item_id, status="tagging", progress=1)
     cover = await fetch_cover(meta.get("cover_url") or cand.cover_url)
     release_date = _parse_date(meta.get("release_date"))
-    single = not meta.get("album")
+    single = meta.get("record_type") == "single"
     spec = ImportSpec(
         artist=q.artist,
         title=q.title,
         artists=meta.get("artists") or [],
         artist_refs=meta.get("artist_refs") or [],
-        album=meta.get("album") or q.title,
+        album=meta.get("album"),
         album_artist=meta.get("album_artist") or q.artist,
         catalog_album_ref=meta.get("album_ref"),
         year=meta.get("year") or (release_date.year if release_date else cand.year),
         release_date=release_date,
         release_type={"compile": "compilation"}.get(meta.get("record_type", ""), meta.get("record_type"))
-        or ("single" if single else "album"),
+        or ("album" if meta.get("album") else None),
         track_no=meta.get("track_no") or (1 if single else None),
         track_total=meta.get("track_total"),
         disc_no=meta.get("disc_no") or 1,

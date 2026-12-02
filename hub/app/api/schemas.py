@@ -297,6 +297,28 @@ class TracksMoveIn(BaseModel):
     album_id: int
 
 
+class TrackAlbumIn(BaseModel):
+    album_id: int | None = Field(gt=0)
+    release_id: int | None = Field(default=None, gt=0)
+
+
+class TrackAlbumOut(BaseModel):
+    album_id: int | None
+    title: str | None
+    can_change: bool
+
+
+class TrackAlbumChoice(BaseModel):
+    album_id: int | None = None
+    release_id: int | None = None
+    title: str
+    artist: str
+    year: int | None = None
+    cover_url: str | None = None
+    cover_match: bool = False
+    in_tracklist: bool = False
+
+
 class VersionOut(BaseModel):
     """A recording of a song (app/library/versions.py): a track of its own, and what it is among the others."""
 
@@ -907,16 +929,14 @@ class UploadTrackIn(BaseModel):
     """A file to bring into the library. `catalog`: as the song of the catalog it was told to be
     (`UploadOut.match`) — its name, artists and number are the catalog's then, and `title`/`artist` are not read.
     `album_key`: the album of the request it goes into (`UploadCommitIn.albums`) — the album's name, artist, year
-    and cover are said there, once for all its files. No key: by `album` — empty (or the track's own name) is a
-    single, whose picture is `cover`."""
+    and cover are said there, once for all its files. Without a chosen album or a confirmed catalog release,
+    the track is saved on its own."""
 
     upload_id: int
     catalog: bool = False
     title: str = ""
     artist: str = ""
     album_key: str | None = Field(default=None, max_length=600)
-    album: str | None = None
-    album_artist: str | None = None
     year: int | None = None
     track_no: int | None = None  # its place in the album (none: the catalog's, else the file's own)
     # the file is another recording of the song the catalog took it for (`UploadOut.match`): it is filed under its own
@@ -926,7 +946,7 @@ class UploadTrackIn(BaseModel):
     no_check: bool = False
     # another name the song is known by — the one its file had, where the listener keeps it (app/library/artists.py)
     also_title: str | None = Field(default=None, max_length=512)
-    # a single's picture: the catalog's, or the one in the file (none: the catalog's for a song of the catalog)
+    # track artwork: the catalog's or the one embedded in the file
     cover: Literal["catalog", "file"] | None = None
     # the library's track this file takes the place of the file of (the upload is the better one): it becomes
     # that track's file, not a track of its own

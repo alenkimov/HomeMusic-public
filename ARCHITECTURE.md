@@ -53,6 +53,11 @@ The Tidy pass applies eligible name and recording decisions before checking lyri
 recording version or file comparison postpones lyrics on both tracks. A lyric proposal is tied to
 the current recording metadata and the original text. Disagreeing lyric sources go to review.
 
+A file whose release is unknown is given a track without an album. Its original album tag is kept
+in the file acquisition journal. Its artwork is kept as track artwork. Changing membership by hand
+requires ownership and a track without a confirmed catalog record. This check also applies to admins
+and to batch moves. Cover matches rank album suggestions and leave the final choice to the listener.
+
 The mirror to Navidrome reads back before it writes: a song added or removed in another app is merged into the
 Hub's playlist, then the Hub's order is written. The Hub wins a conflict, but nothing done elsewhere is lost.
 

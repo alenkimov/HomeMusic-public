@@ -21,7 +21,7 @@ from app.config import get_settings
 from app.library import tagger
 from app.library.files import main_of
 from app.library.layout import album_dirname, next_version_path, sanitize_component, track_filename, unique_path
-from app.library.tracks import bind_refs, by_ref, dz_id, dz_ref
+from app.library.tracks import bind_refs, by_ref, catalog_bound, dz_id, dz_ref
 from app.matching.normalize import fingerprint, normalize_artist, normalize_title
 from app.models import Album, AlbumName, CatalogRelease, CatalogReleaseRef, Track, TrackFile, utcnow
 
@@ -51,6 +51,7 @@ class ImportSpec(BaseModel):
     album_artist: str | None = None
     album_id: int | None = None  # existing Hub album (uploads, editor)
     catalog_album_ref: str | None = None
+    album_confirmed: bool = False
     year: int | None = None
     release_date: date | None = None
     release_type: str | None = None
@@ -85,6 +86,10 @@ class ImportSpec(BaseModel):
 
 def album_reldir(album: Album) -> PurePosixPath:
     return PurePosixPath(sanitize_component(album.album_artist), album_dirname(album.year, album.title))
+
+
+def track_reldir(track: Track, album: Album | None) -> PurePosixPath:
+    return album_reldir(album) if album else PurePosixPath("_Без альбома", sanitize_component(track.artist))
 
 
 def library_abs(rel: str | PurePosixPath) -> Path:
@@ -214,30 +219,30 @@ async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
     return a
 
 
-def tagdata_for(track: Track, album: Album, file: TrackFile, *, cover: bytes | None = None,
+def tagdata_for(track: Track, album: Album | None, file: TrackFile, *, cover: bytes | None = None,
                 artists: list[str] | None = None, track_total: int | None = None) -> tagger.TagData:
     return tagger.TagData(
         title=track.title,
         artist=track.artist,
         artists=artists or [],
-        album=album.title,
-        album_artist=album.album_artist,
-        track_no=track.track_no,
-        track_total=track_total,
-        disc_no=track.disc_no,
-        date=str(album.year) if album.year else None,
-        genre=track.genre or album.genre,
+        album=album.title if album else None,
+        album_artist=album.album_artist if album else None,
+        track_no=track.track_no if album else None,
+        track_total=track_total if album else None,
+        disc_no=track.disc_no if album else None,
+        date=str(track.year) if track.year else None,
+        genre=track.genre or (album.genre if album else None),
         isrc=track.isrc,
         explicit=track.explicit,
-        release_type=album.release_type,
+        release_type=album.release_type if album else None,
         track_uid=file.uid,
-        album_uid=album.uid,
+        album_uid=album.uid if album else None,
         source=file.source,
         source_url=file.source_url,
         source_date=file.source_upload_date,
         acquired=file.acquired_at,
         deezer_track_id=dz_id(track.ref),
-        deezer_album_id=album.deezer_album_id,
+        deezer_album_id=album.deezer_album_id if album else None,
         producer=track.producer,
         cover=cover,
     )
@@ -274,7 +279,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     commits). `fallback_cover` is a prepared JPEG used when the track and album have no saved cover."""
     from app import tags
     from app.catalog import release_matches
-    from app.library import artists, titles
+    from app.library import artists, edits, titles
 
     # the name is the name: a guest written into it is one of the artists, the producer has a field of their own
     spec.title, guests, producers = titles.clean(spec.title)
@@ -282,6 +287,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         spec.artist, spec.artists = titles.with_guests(spec.artist, spec.artists, guests)
     spec.producer = spec.producer or (", ".join(producers) or None)
     file_genres = []
+    original_album = None
     try:
         file_genres = tags.genre_names(await asyncio.to_thread(tagger.read_genres, src))
     except Exception:
@@ -289,9 +295,9 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     if spec.genre is None and file_genres:
         spec.genre = file_genres[0]
     ref = spec.ref or dz_ref(spec.deezer_track_id)
-    met = await by_ref(s, ref)
     # Take the filesystem lock before acquiring database write locks for the import.
     await lock_library(s)
+    met = await by_ref(s, ref)
     if require_missing and spec.track_id is not None and await main_of(s, spec.track_id) is not None:
         raise TrackAlreadyFiled()
     known = await s.get(Track, spec.track_id) if spec.track_id else met
@@ -310,29 +316,29 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
             spec.artist = ", ".join(a.name for a in by)
     spec.artists = [a.name for a in by]
     album_by = None
-    if spec.album_artist:
+    has_release = bool(spec.album_id or (spec.album and (spec.album_confirmed or spec.catalog_album_ref or spec.deezer_album_id)))
+    if has_release and known and known.album_id is None and (not met or met.id != known.id) and await catalog_bound(s, known):
+        has_release = False
+    if has_release and spec.album_artist:
         spec.album_artist, album_by = await artists.credits(s, spec.album_artist, refs)
-    album = await get_or_create_album(s, spec)
-    # decoding, scaling and encoding a picture holds the loop for a while (more so on a weak CPU): not on it
-    cover = await asyncio.to_thread(tagger.prepare_cover, spec.cover) if spec.cover else None
-    album_dir_rel = album_reldir(album)
-    album_dir = library_abs(album_dir_rel)
-    if cover is None and (album_dir / "cover.jpg").is_file():
-        cover = await asyncio.to_thread((album_dir / "cover.jpg").read_bytes)
-    if cover is None:
-        cover = fallback_cover
+    if known and known.album_id:
+        album = await s.get(Album, known.album_id)
+    elif has_release:
+        album = await get_or_create_album(s, spec)
+    else:
+        album = None
 
     # a file of a song the Hub knows is one more file of that track: its tags, lyrics and places stay with it
     track = known or Track(
-        album_id=album.id,
+        album_id=album.id if album else None,
         artist=spec.artist,
         title=spec.title,
-        album=album.title,
-        album_artist=album.album_artist,
-        track_no=spec.track_no,
-        disc_no=spec.disc_no,
-        year=album.year,
-        genre=spec.genre or album.genre,
+        album=album.title if album else None,
+        album_artist=album.album_artist if album else None,
+        track_no=spec.track_no if album else None,
+        disc_no=spec.disc_no if album else None,
+        year=album.year if album else spec.year,
+        genre=spec.genre or (album.genre if album else None),
         duration_s=spec.duration_s,
         isrc=spec.isrc.upper() if spec.isrc else None,
         ref=ref,
@@ -342,9 +348,17 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         created_by=spec.added_by,
     )
     if known is not None:  # the file is filed under this album: the track follows its main file, this one
-        known.album_id, known.album, known.album_artist = album.id, album.title, album.album_artist
-        known.track_no, known.disc_no = spec.track_no or known.track_no, spec.disc_no or known.disc_no
-        known.year, known.genre = album.year or known.year, spec.genre or album.genre or known.genre
+        if album:
+            use_position = known.album_id is None or spec.album_id == album.id or bool(
+                (spec.catalog_album_ref or spec.deezer_album_id) and met and met.id == known.id
+            )
+            known.album_id, known.album, known.album_artist = album.id, album.title, album.album_artist
+            if use_position:
+                known.track_no, known.disc_no = spec.track_no or known.track_no, spec.disc_no or known.disc_no
+        else:
+            known.album_id = known.album = known.album_artist = known.track_no = known.disc_no = None
+        known.year = (album.year if album else spec.year) or known.year
+        known.genre = spec.genre or (album.genre if album else None) or known.genre
         known.duration_s = spec.duration_s or known.duration_s
         known.explicit = spec.explicit if spec.explicit is not None else known.explicit
         known.producer = known.producer or spec.producer
@@ -353,6 +367,30 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
             known.artist, known.title = spec.artist, spec.title
             known.fingerprint = fingerprint(spec.artist, spec.title)
             known.isrc = known.isrc or (spec.isrc.upper() if spec.isrc else None)
+    album_dir_rel = track_reldir(track, album)
+    album_dir = library_abs(album_dir_rel)
+    own = await edits.track_cover(s, track.id) if track.cover_key else None
+    image = spec.cover
+    embedded = None
+    if album is None:
+        try:
+            original = await asyncio.to_thread(tagger.read_tag_fields, src)
+            original_album = original.get("album")
+            embedded = original.get("cover")
+        except Exception:
+            log.debug("unable to read original file artwork: %s", src.name, exc_info=True)
+    cover = None
+    for candidate in (image, embedded):
+        if candidate:
+            try:
+                cover = await asyncio.to_thread(tagger.prepare_cover, candidate)
+                image = candidate
+                break
+            except ValueError:
+                image = None
+    if cover is None and album and (album_dir / "cover.jpg").is_file():
+        cover = await asyncio.to_thread((album_dir / "cover.jpg").read_bytes)
+    cover = cover or fallback_cover
     sources = dict(track.genre_sources or {})
     if file_genres:
         sources["file"] = file_genres
@@ -380,20 +418,20 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     )
 
     await asyncio.to_thread(
-        tagger.write_tags, src, tagdata_for(track, album, file, cover=cover, artists=spec.artists,
+        tagger.write_tags, src, tagdata_for(track, album, file, cover=own or cover, artists=spec.artists,
                                             track_total=spec.track_total)
     )
 
     ext = src.suffix.lstrip(".").lower() or "mp3"
-    name = track_filename(spec.disc_no, spec.track_no, spec.title, ext)
+    name = track_filename(spec.disc_no, spec.track_no, spec.title, ext) if album else f"{sanitize_component(spec.title)}.{ext}"
     dest = album_dir / name
     if dest.exists():
         dest = next_version_path(dest) if spec.force else unique_path(album_dir, name)
     await asyncio.to_thread(_move, src, dest)
-    if cover and not (album_dir / "cover.jpg").is_file():
+    if album and cover and not (album_dir / "cover.jpg").is_file():
         await asyncio.to_thread(_write_cover_file, album_dir, cover)
         album.cover_path = (album_dir_rel / "cover.jpg").as_posix()
-    elif not album.cover_path and (album_dir / "cover.jpg").is_file():
+    elif album and not album.cover_path and (album_dir / "cover.jpg").is_file():
         album.cover_path = (album_dir_rel / "cover.jpg").as_posix()  # the folder has its picture: so has the album
 
     file.path = PurePosixPath(album_dir_rel, dest.name).as_posix()
@@ -404,6 +442,8 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         file.chroma = got[0] if got else None
     s.add(track)
     await s.flush()
+    if album is None and cover and own is None:
+        await edits.keep_track_cover(s, track, image or cover, cover, {"source": spec.source or "file"}, spec.added_by)
     await bind_refs(s, track, [ref])
     catalog_album = spec.catalog_album_ref or dz_ref(spec.deezer_album_id) or (track.catalog or {}).get("album_ref")
     if catalog_album:
@@ -414,13 +454,14 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
             for other in versions:
                 await artists.add_title(s, track, other.title, "catalog")
     await artists.credit_track(s, track, by if track.artist == spec.artist or theirs else None)
-    if album_by and album.album_artist == spec.album_artist:
+    if album and album_by and album.album_artist == spec.album_artist:
         await artists.credit_album(s, album, album_by)
     file.track_id = track.id
     from app.library import files
 
     # the main file of its track from now on (the one before stays beside it), written in the track's journal
-    await files.added(s, file, why=spec.why, user_id=spec.added_by, download_item_id=spec.download_item_id)
+    await files.added(s, file, why=spec.why, user_id=spec.added_by, download_item_id=spec.download_item_id,
+                      original_album=original_album)
     if track.genre or genres_changed:
         await tags.sync(s, [track.id])
     log.info("imported %s", file.path, extra={"user_id": spec.added_by})

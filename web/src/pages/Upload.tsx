@@ -105,6 +105,7 @@ const grid = (c: Columns) => ({ gridTemplateColumns: ['3.75rem', '2.5rem', 'minm
 
 /** What was chosen in an album's head (nothing said: the page's own pick — `Group.title` and the rest). */
 interface AlbumChoice {
+  confirmed?: boolean;
   title?: string;
   artist?: string;
   year?: string;
@@ -564,6 +565,8 @@ export function UploadPage() {
     return { title: c.title ?? g.title, artist: c.artist ?? g.artist, year: c.year ?? g.year, cover: g.pictures.find((p) => p.key === (c.cover ?? g.cover)) ?? null };
   };
   const choose = (g: Group, patch: AlbumChoice) => setChosen((prev) => ({ ...prev, [g.key]: { ...prev[g.key], ...patch } }));
+  const albumConfirmed = (g: Group) => !!g.release?.match?.album_ref
+    || (!g.single && (chosen[g.key]?.confirmed ?? g.files.some((u) => rowOf(u).group === g.key)));
   const groupOf = (u: UploadOut): Group | null => {
     const k = all.keys.get(u.id);
     return k ? (all.groups.get(k) ?? null) : null;
@@ -619,7 +622,7 @@ export function UploadPage() {
       artist: by ? (u.match?.artists?.length ? u.match.artists.join(', ') : (u.match?.artist ?? '')) : r.artist,
       cover_url: pictureOf(u),
       cover_small_url: pictureOf(u),
-      album: g ? albumOf(g).title : undefined,
+      album: g && albumConfirmed(g) ? albumOf(g).title : undefined,
       duration_s: u.duration_s ? Math.round(u.duration_s) : null,
     };
   };
@@ -629,7 +632,7 @@ export function UploadPage() {
   /** Put these files into one album: one of the page's, or a new one of this name. */
   const gather = (ids: number[], into: { key: string } | { title: string; artist: string }) => {
     const key = 'key' in into ? into.key : `m|${Date.now()}`;
-    if (!('key' in into)) setChosen((prev) => ({ ...prev, [key]: { title: into.title, artist: into.artist } }));
+    setChosen((prev) => ({ ...prev, [key]: { ...prev[key], ...('key' in into ? {} : { title: into.title, artist: into.artist }), confirmed: true } }));
     setRows((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, { ...(prev[id] ?? rowFromUpload(uploads.find((u) => u.id === id)!)), group: key }])) }));
     setToAlbum(null);
     setPicked(new Set());
@@ -711,9 +714,10 @@ export function UploadPage() {
 
   const trackIn = (u: UploadOut): UploadTrackIn => {
     const r = rowOf(u);
+    const g = groupOf(u);
     return {
-      upload_id: u.id, catalog: usesCatalog(u, r), also_title: r.also && usesCatalog(u, r) && !same(u.title, u.match?.title) ? u.title : null, version_of_match: isVersion(u, r), no_check: !!r.skip && !usesCatalog(u, r), title: r.title.trim(), artist: r.artist.trim(), album: r.album.trim() || null, year: toIntOrNull(r.year),
-      album_key: all.keys.get(u.id) ?? null, cover: r.cover, replace_track_id: r.replace && u.twin ? u.twin.track_id : null,
+      upload_id: u.id, catalog: usesCatalog(u, r), also_title: r.also && usesCatalog(u, r) && !same(u.title, u.match?.title) ? u.title : null, version_of_match: isVersion(u, r), no_check: !!r.skip && !usesCatalog(u, r), title: r.title.trim(), artist: r.artist.trim(), year: toIntOrNull(r.year),
+      album_key: g && albumConfirmed(g) ? g.key : null, cover: r.cover, replace_track_id: r.replace && u.twin ? u.twin.track_id : null,
     };
   };
   /** What a file is called once it is in: the catalog's name where its record is taken (in the file's own case). */
@@ -952,7 +956,7 @@ export function UploadPage() {
           {shown.length === 0 && <div className="mx-4 mt-3 rounded-2xl bg-surface lg:mx-6"><Empty icon="search" title={needle ? 'Ничего не найдено' : 'Под эту метку ничего не подходит'} /></div>}
           {shownGroups.map(({ g, files }) => (
             <section key={g.key} className="mx-4 mt-3 rounded-2xl bg-surface lg:mx-6" aria-label={g.single ? `Сингл «${titleOf(g.files[0])}»` : `Альбом «${albumOf(g).title}»`}>
-              <AlbumHead g={g} now={albumOf(g)} name={g.single ? titleOf(g.files[0]) : albumOf(g).title} versionTrack={g.single && usesCatalog(g.files[0], rowOf(g.files[0])) ? g.files[0].match : null} onChoose={(patch) => choose(g, patch)} shown={files.length} canLink={g.files.some((u) => !!u.match?.ref && !usesCatalog(u, rowOf(u)))} onUnlink={() => linkAlbum(g, false)} onLink={() => linkAlbum(g, true)} />
+              <AlbumHead g={g} now={albumOf(g)} confirmed={albumConfirmed(g)} name={g.single ? titleOf(g.files[0]) : albumOf(g).title} versionTrack={g.single && usesCatalog(g.files[0], rowOf(g.files[0])) ? g.files[0].match : null} onChoose={(patch) => choose(g, patch)} shown={files.length} canLink={g.files.some((u) => !!u.match?.ref && !usesCatalog(u, rowOf(u)))} onUnlink={() => linkAlbum(g, false)} onLink={() => linkAlbum(g, true)} />
               {files.map((u, i) => row(u, g, i))}
             </section>
           ))}
@@ -1035,7 +1039,7 @@ export function Steps({ at }: { at: 1 | 2 }) {
  * rewritten here — the broken chain by the name takes the files off the release, and then it is an album of one's
  * own, with the three written by hand (the files' words to start with). The cover is chosen either way: one is
  * shown, with how many there are; a tap lays the others out to the right. */
-function AlbumHead({ g, now, name, versionTrack, onChoose, shown, canLink, onUnlink, onLink }: { g: Group; now: { title: string; artist: string; year: string; cover: Picture | null }; /** what the head is called: the album, or a single's track */ name: string; versionTrack?: VersionIdentity | null; onChoose: (patch: AlbumChoice) => void; shown: number; /** the catalog has a record for a file that is not filed by it */ canLink: boolean; onUnlink: () => void; onLink: () => void }) {
+function AlbumHead({ g, now, confirmed, name, versionTrack, onChoose, shown, canLink, onUnlink, onLink }: { g: Group; now: { title: string; artist: string; year: string; cover: Picture | null }; confirmed: boolean; name: string; versionTrack?: VersionIdentity | null; onChoose: (patch: AlbumChoice) => void; shown: number; canLink: boolean; onUnlink: () => void; onLink: () => void }) {
   const [open, setOpen] = useState(false); // the other covers are laid out
   const linked = !!g.release;
   const kind = g.single ? 'Сингл' : 'Альбом';
@@ -1079,8 +1083,15 @@ function AlbumHead({ g, now, name, versionTrack, onChoose, shown, canLink, onUnl
         </div>
       )}
       <div className="min-w-0 flex-1 basis-64">
-        {/* an album the catalog does not stand behind is made here: said so */}
-        <div className="text-xs text-muted">{linked ? kind : g.single ? 'Новый сингл' : 'Новый альбом'}</div>
+        <div className="flex items-center gap-2 text-xs text-muted">
+          <span>{confirmed ? kind : g.single ? 'Без альбома' : 'Альбом из тегов'}</span>
+          {!linked && !g.single && (
+            <label className="inline-flex items-center gap-1">
+              <input type="checkbox" checked={confirmed} onChange={(e) => onChoose({ confirmed: e.target.checked })} />
+              Сохранить в этот альбом
+            </label>
+          )}
+        </div>
         {linked || g.single ? (
           <div className="flex min-w-0 items-center gap-1">
             <h3 className="min-w-0 truncate text-xl font-bold"><TrackTitle title={name || 'без названия'} track={versionTrack} /></h3>

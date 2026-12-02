@@ -752,7 +752,7 @@ async def test_file_picker_keeps_cover_from_the_selected_recording(env, monkeypa
         uid = (await main_of(s, track_id)).uid
     assert (await c.get("/api/listen", params={"ref": f"lib:{track_id}"})).json()["file_uid"] == uid
     row, = (await c.get(page)).json()["tracks"]
-    assert row["cover_url"].startswith("/api/library/albums/")
+    assert row["cover_url"].startswith(f"/api/library/tracks/{track_id}/cover")
     cover = await c.get(row["cover_url"])
     assert cover.status_code == 200
     assert Image.open(io.BytesIO(cover.content)).size == (360, 360)

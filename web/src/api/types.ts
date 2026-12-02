@@ -817,13 +817,12 @@ export interface UploadTrackIn {
   no_check?: boolean;
   title?: string;
   artist?: string;
-  album?: string | null;
   year?: number | null;
   /** the library's track whose file this one takes the place of */
   replace_track_id?: number | null;
-  /** the album of the request it goes into (`UploadCommitIn.albums`); none: a single */
+  /** the selected album from `UploadCommitIn.albums` */
   album_key?: string | null;
-  /** a single's picture: the catalog's or the one in the file */
+  /** track artwork: the catalog's or the one embedded in the file */
   cover?: 'catalog' | 'file' | null;
 }
 
@@ -1315,6 +1314,23 @@ export interface ListenBrainzOut {
 }
 
 /** A track's names as they are, what the catalog calls it and who changed it last (`components/TrackEdit.tsx`). */
+export interface TrackAlbumOut {
+  album_id: number | null;
+  title: string | null;
+  can_change: boolean;
+}
+
+export interface TrackAlbumChoice {
+  album_id: number | null;
+  release_id: number | null;
+  title: string;
+  artist: string;
+  year: number | null;
+  cover_url: string | null;
+  cover_match: boolean;
+  in_tracklist: boolean;
+}
+
 export interface TrackEditOut {
   track_id: number;
   title: string;

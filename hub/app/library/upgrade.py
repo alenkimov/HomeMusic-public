@@ -257,23 +257,22 @@ async def adopt(s: AsyncSession, track: Track, meta: dict[str, Any]) -> None:
     from app.jobs.downloads import _parse_date
     from app.library import editor
     from app.library.importer import _write_cover_file, album_reldir, get_or_create_album
-    from app.library.tracks import by_ref
+    from app.library.tracks import bind_refs, by_ref
 
     released = _parse_date(meta.get("release_date"))
-    single = not meta.get("album")
+    single = meta.get("record_type") == "single"
     spec = ImportSpec(
         artist=meta.get("artist") or track.artist, title=meta.get("title") or track.title, artists=meta.get("artists") or [],
-        album=meta.get("album") or meta.get("title") or track.title, album_artist=meta.get("album_artist") or meta.get("artist"),
+        album=meta.get("album"), album_artist=meta.get("album_artist") or meta.get("artist"),
+        catalog_album_ref=meta.get("album_ref"),
         year=meta.get("year") or (released.year if released else None), release_date=released,
-        release_type={"compile": "compilation"}.get(meta.get("record_type", ""), meta.get("record_type")) or ("single" if single else "album"),
+        release_type={"compile": "compilation"}.get(meta.get("record_type", ""), meta.get("record_type")),
         deezer_album_id=meta.get("deezer_album_id"), upc=meta.get("upc"), genre=meta.get("genre"))
     await lock_library(s)
-    album = await get_or_create_album(s, spec)
-    await s.flush()
-    folder = library_abs(album_reldir(album))
-    if not (folder / "cover.jpg").is_file():
-        cover = await fetch_cover(meta.get("cover_url"))
-        if cover:
+    album = await get_or_create_album(s, spec) if spec.album and (spec.catalog_album_ref or spec.deezer_album_id) else None
+    if album:
+        folder = library_abs(album_reldir(album))
+        if not (folder / "cover.jpg").is_file() and (cover := await fetch_cover(meta.get("cover_url"))):
             from app.library import tagger
 
             await asyncio.to_thread(lambda: _write_cover_file(folder, tagger.prepare_cover(cover)))
@@ -282,14 +281,16 @@ async def adopt(s: AsyncSession, track: Track, meta: dict[str, Any]) -> None:
     if spec.title.casefold() != track.title.casefold():
         track.title = spec.title
     track.artist = spec.artist
-    track.track_no = meta.get("track_no") or (1 if single else track.track_no)
-    track.disc_no = meta.get("disc_no") or track.disc_no
+    if album:
+        track.track_no = meta.get("track_no") or (1 if single else track.track_no)
+        track.disc_no = meta.get("disc_no") or track.disc_no
     track.isrc = (str(meta["isrc"]).upper() if meta.get("isrc") else track.isrc)
     ref = str(meta.get("track_ref") or "")
     if ref and await by_ref(s, ref) is None:
         track.ref = ref
+    await bind_refs(s, track, [ref])
     track.catalog = {**(track.catalog or {}), "artists": meta.get("artists") or [], "cover_url": meta.get("cover_url")}
-    if track.album_id != album.id:
+    if album and track.album_id != album.id:
         await editor.move_tracks(s, [track.id], album)
     else:
         await editor.update_track(s, track, title=track.title)

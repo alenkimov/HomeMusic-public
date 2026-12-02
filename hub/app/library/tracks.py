@@ -236,6 +236,13 @@ async def bind_refs(s: AsyncSession, track: Track, refs: Iterable[str | None]) -
         await s.execute(insert(TrackCatalogRef).on_conflict_do_nothing(), rows)
 
 
+async def catalog_bound(s: AsyncSession, track: Track) -> bool:
+    snapshot = track.catalog or {}
+    primary = {ref.partition(":")[0] for ref in (track.ref, snapshot.get("ref")) if isinstance(ref, str)}
+    return bool(primary.intersection(CATALOGS) or snapshot.get("source") in CATALOGS
+                or await s.scalar(select(TrackCatalogRef.ref).where(TrackCatalogRef.track_id == track.id).limit(1)))
+
+
 async def merge_into(s: AsyncSession, gone: Track, keep: Track) -> dict[str, Any]:
     """`gone` is `keep`: one song under two of the Hub's tracks (a copy by the sound, a track without a file of a
     record whose song the library has). Everything of `gone` that is the listener's goes to `keep`, and what moved is

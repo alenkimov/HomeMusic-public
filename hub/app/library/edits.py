@@ -94,23 +94,26 @@ async def track_cover(s: AsyncSession, track_id: int) -> bytes | None:
     return (await s.execute(select(TrackCover.image).where(TrackCover.track_id == track_id))).scalar_one_or_none()
 
 
+async def keep_track_cover(s: AsyncSession, track: Track, image: bytes | None, prepared: bytes | None,
+                           source: dict[str, Any] | None, user_id: int | None) -> None:
+    from app.library import covers_kept
+
+    if image is not None:
+        await covers_kept.add(s, "track", track.id, image, source, main=True, user_id=user_id)
+    else:
+        await covers_kept.unmain(s, "track", track.id)
+    await s.execute(delete(TrackCover).where(TrackCover.track_id == track.id))
+    track.cover_key = secrets.token_hex(4) if prepared is not None else None
+    if prepared is not None:
+        s.add(TrackCover(track_id=track.id, image=prepared))
+
+
 async def set_track_cover(s: AsyncSession, user: User, track: Track, image: bytes | None,
                           source: dict[str, Any] | None = None) -> Track:
     """The track's own cover (None: no cover of its own any more — the album's again). It goes into the file too,
     and is kept among its pictures as the main one (`covers_kept`)."""
-    from app.library import covers_kept
-
     cover = await asyncio.to_thread(tagger.prepare_cover, image) if image is not None else None
-    if image is not None:
-        await covers_kept.add(s, "track", track.id, image, source, main=True, user_id=user.id)
-    else:
-        await covers_kept.unmain(s, "track", track.id)
-    await s.execute(delete(TrackCover).where(TrackCover.track_id == track.id))
-    if cover is not None:
-        track.cover_key = secrets.token_hex(4)
-        s.add(TrackCover(track_id=track.id, image=cover))
-    else:
-        track.cover_key = None
+    await keep_track_cover(s, track, image, cover, source, user.id)
     file = await main_of(s, track.id)
     if file is not None:
         p = library_abs(file.path)

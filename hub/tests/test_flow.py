@@ -472,7 +472,9 @@ async def test_no_catalog_record_needs_review_then_pick(env):
     item = (await c.get(f"/api/downloads/{item['id']}")).json()
     assert item["status"] == "done"
     files = list((env["music"] / "library").rglob("*.mp3"))
-    assert [f.name for f in files] == ["1-01 - Демо.mp3"]  # single: album = title
+    assert [f.name for f in files] == ["Демо.mp3"]
+    assert files[0].relative_to(env["music"] / "library").parts[0] == "_Без альбома"
+    assert not (await c.get("/api/library/albums")).json()
 
 
 async def test_upload_commit_and_album_edit(env, tmp_path):
@@ -487,8 +489,9 @@ async def test_upload_commit_and_album_edit(env, tmp_path):
     assert [u["title"] for u in ups] == ["song0", "song1", "song2"]  # a file with no tags: named by its name
     assert all(u["match"]["state"] == "none" and u["single"] for u in ups)  # no artist: nothing to look for
     payload = {
-        "tracks": [{"upload_id": u["id"], "title": f"Трек {i + 1}", "artist": "Я", "album": "Мой альбом", "year": 2026, "track_no": i + 1}
+        "tracks": [{"upload_id": u["id"], "title": f"Трек {i + 1}", "artist": "Я", "album_key": "mine", "track_no": i + 1}
                    for i, u in enumerate(ups)],
+        "albums": [{"key": "mine", "title": "Мой альбом", "album_artist": "Я", "year": 2026}],
         "keep_in": "Загружено  сегодня",
     }
     r = await c.post("/api/uploads/commit", json=payload)

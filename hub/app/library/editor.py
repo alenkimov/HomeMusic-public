@@ -21,7 +21,15 @@ from app.catalog import registry
 from app.config import get_settings
 from app.library import tagger
 from app.library.files import main_of, of_track
-from app.library.importer import _move, _write_cover_file, album_reldir, library_abs, lock_library, tagdata_for
+from app.library.importer import (
+    _move,
+    _write_cover_file,
+    album_reldir,
+    library_abs,
+    lock_library,
+    tagdata_for,
+    track_reldir,
+)
 from app.library.layout import same_file, unique_path
 from app.matching.normalize import fingerprint
 from app.models import Album, CatalogRelease, Track, TrackCover, TrackFile, utcnow
@@ -51,45 +59,44 @@ async def _own_cover(s: AsyncSession, track: Track) -> bytes | None:
     return (await s.execute(select(TrackCover.image).where(TrackCover.track_id == track.id))).scalar_one_or_none()
 
 
-async def relocate_track(s: AsyncSession, track: Track, album: Album, *, cover: bytes | None = None,
-                         retag: bool = True, move: bool = True) -> None:
+async def relocate_track(s: AsyncSession, track: Track, album: Album | None, *, cover: bytes | None = None,
+                         retag: bool = True, move: bool = True, clean_source: bool = True) -> None:
     """Write album/track fields into the file and — `move` — take it to where the album and its name put it. A
     track without a file only gets the fields.
 
     A file is moved when its album changes (another folder), not when the track itself is renamed (`move` False):
     Navidrome meets a moved file as a new song first and learns only at the end of its scan that it is the old one,
     so for a while the library showed the track twice. A file's own name is nobody's to read; it stays."""
-    file = await main_of(s, track.id)
-    track.album_id = album.id
-    track.album = album.title
-    track.album_artist = album.album_artist
-    track.year = album.year
+    files = await of_track(s, track.id) if move else [await main_of(s, track.id)]
+    track.album_id = album.id if album else None
+    track.album = album.title if album else None
+    track.album_artist = album.album_artist if album else None
+    if album:
+        track.year = album.year or track.year
+    else:
+        track.track_no = track.disc_no = None
     track.fingerprint = fingerprint(track.artist, track.title)
-    if file is None:
-        return
-    old_abs = library_abs(file.path)
-    if retag and old_abs.is_file():
-        from app.library.artists import track_credits, trusted_track_credits
+    from app.library.artists import track_credits, trusted_track_credits
 
-        own = await _own_cover(s, track)  # the track's own picture, not the album's
-        credits = trusted_track_credits(track, (await track_credits(s, [track.id])).get(track.id, []))
-        data = tagdata_for(track, album, file, cover=own or cover, artists=[a.name for a in credits])
-        await asyncio.to_thread(tagger.write_tags, old_abs, data)
-    new_dir_rel = album_reldir(album)
-    new_name = old_abs.name  # the name it came with: only the folder follows the album
-    new_rel = PurePosixPath(new_dir_rel, new_name).as_posix()
-    if move and new_rel != file.path and old_abs.is_file():
-        dest = library_abs(new_rel)
-        # NTFS may resolve a differently cased album path to the file already there.
-        # Keep the actual location and Navidrome ID when there is no physical move.
-        if same_file(old_abs, dest):
-            return
+    own = await _own_cover(s, track) if retag else None
+    credits = trusted_track_credits(track, (await track_credits(s, [track.id])).get(track.id, [])) if retag else []
+    new_dir_rel = track_reldir(track, album)
+    for file in files:
+        if file is None or not (old_abs := library_abs(file.path)).is_file():
+            continue
+        if retag:
+            data = tagdata_for(track, album, file, cover=own or cover, artists=[a.name for a in credits])
+            await asyncio.to_thread(tagger.write_tags, old_abs, data)
+        dest = library_abs(new_dir_rel / old_abs.name)
+        if not move or same_file(old_abs, dest):
+            continue
         if dest.exists():
-            dest = unique_path(dest.parent, new_name)
+            dest = unique_path(dest.parent, old_abs.name)
         await asyncio.to_thread(_move, old_abs, dest)
-        file.path = PurePosixPath(new_dir_rel, dest.name).as_posix()
-        file.nd_song_id = None  # re-linked after the next scan
-        await asyncio.to_thread(_remove_empty_dirs, old_abs.parent)
+        file.path = (new_dir_rel / dest.name).as_posix()
+        file.nd_song_id = None
+        if clean_source:
+            await asyncio.to_thread(_remove_empty_dirs, old_abs.parent)
 
 
 async def update_album(s: AsyncSession, album: Album, **fields) -> Album:

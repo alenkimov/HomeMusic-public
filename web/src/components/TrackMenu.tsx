@@ -1,7 +1,9 @@
 import { useState, type MouseEvent } from 'react';
+import { api } from '../api/client';
 import { deleteFile } from '../lib/deleteFile';
 import { editTrackArtwork } from '../lib/coverPicker';
 import { openFindFile } from '../lib/findFile';
+import { useAsync } from '../lib/hooks';
 import { openTrackEdit } from '../lib/trackEdit';
 import { openVersions } from '../lib/versions';
 import { setDisliked, useDisliked, type DislikeTarget } from '../lib/dislikes';
@@ -19,6 +21,7 @@ import { ContextMenu, MenuDetailBadge, menuAtButton, type MenuEntry } from './Co
 import { type IconName } from './Icon';
 import { useMenuDestination } from './MenuDestination';
 import { KIND_TITLE } from './TidyMark';
+import { detachTrackAlbum, TrackAlbum } from './TrackAlbum';
 import { PlaylistsSubmenu, TrackPlaylists } from './PlaylistsButton';
 import { Cover, IconButton, cx } from './ui';
 
@@ -97,10 +100,12 @@ export function TrackMenuButton({ track, extra, className, inPlayer, picked, onP
 export function TrackMenuHost() {
   const open = useTrackMenu();
   const [picking, setPicking] = useState<TrackMenuState['track'] | null>(null);
+  const [albumTrackId, setAlbumTrackId] = useState<number | null>(null);
   return (
     <>
-      {open && <TrackMenu key={`${open.track.ref ?? ''}|${open.track.library_track_id ?? ''}|${open.track.title}`} {...open} onPlaylists={() => setPicking(open.track)} />}
+      {open && <TrackMenu key={`${open.track.ref ?? ''}|${open.track.library_track_id ?? ''}|${open.track.title}`} {...open} onPlaylists={() => setPicking(open.track)} onAlbum={setAlbumTrackId} />}
       {picking && <TrackPlaylists track={picking} onClose={() => setPicking(null)} />}
+      {albumTrackId != null && <TrackAlbum trackId={albumTrackId} onClose={() => setAlbumTrackId(null)} />}
     </>
   );
 }
@@ -108,7 +113,7 @@ export function TrackMenuHost() {
 /** The lines, in groups: keep it (playlists, «Любимое», the queue); go from it (waves, the artist, the album); change
  * it (tags, the name, the cover, the record, the file); the file; what the mixes take; share. A line not possible
  * for this track is not drawn, except «Скачано» — it says the state. */
-function TrackMenu({ track, extra, at, inPlayer, onPlaylists }: TrackMenuState & { onPlaylists: () => void }) {
+function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMenuState & { onPlaylists: () => void; onAlbum: (id: number) => void }) {
   const canMap = !!useSession().me.artist_map; // «Карта похожих» is there
   const trackWave = trackSeed(track);
   const artistWave = artistSeed(track);
@@ -129,8 +134,12 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists }: TrackMenuState &
   const queueable = !!track.listen;
   const known = !!(track.library_track_id || track.ref || track.nd_song_id);
   const keepable = !!(track.nd_song_id || track.ref);
-  const albumTo = track.album_ref || track.release_id ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id })
-    : track.nd_album_id ? `/lib/album/${enc(track.nd_album_id)}` : null;
+  const trackId = track.library_track_id ?? (key && /^\d+$/.test(key) ? Number(key) : null);
+  const { data: albumMembership } = useAsync((signal) => api.trackAlbum(trackId!, signal), [trackId], trackId != null);
+  const localAlbumRef = albumMembership?.album_id ? `lib:${albumMembership.album_id}` : null;
+  const albumTo = localAlbumRef ? albumPath({ ref: localAlbumRef })
+    : track.album_ref || track.release_id ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id })
+    : track.nd_album_id && albumMembership?.album_id !== null ? `/lib/album/${enc(track.nd_album_id)}` : null;
   const artistTo = track.artist_ref || track.hub_artist_id ? artistPath({ ref: track.artist_ref ?? '', hub_artist_id: track.hub_artist_id })
     : track.nd_artist_id ? `/lib/artist/${enc(track.nd_artist_id)}` : null;
   const mainArtist = track.listen?.artists?.find((credit) =>
@@ -140,8 +149,8 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists }: TrackMenuState &
     { refId: track.hub_artist_id || track.artist_ref || null, ndId: track.nd_artist_id },
     mainArtist?.name ?? (track.artist.includes(',') ? null : track.artist));
   const albumDestination = useMenuDestination('album',
-    { refId: track.release_id || track.album_ref || null, ndId: track.nd_album_id },
-    track.album_title || track.listen?.album);
+    { refId: localAlbumRef || track.release_id || track.album_ref || null, ndId: track.nd_album_id },
+    albumMembership?.title || track.album_title || track.listen?.album);
   const fileId = track.has_file && track.library_track_id != null ? track.library_track_id : null;
   // what «Наведение порядка» offers for it, its name first, then its text: the line that leads there
   const marked = track.library_track_id ? { track: track.library_track_id } : null;
@@ -186,6 +195,10 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists }: TrackMenuState &
     // a track of one's own (no catalog's record): who it is by is the person's to say
     track.library_track_id && track.ref?.startsWith('lib:') && { icon: 'user', label: 'Исполнители…', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id, artists: true }) },
     (track.library_track_id || track.nd_song_id || /^(dz|ym):/.test(track.ref ?? '')) && { icon: 'image', label: 'Сменить обложку', onSelect: () => editTrackArtwork({ ...track, src: track.listen?.cover_url ?? track.cover }) },
+    trackId != null && albumMembership?.can_change && { icon: 'disc', label: 'Привязать к альбому', onSelect: () => onAlbum(trackId) },
+    trackId != null && albumMembership?.can_change && albumMembership.album_id != null && {
+      icon: 'unlink', label: 'Убрать из альбома', onSelect: () => void detachTrackAlbum(trackId, albumMembership.title ?? ''),
+    },
     known && { icon: 'disc', label: 'Версии песни', shortcut: 'V', onSelect: () => openVersions({ title: track.title, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
     track.onFindFile && { icon: 'search', label: 'Выбрать файл', onSelect: () => track.onFindFile?.() },
     fileId != null && { icon: 'search', label: 'Найти другой файл', onSelect: () => openFindFile({ library_track_id: fileId, title: track.title, artist: track.artist, has_file: true }) },

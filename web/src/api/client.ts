@@ -125,6 +125,8 @@ import type {
   TidyProposalSection,
   TidyRunOut,
   TidyTrustOut,
+  TrackAlbumChoice,
+  TrackAlbumOut,
   TrackEditEntry,
   CoverSearchOut,
   TrackEditOut,
@@ -691,6 +693,18 @@ export const api = {
   splitRestore: (album_ids: number[]) => request<{ ok: boolean }>('POST', '/api/library/albums/split/restore', { json: { album_ids } }),
   patchTrack: (id: number, body: TrackPatchIn) =>
     request<LibTrackOut>('PATCH', `/api/library/tracks/${id}`, { json: body }),
+  trackAlbum: (id: number, signal?: AbortSignal) =>
+    request<TrackAlbumOut>('GET', `/api/library/tracks/${id}/album`, { signal }),
+  trackAlbumSuggestions: (id: number, q: string, signal?: AbortSignal) =>
+    request<TrackAlbumChoice[]>('GET', withQuery(`/api/library/tracks/${id}/album-suggestions`, { q: q || undefined }), { signal }),
+  setTrackAlbum: async (id: number, body: { album_id: number | null; release_id?: number }) => {
+    const result = await request<TrackAlbumOut>('PUT', `/api/library/tracks/${id}/album`, { json: body });
+    invalidateCache('/api/library/');
+    invalidateCache('/api/nd/');
+    invalidateCache('/api/playlists');
+    invalidateAlbumPages();
+    return result;
+  },
   deleteTrack: (id: number) => request<OkOut>('DELETE', `/api/library/tracks/${id}`),
   /** The files of several tracks, deleted together (`dry`: only counted). `kept`: left alone — somebody else keeps
    * them; `others`, `mine`: of the deleted, the ones other listeners kept and the ones in one's own lists. */

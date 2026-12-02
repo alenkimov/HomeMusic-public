@@ -85,7 +85,7 @@ async def note(s: AsyncSession, track_id: int, kind: str, *, file: TrackFile | N
 
 
 async def added(s: AsyncSession, file: TrackFile, *, why: str, user_id: int | None,
-                download_item_id: int | None = None) -> None:
+                download_item_id: int | None = None, original_album: str | None = None) -> None:
     """A new file of its track (the row not written yet): written as the main one, what was the main one kept beside
     it. Called by the importer as it files it (`importer.import_file`)."""
     old = await main_of(s, file.track_id)
@@ -95,7 +95,8 @@ async def added(s: AsyncSession, file: TrackFile, *, why: str, user_id: int | No
     file.main = True
     s.add(file)
     await s.flush()
-    await note(s, file.track_id, "added", file=file, why=why, user_id=user_id, download_item_id=download_item_id,
+    data = {**snapshot(file), "original_album": original_album} if original_album else None
+    await note(s, file.track_id, "added", file=file, data=data, why=why, user_id=user_id, download_item_id=download_item_id,
                star_from=old.nd_song_id if old is not None else None)
 
 

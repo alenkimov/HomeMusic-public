@@ -25,7 +25,7 @@ from app.jobs.downloads import enqueue_scan, owe_cover
 from app.jobs.queue import notify
 from app.library import acoustic, artists, probe, quality, recognize, tagger
 from app.library.artwork import cover_info
-from app.library.credits import main_artist, split_artists
+from app.library.credits import split_artists
 from app.library.files import main_of
 from app.library.importer import ImportSpec, copy_limited, import_file
 from app.library.owned import find_owned
@@ -292,16 +292,12 @@ async def remove(upload_id: int, user: User = Depends(current_user), s: AsyncSes
 
 
 def _own_spec(u: Upload, tr, tags: dict) -> ImportSpec:
-    """The file under its own names, as the form has them: an «album» that is no album makes a single."""
+    """The uploaded file's names and tags, with album membership chosen separately."""
     title = tr.title.strip() or recognize.names_of(tags, u.orig_name)[1]
     line = tr.artist.strip() or recognize.names_of(tags, u.orig_name)[0] or "Неизвестный исполнитель"
-    single = recognize.single_album(tr.album, title)
     return ImportSpec(
         artist=line, artists=split_artists(line), title=title,
-        album=title if single else " ".join((tr.album or "").split()),
-        album_artist=(tr.album_artist or "").strip() or main_artist(line),
-        year=tr.year, release_type="single" if single else (tags.get("release_type") or "album"),
-        track_no=1 if single else (tr.track_no or tags.get("track_no")), disc_no=1 if single else (tags.get("disc_no") or 1),
+        year=tr.year, track_no=tr.track_no or tags.get("track_no"), disc_no=tags.get("disc_no") or 1,
         genre=tags.get("genre"), isrc=tags.get("isrc"), explicit=tags.get("explicit"),
     )
 
@@ -312,15 +308,15 @@ async def _catalog_spec(meta: dict, *, with_cover: bool = True) -> ImportSpec:
     from app.jobs.downloads import _parse_date
 
     released = _parse_date(meta.get("release_date"))
-    single = not meta.get("album")
+    single = meta.get("record_type") == "single"
     ref = str(meta.get("track_ref") or "")
     return ImportSpec(
         artist=meta.get("artist") or "", title=meta.get("title") or "", artists=meta.get("artists") or [],
         artist_refs=meta.get("artist_refs") or [],
-        album=meta.get("album") or meta.get("title"), album_artist=meta.get("album_artist") or meta.get("artist"),
+        album=meta.get("album"), album_artist=meta.get("album_artist") or meta.get("artist"),
         year=meta.get("year") or (released.year if released else None), release_date=released,
         release_type={"compile": "compilation"}.get(meta.get("record_type", ""), meta.get("record_type"))
-        or ("single" if single else "album"),
+        or ("album" if meta.get("album") else None),
         track_no=meta.get("track_no") or (1 if single else None), track_total=meta.get("track_total"),
         disc_no=meta.get("disc_no") or 1, genre=meta.get("genre"), genre_source=meta.get("genre_source"),
         catalog_album_ref=meta.get("album_ref"), isrc=meta.get("isrc"), explicit=meta.get("explicit"),
@@ -348,8 +344,7 @@ async def _album_cover(s: AsyncSession, user: User, a) -> bytes | None:
 async def commit(body: UploadCommitIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
     """Bring the files into the library, each as what it is: the song of the catalog it was told to be, or under
-    its own names. An album is what the listener chose for it (`body.albums`) — one name, one artist, one year and
-    one cover for all its files; a file with no album is a single. A file the catalog only has something like is
+    its own names. A manually chosen album comes from `body.albums`. A file the catalog only has something like is
     filed under its own names, and whether the record is its own is settled by the sound (`library/upgrade.py`)."""
     from app.jobs.downloads import _parse_date
     from app.library import upgrade
@@ -385,6 +380,9 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
             log.warning("probe failed for upload %s: %r", u.id, e)
             info = None
         album = albums.get(tr.album_key) if tr.album_key else None
+        rel = releases.get(album.key, {}) if album else {}
+        if meta and album and (not meta.get("album_ref") or meta["album_ref"] != rel.get("album_ref")):
+            album = None
         own = await asyncio.to_thread(tagger.read_cover, src)
         spec = await _catalog_spec(meta, with_cover=album is None and tr.cover != "file") if meta else _own_spec(u, tr, tags)
         if meta:
@@ -401,9 +399,10 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
             if mine.casefold() == spec.title.casefold():
                 spec.title = mine
         if album is not None:  # the album is said once, for all its files
-            rel = releases.get(album.key) or {}
             released = _parse_date(rel.get("release_date"))
             spec.album, spec.album_artist, spec.year = album.title.strip(), album.album_artist.strip(), album.year
+            spec.album_confirmed = True
+            spec.catalog_album_ref = rel.get("album_ref") or spec.catalog_album_ref
             spec.deezer_album_id, spec.upc = rel.get("deezer_album_id"), rel.get("upc")
             spec.release_date = released if released and released.year == album.year else None
             spec.release_type = {"compile": "compilation"}.get(rel.get("record_type", ""), rel.get("record_type")) or ("single" if album.single else "album")
@@ -416,7 +415,7 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
             spec.disc_no = (meta.get("disc_no") if there and meta else None) or tags.get("disc_no") or 1
             spec.cover = covers.get(album.key)  # none: the cover the album has (`import_file`)
             wanted = (((await _own(s, user, album.cover_of_match)).probed_tags_json or {}).get("_match") or {}).get("meta", {}).get("cover_url") if album.cover_of_match else None
-        else:  # a single: its own picture — the catalog's, or the file's where that was chosen or the catalog has none
+        else:
             wanted = meta.get("cover_url") if meta and tr.cover != "file" else None
             if spec.cover is None:
                 spec.cover = own

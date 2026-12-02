@@ -35,6 +35,9 @@ from app.api.schemas import (
     LibTrackOut,
     StarIn,
     StarredOut,
+    TrackAlbumChoice,
+    TrackAlbumIn,
+    TrackAlbumOut,
     TrackArtistsIn,
     TrackArtistsOut,
     TrackEditOut,
@@ -56,13 +59,13 @@ from app.db import get_session
 from app.events import bus
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import notify
-from app.library import access, album_names, artists, editor, edits, tagger, trash
+from app.library import access, album_assignment, album_names, artists, editor, edits, tagger, trash
 from app.library.artwork import album_cover_url
 from app.library.files import main_of, mains
 from app.library.importer import album_reldir, get_or_create_album, library_abs, lock_library
 from app.library.owned import file_out
 from app.matching.normalize import normalize_title
-from app.models import Album, DownloadItem, Track, TrackFile, TrackFileEvent, User
+from app.models import Album, CatalogRelease, DownloadItem, Track, TrackFile, TrackFileEvent, User
 
 router = APIRouter(tags=["library"])
 log = logging.getLogger(__name__)
@@ -641,12 +644,63 @@ async def merge(body: AlbumMergeIn, user: User = Depends(current_user), s: Async
 
 @router.post("/api/library/tracks/move", response_model=LibAlbumOut)
 async def move(body: TracksMoveIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    tracks = await album_assignment.check_tracks(s, user, body.track_ids)
     target = await access.need_album(s, user, body.album_id)
-    for track_id in body.track_ids:
-        await access.need_own_track(s, user, track_id)
-    await editor.move_tracks(s, body.track_ids, target)
+    await album_assignment.assign(s, user, tracks, target)
     await _after_edit(s, user, target.id)
     return await album_out(s, target, user, with_tracks=True)
+
+
+async def _track_album(s: AsyncSession, user: User, track: Track) -> TrackAlbumOut:
+    return TrackAlbumOut(album_id=track.album_id, title=track.album if track.album_id else None,
+                         can_change=await album_assignment.can_assign(s, user, track))
+
+
+@router.get("/api/library/tracks/{track_id}/album", response_model=TrackAlbumOut)
+async def track_album(track_id: int, user: User = Depends(current_user),
+                      s: AsyncSession = Depends(get_session, scope="function")):
+    return await _track_album(s, user, await _track(s, track_id))
+
+
+@router.get("/api/library/tracks/{track_id}/album-suggestions", response_model=list[TrackAlbumChoice])
+async def track_album_suggestions(track_id: int, q: str | None = Query(None, max_length=160),
+                                  user: User = Depends(current_user),
+                                  s: AsyncSession = Depends(get_session, scope="function")):
+    track = await access.need_own_track(s, user, track_id)
+    if not await album_assignment.can_assign(s, user, track):
+        raise HTTPException(409, album_assignment.CATALOG_ALBUM_FIXED)
+    return await album_assignment.suggestions(s, user, track, q)
+
+
+@router.put("/api/library/tracks/{track_id}/album", response_model=TrackAlbumOut)
+async def set_track_album(track_id: int, body: TrackAlbumIn, user: User = Depends(current_user),
+                          s: AsyncSession = Depends(get_session, scope="function")):
+    (track,) = await album_assignment.check_tracks(s, user, [track_id])
+    target = None
+    if body.release_id:
+        from app.api.catalog import release_spec
+        from app.catalog import registry
+
+        if body.album_id:
+            raise HTTPException(422, "Выберите один альбом")
+        saved = await s.get(CatalogRelease, body.release_id)
+        if saved is None:
+            raise HTTPException(404, "Альбом не найден")
+        saved = await registry.primary(s, saved)
+        if saved.album_id:
+            target = await access.need_album(s, user, saved.album_id)
+        elif saved.album_json:
+            target = await get_or_create_album(s, release_spec(registry.edition_snapshot(saved), user))
+        else:
+            raise HTTPException(404, "Альбом не найден")
+    elif body.album_id:
+        target = await access.need_album(s, user, body.album_id)
+    before = track.album_id
+    await album_assignment.assign(s, user, [track], target)
+    result = await _track_album(s, user, track)
+    if track.album_id != before:
+        await _after_edit(s, user, track.album_id)
+    return result
 
 
 @router.patch("/api/library/tracks/{track_id}", response_model=LibTrackOut)
