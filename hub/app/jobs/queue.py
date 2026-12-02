@@ -140,6 +140,8 @@ _DOWNLOAD_NOT_PAUSED = (
 _GENERAL_CLAIMABLE = (
     f"status='queued' AND kind NOT IN {_IMPORT_KINDS} "
     "AND (kind <> 'nd_scan' OR NOT EXISTS (SELECT 1 FROM jobs WHERE kind='nd_scan' AND status='running')) "
+    "AND (kind <> 'tidy_discography' OR NOT EXISTS (SELECT 1 FROM jobs r WHERE r.kind='tidy_discography' "
+    "AND r.status='running' AND r.payload_json->>'artist_id'=jobs.payload_json->>'artist_id')) "
     f"AND (kind NOT IN ('import_fetch', 'import_finish') OR {_IMPORT_NOT_PAUSED}) "
     f"AND (kind <> 'download_item' OR priority >= 0 OR {_DOWNLOAD_NOT_PAUSED}) "
     "AND (priority >= 0 OR "

@@ -41,6 +41,21 @@ def _name_version(track: CatalogTrack) -> tuple[str, str | None]:
     return title.text, None
 
 
+def recording_keys(album: CatalogAlbum) -> set[str]:
+    keys = set()
+    for track in album.tracks or []:
+        if title := _name_version(track)[0]:
+            keys.add(f"title:{title}")
+        keys.add(track.ref)
+        if track.verified_audio_ref:
+            keys.add(track.verified_audio_ref)
+        if track.spotify_id:
+            keys.add(f"sp:{track.spotify_id}")
+        if track.isrc:
+            keys.add(f"isrc:{track.isrc.upper()}")
+    return keys
+
+
 def _artists(track: CatalogTrack) -> set[str]:
     return {name for artist in (*track.artists, track.artist, *normalize_title(track.title).featured)
             if (name := normalize_artist(artist).text)}

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import date
 
@@ -9,8 +10,9 @@ from app.catalog import discographies, registry
 from app.catalog.cache import cache_delete, cache_set
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack
 from app.db import get_database_url, migration_config, run_migrations, session_scope
+from app.jobs import queue
 from app.library import artists
-from app.models import Album, ArtistCatalogRelease, CatalogReleaseRef, Job
+from app.models import Album, ArtistCatalogRelease, CatalogReleaseRef, Job, TidyProposal, utcnow
 from app.services import svc
 from app.tidy import editions
 from tests.test_flow import env as env
@@ -115,6 +117,77 @@ async def test_discography_survives_cache_cleanup_and_provider_outage(env, monke
     assert {a["title"] for a in artist_page.json()["albums"]} == {"Album", "Album Deluxe"}
 
 
+async def test_discography_changes_coalesce_and_only_recheck_related_releases(env):
+    original = release("original", "Kiss Land", ("Wanderlust", "Pretty"))
+    deluxe = release("deluxe", "Kiss Land Deluxe", ("Wanderlust", "Pretty", "Odd Look"))
+    spare = release("spare", "Unrelated", ("One", "Two"))
+    spare_deluxe = release("spare-deluxe", "Unrelated Deluxe", ("One", "Two", "Three"))
+
+    async def save(*albums):
+        async with session_scope() as s:
+            await discographies.save(s, albums, {PROFILE.ref: {a.ref for a in albums}}, set())
+
+    async def queued(s):
+        return list(await s.scalars(select(Job).where(Job.kind == editions.JOB, Job.status == "queued")))
+
+    async def claim():
+        async with session_scope() as s:
+            for pending in await queued(s):
+                pending.run_after = utcnow()
+        job = await queue._claim("test-discography")
+        assert job is not None and job.kind == editions.JOB
+        return job
+
+    async with session_scope() as s:
+        await artists.who(s, PROFILE.name, PROFILE.ref)
+    await save(original, deluxe, spare, spare_deluxe)
+    first = await claim()
+    await editions.check_refresh(first)
+    await queue._finish(first.id, ok=True)
+
+    async with session_scope() as s:
+        proposals = {p.show_json["source_edition"]["title"]: p for p in await s.scalars(select(TidyProposal))}
+        assert set(proposals) == {deluxe.title, spare_deluxe.title}
+        unrelated = proposals[spare_deluxe.title]
+        unrelated_id = unrelated.id
+        unrelated.why = "unrelated proposal was not reconsidered"
+
+    updated = original.model_copy(deep=True)
+    updated.tracks[0].spotify_plays = 1_000_000
+    await save(updated)
+    async with session_scope() as s:
+        assert not await queued(s)
+
+    updated.title = "Catalog fix: Kiss Land"
+    corrected = deluxe.model_copy(update={"year": 2013})
+    await asyncio.gather(save(updated), save(corrected))
+    async with session_scope() as s:
+        [job] = await queued(s)
+        changes = editions.ReleaseChanges.model_validate(job.payload_json["changes"])
+        assert changes.refs == {original.ref, deluxe.ref}
+        assert ("album", "kiss land") in changes.edition_keys
+
+    check = await claim()
+    await editions.check_refresh(check)
+    # A change after the worker read its batch stays queued for a later run.
+    await save(original)
+    async with session_scope() as s:
+        [next_job] = await queued(s)
+        next_job.run_after = utcnow()
+        [proposal] = list(await s.scalars(select(TidyProposal)))
+        assert proposal.id == unrelated_id and proposal.why == "unrelated proposal was not reconsidered"
+        assert await s.scalar(select(Album.id)) is None
+    assert await queue._claim("second-discography-worker") is None
+    await queue._finish(check.id, ok=True)
+    followup = await claim()
+    assert followup.id == next_job.id
+    await editions.check_refresh(followup)
+    async with session_scope() as s:
+        assert {p.show_json["source_edition"]["title"] for p in await s.scalars(select(TidyProposal))} == {
+            deluxe.title, spare_deluxe.title,
+        }
+
+
 async def test_tidy_offers_only_clear_editions_and_merges_using_saved_releases(env, monkeypatch):
     records = [
         release("album", "Album", ("One", "Two")),
@@ -217,6 +290,7 @@ async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env,
     songs[6] = "Wanderlust"
     original = release("kiss", "Kiss Land", songs)
     deluxe = release("kiss-deluxe", "Kiss Land (Deluxe)", [*songs, "Wanderlust", "Odd Look"])
+    deluxe.cover_url = "https://i.scdn.co/image/kiss"
     original.tracks[6].duration_s = deluxe.tracks[6].duration_s = 307
     deluxe.tracks[10].duration_s = 306
     async with session_scope() as s:
@@ -238,6 +312,15 @@ async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env,
     tracks = response.json()["tracks"]
     assert len(tracks) == 12
     assert [t["ref"] for t in tracks if t["title"] == "Wanderlust"] == [original.tracks[6].ref, deluxe.tracks[10].ref]
+
+    late_copy = deluxe.model_copy(update={"id": "kiss-copy", "ref": "sp:kiss-copy"})
+    async with session_scope() as s:
+        await discographies.save(s, [late_copy], {PROFILE.ref: {late_copy.ref}}, set())
+        changed = editions.ReleaseChanges()
+        changed.include(late_copy)
+        assert await editions.offer_for_artist(s, who.id, changes=changed) == 0
+        assert (await registry.by_address(s, late_copy.ref)).id == other
+        assert (await registry.by_address(s, late_copy.ref)).edition_of_id == root
 
 
 async def test_album_questions_reconcile_provider_copies_and_count_one_question_per_original(env):

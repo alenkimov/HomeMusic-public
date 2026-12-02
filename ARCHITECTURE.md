@@ -38,6 +38,11 @@ confirmed copies of an edition, including copies from the same provider, before 
 tracks in order, at most once per edition. Additional recordings remain in the combined tracklist and each
 edition retains its own catalog records and tracklist.
 
+Saving a discography queues a background check in the same transaction when release evidence changes.
+Pending changes for an artist are combined, including the previous titles and recording keys. The worker
+checks possible copies, editions and related singles against the saved catalog. New changes during a run
+remain queued for that artist. The scheduled scan still checks the full catalog.
+
 An edition keeps its date and the first release separately. For disputed metadata the background worker reads
 MusicBrainz and iTunes, aligns the tracklists, and stores supported corrections with their evidence in
 `catalog_corrections`. The catalog snapshots are retained. The API overlays the corrections and playback uses

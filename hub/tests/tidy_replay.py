@@ -183,7 +183,7 @@ async def compare(case: Case) -> tuple[dict, dict]:
     return checks[case["kind"]](case)
 
 
-async def library_report(artist_id: int) -> dict:
+async def library_report(artist_id: int, release_titles: list[str] | None = None) -> dict:
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -195,6 +195,21 @@ async def library_report(artist_id: int) -> dict:
             await conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             async with AsyncSession(bind=conn) as s:
                 records = await editions._records(s, artist_id)
+                if release_titles:
+                    all_editions = await editions._records(s, artist_id, include_attached=True)
+                    changes = editions.ReleaseChanges()
+                    for copies in all_editions.values():
+                        for album in copies:
+                            if any(title.casefold() in album.title.casefold() for title in release_titles):
+                                changes.include(album)
+                    affected = await editions.affected_ids(s, changes)
+                    pairs = await release_matches.consolidation_pairs(s, all_editions, affected=affected)
+                    subjects, proposals = await editions.plan(s, records, affected=affected, changes=changes)
+                    return {"artist_id": artist_id, "matched_releases": sorted(changes.refs),
+                            "complete_roots": len(records), "checked_roots": [
+                                {"id": i, "title": records[i][0].title} for i in sorted(subjects & records.keys())],
+                            "same_edition_pairs": [[{"ref": a.ref, "title": a.title} for a in pair] for pair in pairs],
+                            "proposals": [{"reason": reason, **show} for _, _, reason, show in proposals]}
         albums = [copies[0] for copies in records.values() if copies[0].record_type == "album"]
         rows = []
         for a, b in combinations(albums, 2):
@@ -209,7 +224,7 @@ async def library_report(artist_id: int) -> dict:
         await db_engine.dispose()
 
 
-async def _main(artist_id: int | None, *, history: bool) -> int:
+async def _main(artist_id: int | None, *, history: bool, release_titles: list[str] | None = None) -> int:
     if history:
         from app.db import dispose
 
@@ -219,8 +234,9 @@ async def _main(artist_id: int | None, *, history: bool) -> int:
             await dispose()
         return 0
     if artist_id is not None:
-        print(json.dumps(await library_report(artist_id), ensure_ascii=False, indent=2))
-        return 0
+        report = await library_report(artist_id, release_titles)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return int(bool(release_titles) and not report["matched_releases"])
     report = []
     for case in load_cases():
         current, candidate = await compare(case)
@@ -237,5 +253,8 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--artist-id", type=int, help="Compare saved album roots of one Hub artist in a read-only transaction")
     modes.add_argument("--history", action="store_true", help="Audit saved proposals and lyric evidence in a read-only transaction")
+    parser.add_argument("--release-title", action="append", help="Check the scoped proposal plan for this title (requires --artist-id)")
     args = parser.parse_args()
-    raise SystemExit(asyncio.run(_main(args.artist_id, history=args.history)))
+    if args.release_title and args.artist_id is None:
+        parser.error("--release-title requires --artist-id")
+    raise SystemExit(asyncio.run(_main(args.artist_id, history=args.history, release_titles=args.release_title)))

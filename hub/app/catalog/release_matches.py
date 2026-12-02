@@ -8,7 +8,7 @@ import logging
 import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
-from itertools import combinations
+from itertools import chain, combinations, product
 
 from PIL import Image, ImageOps
 from sqlalchemy import or_, select
@@ -281,17 +281,18 @@ async def _same_numbered_edition(
                     for left, right in pairs))
 
 
-async def consolidate(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False) -> bool:
-    """Reconcile complete saved copies of a named edition, including duplicate provider IDs."""
+async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False,
+                              affected: set[int] | None = None) -> list[tuple[CatalogAlbum, CatalogAlbum]]:
     buckets: dict[tuple[str, str, int], list[tuple[int, CatalogAlbum]]] = defaultdict(list)
     for ident, copies in releases.items():
         for album in copies:
             if album.tracks and len(album.tracks) == _count(album):
                 key = artists.fold(album.title), _kind(album), len(album.tracks)
                 buckets[key].append((ident, album))
-    pairs = [(a, b) for bucket in buckets.values() for (left, a), (right, b) in combinations(bucket, 2) if left != right]
+    pairs = [(a, b) for bucket in buckets.values() if affected is None or any(i in affected for i, _ in bucket)
+             for (left, a), (right, b) in combinations(bucket, 2) if left != right]
     if not pairs:
-        return False
+        return []
     refs = {a.ref for pair in pairs for a in pair}
     saved = await groups_for(s, refs)
     owners = dict((await s.execute(
@@ -324,7 +325,13 @@ async def consolidate(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], 
         return None
 
     checked = await asyncio.gather(*(check(a, b) for a, b in pairs))
-    matches = [pair for pair in checked if pair]
+    return [pair for pair in checked if pair]
+
+
+async def consolidate(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False,
+                      affected: set[int] | None = None) -> bool:
+    """Reconcile complete saved copies of a named edition, including duplicate provider IDs."""
+    matches = await consolidation_pairs(s, releases, fetch_covers=fetch_covers, affected=affected)
     if not matches:
         return False
     await _save(s, matches)
@@ -452,14 +459,22 @@ async def _save(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlbum]])
 
 async def discover(
     s: AsyncSession, albums: Iterable[CatalogAlbum], fetch: Callable[[CatalogAlbum], Awaitable[CatalogAlbum]],
+    *, affected: set[str] | None = None,
 ) -> dict[str, list[CatalogAlbum]]:
     albums = list({a.ref: a for a in albums if a.source in _ORDER}.values())
     saved = await groups_for(s, (a.ref for a in albums))
     known = {a.ref: a for group in saved.values() for a in group}
-    candidates = list({**{a.ref: a for a in albums}, **known}.values())
+    fresh = {a.ref: a for a in albums}
+    candidates = list(({**fresh, **known} if affected is None else {**known, **fresh}).values())
+    comparisons: Iterable[tuple[CatalogAlbum, CatalogAlbum]] = combinations(candidates, 2)
+    if affected is not None:
+        affected = affected | {a.ref for ref in affected for a in saved.get(ref, [])}
+        touched = [a for a in candidates if a.ref in affected]
+        untouched = [a for a in candidates if a.ref not in affected]
+        comparisons = chain(combinations(touched, 2), product(touched, untouched))
     people = await artists.reader(s, [], [a.artist_ref for a in candidates])
     pairs = [
-        (a, b) for a, b in combinations(candidates, 2)
+        (a, b) for a, b in comparisons
         if not (a.ref in saved and any(p.ref == b.ref for p in saved[a.ref]))
         and _priority(a, b) < 4 and _same_artist(a, b, people) and compatible(a, b)
     ]

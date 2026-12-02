@@ -586,6 +586,7 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
             page.artist.ref: {a.ref for a in page.albums} for page in fresh_pages
         }, set(), summary=True)
         await s.commit()
+        notify()
     t = step("releases", t)
     who = await artists.by_id(s, profile.hub_artist_id)
     heads = [group[0].model_copy(update={"tracks": None}) for group in groups.values()]
@@ -919,15 +920,7 @@ async def _refresh_discography(
                   or any(a.tracks is None for a in detailed))
         artist.discography_refresh_after = utcnow() + (discographies.RETRY if failed else discographies.REFRESH)
     await s.commit()
-    await _artist_albums(s, detailed, progress)
-    from app.tidy import editions
-
-    found = await editions.offer_for_artist(s, artist.id, fetch_covers=wait)
-    await s.commit()
-    if found or wait:
-        from app.events import bus
-
-        bus.broadcast("tidy", {"kind": "checked"})
+    notify()
     profile, records, albums = await discographies.stored(s, artist)
     return profile, records, albums, partial, pending
 

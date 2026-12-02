@@ -9,6 +9,10 @@ With the Hub's database configuration, `python -m tests.tidy_replay --artist-id 
 complete album roots of The Weeknd with related titles. It reads a PostgreSQL snapshot in a read-only
 transaction and compares metadata offline. The output shows candidates for inspection.
 
+Add `--release-title 'Kiss Land'` to run the worker's scoped same-edition comparison and proposal planner
+against the saved snapshots. Repeat `--release-title` to test a batch of releases. This path uses saved
+corrections and cached covers and reports both checks without writing or contacting providers.
+
 With the same configuration, `python -m tests.tidy_replay --history` inventories the full proposal
 journal. It checks every pending proposal's saved preconditions, compares the stored metadata of
 pending version labels and import matches, and checks whether each lyric change has a hash-verified

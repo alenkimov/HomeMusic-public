@@ -18,6 +18,7 @@ from app.db import session_scope
 from app.jobs.queue import enqueue, handler
 from app.library import artists
 from app.models import Artist, ArtistCatalogRelease, ArtistRef, CatalogRelease, CatalogReleaseRef, Job, utcnow
+from app.tidy import editions
 
 JOB = "catalog_discography"
 REFRESH = timedelta(days=1)
@@ -85,6 +86,13 @@ def _snapshot(album: CatalogAlbum, previous: dict | None) -> dict:
     return record
 
 
+def _matching_snapshot(snapshot: dict) -> dict:
+    return {**{k: v for k, v in snapshot.items() if k not in {"tracks", "genre", "corrections"}},
+            "tracks": [{k: v for k, v in track.items() if k not in {
+                "preview_url", "rank", "spotify_plays", "cover_url", "cover_small_url", "corrections",
+            }} for track in snapshot.get("tracks") or []]}
+
+
 async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict[str, set[str]],
                complete: set[str], *, summary: bool = False) -> None:
     albums = {album.ref: album for album in albums}
@@ -93,6 +101,7 @@ async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict
     entries = {row.ref: row for row in await s.scalars(
         select(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(albums))
     )}
+    previous = {ref: row.album_json for ref, row in entries.items() if row.album_json is not None}
     new = {ref: CatalogRelease(album_json=_snapshot(album, None))
            for ref, album in albums.items() if ref not in entries}
     s.add_all(new.values())
@@ -117,12 +126,23 @@ async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict
             root.album_json = _snapshot(albums[entry.ref], root.album_json)
     await s.flush()
 
-    profiles = set(await s.scalars(select(ArtistRef.ref).where(ArtistRef.ref.in_(by_profile))))
+    profiles = dict((await s.execute(select(ArtistRef.ref, ArtistRef.artist_id).where(ArtistRef.ref.in_(by_profile)))).all())
+    known_memberships = set((await s.execute(select(ArtistCatalogRelease.profile_ref, ArtistCatalogRelease.release_ref)
+                            .where(ArtistCatalogRelease.profile_ref.in_(profiles)))).all())
+    changed = {ref for ref, entry in entries.items() if ref not in previous or
+               _matching_snapshot(previous[ref]) != _matching_snapshot(entry.album_json)}
     now = utcnow()
     memberships = []
-    for profile in profiles:
+    by_artist: dict[int, editions.ReleaseChanges] = {}
+    for profile, artist_id in profiles.items():
         refs = by_profile[profile] & albums.keys()
         memberships.extend({"profile_ref": profile, "release_ref": ref, "seen_at": now, "listed": True} for ref in refs)
+        for ref in refs:
+            if ref in changed or (profile, ref) not in known_memberships:
+                scope = by_artist.setdefault(artist_id, editions.ReleaseChanges())
+                scope.include(CatalogAlbum.model_validate(entries[ref].album_json))
+                if ref in previous:
+                    scope.include(CatalogAlbum.model_validate(previous[ref]))
         if profile in complete:
             await s.execute(update(ArtistCatalogRelease).where(
                 ArtistCatalogRelease.profile_ref == profile, ArtistCatalogRelease.release_ref.not_in(refs),
@@ -134,6 +154,8 @@ async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict
             index_elements=key, set_={"seen_at": stmt.excluded.seen_at, "listed": stmt.excluded.listed},
         )
         await s.execute(upsert, memberships)
+    for artist_id, scope in sorted(by_artist.items()):
+        await editions.request(s, artist_id, scope)
 
 
 async def request(s: AsyncSession, artist_id: int) -> bool:

@@ -56,7 +56,7 @@ async def test_external_tracklist_patches_only_the_remix_slot_and_pins_the_recor
 
     monkeypatch.setattr(corrections, "_sources", sources)
     async with session_scope() as s:
-        assert await corrections.reconcile(s, [spotify, yandex]) == ["sp:4"]
+        assert await corrections.reconcile(s, [spotify, yandex]) == [("sp:4", "track_title")]
         fixed, = await corrections.albums(s, [spotify])
         assert spotify.tracks[3].title == "Wanderlust"
         assert fixed.tracks[1].title == "Wanderlust"

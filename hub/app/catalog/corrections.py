@@ -218,18 +218,21 @@ async def observe_dates(s: AsyncSession, albums: Iterable[CatalogAlbum]) -> None
     ])
 
 
-async def reconcile(s: AsyncSession, albums: list[CatalogAlbum], *, limit: int = 3) -> list[str]:
+async def reconcile(s: AsyncSession, albums: list[CatalogAlbum], *, limit: int = 3,
+                    affected: set[str] | None = None) -> list[tuple[str, str]]:
     """Ask the reference catalogs only for unresolved, comparable editions."""
     groups: dict[tuple[str, str, int], list[CatalogAlbum]] = defaultdict(list)
     for album in albums:
         if tracks := _full(album):
             groups[normalize_artist(album.artist).text, _title(album.title), len(tracks)].append(album)
-    corrected = {(p.ref, p.field) for p in await _get(s, [ref for a in albums
+    comparable = [copies for copies in groups.values() if len({a.source for a in copies}) >= 2
+                  and (affected is None or any(a.ref in affected for a in copies))]
+    corrected = {(p.ref, p.field) for p in await _get(s, [ref for copies in comparable for a in copies
                   for ref in (a.ref, *(t.ref for t in a.tracks or []))], active=False)}
     proposed = []
-    for copies in groups.values():
-        if limit <= 0 or len({a.source for a in copies}) < 2:
-            continue
+    for copies in comparable:
+        if limit <= 0:
+            break
         first = copies[0]
         by_pos: dict[Position, list[CatalogTrack]] = defaultdict(list)
         for copy in copies:
@@ -284,7 +287,7 @@ async def reconcile(s: AsyncSession, albums: list[CatalogAlbum], *, limit: int =
                 proposed.append(_candidate(album.ref, "edition_date", str(album.year), choice.date,
                                  "Дата подтверждена совпадающим штрихкодом и треклистом цифрового издания.",
                                  choice.source, choice.url, original_date=choice.original or None))
-    return [ref for ref, field in await _write(s, proposed) if field == "track_title"]
+    return await _write(s, proposed)
 
 
 async def _get(s: AsyncSession, refs: Iterable[str], *, active: bool = True) -> list[CatalogCorrection]:
