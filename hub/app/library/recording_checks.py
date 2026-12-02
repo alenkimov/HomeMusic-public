@@ -9,26 +9,49 @@ from dataclasses import replace
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import corrections
 from app.catalog.identity import recording
-from app.identity.recordings import Comparison, Recording, compare
+from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO, Comparison, Recording, compare
 from app.library.files import mains
 from app.matching.normalize import clean_isrc
-from app.models import Artist, RecordingLikeness, Track, TrackArtist, TrackFile, TrackIsrc
+from app.models import Artist, RecordingLikeness, SongTrack, Track, TrackArtist, TrackFile, TrackIsrc
 
 
 def confirmed_duplicate(evidence: Comparison) -> bool:
     return evidence.same_recording and (evidence.title_matches or evidence.same_ref)
 
 
-async def recording_codes(s: AsyncSession) -> dict[int, set[str]]:
+def review_pair(evidence: Comparison, *, related: bool = False) -> str | None:
+    if related:
+        if evidence.sound is not None and evidence.sound >= SAME_AUDIO and evidence.conflicts:
+            return "listen"
+        return None
+    if confirmed_duplicate(evidence):
+        return "double"
+    if evidence.same_code or (evidence.sound is not None and evidence.sound >= SIMILAR_AUDIO):
+        return "listen"
+    return None
+
+
+async def recording_codes(s: AsyncSession, ids: set[int] | None = None) -> dict[int, set[str]]:
     codes: dict[int, set[str]] = defaultdict(set)
-    queries = (select(Track.id, Track.isrc).where(Track.isrc.is_not(None)),
-               select(TrackIsrc.track_id, TrackIsrc.isrc))
-    for query in queries:
+    for ident, field in ((Track.id, Track.isrc), (TrackIsrc.track_id, TrackIsrc.isrc)):
+        query = select(ident, field).where(field.is_not(None))
+        if ids is not None:
+            query = query.where(ident.in_(ids))
         for track_id, raw in await s.execute(query):
             if code := clean_isrc(raw):
                 codes[track_id].add(code)
     return codes
+
+
+async def code_peers(s: AsyncSession, track_id: int) -> set[int]:
+    codes = (await recording_codes(s, {track_id})).get(track_id, set())
+    if not codes:
+        return set()
+    direct = set(await s.scalars(select(Track.id).where(Track.isrc.in_(codes))))
+    aliases = set(await s.scalars(select(TrackIsrc.track_id).where(TrackIsrc.isrc.in_(codes))))
+    return (direct | aliases) - {track_id}
 
 
 async def library_recordings(s: AsyncSession, tracks: dict[int, Track], codes: dict[int, set[str]]) -> dict[int, Recording]:
@@ -39,8 +62,17 @@ async def library_recordings(s: AsyncSession, tracks: dict[int, Track], codes: d
     for track_id, artist_id, name in rows:
         credited[track_id].append(name)
         refs[track_id].add(f"hm:{artist_id}")
-    return {i: replace(recording(track, credited=credited[i], codes=tuple(codes.get(i, ()))),
-                       artist_refs=frozenset(refs[i])) for i, track in tracks.items()}
+    titles = await corrections.track_edits(s, [t.ref for t in tracks.values() if t.ref])
+    labels = dict((await s.execute(select(SongTrack.track_id, SongTrack.label)
+                                  .where(SongTrack.track_id.in_(tracks)))).all())
+    facts = {}
+    for ident, track in tracks.items():
+        fact = recording(track, credited=credited[ident], codes=tuple(codes.get(ident, ())))
+        fixed = titles.get(track.ref)
+        title = fixed.value if fixed and fact.title in (fixed.before, fixed.value) else fact.title
+        facts[ident] = replace(fact, title=title, version=labels.get(ident) or fact.version,
+                               artist_refs=frozenset(refs[ident]))
+    return facts
 
 
 async def file_likeness(s: AsyncSession, left: TrackFile, right: TrackFile) -> float | None:
@@ -65,9 +97,7 @@ async def duplicate_evidence(s: AsyncSession, left: int, right: int) -> Comparis
     tracks = {track.id: track for track in await s.scalars(select(Track).where(Track.id.in_(ids)))}
     if len(files) != 2 or len(tracks) != 2:
         return None
-    codes: dict[int, set[str]] = defaultdict(set)
-    for track_id, code in await s.execute(select(TrackIsrc.track_id, TrackIsrc.isrc).where(TrackIsrc.track_id.in_(ids))):
-        codes[track_id].add(code)
+    codes = await recording_codes(s, ids)
     facts = await library_recordings(s, tracks, codes)
     likeness = await file_likeness(s, files[left], files[right])
     return compare(facts[left], facts[right], sound=likeness)

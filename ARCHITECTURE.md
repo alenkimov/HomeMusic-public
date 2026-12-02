@@ -56,7 +56,12 @@ review even when the audio fingerprints are similar.
 
 The Tidy pass applies eligible name and recording decisions before checking lyrics. A pending
 recording version or file comparison postpones lyrics on both tracks. A lyric proposal is tied to
-the current recording metadata and the original text. Disagreeing lyric sources go to review.
+the current recording metadata, main file UID and original text. Disagreeing lyric sources go to review.
+
+Main file changes and newly drawn fingerprints enqueue a check for that track in the same transaction.
+The worker also rechecks after decisions on recording proposals. It compares current files near the
+changed file's duration and checks known recording codes and versions. Matching audio with conflicting
+recording evidence goes to review, including when both records already belong to one song.
 
 A file whose release is unknown is given a track without an album. Its original album tag is kept
 in the file acquisition journal. Its artwork is kept as track artwork. Changing membership by hand

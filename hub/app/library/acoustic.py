@@ -19,6 +19,7 @@ import json
 import logging
 import shutil
 from array import array
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -366,6 +367,48 @@ async def main_file_pairs() -> dict[tuple[int, int], float]:
     return {(a, b): score for a, b, score in await _alike(SIMILAR_AUDIO, main_only=True)}
 
 
+@dataclass(frozen=True)
+class MainPair:
+    files: tuple[int, int]
+    score: float
+
+
+async def main_pairs_for(s: AsyncSession, track_id: int) -> dict[tuple[int, int], MainPair]:
+    from app.models import RecordingLikeness
+
+    seed = (await s.execute(select(TrackFile.id, Track.duration_s, TrackFile.chroma)
+                           .join(Track).where(TrackFile.track_id == track_id, TrackFile.main))).one_or_none()
+    if seed is None or not seed.chroma:
+        return {}
+    old = dict((await s.execute(select(RecordingLikeness.file_b, RecordingLikeness.likeness)
+                                .where(RecordingLikeness.file_a == seed.id))).all())
+    old.update((await s.execute(select(RecordingLikeness.file_a, RecordingLikeness.likeness)
+                                .where(RecordingLikeness.file_b == seed.id))).all())
+    query = select(TrackFile.id, TrackFile.track_id, TrackFile.chroma).join(Track).where(
+        TrackFile.main, TrackFile.track_id != track_id, TrackFile.chroma.is_not(None))
+    if seed.duration_s:
+        query = query.where(Track.duration_s.is_(None) | Track.duration_s.between(seed.duration_s - NEAR_S,
+                                                                                 seed.duration_s + NEAR_S))
+    rows = (await s.execute(query)).all()
+
+    def compare_files():
+        scores = {}
+        for file_id, peer, picture in rows:
+            if not picture:
+                continue
+            score = old.get(file_id)
+            if score is None:
+                score = likeness(seed.chroma, picture)
+            if score >= SIMILAR_AUDIO:
+                if track_id < peer:
+                    scores[track_id, peer] = MainPair((seed.id, file_id), score)
+                else:
+                    scores[peer, track_id] = MainPair((file_id, seed.id), score)
+        return scores
+
+    return await asyncio.to_thread(compare_files)
+
+
 async def refresh() -> list[list[int]]:
     """The worker's pass: every new file compared (`doubles` with no budget)."""
     return await doubles(budget=None)
@@ -389,11 +432,17 @@ async def fill(s: AsyncSession, limit: int = 100) -> int:
     files = list((await s.execute(select(TrackFile).where(TrackFile.chroma.is_(None)).order_by(TrackFile.id.desc())
                                   .limit(limit))).scalars())
     n = 0
+    affected = set()
     for f in files:
         from app.library.importer import library_abs
 
         got = await of_file(library_abs(f.path))
         f.chroma = got[0] if got else b""  # empty: tried, nothing to draw
+        if got and f.main:
+            affected.add(f.track_id)
         n += 1 if got else 0
     await s.flush()
+    from app.tidy.recordings import request
+
+    await request(s, affected)
     return n

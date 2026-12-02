@@ -1333,6 +1333,7 @@ async def add_version(track_id: int, body: VersionIn, user: User = Depends(curre
     """Another track is a recording of the same song."""
     from app.library import versions
     from app.lyrics.service import track_for
+    from app.tidy.recordings import request
 
     t = await _version_track(s, track_id)
     other = await _version_track(s, body.track_id) if body.track_id else (await track_for(s, ref=body.ref, user_id=user.id) if body.ref else None)
@@ -1342,6 +1343,7 @@ async def add_version(track_id: int, body: VersionIn, user: User = Depends(curre
         await versions.link(s, user.id, t, other)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    await request(s, {t.id, other.id})
     return await _versions(s, user, t)
 
 

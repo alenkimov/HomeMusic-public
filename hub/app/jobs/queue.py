@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import text, update
+from sqlalchemy import event, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -90,6 +90,23 @@ def notify() -> None:
     _wakeup.set()
 
 
+def notify_after_commit(s: AsyncSession) -> None:
+    if "notify_jobs_after_commit" not in s.info:
+        def finish(session) -> None:
+            if not session.in_nested_transaction() and session.info["notify_jobs_after_commit"]:
+                session.info["notify_jobs_after_commit"] = False
+                notify()
+
+        def rollback(session) -> None:
+            if not session.in_nested_transaction():
+                session.info["notify_jobs_after_commit"] = False
+
+        event.listen(s.sync_session, "after_commit", finish)
+        event.listen(s.sync_session, "after_rollback", rollback)
+        s.info["notify_jobs_after_commit"] = False
+    s.info["notify_jobs_after_commit"] = True
+
+
 def _relayed_jobs(_msg: dict[str, Any]) -> None:
     _wakeup.set()
 
@@ -142,6 +159,8 @@ _GENERAL_CLAIMABLE = (
     "AND (kind <> 'nd_scan' OR NOT EXISTS (SELECT 1 FROM jobs WHERE kind='nd_scan' AND status='running')) "
     "AND (kind <> 'tidy_discography' OR NOT EXISTS (SELECT 1 FROM jobs r WHERE r.kind='tidy_discography' "
     "AND r.status='running' AND r.payload_json->>'artist_id'=jobs.payload_json->>'artist_id')) "
+    "AND (kind <> 'tidy_recording' OR NOT EXISTS (SELECT 1 FROM jobs r WHERE r.kind='tidy_recording' "
+    "AND r.status='running' AND r.payload_json->>'track_id'=jobs.payload_json->>'track_id')) "
     f"AND (kind NOT IN ('import_fetch', 'import_finish') OR {_IMPORT_NOT_PAUSED}) "
     f"AND (kind <> 'download_item' OR priority >= 0 OR {_DOWNLOAD_NOT_PAUSED}) "
     "AND (priority >= 0 OR "

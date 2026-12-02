@@ -504,28 +504,36 @@ async def _twin_revert(s: AsyncSession, user: User, p: TidyProposal, after: Afte
 # ---------------------------------------------------------------- the lines of a text that are not the song
 
 
-def lyrics_state(track: Track, row: Lyrics) -> dict[str, Any]:
+def lyrics_state(track: Track, row: Lyrics, file: TrackFile | None) -> dict[str, Any]:
     return {"text": text_hash(row), "recording": {
         "ref": track.ref, "isrc": track.isrc, "artist": track.artist, "title": track.title,
-        "version": track.version, "explicit": track.explicit, "duration": track.duration_s, "file": track.path,
+        "version": track.version, "explicit": track.explicit, "duration": track.duration_s,
+        "file_uid": file.uid if file else None,
     }}
 
 
-async def lyrics_waiting(s: AsyncSession, track_id: int | None = None) -> set[int]:
-    peer = func.coalesce(TidyProposal.to_json["of"].as_integer(), TidyProposal.to_json["keep"].as_integer())
+def recording_peer():
+    return func.coalesce(TidyProposal.to_json["of"].as_integer(), TidyProposal.to_json["keep"].as_integer())
+
+
+RECORDING_KINDS = ("version", "vtail", "double", "listen")
+
+
+async def lyrics_waiting(s: AsyncSession, track_ids: set[int] | None = None) -> set[int]:
+    peer = recording_peer()
     query = select(TidyProposal.subject_id, peer).where(
-        TidyProposal.state == "open", TidyProposal.kind.in_(("version", "vtail", "double", "listen")),
+        TidyProposal.state == "open", TidyProposal.kind.in_(RECORDING_KINDS),
     )
-    if track_id is not None:
-        query = query.where(or_(TidyProposal.subject_id == track_id, peer == track_id))
+    if track_ids is not None:
+        query = query.where(or_(TidyProposal.subject_id.in_(track_ids), peer.in_(track_ids)))
     return {i for row in await s.execute(query) for i in row if i is not None}
 
 
 async def _lyrics_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
     track, row = await s.get(Track, p.subject_id), await s.get(Lyrics, p.subject_id)
-    if track is None or row is None or row.kind == "none" or await lyrics_waiting(s, p.subject_id):
+    if track is None or row is None or row.kind == "none" or await lyrics_waiting(s, {p.subject_id}):
         return None
-    return lyrics_state(track, row)
+    return lyrics_state(track, row, (await mains(s, {track.id})).get(track.id))
 
 
 def _set_text(row: Lyrics, lines: list[dict] | None, plain: str | None) -> None:
@@ -884,12 +892,15 @@ async def drop_gone(s: AsyncSession) -> int:
     return n
 
 
-async def drop_stale(s: AsyncSession, *, section: str | None = None) -> int:
+async def drop_stale(s: AsyncSession, *, section: str | None = None, track_ids: set[int] | None = None) -> int:
     """The open proposals whose subjects changed or are gone: not questions any more."""
     n = 0
     query = select(TidyProposal).where(TidyProposal.state == "open")
     if section is not None:
         query = query.where(TidyProposal.section == section)
+    if track_ids is not None:
+        query = query.where(TidyProposal.kind.in_((*RECORDING_KINDS, "lyrics", "uncensor")),
+                            or_(TidyProposal.subject_id.in_(track_ids), recording_peer().in_(track_ids)))
     for p in await s.scalars(query):
         if not await holds(s, p):
             await s.delete(p)

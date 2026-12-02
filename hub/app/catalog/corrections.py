@@ -307,11 +307,11 @@ def _track(track: CatalogTrack, row: CatalogCorrection | None) -> CatalogTrack:
 
 async def tracks(s: AsyncSession, source: Iterable[CatalogTrack]) -> list[CatalogTrack]:
     rows = list(source)
-    edits = await _track_edits(s, [t.ref for t in rows])
+    edits = await track_edits(s, [t.ref for t in rows])
     return [_track(t, edits.get(t.ref)) for t in rows]
 
 
-async def _track_edits(s: AsyncSession, refs: list[str]) -> dict[str, CatalogCorrection]:
+async def track_edits(s: AsyncSession, refs: list[str]) -> dict[str, CatalogCorrection]:
     edits = {r.ref: r for r in await _get(s, refs) if r.field == "track_title"}
     library = {int(ref[4:]): ref for ref in refs if ref.startswith("lib:") and ref[4:].isascii() and ref[4:].isdecimal()}
     if library:
@@ -329,7 +329,7 @@ async def _track_edits(s: AsyncSession, refs: list[str]) -> dict[str, CatalogCor
 
 
 async def query(s: AsyncSession, ref: str, original: TrackQuery) -> TrackQuery:
-    row = (await _track_edits(s, [ref])).get(ref)
+    row = (await track_edits(s, [ref])).get(ref)
     if row and original.title in (row.before, row.value):
         data = {"title": row.value}
         if row.audio_ref and row.audio_ref.startswith("ym:"):

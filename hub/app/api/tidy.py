@@ -439,6 +439,10 @@ async def _decide(s: AsyncSession, user: User, proposal_id: int, what: str,
         raise HTTPException(403, str(e)) from e
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    if p.kind in kinds.RECORDING_KINDS:
+        from app.tidy.recordings import request
+
+        await request(s, {i for i in (p.subject_id, p.to_json.get("of"), p.to_json.get("keep")) if i is not None})
     (out,) = await _out(s, user, [p])
     await _done(s, user, after)
     return out

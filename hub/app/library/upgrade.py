@@ -136,6 +136,18 @@ async def mark(meta: dict[str, Any], **fields: Any) -> None:
                 setattr(row, k, v)
 
 
+async def _main_picture(s: AsyncSession, file: TrackFile) -> bytes | None:
+    if file.chroma:
+        return file.chroma
+    drawn = await acoustic.of_file(library_abs(file.path))
+    file.chroma = drawn[0] if drawn else b""
+    if file.chroma:
+        from app.tidy.recordings import request
+
+        await request(s, {file.track_id})
+    return file.chroma or None
+
+
 async def judge(s: AsyncSession, track_id: int, path: Path, codec: str | None, kbps: int | None,
                 duration_s: float | None) -> tuple[str, str, float | None]:
     """What a file found is to the track's own: ("replace" | "ask" | "no", in words, how alike they sound)."""
@@ -145,11 +157,7 @@ async def judge(s: AsyncSession, track_id: int, path: Path, codec: str | None, k
         return "no", "у трека нет файла", None
     if not quality.better(codec, kbps, old.codec, old.bitrate_kbps):
         return "no", f"не лучше имеющегося ({(old.codec or '?').upper()} {old.bitrate_kbps or '?'})", None
-    mine = old.chroma
-    if not mine:  # a file from before the pictures of sound, or one brought back from the trash
-        drawn = await acoustic.of_file(library_abs(old.path))
-        mine = drawn[0] if drawn else None
-        old.chroma = mine or b""
+    mine = await _main_picture(s, old)
     got = await acoustic.of_file(path)
     if not mine or not got:
         return "no", "не удалось сравнить по звуку", None
@@ -335,11 +343,7 @@ async def likeness_to(s: AsyncSession, track_id: int, path: Path) -> float | Non
                            .options(undefer(TrackFile.chroma)))).scalar_one_or_none()
     if old is None:
         return None
-    mine = old.chroma
-    if not mine:  # a file from before the pictures of sound, or one brought back from the trash
-        drawn = await acoustic.of_file(library_abs(old.path))
-        mine = drawn[0] if drawn else None
-        old.chroma = mine or b""
+    mine = await _main_picture(s, old)
     got = await acoustic.of_file(path)
     if not mine or not got:
         return None

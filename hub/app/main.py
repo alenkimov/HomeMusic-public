@@ -21,14 +21,14 @@ def _import_handlers() -> None:
     # registering job handlers is a side effect of importing these modules
     import app.backup.restore
     import app.backup.service
+    import app.checks.probes  # noqa: F401  (its job)
     import app.imports.core
     import app.jobs.artists
     import app.jobs.downloads
     import app.mixes.core
     import app.mixes.discover
     import app.playlists_mirror
-    import app.tidy.scan
-    import app.checks.probes  # noqa: F401  (its job)
+    import app.tidy.recordings  # noqa: F401
 
 
 @asynccontextmanager

@@ -98,6 +98,7 @@ async def added(s: AsyncSession, file: TrackFile, *, why: str, user_id: int | No
     data = {**snapshot(file), "original_album": original_album} if original_album else None
     await note(s, file.track_id, "added", file=file, data=data, why=why, user_id=user_id, download_item_id=download_item_id,
                star_from=old.nd_song_id if old is not None else None)
+    await _check_recording(s, file.track_id)
 
 
 async def make_main(s: AsyncSession, file: TrackFile, *, why: str = "listener", user_id: int | None = None) -> None:
@@ -112,6 +113,13 @@ async def make_main(s: AsyncSession, file: TrackFile, *, why: str = "listener", 
     await s.flush()
     await note(s, file.track_id, "main", file=file, why=why, user_id=user_id,
                star_from=old.nd_song_id if old is not None else None)
+    await _check_recording(s, file.track_id)
+
+
+async def _check_recording(s: AsyncSession, track_id: int) -> None:
+    from app.tidy.recordings import request
+
+    await request(s, {track_id})
 
 
 def _trash_place(rel: str) -> Path:
@@ -148,6 +156,8 @@ async def trash(s: AsyncSession, file: TrackFile, *, why: str, user_id: int | No
         rest = await of_track(s, track_id)
         if rest:
             await make_main(s, rest[0], why=why, user_id=user_id)
+        else:
+            await _check_recording(s, track_id)
     return event
 
 
@@ -158,8 +168,11 @@ async def lost(s: AsyncSession, file: TrackFile) -> None:
     await s.delete(file)
     await s.flush()
     await note(s, track_id, "lost", data=data, why="missing")
-    if was_main and (rest := await of_track(s, track_id)):
-        await make_main(s, rest[0], why="missing")
+    if was_main:
+        if rest := await of_track(s, track_id):
+            await make_main(s, rest[0], why="missing")
+        else:
+            await _check_recording(s, track_id)
 
 
 def kept(event: TrackFileEvent) -> Path | None:
