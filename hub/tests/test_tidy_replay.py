@@ -6,8 +6,9 @@ import pytest
 from sqlalchemy import select
 
 from app import db
-from app.models import Artist, ArtistRef, RecordingLikeness, TidyProposal, Track, TrackArtist, TrackFile
-from app.tidy import scan
+from app.models import Artist, ArtistRef, Lyrics, RecordingLikeness, TidyProposal, Track, TrackArtist, TrackFile
+from app.tidy import kinds, scan
+from tests.tidy_history import history_report
 from tests.tidy_replay import compare, load_cases
 
 CASES = load_cases()
@@ -27,6 +28,39 @@ async def replay_db(hub_env):
 async def test_tidy_replay(case):
     _, candidate = await compare(case)
     assert candidate == case["expected"]
+
+
+async def test_history_report_verifies_original_lyrics_and_pending_state(replay_db):
+    async with db.session_scope() as s:
+        track = Track(artist="Example", title="Example", fingerprint="example|example")
+        s.add(track)
+        await s.flush()
+        original = "A photo on Instagram"
+        original_hash = kinds.text_hash(Lyrics(kind="plain", plain=original))
+        s.add(Lyrics(track_id=track.id, kind="plain", plain="Changed lyrics"))
+        common = dict(
+            kind="lyrics", section="lyrics", subject_type="track", subject_id=track.id,
+            was_json={"text": original_hash}, to_json={"drop": [0]}, by="ai",
+        )
+        reverted = TidyProposal(
+            **common, key="previous-edit", state="reverted", auto=True,
+            undo_json={"lines": None, "plain": original},
+        )
+        pending = TidyProposal(**common, key="pending-edit", state="open", sure=False)
+        s.add_all([reverted, pending])
+        await s.flush()
+        reverted_id, pending_id = reverted.id, pending.id
+
+    report = await history_report()
+    assert report["total"] == 2
+    assert report["reviewed_automatic"] == 0
+    assert report["open_cases"] == [{
+        "id": pending_id, "kind": "lyrics", "sure": False, "matches_saved_state": False, "signals": {},
+    }]
+    assert {row["id"]: (row["exact_original"], row["line_evidence"]) for row in report["text_cases"]} == {
+        reverted_id: (True, {"weak_marker": 1}),
+        pending_id: (False, {}),
+    }
 
 
 async def test_namesakes_from_distinct_spotify_profiles_are_not_automatically_joined(replay_db):

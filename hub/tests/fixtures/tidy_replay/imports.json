@@ -1,0 +1,102 @@
+[
+  {
+    "id": "import-distinct-remix-credits",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-841","title":"I Wish (My Taylor Swift) (Louis the Child Remix)","artist":"The Knocks","duration_s":184},
+      {"ref":"hm:fixture-841","title":"I Wish (My Taylor Swift) (Karboncopy Remix)","artist":"The Knocks","duration_s":234,"isrc":"USAT21603300","explicit":true}
+    ],
+    "expected": {"decision": "different_versions"}
+  },
+  {
+    "id": "import-similar-names-same-length",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-850","title":"Egg","artist":"Exyl","duration_s":160},
+      {"ref":"hm:fixture-850","title":"Eggsyle","artist":"Exile","duration_s":159,"isrc":"US6680915308","explicit":false}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "import-same-remix-different-feature-credit",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-851","title":"Catch Me (feat. Naaz; Candlelight Remix)","artist":"Yellow Claw","duration_s":136},
+      {"ref":"hm:fixture-851","title":"Catch Me (Candlelight Remix)","artist":"Yellow Claw","duration_s":136,"isrc":"USZ4V1600134","explicit":false}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "import-radio-versus-extended",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-865","title":"Spectrum (Radio Mix)","artist":"Zedd","duration_s":245},
+      {"ref":"hm:fixture-865","title":"Spectrum (Extended Mix)","artist":"Zedd","duration_s":361,"isrc":"USUM71205603","explicit":false}
+    ],
+    "expected": {"decision": "different_versions"}
+  },
+  {
+    "id": "import-title-prefix",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-873","title":"Experience","artist":"Ludovico Einaudi","duration_s":315},
+      {"ref":"hm:fixture-873","title":"Einaudi: Experience","artist":"Ludovico Einaudi","duration_s":315,"isrc":"ITB281200070","explicit":false}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "import-same-artist-different-song",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-875","title":"Born To Die","artist":"Lana Del Rey","duration_s":286},
+      {"ref":"hm:fixture-875","title":"Born to Sing","artist":"Lana Del Rey","duration_s":692,"isrc":"QM6P41565350","explicit":false}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "import-hardstyle-different-artist-same-length",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-877","title":"Cool For The Summer - Hardstyle","artist":"LXMINAL","duration_s":197},
+      {"ref":"hm:fixture-877","title":"Cool For The Summer","artist":"Enmity","duration_s":197,"isrc":"MXA3V2601269","explicit":false}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "import-slowed-different-artist-same-length",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-943","title":"Cool For The Summer - Hardstyle Slowed","artist":"LXMINAL","duration_s":233},
+      {"ref":"hm:fixture-943","title":"Cool For The Summer (Slowed)","artist":"Enmity","duration_s":233,"isrc":"MXA3V2601270","explicit":false}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "import-slowed-versus-super-slowed",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-2232","title":"MONTAGEM VOZES INDICADOR (Slowed)","artist":"heapper","duration_s":97},
+      {"ref":"hm:fixture-2232","title":"MONTAGEM VOZES INDICADOR - Super Slowed","artist":"heapper","duration_s":106,"isrc":"FRX762591325"}
+    ],
+    "expected": {"decision": "different_versions"}
+  },
+  {
+    "id": "import-title-spacing",
+    "origin": "journal_pair",
+    "kind": "recording",
+    "tracks": [
+      {"ref":"sp:fixture-2238","title":"Дора дура","artist":"Дора","duration_s":134},
+      {"ref":"hm:fixture-2238","title":"Дорадура","artist":"Дора","duration_s":134,"isrc":"FR96X1973325"}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  }
+]

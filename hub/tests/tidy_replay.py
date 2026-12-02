@@ -16,13 +16,16 @@ from app.identity.tracklists import pair_positions
 from app.library import acoustic, artists
 from app.matching.normalize import clean_isrc, normalize_artist, normalize_title, same_version
 from app.tidy import editions
+from tests.tidy_history import history_report
+from tests.tidy_text_replay import compare_removal, compare_restoration
 
 FIXTURES = Path(__file__).with_name("fixtures") / "tidy_replay"
 Case = dict[str, Any]
 
 
 def load_cases() -> list[Case]:
-    return json.loads((FIXTURES / "cases.json").read_text(encoding="utf-8"))
+    return [case for name in ("cases.json", "imports.json", "lyrics.json")
+            for case in json.loads((FIXTURES / name).read_text(encoding="utf-8"))]
 
 
 def _parts(ref: str) -> dict[str, str]:
@@ -72,10 +75,10 @@ def _recording(a: CatalogTrack, b: CatalogTrack, *, album_position: bool = False
     same_artist = bool(_name(a.artist)) and _name(a.artist) == _name(b.artist)
     same_song_name = same_artist and bool(title_a.text) and title_a.text == title_b.text
     labels = [release_links._name_version(t)[1] for t in (a, b)]
-    if ((a.explicit is not None and b.explicit is not None and a.explicit != b.explicit)
-            or bool(labels[0]) != bool(labels[1])
-            or not same_version(title_a.version, title_b.version)):
+    if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
         return "different_versions" if same_song_name else "needs_evidence"
+    if bool(labels[0]) != bool(labels[1]) or not same_version(title_a.version, title_b.version):
+        return "different_versions" if same_song_name and title_a.version and title_b.version else "needs_evidence"
     code_a, code_b = clean_isrc(a.isrc), clean_isrc(b.isrc)
     if code_a and code_b and code_a != code_b:
         return "needs_evidence"
@@ -192,7 +195,8 @@ async def compare(case: Case) -> tuple[dict, dict]:
     if case["kind"] == "edition":
         return await _edition_report(_albums(case), verified_artist=case.get("verified_artist", False),
                                      same_cover=case.get("same_cover", False))
-    checks = {"recording": _recording_report, "artist": _artist_report, "file": _file_report}
+    checks = {"recording": _recording_report, "artist": _artist_report, "file": _file_report,
+              "lyric_removal": compare_removal, "lyric_restoration": compare_restoration}
     return checks[case["kind"]](case)
 
 
@@ -222,7 +226,15 @@ async def library_report(artist_id: int) -> dict:
         await db_engine.dispose()
 
 
-async def _main(artist_id: int | None) -> int:
+async def _main(artist_id: int | None, *, history: bool) -> int:
+    if history:
+        from app.db import dispose
+
+        try:
+            print(json.dumps(await history_report(), ensure_ascii=False, indent=2))
+        finally:
+            await dispose()
+        return 0
     if artist_id is not None:
         print(json.dumps(await library_report(artist_id), ensure_ascii=False, indent=2))
         return 0
@@ -239,5 +251,8 @@ async def _main(artist_id: int | None) -> int:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--artist-id", type=int, help="Compare saved album roots of one Hub artist in a read-only transaction")
-    raise SystemExit(asyncio.run(_main(parser.parse_args().artist_id)))
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--artist-id", type=int, help="Compare saved album roots of one Hub artist in a read-only transaction")
+    modes.add_argument("--history", action="store_true", help="Audit saved proposals and lyric evidence in a read-only transaction")
+    args = parser.parse_args()
+    raise SystemExit(asyncio.run(_main(args.artist_id, history=args.history)))
