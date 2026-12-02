@@ -18,10 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog import registry
 from app.catalog.credits import names as credit_names
 from app.catalog.credits import preferred as preferred_credits
+from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.identity import names
 from app.identity.clues import Bands, Clue, Judgement, judge, veto
-from app.identity.tracklists import Item, align
+from app.identity.tracklists import TOLERANCE
 from app.library import album_names, artists
 from app.matching.normalize import has_cyrillic, normalize_title
 from app.models import Album, CatalogRelease, CatalogReleaseMatch, CatalogReleaseRef
@@ -111,10 +112,6 @@ def _metadata(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
     return out
 
 
-def _items(a: CatalogAlbum) -> list[Item]:
-    return [Item(length=t.duration_s, code=t.isrc, version=names.version(t.title), explicit=t.explicit) for t in _ordered(a)]
-
-
 def _tracklist(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
     """What the two tracklists say, both of them whole: every track paired with one of the other in order — by its
     recording code, else by its length (`identity.tracklists`) — or a veto."""
@@ -122,12 +119,14 @@ def _tracklist(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
     if (not left or len(left) != _count(a) or len(right) != _count(b)
             or len({t.ref for t in left}) != len(left) or len({t.ref for t in right}) != len(right)):
         return [veto("tracks", "Трек-лист неполный")]
-    lined = align(_items(a), _items(b))
-    if not lined.whole:
+    if len(left) != len(right):
         return [veto("tracks", "Трек-листы расходятся")]
-    n = lined.left
+    pairs = [recording_evidence(x, y, tolerance=TOLERANCE) for x, y in zip(left, right, strict=True)]
+    if any(pair.conflicts or (pair.duration_delta is None and not pair.same_recording) for pair in pairs):
+        return [veto("tracks", "Трек-листы расходятся")]
+    n = len(left)
     out = [Clue("tracks", 3, f"{count(n, 'трек', 'трека', 'треков')} той же длины, в том же порядке")]
-    if lined.all_coded:
+    if all(pair.same_code and pair.artist_similarity == 1 for pair in pairs):
         out.append(Clue("isrc", 5, "У всех треков те же ISRC"))
     return out
 

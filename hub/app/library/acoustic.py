@@ -26,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
+from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
 from app.library.probe import yielding
 from app.models import Track, TrackFile
 
@@ -36,12 +37,10 @@ LENGTH_S = 120  # of the file's start that is listened to
 # recordings agree in 0.4–0.6 (all but eleven pairs); one recording encoded twice — 0.99; and between them stand the
 # recordings made over one backing track — a song's version in English 0.86, a cover over the original's music 0.82.
 # So «the same recording» is a high bar, and what is only alike is said to be alike, not the same.
-SAME = 0.93
 ALIKE = 0.80
 # Between the two bars nothing was measured: no two encodings of one master fell so low, no two recordings over one
 # backing rose so high. A remaster, another master of the record, a radio edit stand there — perhaps one recording,
 # perhaps not: what a person hears, not what a number tells (`listen_pairs`).
-LISTEN = 0.87
 SHIFT = 80  # frames (≈ 10 s) one file may start later than the other: silence before the music, a cut intro
 MIN_OVERLAP = 160  # frames (≈ 20 s) compared at the least
 NEAR_S = 8  # a twin is looked for among tracks whose length differs by no more than this
@@ -231,7 +230,7 @@ def likeness(a: list[int] | bytes, b: list[int] | bytes) -> float:
 
 async def twin(s: AsyncSession, chroma: bytes | None, duration_s: float | None) -> tuple[Track, TrackFile, float] | None:
     """The library's file that sounds like this picture: (its track, the file, how alike) — the likest of them,
-    when it is alike at least `ALIKE`. `SAME` and over is the same recording; between the two it is a recording
+    when it is alike at least `ALIKE`. `SAME_AUDIO` and over is the same recording; between the two it is a recording
     over the same music (a version in another language, a cover over the original's backing)."""
     if not chroma:
         return None
@@ -338,7 +337,7 @@ async def _alike(at_least: float, below: float = 2.0, *, main_only: bool = False
 
 async def doubles(s: AsyncSession | None = None, *, budget: int | None = API_BUDGET, main_only: bool = False) -> list[list[int]]:
     """The tracks that are one recording twice or more: groups of track ids, each of files that sound the same
-    (`SAME`). The files not compared yet are compared first, within `budget` (`compare_new`). `s` is not used: the
+    (`SAME_AUDIO`). The files not compared yet are compared first, within `budget` (`compare_new`). `s` is not used: the
     comparing holds no connection."""
     await compare_new(budget)
     group: dict[int, int] = {}
@@ -350,7 +349,7 @@ async def doubles(s: AsyncSession | None = None, *, budget: int | None = API_BUD
             x = group[x]
         return x
 
-    for a, b, _ in await _alike(SAME, main_only=main_only):
+    for a, b, _ in await _alike(SAME_AUDIO, main_only=main_only):
         group[top(b)] = top(a)
     out: dict[int, list[int]] = {}
     for tid in list(group):
@@ -359,8 +358,12 @@ async def doubles(s: AsyncSession | None = None, *, budget: int | None = API_BUD
 
 
 async def listen_pairs() -> list[tuple[int, int, float]]:
-    """Pairs of tracks perhaps one recording, perhaps not (`LISTEN` to `SAME`): a person listens to tell."""
-    return sorted(await _alike(LISTEN, SAME, main_only=True), key=lambda x: -x[2])
+    """Pairs of tracks between `SIMILAR_AUDIO` and `SAME_AUDIO`."""
+    return sorted(await _alike(SIMILAR_AUDIO, SAME_AUDIO, main_only=True), key=lambda x: -x[2])
+
+
+async def main_file_pairs() -> dict[tuple[int, int], float]:
+    return {(a, b): score for a, b, score in await _alike(SIMILAR_AUDIO, main_only=True)}
 
 
 async def refresh() -> list[list[int]]:

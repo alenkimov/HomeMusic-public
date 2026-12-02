@@ -135,7 +135,7 @@ _KIND_RES = [(kind, re.compile(rf"(?<!\w)(?:{pat})(?!\w)", re.IGNORECASE)) for k
 _BENIGN = (
     r"remaster\w*|ремастер\w*|version|versión|версия|ver|mono|stereo|original\s+mix|album\s+version|soundtrack|ost|"
 )
-_BENIGN += r"deluxe|bonus\s+track|anniversary|single\s+version|edition"
+_BENIGN += r"deluxe|bonus\s+track|anniversary|single\s+version|сингл|edition"
 _VERSION_RE = re.compile(rf"(?<!\w)(?:{'|'.join(p for _, p in _KIND_PATTERNS)}|{_BENIGN})(?!\w)", re.IGNORECASE)
 
 _BRACKET_FEAT_RE = re.compile(
@@ -251,6 +251,11 @@ def _parse_title(raw: str) -> tuple[str, list[str], list[str], bool]:
         if len(names) == 2 and _VERSION_RE.search(names[0]) and (feat := _BRACKET_FEAT_RE.match(names[1])):
             guests += _split_guests(feat.group(1))
             group = names[0]
+        elif ";" in group:
+            credit, version = group.split(";", 1)
+            if _VERSION_RE.search(version) and (feat := _BRACKET_FEAT_RE.match(credit)):
+                guests += _split_guests(feat.group(1))
+                group = version
         kind, payload = _classify(group)
         if kind == "feat":
             guests += _split_guests(payload)

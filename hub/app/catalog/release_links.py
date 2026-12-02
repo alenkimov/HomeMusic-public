@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack
-from app.matching.normalize import clean_isrc, normalize_artist, normalize_title, version_kind
+from app.matching.normalize import normalize_artist, normalize_title, same_version, version_kind
 from app.models import CatalogRelease, CatalogReleaseTrackLink, TrackApart
 
 SHORT_RELEASES = {"single", "ep"}
@@ -46,22 +47,21 @@ def _artists(track: CatalogTrack) -> set[str]:
 
 
 def recording_weight(a: CatalogTrack, b: CatalogTrack) -> int:
-    if a.ref == b.ref or (a.verified_audio_ref and a.verified_audio_ref in {b.ref, b.verified_audio_ref}) or b.verified_audio_ref == a.ref:
-        return 12
-    if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
-        return 0
-    if not a.duration_s or not b.duration_s or abs(a.duration_s - b.duration_s) > 3:
+    evidence = recording_evidence(a, b)
+    if evidence.conflicts:
         return 0
     title_a, label_a = _name_version(a)
     title_b, label_b = _name_version(b)
-    if bool(label_a) != bool(label_b):
+    if not same_version(label_a, label_b) or bool(label_a) != bool(label_b):
         return 0
-    if (left := clean_isrc(a.isrc)) and (right := clean_isrc(b.isrc)):
-        return 10 if left == right and _artists(a) & _artists(b) else 0
+    if evidence.same_recording:
+        return 12 if evidence.same_ref else 10
+    if evidence.same_code or evidence.duration_delta is None:
+        return 0
     if title_a == title_b and label_a == label_b and (artists := _artists(a)):
         peers = _artists(b)
         if artists == peers and (label_a not in {"remix", "live", "edit"} or len(artists) > 1):
-            return 4 if a.duration_s == b.duration_s else 3
+            return 4 if evidence.duration_delta == 0 else 3
         if (label_a and (kind := version_kind(label_a)) in {"remix", "live"} and label_a != kind
                 and (artists <= peers or peers <= artists) and peers):
             return 3

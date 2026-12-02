@@ -6,6 +6,7 @@ import random
 
 import pytest
 
+from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
 from tests.support import filed_track
 from tests.test_plays import env as env  # the fixture
 
@@ -38,7 +39,7 @@ def test_two_pictures_of_one_recording_and_of_two():
     assert acoustic.unpack(acoustic.pack(one)) == one and acoustic.unpack(None) == []
     # a version over the same music (other words): alike, not the same
     version = [v ^ (rnd.getrandbits(32) & rnd.getrandbits(32) & rnd.getrandbits(32)) for v in one]
-    assert acoustic.ALIKE <= acoustic.likeness(one, version) < acoustic.SAME
+    assert acoustic.ALIKE <= acoustic.likeness(one, version) < SAME_AUDIO
 
 
 async def test_an_upload_the_library_has(env):
@@ -296,7 +297,7 @@ async def test_files_alike_but_not_surely_the_same_are_for_a_person_to_listen_to
             ids.append(t.id)
     assert await acoustic.refresh() == []  # not the same recording
     ((a, b, v),) = await acoustic.listen_pairs()
-    assert (a, b) == tuple(sorted(ids)) and acoustic.LISTEN <= v < acoustic.SAME
+    assert (a, b) == tuple(sorted(ids)) and SIMILAR_AUDIO <= v < SAME_AUDIO
     async with session_scope() as s:
         (kept,) = (await s.execute(select(RecordingLikeness))).scalars().all()
         assert kept.file_a < kept.file_b and abs(kept.likeness - v) < 1e-6

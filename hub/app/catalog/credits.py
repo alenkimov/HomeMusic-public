@@ -27,12 +27,6 @@ def contains_multiple_credits(name: str, credited: list[str]) -> bool:
     return False
 
 
-def combined_credit(a: CatalogTrack, b: CatalogTrack) -> bool:
-    return any(contains_multiple_credits(n, names(b)) for n in names(a)) or any(
-        contains_multiple_credits(n, names(a)) for n in names(b)
-    )
-
-
 def preferred(group: list[CatalogTrack]) -> CatalogTrack:
     """Choose credits for records already confirmed to represent the same recording."""
     def rank(row: CatalogTrack) -> tuple[int, int, int]:

@@ -16,12 +16,12 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import lookup
+from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
 from app.library.owned import find_owned
 from app.library.tracks import by_ref
-from app.matching.normalize import isrc_conflicts, normalize_title, same_version
 from app.matching.score import score
 from app.matching.select import classify_scores
 from app.models import SourceMap, Track, utcnow
@@ -68,9 +68,10 @@ async def owned_track(s: AsyncSession, raw: dict[str, Any], ref: str | None = No
             target = await by_ref(s, known.ref)
             return target if target and target.path else None
     catalog = raw.get("catalog") or {}
-    return await find_owned(s, artist=raw.get("artist") or "", title=raw.get("title") or "",
-                            duration_s=raw.get("duration_s"), isrc=raw.get("isrc") or catalog.get("isrc"),
-                            catalog_ref=ref or catalog.get("ref"))
+    q = track_query(raw)
+    return await find_owned(s, artist=q.artist, title=q.title, duration_s=q.duration_s, isrc=q.isrc,
+                            catalog_ref=ref or catalog.get("ref"), explicit=q.explicit,
+                            credited=tuple(raw.get("artists") or ()))
 
 
 def track_query(raw: dict[str, Any]) -> TrackQuery:
@@ -123,9 +124,7 @@ async def resolve_track(source: str, external_id: str, raw: dict[str, Any]) -> R
         async with session_scope() as s:
             lib = await owned_track(s, raw, r.ref)
             if lib is None and (linked := await by_ref(s, r.ref)) is not None:
-                if isrc_conflicts(q.isrc, linked.isrc) or not same_version(
-                    normalize_title(q.title).version, linked.version or normalize_title(linked.title).version,
-                ):
+                if recording_evidence(q, linked, credited=raw.get("artists") or ()).conflicts:
                     return Resolution("not_found")
         if lib is not None:
             return Resolution("owned", r.ref, 1.0, lib)

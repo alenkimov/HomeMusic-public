@@ -16,6 +16,9 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from app.identity.recordings import Recording, compare
+from app.matching.normalize import clean_isrc
+
 TOLERANCE = 2  # seconds
 
 
@@ -31,16 +34,10 @@ class Item:
 
 def alike(a: Item, b: Item) -> bool:
     """One recording, as far as two tracks say."""
-    codes = bool(a.code and b.code)
-    if codes and a.code.upper() != b.code.upper():
-        return False
-    if a.version != b.version:
-        return False
-    if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
-        return False
-    if a.length and b.length:
-        return abs(a.length - b.length) <= TOLERANCE
-    return codes
+    left, right = (Recording(duration=item.length, codes=frozenset((item.code,)) if item.code else frozenset(),
+                             version=item.version or None, explicit=item.explicit) for item in (a, b))
+    evidence = compare(left, right, tolerance=TOLERANCE)
+    return not evidence.conflicts and (evidence.same_code or evidence.duration_delta is not None)
 
 
 @dataclass(frozen=True)
@@ -88,5 +85,5 @@ def pair_positions[T](left: Sequence[T], right: Sequence[T], weight: Callable[[T
 
 def align(left: Sequence[Item], right: Sequence[Item]) -> Alignment:
     pairs = pair_positions(left, right, alike)
-    codes = sum(1 for i, j in pairs if left[i].code and right[j].code)
+    codes = sum(1 for i, j in pairs if (code := clean_isrc(left[i].code)) and code == clean_isrc(right[j].code))
     return Alignment(pairs, len(left), len(right), codes)

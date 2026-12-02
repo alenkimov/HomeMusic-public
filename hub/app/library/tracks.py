@@ -14,15 +14,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog.identity import same_recording
+from app.catalog.identity import recording_evidence
 from app.catalog.models import CATALOGS, CatalogTrack
-from app.matching.normalize import fingerprint, isrc_conflicts, normalize_title, same_version
+from app.matching.normalize import fingerprint, isrc_conflicts
 from app.models import Track, TrackCatalogRef, TrackFile
 from app.providers.base import TrackQuery
-
-
-def _same_length(a: int | None, b: int | None, tol: int = 3) -> bool:
-    return a is None or b is None or abs(a - b) <= tol
 
 
 async def names_of(s: AsyncSession, track_id: int) -> tuple[str | None, str | None] | None:
@@ -66,15 +62,13 @@ async def _unnamed(s: AsyncSession, *, artist: str, title: str, duration_s: int 
     unnamed = select(Track).where(Track.ref.is_(None)).order_by(Track.id.desc())
     if exclude_id is not None:
         unnamed = unnamed.where(Track.id != exclude_id)
-    version = normalize_title(title).version
+    wanted = TrackQuery(artist=artist, title=title, duration_s=duration_s, isrc=isrc)
     if isrc:
-        wanted = TrackQuery(artist=artist, title=title, duration_s=duration_s, isrc=isrc)
         for track in await s.scalars(unnamed.where(Track.isrc == isrc.upper())):
-            if same_recording(wanted, track) and same_version(version, track.version or normalize_title(track.title).version):
+            if recording_evidence(wanted, track).same_recording:
                 return track
     for t in (await s.execute(unnamed.where(Track.fingerprint == fingerprint(artist, title)))).scalars():
-        if (_same_length(t.duration_s, duration_s) and not isrc_conflicts(isrc, t.isrc)
-                and same_version(version, t.version or normalize_title(t.title).version)):
+        if not recording_evidence(wanted, t).conflicts:
             return t
     return None
 

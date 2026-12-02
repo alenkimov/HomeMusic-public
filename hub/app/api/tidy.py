@@ -212,7 +212,7 @@ async def _case(s: AsyncSession, user: User, p: TidyProposal) -> dict[str, Any]:
     from app.models import Album, Track
     from app.tidy import twins
 
-    steps = await twins.plan(s, p.subject_id, p.to_json["into"], await acoustic.doubles(budget=0))
+    steps = await twins.plan(s, p.subject_id, p.to_json["into"], await acoustic.main_file_pairs())
     album_ids = {i for a in steps["albums"] for i in (a["source"], a["target"])}
     albums = {a.id: a for a in (await s.execute(select(Album).where(Album.id.in_(album_ids)))).scalars()} if album_ids else {}
     sizes = dict((await s.execute(select(Track.album_id, func.count(Track.id)).where(Track.album_id.in_(album_ids))

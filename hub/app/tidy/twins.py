@@ -4,7 +4,7 @@ fifteen questions apart.
 What tells it (the clues of a pair of artists):
 
 - an alias in the name: «Алексей Хвостенко (Хвост)» — the part in brackets is the other's name;
-- one recording under both (told by the sound, `acoustic.doubles`): a track of one and a track of the other sound the
+- one recording under both: a track of one and a track of the other sound the
   same, where nobody else's credit tells them apart;
 - one album under both: an album of each of the same name (the same cover said so, where both have one) — or
   named otherwise (a catalog's own language: «DecoMiku LIVE» / «デコミク LIVE») but the same by its tracks: those of
@@ -29,13 +29,27 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.identity import recording
 from app.identity import names
 from app.identity.clues import Bands, Clue, judge
+from app.identity.recordings import SAME_AUDIO, compare
 from app.identity.tracklists import Item, align
 from app.library import artists as artists_
 from app.library.quality import rank
 from app.matching.normalize import has_cyrillic
-from app.models import Album, AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, Track, TrackArtist, TrackFile
+from app.models import (
+    Album,
+    AlbumArtist,
+    Artist,
+    ArtistApart,
+    ArtistLink,
+    ArtistName,
+    SongTrack,
+    Track,
+    TrackApart,
+    TrackArtist,
+    TrackFile,
+)
 from app.words import count
 
 # «Алексей Хвостенко (Хвост)», «Yegor Letov [Егор Летов]»: a name and, in brackets, another one of the same person
@@ -66,18 +80,30 @@ async def _credits(s: AsyncSession, track_ids: set[int]) -> dict[int, set[int]]:
     return out
 
 
-def _recordings(groups: list[list[int]], credits: dict[int, set[int]]) -> dict[tuple[int, int], list[tuple[int, int]]]:
+async def _recordings(s: AsyncSession, sound: dict[tuple[int, int], float]) -> dict[tuple[int, int], list[tuple[int, int]]]:
     """Pairs of artists -> the pairs of tracks, one of each, that are one recording: credited alike but for these
     two (the rest of the credits — a band they play with — the same)."""
     out: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
-    for group in groups:
-        for i, x in enumerate(group):
-            for y in group[i + 1:]:
-                a, b = credits.get(x, set()), credits.get(y, set())
-                only_a, only_b = a - b, b - a
-                if len(only_a) == 1 and len(only_b) == 1:
-                    (ia,), (ib,) = only_a, only_b
-                    out[_pair(ia, ib)].append((x, y) if ia < ib else (y, x))
+    pairs = {pair: score for pair, score in sound.items() if score >= SAME_AUDIO}
+    if not pairs:
+        return out
+    ids = {tid for pair in pairs for tid in pair}
+    credits = await _credits(s, ids)
+    facts = {t.id: recording(t) for t in await s.scalars(select(Track).where(Track.id.in_(ids)))}
+    apart = set((await s.execute(select(TrackApart.low_id, TrackApart.high_id)
+                                .where(TrackApart.low_id.in_(ids), TrackApart.high_id.in_(ids)))).all())
+    songs = dict((await s.execute(select(SongTrack.track_id, SongTrack.song_id).where(SongTrack.track_id.in_(ids)))).all())
+    for (x, y), score in pairs.items():
+        if x not in facts or y not in facts or (x, y) in apart or (x in songs and songs[x] == songs.get(y)):
+            continue
+        evidence = compare(facts[x], facts[y], sound=score)
+        if not evidence.same_sound or not evidence.title_matches:
+            continue
+        a, b = credits.get(x, set()), credits.get(y, set())
+        only_a, only_b = a - b, b - a
+        if len(only_a) == 1 and len(only_b) == 1:
+            (ia,), (ib,) = only_a, only_b
+            out[_pair(ia, ib)].append((x, y) if ia < ib else (y, x))
     return out
 
 
@@ -145,9 +171,9 @@ async def same_albums(s: AsyncSession, goes: list[Album], stays: list[Album]) ->
     return out
 
 
-async def find(s: AsyncSession, groups: list[list[int]], music: dict[int, int]) -> list[dict[str, Any]]:
+async def find(s: AsyncSession, sound_pairs: dict[tuple[int, int], float], music: dict[int, int]) -> list[dict[str, Any]]:
     """The cases of the library: `{"into", "other", "clues": [Clue.out()], "score", "sure"}` — `into` the artist who
-    stays (more music; a name without brackets), `sure` the band (`BANDS`). `groups`: the recordings told by the
+    stays (more music; a name without brackets), `sure` the band (`BANDS`). `sound_pairs`: direct comparisons by
     sound; `music`: tracks per artist. Pairs said to be two people, or two projects of one, are not cases."""
     who = {a.id: a for a in (await s.execute(select(Artist).where(Artist.merged_into_id.is_(None),
                                                                   Artist.id.in_(list(music))))).scalars()}
@@ -173,8 +199,7 @@ async def find(s: AsyncSession, groups: list[list[int]], music: dict[int, int]) 
                     clues[_pair(a.id, b)].append(Clue("alias", ALIAS_WEIGHT, f"В имени «{a.name}» — «{who[b].name}»"))
 
     # one recording under both
-    ids = {i for g in groups for i in g}
-    sound = _recordings(groups, await _credits(s, ids)) if ids else {}
+    sound = await _recordings(s, sound_pairs)
     for pair, tracks in sound.items():
         if all(i in who for i in pair):
             n = len(tracks)
@@ -209,7 +234,7 @@ async def find(s: AsyncSession, groups: list[list[int]], music: dict[int, int]) 
     return out
 
 
-async def plan(s: AsyncSession, other: int, into: int, groups: list[list[int]]) -> dict[str, Any]:
+async def plan(s: AsyncSession, other: int, into: int, sound_pairs: dict[tuple[int, int], float]) -> dict[str, Any]:
     """What joining the two does to the library as it is now: `{"albums": [{"source", "target"}], "tracks":
     [{"gone", "keep"}]}` — each album of `other` into the album of `into` it is (`same_albums`), each recording of
     both into one track (the better file stays)."""
@@ -223,8 +248,7 @@ async def plan(s: AsyncSession, other: int, into: int, groups: list[list[int]]) 
     albums = [{"source": a.id, "target": b.id}
               for a, b, _ in await same_albums(s, [a for a in owned.get(other, []) if a.id not in mine], owned.get(into, []))]
 
-    ids = {i for g in groups for i in g}
-    pairs = _recordings(groups, await _credits(s, ids)).get(_pair(other, into), []) if ids else []
+    pairs = (await _recordings(s, sound_pairs)).get(_pair(other, into), [])
     tracks = []
     if pairs:
         rows = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_({i for p in pairs for i in p})))).scalars()}

@@ -25,8 +25,9 @@ from urllib.parse import quote
 import yaml
 from rapidfuzz import fuzz
 
+from app.identity.recordings import Recording, compare, version_of
 from app.lyrics import parse
-from app.matching.normalize import normalize_artist
+from app.matching.normalize import normalize_artist, version_kind
 from app.net import make_client
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,14 @@ class Query:
     duration_s: int | None = None
     path: Path | None = None  # the file in the library
     isrc: str | None = None  # the recording's code: a source that knows it needs no guessing by names
+    version: str | None = None
+    explicit: bool | None = None
+
+    def recording(self) -> Recording:
+        return Recording(self.title, (self.artist,), version=self.version, explicit=self.explicit, duration=self.duration_s)
+
+    def versioned(self) -> bool:
+        return bool(self.version or version_kind(version_of(self.recording())))
 
 
 @dataclass
@@ -131,6 +140,16 @@ def _lrclib_found(d: dict[str, Any]) -> Found | None:
     return Found("lrclib", plain=d["plainLyrics"]) if (d.get("plainLyrics") or "").strip() else None
 
 
+def _lrclib_recording(q: Query, row: dict[str, Any]) -> bool:
+    duration = row.get("duration")
+    if not (title := row.get("trackName") or row.get("name")) and q.versioned():
+        return False
+    evidence = compare(q.recording(), Recording(
+        title or q.title, (row.get("artistName") or q.artist,), duration=float(duration) if duration else None,
+    ), tolerance=DURATION_TOLERANCE_S)
+    return not evidence.conflicts and (not q.versioned() or (evidence.title_matches and evidence.artist_similarity == 1))
+
+
 async def from_lrclib(q: Query) -> Found | None:
     params: dict[str, Any] = {"artist_name": q.artist, "track_name": q.title}
     if q.duration_s:
@@ -140,6 +159,8 @@ async def from_lrclib(q: Query) -> Found | None:
         if r.status_code == 200:
             d = r.json()
             # the record of this very track (artist, title, length) says so; a looser search match is not trusted
+            if not _lrclib_recording(q, d):
+                return None
             return Found("lrclib", instrumental=True) if d.get("instrumental") else _lrclib_found(d)
         if r.status_code != 404:
             r.raise_for_status()
@@ -149,7 +170,7 @@ async def from_lrclib(q: Query) -> Found | None:
             return None
         best: Found | None = None
         for d in r.json() or []:
-            if q.duration_s and d.get("duration") and abs(float(d["duration"]) - q.duration_s) > DURATION_TOLERANCE_S:
+            if not _lrclib_recording(q, d):
                 continue
             found = _lrclib_found(d)
             if found is not None and (best is None or (found.lines and not best.lines)):
@@ -217,9 +238,12 @@ async def from_lyricsplus(q: Query) -> Found | None:
         return None
     r.raise_for_status()
     d = r.json() or {}
-    total = ((d.get("metadata") or {}).get("totalDuration"))
+    metadata = d.get("metadata") or {}
+    total = metadata.get("totalDuration")
     seconds = total / 1000 if isinstance(total, (int, float)) and total > 3600 else total  # it gives ms
     if not _length_agrees(q, seconds, ISRC_TOLERANCE_S if q.isrc else DURATION_TOLERANCE_S):
+        return None
+    if not q.isrc and q.versioned() and not _lrclib_recording(q, metadata):
         return None
     lines = parse.parse_lyricsplus(d.get("lyrics"))
     return Found("lyricsplus", lines=lines) if lines else None
@@ -232,7 +256,9 @@ NETEASE_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Appl
 
 
 def _same_song(q: Query, name: str, artists: list[str], duration_ms: int | None) -> bool:
-    if q.duration_s and duration_ms and abs(duration_ms / 1000 - q.duration_s) > DURATION_TOLERANCE_S:
+    evidence = compare(q.recording(), Recording(name, tuple(artists), duration=duration_ms / 1000 if duration_ms else None),
+                       tolerance=DURATION_TOLERANCE_S)
+    if evidence.conflicts:
         return False
     if fuzz.token_set_ratio(q.title.casefold(), (name or "").casefold()) < 85:
         return False
@@ -279,6 +305,8 @@ async def from_netease(q: Query) -> Found | None:
 
 
 async def from_ovh(q: Query) -> Found | None:
+    if q.versioned():
+        return None
     async with make_client(headers={"User-Agent": UA}, timeout=20) as c:
         r = await c.get(f"https://api.lyrics.ovh/v1/{quote(q.artist, safe='')}/{quote(q.title, safe='')}")
     if r.status_code != 200:

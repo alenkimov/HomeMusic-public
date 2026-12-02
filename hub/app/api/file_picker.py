@@ -26,6 +26,7 @@ from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import get_session
 from app.events import bus
+from app.identity.recordings import SAME_AUDIO
 from app.imports import review
 from app.jobs.downloads import enqueue_scan, item_links, item_out
 from app.jobs.queue import notify
@@ -271,7 +272,7 @@ async def _likeness(mine: Path, other: Path) -> float | None:
 def _verdict(alike: float | None) -> str:
     if alike is None:
         return "unknown"
-    return "same" if alike >= acoustic.SAME else "alike" if alike >= acoustic.ALIKE else "other"
+    return "same" if alike >= SAME_AUDIO else "alike" if alike >= acoustic.ALIKE else "other"
 
 
 async def _attachment_cover(path: Path, *urls: str | None) -> bytes | None:

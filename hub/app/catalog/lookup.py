@@ -7,10 +7,10 @@ import logging
 from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass
 
-from app.catalog.credits import contains_multiple_credits
+from app.catalog.identity import recording_evidence
 from app.catalog.models import ArtistPage, CatalogArtist, CatalogTrack, SearchResults
 from app.config import get_settings
-from app.matching.normalize import clean_isrc, isrc_conflicts, normalize_artist, normalize_title, same_version
+from app.matching.normalize import clean_isrc, normalize_artist
 from app.matching.score import MIN_TRACK_TITLE_SIMILARITY, artist_sim
 from app.matching.select import Verdict, classify_scores, match_catalog
 from app.providers.base import TrackQuery
@@ -114,33 +114,17 @@ class TrackMatch:
     score: float
 
 
-def _compatible(q: TrackQuery, t: CatalogTrack, credited: list[str], *, ratio: float, verified_code: bool = False) -> bool:
-    if q.explicit is not None and t.explicit is not None and q.explicit != t.explicit:
-        return False
-    if not same_version(q.version or normalize_title(q.title).version, normalize_title(t.title).version):
-        return False
-    want = [normalize_artist(name) for name in credited]
-    got = [normalize_artist(name) for name in (t.artists or [t.artist])]
-    if any(artist_sim(a, b) >= ratio for a in want for b in got):
-        return True
-    return verified_code and any(contains_multiple_credits(name, credited) for name in t.artists or [t.artist])
-
-
-def _close_duration(q: TrackQuery, t: CatalogTrack, tolerance: int) -> bool:
-    return not q.duration_s or not t.duration_s or abs(q.duration_s - t.duration_s) <= tolerance
-
-
 def _same_code(q: TrackQuery, t: CatalogTrack, credited: list[str]) -> bool:
-    code = clean_isrc(q.isrc)
-    return (code is not None and code == clean_isrc(t.isrc) and _close_duration(q, t, 5)
-            and _compatible(q, t, credited, ratio=1, verified_code=True))
+    evidence = recording_evidence(q, t, credited=credited, tolerance=5)
+    return evidence.same_code and evidence.same_recording
 
 
 def best_track_match(q: TrackQuery, tracks: list[CatalogTrack], credited: list[str]) -> TrackMatch | None:
     cfg = get_settings().cfg.matching
-    candidates = [t for t in tracks if not isrc_conflicts(q.isrc, t.isrc)
-                  and _compatible(q, t, credited, ratio=cfg.artist_min_ratio)]
-    coded = [t for t in tracks if _same_code(q, t, credited)]
+    evidence = {t.ref: recording_evidence(q, t, credited=credited, tolerance=5) for t in tracks}
+    candidates = [t for t in tracks if evidence[t.ref].artist_similarity >= cfg.artist_min_ratio
+                  and not (set(evidence[t.ref].conflicts) - {"duration"})]
+    coded = [t for t in tracks if evidence[t.ref].same_code and evidence[t.ref].same_recording]
     if len(coded) == 1:
         return TrackMatch("auto", coded[0], 1.0)
     scored = [(t, score) for t, score in match_catalog(
@@ -150,7 +134,7 @@ def best_track_match(q: TrackQuery, tracks: list[CatalogTrack], credited: list[s
         return None
     track, score = scored[0]
     verdict = classify_scores([s.total for _, s in scored], cfg)
-    if verdict == "auto" and not _close_duration(q, track, cfg.duration_tolerance_s):
+    if verdict == "auto" and (delta := evidence[track.ref].duration_delta) is not None and delta > cfg.duration_tolerance_s:
         verdict = "confirm"
     return TrackMatch(verdict, track, score.total)
 

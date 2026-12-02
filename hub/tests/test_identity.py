@@ -29,10 +29,10 @@ def test_a_bonus_track_in_the_middle_is_passed_over():
 
 
 def test_codes_and_versions_tell_tracks_apart_whatever_their_length():
-    assert not align([Item(200, code="AAA1")], [Item(200, code="AAA2")]).pairs
+    assert not align([Item(200, code="USAAA2100001")], [Item(200, code="USAAA2100002")]).pairs
     assert not align([Item(200, version="")], [Item(200, version="live")]).pairs
     assert not align([Item(200, explicit=True)], [Item(200, explicit=False)]).pairs
-    assert align([Item(None, code="aaa1")], [Item(200, code="AAA1")]).all_coded  # one code, length unknown
+    assert align([Item(None, code="usaaa2100001")], [Item(200, code="USAAA2100001")]).all_coded
     assert not align([Item(None)], [Item(200)]).pairs  # nothing tells them alike
 
 

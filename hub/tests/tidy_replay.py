@@ -12,9 +12,10 @@ from typing import Any
 
 from app.catalog import identity, release_links, release_matches
 from app.catalog.models import CatalogAlbum, CatalogTrack
+from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
 from app.identity.tracklists import pair_positions
-from app.library import acoustic, artists
-from app.matching.normalize import clean_isrc, normalize_artist, normalize_title, same_version
+from app.library import artists
+from app.matching.normalize import clean_isrc, normalize_title
 from app.tidy import editions
 from tests.tidy_history import history_report
 from tests.tidy_text_replay import compare_removal, compare_restoration
@@ -58,39 +59,21 @@ def _albums(case: Case) -> list[CatalogAlbum]:
     return out
 
 
-def _name(value: str) -> str:
-    return normalize_artist(value).text
-
-
-def _credits(track: CatalogTrack) -> set[str]:
-    return {_name(name) for name in (track.artists or [track.artist, *normalize_title(track.title).featured])}
-
-
 def _base_album_name(album: CatalogAlbum) -> str:
     return normalize_title(album.title.partition(" (")[0]).text
 
 
 def _recording(a: CatalogTrack, b: CatalogTrack, *, album_position: bool = False) -> str:
-    title_a, title_b = normalize_title(a.title), normalize_title(b.title)
-    same_artist = bool(_name(a.artist)) and _name(a.artist) == _name(b.artist)
-    same_song_name = same_artist and bool(title_a.text) and title_a.text == title_b.text
-    labels = [release_links._name_version(t)[1] for t in (a, b)]
-    if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
-        return "different_versions" if same_song_name else "needs_evidence"
-    if bool(labels[0]) != bool(labels[1]) or not same_version(title_a.version, title_b.version):
-        return "different_versions" if same_song_name and title_a.version and title_b.version else "needs_evidence"
-    code_a, code_b = clean_isrc(a.isrc), clean_isrc(b.isrc)
-    if code_a and code_b and code_a != code_b:
-        return "needs_evidence"
-    if a.ref == b.ref or a.verified_audio_ref == b.ref or b.verified_audio_ref == a.ref:
+    evidence = identity.recording_evidence(a, b)
+    if evidence.same_recording:
         return "same_recording"
-    near = bool(a.duration_s and b.duration_s and abs(a.duration_s - b.duration_s) <= 2)
-    if same_artist and code_a and code_a == code_b and (near or not a.duration_s or not b.duration_s):
-        return "same_recording"
-    if album_position and same_song_name and near:
-        left, right = _credits(a), _credits(b)
-        if left <= right or right <= left:
-            return "aligned_position"
+    if evidence.same_names and ("explicit" in evidence.conflicts or (
+        "version" in evidence.conflicts and normalize_title(a.title).version and normalize_title(b.title).version
+    )):
+        return "different_versions"
+    if (album_position and not evidence.conflicts and evidence.same_names
+            and evidence.duration_delta is not None and evidence.duration_delta <= 2):
+        return "aligned_position"
     return "needs_evidence"
 
 
@@ -178,9 +161,9 @@ def _artist_report(case: Case) -> tuple[dict, dict]:
 def _file_report(case: Case) -> tuple[dict, dict]:
     expected, peer = [_track(raw) for raw in case["tracks"]]
     likeness = case["likeness"]
-    if likeness >= acoustic.SAME:
+    if likeness >= SAME_AUDIO:
         band = "duplicate_candidate"
-    elif likeness >= acoustic.LISTEN:
+    elif likeness >= SIMILAR_AUDIO:
         band = "listen_candidate"
     else:
         band = "unlinked"

@@ -15,9 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.progress import SourceState
 from app.auth import current_user
 from app.catalog.models import CATALOGS
-from app.config import get_settings
 from app.db import get_session
 from app.events import bus
+from app.identity.recordings import SAME_AUDIO
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import notify
 from app.library import access, files, upgrade
@@ -94,7 +94,7 @@ async def listed(user: User = Depends(current_user), s: AsyncSession = Depends(g
                DownloadItem.search_sources_json).join(Track, Track.id == Upgrade.track_id)
         .join(DownloadItem, DownloadItem.id == Upgrade.item_id, isouter=True)
         .where(Upgrade.user_id == user.id).order_by(Upgrade.updated_at.desc(), Upgrade.id.desc()))).all()
-    from app.library import acoustic, quality
+    from app.library import quality
     from app.library.files import mains
 
     files = await mains(s, [t.id for row, t, *_ in rows if row.state == "found"])
@@ -118,7 +118,7 @@ async def listed(user: User = Depends(current_user), s: AsyncSession = Depends(g
             was_codec=row.was_codec, was_kbps=row.was_kbps, codec=row.codec, bitrate_kbps=row.bitrate_kbps,
             likeness=row.likeness, provider=active_provider if phase in ("downloading", "checking") else row.provider,
             note=row.note, duration_s=t.duration_s,
-            sure=row.likeness is not None and row.likeness >= acoustic.SAME,
+            sure=row.likeness is not None and row.likeness >= SAME_AUDIO,
             better=row.state == "found" and (f := files.get(t.id)) is not None and quality.better(row.codec, row.bitrate_kbps, f.codec, f.bitrate_kbps),
             can_revert=row.state == "replaced" and await upgrade.was(s, row) is not None, updated_at=row.updated_at))
     return QualityOut(rows=out, weak=len([i for i in await _weak_ids(s, user) if i not in seen]))

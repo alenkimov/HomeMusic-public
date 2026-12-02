@@ -99,7 +99,7 @@ async def _actor(s: AsyncSession) -> int | None:
     return (await s.execute(select(User.id).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()
 
 
-async def apply(run_id: int) -> tuple[int, dict[str, dict[str, Any]]]:
+async def apply(run_id: int, *, areas: set[str]) -> tuple[int, dict[str, dict[str, Any]]]:
     """Accept the sure proposals of the areas trusted to be done by themselves, each in a transaction of its own (a
     join of two artists holds the library while it is done, not the whole look-through). Returns how many were done
     and where the fuse stopped it («kind:author» → the kind, the author, how much was taken back of how much done,
@@ -112,7 +112,7 @@ async def apply(run_id: int) -> tuple[int, dict[str, dict[str, Any]]]:
         return 0, {}
     done, fused = 0, {}
     for area, (_, area_kinds) in AREAS.items():
-        if level.levels[area] != "auto":
+        if area not in areas or level.levels[area] != "auto":
             continue
         for kind in area_kinds:
             async with session_scope() as s:

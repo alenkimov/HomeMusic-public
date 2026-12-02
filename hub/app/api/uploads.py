@@ -20,6 +20,7 @@ from app.config import get_settings
 from app.covers import kept_path
 from app.db import get_session
 from app.events import bus
+from app.identity.recordings import SAME_AUDIO
 from app.jobs.downloads import enqueue_scan, owe_cover
 from app.jobs.queue import notify
 from app.library import acoustic, artists, probe, quality, recognize, tagger
@@ -93,7 +94,7 @@ async def _twin(s: AsyncSession, u: Upload) -> UploadTwin | None:
     f = await main_of(s, track.id)
     if f is None:
         return None
-    sure = found["by"] == "name" or (found.get("likeness") or 0) >= acoustic.SAME
+    sure = found["by"] == "name" or (found.get("likeness") or 0) >= SAME_AUDIO
     return UploadTwin(track_id=track.id, title=track.title, artist=track.artist, album=track.album,
                       codec=f.codec, bitrate_kbps=f.bitrate_kbps, by=found["by"], sure=sure,
                       better=sure and _better(tags.get("codec"), tags.get("bitrate_kbps"), f.codec, f.bitrate_kbps))

@@ -43,6 +43,16 @@ MusicBrainz and iTunes, aligns the tracklists, and stores supported corrections 
 `catalog_corrections`. The catalog snapshots are retained. The API overlays the corrections and playback uses
 the verified catalog recording when one was identified.
 
+Import, catalog tracklist matching, duplicate review and file matching use the recording evidence in
+`app/identity/recordings.py`. Each caller decides what evidence is sufficient for its action. Similar
+lengths can align positions in a verified edition, while library duplicate decisions use direct
+evidence from the pair and recheck the current files before merging. Conflicting metadata can require
+review even when the audio fingerprints are similar.
+
+The Tidy pass applies eligible name and recording decisions before checking lyrics. A pending
+recording version or file comparison postpones lyrics on both tracks. A lyric proposal is tied to
+the current recording metadata and the original text. Disagreeing lyric sources go to review.
+
 The mirror to Navidrome reads back before it writes: a song added or removed in another app is merged into the
 Hub's playlist, then the Hub's order is written. The Hub wins a conflict, but nothing done elsewhere is lost.
 

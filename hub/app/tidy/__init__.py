@@ -10,7 +10,7 @@ What it looks for, by the sections of its page:
   step — the artist, the albums, the tracks — and taken back as one (`twins`).
 * **Версии и дубли** — a track that is another recording of a song the library has («Trampoline (Sped Up)» of
   «Trampoline»: joined to it as its version, `app.library.versions`), and a recording that is there twice (told by
-  the sound, `app.library.acoustic.doubles`: the two are joined into one track, the better file plays).
+  direct recording and file evidence: the better file plays when the tracks are joined).
 * **Исполнители** — two artists that are one («LSP» and «ЛСП»: by how the names read, then the AI for what looks
   alike only).
 * **Альбомы** — one album in pieces: the page of «Объединение альбомов» (`app.api.library`), shown here.

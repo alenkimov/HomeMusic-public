@@ -20,11 +20,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
+from app.identity.recordings import SAME_AUDIO, compare
 from app.jobs.queue import handler
 from app.library import artists as artists_
 from app.library import files as library_files
 from app.library.artwork import album_cover_url
-from app.matching.normalize import has_cyrillic, isrc_conflicts
+from app.matching.normalize import has_cyrillic
 from app.models import (
     Album,
     AlbumArtist,
@@ -356,79 +357,59 @@ async def _apart(s: AsyncSession) -> set[tuple[int, int]]:
     return {tuple(r) for r in (await s.execute(select(TrackApart.low_id, TrackApart.high_id))).all()}
 
 
-async def _by_code(s: AsyncSession) -> list[tuple[int, int]]:
-    """Pairs of tracks known by one recording code (their own, `Track.isrc`, or another they are known by,
-    `TrackIsrc`): one recording, whatever their names and albums say."""
-    from app.models import TrackIsrc
-
-    codes: dict[str, set[int]] = defaultdict(set)
-    for isrc, track_id in (await s.execute(select(Track.isrc, Track.id).where(Track.isrc.is_not(None), Track.isrc != ""))).all():
-        codes[isrc.upper()].add(track_id)
-    for isrc, track_id in (await s.execute(select(TrackIsrc.isrc, TrackIsrc.track_id))).all():
-        codes[isrc.upper()].add(track_id)
-    return [(min(a, b), max(a, b)) for ids in codes.values() if len(ids) > 1 for a in ids for b in ids if a < b]
-
-
 async def _doubles(s: AsyncSession) -> int:
-    """One recording in two tracks — told by the sound, or by one recording code under both: they are joined into
-    one, the better file playing (`twins.better`: the one without censorship first). Sure: joining loses nothing of
-    the listener's — the copy's places, likes and listens go to the track that stays — and its file waits in the
-    trash folder, back from «Файлы трека»; that the two lie in different albums is said, not asked. Pairs said to be
-    two recordings are not offered."""
-    from app.library import acoustic
+    from itertools import combinations
+
+    from app.library import acoustic, recording_checks
 
     busy = await _busy(s, "versions")
     apart = await _apart(s)
-    coded = set(await _by_code(s))
-    group: dict[int, int] = {}
-
-    def top(x: int) -> int:
-        group.setdefault(x, x)
-        while group[x] != x:
-            group[x] = group[group[x]]
-            x = group[x]
-        return x
-
-    for g in await acoustic.doubles(budget=None, main_only=True):
-        for i in g[1:]:
-            group[top(i)] = top(g[0])
-    for a, b in coded:
-        group[top(b)] = top(a)
-    groups: dict[int, list[int]] = defaultdict(list)
-    for i in list(group):
-        groups[top(i)].append(i)
-    if not groups:
+    await acoustic.compare_new(None)
+    sound = await acoustic.main_file_pairs()
+    codes = await recording_checks.recording_codes(s)
+    by_code: dict[str, set[int]] = defaultdict(set)
+    for track_id, aliases in codes.items():
+        for code in aliases:
+            by_code[code].add(track_id)
+    coded = {pair for tracks in by_code.values() for pair in combinations(sorted(tracks), 2)}
+    pairs = (coded | {pair for pair, score in sound.items() if score >= SAME_AUDIO}) - apart
+    if not pairs:
         return 0
-    ids = list(group)
-    tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(ids)))).scalars()}
-    files = await library_files.mains(s, ids)  # the one that plays
+    ids = {i for pair in pairs for i in pair}
+    tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(ids)))}
+    files = await library_files.mains(s, ids)
+    facts = await recording_checks.library_recordings(s, tracks, codes)
     albums = await _albums(s)
     songs = await _songs(s)
 
-    n = 0
-    for members in groups.values():
-        members = [i for i in members if i in tracks and i in files]
-        if len(members) < 2:
+    found = 0
+    order = sorted(pairs, key=lambda pair: (sound.get(pair, 0), pair in coded, pair), reverse=True)
+    for a, b in order:
+        if (a not in files or b not in files or a not in facts or b not in facts
+                or ("track", a) in busy or ("track", b) in busy or _same_song(songs, a, b)):
             continue
-        keep = max(members, key=lambda i: twins.better(files.get(i), tracks[i]))
-        k, kf = tracks[keep], files[keep]
-        for i in members:
-            if i == keep or ("track", i) in busy or (min(i, keep), max(i, keep)) in apart or _same_song(songs, i, keep):
-                continue
-            t, f = tracks[i], files[i]
-            same_title = rules.song_key(t.title) == rules.song_key(k.title)
-            same = same_title and (t.album_id == k.album_id or not t.album_id or not k.album_id)
-            show = _track_show(t, albums, file=_file_word(f), keep_title=k.title, keep_file=_file_word(kf),
-                               album=albums[t.album_id].title if t.album_id in albums else None,
-                               keep_album=albums[k.album_id].title if k.album_id in albums else None)
-            same_code = (min(i, keep), max(i, keep)) in coded
-            conflict = not same_code and not same_title and isrc_conflicts(t.isrc, k.isrc)
-            told = "Один код записи (ISRC)" if same_code else "Звучат одинаково"
-            why = "Звук совпадает, но у треков разные коды записи (ISRC)" if conflict else told if same else f"{told}, но лежат в разных альбомах"
-            n += await kinds.offer(s, kind="listen" if conflict else "double", subject_type="track", subject_id=t.id,
-                                   was=kinds.compared_files(files, i, keep),
-                                   to={"keep": keep}, show=show, by="rule", sure=not conflict, why=why)
-    return n
+        likeness = sound.get((a, b))
+        if likeness is None:
+            likeness = await recording_checks.file_likeness(s, files[a], files[b])
+        evidence = compare(facts[a], facts[b], sound=likeness)
+        sure = recording_checks.confirmed_duplicate(evidence)
+        keep, gone = sorted((a, b), key=lambda i: twins.better(files[i], tracks[i]), reverse=True)
+        t, k = tracks[gone], tracks[keep]
+        show = _track_show(t, albums, file=_file_word(files[gone]), keep_title=k.title, keep_file=_file_word(files[keep]),
+                           album=albums[t.album_id].title if t.album_id in albums else None,
+                           keep_album=albums[k.album_id].title if k.album_id in albums else None,
+                           likeness=round(evidence.sound * 100) if evidence.sound is not None else None)
+        why = "Один код записи (ISRC)" if evidence.same_code else "Звучат одинаково"
+        if "isrc" in evidence.conflicts:
+            why = "Звук совпадает, но ISRC разные. Нужно проверить, каким записям принадлежат файлы"
+        elif not sure:
+            why += ", но нужно сверить названия, версию или принадлежность файла"
+        if await kinds.offer(s, kind="double" if sure else "listen", subject_type="track", subject_id=gone,
+                             was=kinds.compared_files(files, gone, keep), to={"keep": keep}, show=show,
+                             by="rule", sure=sure, why=why):
+            found += 1
+        busy |= {("track", a), ("track", b)}
+    return found
 
 
 async def _listen(s: AsyncSession) -> int:
@@ -502,7 +483,7 @@ async def _twins(s: AsyncSession, budget: ai.Budget | None) -> int:
     busy = await _busy(s, "twins")
     music = await _music_counts(s)
     cases = []
-    for case in await twins.find(s, await acoustic.doubles(budget=0), music):
+    for case in await twins.find(s, await acoustic.main_file_pairs(), music):
         into, other = case["into"], case["other"]
         if ("artist", into) in busy:
             continue
@@ -779,8 +760,8 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None) -> int:
     """The lines of a text that are not the song. An address, a site's own line — by rule, sure. A line that only
     looks like a call to subscribe or an advert («TikTok», «реклама», «подписка») is first laid against the other
     sources of the text of the song: found there, it is sung («И рекламные погаснут огни») and nothing is proposed
-    of it; absent from a source that has the rest of the song, it is a site's own. Of these the AI says which are not
-    sung (sure: done by itself; else a person decides). A line no other source tells about is not proposed: the AI
+    of it; absent from a source that has the rest of the song, it may be a site's own. The AI can propose removal
+    for review. A line no other source tells about is not proposed: the AI
     alone took sung lines for adverts nearly every time. A text whose
     sources are not looked at yet (`LOOKUPS` a look-through) waits; looked at once, until it changes. One proposal
     of a text: all its lines."""
@@ -788,10 +769,11 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None) -> int:
     from app.lyrics import service as lyrics_
 
     busy = await _busy(s, "lyrics")
+    waiting = await kinds.lyrics_waiting(s)
     rows = (await s.execute(select(Lyrics).where(Lyrics.kind != "none"))).scalars().all()
     found: dict[int, tuple[list[str], list[rules.Junk]]] = {}
     for row in rows:
-        if ("track", row.track_id) in busy:
+        if row.track_id in waiting or ("track", row.track_id) in busy:
             continue
         lines = kinds.text_lines(row)
         if junk := rules.lyric_junk(lines):
@@ -806,7 +788,8 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None) -> int:
     alone: dict[int, set[int]] = defaultdict(set)  # absent from a source that has the rest of the song
     looked: set[int] = set()
     weak_of = {tid: [j.index for j in junk if not j.sure] for tid, (_, junk) in found.items()}
-    questions = [{"id": tid, "text": kinds.text_hash(texts[tid])} for tid, weak in weak_of.items() if weak and tid in tracks]
+    questions = [{"id": tid, **kinds.lyrics_state(tracks[tid], texts[tid])}
+                 for tid, weak in weak_of.items() if weak and tid in tracks]
     for q in (await ai.unasked(s, "lyrics-sources", questions))[:LOOKUPS]:
         tid = q["id"]
         lines, _ = found[tid]
@@ -854,7 +837,7 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None) -> int:
             # the song is no proposal — on the server it wanted «Канализационный люк — моя дверь» gone
             drop = {int(i) for i in item.get("drop") or [] if isinstance(i, int) and i in alone[tid]}
             if drop:
-                confirmed[tid] = (drop, bool(item.get("sure")), str(item.get("why") or "Не часть песни"))
+                confirmed[tid] = (drop, False, str(item.get("why") or "Не часть песни"))
     albums = await _albums(s)
     n = 0
     for track_id, (lines, junk) in found.items():
@@ -866,7 +849,7 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None) -> int:
         by = "ai" if more else "rule"
         why = why if more else "Ссылки и строки сайта"
         n += await kinds.offer(
-            s, kind="lyrics", subject_type="track", subject_id=track_id, was={"text": kinds.text_hash(texts[track_id])},
+            s, kind="lyrics", subject_type="track", subject_id=track_id, was=kinds.lyrics_state(tracks[track_id], texts[track_id]),
             to={"drop": drop}, show=_track_show(tracks[track_id], albums, title=tracks[track_id].title,
                                                 lines=[lines[i] for i in drop]),
             by=by, sure=sure if more else True, why=why)
@@ -885,9 +868,10 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None) -> int:
     from app.lyrics.providers import TITLES as SOURCES
 
     busy = await _busy(s, "lyrics")
+    waiting = await kinds.lyrics_waiting(s)
     found: dict[int, tuple[Lyrics, list[str], dict[int, list[str]]]] = {}
     for row in (await s.execute(select(Lyrics).where(Lyrics.kind != "none"))).scalars():
-        if ("track", row.track_id) in busy:
+        if row.track_id in waiting or ("track", row.track_id) in busy:
             continue
         lines = kinds.text_lines(row)
         hidden = {i: m for i, line in enumerate(lines) if (m := rules.masks(line))}
@@ -895,10 +879,12 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None) -> int:
             found[row.track_id] = (row, lines, hidden)
     if not found:
         return 0
-    questions = [{"id": tid, "text": kinds.text_hash(row)} for tid, (row, _, _) in found.items()]
+    tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(found)))}
+    questions = [{"id": tid, **kinds.lyrics_state(tracks[tid], row)}
+                 for tid, (row, _, _) in found.items() if tid in tracks]
     todo = (await ai.unasked(s, "uncensor-sources", questions))[:LOOKUPS]
-    tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_([q["id"] for q in todo])))).scalars()}
     fixes: dict[int, dict[int, tuple[list[str], bool, str]]] = defaultdict(dict)
+    disagreements: dict[int, set[int]] = defaultdict(set)
     for q in todo:
         tid = q["id"]
         _row, lines, hidden = found[tid]
@@ -912,9 +898,14 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None) -> int:
         for f in others:
             theirs = parse.plain_of(f.lines, f.plain).split("\n")
             for i, masks in hidden.items():
-                if (i not in fixes[tid] and (u := rules.unmask(lines[i], theirs)) and len(u.words) == len(masks)
+                if ((u := rules.unmask(lines[i], theirs)) and len(u.words) == len(masks)
                         and not any(rules.is_mask(w) for w in u.words)):  # «(beep)» there too: nothing put back
-                    fixes[tid][i] = (list(u.words), u.strict, f.source)
+                    if prior := fixes[tid].get(i):
+                        if [word.casefold() for word in prior[0]] != [word.casefold() for word in u.words]:
+                            disagreements[tid].add(i)
+                    else:
+                        sure = u.strict and all(any(c.isalpha() for c in mask) for mask in masks)
+                        fixes[tid][i] = (list(u.words), sure, f.source)
         await ai.mark_asked(s, "uncensor-sources", [q])
     if budget is not None:
         # what no source had: the AI, where the mask shows a letter (a bare «***» it would only guess)
@@ -947,10 +938,12 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None) -> int:
         named = [SOURCES.get(x, x) for x in sorted(sources - {"ai"})]
         why = ("Восстановил ИИ по маске" if sources == {"ai"}
                else f"Без цензуры в {', '.join(named)}" + (" и восстановил ИИ" if "ai" in sources else ""))
-        sure = all(strict and src != "ai" for _, strict, src in fixed.values())
+        if disagreements[tid]:
+            why = f"Варианты текста расходятся. Предложены слова из {', '.join(named)}"
+        sure = not disagreements[tid] and all(strict and src != "ai" for _, strict, src in fixed.values())
         pairs = [{"was": lines[i], "to": rules.put_words(lines[i], words)} for i, (words, _, _) in sorted(fixed.items())]
         n += await kinds.offer(
-            s, kind="uncensor", subject_type="track", subject_id=tid, was={"text": kinds.text_hash(row)},
+            s, kind="uncensor", subject_type="track", subject_id=tid, was=kinds.lyrics_state(tracks[tid], row),
             to={"replace": {str(i): words for i, (words, _, _) in sorted(fixed.items())}},
             show=_track_show(tracks[tid], albums, title=tracks[tid].title, pairs=pairs),
             by="ai" if "ai" in sources else "rule", sure=sure, why=why)
@@ -991,7 +984,7 @@ async def request(s: AsyncSession) -> bool:
 # the steps of the look-through, each with the area of «Доверие» it looks for (`autopilot.AREAS`): an area not to be
 # touched is not looked for
 _RULE_STEPS = ((_titles, "titles"), (_profiles, "artists"), (_doubles, "doubles"), (_listen, "doubles"))
-_AI_STEPS = ((_twins, "artists"), (_versions, "versions"), (_version_tails, "versions"), (_artists, "artists"), (_lyrics, "lyrics"), (_uncensor, "lyrics"))
+_AI_STEPS = ((_twins, "artists"), (_versions, "versions"), (_version_tails, "versions"), (_artists, "artists"))
 
 
 async def run() -> dict[str, Any]:
@@ -1024,7 +1017,16 @@ async def run() -> dict[str, Any]:
     if budget is not None and "cyrillic" in on:
         async with session_scope() as s:
             found += await _cyrillic(s, budget)
-    done, fused = await autopilot.apply(run_id)
+    done, fused = await autopilot.apply(run_id, areas=on - {"lyrics"})
+    if "lyrics" in on:
+        async with session_scope() as s:
+            dropped += await kinds.drop_stale(s, section="lyrics")
+        for step in (_lyrics, _uncensor):
+            async with session_scope() as s:
+                found += await step(s, budget)
+        lyrics_done, lyrics_fused = await autopilot.apply(run_id, areas={"lyrics"})
+        done += lyrics_done
+        fused.update(lyrics_fused)
     ai_state = "off" if budget is None else "ok" if budget.left else "limit"
     value = {"checked_at": utcnow().isoformat(), "found": found, "dropped": dropped, "ai": ai_state, "done": done,
              "run_id": run_id}

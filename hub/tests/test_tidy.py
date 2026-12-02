@@ -315,14 +315,13 @@ async def test_different_songs_answer_is_remembered_across_version_offers(env):
     assert (await c.post(f"/api/tidy/proposals/{p['id']}/accept")).status_code == 200
 
 
-async def test_two_copies_become_one_track_and_part_again(env, monkeypatch):
+async def test_two_copies_become_one_track_and_part_again(env):
     """A copy (told by the sound) joined with the better one: all of it that is the listener's is the kept track's, its
     file goes to the trash folder as a file of the kept one. Taken back, the copy is again, as it was."""
     from sqlalchemy import select
 
     from app import playlists
     from app.db import session_scope
-    from app.library import acoustic
     from app.library.importer import library_abs
     from app.models import PlaylistItem, Track, User, utcnow
 
@@ -333,10 +332,13 @@ async def test_two_copies_become_one_track_and_part_again(env, monkeypatch):
         library_abs(p).parent.mkdir(parents=True, exist_ok=True)
         library_abs(p).write_bytes(b"sound")
 
-    async def doubles(s=None, *, budget=None, main_only=False):
-        return [[good, bad]]
+    from app.library.files import mains
+    from app.models import RecordingLikeness
 
-    monkeypatch.setattr(acoustic, "doubles", doubles)
+    async with session_scope() as s:
+        files = await mains(s, {good, bad})
+        a, b = sorted((files[good].id, files[bad].id))
+        s.add(RecordingLikeness(file_a=a, file_b=b, likeness=0.99))
     from app.library import tracks
     from app.models import PlayEvent, TrackCatalogRef
 

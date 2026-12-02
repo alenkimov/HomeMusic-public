@@ -6,7 +6,7 @@ by the catalog's record of it where there is one, else by the track's own names 
 against the one the track has:
 
 - it must be the better file of the two (`quality.better`), and not one blown up from a poorer;
-- it must be the same recording, told by its sound. As alike as one recording encoded twice (`acoustic.SAME`): it
+- it must be the same recording, told by its sound. As alike as one recording encoded twice (`SAME_AUDIO`): it
   takes the old file's place at once. Only alike (`acoustic.ALIKE` — a version, a remaster): it is kept aside and
   the listener says — they can hear both. Less alike: it is another recording, and is dropped.
 
@@ -39,6 +39,7 @@ from sqlalchemy.orm import undefer
 
 from app.config import get_settings
 from app.db import session_scope
+from app.identity.recordings import SAME_AUDIO, Recording, compare
 from app.library import acoustic, files, quality
 from app.library.credits import split_artists
 from app.library.files import mains
@@ -156,8 +157,9 @@ async def judge(s: AsyncSession, track_id: int, path: Path, codec: str | None, k
     if alike < acoustic.ALIKE:
         return "no", f"это другая запись (сходство по звуку {alike:.2f})", alike
     track = await s.get(Track, track_id)
-    near = not (duration_s and track and track.duration_s) or abs(duration_s - track.duration_s) <= SAME_LENGTH_S
-    if alike >= acoustic.SAME and near:
+    evidence = compare(Recording(duration=track.duration_s if track else None), Recording(duration=duration_s),
+                       tolerance=SAME_LENGTH_S, sound=alike)
+    if evidence.same_sound:
         # the same recording — yet a copy with words cut out is that too: where the two part at some places, the
         # listener hears them and says
         gaps = await acoustic.differences(library_abs(old.path), path)
@@ -220,11 +222,12 @@ async def _settle(s: AsyncSession, meta: dict[str, Any], track_id: int, path: Pa
     better = quality.better(codec, kbps, old.codec, old.bitrate_kbps)
     found = dict(codec=codec, bitrate_kbps=kbps, likeness=alike, provider=getattr(cand, "provider", None),
                  source_url=getattr(cand, "page_url", None))
-    near = not (duration_s and track.duration_s) or abs(duration_s - track.duration_s) <= SAME_LENGTH_S
+    evidence = compare(Recording(duration=track.duration_s), Recording(duration=duration_s),
+                       tolerance=SAME_LENGTH_S, sound=alike)
     # where the two part at some places — whichever is the better file: a record is not taken for the track's own
     # by itself while its file differs from the track's
-    gaps = await acoustic.differences(library_abs(old.path), path) if alike >= acoustic.SAME and near else []
-    if alike >= acoustic.SAME and near and not gaps:
+    gaps = await acoustic.differences(library_abs(old.path), path) if evidence.same_sound else []
+    if evidence.same_sound and not gaps:
         await adopt(s, track, meta)
         was = None
         if better:
@@ -240,7 +243,7 @@ async def _settle(s: AsyncSession, meta: dict[str, Any], track_id: int, path: Pa
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.unlink(missing_ok=True)
     await asyncio.to_thread(_move, path, dest)
-    words = (f"похожая запись (сходство по звуку {alike:.2f})" if alike < acoustic.SAME
+    words = (f"похожая запись (сходство по звуку {alike:.2f})" if alike < SAME_AUDIO
              else f"та же запись (сходство {alike:.2f}), но файлы расходятся {places(gaps)}" if gaps
              else f"звучит так же (сходство {alike:.2f}), но длина другая")
     await mark_in(s, meta, state="found", staged_path=rel.as_posix(), note=words, **found)

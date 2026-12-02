@@ -131,10 +131,10 @@ async def test_one_recording_code_under_two_tracks_is_a_double_without_hearing_t
     from app.library import acoustic
     from app.models import Track
 
-    async def nothing(s=None, *, budget=None, main_only=False):
-        return []
+    async def nothing():
+        return {}
 
-    monkeypatch.setattr(acoustic, "doubles", nothing)
+    monkeypatch.setattr(acoustic, "main_file_pairs", nothing)
     a = await _add(artist="Кино", title="Кукушка", path="x/a.flac", codec="flac", bitrate_kbps=900, isrc="RUA111111111")
     b = await _add(artist="Кино", title="Кукушка (сингл)", path="x/b.mp3", codec="mp3", bitrate_kbps=320, isrc="RUA111111111")
     await _trust()
@@ -159,39 +159,41 @@ async def test_the_codes_of_a_copy_are_the_track_s_it_is_joined_with_and_go_back
         library_abs(rel).parent.mkdir(parents=True, exist_ok=True)
         library_abs(rel).write_bytes(b"sound")
 
-    async def same(s=None, *, budget=None, main_only=False):
-        return [[a, b]]
+    async def same():
+        return {(min(a, b), max(a, b)): 0.99}
 
-    monkeypatch.setattr(acoustic, "doubles", same)
+    monkeypatch.setattr(acoustic, "main_file_pairs", same)
     c = env["client"]
     await _trust()
     await _scan(auto=True)
+    (proposal,) = [p for p in await _open(c, "versions") if p["kind"] == "listen"]
+    assert not proposal["sure"]
+    assert (await c.post(f"/api/tidy/proposals/{proposal['id']}/accept")).status_code == 200
     async with session_scope() as s:
         assert [(r.isrc, r.track_id) for r in (await s.execute(select(TrackIsrc))).scalars()] == [("RUA222222222", a)]
         from app import links
 
         assert (await links.find(s, isrc="RUA-222-222-222")).id == a  # the copy's code finds the track it is now
-    (run,) = [r for r in (await c.get("/api/tidy/runs")).json() if r["kinds"]]
-    assert (await c.post(f"/api/tidy/runs/{run['id']}/revert")).json()["reverted"] == 1
+    assert (await c.post(f"/api/tidy/proposals/{proposal['id']}/revert")).status_code == 200
     async with session_scope() as s:
         assert not (await s.execute(select(TrackIsrc))).scalars().all()
         back = (await s.execute(select(Track).where(Track.isrc == "RUA222222222"))).scalar_one()
         assert back.id != a
 
 
-async def test_two_recordings_stay_two_whichever_of_them_would_stay(env, monkeypatch):
+async def test_two_recordings_stay_two_whichever_of_them_would_stay(env):
     """«Разные» of a double is of the two tracks: a better file of the other one does not ask it again."""
     from app.db import session_scope
-    from app.library import acoustic
-    from app.models import TrackFile
+    from app.library.files import mains
+    from app.models import RecordingLikeness, TrackFile
 
     a = await _add(artist="Кино", title="Кукушка", path="x/a.flac", codec="flac", bitrate_kbps=900)
     b = await _add(artist="Кино", title="Кукушка", path="x/b.mp3", codec="mp3", bitrate_kbps=128)
 
-    async def same(s=None, *, budget=None, main_only=False):
-        return [[a, b]]
-
-    monkeypatch.setattr(acoustic, "doubles", same)
+    async with session_scope() as s:
+        files = await mains(s, {a, b})
+        left, right = sorted((files[a].id, files[b].id))
+        s.add(RecordingLikeness(file_a=left, file_b=right, likeness=0.99))
     c = env["client"]
     await _scan()
     (p,) = [p for p in await _open(c, "versions") if p["kind"] == "double"]
@@ -333,8 +335,8 @@ def _sources(monkeypatch, texts: dict[str, list[str]]) -> None:
 
 async def test_a_line_about_an_advert_that_is_sung_is_not_taken_out_of_the_song(env, monkeypatch):
     """«И рекламные погаснут огни» looks like an advert; another source of the song has it: sung — not proposed,
-    the AI not even asked. «Подписывайтесь на наш канал» another source of the song lacks, and the AI is sure: the
-    site's own — done by itself. A song no other source has: whatever the AI says, nothing is proposed."""
+    the AI not even asked. A line another source lacks is sent for review. A song no other source has: whatever
+    the AI says, nothing is proposed."""
     asked = _fake_ai(monkeypatch, lambda items: [{"id": q["id"], "drop": q["suspects"], "sure": True, "why": "Реклама"}
                                                  for q in items if "suspects" in q])
     c = env["client"]
@@ -350,8 +352,58 @@ async def test_a_line_about_an_advert_that_is_sung_is_not_taken_out_of_the_song(
     await _scan(auto=True)
     assert {q["id"] for q in asked if "suspects" in q} == {site, alone}  # the sung line: not asked at all
     done = [p["subject_id"] for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "lyrics" and p["auto"]]
-    assert done == [site]
-    assert await _open(c, "lyrics") == []  # what no other source tells about: not proposed at all
+    assert done == []
+    (proposal,) = await _open(c, "lyrics")
+    assert proposal["subject_id"] == site and not proposal["sure"]
+
+
+async def test_lyrics_wait_for_both_sides_of_a_pending_recording_version(env):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.models import Lyrics, TidyProposal
+    from app.tidy import kinds
+
+    original = await _add(artist="Example", title="Example song")
+    alternate = await _add(artist="Example", title="Example song (Demo)")
+    for tid in (original, alternate):
+        await _lyrics(tid, "First line\nhttps://example.com/song\nSecond line")
+    async with session_scope() as s:
+        await kinds.offer(s, kind="version", subject_type="track", subject_id=alternate, was={"together": False},
+                          to={"of": original, "label": "Demo"}, show={}, by="rule", sure=True, why="Demo")
+
+    await _trust({"versions": "ask"})
+    await _scan(auto=True)
+    async with session_scope() as s:
+        assert not await s.scalar(select(TidyProposal).where(TidyProposal.kind == "lyrics"))
+        assert "https://" in (await s.get(Lyrics, original)).plain
+
+    await _trust()
+    await _scan(auto=True)
+    async with session_scope() as s:
+        history = await s.scalars(select(TidyProposal.kind).where(TidyProposal.state == "accepted")
+                                  .order_by(TidyProposal.decided_at))
+        assert list(history) == ["version", "lyrics", "lyrics"]
+        for tid in (original, alternate):
+            assert (await s.get(Lyrics, tid)).plain == "First line\nSecond line"
+
+
+async def test_conflicting_lyric_sources_wait_for_a_listener(env, monkeypatch):
+    from app.db import session_scope
+    from app.models import Lyrics
+
+    track = await _add(artist="Example", title="Example song")
+    await _lyrics(track, "У дверей стоял к*т.")
+    _sources(monkeypatch, {"Example song": ["У дверей стоял кот.", "У дверей стоял кит."]})
+
+    await _trust()
+    await _scan(auto=True)
+
+    (proposal,) = await _open(env["client"], "lyrics")
+    assert proposal["kind"] == "uncensor" and not proposal["sure"]
+    assert "Варианты текста расходятся" in proposal["why"]
+    async with session_scope() as s:
+        assert (await s.get(Lyrics, track)).plain == "У дверей стоял к*т."
 
 
 async def test_what_a_person_puts_back_to_be_looked_at_is_not_done_by_itself_again(env):
