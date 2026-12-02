@@ -1,0 +1,136 @@
+[
+  {
+    "id": "hurry-up-tomorrow",
+    "kind": "edition",
+    "origin": "catalog",
+    "albums": ["hurry_spotify", "hurry_spotify_early_date", "hurry_yandex"],
+    "verified_artist": true,
+    "expected": {"decision": "same_edition", "matched": 22, "additional": []}
+  },
+  {
+    "id": "dawn-fm-alternate-world-19",
+    "kind": "edition",
+    "origin": "catalog",
+    "albums": ["dawn_original", "dawn_alternate"],
+    "verified_artist": true,
+    "expected": {"decision": "edition_family", "matched": 16, "additional": ["Take My Breath - Single Version", "Sacrifice (Remix) (feat. Swedish House Mafia)", "Moth To A Flame (with The Weeknd)"]}
+  },
+  {
+    "id": "dawn-fm-alternate-world-20",
+    "kind": "edition",
+    "origin": "catalog",
+    "albums": ["dawn_original", "dawn_alternate_long"],
+    "verified_artist": true,
+    "expected": {"decision": "edition_family", "matched": 16, "additional": ["Moth To A Flame (with The Weeknd)", "Sacrifice (Remix) (feat. Swedish House Mafia)", "Out of Time - KAYTRANADA Remix", "Take My Breath - Single Version"]}
+  },
+  {
+    "id": "kiss-land-pretty",
+    "kind": "edition",
+    "origin": "catalog",
+    "albums": ["kiss_spotify", "kiss_deezer"],
+    "verified_artist": true,
+    "same_cover": true,
+    "expected": {"decision": "needs_evidence", "matched": 9, "unresolved": ["Pretty"]}
+  },
+  {
+    "id": "incomplete-tracklist",
+    "kind": "edition",
+    "origin": "control",
+    "albums": ["hurry_spotify", "hurry_yandex"],
+    "verified_artist": true,
+    "omit_last_track": true,
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "repeated-track-without-version-info",
+    "kind": "edition",
+    "origin": "control",
+    "albums": ["hurry_spotify", "hurry_yandex"],
+    "verified_artist": true,
+    "repeat_first_track": true,
+    "expected": {"decision": "needs_evidence", "matched": 20, "unresolved": ["Wake Me Up (feat. Justice)", "Wake Me Up (feat. Justice)"]}
+  },
+  {
+    "id": "remixes-of-equal-length",
+    "kind": "recording",
+    "origin": "control",
+    "tracks": [
+      {"ref": "sp:remix-a", "title": "Song (Alice Remix)", "duration_s": 200},
+      {"ref": "ym:remix-b", "title": "Song (Bob Remix)", "duration_s": 200}
+    ],
+    "expected": {"decision": "different_versions"}
+  },
+  {
+    "id": "clean-and-explicit",
+    "kind": "recording",
+    "origin": "control",
+    "tracks": [
+      {"ref": "sp:explicit", "title": "Song", "duration_s": 200, "explicit": true},
+      {"ref": "dz:clean", "title": "Song", "duration_s": 200, "explicit": false}
+    ],
+    "expected": {"decision": "different_versions"}
+  },
+  {
+    "id": "same-recording-in-two-languages",
+    "kind": "recording",
+    "origin": "control",
+    "tracks": [
+      {"ref": "sp:pt", "title": "アンドロイドガール", "duration_s": 215, "isrc": "USABC1900001"},
+      {"ref": "dz:en", "title": "Android Girl", "duration_s": 216, "isrc": "USABC1900001"}
+    ],
+    "expected": {"decision": "same_recording"}
+  },
+  {
+    "id": "same-name-and-length-different-isrc",
+    "kind": "recording",
+    "origin": "control",
+    "tracks": [
+      {"ref": "sp:take-a", "title": "Song", "duration_s": 200, "isrc": "USABC1900001"},
+      {"ref": "dz:take-b", "title": "Song", "duration_s": 200, "isrc": "USABC1900002"}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "just-title-and-length",
+    "kind": "recording",
+    "origin": "control",
+    "tracks": [
+      {"ref": "sp:plain-a", "title": "Song", "duration_s": 200},
+      {"ref": "dz:plain-b", "title": "Song", "duration_s": 200}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "bones-namesakes",
+    "kind": "artist",
+    "origin": "library",
+    "artists": [
+      {"ref": "sp:5v2WhpA59TJSdPh7LCx1lN", "name": "Bones"},
+      {"ref": "sp:7qUnx2B8Lf6QROKUCKLsOQ", "name": "Bones"}
+    ],
+    "expected": {"decision": "needs_evidence"}
+  },
+  {
+    "id": "site-wrong-file",
+    "kind": "file",
+    "origin": "reconstruction",
+    "tracks": [
+      {"ref": "sp:4pieHOgIQKQ4XhJ3Rrn3bT", "title": "сайт", "duration_s": 108, "artist": "LOLIWZ", "isrc": "RUA1D2482350"},
+      {"ref": "sp:4jtgP8PWPn8aVVzXSVcWUe", "title": "не везёт", "duration_s": 109, "artist": "LOLIWZ", "isrc": "RUA1D2244339"}
+    ],
+    "likeness": 0.929,
+    "verified_file_recording": "sp:4jtgP8PWPn8aVVzXSVcWUe",
+    "expected": {"decision": "wrong_file"}
+  },
+  {
+    "id": "similar-audio-without-proven-file-owner",
+    "kind": "file",
+    "origin": "control",
+    "tracks": [
+      {"ref": "sp:track-a", "title": "First", "duration_s": 108, "isrc": "USABC1900001"},
+      {"ref": "sp:track-b", "title": "Second", "duration_s": 109, "isrc": "USABC1900002"}
+    ],
+    "likeness": 0.99,
+    "expected": {"decision": "needs_evidence"}
+  }
+]
