@@ -113,6 +113,7 @@ export function IntegrationsPage() {
   const [busy, setBusy] = useState(false);
   const [grant, setGrant] = useState<IntegrationGrant | null>(null);
   const [stage, setStage] = useState('');
+  const [pasted, setPasted] = useState(''); // the address after a sign-in to Spotify on a phone
   const [playlist, setPlaylist] = useState('');
   const [checked, setChecked] = useState<string>();
   const { reload } = response;
@@ -183,6 +184,22 @@ export function IntegrationsPage() {
     setStage('waiting');
   }
 
+  async function finishSpotify() {
+    setBusy(true);
+    const result = await attempt(() => api.spotifyFinish(pasted.trim()));
+    setBusy(false);
+    if (!result) return;
+    setPasted('');
+    if (result.stage !== 'connected') {
+      setStage('failed');
+      return;
+    }
+    setGrant(null);
+    open(null);
+    reload(true);
+    toast('Spotify подключён', 'success');
+  }
+
   async function saveSecret(provider: 'lastfm' | 'listenbrainz') {
     setBusy(true);
     const value = secret.trim();
@@ -246,14 +263,21 @@ export function IntegrationsPage() {
         ? <><p className="text-sm text-muted">Введите код на странице Яндекс ID.</p>
           <p className="select-all text-2xl font-semibold tracking-widest">{grant.user_code}</p>
           <a className="inline-flex min-h-10 items-center gap-2 text-accent" href={grant.verification_url} target="_blank" rel="noreferrer">Открыть Яндекс ID <Icon name="external" size={16} /></a></>
-        : <p className="text-sm text-muted">Подтвердите вход в открывшемся окне Spotify.</p>}
+        : <>
+          <p className="text-sm text-muted">Подтвердите вход в открывшемся окне Spotify.</p>
+          {/* Spotify sends the browser back to 127.0.0.1 — the Hub only on its own computer; on a phone a blank page */}
+          <form className="space-y-2 rounded-xl bg-raised px-3.5 py-3" onSubmit={(event) => { event.preventDefault(); void finishSpotify(); }}>
+            <p className="text-[13px] text-muted">Если после входа открылась пустая страница или ошибка (так бывает на телефоне) — скопируйте её адрес из адресной строки и вставьте сюда.</p>
+            <input className="input" value={pasted} onChange={(event) => setPasted(event.target.value)} placeholder="http://127.0.0.1:4381/login?code=…" inputMode="url" autoComplete="off" aria-label="Адрес страницы после входа" />
+            <Button small type="submit" busy={busy} disabled={!pasted.trim()}>Завершить вход</Button>
+          </form>
+        </>}
       <p className="text-xs text-muted">{stage === 'validating' ? 'Проверяем аккаунт' : 'Ждём подтверждения входа'}</p>
     </div>;
   } else if ((panel === 'spotify' || panel === 'yandex') && editing) {
     body = <div className="space-y-3 px-4 pb-4">
       {stage === 'failed' && <Notice kind="error">Вход не завершился. Попробуйте ещё раз.</Notice>}
       <ShareScope shared={shared} onChange={setShared} />
-      {panel === 'spotify' && <p className="text-sm text-muted">Подтвердите вход на компьютере, где запущен Хаб.</p>}
       <Button variant="primary" busy={busy} onClick={() => void connectAccount(panel)}>Войти через {panel === 'spotify' ? 'Spotify' : 'Яндекс'}</Button>
     </div>;
   } else if ((panel === 'lastfm' || panel === 'listenbrainz') && editing) {

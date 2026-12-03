@@ -980,6 +980,8 @@ export const api = {
   listenbrainzSend: (again: boolean) => request<ListenBrainzOut>('POST', withQuery('/api/listenbrainz/send', { again: again || undefined })),
   integrations: (signal?: AbortSignal) => request<IntegrationsOut>('GET', '/api/integrations', { signal }),
   integrationConnect: (provider: 'spotify' | 'yandex', shared: boolean) => request<IntegrationGrant>('POST', `/api/integrations/${provider}/connect`, { json: { shared } }),
+  /** The sign-in to Spotify finished on a phone: the address the browser was sent to after it (127.0.0.1…), pasted. */
+  spotifyFinish: (url: string) => request<{ stage: string }>('POST', '/api/integrations/spotify/finish', { json: { url } }),
   integrationPoll: (ticket: string, signal?: AbortSignal) => request<{ stage: string }>('POST', '/api/integrations/auth/poll', { json: { ticket }, signal }),
   integrationAccess: (id: number, shared: boolean) => request<IntegrationConnection>('PATCH', `/api/integrations/${id}`, { json: { shared } }),
   integrationDisconnect: (id: number) => request<{ ok: boolean }>('DELETE', `/api/integrations/${id}`),

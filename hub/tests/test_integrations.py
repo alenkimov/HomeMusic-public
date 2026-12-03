@@ -79,6 +79,15 @@ async def test_connections_and_private_imports_are_scoped_to_the_owner(hub_env, 
             assert expected == granted.json()["authorization_url"]
             assert (await guest.post(BASE + "/auth/poll", json=ticket)).json() == {"stage": "connected"}
 
+            # on a phone the browser cannot open 127.0.0.1 after the sign-in: its address is pasted into the Hub
+            again = await guest.post(BASE + "/spotify/connect", json={"shared": False})
+            pasted = f"http://{redirect.netloc}{redirect.path}?code=phone-code&state={again.json()['ticket']}"
+            assert (await admin.post(BASE + "/spotify/finish", json={"url": pasted})).status_code == 404  # not theirs
+            assert (await guest.post(BASE + "/spotify/finish", json={"url": "https://example.com/x"})).status_code == 422
+            done = await guest.post(BASE + "/spotify/finish", json={"url": pasted})
+            assert done.status_code == 200 and done.json() == {"stage": "connected"}, done.text
+            assert exchange.await_args.args[0] == "phone-code"
+
             account = next(row for row in (await guest.get(BASE)).json()["connections"] if row["provider"] == "spotify")
             url = BASE + f"/{account['id']}"
             assert account["account"] == "spotify-guest" and account["plan"] == "free" and account["can_manage"]

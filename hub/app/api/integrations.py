@@ -250,15 +250,11 @@ async def poll_auth(body: TicketIn, user: User = Depends(current_user),
     return {"stage": current.stage}
 
 
-@callback_router.get("/login")
-async def spotify_callback(request: Request, state: str = Query(default="", max_length=43),
-                           code: str = Query(default="", max_length=4096),
-                           s: AsyncSession = Depends(get_session, scope="function")):
-    if request.headers.get("host") != f"127.0.0.1:{spotify_session.PORT}":
-        raise HTTPException(404, "Страница не найдена")
+async def _finish_spotify(s: AsyncSession, state: str, code: str, owner_id: int | None = None) -> bool:
+    """The end of a sign-in to Spotify: its `code` for the session, the account kept. Whether it is connected."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", state):
         raise HTTPException(400, "Ссылка для входа недействительна")
-    row = await _auth(s, state, provider="spotify")
+    row = await _auth(s, state, provider="spotify", owner_id=owner_id)
     if not await _advance(s, row, "waiting", "validating"):
         raise HTTPException(403, "Ссылка для входа уже использована")
     identity = None
@@ -278,13 +274,49 @@ async def spotify_callback(request: Request, state: str = Query(default="", max_
 
             await spotify_isrc.request(s)
     current.stage, current.payload = ("connected" if identity else "failed"), {}
-    message = "Spotify подключён" if identity else "Вход в Spotify не завершился"
+    return bool(identity)
+
+
+@callback_router.get("/login")
+async def spotify_callback(request: Request, state: str = Query(default="", max_length=43),
+                           code: str = Query(default="", max_length=4096),
+                           s: AsyncSession = Depends(get_session, scope="function")):
+    """Where Spotify sends the browser back: `127.0.0.1` — the Hub itself only on the computer it runs on (Spotify's
+    client allows no other address). Elsewhere (a phone) the address is pasted into the Hub (`finish`)."""
+    if request.headers.get("host") != f"127.0.0.1:{spotify_session.PORT}":
+        raise HTTPException(404, "Страница не найдена")
+    ok = await _finish_spotify(s, state, code)
+    message = "Spotify подключён" if ok else "Вход в Spotify не завершился"
     return HTMLResponse(
         "<!doctype html><html lang='ru'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
         "<title>Spotify · Хаб</title><body style='color-scheme:dark;font:1rem system-ui;margin:4rem 1.5rem'>"
         f"<h1>{message}</h1><p>Закройте вкладку и вернитесь в Хаб.</p></body></html>",
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
+
+
+class SpotifyFinishIn(BaseModel):
+    url: str = Field(min_length=10, max_length=6000)
+
+
+@router.post("/spotify/finish")
+async def spotify_finish(body: SpotifyFinishIn, user: User = Depends(current_user),
+                         s: AsyncSession = Depends(get_session, scope="function")):
+    """The sign-in finished elsewhere than on the Hub's computer: the address the browser was sent to after it
+    («http://127.0.0.1:4381/login?code=…&state=…», which a phone cannot open), pasted."""
+    from urllib.parse import parse_qs, urlsplit
+
+    parts = urlsplit(body.url.strip())
+    if parts.path.rstrip("/") != "/login":
+        raise HTTPException(422, "Это не адрес страницы после входа в Spotify")
+    query = parse_qs(parts.query)
+    if query.get("error"):
+        raise HTTPException(422, "Spotify не разрешил вход")
+    state, code = (query.get("state") or [""])[0], (query.get("code") or [""])[0]
+    if not code:
+        raise HTTPException(422, "В адресе нет кода входа — скопируйте его целиком")
+    ok = await _finish_spotify(s, state, code, owner_id=user.id)
+    return {"stage": "connected" if ok else "failed"}
 
 
 @router.post("/{connection_id:int}/check")
