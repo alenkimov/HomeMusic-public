@@ -9,7 +9,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import corrections, spotify_session
+from app.catalog import corrections, release_links, spotify_session
 from app.catalog.cache import cache_set_many
 from app.catalog.spotify import ID
 from app.db import session_scope
@@ -27,10 +27,9 @@ log = logging.getLogger(__name__)
 
 
 def _pending():
-    p = TidyProposal
-    return select(p).where(p.kind == "album_edition", p.state == "open", p.user_id.is_(None),
-                           p.show_json["spotify_isrc_refs"][0].as_string().is_not(None),
-                           p.show_json["manual_review"].as_boolean().is_not(True))
+    from app.tidy import kinds
+
+    return select(TidyProposal).where(TidyProposal.state == "open", kinds.waiting_for_codes())
 
 
 async def request(s: AsyncSession) -> None:
@@ -42,8 +41,7 @@ async def request(s: AsyncSession) -> None:
         notify_after_commit(s)
 
 
-def _miss_key(ref: str) -> str:
-    return f"sp:recording_isrc_missing:{ref[3:]}"
+_miss_key = release_links.no_code_key
 
 
 async def _saved_codes(s: AsyncSession, refs: list[str]) -> dict[str, str]:
@@ -107,6 +105,8 @@ async def check(job: Job) -> None:
     remote = [ref for ref in remaining if _miss_key(ref) not in misses]
     batch = remote[:BATCH_SIZE - len(codes)]
     requested = False
+    # Spotify has no code of them: what waited for them is a person's to decide now
+    without = {ref for ref in remaining if _miss_key(ref) in misses}
     if batch and (secret := await shared_search_credential("spotify")):
         try:
             found = await spotify_session.recording_isrcs(secret, [ref[3:] for ref in batch])
@@ -115,13 +115,15 @@ async def check(job: Job) -> None:
         else:
             requested = True
             remote_codes = {ref: code for ref in batch if (code := clean_isrc(found.get(ref[3:])))}
-            await cache_set_many({_miss_key(ref): True for ref in batch if ref not in remote_codes}, NO_CODE_TTL_S)
+            none = {ref for ref in batch if ref not in remote_codes}
+            await cache_set_many({_miss_key(ref): True for ref in none}, NO_CODE_TTL_S)
+            without |= none
             codes.update(remote_codes)
 
     if codes:
         async with session_scope() as s:
             await corrections.remember_spotify_isrcs(s, codes)
-    changed = {ref for ref, active in existing.items() if active} | codes.keys()
+    changed = {ref for ref, active in existing.items() if active} | codes.keys() | without
     if changed:
         affected: dict[int, set[int]] = defaultdict(set)
         for ref in changed:

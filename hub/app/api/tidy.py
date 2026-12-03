@@ -22,6 +22,7 @@ from app.events import bus
 from app.jobs.queue import notify
 from app.models import TidyProposal, User
 from app.tidy import ai, kinds, scan
+from app.words import plural
 
 router = APIRouter(prefix="/api/tidy", tags=["tidy"])
 SPOT_CHECK = 5  # decisions of the AI shown at a time to be looked over
@@ -127,7 +128,7 @@ class TidyProposalOut(BaseModel):
 
 
 class WaitingOut(BaseModel):
-    kind: Literal["artist", "track", "release"]
+    kind: Literal["artist", "track", "release", "spotify"]  # spotify: the codes of recordings wanted from it
     id: int
     title: str
     artist: str | None = None
@@ -438,6 +439,7 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
             items.setdefault(("artist", ident), WaitingOut(kind="artist", id=ident, title=name, reason=reason))
 
     items.update(pending)
+    items.update(await _waiting_for_codes(s))
 
     for track in await s.scalars(select(Track).join(TrackFile).where(
         kinds.waiting_for_fingerprint(), Track.id.not_in(tracks),
@@ -445,6 +447,31 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
         items["track", track.id] = WaitingOut(kind="track", id=track.id, title=track.title, artist=track.artist,
             cover=(track.catalog or {}).get("cover_small_url"), reason="Ждём аудиоотпечаток основного файла")
     return list(items.values())
+
+
+async def _waiting_for_codes(s: AsyncSession) -> dict[tuple[str, int], WaitingOut]:
+    """The singles and EPs that wait for Spotify to say the codes of their recordings: what they wait for, in a line
+    over them (an account to be shared, when nobody shared one: then they wait for it), and the latest of them."""
+    from app.integrations import shared_search_connection
+
+    p = TidyProposal
+    query = select(p).where(p.state == "open", kinds.waiting_for_codes())
+    total = await s.scalar(query.with_only_columns(func.count()))
+    if not total:
+        return {}
+    shared = await shared_search_connection(s, "spotify") is not None
+    out = {("spotify", 0): WaitingOut(kind="spotify", id=0, title=f"Синглы и EP ждут коды записей из Spotify · {total}",
+        reason="Привяжутся к альбомам сами, когда Spotify подтвердит коды. Получаем их понемногу в фоне" if shared else
+        "Общего входа в Spotify нет — кодам неоткуда прийти. Подключите Spotify в «Интеграциях» и разрешите искать "
+        "через него всем: привязки закончатся сами")}
+    for row in await s.scalars(query.order_by(p.id.desc()).limit(30)):
+        part = row.show_json.get("source_edition") or {}
+        into = (row.show_json.get("target_edition") or {}).get("title")
+        n = len(row.show_json.get("spotify_isrc_refs") or [])
+        out["release", row.subject_id] = WaitingOut(kind="release", id=row.subject_id, title=part.get("title") or "Релиз",
+            artist=part.get("artist"), cover=part.get("cover"),
+            reason=f"К альбому «{into}» · ждём {n} {plural(n, 'код', 'кода', 'кодов')} записей из Spotify")
+    return out
 
 
 @router.get("/album-evidence", response_model=list[AlbumEvidenceOut])

@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, select, text
 
 from app import integrations
 from app.api import catalog
-from app.catalog import discographies, registry
+from app.catalog import discographies, registry, release_links
 from app.catalog.cache import cache_delete, cache_set
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack
 from app.db import get_database_url, migration_config, run_migrations, session_scope
@@ -348,8 +348,14 @@ async def test_tidy_automatically_attaches_confirmed_recordings_and_keeps_manual
     assert review.status_code == 200 and review.json()["state"] == "open", review.text
     assert (await scan.run())["done"] == 0
     open_items = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
-    assert {row["was"] for row in open_items} == {single.title, metadata_only.title, remix.title, conflicting.title}
+    assert {row["was"] for row in open_items} == {single.title, remix.title, conflicting.title}
     assert all(not row["sure"] for row in open_items)
+    # matched by name and length alone, its Spotify recordings' codes would prove it: it waits for them, not for a
+    # person — in «Ждём данных», with what it waits for
+    waiting = (await client.get("/api/tidy/waiting")).json()
+    [codes] = [row for row in waiting if row["kind"] == "spotify"]
+    assert "Общего входа в Spotify нет" in codes["reason"]
+    assert [row["title"] for row in waiting if row["kind"] == "release"] == [metadata_only.title]
     async with session_scope() as s:
         assert (await registry.by_address(s, single.ref)).edition_of_id is None
         assert (await registry.by_address(s, ep.ref)).edition_of_id == original
@@ -537,3 +543,41 @@ async def test_album_questions_reconcile_provider_copies_and_count_one_question_
     assert one_card.json() == proposals
     next_page = await c.get("/api/tidy/proposals", params={"section": "albums", "limit": 1, "offset": 1})
     assert next_page.json() == []
+
+
+async def test_attachment_is_proved_by_any_catalog_copy_and_asks_a_person_when_spotify_has_no_code(env):
+    """A single met on Yandex knows no codes of its recordings: its Deezer copy, which does, proves it. One whose
+    Spotify recordings wait for codes is asked of a person once Spotify said it has none."""
+    album = release("album", "Album", ("Song", "Other", "Third"))
+    for i, track in enumerate(album.tracks, 1):
+        track.isrc = f"USABC190000{i}"
+    single = release("single", "Song", ("Song",), "single")
+    for track in single.tracks:  # Yandex's: no code
+        track.source, track.ref = "ym", f"ym:{track.id}"
+    copy = release("single-dz", "Song", ("Song",), "single")
+    copy.ref, copy.source = "dz:single", "dz"
+    copy.tracks[0].source, copy.tracks[0].ref, copy.tracks[0].isrc = "dz", "dz:single-1", album.tracks[0].isrc
+    waits = release("other", "Other", ("Other",), "single")  # Spotify's, matched by name and length alone
+    async with session_scope() as s:
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        records = [album, single, waits]
+        await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
+        row = await registry.by_address(s, single.ref)
+        s.add(CatalogReleaseRef(ref=copy.ref, release_id=row.id, album_json=copy.model_dump(mode="json")))
+        await s.flush()
+        await editions.offer_for_artist(s, who.id)
+        proposals = {p.show_json["source_edition"]["title"]: p for p in await s.scalars(select(TidyProposal))}
+        assert proposals["Song"].sure and not proposals["Song"].show_json["spotify_isrc_refs"]
+        assert not proposals["Other"].sure and proposals["Other"].show_json["spotify_isrc_refs"] == [waits.tracks[0].ref]
+        other_id = proposals["Other"].id
+
+    client = env["client"]
+    asked = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    assert other_id not in {p["id"] for p in asked}
+    await cache_set(release_links.no_code_key(waits.tracks[0].ref), True, 3600)
+    async with session_scope() as s:
+        await editions.recheck_attachments(s, who.id, {(await registry.by_address(s, waits.ref)).id})
+        p = await s.get_one(TidyProposal, other_id)
+        assert p.state == "open" and not p.sure and not p.show_json["spotify_isrc_refs"]
+    asked = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    assert other_id in {p["id"] for p in asked}

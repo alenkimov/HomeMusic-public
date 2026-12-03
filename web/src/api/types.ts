@@ -2112,7 +2112,8 @@ export interface TidyProposalOut {
 }
 
 export interface TidyWaitingOut {
-  kind: 'artist' | 'track' | 'release';
+  /** spotify: the codes of recordings wanted from it — a line over the releases that wait for them */
+  kind: 'artist' | 'track' | 'release' | 'spotify';
   id: number;
   title: string;
   artist?: string | null;

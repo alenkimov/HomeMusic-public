@@ -983,7 +983,17 @@ def visible_open():
         (p.kind == "import_match", _current_import_match()),
         else_=True,
     )
-    return and_(p.state == "open", subject, counterpart)
+    return and_(p.state == "open", subject, counterpart, ~waiting_for_codes())
+
+
+def waiting_for_codes():
+    """A single or an EP that would be put to its album by itself once Spotify says the codes of its recordings
+    (`app.tidy.spotify_isrc`): it waits for the data, not for a person — in «Ждём данных», not among the questions.
+    One a person asked to look at by hand is theirs."""
+    p = TidyProposal
+    return and_(p.kind == "album_edition", p.user_id.is_(None),
+                p.show_json["spotify_isrc_refs"][0].as_string().is_not(None),
+                p.show_json["manual_review"].as_boolean().is_not(True))
 
 
 async def drop_stale(s: AsyncSession, *, section: str | None = None, track_ids: set[int] | None = None) -> int:

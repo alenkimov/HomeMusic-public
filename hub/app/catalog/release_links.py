@@ -128,21 +128,60 @@ async def match_editions(s: AsyncSession, album: CatalogAlbum, rows: list[Catalo
     return pairs if all(pairs) else []
 
 
-def _missing_spotify_refs(groups: Sequence[Sequence[Match]]) -> set[str] | None:
+def _strong(pair: Match) -> bool:
+    return pair.weight in (SAME_REF_WEIGHT, SAME_ISRC_WEIGHT)
+
+
+def _fetchable(pair: Match) -> set[str] | None:
+    """The Spotify recordings whose codes would prove the pair: those of its tracks that have no code. None: a
+    track without a code is not Spotify's — nothing would prove it."""
+    missing = [track for track in (pair.track, pair.album_track) if not clean_isrc(track.isrc)]
+    if not missing or any(track.source != "sp" or not track.ref.startswith("sp:") for track in missing):
+        return None
+    return {track.ref for track in missing}
+
+
+def _missing_spotify_refs(groups: Sequence[Sequence[Match]], unknown: Set[str] = frozenset()) -> set[str] | None:
+    """Of every catalog's copy of a release, matched to the album: the Spotify recordings whose codes are still
+    wanted. A place on the album is proved by any copy that has its recording by the same reference or code (a
+    Yandex single, which knows no codes, by the Deezer copy of it); one not proved yet, by the codes of a copy's
+    Spotify recordings. Empty: every place is proved. None: some place cannot be (a new version, a copy that
+    matches no recording, codes nobody has — `unknown`: Spotify said it has none)."""
     if not groups or any(not group or len({pair.album_track.ref for pair in group}) != len(group) for group in groups):
         return None
-    refs = set()
+    places: dict[str, list[Match]] = {}
     for group in groups:
         for pair in group:
             if pair.label is not None:
                 return None
-            if pair.weight in (SAME_REF_WEIGHT, SAME_ISRC_WEIGHT):
-                continue
-            missing = [track for track in (pair.track, pair.album_track) if not clean_isrc(track.isrc)]
-            if not missing or any(track.source != "sp" or not track.ref.startswith("sp:") for track in missing):
-                return None
-            refs.update(track.ref for track in missing)
+            places.setdefault(pair.album_track.ref, []).append(pair)
+    refs: set[str] = set()
+    for pairs in places.values():
+        if any(_strong(pair) for pair in pairs):
+            continue
+        wanted = [found for pair in pairs if (found := _fetchable(pair)) is not None and not found & unknown]
+        if not wanted:
+            return None
+        refs.update(*wanted)
     return refs
+
+
+def no_code_key(ref: str) -> str:
+    """The cache's mark of a Spotify recording Spotify was asked the code of and has none (`app.tidy.spotify_isrc`)."""
+    return f"sp:recording_isrc_missing:{ref[3:]}"
+
+
+async def no_code(s: AsyncSession, refs: Set[str]) -> set[str]:
+    """Of these Spotify recordings, those Spotify said it has no code of (lately: it is asked again later)."""
+    from sqlalchemy import func
+
+    from app.models import CatalogCache, utcnow
+
+    if not refs:
+        return set()
+    keys = {no_code_key(ref): ref for ref in refs}
+    fresh = CatalogCache.fetched_at + func.make_interval(0, 0, 0, 0, 0, 0, CatalogCache.ttl_s) >= utcnow()
+    return {keys[key] for key in await s.scalars(select(CatalogCache.key).where(CatalogCache.key.in_(keys), fresh))}
 
 
 async def links(s: AsyncSession, release_ids: Sequence[int]) -> dict[int, dict[str, CatalogReleaseTrackLink]]:
@@ -196,8 +235,7 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
     from app.catalog import corrections
 
     ids = [row.id for row in rows]
-    missing = _missing_spotify_refs(groups)
-    if missing is None or await links(s, ids):
+    if not groups or await links(s, ids):
         return AttachmentEvidence()
     canonical = {row.album_json["ref"] for row in rows if row.album_json}
     snapshots = (await s.execute(select(CatalogReleaseRef.release_id, CatalogReleaseRef.album_json).where(
@@ -206,14 +244,14 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
     ))).all()
     alternatives = await corrections.albums(s, (CatalogAlbum.model_validate(snapshot) for _, snapshot in snapshots))
     alternative_groups = [matches(album, alt) for alt in alternatives]
-    if alternative_groups:
-        alts_missing = _missing_spotify_refs(alternative_groups)
-        if alts_missing is None:
-            return AttachmentEvidence()
-        missing.update(alts_missing)
     positions = {ident: {pair.album_track.ref for pair in group} for ident, group in zip(ids, groups, strict=True)}
     if any({pair.album_track.ref for pair in group} != positions[ident]
            for (ident, _), group in zip(snapshots, alternative_groups, strict=True)):
+        return AttachmentEvidence()
+    every = [*groups, *alternative_groups]
+    missing = _missing_spotify_refs(every, await no_code(s, {
+        ref for group in every for pair in group for ref in (pair.track.ref, pair.album_track.ref) if ref.startswith("sp:")}))
+    if missing is None:
         return AttachmentEvidence()
     if missing:
         return AttachmentEvidence(missing_spotify_refs=frozenset(missing))

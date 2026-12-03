@@ -93,16 +93,21 @@ async def latest_owned(s: AsyncSession, owner_id: int, provider: str) -> Integra
     ).order_by(IntegrationConnection.id.desc()).limit(1))
 
 
-async def shared_search_credential(provider: str) -> str | None:
-    """Only public catalogue queries may use accounts shared by their owners."""
+async def shared_search_connection(s: AsyncSession, provider: str) -> IntegrationConnection | None:
+    """The account its owner shared for the public catalogue queries of everybody: the one checked last."""
     if provider not in SHAREABLE:
         return None
+    return await s.scalar(select(IntegrationConnection).where(
+        IntegrationConnection.provider == provider, IntegrationConnection.owner_user_id.is_not(None),
+        IntegrationConnection.shared.is_(True), IntegrationConnection.retained.is_(True),
+        IntegrationConnection.state == "connected",
+    ).order_by(IntegrationConnection.checked_at.desc(), IntegrationConnection.id.desc()).limit(1))
+
+
+async def shared_search_credential(provider: str) -> str | None:
+    """Only public catalogue queries may use accounts shared by their owners."""
     async with session_scope() as s:
-        row = await s.scalar(select(IntegrationConnection).where(
-            IntegrationConnection.provider == provider, IntegrationConnection.owner_user_id.is_not(None),
-            IntegrationConnection.shared.is_(True), IntegrationConnection.retained.is_(True),
-            IntegrationConnection.state == "connected",
-        ).order_by(IntegrationConnection.checked_at.desc(), IntegrationConnection.id.desc()).limit(1))
+        row = await shared_search_connection(s, provider)
         return await credential(s, row.id) if row else None
 
 
