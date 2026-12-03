@@ -128,7 +128,8 @@ class TidyProposalOut(BaseModel):
 
 
 class WaitingOut(BaseModel):
-    kind: Literal["artist", "track", "release", "spotify"]  # spotify: the codes of recordings wanted from it
+    # spotify: the codes of recordings wanted from it; lyrics: how many texts wait to be read against other sources
+    kind: Literal["artist", "track", "release", "spotify", "lyrics"]
     id: int
     title: str
     artist: str | None = None
@@ -440,6 +441,7 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
 
     items.update(pending)
     items.update(await _waiting_for_codes(s))
+    items.update(await _waiting_for_sources(s))
 
     for track in await s.scalars(select(Track).join(TrackFile).where(
         kinds.waiting_for_fingerprint(), Track.id.not_in(tracks),
@@ -447,6 +449,25 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
         items["track", track.id] = WaitingOut(kind="track", id=track.id, title=track.title, artist=track.artist,
             cover=(track.catalog or {}).get("cover_small_url"), reason="Ждём аудиоотпечаток основного файла")
     return list(items.values())
+
+
+async def _waiting_for_sources(s: AsyncSession) -> dict[tuple[str, int], WaitingOut]:
+    """The texts the look-through doubts, waiting to be read against the other sources of the song."""
+    from app.models import Track
+    from app.tidy import lyric_sources
+
+    queued = await lyric_sources.waiting(s)
+    if not queued:
+        return {}
+    first = sorted(queued, key=lambda i: (not queued[i], i))[:30]
+    out = {("lyrics", 0): WaitingOut(kind="lyrics", id=0, title=f"Тексты сверяются с другими источниками · {len(queued)}",
+        reason="Строки, похожие на рекламу, и слова под цензурой проверяются по текстам из других источников — "
+               "понемногу в фоне")} if len(queued) > len(first) else {}
+    for track in await s.scalars(select(Track).where(Track.id.in_(first))):
+        out["track", track.id] = WaitingOut(kind="track", id=track.id, title=track.title, artist=track.artist,
+            cover=(track.catalog or {}).get("cover_small_url"),
+            reason="Сверяем текст с другими источниками" if queued[track.id] else "В очереди на сверку текста с другими источниками")
+    return out
 
 
 async def _waiting_for_codes(s: AsyncSession) -> dict[tuple[str, int], WaitingOut]:

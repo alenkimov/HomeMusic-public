@@ -28,6 +28,7 @@ def _import_handlers() -> None:
     import app.mixes.core
     import app.mixes.discover
     import app.playlists_mirror
+    import app.tidy.lyric_sources
     import app.tidy.recordings  # noqa: F401
     import app.tidy.spotify_isrc  # noqa: F401
 

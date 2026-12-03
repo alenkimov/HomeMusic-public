@@ -2112,8 +2112,9 @@ export interface TidyProposalOut {
 }
 
 export interface TidyWaitingOut {
-  /** spotify: the codes of recordings wanted from it — a line over the releases that wait for them */
-  kind: 'artist' | 'track' | 'release' | 'spotify';
+  /** spotify: the codes of recordings wanted from it — a line over the releases that wait for them; lyrics: how many
+   * texts wait to be read against the other sources of their songs */
+  kind: 'artist' | 'track' | 'release' | 'spotify' | 'lyrics';
   id: number;
   title: string;
   artist?: string | null;

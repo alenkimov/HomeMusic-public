@@ -163,6 +163,9 @@ _GENERAL_CLAIMABLE = (
     "AND (kind NOT IN ('tidy_scan', 'tidy_recording') OR NOT EXISTS (SELECT 1 FROM jobs r "
     "WHERE r.status='running' AND r.kind IN ('tidy_scan', 'tidy_recording') "
     "AND (jobs.kind='tidy_scan' OR r.kind='tidy_scan' OR r.payload_json->>'track_id'=jobs.payload_json->>'track_id'))) "
+    # the texts read against their sources (`app.tidy.lyric_sources`): one reading at a time, never beside a look-through
+    "AND (kind NOT IN ('tidy_scan', 'tidy_lyric_sources') OR NOT EXISTS (SELECT 1 FROM jobs r WHERE r.status='running' "
+    "AND (r.kind='tidy_lyric_sources' OR (jobs.kind='tidy_lyric_sources' AND r.kind='tidy_scan')))) "
     f"AND (kind NOT IN ('import_fetch', 'import_finish') OR {_IMPORT_NOT_PAUSED}) "
     f"AND (kind <> 'download_item' OR priority >= 0 OR {_DOWNLOAD_NOT_PAUSED}) "
     "AND (priority >= 0 OR "

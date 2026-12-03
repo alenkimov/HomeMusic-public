@@ -43,7 +43,7 @@ from app.models import (
     TrackFile,
     utcnow,
 )
-from app.tidy import ai, kinds, rules, twins
+from app.tidy import ai, kinds, lyric_sources, rules, twins
 from app.words import count
 
 log = logging.getLogger(__name__)
@@ -822,8 +822,8 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int]
     of it; absent from a source that has the rest of the song, it may be a site's own. The AI can propose removal
     for review. A line no other source tells about is not proposed: the AI
     alone took sung lines for adverts nearly every time. A text whose
-    sources are not looked at yet (`LOOKUPS` a look-through) waits; looked at once, until it changes. One proposal
-    of a text: all its lines."""
+    sources are not looked at yet waits for them: the look-through of the whole library queues it to be read in the
+    background (`lyric_sources`); looked at once, until it changes. One proposal of a text: all its lines."""
     from app.lyrics import parse
     from app.lyrics import service as lyrics_
 
@@ -856,7 +856,11 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int]
     weak_of = {tid: [j.index for j in junk if not j.sure] for tid, (_, junk) in found.items()}
     questions = [_lyric_lookup_key(tid, states[tid])
                  for tid, weak in weak_of.items() if weak and tid in tracks]
-    for q in (await ai.unasked(s, "lyrics-sources", questions))[:LOOKUPS]:
+    todo = await ai.unasked(s, "lyrics-sources", questions)
+    if track_ids is None:  # the library's old texts: read in the background, not inside the look-through
+        await lyric_sources.request(s, {q["id"] for q in todo})
+        todo = []
+    for q in todo:
         tid = q["id"]
         lines, _ = found[tid]
         try:
@@ -923,9 +927,6 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int]
     return n
 
 
-LOOKUPS = 60  # censored texts whose other sources are asked in one look-through (each asks every source)
-
-
 async def _uncensor(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int] | None = None) -> int:
     """Words hidden by censorship («б***ь», «[цензура]»): put back from another source of the text, where the same
     line is whole there (by rule; sure when every word fits its mask letter for letter); what no source has, the AI
@@ -955,7 +956,10 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None, track_ids: set[in
     files = await library_files.mains(s, found)
     states = {i: await kinds.lyrics_state(s, t, found[i][0], files.get(i)) for i, t in tracks.items()}
     questions = [_lyric_lookup_key(tid, state) for tid, state in states.items()]
-    todo = (await ai.unasked(s, "uncensor-sources", questions))[:LOOKUPS]
+    todo = await ai.unasked(s, "uncensor-sources", questions)
+    if track_ids is None:  # the library's old texts: read in the background, not inside the look-through
+        await lyric_sources.request(s, {q["id"] for q in todo})
+        todo = []
     fixes: dict[int, dict[int, tuple[list[str], bool, str]]] = defaultdict(dict)
     evidence: dict[int, dict[int, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     disagreements: dict[int, set[int]] = defaultdict(set)

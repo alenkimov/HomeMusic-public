@@ -32,7 +32,7 @@ export function WaitingForEvidence() {
           : item.kind === 'spotify' ? '/integrations' : undefined;
         const body = <>
           <Cover src={item.cover} size={44} round={item.kind === 'artist'}
-            icon={item.kind === 'artist' ? 'user' : item.kind === 'spotify' ? 'link' : 'disc'} />
+            icon={item.kind === 'artist' ? 'user' : item.kind === 'spotify' ? 'link' : item.kind === 'lyrics' ? 'lyrics' : 'disc'} />
           <span className="min-w-0 flex-1">
             <span className="block break-words font-semibold">{item.title}</span>
             {item.artist && <span className="block truncate text-xs text-muted">{item.artist}</span>}

@@ -75,7 +75,32 @@ async def _scan(*, auto: bool = False):
     if not auto:
         async with session_scope() as s:
             await autopilot.set_trust(s, autopilot.Trust(levels=dict.fromkeys(autopilot.AREAS, "ask")))
-    return await scan.run()
+    result = await scan.run()
+    await _read_lyric_sources()
+    return result
+
+
+async def _read_lyric_sources() -> None:
+    """The texts a look-through queued to be read against their other sources, read now, without the pauses."""
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.jobs import queue
+    from app.models import Job
+    from app.tidy import lyric_sources
+
+    pause, lyric_sources.PAUSE_S = lyric_sources.PAUSE_S, 0
+    try:
+        while True:
+            async with session_scope() as s:
+                job = await s.scalar(select(Job).where(Job.kind == lyric_sources.JOB, Job.status == "queued").limit(1))
+                if job is None:
+                    return
+                job.status = "running"
+            await lyric_sources.read(job)
+            await queue._finish(job.id, ok=True)
+    finally:
+        lyric_sources.PAUSE_S = pause
 
 
 async def _open(c, section: str) -> list[dict]:
@@ -829,3 +854,36 @@ async def test_a_name_frayed_by_a_tag_never_stays_over_a_clean_one(env):
     await _scan()
     pairs = {(p["show"]["name"], p["show"]["into_name"]) for p in await _open(c, "artists")}
     assert ("lovesickle\\", "lovesickle") in pairs
+
+
+async def test_the_nightly_look_through_queues_old_texts_to_be_read_against_their_sources(env, monkeypatch):
+    """The look-through does not stand while a library's texts are read: it queues the ones it doubts, and they wait
+    in «Ждём данных» until the background has read their other sources."""
+    from app.db import session_scope
+    from app.lyrics import service as lyrics_
+    from app.lyrics.providers import Found
+    from app.tidy import autopilot, scan
+
+    c = env["client"]
+    tid = await _add(artist="Кто-то", title="Песня")
+    plain = await _add(artist="Кто-то", title="Другая")
+    await _censored(tid, timed=False)
+    asked = []
+
+    async def candidates(s, track):
+        asked.append(track.id)
+        return [Found(source="netease", plain="Я блять не знаю\nчто делать")]
+
+    monkeypatch.setattr(lyrics_, "candidates", candidates)
+    async with session_scope() as s:
+        await autopilot.set_trust(s, autopilot.Trust(levels=dict.fromkeys(autopilot.AREAS, "ask")))
+    await scan.run()
+    assert asked == [] and await _open(c, "lyrics") == []
+    waiting = {(w["kind"], w["id"]): w for w in (await c.get("/api/tidy/waiting")).json()}
+    assert waiting["track", tid]["reason"] == "В очереди на сверку текста с другими источниками"
+    assert ("track", plain) not in waiting  # nothing doubted of it: its sources are not read
+    await _read_lyric_sources()
+    assert asked == [tid]
+    (p,) = await _open(c, "lyrics")
+    assert p["kind"] == "uncensor" and p["sure"]
+    assert ("track", tid) not in {(w["kind"], w["id"]) for w in (await c.get("/api/tidy/waiting")).json()}
