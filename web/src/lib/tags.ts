@@ -92,6 +92,13 @@ export function useTags(): State {
   return useSyncExternalStore(subscribe, () => state, () => state);
 }
 
+/** A library track's tags (none: the Hub does not have the track), and whether it is «Без слов». */
+export function useTrackTags(libraryId: number | null | undefined): { tags: Tag[]; noWords: boolean } {
+  const state = useTags();
+  const tags = (libraryId != null ? state.map[String(libraryId)] ?? [] : []).map((id) => state.byId.get(id)).filter((t): t is Tag => !!t);
+  return { tags, noWords: tags.some((t) => t.group === 'lang' && t.code === 'instrumental') };
+}
+
 // --- the filter of a list --------------------------------------------------------------------------------
 
 /** What a list is narrowed to: a tag's id (or `untagged` — no tags of one's own) -> wanted or left out. */

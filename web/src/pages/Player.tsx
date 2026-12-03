@@ -1,4 +1,4 @@
-import { tagKey } from '../lib/tags';
+import { openTagsSheet, tagKey, useTrackTags, type Tag } from '../lib/tags';
 import { PlayerLight } from '../components/PlayerLight';
 import { FileRow, PlayLine } from '../components/FileInfo';
 import { ChoosePlaybackFile } from '../components/FindFile';
@@ -126,7 +126,7 @@ export function PlayerPage() {
   const [busy, setBusy] = useState(false);
   // asked for by the bar's lyrics button: open with the text, whatever was chosen last; else as it was left
   const [lyricsWanted] = useState(lyricsAsked);
-  const [lyrics, setLyrics] = useState(() => {
+  const [lyricsOn, setLyrics] = useState(() => {
     if (lyricsWanted) return true;
     try {
       return localStorage.getItem('hm-player-lyrics') === '1';
@@ -134,6 +134,10 @@ export function PlayerPage() {
       return false;
     }
   });
+  // a track tagged «Без слов» has no text to show: its button is a balalaika, grey, not pressed
+  const libraryId = info?.track_id ?? track?.library_track_id;
+  const { tags: trackTags, noWords } = useTrackTags(libraryId);
+  const lyrics = lyricsOn && !noWords;
   const wide = useWide();
   const [queueOpen, setQueueOpen] = useState(() => queueAsked() && !lyricsWanted);
   // «Во весь экран» (a wide screen): the page takes the whole screen and keeps it awake. What is so is read from the
@@ -219,7 +223,13 @@ export function PlayerPage() {
         <PlayingFrom context={context} page={page} />
         {/* as much on the right as on the left: the name stays in the middle */}
         {wide && canFull && <span className="w-11 shrink-0" />}
-        <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />
+        {noWords ? (
+          <span role="img" aria-label="Без слов" title="Без слов" className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-dim">
+            <Icon name="balalaika" size={22} />
+          </span>
+        ) : (
+          <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />
+        )}
       </div>
 
       <div className={cx(side && 'lg:grid lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] lg:items-start lg:gap-x-8 lg:px-4')}>
@@ -333,6 +343,7 @@ export function PlayerPage() {
         </div>
       </div>
       <Credits track={track} info={info} />
+      <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} />
       {!isUpload(track) && <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} />}
       {!isUpload(track) && (versionTrackId != null || versionSongId) && (
         <OtherVersions key={versionTrackId ?? versionSongId} trackId={versionTrackId} songId={versionSongId} />
@@ -344,6 +355,31 @@ export function PlayerPage() {
         <QueueList queue={queue} index={index} onWave={onWave} shuffle={shuffle} />
       </Sheet>
     </div>
+  );
+}
+
+const GENRES_SHOWN = 8;
+
+/** The track's genres and the listener's own tags, under the credits (its language is not said: «Без слов» is the
+ * balalaika on top). A tap: the tags of the track, to change. */
+function PlayerTags({ tags, tagsKey, title }: { tags: Tag[]; tagsKey: string | null; title: string }) {
+  // the own tags first, then the genres — the most of the library's first (a track may have twenty)
+  const genres = tags.filter((t) => t.group === 'genre').sort((a, b) => b.count - a.count);
+  const all = [...tags.filter((t) => t.group === 'own'), ...genres];
+  if (!all.length) return null;
+  const shown = all.slice(0, GENRES_SHOWN);
+  const chips = shown.map((t) => (
+    <span key={t.id} className={cx('rounded-full px-3 py-1 text-[13px]', t.group === 'own' ? 'bg-accent/15 text-accent' : 'bg-fg/10')}>{t.name}</span>
+  ));
+  if (all.length > shown.length) chips.push(<span key="more" className="px-1 py-1 text-[13px] text-muted">ещё {all.length - shown.length}</span>);
+  const body = <><Icon name="tag" size={18} className="mt-1 shrink-0 text-muted" /><span className="flex min-w-0 flex-wrap gap-1.5">{chips}</span></>;
+  return tagsKey ? (
+    <button type="button" onClick={() => openTagsSheet([tagsKey], title)} aria-label="Теги трека"
+      className="mx-4 mt-3 flex w-[calc(100%-2rem)] items-start gap-3 rounded-2xl bg-surface px-4 py-3 text-left hover:bg-hover">
+      {body}
+    </button>
+  ) : (
+    <section aria-label="Теги трека" className="mx-4 mt-3 flex items-start gap-3 rounded-2xl bg-surface px-4 py-3">{body}</section>
   );
 }
 
