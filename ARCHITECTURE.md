@@ -38,6 +38,11 @@ confirmed copies of an edition, including copies from the same provider, before 
 tracks in order, at most once per edition. Additional recordings remain in the combined tracklist and each
 edition retains its own catalog records and tracklist.
 
+Tidy can attach a single or EP automatically when the release planner identifies its album and every source
+track has a distinct album position backed by the same catalog recording or ISRC. The apply transaction checks
+the destination and recording links again. These attachments use the same journal, undo and trust controls as
+other Tidy decisions. Related editions and attachments involving another recording version remain reviewable.
+
 Saving a discography queues a background check in the same transaction when release evidence changes.
 Pending changes for an artist are combined, including the previous titles and recording keys. The worker
 checks possible copies, editions and related singles against the saved catalog. New changes during a run

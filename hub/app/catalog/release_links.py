@@ -12,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.matching.normalize import normalize_artist, normalize_title, same_version, version_kind
-from app.models import CatalogRelease, CatalogReleaseTrackLink, TrackApart
+from app.models import CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink, Track, TrackApart
 
 SHORT_RELEASES = {"single", "ep"}
+SAME_REF_WEIGHT = 12
+SAME_ISRC_WEIGHT = 10
 _EDIT = re.compile(r"\b(single version|radio (?:edit|version))\b", re.I)
 _EDIT_SUFFIX = re.compile(r"(?:\s*\(|\s+-\s+)([^()]*\b(?:radio (?:edit|version)|single version)\b)[\s)]*$", re.I)
 _A_CAPPELLA = re.compile(r"[\s\-–—([]+(a\s*cap{1,2}ella)(?:\s+version)?[\s)\]]*$", re.I)
@@ -70,7 +72,7 @@ def recording_weight(a: CatalogTrack, b: CatalogTrack) -> int:
     if not same_version(label_a, label_b) or bool(label_a) != bool(label_b):
         return 0
     if evidence.same_recording:
-        return 12 if evidence.same_ref else 10
+        return SAME_REF_WEIGHT if evidence.same_ref else SAME_ISRC_WEIGHT
     if evidence.same_code or evidence.duration_delta is None:
         return 0
     if title_a == title_b and label_a == label_b and (artists := _artists(a)):
@@ -120,6 +122,14 @@ async def match_editions(s: AsyncSession, album: CatalogAlbum, rows: list[Catalo
     return pairs if all(pairs) else []
 
 
+def confirmed_attachment(groups: Sequence[Sequence[Match]]) -> bool:
+    return bool(groups) and all(
+        group and len({pair.album_track.ref for pair in group}) == len(group)
+        and all(pair.label is None and pair.weight in (SAME_REF_WEIGHT, SAME_ISRC_WEIGHT) for pair in group)
+        for group in groups
+    )
+
+
 async def links(s: AsyncSession, release_ids: Sequence[int]) -> dict[int, dict[str, CatalogReleaseTrackLink]]:
     result: dict[int, dict[str, CatalogReleaseTrackLink]] = {}
     if release_ids:
@@ -149,13 +159,55 @@ async def recording_aliases(s: AsyncSession, refs: Set[str]) -> dict[str, list[s
     return result
 
 
-async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
+async def _bound_tracks(s: AsyncSession, pairs: Sequence[Match]) -> dict[str, Track]:
     from app.library import tracks
 
     bound = await tracks.tracks_by_refs(s, [ref for p in pairs for ref in (p.track.ref, p.album_track.ref)])
     for ref in {ref for p in pairs for ref in (p.track.ref, p.album_track.ref) if ref.startswith("lib:")}:
         if track := await tracks.by_ref(s, ref):
             bound[ref] = track
+    return bound
+
+
+async def _separated(s: AsyncSession, original: Track | None, version: Track | None) -> bool:
+    if original is None or version is None or original.id == version.id:
+        return False
+    lo, hi = sorted((original.id, version.id))
+    return await s.get(TrackApart, (lo, hi)) is not None
+
+
+async def can_attach_confirmed(s: AsyncSession, album: CatalogAlbum, rows: Sequence[CatalogRelease],
+                               groups: list[list[Match]]) -> bool:
+    from app.catalog import corrections
+
+    ids = [row.id for row in rows]
+    if not confirmed_attachment(groups) or await links(s, ids):
+        return False
+    canonical = {row.album_json["ref"] for row in rows if row.album_json}
+    snapshots = (await s.execute(select(CatalogReleaseRef.release_id, CatalogReleaseRef.album_json).where(
+        CatalogReleaseRef.release_id.in_(ids), CatalogReleaseRef.album_json.is_not(None),
+        CatalogReleaseRef.ref.not_in(canonical), ~CatalogReleaseRef.ref.startswith("lib:"),
+    ))).all()
+    alternatives = await corrections.albums(s, (CatalogAlbum.model_validate(snapshot) for _, snapshot in snapshots))
+    alternative_groups = [matches(album, alt) for alt in alternatives]
+    if alternative_groups and not confirmed_attachment(alternative_groups):
+        return False
+    positions = {ident: {pair.album_track.ref for pair in group} for ident, group in zip(ids, groups, strict=True)}
+    if any({pair.album_track.ref for pair in group} != positions[ident]
+           for (ident, _), group in zip(snapshots, alternative_groups, strict=True)):
+        return False
+    pairs = [pair for group in [*groups, *alternative_groups] for pair in group]
+    bound = await _bound_tracks(s, pairs)
+    for pair in pairs:
+        if await _separated(s, bound.get(pair.album_track.ref), bound.get(pair.track.ref)):
+            return False
+    return True
+
+
+async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
+    from app.library import tracks
+
+    bound = await _bound_tracks(s, pairs)
     for pair in pairs:
         original, version = bound.get(pair.album_track.ref), bound.get(pair.track.ref)
         if pair.label:
@@ -165,10 +217,8 @@ async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
                 raise ValueError("У этих версий в Хабе один трек. Сначала проверьте его записи")
             await tracks.bind_refs(s, original, [pair.album_track.ref])
             await tracks.bind_refs(s, version, [pair.track.ref])
-        if original is not None and version is not None and original.id != version.id:
-            lo, hi = sorted((original.id, version.id))
-            if await s.get(TrackApart, (lo, hi)):
-                raise ValueError("Эти записи уже определены как отдельные песни")
+        if await _separated(s, original, version):
+            raise ValueError("Эти записи уже определены как отдельные песни")
         s.add(CatalogReleaseTrackLink(release_id=release_id, track_ref=pair.track.ref, album_track_ref=pair.album_track.ref,
                                       relation="version" if pair.label else "same", label=pair.label))
     await s.flush()

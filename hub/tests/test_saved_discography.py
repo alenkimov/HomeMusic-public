@@ -14,7 +14,7 @@ from app.jobs import queue
 from app.library import artists
 from app.models import Album, ArtistCatalogRelease, CatalogReleaseRef, Job, TidyProposal, utcnow
 from app.services import svc
-from app.tidy import editions
+from app.tidy import autopilot, editions, scan
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 
@@ -289,6 +289,96 @@ async def test_tidy_attaches_singles_and_remixes_to_original_album(env, monkeypa
     assert response.json()["edition_count"] == 2
     related = await client.get("/api/library/versions", params={"ref": album.tracks[0].ref})
     assert len(related.json()["versions"]) == 1
+
+
+async def test_tidy_automatically_attaches_confirmed_recordings_and_keeps_manual_review(env, monkeypatch):
+    album = release("album", "Studio Album", ("One", "Two", "Three"))
+    album.tracks[0].isrc = "USABC1900001"
+    single = release("single", "One", ("One",), "single")
+    single.tracks[0].isrc = album.tracks[0].isrc
+    ep = release("ep", "One and Two", ("One", "Two"), "ep")
+    ep.tracks = album.tracks[:2]
+    metadata_only = release("weak", "Three", ("Three",), "single")
+    remix = release("remix", "One But Slower", ("One (Slowed)",), "single")
+    conflicting = release("disputed", "One (Single)", ("One",), "single")
+    conflicting.tracks[0].isrc = album.tracks[0].isrc
+    alternative = release("disputed-copy", conflicting.title, ("One",), "single")
+    alternative.tracks[0].isrc = "USABC1900099"
+    records = [album, single, ep, metadata_only, remix, conflicting]
+    async with session_scope() as s:
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
+        disputed = await registry.by_address(s, conflicting.ref)
+        s.add(CatalogReleaseRef(ref=alternative.ref, release_id=disputed.id, album_json=alternative.model_dump(mode="json")))
+        # A proposal from before automatic attachment was available can be upgraded without replacing its ID.
+        await editions.offer_for_artist(s, who.id)
+        original = (await registry.by_address(s, album.ref)).id
+        single_id = (await registry.by_address(s, single.ref)).id
+        proposal = await s.scalar(select(TidyProposal).where(TidyProposal.subject_id == single_id))
+        proposal_id = proposal.id
+        proposal.sure = False
+        proposal.show_json = {k: v for k, v in proposal.show_json.items() if k != "confirmed_attachment"}
+
+    result = await scan.run()
+    assert result["done"] == 2
+    client = env["client"]
+    monkeypatch.setattr(svc, "spotify", None)
+    applied = (await client.get("/api/tidy/journal", params={"applied": True})).json()
+    assert {row["was"] for row in applied} == {single.title, ep.title}
+    assert all(row["auto"] for row in applied)
+    assert proposal_id in {row["id"] for row in applied}
+    album_page = (await client.get(f"/api/catalog/album/{original}")).json()
+    assert [track["ref"] for track in album_page["tracks"]] == [track.ref for track in album.tracks]
+    editions_page = (await client.get(f"/api/catalog/album/{original}/editions")).json()
+    assert {row["title"] for row in editions_page if row["attached"]} == {single.title, ep.title}
+
+    review = await client.post(f"/api/tidy/proposals/{proposal_id}/review")
+    assert review.status_code == 200 and review.json()["state"] == "open", review.text
+    assert (await scan.run())["done"] == 0
+    open_items = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    assert {row["was"] for row in open_items} == {single.title, metadata_only.title, remix.title, conflicting.title}
+    assert all(not row["sure"] for row in open_items)
+    async with session_scope() as s:
+        assert (await registry.by_address(s, single.ref)).edition_of_id is None
+        assert (await registry.by_address(s, ep.ref)).edition_of_id == original
+
+
+async def test_discography_auto_attachment_respects_trust_and_rechecks_the_current_recording(env):
+    album = release("album", "Album", ("Song", "Two"))
+    album.tracks[0].isrc = "USABC1900001"
+    single = release("single", "Song", ("Song",), "single")
+    single.tracks[0].isrc = album.tracks[0].isrc
+    async with session_scope() as s:
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        await discographies.save(s, [album, single], {PROFILE.ref: {album.ref, single.ref}}, set())
+        pending = await s.scalar(select(Job).where(Job.kind == editions.JOB))
+        pending.status = "running"
+        await autopilot.set_trust(s, autopilot.Trust(levels={autopilot.ALBUM_ATTACHMENTS: "ask"}))
+
+    await editions.check_refresh(pending)
+    await queue._finish(pending.id, ok=True)
+    changed = single.model_copy(deep=True)
+    changed.tracks[0].isrc = None
+    async with session_scope() as s:
+        p = await s.scalar(select(TidyProposal))
+        assert p.sure and p.state == "open"
+        proposal_id = p.id
+        await autopilot.set_trust(s, autopilot.Trust())
+        await discographies.save(s, [changed], {PROFILE.ref: {changed.ref}}, set())
+    assert await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=who.id) == (0, {})
+    async with session_scope() as s:
+        p = await s.get_one(TidyProposal, proposal_id)
+        assert p.state == "open" and not p.sure
+        assert (await registry.by_address(s, single.ref)).edition_of_id is None
+        await discographies.save(s, [single], {PROFILE.ref: {single.ref}}, set())
+        pending = await s.scalar(select(Job).where(Job.kind == editions.JOB, Job.status == "queued"))
+        pending.status = "running"
+
+    await editions.check_refresh(pending)
+    async with session_scope() as s:
+        assert (await registry.by_address(s, single.ref)).edition_of_id == (await registry.by_address(s, album.ref)).id
+        p = await s.get_one(TidyProposal, proposal_id)
+        assert p.state == "accepted" and p.auto
 
 
 async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env, monkeypatch):

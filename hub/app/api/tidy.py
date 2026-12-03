@@ -639,7 +639,7 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
         p = await s.get(TidyProposal, proposal_id)
         try:
             async with s.begin_nested():
-                done = await kinds.accept(s, user, p)
+                done = await kinds.accept(s, user, p, automatic=p.kind == "album_edition")
         except (kinds.Changed, PermissionError, ValueError):
             failed += 1
             continue

@@ -1251,7 +1251,8 @@ async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends
     return {"release_id": target_id}
 
 
-async def merge_release_editions(s: AsyncSession, user: User, target_id: int, source_id: int) -> tuple[int, dict]:
+async def merge_release_editions(s: AsyncSession, user: User, target_id: int, source_id: int, *,
+                                 require_confirmed_attachment: bool = False) -> tuple[int, dict]:
     await lock_library(s)
     await registry.lock_editions(s)
     target = await registry.primary(s, await s.get_one(CatalogRelease, target_id, populate_existing=True))
@@ -1269,6 +1270,8 @@ async def merge_release_editions(s: AsyncSession, user: User, target_id: int, so
         primary = await registry.combined_edition(s, await registry.editions(s, target), include_attached=False)
         if not (pairs := await release_links.match_editions(s, primary, children)):
             raise HTTPException(422, "Не у всех треков сингла есть подтверждённая связь с этим альбомом")
+        if require_confirmed_attachment and not await release_links.can_attach_confirmed(s, primary, children, pairs):
+            raise HTTPException(422, "Записи релиза больше не подтверждены для автоматической привязки")
         for row in children:
             if row.album_id is not None:
                 await access.need_own_album(s, user, row.album_id)
@@ -1282,6 +1285,8 @@ async def merge_release_editions(s: AsyncSession, user: User, target_id: int, so
         await s.flush()
         return target.id, {"source": source.id, "target": target.id, "children": [row.id for row in children[1:]],
                            "source_album_id": source.album_id, "attached": True}
+    if require_confirmed_attachment:
+        raise HTTPException(422, "Автоматическая привязка требует сингл или EP и основной альбом")
     target_album = await access.need_own_album(s, user, target.album_id) if target.album_id is not None else None
     source_album = await access.need_own_album(s, user, source.album_id) if source.album_id is not None else None
     if source_album and target_album is None:

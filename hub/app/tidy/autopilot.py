@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Literal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
@@ -36,6 +36,7 @@ KEY = "tidy_trust"
 FUSE = 10  # per cent of what a kind did by itself that people took back
 FUSE_MIN = 3  # taken back at the least, for the fuse to look
 FUSE_DAYS = 30
+ALBUM_ATTACHMENTS = "album_attachments"
 
 # area -> its title on the page and its kinds, in the order the look-through does them by itself: the artists before
 # the doubles (a twin case joins the recordings of both itself)
@@ -46,6 +47,7 @@ AREAS: dict[str, tuple[str, tuple[str, ...]]] = {
     "doubles": ("Одна запись дважды", ("double",)),
     "versions": ("Версии песен", ("version", "vtail")),
     "lyrics": ("Тексты песен", ("lyrics", "uncensor")),
+    ALBUM_ATTACHMENTS: ("Синглы и EP в альбомах", ("album_edition",)),
 }
 AREA_OF = {kind: area for area, (_, ks) in AREAS.items() for kind in ks}
 
@@ -99,7 +101,8 @@ async def _actor(s: AsyncSession) -> int | None:
     return (await s.execute(select(User.id).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()
 
 
-async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | None = None) -> tuple[int, dict[str, dict[str, Any]]]:
+async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | None = None,
+                artist_id: int | None = None) -> tuple[int, dict[str, dict[str, Any]]]:
     """Accept the sure proposals of the areas trusted to be done by themselves, each in a transaction of its own (a
     join of two artists holds the library while it is done, not the whole look-through). Returns how many were done
     and where the fuse stopped it («kind:author» → the kind, the author, how much was taken back of how much done,
@@ -113,7 +116,7 @@ async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | No
         return 0, {}
     done, fused = 0, {}
     for area, (_, area_kinds) in AREAS.items():
-        if area not in areas or level.levels[area] != "auto":
+        if area not in areas or level.levels[area] != "auto" or (artist_id is not None and area != ALBUM_ATTACHMENTS):
             continue
         for kind in area_kinds:
             async with session_scope() as s:
@@ -124,6 +127,8 @@ async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | No
                     query = query.where(TidyProposal.subject_type == "track", or_(
                         TidyProposal.subject_id.in_(track_ids), kinds.recording_peer().in_(track_ids),
                     ))
+                if artist_id is not None:
+                    query = query.where(TidyProposal.was_json["artist_id"].as_integer() == artist_id)
                 if area == "versions" and pending:
                     query = query.where(TidyProposal.subject_id.not_in(pending))
                     if kind == "version":
@@ -143,15 +148,23 @@ async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | No
 async def _accept(proposal_id: int, actor_id: int, run_id: int | None) -> int:
     async with session_scope() as s:
         p, actor = await s.get(TidyProposal, proposal_id), await s.get(User, actor_id)
-        if p is None or p.state != "open" or actor is None:
+        if p is None or p.state != "open" or not p.sure or actor is None or not actor.is_admin:
+            return 0
+        kind = p.kind
+        if kind == "album_edition" and (await trust(s)).of(kind) != "auto":
             return 0
         try:
             async with s.begin_nested():
-                after = await kinds.accept(s, actor, p)
+                after = await kinds.accept(s, actor, p, automatic=True)
+        except kinds.NeedsReview as e:
+            await s.execute(update(TidyProposal).where(TidyProposal.id == proposal_id, TidyProposal.state == "open")
+                            .values(sure=False))
+            log.info("tidy: %s %s needs review: %s", kind, proposal_id, e)
+            return 0
         except kinds.Changed:
             return 0  # changed since it was found: the proposal is gone (`accept` dropped it)
         except (PermissionError, ValueError) as e:
-            log.info("tidy: %s %s not done by itself: %s", p.kind, p.id, e)
+            log.info("tidy: %s %s not done by itself: %s", kind, proposal_id, e)
             return 0
         p.auto, p.run_id, p.decided_by = True, run_id, None
         await after.queue(s, None)

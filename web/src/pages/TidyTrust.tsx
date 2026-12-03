@@ -19,6 +19,7 @@ const ABOUT: Record<string, string> = {
   doubles: 'одна запись в двух треках: играет лучший файл, без цензуры',
   versions: 'Sped Up, Live, Remix — к оригиналу',
   lyrics: 'ссылки и «подписывайтесь» в тексте, слова под цензурой',
+  album_attachments: 'все записи релиза уже есть в альбоме и совпадают по ID или ISRC',
 };
 
 /** «Доверие» of «Наведение порядка»: by area, whether what the Hub is sure of is done by itself («Сам»: a rule, or

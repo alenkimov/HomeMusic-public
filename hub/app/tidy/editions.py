@@ -83,6 +83,7 @@ async def check_refresh(job: Job) -> None:
     from app import listen
     from app.events import bus
     from app.library import artists
+    from app.tidy import autopilot
 
     artist_id = job.payload_json["artist_id"]
     async with session_scope() as s:
@@ -114,7 +115,8 @@ async def check_refresh(job: Job) -> None:
         await offer_for_artist(s, artist_id, changes=changes)
         changed = bool(corrected or before != await release_matches.groups_for(s, refs))
         profiles = await artists.profiles(s, artist_id) if changed else []
-    if changed:
+    done, _ = await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=artist_id)
+    if changed or done:
         bus.broadcast("artist", {"id": artist_id, "refs": profiles})
     bus.broadcast("tidy", {"kind": "checked"})
 
@@ -287,7 +289,8 @@ def _attachment(single: CatalogAlbum, albums: dict[int, CatalogAlbum], grouped: 
 
 
 async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affected: set[int] | None = None,
-               changes: ReleaseChanges | None = None) -> tuple[set[int] | None, list[tuple[int, int, str, dict]]]:
+               changes: ReleaseChanges | None = None, allow_attachments: bool = True,
+               ) -> tuple[set[int] | None, list[tuple[int, int, str, dict]]]:
     albums = {ident: copies[0] for ident, copies in records.items()}
     keys = {ident: set().union(*(release_links.recording_keys(album) for album in copies)) for ident, copies in records.items()}
     subjects = affected
@@ -303,7 +306,7 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
                                    album.record_type in release_links.SHORT_RELEASES and keys[ident] & related)}
     candidates = [(ident, album) for ident, album in albums.items() if subjects is None or ident in subjects]
     wanted = {key for ident, album in candidates if album.record_type in release_links.SHORT_RELEASES for key in keys[ident]}
-    targets, grouped = await _attached_targets(s, albums) if wanted else ({}, set())
+    targets, grouped = await _attached_targets(s, albums) if wanted and allow_attachments else ({}, set())
     target_keys = {ident: release_links.recording_keys(album) for ident, album in targets.items()}
     targets = _studio_albums(targets, {ident for ident, keys in target_keys.items() if keys & wanted})
     originals: dict[tuple[str, str], list[tuple[int, CatalogAlbum]]] = {}
@@ -318,27 +321,35 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
     proposals = []
     for ident, album in candidates:
         key = _edition_key(album)
+        confirmed = False
         attached = (_attachment(album, {i: target for i, target in targets.items() if target_keys[i] & keys[ident]}, grouped)
                     if album.record_type in release_links.SHORT_RELEASES else None)
         if attached:
             target_id, reason = attached
             source = await s.get_one(CatalogRelease, ident)
-            if not await release_links.match_editions(s, targets[target_id], await registry.editions(s, source)):
+            children = await registry.editions(s, source)
+            target = targets[target_id]
+            pairs = await release_links.match_editions(s, target, children)
+            if not pairs:
                 attached = None
+            else:
+                confirmed = await release_links.can_attach_confirmed(s, target, children, pairs)
         matches = ([(target_id, albums[target_id], reason)] if attached else
                    [(target_id, target, reason) for target_id, target in originals.get(key, [])
                     if ident != target_id and (reason := next((why for a in records[target_id] for b in records[ident]
                                                               if (why := evidence(a, b))), None))])
         if len(matches) == 1:
             target_id, target, reason = matches[0]
+            warning = _warning(album, editions.get(key, []))
             show = {"source_edition": _part(album, ident), "target_edition": _part(target, target_id),
-                    "attachment": attached is not None, "edition_warning": _warning(album, editions.get(key, []))}
+                    "attachment": attached is not None, "edition_warning": warning,
+                    "confirmed_attachment": confirmed and not warning}
             proposals.append((ident, target_id, reason, show))
     return subjects, proposals
 
 
 async def offer_for_artist(s: AsyncSession, artist_id: int, *, changes: ReleaseChanges | None = None) -> int:
-    from app.tidy.kinds import offer
+    from app.tidy import autopilot, kinds
 
     affected = await affected_ids(s, changes) if changes is not None else None
     copies = await _records(s, artist_id, include_attached=changes is not None)
@@ -349,23 +360,28 @@ async def offer_for_artist(s: AsyncSession, artist_id: int, *, changes: ReleaseC
         records = copies
     if changes is not None and consolidated:
         affected = await affected_ids(s, changes)
-    subjects, proposals = await plan(s, records, affected=affected, changes=changes)
+    trust = await autopilot.trust(s)
+    subjects, proposals = await plan(s, records, affected=affected, changes=changes,
+                                    allow_attachments=trust.levels[autopilot.ALBUM_ATTACHMENTS] != "off")
     query = select(TidyProposal).where(TidyProposal.kind == "album_edition", TidyProposal.state == "open",
                                        TidyProposal.was_json["artist_id"].as_integer() == artist_id)
     if subjects is not None:
         query = query.where(TidyProposal.subject_id.in_(subjects) | TidyProposal.to_json["into"].as_integer().in_(affected))
-    opened = {(p.subject_id, p.to_json["into"]): p for p in await s.scalars(query)}
+    opened = {(p.subject_id, p.to_json["into"]): p for p in await s.scalars(query.order_by(TidyProposal.id).with_for_update())}
     count = 0
     for ident, target_id, reason, show in proposals:
         before = {"artist_id": artist_id, "into": target_id}
         if show["attachment"]:
             before["attachment"] = True
         if proposal := opened.pop((ident, target_id), None):
+            if proposal.show_json.get("manual_review"):
+                show["manual_review"] = True
             proposal.show_json, proposal.why, proposal.was_json = show, reason, before
+            proposal.sure = show["confirmed_attachment"] and not show.get("manual_review", False)
             continue
-        count += await offer(s, kind="album_edition", subject_type="release", subject_id=ident,
-                             was=before, to={"into": target_id},
-                             show=show, by="rule", sure=False, why=reason)
+        count += await kinds.offer(s, kind="album_edition", subject_type="release", subject_id=ident,
+                                   was=before, to={"into": target_id}, show=show, by="rule",
+                                   sure=show["confirmed_attachment"], why=reason)
     for proposal in opened.values():
         await s.delete(proposal)
     return count
@@ -400,11 +416,29 @@ async def now(s: AsyncSession, proposal: TidyProposal) -> dict | None:
     return None
 
 
-async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: After, skip: frozenset[str]) -> dict:
-    from app.api.catalog import merge_release_editions
-    from app.tidy.kinds import Changed
+async def still_confirmed(s: AsyncSession, proposal: TidyProposal) -> bool:
+    if not proposal.sure or not proposal.was_json.get("attachment") or proposal.show_json.get("manual_review"):
+        return False
+    records = await _records(s, proposal.was_json["artist_id"])
+    _, proposals = await plan(s, records, affected={proposal.subject_id})
+    return any(target == proposal.to_json["into"] and show["confirmed_attachment"]
+               for _, target, _, show in proposals)
 
-    target, undo = await merge_release_editions(s, user, proposal.to_json["into"], proposal.subject_id)
+
+async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: After, skip: frozenset[str], *,
+                automatic: bool = False) -> dict:
+    from fastapi import HTTPException
+
+    from app.api.catalog import merge_release_editions
+    from app.tidy.kinds import Changed, NeedsReview
+
+    try:
+        target, undo = await merge_release_editions(s, user, proposal.to_json["into"], proposal.subject_id,
+                                                   require_confirmed_attachment=automatic)
+    except HTTPException as error:
+        if automatic and error.status_code in (403, 404, 422):
+            raise NeedsReview(str(error.detail)) from error
+        raise
     if not undo:
         raise Changed("Эти издания уже объединены")
     after.scan = "library" in undo

@@ -47,6 +47,10 @@ class Changed(ValueError):
     """The subject is not what the proposal is about any more (somebody changed it, or it is gone)."""
 
 
+class NeedsReview(ValueError):
+    """An open proposal no longer qualifies for automatic application."""
+
+
 # ---------------------------------------------------------------- what is done after (jobs, the player's apps)
 
 
@@ -731,7 +735,8 @@ async def holds(s: AsyncSession, p: TidyProposal) -> bool:
     return await KINDS[p.kind].now(s, p) == p.was_json
 
 
-async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[str] = frozenset(), *, duplicate: bool = False) -> After:
+async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[str] = frozenset(), *,
+                 duplicate: bool = False, automatic: bool = False) -> After:
     """Do what the proposal says — of a case of several steps, all but the `skip`ped ones (`twins.apply`).
     `Changed`: the subject is not what it was made of (the proposal is gone then)."""
     if duplicate and p.kind != "version":
@@ -746,12 +751,19 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
 
         await lock_library(s)
         await lock_editions(s)
-    if not await holds(s, p):
+        if not await s.get(TidyProposal, p.id, with_for_update=True, populate_existing=True) or p.state != "open":
+            raise Changed("Это предложение уже решено")
+    after = After(rewrite=set())
+    if p.kind == "album_edition" and automatic:
+        if not await editions.still_confirmed(s, p):
+            raise NeedsReview("Нужна повторная проверка связи релиза с альбомом")
+        undo = await editions.apply(s, user, p, after, skip, automatic=True)
+    elif not await holds(s, p):
         await s.delete(p)
         await s.flush()
         raise Changed("С тех пор это уже изменили — предложение снято")
-    after = After(rewrite=set())
-    undo = await _version_duplicate(s, user, p, after) if duplicate else await KINDS[p.kind].apply(s, user, p, after, skip)
+    else:
+        undo = await _version_duplicate(s, user, p, after) if duplicate else await KINDS[p.kind].apply(s, user, p, after, skip)
     if p.kind in ("lyrics", "uncensor"):
         undo["after"] = text_hash(await s.get(Lyrics, p.subject_id))
     p.undo_json, p.state, p.decided_at, p.decided_by = undo, "accepted", utcnow(), user.id
@@ -764,6 +776,8 @@ async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
     window of either of them (`artists.apart`). Of two tracks (a double, a pair to listen to) it is «Разные»: two
     recordings, not offered again whichever of them would stay (`TrackApart`). A version rejected as another song
     also stays separate in future version searches."""
+    if p.kind == "album_edition" and not await s.get(TidyProposal, p.id, with_for_update=True, populate_existing=True):
+        raise Changed("Предложение уже снято")
     if p.state != "open":
         raise Changed("Это предложение уже решено")
     if p.kind in ("artist", "twin"):
@@ -848,6 +862,9 @@ async def reopen(s: AsyncSession, p: TidyProposal) -> None:
         p.to_json = {**p.to_json, "label": label}
         p.show_json = {**p.show_json, **_version_names(track, base), "label": label}
         p.sure = False
+    if p.kind == "album_edition":
+        p.show_json = {**p.show_json, "manual_review": True}
+        p.sure = False
     await _unreject(s, p)
     p.state, p.decided_at, p.decided_by = "open", None, None
     await s.flush()
@@ -894,6 +911,8 @@ async def review(s: AsyncSession, user: User, p: TidyProposal) -> After | None:
             return after  # undone, but what it was made of is gone: it stays «Откачено»
         raise Changed("С тех пор это уже изменили — вернуть на рассмотрение нельзя")
     # put back to be looked at by a person: theirs to answer — not done by itself again, however sure it was
+    if p.kind == "album_edition":
+        p.show_json = {**p.show_json, "manual_review": True}
     p.state, p.decided_at, p.decided_by, p.sure, p.auto, p.run_id = "open", None, None, False, False, None
     await s.flush()
     return after
