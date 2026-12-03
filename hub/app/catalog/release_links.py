@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack
-from app.matching.normalize import normalize_artist, normalize_title, same_version, version_kind
+from app.matching.normalize import clean_isrc, normalize_artist, normalize_title, same_version, version_kind
 from app.models import CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink, Track, TrackApart
 
 SHORT_RELEASES = {"single", "ep"}
@@ -29,6 +29,12 @@ class Match:
     album_track: CatalogTrack
     weight: int
     label: str | None = None
+
+
+@dataclass(frozen=True)
+class AttachmentEvidence:
+    confirmed: bool = False
+    missing_spotify_refs: frozenset[str] = frozenset()
 
 
 def _name_version(track: CatalogTrack) -> tuple[str, str | None]:
@@ -122,12 +128,21 @@ async def match_editions(s: AsyncSession, album: CatalogAlbum, rows: list[Catalo
     return pairs if all(pairs) else []
 
 
-def confirmed_attachment(groups: Sequence[Sequence[Match]]) -> bool:
-    return bool(groups) and all(
-        group and len({pair.album_track.ref for pair in group}) == len(group)
-        and all(pair.label is None and pair.weight in (SAME_REF_WEIGHT, SAME_ISRC_WEIGHT) for pair in group)
-        for group in groups
-    )
+def _missing_spotify_refs(groups: Sequence[Sequence[Match]]) -> set[str] | None:
+    if not groups or any(not group or len({pair.album_track.ref for pair in group}) != len(group) for group in groups):
+        return None
+    refs = set()
+    for group in groups:
+        for pair in group:
+            if pair.label is not None:
+                return None
+            if pair.weight in (SAME_REF_WEIGHT, SAME_ISRC_WEIGHT):
+                continue
+            missing = [track for track in (pair.track, pair.album_track) if not clean_isrc(track.isrc)]
+            if not missing or any(track.source != "sp" or not track.ref.startswith("sp:") for track in missing):
+                return None
+            refs.update(track.ref for track in missing)
+    return refs
 
 
 async def links(s: AsyncSession, release_ids: Sequence[int]) -> dict[int, dict[str, CatalogReleaseTrackLink]]:
@@ -176,13 +191,14 @@ async def _separated(s: AsyncSession, original: Track | None, version: Track | N
     return await s.get(TrackApart, (lo, hi)) is not None
 
 
-async def can_attach_confirmed(s: AsyncSession, album: CatalogAlbum, rows: Sequence[CatalogRelease],
-                               groups: list[list[Match]]) -> bool:
+async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequence[CatalogRelease],
+                              groups: list[list[Match]]) -> AttachmentEvidence:
     from app.catalog import corrections
 
     ids = [row.id for row in rows]
-    if not confirmed_attachment(groups) or await links(s, ids):
-        return False
+    missing = _missing_spotify_refs(groups)
+    if missing is None or await links(s, ids):
+        return AttachmentEvidence()
     canonical = {row.album_json["ref"] for row in rows if row.album_json}
     snapshots = (await s.execute(select(CatalogReleaseRef.release_id, CatalogReleaseRef.album_json).where(
         CatalogReleaseRef.release_id.in_(ids), CatalogReleaseRef.album_json.is_not(None),
@@ -190,18 +206,23 @@ async def can_attach_confirmed(s: AsyncSession, album: CatalogAlbum, rows: Seque
     ))).all()
     alternatives = await corrections.albums(s, (CatalogAlbum.model_validate(snapshot) for _, snapshot in snapshots))
     alternative_groups = [matches(album, alt) for alt in alternatives]
-    if alternative_groups and not confirmed_attachment(alternative_groups):
-        return False
+    if alternative_groups:
+        alts_missing = _missing_spotify_refs(alternative_groups)
+        if alts_missing is None:
+            return AttachmentEvidence()
+        missing.update(alts_missing)
     positions = {ident: {pair.album_track.ref for pair in group} for ident, group in zip(ids, groups, strict=True)}
     if any({pair.album_track.ref for pair in group} != positions[ident]
            for (ident, _), group in zip(snapshots, alternative_groups, strict=True)):
-        return False
+        return AttachmentEvidence()
+    if missing:
+        return AttachmentEvidence(missing_spotify_refs=frozenset(missing))
     pairs = [pair for group in [*groups, *alternative_groups] for pair in group]
     bound = await _bound_tracks(s, pairs)
     for pair in pairs:
         if await _separated(s, bound.get(pair.album_track.ref), bound.get(pair.track.ref)):
-            return False
-    return True
+            return AttachmentEvidence()
+    return AttachmentEvidence(confirmed=True)
 
 
 async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:

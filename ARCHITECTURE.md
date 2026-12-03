@@ -43,6 +43,11 @@ track has a distinct album position backed by the same catalog recording or ISRC
 the destination and recording links again. These attachments use the same journal, undo and trust controls as
 other Tidy decisions. Related editions and attachments involving another recording version remain reviewable.
 
+A background job fills missing Spotify recording codes for attachments that could be confirmed by ISRC. It
+reuses the exact Spotify record from local catalog metadata and import snapshots, then requests remaining
+IDs in bounded batches through an account shared for catalog queries. The ISRC is stored as catalog evidence
+and overlaid onto the saved tracklist for matching. Each affected release is checked again using that evidence.
+
 Saving a discography queues a background check in the same transaction when release evidence changes.
 Pending changes for an artist are combined, including the previous titles and recording keys. The worker
 checks possible copies, editions and related singles against the saved catalog. New changes during a run

@@ -66,3 +66,22 @@ def test_saved_collection_rejects_repeated_page_token():
         spotify_session._liked_rows(api, "listener")
 
     assert api.send.call_count == 2
+
+
+def test_recording_isrc_batch_uses_only_exact_unambiguous_spotify_records():
+    ids = [f"{i:022d}" for i in range(1, 5)]
+    api = MagicMock()
+    session = SimpleNamespace(api=lambda: api, username=lambda: "listener", get_user_attribute=lambda _: "free")
+
+    def metadata(ident, *codes):
+        value = spotify_session.metadata.Track(name="Song", gid=spotify_session.TrackId(ident).get_gid())
+        for code in codes:
+            value.external_id.add(type="isrc", id=code)
+        return value.SerializeToString()
+
+    api.get_ext_metadata_batched.return_value = [metadata(ids[0], "US-ABC-19-00001"), metadata(ids[0], "USABC1900001"),
+                                                 metadata(ids[2], "USABC1900002", "USABC1900003"), None]
+    result = spotify_session._perform(session, "recording_isrcs", {"ids": ids})
+    assert result == {"isrcs": {ids[0]: "USABC1900001"}}
+    api.get_ext_metadata_batched.assert_called_once_with([spotify_session.extension.TRACK_V4] * len(ids),
+                                                        [f"spotify:track:{ident}" for ident in ids])

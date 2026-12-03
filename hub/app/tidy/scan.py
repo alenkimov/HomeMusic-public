@@ -1067,7 +1067,7 @@ async def run() -> dict[str, Any]:
     """Look through the library, each step in a transaction of its own; then do by itself what is sure in the
     areas trusted to (`autopilot.apply`). Returns the status written down."""
     from app.models import TidyRun
-    from app.tidy import autopilot, editions, recordings
+    from app.tidy import autopilot, editions, recordings, spotify_isrc
 
     async with session_scope() as s:
         dropped = await kinds.drop_stale(s)
@@ -1078,6 +1078,7 @@ async def run() -> dict[str, Any]:
     checked = await recordings.run(run_id=run_id)
     async with session_scope() as s:
         found = checked.found + await editions.scan(s)
+        await spotify_isrc.request(s)
     applied_albums, fused_albums = await autopilot.apply(run_id, areas={autopilot.ALBUM_ATTACHMENTS})
     dropped += checked.dropped
     done, fused = checked.done + applied_albums, {**checked.fused, **fused_albums}

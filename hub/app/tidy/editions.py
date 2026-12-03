@@ -83,7 +83,7 @@ async def check_refresh(job: Job) -> None:
     from app import listen
     from app.events import bus
     from app.library import artists
-    from app.tidy import autopilot
+    from app.tidy import autopilot, spotify_isrc
 
     artist_id = job.payload_json["artist_id"]
     async with session_scope() as s:
@@ -113,6 +113,7 @@ async def check_refresh(job: Job) -> None:
 
             await release_matches.discover(s, albums, lambda a: get_album(a.ref), affected=refs)
         await offer_for_artist(s, artist_id, changes=changes)
+        await spotify_isrc.request(s)
         changed = bool(corrected or before != await release_matches.groups_for(s, refs))
         profiles = await artists.profiles(s, artist_id) if changed else []
     done, _ = await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=artist_id)
@@ -321,7 +322,7 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
     proposals = []
     for ident, album in candidates:
         key = _edition_key(album)
-        confirmed = False
+        proof = release_links.AttachmentEvidence()
         attached = (_attachment(album, {i: target for i, target in targets.items() if target_keys[i] & keys[ident]}, grouped)
                     if album.record_type in release_links.SHORT_RELEASES else None)
         if attached:
@@ -333,7 +334,7 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
             if not pairs:
                 attached = None
             else:
-                confirmed = await release_links.can_attach_confirmed(s, target, children, pairs)
+                proof = await release_links.attachment_evidence(s, target, children, pairs)
         matches = ([(target_id, albums[target_id], reason)] if attached else
                    [(target_id, target, reason) for target_id, target in originals.get(key, [])
                     if ident != target_id and (reason := next((why for a in records[target_id] for b in records[ident]
@@ -343,14 +344,13 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
             warning = _warning(album, editions.get(key, []))
             show = {"source_edition": _part(album, ident), "target_edition": _part(target, target_id),
                     "attachment": attached is not None, "edition_warning": warning,
-                    "confirmed_attachment": confirmed and not warning}
+                    "confirmed_attachment": proof.confirmed and not warning,
+                    "spotify_isrc_refs": sorted(proof.missing_spotify_refs) if not warning else []}
             proposals.append((ident, target_id, reason, show))
     return subjects, proposals
 
 
 async def offer_for_artist(s: AsyncSession, artist_id: int, *, changes: ReleaseChanges | None = None) -> int:
-    from app.tidy import autopilot, kinds
-
     affected = await affected_ids(s, changes) if changes is not None else None
     copies = await _records(s, artist_id, include_attached=changes is not None)
     consolidated = await release_matches.consolidate(s, copies, fetch_covers=changes is not None, affected=affected)
@@ -360,6 +360,17 @@ async def offer_for_artist(s: AsyncSession, artist_id: int, *, changes: ReleaseC
         records = copies
     if changes is not None and consolidated:
         affected = await affected_ids(s, changes)
+    return await _offer(s, artist_id, records, affected=affected, changes=changes)
+
+
+async def recheck_attachments(s: AsyncSession, artist_id: int, release_ids: set[int]) -> None:
+    await _offer(s, artist_id, await _records(s, artist_id), affected=release_ids)
+
+
+async def _offer(s: AsyncSession, artist_id: int, records: dict[int, list[CatalogAlbum]], *,
+                 affected: set[int] | None = None, changes: ReleaseChanges | None = None) -> int:
+    from app.tidy import autopilot, kinds
+
     trust = await autopilot.trust(s)
     subjects, proposals = await plan(s, records, affected=affected, changes=changes,
                                     allow_attachments=trust.levels[autopilot.ALBUM_ATTACHMENTS] != "off")

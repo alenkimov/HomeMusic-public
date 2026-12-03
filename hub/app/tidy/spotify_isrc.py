@@ -1,0 +1,133 @@
+"""Fill recording codes for pending album attachments by exact Spotify track reference."""
+
+from __future__ import annotations
+
+import logging
+from collections import defaultdict
+from datetime import timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.catalog import corrections, spotify_session
+from app.catalog.cache import cache_set_many
+from app.catalog.spotify import ID
+from app.db import session_scope
+from app.integrations import shared_search_credential
+from app.jobs.queue import enqueue, handler, notify_after_commit
+from app.matching.normalize import clean_isrc
+from app.models import CatalogCache, CatalogCorrection, Import, ImportItem, Job, TidyProposal, Track, utcnow
+from app.tidy import autopilot, editions
+
+JOB = "tidy_spotify_isrc"
+BATCH_SIZE = 100
+QUEUE_DELAY_S = 60
+NO_CODE_TTL_S = 7 * 86400
+log = logging.getLogger(__name__)
+
+
+def _pending():
+    p = TidyProposal
+    return select(p).where(p.kind == "album_edition", p.state == "open", p.user_id.is_(None),
+                           p.show_json["spotify_isrc_refs"][0].as_string().is_not(None),
+                           p.show_json["manual_review"].as_boolean().is_not(True))
+
+
+async def request(s: AsyncSession) -> None:
+    await s.execute(select(func.pg_advisory_xact_lock(7013445)))
+    if await s.scalar(select(Job.id).where(Job.kind == JOB, Job.status == "queued").limit(1)) is not None:
+        return
+    if await s.scalar(_pending().with_only_columns(TidyProposal.id).limit(1)) is not None:
+        await enqueue(s, JOB, delay_s=QUEUE_DELAY_S, priority=-8, max_attempts=1)
+        notify_after_commit(s)
+
+
+def _miss_key(ref: str) -> str:
+    return f"sp:recording_isrc_missing:{ref[3:]}"
+
+
+async def _saved_codes(s: AsyncSession, refs: list[str]) -> dict[str, str]:
+    local_ref = Track.catalog["ref"].as_string()
+    imported_ref = ImportItem.raw_json["catalog"]["ref"].as_string()
+    local = await s.execute(select(local_ref, Track.catalog["isrc"].as_string()).where(local_ref.in_(refs)))
+    imported = await s.execute(select(imported_ref, ImportItem.raw_json["catalog"]["isrc"].as_string()).join(
+        Import, Import.id == ImportItem.import_id,
+    ).where(Import.source == "spotify", ImportItem.external_id.in_([ref[3:] for ref in refs]), imported_ref.in_(refs)))
+    codes: dict[str, set[str]] = defaultdict(set)
+    for ref, raw in [*local, *imported]:
+        if code := clean_isrc(raw):
+            codes[ref].add(code)
+    return {ref: values.pop() for ref, values in codes.items() if len(values) == 1}
+
+
+async def _waiting_refs(s: AsyncSession) -> dict[str, set[tuple[int, int]]]:
+    result: dict[str, set[tuple[int, int]]] = defaultdict(set)
+    p = TidyProposal
+    rows = await s.execute(_pending().with_only_columns(p.was_json["artist_id"].as_integer(), p.subject_id,
+                                                        p.show_json["spotify_isrc_refs"]).order_by(p.id))
+    for artist_id, subject_id, refs in rows:
+        for ref in refs:
+            if ref.startswith("sp:") and ID.fullmatch(ref[3:]):
+                result[ref].add((artist_id, subject_id))
+    return result
+
+
+async def _recheck(affected: dict[int, set[int]]) -> None:
+    from app.events import bus
+
+    for artist_id, release_ids in sorted(affected.items()):
+        async with session_scope() as s:
+            await editions.recheck_attachments(s, artist_id, release_ids)
+        done, _ = await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=artist_id)
+        if done:
+            bus.broadcast("artist", {"id": artist_id, "refs": []})
+    bus.broadcast("tidy", {"kind": "checked"})
+
+
+@handler(JOB)
+async def check(job: Job) -> None:
+    async with session_scope() as s:
+        if (await autopilot.trust(s)).levels[autopilot.ALBUM_ATTACHMENTS] == "off":
+            return
+        waiting = await _waiting_refs(s)
+        if not waiting:
+            return
+        existing = dict((await s.execute(select(CatalogCorrection.ref, CatalogCorrection.active).where(
+            CatalogCorrection.field == "isrc", CatalogCorrection.ref.in_(waiting),
+        ))).all())
+        pending = [ref for ref in waiting if ref not in existing]
+        saved = await _saved_codes(s, pending) if pending else {}
+        remaining = [ref for ref in pending if ref not in saved]
+        misses = set(await s.scalars(select(CatalogCache.key).where(
+            CatalogCache.key.in_([_miss_key(ref) for ref in remaining]),
+            CatalogCache.fetched_at >= utcnow() - timedelta(seconds=NO_CODE_TTL_S),
+        ))) if remaining else set()
+
+    codes = dict(list(saved.items())[:BATCH_SIZE])
+    remote = [ref for ref in remaining if _miss_key(ref) not in misses]
+    batch = remote[:BATCH_SIZE - len(codes)]
+    requested = False
+    if batch and (secret := await shared_search_credential("spotify")):
+        try:
+            found = await spotify_session.recording_isrcs(secret, [ref[3:] for ref in batch])
+        except (spotify_session.SessionError, OSError, TimeoutError) as error:
+            log.info("Spotify recording metadata unavailable (%s)", type(error).__name__)
+        else:
+            requested = True
+            remote_codes = {ref: code for ref in batch if (code := clean_isrc(found.get(ref[3:])))}
+            await cache_set_many({_miss_key(ref): True for ref in batch if ref not in remote_codes}, NO_CODE_TTL_S)
+            codes.update(remote_codes)
+
+    if codes:
+        async with session_scope() as s:
+            await corrections.remember_spotify_isrcs(s, codes)
+    changed = {ref for ref, active in existing.items() if active} | codes.keys()
+    if changed:
+        affected: dict[int, set[int]] = defaultdict(set)
+        for ref in changed:
+            for artist_id, subject_id in waiting[ref]:
+                affected[artist_id].add(subject_id)
+        await _recheck(affected)
+    if len(saved) > BATCH_SIZE or (len(remote) > len(batch) and (requested or not batch)):
+        async with session_scope() as s:
+            await request(s)

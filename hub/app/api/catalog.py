@@ -1270,7 +1270,7 @@ async def merge_release_editions(s: AsyncSession, user: User, target_id: int, so
         primary = await registry.combined_edition(s, await registry.editions(s, target), include_attached=False)
         if not (pairs := await release_links.match_editions(s, primary, children)):
             raise HTTPException(422, "Не у всех треков сингла есть подтверждённая связь с этим альбомом")
-        if require_confirmed_attachment and not await release_links.can_attach_confirmed(s, primary, children, pairs):
+        if require_confirmed_attachment and not (await release_links.attachment_evidence(s, primary, children, pairs)).confirmed:
             raise HTTPException(422, "Записи релиза больше не подтверждены для автоматической привязки")
         for row in children:
             if row.album_id is not None:

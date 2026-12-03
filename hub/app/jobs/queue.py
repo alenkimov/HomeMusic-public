@@ -156,7 +156,8 @@ _DOWNLOAD_NOT_PAUSED = (
 # Both checks use the same running jobs as the scheduler, including after a restart.
 _GENERAL_CLAIMABLE = (
     f"status='queued' AND kind NOT IN {_IMPORT_KINDS} "
-    "AND (kind <> 'nd_scan' OR NOT EXISTS (SELECT 1 FROM jobs WHERE kind='nd_scan' AND status='running')) "
+    "AND (kind NOT IN ('nd_scan', 'tidy_spotify_isrc') OR NOT EXISTS "
+    "(SELECT 1 FROM jobs r WHERE r.kind=jobs.kind AND r.status='running')) "
     "AND (kind <> 'tidy_discography' OR NOT EXISTS (SELECT 1 FROM jobs r WHERE r.kind='tidy_discography' "
     "AND r.status='running' AND r.payload_json->>'artist_id'=jobs.payload_json->>'artist_id')) "
     "AND (kind NOT IN ('tidy_scan', 'tidy_recording') OR NOT EXISTS (SELECT 1 FROM jobs r "

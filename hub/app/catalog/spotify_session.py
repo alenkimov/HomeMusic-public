@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
@@ -16,7 +17,7 @@ from urllib.parse import quote, unquote_plus, urlencode, urlsplit
 import requests
 from librespot.core import ApiClient, Session
 from librespot.mercury import MercuryRequests
-from librespot.metadata import AlbumId, ArtistId
+from librespot.metadata import AlbumId, ArtistId, TrackId
 from librespot.proto import Authentication_pb2 as authentication
 from librespot.proto import ExtensionKind_pb2 as extension
 from librespot.proto import Metadata_pb2 as metadata
@@ -82,6 +83,15 @@ async def collection(secret: str, playlist_id: str | None) -> dict[str, Any]:
 
 async def search_tracks(secret: str, query: str, limit: int) -> list[dict[str, Any]]:
     return (await _run("search", {"secret": secret, "query": query, "limit": limit}, seconds=15))["tracks"]
+
+
+async def recording_isrcs(secret: str, ids: list[str]) -> dict[str, str]:
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        return {}
+    if len(ids) > _BATCH or any(not re.fullmatch(_ID, ident) for ident in ids):
+        raise ValueError("Invalid Spotify recording batch")
+    return (await _run("recording_isrcs", {"secret": secret, "ids": ids}))["isrcs"]
 
 
 async def _run(operation: str, payload: dict[str, Any], *, seconds: int = 25) -> dict[str, Any]:
@@ -233,16 +243,19 @@ def _date(value: Any) -> str | None:
     return value if isinstance(value, str) and "T" in value else None
 
 
+def _recordings(api: ApiClient, uris: list[str]) -> Iterator[tuple[str, metadata.Track]]:
+    for i in range(0, len(uris), _BATCH):
+        batch = uris[i:i + _BATCH]
+        for uri, data in zip(batch, api.get_ext_metadata_batched([extension.TRACK_V4] * len(batch), batch), strict=True):
+            if data and (song := metadata.Track.FromString(data)).name:
+                yield uri, song
+
+
 def _tracks(api: ApiClient, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     by_uri = {row["uri"]: row for row in reversed(rows) if isinstance(row.get("uri"), str)}
     uris = list(dict.fromkeys(row["uri"] for row in rows if isinstance(row.get("uri"), str)))
     catalog_uris = [uri for uri in uris if _TRACK_URI.fullmatch(uri)]
-    tracks: dict[str, dict[str, Any]] = {}
-    for i in range(0, len(catalog_uris), _BATCH):
-        batch = catalog_uris[i:i + _BATCH]
-        for uri, data in zip(batch, api.get_ext_metadata_batched([extension.TRACK_V4] * len(batch), batch), strict=True):
-            if data and (song := metadata.Track.FromString(data)).name:
-                tracks[uri] = _track(uri.rsplit(":", 1)[1], song)
+    tracks = {uri: _track(uri.rsplit(":", 1)[1], song) for uri, song in _recordings(api, catalog_uris)}
     result = []
     for uri in uris:
         track = _local(uri) if uri.startswith("spotify:local:") else tracks.get(uri)
@@ -259,6 +272,21 @@ def _perform(session: Session, operation: str, payload: dict[str, Any]) -> dict[
     if operation == "connect":
         return {"credential": json.dumps(session.credentials()), **account}
     api = session.api()
+    if operation == "recording_isrcs":
+        from app.matching.normalize import clean_isrc
+
+        ids = payload["ids"]
+        if not ids or len(ids) > _BATCH or any(not re.fullmatch(_ID, ident) for ident in ids):
+            raise SessionError()
+        isrcs = {}
+        for uri, song in _recordings(api, [f"spotify:track:{ident}" for ident in ids]):
+            ident = uri.rsplit(":", 1)[1]
+            if len(song.gid) != 16 or TrackId.from_hex(song.gid.hex()).id() != ident:
+                continue
+            codes = {code for entry in song.external_id if entry.type == "isrc" and (code := clean_isrc(entry.id))}
+            if len(codes) == 1:
+                isrcs[ident] = codes.pop()
+        return {"isrcs": isrcs}
     if operation == "search":
         query = quote(payload["query"], safe="")
         rows = _context(api, f"spotify:search:{query}")[:payload["limit"]]

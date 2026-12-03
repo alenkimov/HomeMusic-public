@@ -5,6 +5,7 @@ from datetime import date
 from alembic import command
 from sqlalchemy import create_engine, select, text
 
+from app import integrations
 from app.api import catalog
 from app.catalog import discographies, registry
 from app.catalog.cache import cache_delete, cache_set
@@ -12,9 +13,20 @@ from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogT
 from app.db import get_database_url, migration_config, run_migrations, session_scope
 from app.jobs import queue
 from app.library import artists
-from app.models import Album, ArtistCatalogRelease, CatalogReleaseRef, Job, TidyProposal, utcnow
+from app.models import (
+    Album,
+    ArtistCatalogRelease,
+    CatalogReleaseRef,
+    Import,
+    ImportCollection,
+    ImportItem,
+    Job,
+    TidyProposal,
+    User,
+    utcnow,
+)
 from app.services import svc
-from app.tidy import autopilot, editions, scan
+from app.tidy import autopilot, editions, scan, spotify_isrc
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 
@@ -379,6 +391,71 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
         assert (await registry.by_address(s, single.ref)).edition_of_id == (await registry.by_address(s, album.ref)).id
         p = await s.get_one(TidyProposal, proposal_id)
         assert p.state == "accepted" and p.auto
+
+
+async def test_album_isrc_recheck_uses_saved_import_codes_and_only_shared_spotify_sessions(env, monkeypatch):
+    album = release("album", "Album", ("One", "Two", "Three", "Four"))
+    singles = [release(f"single-{i}", track.title, (track.title,), "single") for i, track in enumerate(album.tracks, 1)]
+    for i, (track, single) in enumerate(zip(album.tracks, singles, strict=True), 1):
+        track.isrc = f"USABC190000{i}"
+        ident = f"{i:022d}"
+        single.tracks[0].id = ident
+        single.tracks[0].ref = f"sp:{ident}"
+    local, remote, conflict, unavailable = singles
+    async with session_scope() as s:
+        user = await s.scalar(select(User).where(User.is_admin))
+        connection = await integrations.save(s, provider="spotify", owner_id=user.id, subject="listener",
+                                             secret="session-for-test", shared=False)
+        imp = Import(user_id=user.id, source="spotify", method="account", status="done")
+        s.add(imp)
+        await s.flush()
+        collection = ImportCollection(import_id=imp.id, kind="likes", external_id="likes", title="Likes")
+        s.add(collection)
+        await s.flush()
+        catalog_track = local.tracks[0].model_copy(update={"isrc": album.tracks[0].isrc})
+        s.add(ImportItem(import_id=imp.id, collection_id=collection.id, external_id=catalog_track.id,
+                         raw_json={"catalog": catalog_track.model_dump(mode="json")}, status="done"))
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        records = [album, *singles]
+        await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
+        await editions.offer_for_artist(s, who.id)
+        await spotify_isrc.request(s)
+        await spotify_isrc.request(s)
+        [job] = await s.scalars(select(Job).where(Job.kind == spotify_isrc.JOB))
+        assert job.status == "queued"
+        job.status = "running"
+
+    requests = []
+
+    async def get_codes(secret, ids):
+        assert secret == "session-for-test"
+        requests.append(ids)
+        return {remote.tracks[0].id: album.tracks[1].isrc, conflict.tracks[0].id: "USABC1999999"}
+
+    monkeypatch.setattr(spotify_isrc.spotify_session, "recording_isrcs", get_codes)
+    await spotify_isrc.check(job)
+    assert not requests
+    await queue._finish(job.id, ok=True)
+    async with session_scope() as s:
+        assert (await registry.by_address(s, local.ref)).edition_of_id is not None
+        assert (await registry.by_address(s, remote.ref)).edition_of_id is None
+    response = await env["client"].patch(f"/api/integrations/{connection.id}", json={"shared": True})
+    assert response.status_code == 200, response.text
+    async with session_scope() as s:
+        [job] = await s.scalars(select(Job).where(Job.kind == spotify_isrc.JOB, Job.status == "queued"))
+        job.status = "running"
+
+    await spotify_isrc.check(job)
+    await spotify_isrc.check(job)
+    assert len(requests) == 1 and set(requests[0]) == {item.tracks[0].id for item in (remote, conflict, unavailable)}
+    async with session_scope() as s:
+        root = await registry.by_address(s, album.ref)
+        assert (await registry.by_address(s, remote.ref)).edition_of_id == root.id
+        assert (await registry.by_address(s, conflict.ref)).edition_of_id is None
+        assert {p.show_json["source_edition"]["title"] for p in await s.scalars(select(TidyProposal).where(
+            TidyProposal.kind == "album_edition", TidyProposal.state == "open",
+        ))} == {unavailable.title}
+        assert (await s.get(CatalogReleaseRef, remote.ref)).album_json["tracks"][0]["isrc"] is None
 
 
 async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env, monkeypatch):

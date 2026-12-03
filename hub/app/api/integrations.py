@@ -119,6 +119,10 @@ async def change_access(connection_id: int, body: ConnectIn, user: User = Depend
     if row.provider not in integrations.SHAREABLE or row.owner_user_id != user.id:
         raise HTTPException(409, "Доступ к этому подключению изменить нельзя")
     row.shared = body.shared
+    if row.provider == "spotify" and row.shared:
+        from app.tidy import spotify_isrc
+
+        await spotify_isrc.request(s)
     return _out(row, user)
 
 
@@ -269,6 +273,10 @@ async def spotify_callback(request: Request, state: str = Query(default="", max_
         await integrations.save(s, provider="spotify", owner_id=current.owner_user_id, subject=identity["subject"],
                                 account=identity["subject"], plan=identity["plan"], shared=current.shared,
                                 secret=identity["credential"])
+        if current.shared:
+            from app.tidy import spotify_isrc
+
+            await spotify_isrc.request(s)
     current.stage, current.payload = ("connected" if identity else "failed"), {}
     message = "Spotify подключён" if identity else "Вход в Spotify не завершился"
     return HTMLResponse(

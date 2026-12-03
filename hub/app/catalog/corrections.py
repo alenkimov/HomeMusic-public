@@ -194,7 +194,7 @@ def _out(row: CatalogCorrection) -> CatalogCorrectionOut:
     return CatalogCorrectionOut.model_validate(row, from_attributes=True)
 
 
-def _candidate(ref: str, field: Literal["edition_date", "track_title"], before: str, value: str, reason: str,
+def _candidate(ref: str, field: Literal["edition_date", "track_title", "isrc"], before: str, value: str, reason: str,
                source: str, url: str, audio_ref: str | None = None, *, by: str = "rule", original_date: str | None = None) -> dict:
     return {"ref": ref, "field": field, "before": before, "value": value, "reason": reason, "source": source,
             "url": url, "audio_ref": audio_ref, "original_date": original_date, "created_at": utcnow(), "by": by}
@@ -207,6 +207,11 @@ async def _write(s: AsyncSession, rows: list[dict]) -> list[tuple[str, str]]:
     result = await s.execute(stmt.on_conflict_do_nothing().returning(CatalogCorrection.ref, CatalogCorrection.field),
                              list({(row["ref"], row["field"]): row for row in rows}.values()))
     return [tuple(row) for row in result]
+
+
+async def remember_spotify_isrcs(s: AsyncSession, codes: dict[str, str]) -> None:
+    await _write(s, [_candidate(ref, "isrc", "", code, "ISRC получен от Spotify для этой записи.",
+                               "spotify", f"https://open.spotify.com/track/{ref[3:]}") for ref, code in codes.items()])
 
 
 async def observe_dates(s: AsyncSession, albums: Iterable[CatalogAlbum]) -> None:
@@ -299,10 +304,13 @@ async def _get(s: AsyncSession, refs: Iterable[str], *, active: bool = True) -> 
     return out
 
 
-def _track(track: CatalogTrack, row: CatalogCorrection | None) -> CatalogTrack:
+def _track(track: CatalogTrack, row: CatalogCorrection | None, code: CatalogCorrection | None = None) -> CatalogTrack:
+    update = {}
     if row and track.title in (row.before, row.value):
-        return track.model_copy(update={"title": row.value, "verified_audio_ref": row.audio_ref, "corrections": [_out(row)]})
-    return track
+        update.update(title=row.value, verified_audio_ref=row.audio_ref, corrections=[_out(row)])
+    if code and track.source == "sp" and not clean_isrc(track.isrc):
+        update["isrc"] = code.value
+    return track.model_copy(update=update) if update else track
 
 
 async def tracks(s: AsyncSession, source: Iterable[CatalogTrack]) -> list[CatalogTrack]:
@@ -355,6 +363,6 @@ async def albums(s: AsyncSession, source: Iterable[CatalogAlbum]) -> list[Catalo
                 numbers = [int(part) if part.isdecimal() else None for part in parts] + [None, None]
                 data["original_release"] = ReleaseDate(year=numbers[0], month=numbers[1], day=numbers[2])
         if album.tracks is not None:
-            data["tracks"] = [_track(t, edits.get((t.ref, "track_title"))) for t in album.tracks]
+            data["tracks"] = [_track(t, edits.get((t.ref, "track_title")), edits.get((t.ref, "isrc"))) for t in album.tracks]
         out.append(album.model_copy(update=data) if data else album)
     return out
