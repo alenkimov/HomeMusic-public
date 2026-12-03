@@ -29,7 +29,6 @@ COPY hub/pyproject.toml hub/uv.lock ./
 # uv's cache is kept between builds (BuildKit): a new uv.lock downloads only what changed
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
 COPY hub/ ./
-RUN --mount=type=cache,target=/root/.cache/uv rm -rf /app/.venv /app/data && uv sync --frozen --no-dev
 COPY --from=web /src/hub/app/static /app/app/static
 # the version and «Что нового» (app/version.py), and what was built: the commit (`HM_COMMIT`, given by
 # scripts/update-server.ps1) and when — last, so that a new commit rebuilds this layer only
