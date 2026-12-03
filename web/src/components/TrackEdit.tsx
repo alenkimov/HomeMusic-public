@@ -98,20 +98,15 @@ function Window({ track }: { track: EditedTrack }) {
               <VersionBadge label={version} />
             </div>
           </Field>
-          {info.from_catalog ? (
-            <p className="flex items-start gap-1.5 text-[13px] text-muted">
-              <Icon name="lock" size={14} className="mt-0.5 shrink-0" />
-              <span><span className="text-fg">{info.artist}</span> — исполнитель из каталога: его переименовывают на его странице, и так изменится вся его музыка.</span>
-            </p>
-          ) : (
-            <button type="button" onClick={() => setArtists(true)} className="flex min-h-14 w-full items-center gap-3 rounded-xl bg-raised px-3.5 py-2 text-left hover:bg-fg/10">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[14px] font-semibold">Исполнители: {info.artist}</span>
-                <span className="block text-[12px] text-muted">меняются в отдельном окне «Исполнители»</span>
+          <button type="button" onClick={() => setArtists(true)} className="flex min-h-14 w-full items-center gap-3 rounded-xl bg-raised px-3.5 py-2 text-left hover:bg-fg/10">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[14px] font-semibold">Исполнители: {info.artist}</span>
+              <span className="block text-[12px] text-muted">
+                {info.from_catalog ? 'из каталога — к ним можно добавить соавтора или гостя' : 'меняются в отдельном окне «Исполнители»'}
               </span>
-              <Icon name="chevron" size={18} className="text-muted" />
-            </button>
-          )}
+            </span>
+            <Icon name="chevron" size={18} className="text-muted" />
+          </button>
           {fromCatalog && (
             <p className="text-[13px] text-muted">
               В каталоге: «<TrackTitle title={info.catalog_title} label={version ?? null} />»{info.catalog_artist && info.catalog_artist !== info.artist ? ` — ${info.catalog_artist}` : ''} ·{' '}

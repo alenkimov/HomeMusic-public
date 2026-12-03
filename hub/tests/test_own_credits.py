@@ -96,3 +96,30 @@ async def test_an_album_of_one_s_own_opened_by_its_address_is_one_s_own(env):
     assert (await c.get(f"/api/catalog/album/lib:{album_id}")).status_code == 200  # the registry keeps a release of it
     info = (await c.get("/api/library/album-edit", params={"ref": f"lib:{album_id}"})).json()
     assert (info["album_id"], info["from_catalog"]) == (album_id, False)
+
+
+async def test_a_catalog_s_song_keeps_its_artists_and_takes_a_co_author_beside_them(env, monkeypatch):
+    """«Function» of 6 SENZ, produced by TOPE2DIE (the catalog says only «[Prod. TOPE2DIE]»): TOPE2DIE is added; the
+    catalog's 6 SENZ is not taken away nor put after."""
+    from app.catalog.models import CatalogTrack
+    from app.mixes import resolve
+
+    cat = CatalogTrack(ref="sp:fn", source="sp", id="fn", title="Function", artist="6 SENZ", artists=["6 SENZ"], duration_s=120)
+
+    async def catalog_track(ref):
+        return cat if ref == "sp:fn" else None
+
+    monkeypatch.setattr(resolve, "catalog_track", catalog_track)
+    c = env["client"]
+    tid = (await c.get("/api/library/track-edit", params={"ref": "sp:fn"})).json()["track_id"]
+    got = (await c.get(f"/api/library/tracks/{tid}/artists")).json()
+    senz = got["artists"][0]["id"]
+    assert got["fixed"] == [senz]
+    r = await c.put(f"/api/library/tracks/{tid}/artists", json={"artists": [{"name": "TOPE2DIE"}]})
+    assert r.status_code == 409  # the catalog's one taken away
+    r = await c.put(f"/api/library/tracks/{tid}/artists", json={"artists": [{"name": "TOPE2DIE"}, {"id": senz}]})
+    assert r.status_code == 409  # nor put after
+    r = await c.put(f"/api/library/tracks/{tid}/artists", json={"artists": [{"id": senz}, {"name": "TOPE2DIE"}]})
+    assert r.status_code == 200, r.text
+    assert [a["name"] for a in r.json()["artists"]] == ["6 SENZ", "TOPE2DIE"]
+    assert (await c.get("/api/library/track-edit", params={"track_id": tid})).json()["artist"] == "6 SENZ, TOPE2DIE"

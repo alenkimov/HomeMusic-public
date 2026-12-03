@@ -192,8 +192,8 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
     },
     tidy && { icon: 'sparkle', label: `Исправить: ${KIND_TITLE[tidy.kind].toLowerCase()}`, onSelect: () => navigate(tidyPath(tidy)) },
     known && { icon: 'edit', label: 'Переименовать', shortcut: 'F2', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
-    // a track of one's own (no catalog's record): who it is by is the person's to say
-    track.library_track_id && track.ref?.startsWith('lib:') && { icon: 'user', label: 'Исполнители…', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id, artists: true }) },
+    // who a track of the library is by: one's own — the person's to say; a catalog's — the catalog's, others added
+    track.library_track_id && { icon: 'user', label: 'Исполнители…', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id, artists: true }) },
     (track.library_track_id || track.nd_song_id || /^(dz|ym):/.test(track.ref ?? '')) && { icon: 'image', label: 'Сменить обложку', onSelect: () => editTrackArtwork({ ...track, src: track.listen?.cover_url ?? track.cover }) },
     trackId != null && albumMembership?.can_change && { icon: 'disc', label: 'Привязать к альбому', onSelect: () => onAlbum(trackId) },
     trackId != null && albumMembership?.can_change && albumMembership.album_id != null && {

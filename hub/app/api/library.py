@@ -502,10 +502,19 @@ async def set_album_artists(album_id: int, body: AlbumArtistsIn, user: User = De
 
 async def _own_track(s: AsyncSession, user: User, track_id: int) -> Track:
     t = await _track(s, track_id)
-    if edits.from_catalog(t):
-        raise HTTPException(409, edits.ARTIST_FIXED)
     await access.need_own_track(s, user, t.id)
     return t
+
+
+async def _catalog_artists(s: AsyncSession, t: Track) -> list[int]:
+    """Who the catalog says a song of a catalog is by: they stay its artists, first and in the catalog's order —
+    one may only be added beside them (a co-author, a guest the catalog left in «[Prod. …]»)."""
+    if not edits.from_catalog(t):
+        return []
+    from app.library import artists
+
+    _, theirs = await artists.credits(s, edits.catalog_artist(t) or t.artist, artists.refs_of(t.catalog))
+    return list(dict.fromkeys(a.id for a in theirs))
 
 
 async def _track_artists_out(s: AsyncSession, t: Track) -> TrackArtistsOut:
@@ -513,7 +522,8 @@ async def _track_artists_out(s: AsyncSession, t: Track) -> TrackArtistsOut:
     album = await s.get(Album, t.album_id) if t.album_id else None
     return TrackArtistsOut(track_id=t.id, title=t.title, album_title=album.title if album else None,
                            artists=[ArtistShownOut(id=x.id, name=x.name) for x in main],
-                           feat=[ArtistShownOut(id=x.id, name=x.name) for x in feat])
+                           feat=[ArtistShownOut(id=x.id, name=x.name) for x in feat],
+                           fixed=await _catalog_artists(s, t))
 
 
 @router.get("/api/library/tracks/{track_id}/artists", response_model=TrackArtistsOut)
@@ -534,6 +544,9 @@ async def set_track_artists(track_id: int, body: TrackArtistsIn, user: User = De
         feat = await edits.picked(s, [x.model_dump() for x in body.feat]) if body.feat else []
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    fixed = await _catalog_artists(s, t)
+    if [a.id for a in main[:len(fixed)]] != fixed:
+        raise HTTPException(409, "Исполнителей из каталога не убрать и не переставить — к ним можно только добавить")
     await edits.set_track_artists(s, user, t, main, feat)
     await check_recordings(s, {t.id})
     await _after_edit(s, user, t.album_id)

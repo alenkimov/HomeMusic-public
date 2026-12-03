@@ -2320,6 +2320,8 @@ export interface TrackArtistsOut {
   artists: { id: number; name: string }[];
   /** the guests: after «feat.» */
   feat: { id: number; name: string }[];
+  /** a song of a catalog: the catalog's artists — kept, first; others may be added beside them */
+  fixed: number[];
 }
 
 /** A picture an album or a track has been met with: where (the places of one picture), how large; ★ the main one. */

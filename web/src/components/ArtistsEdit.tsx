@@ -22,7 +22,7 @@ function changed() {
 }
 
 /** A list of the artists picked: moved up and down (the first is whose it is), taken away. */
-function Picked({ rows, onChange, label, first }: { rows: Row[]; onChange: (rows: Row[]) => void; label: string; first?: string }) {
+function Picked({ rows, onChange, label, first, fixed = [] }: { rows: Row[]; onChange: (rows: Row[]) => void; label: string; first?: string; fixed?: number[] }) {
   if (!rows.length) return null;
   const move = (i: number, by: number) => {
     const next = [...rows];
@@ -33,28 +33,39 @@ function Picked({ rows, onChange, label, first }: { rows: Row[]; onChange: (rows
   const small = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-dim hover:bg-fg/10 hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent';
   return (
     <ul aria-label={label} className="overflow-hidden rounded-xl bg-raised">
-      {rows.map((r, i) => (
+      {rows.map((r, i) => {
+        // the catalog's own: kept, first, in its order — what is added goes after them
+        const kept = !!r.id && fixed.includes(r.id);
+        const top = rows.filter((x) => x.id && fixed.includes(x.id)).length;
+        return (
         <li key={r.key} className="flex min-h-14 items-center gap-2 border-line px-2 [&+&]:border-t">
+          {kept ? (
+            <span className="flex w-9 shrink-0 justify-center text-dim" title="Из каталога: не убрать и не переставить"><Icon name="lock" size={14} /></span>
+          ) : (
           <span className="flex shrink-0 flex-col">
-            <button type="button" className={cx(small, '!h-6')} disabled={i === 0} aria-label={`Выше: ${r.name}`} onClick={() => move(i, -1)}>
+            <button type="button" className={cx(small, '!h-6')} disabled={i <= top} aria-label={`Выше: ${r.name}`} onClick={() => move(i, -1)}>
               <Icon name="chevron" size={14} className="-rotate-90" />
             </button>
             <button type="button" className={cx(small, '!h-6')} disabled={i === rows.length - 1} aria-label={`Ниже: ${r.name}`} onClick={() => move(i, 1)}>
               <Icon name="chevron" size={14} className="rotate-90" />
             </button>
           </span>
+          )}
           {r.id ? <Face id={r.id} /> : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fg/10 text-muted"><Icon name="user" size={18} /></span>}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[15px] font-semibold">{r.name}</span>
             <span className={cx('block text-[12px]', r.id ? 'text-dim' : 'text-warn')}>
-              {r.id ? (i === 0 && first ? first : 'в Хабе') : 'новый — Хаб его ещё не знал'}
+              {kept ? 'из каталога' : r.id ? (i === 0 && first ? first : 'в Хабе') : 'новый — Хаб его ещё не знал'}
             </span>
           </span>
-          <button type="button" className={small} aria-label={`Убрать: ${r.name}`} title="Убрать" onClick={() => onChange(rows.filter((x) => x.key !== r.key))}>
-            <Icon name="x" size={14} />
-          </button>
+          {kept ? <span className="w-9 shrink-0" /> : (
+            <button type="button" className={small} aria-label={`Убрать: ${r.name}`} title="Убрать" onClick={() => onChange(rows.filter((x) => x.key !== r.key))}>
+              <Icon name="x" size={14} />
+            </button>
+          )}
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }
@@ -194,10 +205,11 @@ export function TrackArtists({ trackId, onClose }: { trackId: number; onClose: (
         <div className="flex justify-center py-10"><Spinner className="text-accent" /></div>
       ) : (
         <div className="space-y-3.5">
-          <p className="text-[13px] text-muted">«{res.data.title}» · свой трек{res.data.album_title ? ` из альбома «${res.data.album_title}»` : ''}</p>
+          <p className="text-[13px] text-muted">«{res.data.title}»{res.data.fixed.length ? '' : ' · свой трек'}{res.data.album_title ? ` из альбома «${res.data.album_title}»` : ''}</p>
           <section>
             <h3 className={heading}>Исполнители</h3>
-            {shownMain.length ? <Picked rows={shownMain} onChange={setMain} label="Исполнители" /> : <p className="text-[13px] text-warn">Нужен хотя бы один исполнитель</p>}
+            {shownMain.length ? <Picked rows={shownMain} onChange={setMain} label="Исполнители" fixed={res.data.fixed} /> : <p className="text-[13px] text-warn">Нужен хотя бы один исполнитель</p>}
+            {res.data.fixed.length > 0 && <p className="pt-1.5 text-[12px] text-dim">Исполнители из каталога закреплены. К ним можно добавить соавтора или гостя — например, того, кто указан только в «[Prod. …]».</p>}
           </section>
           {shownFeat.length > 0 && (
             <section>

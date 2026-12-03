@@ -427,6 +427,7 @@ class TrackArtistsOut(BaseModel):
     album_title: str | None = None
     artists: list[ArtistShownOut]
     feat: list[ArtistShownOut]  # the guests: after «feat.» in its line
+    fixed: list[int] = []  # a song of a catalog: the catalog's artists — kept, first; others may be added
 
 
 class TrackArtistsIn(BaseModel):
