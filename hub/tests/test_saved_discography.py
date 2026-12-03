@@ -155,6 +155,8 @@ async def test_discography_changes_coalesce_and_only_recheck_related_releases(en
 
     async with session_scope() as s:
         await artists.who(s, PROFILE.name, PROFILE.ref)
+        # the Deluxe editions are sure: asked, not joined by themselves, so the questions stay to be looked at
+        await autopilot.set_trust(s, autopilot.Trust(levels={autopilot.ALBUM_ATTACHMENTS: "ask"}))
     await save(original, deluxe, spare, spare_deluxe)
     first = await claim()
     await editions.check_refresh(first)
@@ -223,7 +225,8 @@ async def test_tidy_offers_only_clear_editions_and_merges_using_saved_releases(e
     assert r.status_code == 200, r.text
     proposed = {p["was"]: p for p in r.json()}
     assert set(proposed) == {"Album (Deluxe Edition)", "Song Sped Up", "Song (Slowed + Reverb)"}
-    assert all(not p["sure"] and p["kind"] == "album_edition" for p in proposed.values())
+    assert all(p["kind"] == "album_edition" for p in proposed.values())
+    assert {was for was, p in proposed.items() if p["sure"]} == {"Album (Deluxe Edition)"}
     slow = proposed["Song (Slowed + Reverb)"]["id"]
     assert (await c.post(f"/api/tidy/proposals/{slow}/reject")).status_code == 200
     fast = proposed["Song Sped Up"]["id"]
@@ -581,3 +584,26 @@ async def test_attachment_is_proved_by_any_catalog_copy_and_asks_a_person_when_s
         assert p.state == "open" and not p.sure and not p.show_json["spotify_isrc_refs"]
     asked = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
     assert other_id in {p["id"] for p in asked}
+
+
+async def test_a_deluxe_whose_every_track_has_one_pair_joins_its_album_by_itself_with_its_bonus_tracks(env, monkeypatch):
+    album = release("plain", "Album", ("One", "Two", "Three"))
+    deluxe = release("plain-deluxe", "Album (Deluxe)", ("One", "Two", "Three", "Bonus", "Two Remix"))
+    other = release("other", "Other", ("One", "Two"))
+    twice = release("other-deluxe", "Other (Deluxe)", ("One", "Two", "Two"))  # «Two» could be either
+    records = [album, deluxe, other, twice]
+    async with session_scope() as s:
+        await artists.who(s, PROFILE.name, PROFILE.ref)
+        await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
+    assert (await scan.run())["done"] >= 1
+    monkeypatch.setattr(svc, "spotify", None)
+    async with session_scope() as s:
+        root = (await registry.by_address(s, album.ref)).id
+        assert (await registry.by_address(s, deluxe.ref)).edition_of_id == root
+        assert (await registry.by_address(s, twice.ref)).edition_of_id is None
+        [asked] = await s.scalars(select(TidyProposal).where(TidyProposal.state == "open"))
+        assert asked.show_json["source_edition"]["title"] == twice.title and not asked.sure
+        [done] = await s.scalars(select(TidyProposal).where(TidyProposal.state == "accepted"))
+        assert done.auto and done.show_json["confirmed_edition"]
+    page = (await env["client"].get(f"/api/catalog/album/{root}")).json()
+    assert [t["title"] for t in page["tracks"]] == ["One", "Two", "Three", "Bonus", "Two Remix"]

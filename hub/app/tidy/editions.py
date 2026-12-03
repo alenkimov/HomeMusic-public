@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import corrections, namesakes, registry, release_links, release_matches
-from app.catalog.identity import edition_pairs, edition_version
+from app.catalog.identity import edition_pairs, edition_version, edition_weight
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.db import session_scope
 from app.jobs.queue import enqueue, handler
@@ -159,6 +159,25 @@ def evidence(target: CatalogAlbum, source: CatalogAlbum) -> str | None:
                          and left[0].explicit != right[0].explicit)):
             return f"Синглы с одной песней · оригинал и {source_kind}"
     return None
+
+
+def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum) -> bool:
+    """A Deluxe edition put with its album by itself: every track of the album has its one recording in the Deluxe,
+    in the album's order, and nothing else there could be it — no track of the album is alike two of the Deluxe, no
+    track of the Deluxe alike two of the album (a song twice is a person's to look at). The Deluxe's other tracks
+    are its bonus tracks: the edition keeps them."""
+    if not evidence(target, source) or not DELUXE.search(source.title):
+        return False
+    left, right = _tracklist(target), _tracklist(source)
+    pairs = edition_pairs(left, right)
+    if len(pairs) != len(left):
+        return False
+    weights = [[edition_weight(a, b) for b in right] for a in left]
+    return all(sum(1 for w in weights[i] if w) == 1 and sum(1 for row in weights if row[j]) == 1 for i, j in pairs)
+
+
+def _sure(show: dict) -> bool:
+    return (show["confirmed_attachment"] or show.get("confirmed_edition", False)) and not show.get("manual_review", False)
 
 
 def _part(album: CatalogAlbum, ident: int) -> dict:
@@ -345,6 +364,8 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
             show = {"source_edition": _part(album, ident), "target_edition": _part(target, target_id),
                     "attachment": attached is not None, "edition_warning": warning,
                     "confirmed_attachment": proof.confirmed and not warning,
+                    "confirmed_edition": not attached and not warning and any(
+                        deluxe_confirmed(a, b) for a in records[target_id] for b in records[ident]),
                     "spotify_isrc_refs": sorted(proof.missing_spotify_refs) if not warning else []}
             proposals.append((ident, target_id, reason, show))
     return subjects, proposals
@@ -388,11 +409,11 @@ async def _offer(s: AsyncSession, artist_id: int, records: dict[int, list[Catalo
             if proposal.show_json.get("manual_review"):
                 show["manual_review"] = True
             proposal.show_json, proposal.why, proposal.was_json = show, reason, before
-            proposal.sure = show["confirmed_attachment"] and not show.get("manual_review", False)
+            proposal.sure = _sure(show)
             continue
         count += await kinds.offer(s, kind="album_edition", subject_type="release", subject_id=ident,
                                    was=before, to={"into": target_id}, show=show, by="rule",
-                                   sure=show["confirmed_attachment"], why=reason)
+                                   sure=_sure(show), why=reason)
     for proposal in opened.values():
         await s.delete(proposal)
     return count
@@ -428,12 +449,11 @@ async def now(s: AsyncSession, proposal: TidyProposal) -> dict | None:
 
 
 async def still_confirmed(s: AsyncSession, proposal: TidyProposal) -> bool:
-    if not proposal.sure or not proposal.was_json.get("attachment") or proposal.show_json.get("manual_review"):
+    if not proposal.sure or proposal.show_json.get("manual_review"):
         return False
     records = await _records(s, proposal.was_json["artist_id"])
     _, proposals = await plan(s, records, affected={proposal.subject_id})
-    return any(target == proposal.to_json["into"] and show["confirmed_attachment"]
-               for _, target, _, show in proposals)
+    return any(target == proposal.to_json["into"] and _sure(show) for _, target, _, show in proposals)
 
 
 async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: After, skip: frozenset[str], *,
@@ -445,7 +465,7 @@ async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: Afte
 
     try:
         target, undo = await merge_release_editions(s, user, proposal.to_json["into"], proposal.subject_id,
-                                                   require_confirmed_attachment=automatic)
+                                                   require_confirmed_attachment=automatic and bool(proposal.was_json.get("attachment")))
     except HTTPException as error:
         if automatic and error.status_code in (403, 404, 422):
             raise NeedsReview(str(error.detail)) from error
