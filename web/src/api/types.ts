@@ -2109,6 +2109,25 @@ export interface TidyProposalOut {
   checked_at: string | null;
 }
 
+export interface TidyWaitingOut {
+  kind: 'artist' | 'track' | 'release';
+  id: number;
+  title: string;
+  artist?: string | null;
+  cover?: string | null;
+  reason: string;
+}
+
+export interface TidyAlbumEvidence {
+  id: number;
+  title: string;
+  artist: string;
+  cover?: string | null;
+  track_count: number | null;
+  editions: (Omit<TidyEdition, 'source' | 'tracks'> & { tracks: number | null })[];
+  corrections: (CatalogCorrection & { title: string })[];
+}
+
 // --- «Резервные копии» (hub/app/api/backup.py) -----------------------------------------------------------------
 
 export interface BackupOut {

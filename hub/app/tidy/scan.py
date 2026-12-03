@@ -437,7 +437,8 @@ async def _doubles(s: AsyncSession, track_id: int | None = None, *, related_ids:
         sure = kind == "double"
         keep, gone = sorted((a, b), key=lambda i: twins.better(files[i], tracks[i]), reverse=True)
         t, k = tracks[gone], tracks[keep]
-        show = _track_show(t, albums, file=_file_word(files[gone]), keep_title=k.title, keep_file=_file_word(files[keep]),
+        show = _track_show(t, albums, title=facts[gone].title, file=_file_word(files[gone]),
+                           keep_title=facts[keep].title, keep_file=_file_word(files[keep]),
                            album=albums[t.album_id].title if t.album_id in albums else None,
                            keep_album=albums[k.album_id].title if k.album_id in albums else None,
                            likeness=round(evidence.sound * 100) if evidence.sound is not None else None)

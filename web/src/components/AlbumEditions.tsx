@@ -65,14 +65,22 @@ function EditionTracks({ tracks }: { tracks: AlbumEditionTrack[] }) {
   </ol> : <p className="mt-2 text-sm text-muted">Треклист недоступен</p>;
 }
 
-export function EditionPreview({ release, compareWith }: { release: string; compareWith?: number }) {
+export function EditionPreview({ release, compareWith, label = 'Треклист' }: { release: string; compareWith?: number; label?: string }) {
   const [open, setOpen] = useState(false);
   const res = useAsync((signal) => api.albumEditions(release, signal, compareWith), [release, compareWith], open);
+  const reference = useAsync((signal) => api.albumEditions(String(compareWith), signal), [compareWith], open && compareWith != null);
   const edition = res.data?.find((row) => String(row.release_id) === release) ?? res.data?.[0];
-  return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary className="w-fit cursor-pointer py-1 text-xs text-muted hover:text-fg">Треклист</summary>
-    {!open ? null : res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} />
-      : edition ? <EditionTracks tracks={edition.tracks} /> : <Loading />}
+  const original = reference.data?.find((row) => row.release_id === compareWith) ?? reference.data?.[0];
+  const error = res.error || reference.error;
+  return <details className={open && compareWith != null ? 'basis-full' : undefined} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="w-fit cursor-pointer py-1 text-xs text-muted hover:text-fg">{label}</summary>
+    {!open ? null : error ? <ErrorState text={error} onRetry={() => { res.reload(); if (compareWith != null) reference.reload(); }} />
+      : compareWith != null ? edition && original ? <div className="mt-2 grid gap-3 sm:grid-cols-2">
+        {[original, edition].map((row, i) => <section key={`${row.release_id}:${i}`} className="min-w-0 rounded-lg bg-raised/60 p-2">
+          <h4 className="text-xs font-semibold">{row.title}</h4>
+          <EditionTracks tracks={row.tracks} />
+        </section>)}
+      </div> : <Loading /> : edition ? <EditionTracks tracks={edition.tracks} /> : <Loading />}
   </details>;
 }
 

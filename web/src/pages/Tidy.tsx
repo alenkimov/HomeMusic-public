@@ -9,7 +9,7 @@ import { catalogService } from '../components/CatalogSourceMarks';
 import { Icon } from '../components/Icon';
 import { ByMark, KIND_TITLE } from '../components/TidyMark';
 import { ServiceBadge } from '../components/ServiceBadge';
-import { Button, Checkbox, Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, Segmented, cx } from '../components/ui';
+import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, Segmented, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { fmtDuration, fmtWhen, plural, tracksWord } from '../lib/format';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
@@ -20,16 +20,18 @@ import { EDITED_EVENT } from '../lib/trackEdit';
 import { attempt, toast } from '../lib/ui';
 import { AlbumMergeSection } from './AlbumMerge';
 import { ListenCard, ReplaceComparedFile } from './ListenCase';
+import { AlbumEvidencePanel, WaitingForEvidence } from './TidyEvidence';
 import { TwinCard } from './TwinCase';
 
 const SECTIONS: TidySectionId[] = ['names', 'twins', 'versions', 'artists', 'albums', 'lyrics', 'imports'];
 const isSection = (x: string | null): x is TidySectionId => !!x && (SECTIONS as string[]).includes(x);
 /** a tab of the page: one section, or every question at once */
 type Tab = TidySectionId | 'all';
+type View = 'decide' | 'waiting' | 'fixed';
 
 /** What a section looks for, in a line under its tabs. */
 const ABOUT: Record<Tab, string> = {
-  all: 'Всё, в чём Хаб уверен, он делает сам — это в журнале, и всё откатывается. Здесь — только то, где нужен ваш ответ.',
+  all: '',
   names: 'Лишнее в названиях — «(Official Video)», «[Lyrics]», имя исполнителя — и русские названия, записанные латиницей.',
   twins: 'Один человек под двумя именами — с его альбомами и треками. Объединяется всё сразу, по порядку: исполнитель, альбомы, треки. Что не нужно — снимите галочку.',
   versions: 'Другие записи той же песни (Sped Up, Live, Remix…) — связать с оригиналом как версии. Одна запись дважды — объединить в один трек с лучшим файлом.',
@@ -49,43 +51,6 @@ function statusLine(o: TidyOverviewOut): string {
       ? `ИИ: лимит месяца исчерпан (${money(o.ai.spent_usd)} из ${money(o.ai.limit_usd)})`
       : `ИИ за месяц: ${money(o.ai.spent_usd)} из ${money(o.ai.limit_usd)}`;
   return `${checked} · ${ai}`;
-}
-
-/** What was done by itself this week and what waits for an answer: the two tiles on top of the page. */
-function Summary({ o }: { o: TidyOverviewOut }) {
-  return (
-    <div className="grid gap-3 px-4 pt-4 sm:grid-cols-2 lg:px-6">
-      <Link to="/tidy/journal" className="flex flex-col gap-2 rounded-2xl bg-raised/60 p-4 hover:bg-raised">
-        <span className="flex items-center gap-2 text-[14px] text-muted">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-accent/15"><Icon name="check" size={16} className="text-accent" /></span>
-          Сделано само за неделю
-        </span>
-        <span className="text-[34px] font-bold leading-none">{o.done_week}</span>
-        {o.done_areas.length > 0 ? (
-          <span className="flex flex-wrap gap-1.5">
-            {o.done_areas.map((a) => <span key={a.id} className="rounded-full bg-raised px-2.5 py-1 text-[12px]">{a.title} {a.count}</span>)}
-          </span>
-        ) : (
-          <span className="text-[13px] text-dim">Пока ничего — журнал покажет, что сделано</span>
-        )}
-        {o.to_check > 0 && (
-          <span className="text-[13px] font-semibold text-info">
-            Проверить выборочно: {o.to_check} {plural(o.to_check, ['решение', 'решения', 'решений'])} ИИ ›
-          </span>
-        )}
-      </Link>
-      <div className="flex flex-col gap-2 rounded-2xl bg-raised/60 p-4">
-        <span className="flex items-center gap-2 text-[14px] text-muted">
-          <span className={cx('flex h-7 w-7 items-center justify-center rounded-full', o.total ? 'bg-warn/15' : 'bg-raised')}>
-            <Icon name={o.total ? 'help' : 'check'} size={16} className={o.total ? 'text-warn' : 'text-dim'} />
-          </span>
-          Нужен ваш ответ
-        </span>
-        <span className="text-[34px] font-bold leading-none">{o.total}</span>
-        <span className="text-[13px] text-dim">{statusLine(o)}</span>
-      </div>
-    </div>
-  );
 }
 
 /** A look-through that stopped at its fuse: people took back too much of what a kind did by itself — its sure
@@ -116,6 +81,9 @@ export function TidyPage() {
   const asked = route.query.get('tab');
   // come from a mark on a page (`lib/tidyMarks`): that proposal, lit, and the way back
   const focus = Number(route.query.get('p')) || null;
+  const viewParam = route.query.get('view');
+  const view: View = viewParam === 'waiting' || viewParam === 'fixed' ? viewParam : 'decide';
+  const setView = (value: View) => navigate(value === 'decide' ? '/tidy' : `/tidy?view=${value}`, { replace: true });
   const overview = useAsync((s) => api.tidy(s), [], true, 'tidy');
   const o = overview.data;
   // the tab asked for, else every question at once
@@ -163,9 +131,18 @@ export function TidyPage() {
         overview.error ? <ErrorState text={overview.error} onRetry={() => overview.reload()} /> : <SkeletonRows n={6} />
       ) : (
         <>
-          <Summary o={o} />
+          <div className="px-4 pt-4 lg:px-6">
+            <Segmented<View> label="Состояние проверки" value={view} onChange={setView} options={[
+              { value: 'decide', label: 'Нужно решение', count: o.total || null },
+              { value: 'waiting', label: 'Ждём данных' },
+              { value: 'fixed', label: 'Исправлено' },
+            ]} />
+            <p className="pt-2 text-xs text-muted">{statusLine(o)}</p>
+          </div>
+          {view === 'waiting' && <WaitingForEvidence />}
+          {view === 'fixed' && <TidyHistory applied />}
+          {view === 'decide' && <>
           <Fused o={o} />
-          <h2 className="px-4 pt-6 text-[18px] font-bold lg:px-6">Вопросы</h2>
           <div className="px-4 pt-3 lg:px-6">
             <Segmented<Tab>
               label="Какие вопросы"
@@ -190,6 +167,7 @@ export function TidyPage() {
               onChange={() => overview.reload(true)}
           />
           {section === 'albums' && <AlbumMergeSection onChange={() => overview.reload(true)} />}
+          </>}
         </>
       )}
     </div>
@@ -273,26 +251,22 @@ function proposalCards(proposals: TidyProposalOut[]) {
   return cards;
 }
 
-function EditionProposalCard({ proposals, lit, working, locked, onDecide }: {
+function EditionProposalCard({ proposals, lit, busy, onDecide }: {
   proposals: TidyProposalOut[];
   lit: boolean;
-  working: boolean;
-  locked: boolean;
+  busy: number | 'sure' | null;
   onDecide: (proposals: TidyProposalOut[], what: TidyDecision) => void;
 }) {
-  const [picked, setPicked] = useState<Record<number, boolean>>({});
   const target = proposals[0].show.target_edition!;
-  const chosen = (proposal: TidyProposalOut) => picked[proposal.id] ?? !proposal.show.edition_warning;
-  const selected = proposals.filter((proposal) => proposal.state === 'open' && chosen(proposal));
   return <section className={cx('rounded-2xl bg-surface p-3 sm:p-4', lit && 'ring-2 ring-info')}>
+    <h3 className="mb-2 text-base font-semibold">{proposals.every((p) => p.show.attachment) ? 'Добавить релиз к альбому?' : 'Связать издания?'}</h3>
     <div className="rounded-lg bg-raised p-2">
       <Link to={albumPath({ ref: '', release_id: target.id })} className="flex items-center gap-3 hover:underline">
         <EditionDetails album={{ ...target, count: target.tracks }} />
-        <span className="shrink-0 text-xs text-accent">Основной</span>
+        <span className="shrink-0 text-xs text-muted">Основное издание</span>
       </Link>
       <div className="mt-1 pl-[3.75rem]">
         <EditionSources links={target.links} sources={target.sources} />
-        <EditionPreview release={String(target.id)} />
       </div>
     </div>
     <ul className="mt-2 divide-y divide-line">
@@ -300,9 +274,6 @@ function EditionProposalCard({ proposals, lit, working, locked, onDecide }: {
         const edition = proposal.show.source_edition!;
         return <li key={proposal.id} className="py-2">
           <div className="flex items-center gap-2 sm:gap-3">
-            {proposal.state === 'open' && <Checkbox checked={chosen(proposal)} disabled={locked}
-              label={`Выбрать «${edition.title}» · ${tracksWord(edition.tracks)}`}
-              onChange={(value) => setPicked((prev) => ({ ...prev, [proposal.id]: value }))} />}
             <Link to={albumPath({ ref: '', release_id: edition.id })} className="flex min-w-0 flex-1 items-center gap-3 hover:underline">
               <EditionDetails album={{ ...edition, count: edition.tracks }} />
             </Link>
@@ -311,13 +282,19 @@ function EditionProposalCard({ proposals, lit, working, locked, onDecide }: {
             <EditionSources links={edition.links} sources={edition.sources} />
             <p className="text-xs text-muted">{proposal.why}</p>
             {proposal.show.edition_warning && <p className="text-xs text-warn">{proposal.show.edition_warning}</p>}
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <EditionPreview release={String(edition.id)} compareWith={target.id} />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <EditionPreview release={String(edition.id)} compareWith={target.id} label="Сравнить треклисты" />
               {proposal.state === 'open'
-                ? <Button small variant="outline" disabled={locked} onClick={() => onDecide([proposal], 'reject')}>Оставить отдельно</Button>
+                ? <div className="flex flex-wrap gap-2">
+                  <Button small variant="outline" disabled={busy !== null} onClick={() => onDecide([proposal], 'reject')}>Оставить отдельно</Button>
+                  <Button small variant={proposal.show.edition_warning ? 'outline' : 'primary'} busy={busy === proposal.id}
+                    disabled={busy !== null} onClick={() => onDecide([proposal], 'accept')}>
+                    {proposal.show.attachment ? 'Добавить к альбому' : 'Связать издания'}
+                  </Button>
+                </div>
                 : <div className="flex items-center gap-2 text-xs text-muted">
                   <span role="status">{proposal.state === 'accepted' ? (proposal.show.attachment ? 'Добавлено к альбому' : 'Объединено') : proposal.state === 'rejected' ? 'Оставлено отдельно' : 'Отменено'}</span>
-                  <button type="button" disabled={locked} className="min-h-8 px-2 underline"
+                  <button type="button" disabled={busy !== null} className="min-h-8 px-2 underline"
                     onClick={() => onDecide([proposal], proposal.state === 'accepted' ? 'revert' : 'reopen')}>
                     {proposal.state === 'reverted' ? 'Вернуть на рассмотрение' : 'Отменить'}
                   </button>
@@ -327,11 +304,6 @@ function EditionProposalCard({ proposals, lit, working, locked, onDecide }: {
         </li>;
       })}
     </ul>
-    {proposals.some((proposal) => proposal.state === 'open') && <div className="mt-2 flex justify-end">
-      <Button small busy={working} disabled={locked || selected.length === 0} onClick={() => onDecide(selected, 'accept')}>
-        {selected.length > 0 && selected.every((proposal) => proposal.show.attachment) ? 'Добавить к альбому' : 'Объединить выбранные'}
-      </Button>
-    </div>}
   </section>;
 }
 
@@ -358,7 +330,8 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
       try {
         const next = await api.tidyDecide(p.id, what, skip);
         if (next.state === 'accepted' || next.state === 'rejected') dropMark(p.id);
-        setRows((xs) => (xs ?? []).map((x) => (x.id === p.id ? next : x)));
+        setRows((xs) => next.state === 'open' ? (xs ?? []).map((x) => (x.id === p.id ? next : x))
+          : (xs ?? []).filter((x) => x.id !== p.id));
       } catch (e) {
         toast(e instanceof Error ? e.message : 'Не получилось', 'error');
         if ((e as { status?: number }).status === 409) setRows((xs) => (xs ?? []).filter((x) => x.id !== p.id));
@@ -387,7 +360,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
   return (
     <div className="max-w-4xl">
       <div className="flex flex-wrap items-center gap-3 px-4 pt-3 lg:px-6">
-        <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted max-sm:basis-full">{ABOUT[section ?? 'all']}</p>
+        {section && <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted max-sm:basis-full">{ABOUT[section]}</p>}
         {sure > 0 && waiting > 0 && (
           <Button small variant="primary" icon="check" busy={busy === 'sure'} onClick={acceptSure} className="whitespace-nowrap max-sm:w-full">
             Принять уверенные · {waiting}
@@ -398,7 +371,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
         res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={5} />
       ) : shown.length === 0 ? (
         <Empty icon="check" title={section ? 'Здесь всё в порядке' : 'Вопросов нет'}
-          text={!section ? 'Всё, в чём Хаб уверен, он сделал сам — это в журнале.' : checked ? `Хаб проверил библиотеку ${fmtWhen(checked)} и ничего не нашёл.` : 'Хаб проверяет библиотеку каждую ночь.'} />
+          text={checked ? `Последняя проверка ${fmtWhen(checked)}` : undefined} />
       ) : (
         <>
           <CardsFailed cards={tracks} />
@@ -408,8 +381,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
               const active = group.some((p) => p.id === focus);
               return <li key={proposal.id} ref={active ? lit : undefined}>
                 {proposal.kind === 'album_edition' && proposal.show.target_edition && proposal.show.source_edition
-                  ? <EditionProposalCard proposals={group} lit={active} working={group.some((p) => p.id === busy)}
-                    locked={busy !== null} onDecide={decide} />
+                  ? <EditionProposalCard proposals={group} lit={active} busy={busy} onDecide={decide} />
                   : <ProposalCard p={proposal} lit={active} busy={busy === proposal.id}
                     onDecide={(what, skip) => decide(group, what, skip)} cards={tracks} />}
               </li>;
@@ -958,13 +930,21 @@ function Runs({ canUndo, onUndone }: { canUndo: boolean; onUndone: () => void })
 }
 
 export function TidyJournalPage() {
-  const first = useAsync((s) => api.tidyJournal(undefined, s), []);
+  return <div className="pb-10">
+    <PageHeader title="Журнал" back="/tidy?view=fixed" sub="Наведение порядка" />
+    <TidyHistory />
+  </div>;
+}
+
+function TidyHistory({ applied = false }: { applied?: boolean }) {
+  const first = useAsync((s) => api.tidyJournal(undefined, s, applied), [applied]);
   const trust = useAsync((s) => api.tidyTrust(s), []);
   const [who, setWho] = useState<Who>('all');
   const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
   const [more, setMore] = useState(true);
   const [busy, setBusy] = useState<number | 'more' | null>(null);
   const tracks = useTrackCards(rows);
+  useHubEvent('tidy', () => first.reload(true));
   useEffect(() => {
     if (first.data) {
       setRows(first.data);
@@ -983,7 +963,7 @@ export function TidyJournalPage() {
     const last = rows?.[rows.length - 1];
     if (!last) return;
     setBusy('more');
-    const next = await attempt(() => api.tidyJournal(last.id));
+    const next = await attempt(() => api.tidyJournal(last.id, undefined, applied));
     setBusy(null);
     if (next) {
       setRows((xs) => [...(xs ?? []), ...next]);
@@ -992,12 +972,12 @@ export function TidyJournalPage() {
   };
 
   return (
-    <div className="pb-10">
-      <PageHeader title="Журнал" back="/tidy" sub="Наведение порядка" />
+    <div className="max-w-4xl">
+      {applied && <AlbumEvidencePanel />}
       {!rows ? (
         first.error ? <ErrorState text={first.error} onRetry={() => first.reload()} /> : <SkeletonRows n={6} />
       ) : rows.length === 0 ? (
-        <Empty icon="history" title="Пока ничего не решено" text="Здесь появится всё, что примут или отклонят в «Наведении порядка»." />
+        <Empty icon="history" title={applied ? 'В журнале пока нет применённых правок' : 'Пока ничего не решено'} />
       ) : (
         <div className="max-w-4xl">
           <SpotCheck onChange={() => first.reload(true)} />

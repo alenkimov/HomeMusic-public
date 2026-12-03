@@ -82,6 +82,9 @@ async def test_discography_survives_cache_cleanup_and_provider_outage(env, monke
     assert first.status_code == 200 and first.json()["refreshing"], first.text
     artists_id = first.json()["artist"]["hub_artist_id"]
     assert {a["title"] for a in first.json()["albums"]} == {"Album", "Album Deluxe"}
+    waiting = await c.get("/api/tidy/waiting")
+    assert waiting.status_code == 200, waiting.text
+    assert any(item["kind"] == "artist" and item["id"] == artists_id for item in waiting.json())
     async with session_scope() as s:
         jobs = list(await s.scalars(select(Job).where(Job.kind == discographies.JOB)))
         assert len(jobs) == 1
@@ -214,6 +217,9 @@ async def test_tidy_offers_only_clear_editions_and_merges_using_saved_releases(e
     fast = proposed["Song Sped Up"]["id"]
     r = await c.post(f"/api/tidy/proposals/{fast}/accept")
     assert r.status_code == 200, r.text
+    applied = await c.get("/api/tidy/journal", params={"applied": True})
+    assert applied.status_code == 200, applied.text
+    assert [row["id"] for row in applied.json()] == [fast]
     monkeypatch.setattr(svc, "spotify", None)
     p = await c.get("/api/catalog/album/sp:fast/editions")
     assert p.status_code == 200 and [a["title"] for a in p.json()] == ["Song", "Song Sped Up"], p.text
@@ -312,6 +318,13 @@ async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env,
     tracks = response.json()["tracks"]
     assert len(tracks) == 12
     assert [t["ref"] for t in tracks if t["title"] == "Wanderlust"] == [original.tracks[6].ref, deluxe.tracks[10].ref]
+
+    evidence_page = await c.get("/api/tidy/album-evidence", params={"q": "kiss land"})
+    assert evidence_page.status_code == 200, evidence_page.text
+    linked, = evidence_page.json()
+    assert linked["id"] == root and linked["track_count"] == 12
+    assert [e["title"] for e in linked["editions"]] == [original.title, deluxe.title]
+    assert all(e["sources"] == ["spotify"] for e in linked["editions"])
 
     late_copy = deluxe.model_copy(update={"id": "kiss-copy", "ref": "sp:kiss-copy"})
     async with session_scope() as s:

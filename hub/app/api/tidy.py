@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import case, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import admin_user, current_user
@@ -124,6 +124,25 @@ class TidyProposalOut(BaseModel):
     auto: bool = False
     run_id: int | None = None  # the look-through that did it by itself
     checked_at: datetime | None = None  # done by itself, then looked over and found right
+
+
+class WaitingOut(BaseModel):
+    kind: Literal["artist", "track", "release"]
+    id: int
+    title: str
+    artist: str | None = None
+    cover: str | None = None
+    reason: str
+
+
+class AlbumEvidenceOut(BaseModel):
+    id: int
+    title: str
+    artist: str
+    cover: str | None = None
+    track_count: int | None
+    editions: list[dict[str, Any]]
+    corrections: list[dict[str, Any]]
 
 
 class AcceptSureIn(BaseModel):
@@ -335,8 +354,6 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
     from app.api.library import split_waiting
 
     await _ready(s, user)  # a transfer's matches are counted; what is gone since the last look-through is not
-    from sqlalchemy import case
-
     question = case((TidyProposal.section == "albums", TidyProposal.to_json["into"].as_integer()),
                     else_=TidyProposal.id)
     counts = {sec: (n, sure) for sec, n, sure in (await s.execute(
@@ -372,6 +389,103 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         to_check=to_check)
 
 
+@router.get("/waiting", response_model=list[WaitingOut])
+async def waiting(q: str | None = Query(None, min_length=2, max_length=160), user: User = Depends(current_user),
+                  s: AsyncSession = Depends(get_session, scope="function")):
+    from datetime import timedelta
+
+    from app.catalog import discographies
+    from app.models import Artist, ArtistCatalogRelease, CatalogReleaseRef, Job, Track, TrackFile, utcnow
+    from app.tidy import editions, recordings
+
+    snapshot = CatalogReleaseRef.album_json
+    track_count = case((func.jsonb_typeof(snapshot["tracks"]) == "array", func.jsonb_array_length(snapshot["tracks"])), else_=0)
+    expected = snapshot["nb_tracks"].as_integer()
+    releases = select(CatalogReleaseRef.release_id, snapshot).where(snapshot.is_not(None),
+        or_(track_count == 0, expected > track_count))
+    if q is not None:
+        releases = releases.where(snapshot["title"].as_string().icontains(q, autoescape=True)).order_by(CatalogReleaseRef.release_id.desc())
+    else:
+        releases = releases.join(ArtistCatalogRelease, ArtistCatalogRelease.release_ref == CatalogReleaseRef.ref).where(
+            ArtistCatalogRelease.listed, ArtistCatalogRelease.seen_at >= utcnow() - timedelta(days=1),
+        ).order_by(ArtistCatalogRelease.seen_at.desc())
+    pending = {}
+    for ident, album in await s.execute(releases.limit(30)):
+        known, total = len(album.get("tracks") or []), album.get("nb_tracks")
+        reason = f"Треклист неполный · {known} из {total}" if total else "Треклист недоступен"
+        pending.setdefault(("release", ident), WaitingOut(kind="release", id=ident, title=album["title"], artist=album["artist"],
+            cover=album.get("cover_small_url") or album.get("cover_url"), reason=reason))
+    if q is not None:
+        return list(pending.values())
+
+    queued = (await s.execute(select(Job.kind, Job.status, Job.payload_json).where(
+        Job.status.in_(("queued", "running")), Job.kind.in_((discographies.JOB, editions.JOB, recordings.JOB)),
+    ).order_by((Job.status == "running").desc(), Job.id).limit(60))).all()
+    artists = {a.id: a.name for a in await s.scalars(select(Artist).where(Artist.id.in_(
+        {payload["artist_id"] for kind, _, payload in queued if kind != recordings.JOB})))}
+    tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(
+        {payload["track_id"] for kind, _, payload in queued if kind == recordings.JOB})))}
+    items: dict[tuple[str, int], WaitingOut] = {}
+    for kind, status, payload in queued:
+        running = status == "running"
+        if kind == recordings.JOB:
+            if track := tracks.get(payload["track_id"]):
+                items.setdefault(("track", track.id), WaitingOut(kind="track", id=track.id, title=track.title,
+                    artist=track.artist, cover=(track.catalog or {}).get("cover_small_url"),
+                    reason="Сравниваем записи" if running else "В очереди на сравнение записей"))
+        elif name := artists.get(ident := payload["artist_id"]):
+            reason = (("Загружаем треклисты" if running else "В очереди на обновление дискографии") if kind == discographies.JOB
+                      else ("Сверяем издания" if running else "В очереди на сверку изданий"))
+            items.setdefault(("artist", ident), WaitingOut(kind="artist", id=ident, title=name, reason=reason))
+
+    items.update(pending)
+
+    for track in await s.scalars(select(Track).join(TrackFile).where(
+        TrackFile.main, TrackFile.chroma.is_(None), Track.id.not_in(tracks),
+    ).order_by(TrackFile.id.desc()).limit(30)):
+        items["track", track.id] = WaitingOut(kind="track", id=track.id, title=track.title, artist=track.artist,
+            cover=(track.catalog or {}).get("cover_small_url"), reason="Ждём аудиоотпечаток основного файла")
+    return list(items.values())
+
+
+@router.get("/album-evidence", response_model=list[AlbumEvidenceOut])
+async def album_evidence(q: str = Query(min_length=2, max_length=160), user: User = Depends(current_user),
+                         s: AsyncSession = Depends(get_session, scope="function")):
+    from app.api.catalog import _edition_links, _edition_sources
+    from app.catalog import corrections, registry
+    from app.models import CatalogRelease, CatalogReleaseRef
+
+    parent = func.coalesce(CatalogRelease.edition_of_id, CatalogRelease.id)
+    here = CatalogRelease.album_json["title"].as_string().icontains(q, autoescape=True)
+    aliases = select(CatalogReleaseRef.release_id).where(CatalogReleaseRef.album_json["title"].as_string().icontains(q, autoescape=True))
+    roots = await s.scalars(select(parent).where(CatalogRelease.merged_into_id.is_(None),
+        or_(here, CatalogRelease.id.in_(aliases))).distinct().order_by(parent.desc()).limit(16))
+    out = []
+    for ident in roots:
+        root = await s.get_one(CatalogRelease, ident)
+        if not root.album_json:
+            continue
+        members = [r for r in await registry.editions(s, root) if r.album_json]
+        fixed = await corrections.albums(s, [registry.edition_snapshot(r) for r in members])
+        refs = await registry.edition_refs(s, [r.id for r in members])
+        album = await registry.combined_edition(s, members) if len(members) > 1 else fixed[0]
+        edits = {}
+        for item in fixed:
+            for change in item.corrections:
+                edits[item.ref, change.field] = {"title": item.title, **change.model_dump()}
+            for track in item.tracks or []:
+                for change in track.corrections:
+                    edits[track.ref, change.field] = {"title": track.title, **change.model_dump()}
+        out.append(AlbumEvidenceOut(id=ident, title=album.title, artist=album.artist,
+            cover=album.cover_small_url or album.cover_url, track_count=len(album.tracks) if album.tracks else album.nb_tracks,
+            editions=[{"id": r.id, "title": a.title, "artist": a.artist, "cover": a.cover_small_url or a.cover_url,
+                       "tracks": a.nb_tracks, "date": a.release_date.isoformat() if a.release_date else None,
+                       "sources": _edition_sources(refs.get(r.id, [])),
+                       "links": [link.model_dump() for link in _edition_links(refs.get(r.id, []))]}
+                      for r, a in zip(members, fixed, strict=True)], corrections=list(edits.values())))
+    return sorted(out, key=lambda a: (len(a.editions) == 1, a.title.casefold() != q.casefold(), a.id))
+
+
 @router.get("/proposals", response_model=list[TidyProposalOut])
 async def proposals(section: Section | None = None, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
@@ -398,10 +512,12 @@ async def marks(user: User = Depends(current_user), s: AsyncSession = Depends(ge
 
 @router.get("/journal", response_model=list[TidyProposalOut])
 async def journal(section: Section | None = None, before: int | None = None, limit: int = Query(50, ge=1, le=200),
+                  applied: bool = False,
                   user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """What was decided — accepted, rejected, taken back — the latest decided first; `before`: the page after that
     proposal."""
-    q = select(TidyProposal).where(TidyProposal.state.in_(("accepted", "rejected", "reverted")), _mine(user))
+    states = ("accepted",) if applied else ("accepted", "rejected", "reverted")
+    q = select(TidyProposal).where(TidyProposal.state.in_(states), _mine(user))
     if section:
         q = q.where(TidyProposal.section == section)
     if before and (last := await s.get(TidyProposal, before)) is not None and last.decided_at is not None:

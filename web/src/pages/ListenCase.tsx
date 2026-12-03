@@ -31,7 +31,7 @@ export function ListenCard({ p, track, pair, busy, onDecide, journal, lit, actio
   const playing = useListen((s) => (s.phase === 'playing' || s.phase === 'loading' || s.phase === 'resolving' ? s.track?.ref ?? null : null));
   const position = useListen((s) => s.position);
   const sides: { name: 'A' | 'B'; t?: TrackOut; title?: string; file?: string; album?: string | null }[] = [
-    { name: 'A', t: track, title: p.show.title_now, file: p.show.file, album: p.show.album },
+    { name: 'A', t: track, title: p.show.title || p.show.title_now, file: p.show.file, album: p.show.album },
     { name: 'B', t: pair, title: p.show.keep_title || p.show.title_now, file: p.show.keep_file, album: p.show.keep_album },
   ];
   const refs = new Set(sides.map((x) => x.t?.ref).filter(Boolean));
@@ -45,14 +45,11 @@ export function ListenCard({ p, track, pair, busy, onDecide, journal, lit, actio
   return (
     <article aria-label="Послушайте: одна запись или разные"
       className={cx('rounded-2xl bg-raised/60 p-4 transition sm:p-5', lit && 'bg-ai/10 ring-2 ring-ai', decided && !journal && 'opacity-60')}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="flex items-center gap-1.5 rounded-full bg-info/15 px-2.5 py-1 text-[12px] font-bold text-info">
-          <Icon name="headphones" size={14} />
-          ПОСЛУШАЙТЕ
-        </span>
-        <span className="text-[16px] font-semibold">Это одна запись?</span>
-        {p.why && <span className="text-[13px] text-dim sm:ml-auto">{p.why}</span>}
-      </div>
+      <h3 className="flex items-center gap-2 text-base font-semibold">
+        <Icon name="headphones" size={17} className="shrink-0 text-info" />
+        {decided ? 'Сравнение файлов' : 'Это одна запись?'}
+      </h3>
+      {p.why && <p className="mt-1 break-words text-sm text-muted">{p.why}</p>}
 
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {sides.map((x) => {
@@ -67,9 +64,9 @@ export function ListenCard({ p, track, pair, busy, onDecide, journal, lit, actio
               <Cover src={x.t?.cover_small_url ?? x.t?.cover_url} size={44} />
               <span className="min-w-0 flex-1 basis-28">
                 <span className={cx('block text-[12px] font-bold', on ? 'text-accent' : 'text-muted')}>{x.name}</span>
-                <span className="block truncate text-[15px] font-semibold">{x.t?.title ?? x.title}</span>
+                <span className="block break-words text-[15px] font-semibold">{x.title ?? x.t?.title}</span>
                 <span className="block truncate text-[13px] text-muted">
-                  {[x.album ? `«${x.album}»` : null, x.file].filter(Boolean).join(' · ')}
+                  {[x.t?.artist, x.album ? `«${x.album}»` : null, x.file].filter(Boolean).join(' · ')}
                 </span>
               </span>
               {!decided && !journal && <ReplaceComparedFile track={x.t} busy={busy} />}
@@ -88,15 +85,10 @@ export function ListenCard({ p, track, pair, busy, onDecide, journal, lit, actio
         </div>
       ) : (
         <>
-          <p className="mt-3 text-[13px] text-dim">Переключайтесь между A и B — запись продолжится с того же места, разницу слышно сразу.</p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1 basis-60 text-[13px] text-dim">
-              Одна — останется лучший файл, второй уйдёт в корзину, всё перейдёт на него. Разные — больше не спрошу.
-            </span>
-            <span className="flex gap-2 max-sm:w-full">
-              <Button small variant="outline" disabled={busy} onClick={() => onDecide('reject')} className="max-sm:flex-1">Разные</Button>
-              <Button small variant="primary" busy={busy} onClick={() => onDecide('accept')} className="whitespace-nowrap max-sm:flex-1">Одна запись</Button>
-            </span>
+          <p className="mt-3 text-[13px] text-muted">Если один файл попал не к тому треку, замените его на нужной карточке.</p>
+          <div className="mt-2 flex flex-wrap justify-end gap-2">
+            <Button small variant="outline" disabled={busy} onClick={() => onDecide('reject')} className="max-sm:flex-1">Разные записи</Button>
+            <Button small variant="outline" busy={busy} onClick={() => onDecide('accept')} className="whitespace-nowrap max-sm:flex-1">Объединить дубли</Button>
           </div>
         </>
       )}

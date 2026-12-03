@@ -121,7 +121,9 @@ import type {
   BackupOut,
   TidyLevel,
   TidyOverviewOut,
+  TidyAlbumEvidence,
   TidyProposalOut,
+  TidyWaitingOut,
   TidyProposalSection,
   TidyRunOut,
   TidyTrustOut,
@@ -675,8 +677,11 @@ export const api = {
   listenStorage: (signal?: AbortSignal) =>
     request<{ count: number; bytes: number; keep_days: number; limit_bytes: number }>('GET', '/api/listen/storage', { signal }),
   tidyMarks: (signal?: AbortSignal) => request<TidyProposalOut[]>('GET', '/api/tidy/marks', { signal }),
-  tidyJournal: (before?: number, signal?: AbortSignal) =>
-    request<TidyProposalOut[]>('GET', withQuery('/api/tidy/journal', { before }), { signal }),
+  tidyWaiting: (q: string, signal?: AbortSignal) => request<TidyWaitingOut[]>('GET', withQuery('/api/tidy/waiting', { q: q || undefined }), { signal }),
+  tidyAlbumEvidence: (q: string, signal?: AbortSignal) =>
+    request<TidyAlbumEvidence[]>('GET', withQuery('/api/tidy/album-evidence', { q }), { signal }),
+  tidyJournal: (before?: number, signal?: AbortSignal, applied?: boolean) =>
+    request<TidyProposalOut[]>('GET', withQuery('/api/tidy/journal', { before, applied: applied ? 'true' : undefined }), { signal }),
   /** accept / reject / reopen (a rejection taken back) / revert (what an accepted one did, taken back) */
   /** `skip`: the steps of a case the listener left out (accepting a twin case): «artist», «album:<id>», «track:<id>» */
   tidyDecide: async (id: number, what: TidyDecision, skip?: string[]) => {
