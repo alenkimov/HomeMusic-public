@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import time
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -219,6 +220,22 @@ class LLMClient:
         return usage_of(resp, self.settings)
 
     async def _create(self, **kwargs: Any) -> Any:
+        """A request to the model, its result noted for «Проверка сервисов» (a mode the server does not take is not
+        the server away: not noted)."""
+        from app import checks
+
+        t0 = time.monotonic()
+        try:
+            got = await self._request(**kwargs)
+        except _ModeUnsupported:
+            raise
+        except Exception as e:
+            checks.note("llm.api", False, checks.error_words(e), int((time.monotonic() - t0) * 1000))
+            raise
+        checks.note("llm.api", True, self.model, int((time.monotonic() - t0) * 1000))
+        return got
+
+    async def _request(self, **kwargs: Any) -> Any:
         extra_body = {"usage": {"include": True}} if is_openrouter(self.base_url) else None
         try:
             # no `temperature`: the newer models refuse it (HTTP 400), and the answers are held to a tool's or a

@@ -120,8 +120,11 @@ async def test_the_real_work_is_written_down_and_tells_the_state(env):
     assert hitmoz["state"] == "broken" and hitmoz["nights"][-1] == "broken" and len(hitmoz["nights"]) == 14
     assert body["services"][0]["key"] == "hitmoz"  # the broken first
     assert body["attention"] == 1
-    telegram = next(x for x in body["services"] if x["key"] == "telegram")
-    assert telegram["state"] == "off" and telegram["checks"][0]["off"] == "бот не настроен"
+    keys = {x["key"] for x in body["services"]}
+    assert "telegram" not in keys  # only the version of its library is watched («О сервере»)
+    assert {"lrclib", "netease", "itunes", "listenbrainz", "googletranslate", "llm"} <= keys  # each a service of its own
+    llm = next(x for x in body["services"] if x["key"] == "llm")
+    assert llm["state"] == "off" and llm["checks"][0]["off"] == "ИИ не настроен"
 
 
 @pytest.mark.asyncio
@@ -211,3 +214,24 @@ def test_the_next_night():
     zone = ZoneInfo("Europe/Moscow")
     assert next_night(datetime(2026, 11, 27, 0, 30, tzinfo=UTC), zone) == 30 * 60  # 03:30 in Moscow: half an hour
     assert next_night(datetime(2026, 11, 27, 2, 0, tzinfo=UTC), zone) == 23 * 3600  # 05:00: tomorrow
+
+
+@pytest.mark.asyncio
+async def test_the_translators_and_apple_music_are_known_by_the_real_work(env, monkeypatch):
+    from app import checks
+    from app.lyrics import translate
+
+    async def google(lines, target):
+        raise translate.TranslateError("Google Translate отказывает запросам с этого адреса")
+
+    async def mymemory(lines, target, source):
+        return ["Blood type on the sleeve"]
+
+    monkeypatch.setattr(translate, "google", google)
+    monkeypatch.setattr(translate, "mymemory", mymemory)
+    got, by = await translate.translate(["Группа крови на рукаве"], "en", ["google", "mymemory"])
+    assert (got, by) == (["Blood type on the sleeve"], "mymemory")
+    await checks.flush()
+    rows = {(r.check, r.ok) for r in await _rows()}
+    assert rows == {("translate.google", False), ("translate.mymemory", True)}
+    assert checks.check_of_cache_key("itunes:editions:v1:artist=Queen") == "itunes.editions"

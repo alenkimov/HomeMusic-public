@@ -259,20 +259,72 @@ async def _lyrics(rec: Recorder) -> None:
                                     "plain": "текст без меток времени"}.get(found.kind, found.kind), t0)
 
 
-async def _telegram(rec: Recorder) -> None:
-    from app.config import get_settings
+async def _itunes(rec: Recorder) -> None:
+    from app.catalog.itunes import BASE
     from app.net import make_client
 
     t0 = time.monotonic()
     try:
         async with make_client(timeout=15) as c:
-            r = await c.get(f"https://api.telegram.org/bot{get_settings().telegram_bot_token.strip()}/getMe")
-        body = r.json() if r.status_code == 200 else {}
-        ok = bool(body.get("ok"))
-        name = (body.get("result") or {}).get("username")
-        await rec("telegram.bot", ok, f"@{name}" if ok and name else f"HTTP {r.status_code}", t0)
+            r = await c.get(f"{BASE}/search", params={"country": "US", "term": f"{LYRICS_SPARE[0]} {LYRICS_SPARE[2]}",
+                                                      "entity": "album", "limit": 5})
+            r.raise_for_status()
+            albums = r.json().get("results") or []
+            if not albums:
+                await rec("itunes.editions", False, f"альбом «{LYRICS_SPARE[2]}» не нашёлся", t0)
+                return
+            r = await c.get(f"{BASE}/lookup", params={"country": "US", "id": albums[0]["collectionId"], "entity": "song"})
+            r.raise_for_status()
+            songs = [x for x in r.json().get("results") or [] if x.get("wrapperType") == "track"]
+        checks.observe("itunes.editions", albums[:5])
+        await rec("itunes.editions", bool(songs), f"треков в альбоме: {len(songs)}" if songs else "альбом без треков", t0)
     except Exception as e:
-        await rec("telegram.bot", False, checks.error_words(e), t0)
+        await rec("itunes.editions", False, checks.error_words(e), t0)
+
+
+async def _listenbrainz(rec: Recorder) -> None:
+    from app.listenbrainz import API
+    from app.net import make_client
+
+    t0 = time.monotonic()
+    try:
+        async with make_client(timeout=20) as c:
+            r = await c.get(f"{API}/stats/sitewide/artists", params={"count": 3})
+        r.raise_for_status()
+        artists = ((r.json().get("payload") or {}).get("artists") or [])
+        await rec("listenbrainz.api", bool(artists), ", ".join(a.get("artist_name", "") for a in artists[:3])
+                  if artists else "статистика пуста", t0)
+    except Exception as e:
+        await rec("listenbrainz.api", False, checks.error_words(e), t0)
+
+
+async def _translate(rec: Recorder) -> None:
+    from app.lyrics import translate
+
+    for check, ask in (("translate.google", lambda: translate.google(["Группа крови на рукаве"], "en")),
+                       ("translate.mymemory", lambda: translate.mymemory(["Группа крови на рукаве"], "en", "ru"))):
+        if check not in rec.todo:
+            continue
+        t0 = time.monotonic()
+        try:
+            got = await ask()
+            await rec(check, bool(got and got[0]), f"«{got[0]}»" if got and got[0] else "пустой перевод", t0)
+        except Exception as e:
+            await rec(check, False, checks.error_words(e), t0)
+
+
+async def _llm(rec: Recorder) -> None:
+    """The model's server answers with its list of models: nothing is spent on it."""
+    from app.ai.llm import LLMClient
+
+    t0 = time.monotonic()
+    try:
+        async with LLMClient() as c:
+            models = await c._client.models.list()
+        listed = {m.id for m in models.data}
+        await rec("llm.api", True, c.model if c.model in listed or not listed else f"{c.model} (нет в списке моделей)", t0)
+    except Exception as e:
+        await rec("llm.api", False, checks.error_words(e), t0)
 
 
 # the groups, in order: a catalog before the lyrics (they are asked with the song as a catalog told it)
@@ -288,8 +340,11 @@ GROUPS: tuple[tuple[tuple[str, ...], Callable[[Recorder], Awaitable[None]]], ...
     (("hitmoz.find", "hitmoz.page", "hitmoz.file"), _provider("hitmoz", "hitmoz")),
     (("musicbrainz.recordings",), _musicbrainz),
     (("lastfm.api",), _lastfm),
+    (("itunes.editions",), _itunes),
+    (("listenbrainz.api",), _listenbrainz),
     (tuple(f"lyrics.{s}" for s in LYRICS_SOURCES), _lyrics),
-    (("telegram.bot",), _telegram),
+    (("translate.google", "translate.mymemory"), _translate),
+    (("llm.api",), _llm),
 )
 
 
@@ -332,8 +387,10 @@ async def unavailable() -> dict[str, str]:
             no(("lastfm.api",), "Last.fm не подключён")
     except Exception as e:
         log.info("checks: Last.fm not looked up: %r", e)
-    if not get_settings().telegram_bot_token.strip():
-        no(("telegram.bot",), "бот не настроен")
+    from app.ai.llm import configured
+
+    if not configured(get_settings()):
+        no(("llm.api",), "ИИ не настроен")
     return off
 
 

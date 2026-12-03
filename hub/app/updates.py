@@ -25,6 +25,7 @@ WATCHED: tuple[tuple[str, str, str], ...] = (
     ("yt-dlp-ejs", "yt-dlp-ejs", "YouTube: ссылки на видео могут не открываться"),
     ("bgutil-ytdlp-pot-provider", "bgutil-ytdlp-pot-provider", "YouTube может просить подтвердить, что вы не робот"),
     ("spotapi", "spotapi", "каталог Spotify: поиск и страницы могут не работать"),
+    ("aiogram", "aiogram", "Telegram-бот: может перестать отвечать, когда Telegram меняет свой Bot API"),
 )
 HUB = "HomeMusic"
 _STATE = "updates"

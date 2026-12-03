@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { CheckState, ServiceCheckOut, ServiceStateOut } from '../api/types';
 import { Icon } from '../components/Icon';
+import { ServiceIcon } from '../components/ServiceBadge';
 import { Button, ErrorState, PageHeader, SkeletonRows, cx } from '../components/ui';
 import { fmtWhen } from '../lib/format';
 import { useAsync } from '../lib/hooks';
@@ -119,7 +120,8 @@ function Service({ s }: { s: ServiceStateOut }) {
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
         className="flex min-h-14 w-full items-center gap-3.5 rounded-2xl px-4 text-left hover:bg-fg/[0.03]">
         <Mark state={s.state} />
-        <span className="w-36 shrink-0 truncate text-[15px] font-semibold sm:w-44">{s.name}</span>
+        <ServiceIcon service={s.key} size={20} />
+        <span className="w-32 shrink-0 truncate text-[15px] font-semibold sm:w-40">{s.name}</span>
         <span className={cx('min-w-0 flex-1 truncate text-[13px]', s.state === 'broken' ? 'text-danger' : trouble ? 'text-warn' : 'text-muted')}>{summary(s)}</span>
         <Nights nights={s.nights} />
         <Icon name="chevron" size={16} className={cx('shrink-0 text-dim transition', open && 'rotate-90')} />

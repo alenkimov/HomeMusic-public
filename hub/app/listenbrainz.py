@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import UTC
 from typing import Any
 
@@ -41,6 +42,23 @@ class Refused(Exception):
 
 
 async def _call(method: str, path: str, token: str | None = None, **kw: Any) -> Any:
+    """A request to ListenBrainz, its result noted for «Проверка сервисов» (a token it did not take is the token's
+    fault, not the service's: not noted)."""
+    from app import checks
+
+    t0 = time.monotonic()
+    try:
+        got = await _request(method, path, token, **kw)
+    except Refused:
+        raise
+    except Exception as e:
+        checks.note("listenbrainz.api", False, checks.error_words(e), int((time.monotonic() - t0) * 1000))
+        raise
+    checks.note("listenbrainz.api", True, None, int((time.monotonic() - t0) * 1000))
+    return got
+
+
+async def _request(method: str, path: str, token: str | None = None, **kw: Any) -> Any:
     headers = {"Authorization": f"Token {token}"} if token else {}
     async with make_client(timeout=60) as c:
         for attempt in range(4):

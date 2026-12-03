@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 import unicodedata
 from typing import Any
 
@@ -274,8 +275,12 @@ async def translate(lines: list[str], target: str, providers: list[str], *, arti
     unique = list(dict.fromkeys(x.strip() for x in lines if x.strip()))
     if not unique:
         return ["" for _ in lines], providers[0] if providers else "llm"
+    from app import checks
+
     error: TranslateError | None = None
     for provider in providers:
+        check = {"google": "translate.google", "mymemory": "translate.mymemory"}.get(provider)  # the AI's: its own
+        t0 = time.monotonic()
         try:
             if provider == "llm":
                 got = await llm(unique, target, artist=artist, title=title)
@@ -287,10 +292,14 @@ async def translate(lines: list[str], target: str, providers: list[str], *, arti
                 continue
         except TranslateError as e:
             log.info("lyrics: translating with %s failed: %s", provider, e)
+            if check:
+                checks.note(check, False, str(e), int((time.monotonic() - t0) * 1000))
             error = e
             continue
         except asyncio.CancelledError:
             raise
+        if check:
+            checks.note(check, True, None, int((time.monotonic() - t0) * 1000))
         if _same_shape(got, len(unique)):
             done = dict(zip(unique, got, strict=True))
             return [done.get(x.strip(), "") for x in lines], provider

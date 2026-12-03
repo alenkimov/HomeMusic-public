@@ -11,6 +11,7 @@ const SERVICES: Record<string, { name: string; aliases?: string[]; initials?: st
   soulseek: { name: 'Soulseek', aliases: ['slskd'] },
   spotify: { name: 'Spotify' },
   deezer: { name: 'Deezer', aliases: ['deezer_radio'] },
+  applemusic: { name: 'Apple Music', aliases: ['itunes'] },
   yandex: { name: 'Яндекс Музыка', aliases: ['Яндекс Музыки', 'Яндекс Музыке', 'Яндекс Музыку', 'Яндекс', 'Яндекса', 'Яндексе', 'yandex_wave'] },
   vk: { name: 'ВКонтакте', aliases: ['ВК', 'VK Music'] },
   lastfm: { name: 'Last.fm', aliases: ['lastfm_similar'] },

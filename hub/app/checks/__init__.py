@@ -2,7 +2,7 @@
 
 Most of what the Hub reads it reads from services that promise nothing: YouTube through yt-dlp, Spotify's own
 inner API, Yandex Music's unofficial one, the pages of hitmos and hitmoz. They change without a word. So each
-thing the Hub does with them is a check (`CHECKS`: «YouTube: поиск», «Spotify: альбом», «Тексты: lrclib»), and a
+thing the Hub does with them is a check (`CHECKS`: «YouTube: поиск», «Spotify: альбом», «LRCLIB: текст песни»), and a
 check is known two ways — passive and synthetic monitoring, as the practice calls them:
 
 - **By the real work** (`note`, source «live»): a download that went through, a catalog page read, a text found
@@ -56,8 +56,11 @@ class Check:
 
 SERVICES: dict[str, str] = {
     "youtube": "YouTube", "soundcloud": "SoundCloud", "yandex": "Яндекс Музыка", "spotify": "Spotify",
-    "deezer": "Deezer", "hitmos_fm": "hitmos.fm", "hitmoz": "hitmoz", "musicbrainz": "MusicBrainz",
-    "lastfm": "Last.fm", "lyrics": "Тексты песен", "telegram": "Telegram",
+    "deezer": "Deezer", "itunes": "Apple Music", "hitmos_fm": "hitmos.fm", "hitmoz": "hitmoz",
+    "musicbrainz": "MusicBrainz", "lastfm": "Last.fm", "listenbrainz": "ListenBrainz",
+    # the lyrics sources, each a service of its own: one of them away is not «the lyrics» away
+    "lrclib": "LRCLIB", "lrcred": "lrc.red", "lyricsplus": "LyricsPlus", "netease": "NetEase", "ovh": "lyrics.ovh",
+    "googletranslate": "Google Translate", "mymemory": "MyMemory", "llm": "ИИ Хаба",
 }
 
 CHECKS: tuple[Check, ...] = (
@@ -78,6 +81,7 @@ CHECKS: tuple[Check, ...] = (
     Check("deezer.search", "deezer", "Поиск"),
     Check("deezer.album", "deezer", "Альбом"),
     Check("deezer.track", "deezer", "Трек"),
+    Check("itunes.editions", "itunes", "Поиск альбома и его треков"),
     Check("hitmos_fm.find", "hitmos_fm", "Поиск"),
     Check("hitmos_fm.file", "hitmos_fm", "Файл: открывается и отдаёт звук"),
     Check("hitmoz.find", "hitmoz", "Поиск"),
@@ -85,12 +89,15 @@ CHECKS: tuple[Check, ...] = (
     Check("hitmoz.file", "hitmoz", "Файл: открывается и отдаёт звук"),
     Check("musicbrainz.recordings", "musicbrainz", "Поиск записи"),
     Check("lastfm.api", "lastfm", "Теги и похожие"),
-    Check("lyrics.lrclib", "lyrics", "lrclib.net"),
-    Check("lyrics.lrcred", "lyrics", "lrc.red"),
-    Check("lyrics.lyricsplus", "lyrics", "lyricsplus"),
-    Check("lyrics.netease", "lyrics", "NetEase"),
-    Check("lyrics.ovh", "lyrics", "lyrics.ovh"),
-    Check("telegram.bot", "telegram", "Бот отвечает"),
+    Check("listenbrainz.api", "listenbrainz", "Прослушивания и подборки"),
+    Check("lyrics.lrclib", "lrclib", "Текст песни"),
+    Check("lyrics.lrcred", "lrcred", "Текст песни"),
+    Check("lyrics.lyricsplus", "lyricsplus", "Текст песни"),
+    Check("lyrics.netease", "netease", "Текст песни"),
+    Check("lyrics.ovh", "ovh", "Текст песни"),
+    Check("translate.google", "googletranslate", "Перевод текста"),
+    Check("translate.mymemory", "mymemory", "Перевод текста"),
+    Check("llm.api", "llm", "Модель отвечает"),
 )
 BY_KEY = {c.key: c for c in CHECKS}
 
@@ -111,6 +118,8 @@ def check_of_cache_key(key: str) -> str | None:
     src, kind = parts[0], parts[1]
     if (src == "mix" and kind.startswith("lfm_")) or src == "lfm":
         return "lastfm.api"
+    if src == "itunes":
+        return "itunes.editions"
     if src == "hm":
         return "hitmoz.page" if kind in ("track", "album", "artist") else None
     service = _CACHE_SOURCES.get(src)
