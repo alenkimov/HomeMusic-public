@@ -20,6 +20,13 @@ import { translatePrefs } from './lyrics';
  * changes (a ♥, a track added to a playlist or taken out of it), when the Hub is back and when the app is looked at
  * again — its new tracks are fetched, the ones taken out of it leave the device.
  *
+ * A kept track is the Hub's track, not the name a list gives it: it is kept under `lib:<its id>` (`keptKey`), while a
+ * list's `ref` of it changes — from its Navidrome song to the catalog's record once the Hub knows it, to another song
+ * once its file is renamed (a title put right) and Navidrome reads it anew. A changed `ref` is the same track: its
+ * copy stays. Only another file of it (`outdated`) is fetched anew. A track the library does not have (a catalog's
+ * record, an upload) is kept under its `ref`. What was kept under a list's `ref` before is moved under its key as the
+ * app opens (`rekey`), its audio with it — not fetched again.
+ *
  * A track is kept while some kept list has it; a list opened again is brought up to date (`syncList`) — and so is a
  * kept track whose file was put another in its place (another file picked, an upgrade: `FileOut.uid` is not the one
  * kept): it is fetched anew, and until then plays from the Hub where the Hub is reached (`keptPlays`). Needs a
@@ -33,6 +40,7 @@ import { translatePrefs } from './lyrics';
  * shows offline. The tracks kept before that are given theirs by the next `syncKept`. */
 
 export interface KeptTrack {
+  /** the key it is kept under (`keptKey`): `lib:<id>` of a library track, else its ref */
   ref: string;
   info: ListenOut;
   track: TrackOut;
@@ -47,7 +55,7 @@ export interface KeptList {
   key: string; // "playlist:12", "liked", "foryou:mix"
   title: string;
   to: string; // its page
-  refs: string[];
+  refs: string[]; // its tracks' keys (`keptKey`)
   at: number;
 }
 
@@ -59,9 +67,32 @@ export const offlineSupported = (): boolean => typeof caches !== 'undefined' && 
 // the key is the address without `cant` (as `public/sw.js` looks it up); the bytes are what this browser plays
 const audioKey = (ref: string) => new URL(listenStreamUrl(ref, AS_IT_IS), window.location.origin).href;
 
+/** The key a track is kept under: the Hub's track (`lib:<id>`) — it stays when the list's `ref` of it changes — else
+ * its ref (a catalog's record, an upload, a file of the device). The Hub plays `lib:<id>` as its main file. */
+export function keptKey(t: { ref: string; library_track_id?: number | null }): string {
+  return t.library_track_id && !t.ref.startsWith('file:') && !t.ref.startsWith('up:') ? `lib:${t.library_track_id}` : t.ref;
+}
+
 // --- state --------------------------------------------------------------------------------------------------
 
 const tracks = new Map<string, KeptTrack>();
+const byRef = new Map<string, string>(); // a list's ref of a kept track -> its key: a row knows a track by its ref
+
+function hold(kept: KeptTrack) {
+  const had = tracks.get(kept.ref);
+  if (had && byRef.get(had.track.ref) === had.ref) byRef.delete(had.track.ref);
+  tracks.set(kept.ref, kept);
+  byRef.set(kept.track.ref, kept.ref);
+}
+
+function release(key: string) {
+  const had = tracks.get(key);
+  if (had && byRef.get(had.track.ref) === key) byRef.delete(had.track.ref);
+  tracks.delete(key);
+}
+
+/** The kept track a row's ref (or a key) is of. */
+const keptOf = (ref: string): KeptTrack | undefined => tracks.get(ref) ?? tracks.get(byRef.get(ref) ?? '');
 const lists = new Map<string, KeptList>();
 const failed = new Map<string, string>(); // ref -> why it was not fetched (tried again when its list is opened)
 const stale = new Set<string>(); // kept with a file the track has no more: fetched anew
@@ -115,8 +146,9 @@ export function initOffline(): Promise<void> {
   if (!offlineSupported()) return Promise.resolve();
   ready ??= (async () => {
     try {
-      for (const t of ((await tx<KeptTrack[]>('tracks', 'readonly', (s) => s.getAll())) ?? [])) tracks.set(t.ref, t);
+      for (const t of ((await tx<KeptTrack[]>('tracks', 'readonly', (s) => s.getAll())) ?? [])) hold(t);
       for (const l of ((await tx<KeptList[]>('lists', 'readonly', (s) => s.getAll())) ?? [])) lists.set(l.key, l);
+      await rekey();
     } catch (e) {
       console.warn('offline: what is kept could not be read', e);
     }
@@ -124,6 +156,37 @@ export function initOffline(): Promise<void> {
     void refetchUnplayable();
   })();
   return ready;
+}
+
+/** What was kept under a list's ref before the tracks were kept by their keys (`keptKey`): moved under its key, its
+ * audio with it, and the lists say the key — nothing is fetched again. A second copy of one track (two refs of it
+ * kept apart) leaves. */
+async function rekey() {
+  const moved = new Map<string, string>(); // the old key -> the new one
+  const cache = await caches.open(AUDIO);
+  for (const kept of [...tracks.values()]) {
+    const key = keptKey(kept.track);
+    if (key === kept.ref) continue;
+    moved.set(kept.ref, key);
+    const audio = await cache.match(audioKey(kept.ref));
+    if (!tracks.has(key) && audio) {
+      await cache.put(audioKey(key), audio);
+      const now = { ...kept, ref: key };
+      await tx('tracks', 'readwrite', (s) => s.put(now));
+      hold(now);
+    }
+    await cache.delete(audioKey(kept.ref));
+    await tx('tracks', 'readwrite', (s) => s.delete(kept.ref));
+    if (tracks.get(kept.ref) === kept) release(kept.ref);
+  }
+  if (!moved.size) return;
+  for (const list of [...lists.values()]) {
+    const refs = [...new Set(list.refs.map((r) => moved.get(r) ?? r))];
+    if (refs.length === list.refs.length && refs.every((r, i) => r === list.refs[i])) continue;
+    const now = { ...list, refs };
+    lists.set(list.key, now);
+    await tx('lists', 'readwrite', (s) => s.put(now));
+  }
 }
 
 /** Copies in a format this browser does not play are fetched anew. What was kept without its type said, its type
@@ -158,6 +221,7 @@ function needed(): Set<string> {
   return out;
 }
 
+/** A track fetched by its key (`keptKey`): a library track as the Hub plays it, its main file. */
 async function fetchOne(ref: string): Promise<void> {
   const track = wanted.get(ref);
   if (!track) return;
@@ -174,7 +238,7 @@ async function fetchOne(ref: string): Promise<void> {
   await (await caches.open(AUDIO)).put(audioKey(ref), new Response(blob, { headers }));
   const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: blob.size, at: Date.now(), type };
   await tx('tracks', 'readwrite', (s) => s.put(kept));
-  tracks.set(ref, kept);
+  hold(kept);
   stale.delete(ref);
   // its covers go through the service worker, which keeps them
   for (const url of new Set([track.cover_small_url, track.cover_url])) if (url?.startsWith('/')) void hubFetch(url, { credentials: 'include' }).catch(() => undefined);
@@ -235,10 +299,16 @@ function outdated(kept: KeptTrack, track: Pick<ListenTrack, 'file' | 'verified_a
 
 function enqueue(items: readonly TrackOut[]) {
   for (const t of items) {
-    wanted.set(t.ref, t);
-    const kept = tracks.get(t.ref);
-    if (kept && outdated(kept, t)) stale.add(t.ref);
-    if ((!kept || stale.has(t.ref)) && !busy.has(t.ref) && !waiting.includes(t.ref)) waiting.push(t.ref);
+    const key = keptKey(t);
+    wanted.set(key, t);
+    const kept = tracks.get(key);
+    if (kept && kept.track.ref !== t.ref) { // the list names it otherwise now: the same track, its copy stays
+      const now = { ...kept, track: t };
+      hold(now);
+      void tx('tracks', 'readwrite', (s) => s.put(now));
+    }
+    if (kept && outdated(kept, t)) stale.add(key);
+    if ((!kept || stale.has(key)) && !busy.has(key) && !waiting.includes(key)) waiting.push(key);
   }
   pump();
 }
@@ -260,11 +330,15 @@ export function fileReplaced(track: { ref?: string | null; library_track_id?: nu
 
 /** The kept copy is what plays this track: it is the track's file — or the Hub cannot be reached (the old file is
  * better than none). Never a copy this browser does not play. */
-export function keptPlays(t: Pick<ListenTrack, 'ref' | 'file' | 'verified_audio_ref'>): boolean {
-  const kept = tracks.get(t.ref);
+export function keptPlays(t: Pick<ListenTrack, 'ref' | 'library_track_id' | 'file' | 'verified_audio_ref'>): boolean {
+  const kept = tracks.get(keptKey(t)) ?? keptOf(t.ref);
   if (!kept || cantPlayType(kept.type)) return false;
-  return !hubReachable() || !(stale.has(t.ref) || outdated(kept, t));
+  return !hubReachable() || !(stale.has(kept.ref) || outdated(kept, t));
 }
+
+/** The address a kept track plays by (the service worker answers it from the device): its key. */
+export const keptRef = (t: Pick<ListenTrack, 'ref' | 'library_track_id'>): string =>
+  (tracks.get(keptKey(t)) ?? keptOf(t.ref))?.ref ?? t.ref;
 
 /** Tracks no kept list has any more leave the device. */
 async function sweep() {
@@ -275,7 +349,7 @@ async function sweep() {
     for (const ref of gone) {
       await cache.delete(audioKey(ref));
       await tx('tracks', 'readwrite', (s) => s.delete(ref));
-      tracks.delete(ref);
+      release(ref);
     }
   }
   for (let i = waiting.length - 1; i >= 0; i--) if (!keep.has(waiting[i])) waiting.splice(i, 1);
@@ -287,7 +361,7 @@ async function sweep() {
 /** Keeps a list on the device: it is written down, and its tracks are fetched. */
 export async function keepList(key: string, title: string, to: string, items: readonly TrackOut[]) {
   await initOffline();
-  const list: KeptList = { key, title, to, refs: [...new Set(items.map((t) => t.ref))], at: Date.now() };
+  const list: KeptList = { key, title, to, refs: [...new Set(items.map(keptKey))], at: Date.now() };
   lists.set(key, list);
   await tx('lists', 'readwrite', (s) => s.put(list));
   // the browser is asked not to clear this site's storage when the device runs short
@@ -301,7 +375,7 @@ export async function syncList(key: string, title: string, items: readonly Track
   await initOffline();
   const had = lists.get(key);
   if (!had || !hubReachable()) return;
-  const refs = [...new Set(items.map((t) => t.ref))];
+  const refs = [...new Set(items.map(keptKey))];
   const same = had.title === title && had.refs.length === refs.length && had.refs.every((r, i) => r === refs[i]);
   if (!same) {
     const list = { ...had, title, refs };
@@ -323,6 +397,7 @@ export async function dropList(key: string) {
 export async function clearOffline() {
   lists.clear();
   tracks.clear();
+  byRef.clear();
   failed.clear();
   waiting.length = 0;
   wanted = new Map();
@@ -344,10 +419,10 @@ export function forgetAccount() {
 }
 
 /** A track is kept on the device by some list (whether or not it is the track's file now). */
-export const isKeptRef = (ref: string): boolean => tracks.has(ref);
+export const isKeptRef = (ref: string): boolean => !!keptOf(ref);
 
 /** What the Hub said of a kept track's file: the player shows it when the Hub cannot be asked. */
-export const keptInfo = (ref: string): ListenOut | null => tracks.get(ref)?.info ?? null;
+export const keptInfo = (ref: string): ListenOut | null => keptOf(ref)?.info ?? null;
 // --- for the screen -----------------------------------------------------------------------------------------
 
 export interface ListState {
@@ -369,7 +444,7 @@ export function useKeptList(key: string | null | undefined): ListState {
 
 export function useKept(ref: string | null | undefined): boolean {
   useVersion();
-  return !!ref && tracks.has(ref);
+  return !!ref && !!keptOf(ref);
 }
 
 export function useKeptLists(): { lists: KeptList[]; bytes: number; tracks: number; sizeOf: (l: KeptList) => number; stateOf: (l: KeptList) => ListState } {

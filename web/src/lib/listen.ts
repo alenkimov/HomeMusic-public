@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { subscribeVersionLabels, titleWithVersion } from './versionLabels';
 import { imageUrl } from './img';
 import { ofHiddenArtist } from './dislikes';
-import { initOffline, keptInfo, keptPlays } from './offline';
+import { initOffline, keptInfo, keptPlays, keptRef } from './offline';
 import { heardInfo, heardPlays, heardRef, initHeard, noteHeard } from './heard';
 import { OFFLINE_WAVE, waveAudio } from './offlineWave';
 import { ApiError, api, errorMessage, isAbort, listenStreamUrl } from '../api/client';
@@ -128,8 +128,8 @@ export interface ListenState {
 export const idOf = (t: Pick<ListenTrack, 'ref' | 'nd_song_id'>) => t.nd_song_id || t.ref;
 
 function playbackRef(t: ListenTrack) {
-  return t.library_track_id && !t.ref.startsWith('file:') && !isUpload(t) && !keptPlays(t)
-    ? `lib:${t.library_track_id}` : t.ref;
+  if (keptPlays(t)) return keptRef(t); // the address the device keeps it by: the service worker answers it
+  return t.library_track_id && !t.ref.startsWith('file:') && !isUpload(t) ? `lib:${t.library_track_id}` : t.ref;
 }
 
 const VOLUME_KEY = 'hm-listen-volume';
@@ -982,7 +982,7 @@ export function listen(track: ListenTrack, queue?: readonly ListenTrack[], conte
 
 /** Without the network only what is on the device plays: a track kept for offline, one heard lately (`lib/heard.ts`),
  * or one of «Моя волна»'s reserve when played as the wave. Anything else would only go looking for its file and fail. */
-const onDeviceRef = (track: ListenTrack) => keptPlays(track) ? track.ref : heardRef(track.ref, track.library_track_id);
+const onDeviceRef = (track: ListenTrack) => keptPlays(track) ? keptRef(track) : heardRef(track.ref, track.library_track_id);
 const onDevice = (track: ListenTrack, context: string) => !!onDeviceRef(track) || (context.startsWith('wave:') && !!waveAudio(track.ref));
 const playableNow = (track: ListenTrack, context: string) => hubReachable() || onDevice(track, context);
 const manualPlayable = (entry: ManualQueueEntry, context: string) =>
