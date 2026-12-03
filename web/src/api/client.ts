@@ -662,8 +662,8 @@ export const api = {
   /** «Наведение порядка»: the sections and what waits in each, the last look-through, the AI's month. */
   tidy: (signal?: AbortSignal) => request<TidyOverviewOut>('GET', '/api/tidy', { signal }),
   /** what waits for an answer: in the section, or in all of them (`null`: «Вопросы») */
-  tidyProposals: (section: TidyProposalSection | null, signal?: AbortSignal) =>
-    request<TidyProposalOut[]>('GET', withQuery('/api/tidy/proposals', { section: section ?? undefined }), { signal }),
+  tidyProposals: (section: TidyProposalSection | null, page: { offset?: number; limit: number; focus: number | null }, signal?: AbortSignal) =>
+    request<TidyProposalOut[]>('GET', withQuery('/api/tidy/proposals', { section: section ?? undefined, ...page, focus: page.focus ?? undefined }), { signal }),
   /** «Доверие»: by area, done by itself / asked about / not looked for; and the fuse */
   tidyTrust: (signal?: AbortSignal) => request<TidyTrustOut>('GET', '/api/tidy/trust', { signal }),
   tidySetTrust: (body: { levels: Record<string, TidyLevel>; fuse: number }) =>

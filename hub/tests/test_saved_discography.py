@@ -366,3 +366,7 @@ async def test_album_questions_reconcile_provider_copies_and_count_one_question_
     assert {row["show"]["target_edition"]["id"] for row in proposals} == {primary}
     assert {row["show"]["source_edition"]["tracks"] for row in proposals} == {3, 10}
     assert all(len(row["show"]["target_edition"]["links"]) == 2 for row in proposals)
+    one_card = await c.get("/api/tidy/proposals", params={"section": "albums", "limit": 1})
+    assert one_card.json() == proposals
+    next_page = await c.get("/api/tidy/proposals", params={"section": "albums", "limit": 1, "offset": 1})
+    assert next_page.json() == []

@@ -254,7 +254,7 @@ function proposalCards(proposals: TidyProposalOut[]) {
 function EditionProposalCard({ proposals, lit, busy, onDecide }: {
   proposals: TidyProposalOut[];
   lit: boolean;
-  busy: number | 'sure' | null;
+  busy: number | 'sure' | 'more' | null;
   onDecide: (proposals: TidyProposalOut[], what: TidyDecision) => void;
 }) {
   const target = proposals[0].show.target_edition!;
@@ -307,11 +307,21 @@ function EditionProposalCard({ proposals, lit, busy, onDecide }: {
   </section>;
 }
 
+const PROPOSALS_PAGE = 32;
+
 function Proposals({ section, sure, focus, checked, onChange }: { section: TidyProposalSection | null; sure: number; focus: number | null; checked: string | null; onChange: () => void }) {
-  const res = useAsync((s) => api.tidyProposals(section, s), [section]);
+  const res = useAsync((s) => api.tidyProposals(section, { limit: PROPOSALS_PAGE, focus }, s), [section, focus]);
   const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
-  const [busy, setBusy] = useState<number | 'sure' | null>(null);
-  useEffect(() => { if (res.data) setRows(res.data); }, [res.data]);
+  const [offset, setOffset] = useState(0);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState<number | 'sure' | 'more' | null>(null);
+  useEffect(() => {
+    if (!res.data) return;
+    const count = proposalCards(res.data).length;
+    setRows(res.data);
+    setOffset(count);
+    setMore(count === PROPOSALS_PAGE);
+  }, [res.data]);
   useHubEvent('tidy', (d) => { if (d.kind === 'checked' || d.kind === 'answered') res.reload(true); });
   useWindowEvent(EDITED_EVENT, () => res.reload(true));
 
@@ -338,7 +348,19 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
       }
     }
     setBusy(null);
+    res.reload(true);
     onChange();
+  };
+
+  const loadMore = async () => {
+    setBusy('more');
+    const page = await attempt(() => api.tidyProposals(section, { offset, limit: PROPOSALS_PAGE, focus }));
+    setBusy(null);
+    if (!page) return;
+    const added = proposalCards(page).length;
+    setOffset((start) => start + added);
+    setMore(added === PROPOSALS_PAGE);
+    setRows((current) => [...(current ?? []), ...page.filter((row) => !current?.some((p) => p.id === row.id))]);
   };
 
   const acceptSure = async () => {
@@ -363,7 +385,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
         {section && <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted max-sm:basis-full">{ABOUT[section]}</p>}
         {sure > 0 && waiting > 0 && (
           <Button small variant="primary" icon="check" busy={busy === 'sure'} onClick={acceptSure} className="whitespace-nowrap max-sm:w-full">
-            Принять уверенные · {waiting}
+            Принять уверенные · {sure}
           </Button>
         )}
       </div>
@@ -387,6 +409,9 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
               </li>;
             })}
           </ul>
+          {more && <div className="px-4 pt-4 lg:px-6">
+            <Button small variant="outline" disabled={busy !== null && busy !== 'more'} busy={busy === 'more'} onClick={loadMore}>Показать ещё</Button>
+          </div>}
         </>
       )}
     </div>

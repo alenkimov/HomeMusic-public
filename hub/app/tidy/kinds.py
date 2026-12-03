@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,8 @@ from app.library.files import mains
 from app.models import (
     Album,
     Artist,
+    ArtistApart,
+    ArtistLink,
     ArtistName,
     CatalogRelease,
     Import,
@@ -639,7 +641,8 @@ async def offer_imports(s: AsyncSession, user_id: int) -> int:
     if not rows:
         return 0
     have = set((await s.execute(select(TidyProposal.subject_id).where(
-        TidyProposal.kind == "import_match", TidyProposal.user_id == user_id, TidyProposal.state == "open"))).scalars())
+        TidyProposal.kind == "import_match", TidyProposal.user_id == user_id, TidyProposal.state == "open",
+        _current_import_match()))).scalars())
     n = 0
     for item, source, _ in rows:
         if item.track_id in have:
@@ -854,42 +857,53 @@ async def offer(s: AsyncSession, *, kind: str, subject_type: str, subject_id: in
     return res.scalar_one_or_none() is not None
 
 
-async def drop_gone(s: AsyncSession) -> int:
-    """The open proposals of something no longer there — the track, album or artist they are about, or the other
-    one of them (a double's copy that stays, a version's original, the artist to join) — and of two artists answered
-    in their own window since (joined, projects of one person, two people): not questions any more. Quick (by ids;
-    the artists' few rows): asked as a list opens; `drop_stale` sees the rest at the next look-through."""
-    rows = list((await s.execute(select(TidyProposal).where(TidyProposal.state == "open"))).scalars())
-    if not rows:
-        return 0
-    models = {"track": Track, "album": Album, "artist": Artist, "release": CatalogRelease}
-    others = {"double": ("track", "keep"), "listen": ("track", "keep"), "version": ("track", "of"), "artist": ("artist", "into"),
-              "twin": ("artist", "into"), "album_edition": ("release", "into")}
-    wanted: dict[str, set[int]] = {k: set() for k in models}
-    for p in rows:
-        if p.subject_type in wanted:
-            wanted[p.subject_type].add(p.subject_id)
-        if (o := others.get(p.kind)) and isinstance((p.to_json or {}).get(o[1]), int):
-            wanted[o[0]].add(p.to_json[o[1]])
-    there = {k: set((await s.execute(select(models[k].id).where(models[k].id.in_(ids)))).scalars()) if ids else set()
-             for k, ids in wanted.items()}
-    pair_ids = {i for p in rows if p.kind in ("double", "listen") for i in (p.subject_id, p.to_json["keep"])}
-    files = await mains(s, pair_ids)
-    n = 0
-    for p in rows:
-        o = others.get(p.kind)
-        other = (p.to_json or {}).get(o[1]) if o else None
-        gone = (p.subject_type in there and p.subject_id not in there[p.subject_type]) or \
-            (o and isinstance(other, int) and other not in there[o[0]])
-        # two artists answered already in their window (joined, projects, two people), a transfer's match looked
-        # over or given another file: a few rows each, so asked
-        changed_files = p.kind in ("double", "listen") and compared_files(files, p.subject_id, other) != p.was_json
-        if gone or changed_files or (p.kind in ("artist", "import_match", "album_edition") and not await holds(s, p)):
-            await s.delete(p)
-            n += 1
-    if n:
-        await s.flush()
-    return n
+def _current_import_match():
+    from app.imports import review
+
+    p = TidyProposal
+    return review.pending().with_only_columns(ImportItem.id).where(
+        ImportItem.id == p.was_json["item"].as_integer(), ImportItem.track_id == p.subject_id,
+        Import.user_id == p.user_id,
+    ).exists()
+
+
+def visible_open():
+    """Check current references for display. Background passes and decisions revalidate the evidence."""
+    p = TidyProposal
+    into = p.to_json["into"].as_integer()
+
+    def artist_exists(ident):
+        return select(Artist.id).where(Artist.id == ident, Artist.merged_into_id.is_(None)).exists()
+
+    def release_exists(ident):
+        return select(CatalogRelease.id).where(CatalogRelease.id == ident, CatalogRelease.merged_into_id.is_(None),
+                                              CatalogRelease.edition_of_id.is_(None)).exists()
+
+    def main_matches(ident, field):
+        return select(TrackFile.id).where(TrackFile.track_id == ident, TrackFile.main,
+                                          TrackFile.uid == p.was_json[field].as_string()).exists()
+
+    subject = case(
+        (p.subject_type == "track", select(Track.id).where(Track.id == p.subject_id).exists()),
+        (p.subject_type == "album", select(Album.id).where(Album.id == p.subject_id).exists()),
+        (p.subject_type == "artist", artist_exists(p.subject_id)),
+        (p.subject_type == "release", release_exists(p.subject_id)),
+        else_=False,
+    )
+    low, high = func.least(p.subject_id, into), func.greatest(p.subject_id, into)
+    artists_apart = ~select(ArtistApart.low_id).where(ArtistApart.low_id == low, ArtistApart.high_id == high).exists()
+    artists_unlinked = ~select(ArtistLink.low_id).where(ArtistLink.low_id == low, ArtistLink.high_id == high).exists()
+    counterpart = case(
+        (p.kind.in_(("double", "listen")), and_(main_matches(p.subject_id, "file_uid"),
+            main_matches(p.to_json["keep"].as_integer(), "keep_file_uid"))),
+        (p.kind == "version", select(Track.id).where(Track.id == p.to_json["of"].as_integer()).exists()),
+        (p.kind == "artist", and_(artist_exists(into), artists_apart, artists_unlinked)),
+        (p.kind == "twin", artist_exists(into)),
+        (p.kind == "album_edition", release_exists(into)),
+        (p.kind == "import_match", _current_import_match()),
+        else_=True,
+    )
+    return and_(p.state == "open", subject, counterpart)
 
 
 async def drop_stale(s: AsyncSession, *, section: str | None = None, track_ids: set[int] | None = None) -> int:

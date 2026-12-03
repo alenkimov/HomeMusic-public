@@ -326,10 +326,9 @@ def _mine(user: User):
 
 
 async def _ready(s: AsyncSession, user: User) -> None:
-    """Before a list is read: the listener's transfers' matches are questions of theirs, and what is gone since the
-    last look-through (or answered elsewhere) is none."""
-    await kinds.offer_imports(s, user.id)
-    await kinds.drop_gone(s)
+    if await s.scalar(select(func.pg_try_advisory_xact_lock(7013444, user.id))):
+        await kinds.offer_imports(s, user.id)
+        await s.commit()
 
 
 async def _proposal(s: AsyncSession, proposal_id: int, user: User) -> TidyProposal:
@@ -358,7 +357,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
                     else_=TidyProposal.id)
     counts = {sec: (n, sure) for sec, n, sure in (await s.execute(
         select(TidyProposal.section, func.count(question.distinct()), func.count(TidyProposal.id).filter(TidyProposal.sure))
-        .where(TidyProposal.state == "open", _mine(user)).group_by(TidyProposal.section))).all()}
+        .where(kinds.visible_open(), _mine(user)).group_by(TidyProposal.section))).all()}
     albums = await split_waiting(s, user)
     sections = [TidySectionOut(id=sec, title=kinds.TITLES[sec], count=counts.get(sec, (0, 0))[0] + (albums if sec == "albums" else 0),
                                sure=0 if sec == "albums" else counts.get(sec, (0, 0))[1]) for sec in kinds.SECTIONS]
@@ -487,16 +486,23 @@ async def album_evidence(q: str = Query(min_length=2, max_length=160), user: Use
 
 
 @router.get("/proposals", response_model=list[TidyProposalOut])
-async def proposals(section: Section | None = None, user: User = Depends(current_user),
+async def proposals(section: Section | None = None, offset: int = Query(0, ge=0), limit: int = Query(32, ge=1, le=100),
+                    focus: int | None = None, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
-    """What waits for an answer — in the section, or in all of them (the page's «Вопросы»): the sure ones first,
-    then as they were found. Of something gone since (a copy deleted, an artist joined) there is no question:
-    dropped first."""
     await _ready(s, user)
-    q = select(TidyProposal).where(TidyProposal.state == "open", _mine(user))
+    p = TidyProposal
+    card = case((p.kind == "album_edition", -p.to_json["into"].as_integer()), else_=p.id)
+    q = select(p.id, p.sure, card.label("card")).where(kinds.visible_open(), _mine(user))
     if section is not None:
-        q = q.where(TidyProposal.section == section)
-    rows = list((await s.execute(q.order_by(TidyProposal.sure.desc(), TidyProposal.id))).scalars())
+        q = q.where(p.section == section)
+    visible = q.cte("visible_tidy")
+    highlighted = func.bool_or(visible.c.id == focus).label("highlighted")
+    sure = func.bool_or(visible.c.sure).label("sure")
+    first = func.min(visible.c.id).label("first_id")
+    page = (select(visible.c.card, highlighted, sure, first).group_by(visible.c.card)
+            .order_by(highlighted.desc(), sure.desc(), first).offset(offset).limit(limit).subquery())
+    rows = list(await s.scalars(select(p).join(visible, visible.c.id == p.id).join(page, page.c.card == visible.c.card)
+                               .order_by(page.c.highlighted.desc(), page.c.sure.desc(), page.c.first_id, p.id)))
     return await _out(s, user, rows)
 
 
@@ -505,7 +511,7 @@ async def marks(user: User = Depends(current_user), s: AsyncSession = Depends(ge
     """Everything that waits for an answer, of every section: the pages mark what it is about (a track's row, an
     album's or an artist's name, the lines of a text) and lead from the mark to it."""
     await _ready(s, user)
-    rows = list((await s.execute(select(TidyProposal).where(TidyProposal.state == "open", _mine(user))
+    rows = list((await s.execute(select(TidyProposal).where(kinds.visible_open(), _mine(user), TidyProposal.subject_type != "release")
                                  .order_by(TidyProposal.sure.desc(), TidyProposal.id))).scalars())
     return await _out(s, user, rows)
 
@@ -617,7 +623,7 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
     """Accept every sure proposal of the section; one that cannot be done (changed since, somebody else's file) is
     left, and the others go on."""
     ids = list((await s.execute(select(TidyProposal.id).where(TidyProposal.section == body.section,
-                                                              TidyProposal.state == "open", TidyProposal.sure, _mine(user))
+                                                              kinds.visible_open(), TidyProposal.sure, _mine(user))
                                 .order_by(TidyProposal.id))).scalars())
     accepted = failed = 0
     after = kinds.After(rewrite=set(), playlists=set())

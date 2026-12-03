@@ -666,9 +666,13 @@ async def test_an_ai_word_that_does_not_fit_the_mask_is_not_offered(env, monkeyp
 async def test_a_proposal_of_something_gone_since_is_no_question(env):
     """A double whose copy was deleted between two look-throughs (from «Файлы»), or whose copy that stays was, is
     not shown nor counted: there is nothing to draw it with, and nothing to decide."""
+    import asyncio
+
+    from sqlalchemy import select
+
     from app.db import session_scope
     from app.library.files import mains
-    from app.models import Track, TrackApart, TrackFile
+    from app.models import TidyProposal, Track, TrackApart, TrackFile
     from app.tidy import kinds
 
     c = env["client"]
@@ -691,6 +695,15 @@ async def test_a_proposal_of_something_gone_since_is_no_question(env):
         files[ids[5]].main = False
         await s.flush()
         s.add(TrackFile(track_id=ids[5], uid="replacement", path="new.mp3", main=True))
+    async with session_scope() as s:
+        # A writer may have a stale row locked. Reads still return the live set.
+        locked = await s.scalar(select(TidyProposal).where(TidyProposal.id == replaced).with_for_update())
+        assert locked is not None
+        replies = await asyncio.wait_for(asyncio.gather(c.get("/api/tidy"), c.get("/api/tidy/proposals"),
+                                                        c.get("/api/tidy/marks")), timeout=5)
+        assert [response.status_code for response in replies] == [200, 200, 200]
+        assert replies[0].json()["total"] == 0
+        assert replies[1].json() == replies[2].json() == []
     assert (await c.post(f"/api/tidy/proposals/{replaced}/reject")).status_code == 409
     async with session_scope() as s:
         assert await s.get(TrackApart, (ids[4], ids[5])) is None
