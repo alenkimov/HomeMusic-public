@@ -6,20 +6,22 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import admin_user, current_user
 from app.db import get_session
 from app.jobs.queue import notify
-from app.lyrics import service, translate, translations
+from app.lyrics import archive, service, translate, translations
 from app.lyrics.providers import TITLES
-from app.models import Lyrics, Track, User
+from app.models import Lyrics, LyricsVariant, Track, User
 
 router = APIRouter(prefix="/api/lyrics", tags=["lyrics"])
 
 
 class LyricsOut(BaseModel):
     track_id: int | None = None  # None: the track is not in the Hub's library (no lyrics for it)
+    variant_id: int | None = None
     kind: str = "none"  # word / synced / plain / none
     source: str | None = None
     source_title: str | None = None
@@ -37,6 +39,13 @@ class CandidateOut(BaseModel):
     source_title: str
     kind: str
     preview: str
+    variant_id: int | None = None
+
+
+class VariantOut(CandidateOut):
+    date: str
+    parent_id: int | None = None
+    coverage: dict[str, int] | None = None
 
 
 class LyricsHitOut(BaseModel):
@@ -54,6 +63,7 @@ class OffsetIn(BaseModel):
 class ChooseIn(BaseModel):
     track_id: int
     source: str | None = None  # None: this track has no lyrics (an instrumental, a wrong text)
+    variant_id: int | None = None
 
 
 class SourceIn(BaseModel):
@@ -78,7 +88,8 @@ def _out(row: Lyrics) -> LyricsOut:
     from app.lyrics import reading, translate, translations
 
     text = translations.source_lines(row)
-    return LyricsOut(track_id=row.track_id, kind=row.kind, source=row.source, source_title=TITLES.get(row.source or ""),
+    return LyricsOut(track_id=row.track_id, variant_id=row.variant_id, kind=row.kind, source=row.source,
+                     source_title=_source_title(row.source) if row.source else None,
                      lines=row.lines_json, plain=row.plain, offset_ms=row.offset_ms, pinned=row.pinned,
                      reading=reading.of(text, translate.detect("\n".join(text))) if text else None)
 
@@ -117,7 +128,25 @@ async def candidates(track_id: int, user: User = Depends(current_user),
         texts = [x["text"] for x in f.lines] if f.lines else (f.plain or "").splitlines()
         return "\n".join(texts[:4])
 
-    return [CandidateOut(source=f.source, source_title=TITLES[f.source], kind=f.kind, preview=preview(f)) for f in found]
+    return [CandidateOut(source=f.source, source_title=_source_title(f.source), kind=f.kind,
+                         preview=preview(f), variant_id=f.variant_id) for f in found]
+
+
+def _source_title(source: str | None) -> str:
+    if source == archive.HUB_SOURCE:
+        return "Исправлено Хабом"
+    return TITLES.get(source or "", "Сохранённый текст")
+
+
+@router.get("/variants", response_model=list[VariantOut])
+async def variants(track_id: int, user: User = Depends(current_user),
+                   s: AsyncSession = Depends(get_session, scope="function")):
+    await _own(s, track_id)
+    rows = await s.scalars(select(LyricsVariant).where(LyricsVariant.track_id == track_id)
+                           .order_by(LyricsVariant.created_at.desc(), LyricsVariant.id.desc()))
+    return [VariantOut(variant_id=v.id, source=v.source, source_title=_source_title(v.source), kind=v.kind,
+                       preview=_preview_variant(v), date=v.created_at.date().isoformat(), parent_id=v.parent_id,
+                       coverage=(v.details or {}).get("coverage")) for v in rows]
 
 
 class SourceOut(BaseModel):
@@ -132,10 +161,12 @@ class ProbeOut(BaseModel):
     seconds: float
     kind: str | None = None
     preview: str | None = None
+    variant_id: int | None = None
+    cached: bool = False
 
 
-def _preview(f) -> str:
-    texts = [x["text"] for x in f.lines] if f.lines else (f.plain or "").splitlines()
+def _preview_variant(variant: LyricsVariant) -> str:
+    texts = [x["text"] for x in variant.lines_json] if variant.lines_json else (variant.plain or "").splitlines()
     return "\n".join(texts[:4])
 
 
@@ -146,18 +177,19 @@ async def sources(user: User = Depends(current_user), s: AsyncSession = Depends(
 
 
 @router.get("/probe", response_model=ProbeOut)
-async def probe(track_id: int, source: str, user: User = Depends(current_user),
+async def probe(track_id: int, source: str, refresh: bool = False, user: User = Depends(current_user),
                 s: AsyncSession = Depends(get_session, scope="function")):
     """What one source has for the track, and how long it took to say (it is not waited for longer than
     `PROBE_WAIT_S`): the page asks the sources side by side and shows each as it answers."""
     if source not in TITLES:
         raise HTTPException(400, "Неизвестный источник")
     track = await _own(s, track_id)
-    query = await service.query_of(s, track)
-    await s.close()  # nothing of the database is held while a source is slow
-    status, found, seconds = await service.probe(query, source)
-    return ProbeOut(source=source, source_title=TITLES[source], status=status, seconds=seconds,
-                    kind=found.kind if found else None, preview=_preview(found) if found else None)
+    read = await service.read_source(s, track, await service.query_of(s, track), source, refresh=refresh)
+    return ProbeOut(source=source, source_title=TITLES[source], seconds=read.seconds, cached=read.cached,
+                    status="found" if read.variant else "none" if read.status == "instrumental" else read.status,
+                    kind=read.variant.kind if read.variant else None,
+                    preview=_preview_variant(read.variant) if read.variant else None,
+                    variant_id=read.variant.id if read.variant else None)
 
 
 @router.post("/choose", response_model=LyricsOut)
@@ -165,8 +197,10 @@ async def choose(body: ChooseIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
     if body.source is not None and body.source not in TITLES:
         raise HTTPException(400, "Неизвестный источник")
+    if body.source is not None and body.variant_id is not None:
+        raise HTTPException(422, "Выберите один вариант текста")
     try:
-        row = await service.choose(s, await _own(s, body.track_id), body.source)
+        row = await service.choose(s, await _own(s, body.track_id), body.source, variant_id=body.variant_id)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     await s.commit()
@@ -183,9 +217,6 @@ async def reset(body: ResetIn, user: User = Depends(current_user),
     """Forget the choice made by hand («no lyrics for this track», another source's text) and look for the text
     again, as for a new track."""
     track = await _own(s, body.track_id)
-    row = await s.get(Lyrics, track.id)
-    if row is not None:
-        row.pinned = False
     row = await service.ensure(s, track, force=True)
     await s.commit()
     return _out(row)
@@ -217,6 +248,7 @@ class RetranslateIn(BaseModel):
     track_id: int
     lang: str
     provider: str | None = None  # None: the admin's order
+    variant_id: int | None = None
 
 
 class TranslationLineIn(BaseModel):
@@ -224,6 +256,7 @@ class TranslationLineIn(BaseModel):
     lang: str
     index: int = Field(ge=0)
     text: str = Field(max_length=1000)
+    variant_id: int | None = None
 
 
 class TranslatorsOut(BaseModel):
@@ -248,14 +281,17 @@ def _lang(code: str) -> str:
 
 
 @router.get("/translation", response_model=TranslationOut)
-async def translation(track_id: int, lang: str, skip: str = "", force: bool = False,
+async def translation(track_id: int, lang: str, skip: str = "", force: bool = False, variant_id: int | None = None,
                       user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """The track's lyrics in `lang`: from the database, or translated now (seconds with Google, up to minutes with a
     local model) and kept. `skip`: the languages the listener reads, comma-separated — a song in one of them is
     left alone unless `force`."""
     track = await _own(s, track_id)
     try:
-        r = await translations.get(s, track, _lang(lang), skip=frozenset(x for x in skip.split(",") if x), force=force)
+        r = await translations.get(s, track, _lang(lang), skip=frozenset(x for x in skip.split(",") if x), force=force,
+                                   variant_id=variant_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
     except translate.TranslateError as e:
         raise HTTPException(502, str(e)) from e
     return _translation_out(r)
@@ -270,7 +306,10 @@ async def retranslate(body: RetranslateIn, user: User = Depends(current_user),
     track = await _own(s, body.track_id)
     order = [x["id"] for x in (await translations.get_settings(s))["providers"] if x["on"]]
     try:
-        r = await translations.get(s, track, _lang(body.lang), force=True, provider=body.provider or (order[0] if order else "llm"))
+        r = await translations.get(s, track, _lang(body.lang), force=True,
+                                   provider=body.provider or (order[0] if order else "llm"), variant_id=body.variant_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
     except translate.TranslateError as e:
         raise HTTPException(502, str(e)) from e
     return _translation_out(r)
@@ -281,7 +320,7 @@ async def edit_translation(body: TranslationLineIn, user: User = Depends(current
                            s: AsyncSession = Depends(get_session, scope="function")):
     """A line of the translation corrected by hand (kept for everyone, and through a new translation)."""
     try:
-        r = await translations.edit(s, body.track_id, _lang(body.lang), body.index, body.text)
+        r = await translations.edit(s, body.track_id, _lang(body.lang), body.index, body.text, variant_id=body.variant_id)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     return _translation_out(r)

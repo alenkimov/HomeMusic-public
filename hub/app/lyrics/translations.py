@@ -1,10 +1,4 @@
-"""The translations of lyrics the Hub keeps (`models.LyricsTranslation`): one per track and language, made the first
-time a listener asks for it and kept — the next time it opens at once, for everyone, without the internet.
-
-A translation is line for line with the text it was made of (`source_sig`): another text chosen for the track makes
-it stale and it is made again. Lines a listener corrected by hand (`edited_json`) survive a new translation of the
-same text. Which translators are used, and in what order, is the admin's setting (`app_settings`).
-"""
+"""Translations of exact ordered lyrics, shared by variants with the same words and line breaks."""
 
 from __future__ import annotations
 
@@ -13,15 +7,16 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.lyrics import service, translate
-from app.models import AppSetting, Lyrics, LyricsTranslation, Track, utcnow
+from app.lyrics import archive, service, translate
+from app.models import AppSetting, Lyrics, LyricsTranslation, LyricsVariant, Track, utcnow
 
 SETTINGS_KEY = "lyrics_translate"
 DEFAULT_ORDER = ("llm", "google", "mymemory")
 
-_locks: dict[tuple[int, str], asyncio.Lock] = {}
+_locks: dict[tuple[int, str, str], asyncio.Lock] = {}
 
 
 @dataclass
@@ -34,7 +29,7 @@ class Result:
     edited: list[int] = field(default_factory=list)
 
 
-def source_lines(row: Lyrics | None) -> list[str]:
+def source_lines(row: Lyrics | LyricsVariant | None) -> list[str]:
     """The text a translation goes line for line with: the timed lines, or the lines of a plain text."""
     if row is None or row.kind == "none":
         return []
@@ -78,11 +73,59 @@ def _result(row: LyricsTranslation, detected: str | None) -> Result:
     return Result("ready", row.lang, detected, row.provider, list(row.lines_json or []), list(row.edited_json or []))
 
 
+async def _variant(s: AsyncSession, track_id: int, variant_id: int) -> LyricsVariant:
+    variant = await s.get(LyricsVariant, variant_id)
+    if variant is None or variant.track_id != track_id:
+        raise LookupError("Вариант текста не найден")
+    return variant
+
+
+async def _from_parent(s: AsyncSession, variant: LyricsVariant | None, lines: list[str], lang: str,
+                       providers: list[str]) -> tuple[list[str], list[int], list[int], str] | None:
+    if variant is None or variant.parent_id is None:
+        return None
+    parent = await s.get(LyricsVariant, variant.parent_id)
+    before = source_lines(parent)
+    base = await s.get(LyricsTranslation, (variant.track_id, lang, sig_of(before)))
+    if base is None or base.provider not in providers or len(base.lines_json or []) != len(before):
+        return None
+    drop = set((variant.details or {}).get("patch", {}).get("drop", []))
+    retained = [i for i in range(len(before)) if i not in drop]
+    if len(retained) != len(lines):
+        return None
+    changed = [i for i, old in enumerate(retained) if lines[i] != before[old]]
+    translated = [base.lines_json[old] for old in retained]
+    edited = [i for i, old in enumerate(retained) if old in (base.edited_json or []) and i not in changed]
+    return translated, edited, changed, base.provider
+
+
+async def _revise(lines: list[str], translated: list[str], changed: list[int], lang: str, provider: str,
+                  *, artist: str, title: str, detected: str | None) -> list[str]:
+    spans: list[tuple[int, int]] = []
+    for i in changed:
+        start, end = max(0, i - 2), min(len(lines), i + 3)
+        if spans and start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], end)
+        else:
+            spans.append((start, end))
+    for start, end in spans:
+        context, _ = await translate.translate(lines[start:end], lang, [provider], artist=artist, title=title,
+                                               source=detected)
+        for i in changed:
+            if start <= i < end:
+                translated[i] = context[i - start]
+    return translated
+
+
 async def get(s: AsyncSession, track: Track, lang: str, *, skip: frozenset[str] = frozenset(), force: bool = False,
-              provider: str | None = None) -> Result:
+              provider: str | None = None, variant_id: int | None = None) -> Result:
     """The track's lyrics in `lang`: kept, or made now. `skip` — the languages the listener reads (a song in one of
     them is left alone); `force` — translate anyway; `provider` — make it again with this translator."""
-    lyrics = await service.ensure(s, track)
+    if variant_id is not None:
+        lyrics = variant = await _variant(s, track.id, variant_id)
+    else:
+        lyrics = await service.ensure(s, track)
+        variant = await archive.selected(s, lyrics)
     lines = source_lines(lyrics)
     if not any(x.strip() for x in lines):
         await s.commit()
@@ -90,8 +133,9 @@ async def get(s: AsyncSession, track: Track, lang: str, *, skip: frozenset[str] 
     sig = sig_of(lines)
     detected = translate.detect("\n".join(lines))
     track_id, artist, title = track.id, track.artist, track.title
-    kept = await s.get(LyricsTranslation, (track_id, lang))
-    if kept is not None and kept.source_sig == sig and provider is None:
+    key = track_id, lang, sig
+    kept = await s.get(LyricsTranslation, key)
+    if kept is not None and provider is None:
         return _result(kept, detected)
     if not force and provider is None:
         if detected == lang:
@@ -99,33 +143,46 @@ async def get(s: AsyncSession, track: Track, lang: str, *, skip: frozenset[str] 
         if detected in skip:
             return Result("skipped", lang, detected)
     providers = [provider] if provider else [x["id"] for x in (await get_settings(s))["providers"] if x["on"]]
+    previous = await _from_parent(s, variant, lines, lang, providers) if provider is None else None
     await s.commit()  # nothing of the database is held while a translator thinks
 
-    lock = _locks.setdefault((track_id, lang), asyncio.Lock())
+    lock = _locks.setdefault(key, asyncio.Lock())
     async with lock:
-        kept = await s.get(LyricsTranslation, (track_id, lang), populate_existing=True)
-        if kept is not None and kept.source_sig == sig and provider is None:  # made while this request waited
+        kept = await s.get(LyricsTranslation, key, populate_existing=True)
+        if kept is not None and provider is None:
             return _result(kept, detected)
-        got, by = await translate.translate(lines, lang, providers, artist=artist.split(",")[0].strip(), title=title,
-                                             source=detected)
+        await s.commit()
+        artist = artist.split(",")[0].strip()
+        edited = []
+        if previous:
+            base, edited, changed, by = previous
+            try:
+                got = await _revise(lines, base, changed, lang, by, artist=artist, title=title, detected=detected)
+            except translate.TranslateError:
+                got, by = await translate.translate(lines, lang, providers, artist=artist, title=title, source=detected)
+                for i in edited:
+                    got[i] = base[i]
+        else:
+            got, by = await translate.translate(lines, lang, providers, artist=artist, title=title, source=detected)
         if kept is None:
-            kept = LyricsTranslation(track_id=track_id, lang=lang, edited_json=[])
-            s.add(kept)
-        elif kept.source_sig == sig:  # the same text translated again: the listener's own lines stay
+            stmt = insert(LyricsTranslation).values(track_id=track_id, lang=lang, source_sig=sig,
+                                                    provider=by, lines_json=got, edited_json=edited)
+            await s.execute(stmt.on_conflict_do_nothing())
+        kept = await s.get_one(LyricsTranslation, key, populate_existing=True, with_for_update=True)
+        if provider is not None:
             old = list(kept.lines_json or [])
             for i in kept.edited_json or []:
-                if 0 <= i < len(got) and i < len(old):
+                if 0 <= i < min(len(got), len(old)):
                     got[i] = old[i]
-        else:
-            kept.edited_json = []
-        kept.provider, kept.lines_json, kept.source_sig, kept.updated_at = by, got, sig, utcnow()
+            kept.provider, kept.lines_json, kept.updated_at = by, got, utcnow()
         await s.commit()
         return _result(kept, detected)
 
 
-async def edit(s: AsyncSession, track_id: int, lang: str, index: int, text: str) -> Result:
+async def edit(s: AsyncSession, track_id: int, lang: str, index: int, text: str, *, variant_id: int | None = None) -> Result:
     """A line corrected by hand."""
-    row = await s.get(LyricsTranslation, (track_id, lang))
+    lyrics = await _variant(s, track_id, variant_id) if variant_id is not None else await s.get(Lyrics, track_id)
+    row = await s.get(LyricsTranslation, (track_id, lang, sig_of(source_lines(lyrics))), with_for_update=True)
     if row is None or not 0 <= index < len(row.lines_json or []):
         raise LookupError("Такой строки в переводе нет")
     lines = list(row.lines_json)

@@ -1028,11 +1028,12 @@ class SmartHidden(Base):
 
 
 class Lyrics(Base):
-    """The lyrics of a library track (app/lyrics): kept here so they open at once and without the internet."""
+    """Selected lyrics and their search projection for the player, tags and Subsonic."""
 
     __tablename__ = "lyrics"
 
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    variant_id: Mapped[int | None] = mapped_column(ForeignKey("lyrics_variants.id", ondelete="SET NULL"), index=True)
     kind: Mapped[str] = mapped_column(String(8), index=True)  # word/synced/plain/none (looked for, not found)
     source: Mapped[str | None] = mapped_column(String(16))  # file/lrclib/netease/ovh
     # [{"t": ms, "text": str, "end"?: ms, "words"?: [{"t": ms, "text": str}]}] — a timed text
@@ -1042,6 +1043,37 @@ class Lyrics(Base):
     offset_ms: Mapped[int] = mapped_column(Integer, default=0)  # the user's shift of the timings
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)  # chosen by hand: the search leaves it alone
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class LyricsVariant(Base):
+    """An immutable source snapshot or a text derived from another snapshot."""
+
+    __tablename__ = "lyrics_variants"
+    __table_args__ = (UniqueConstraint("track_id", "source", "digest", name="uq_lyrics_variant_content"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"))
+    source: Mapped[str] = mapped_column(String(16))
+    kind: Mapped[str] = mapped_column(String(8))
+    digest: Mapped[str] = mapped_column(String(64))
+    lines_json: Mapped[list[Any] | None] = mapped_column(JSONB)
+    plain: Mapped[str | None] = mapped_column(Text)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("lyrics_variants.id", ondelete="SET NULL"))
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class LyricsSourceRead(Base):
+    """The latest lookup of a source for the recording's current identifiers."""
+
+    __tablename__ = "lyrics_source_reads"
+
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(16), primary_key=True)
+    query_key: Mapped[str] = mapped_column(String(64))
+    variant_id: Mapped[int | None] = mapped_column(ForeignKey("lyrics_variants.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(12))
+    checked_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class TrackCatalogRef(Base):
@@ -1095,15 +1127,15 @@ class TelegramGroup(Base):
 
 
 class LyricsTranslation(Base):
-    """A track's lyrics in another language (app/lyrics/translations.py): made once, kept for everyone."""
+    """A translation keyed by the recording, its exact ordered text, and the target language."""
 
     __tablename__ = "lyrics_translations"
 
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
     lang: Mapped[str] = mapped_column(String(8), primary_key=True)  # ru/en/...
+    source_sig: Mapped[str] = mapped_column(String(40), primary_key=True)
     provider: Mapped[str | None] = mapped_column(String(16))  # llm/google/mymemory
     lines_json: Mapped[list[Any] | None] = mapped_column(JSONB)  # line for line with the text it was made of
-    source_sig: Mapped[str | None] = mapped_column(String(40))  # of that text: another text makes it stale
     edited_json: Mapped[list[Any] | None] = mapped_column(JSONB)  # the lines a listener corrected by hand
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

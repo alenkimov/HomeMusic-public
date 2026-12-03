@@ -189,7 +189,7 @@ async function keepText(kept: KeptTrack): Promise<void> {
     const text = await api.lyrics({ nd_song_id: kept.info.nd_song_id ?? kept.track.nd_song_id ?? null, ref: kept.ref });
     const tr = translatePrefs();
     if (tr.on && text.track_id != null && text.kind !== 'none')
-      await api.lyricsTranslation(text.track_id, tr.lang, tr.skip).catch(() => undefined);
+      await api.lyricsTranslation(text.track_id, tr.lang, tr.skip, false, text.variant_id).catch(() => undefined);
     if (tracks.get(kept.ref) !== kept) return; // let go or fetched anew meanwhile
     kept.texted = true;
     await tx('tracks', 'readwrite', (s) => s.put(kept));

@@ -14,8 +14,6 @@ Each is asked in the order of the settings (`service.py`); a provider that fails
 from __future__ import annotations
 
 import asyncio
-import logging
-import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,8 +27,6 @@ from app.identity.recordings import Recording, compare, version_of
 from app.lyrics import parse
 from app.matching.normalize import normalize_artist, version_kind
 from app.net import make_client
-
-log = logging.getLogger(__name__)
 
 UA = "HomeMusicHub/0.1 (self-hosted music server; https://github.com/justman-1/HomeMusic-public)"
 DURATION_TOLERANCE_S = 3
@@ -64,6 +60,7 @@ class Found:
     lines: list[parse.Line] | None = None
     plain: str | None = None
     instrumental: bool = False  # the source says the track has no words at all (then there is no text)
+    variant_id: int | None = None
 
     @property
     def kind(self) -> str:
@@ -322,22 +319,3 @@ PROVIDERS: dict[str, Callable[[Query], Awaitable[Found | None]]] = {
     "file": from_file, "lrclib": from_lrclib, "lrcred": from_lrcred, "lyricsplus": from_lyricsplus,
     "netease": from_netease, "ovh": from_ovh,
 }
-
-
-async def ask(source: str, q: Query) -> Found | None:
-    """One provider; its failure is logged and reads as «nothing found»."""
-    from app import checks
-
-    fn = PROVIDERS.get(source)
-    if fn is None:
-        return None
-    t0 = time.monotonic()
-    try:
-        found = await fn(q)
-    except Exception as e:
-        log.info("lyrics: %s failed for %s - %s: %r", source, q.artist, q.title, e)
-        checks.note(f"lyrics.{source}", False, checks.error_words(e), int((time.monotonic() - t0) * 1000))
-        return None
-    if found is not None:  # nothing found tells nothing
-        checks.note(f"lyrics.{source}", True, None, int((time.monotonic() - t0) * 1000))
-    return found

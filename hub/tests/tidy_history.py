@@ -11,7 +11,7 @@ from app.db import engine
 from app.imports.resolve import track_query
 from app.library import version_tail
 from app.matching.normalize import clean_isrc, normalize_title, same_version
-from app.models import ImportItem, Lyrics, TidyProposal, Track
+from app.models import ImportItem, Lyrics, LyricsVariant, TidyProposal, Track
 from app.tidy import kinds
 from tests.tidy_text_replay import mask_evidence, removal_evidence
 
@@ -20,6 +20,8 @@ async def _original_text(s: AsyncSession, proposal: TidyProposal) -> list[str] |
     undo = proposal.undo_json or {}
     if "lines" in undo and "plain" in undo:
         saved = Lyrics(kind="plain", lines_json=undo["lines"], plain=undo["plain"])
+    elif variant_id := undo.get("variant_id"):
+        saved = await s.get(LyricsVariant, variant_id)
     else:
         saved = await s.get(Lyrics, proposal.subject_id)
     if saved is not None and kinds.text_hash(saved) == proposal.was_json.get("text"):

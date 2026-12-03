@@ -167,7 +167,9 @@ _TASKS: dict[str, dict[str, Any]] = {
             "Each item is a song's lyrics with some lines marked by their numbers in `suspects`. Find the marked "
             "lines that are not part of the song: a call to subscribe or like, a channel or a social network, an "
             "advert, a site's note, who wrote down the text. Lines that are sung (even about subscribing or a "
-            "channel) are part of the song. Give their numbers in `drop`."
+            "channel) are part of the song. The `compared` field lists sources that join the surrounding lines. "
+            "Only give a line number in `drop` if it is in `compared` and you can explain what makes it an "
+            "extraneous note. Leave the item out whenever the line may be sung or the versions may differ."
         ),
         "fields": {"drop": {"type": "array", "items": {"type": "integer"}, "description": "numbers of lines to drop"}},
     },

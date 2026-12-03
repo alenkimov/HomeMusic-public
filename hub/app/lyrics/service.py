@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import split_ref
@@ -25,9 +27,9 @@ from app.config import get_settings
 from app.db import session_scope
 from app.jobs.queue import RetryLater, enqueue, handler
 from app.library.tracks import dz_id
-from app.lyrics import parse
-from app.lyrics.providers import ORDER, TITLES, Found, Query, ask
-from app.models import AppSetting, Job, Lyrics, Track, utcnow
+from app.lyrics import archive, parse
+from app.lyrics.providers import ORDER, TITLES, Found, Query
+from app.models import AppSetting, Job, Lyrics, LyricsSourceRead, LyricsVariant, Track, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +42,9 @@ SCAN_PAUSE_S = 0.4  # between tracks: the sources are free services, not to be h
 SCAN_PRIORITY = -20
 SCAN_WAIT_S = 30  # a scan met by another one running looks again after this
 DEFAULT_RETRY_DAYS = 7
+SOURCE_LIFETIME = timedelta(days=7)
+EMPTY_LIFETIME = timedelta(hours=12)
+FAILED_LIFETIME = timedelta(minutes=5)
 
 
 # --- settings -----------------------------------------------------------------------------------------
@@ -119,26 +124,27 @@ async def track_for(s: AsyncSession, *, nd_song_id: str | None = None, ref: str 
     return await registry.of_catalog(s, c, user_id=user_id) if c is not None else None
 
 
-async def find(q: Query, sources: list[str]) -> Found | None:
+async def find(s: AsyncSession, track: Track, sources: list[str], *, refresh: bool = False) -> tuple[LyricsVariant | None, bool]:
     """The best text the sources have. The kind matters more than the source: a text timed by the word beats one
     timed by the line, and that beats a plain one — timings are what the player is for. Of two of a kind the
     earlier source wins. So the sources are asked in order until one has the words timed; what the earlier ones
     gave is kept to fall back on."""
-    best: Found | None = None
+    q = await query_of(s, track)
+    best: LyricsVariant | None = None
     instrumental = False
     for source in sources:
         if best is not None and RANK[AT_BEST.get(source, "word")] <= RANK[best.kind]:
             continue  # it has nothing better than what is in hand: not asked
-        found = await ask(source, q)
-        if found is None or found.kind == "none":
-            instrumental = instrumental or bool(found and found.instrumental)
+        read = await read_source(s, track, q, source, refresh=refresh)
+        variant = read.variant
+        if variant is None:
+            instrumental |= read.status == "instrumental"
             continue
-        if source == "file" or found.kind == "word":  # the owner's own text is taken as it is; nothing beats words
-            return found
-        if best is None or RANK[found.kind] > RANK[best.kind]:
-            best = found
-    # no text anywhere, and a source says there are no words: kept as that (the «без слов» tag, app/tags.py)
-    return best or (Found(INSTRUMENTAL, instrumental=True) if instrumental else None)
+        if source == "file" or variant.kind == "word":
+            return variant, False
+        if best is None or RANK[variant.kind] > RANK[best.kind]:
+            best = variant
+    return best, instrumental
 
 
 RANK = {"plain": 1, "synced": 2, "word": 3}
@@ -160,20 +166,11 @@ async def set_no_words(s: AsyncSession, track_ids: list[int], on: bool) -> None:
                 if row is None:
                     row = Lyrics(track_id=tid, offset_ms=0, pinned=False)
                     s.add(row)
-                _store(row, None)
+                archive.activate(row, None)
                 row.pinned, row.offset_ms = True, 0
             elif row is not None and row.kind == "none":
                 await s.delete(row)  # the scan takes a track without a row as a new one
     await s.flush()
-
-
-def _store(row: Lyrics, found: Found | None) -> None:
-    row.kind = found.kind if found else "none"
-    row.source = found.source if found else None
-    row.lines_json = found.lines if found else None
-    row.plain = (found.plain if found and not found.lines else None)
-    row.search_text = parse.plain_of(row.lines_json, row.plain).casefold() if found else None
-    row.fetched_at = utcnow()
 
 
 async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyrics:
@@ -187,20 +184,17 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
         stale = row.kind == "none" and not row.pinned and retry and utcnow() - row.fetched_at > timedelta(days=retry)
         if not stale:
             return row
-    found = await find(await query_of(s, track), enabled(settings))
-    if row is None:
-        # the search takes seconds: meanwhile the track may have got its row («без слов» set on an upload, the
-        # player asking for the same text)
-        row = (await s.execute(select(Lyrics).where(Lyrics.track_id == track.id))).scalar_one_or_none()
-        if row is not None and (row.pinned or row.kind != "none"):
-            return row
-    if row is None:
-        row = Lyrics(track_id=track.id, offset_ms=0, pinned=False)
-        s.add(row)
-    _store(row, found)
+    variant, instrumental = await find(s, track, enabled(settings), refresh=force)
+    await ensure_row(s, track.id)
+    row = await s.get_one(Lyrics, track.id, with_for_update=True, populate_existing=True)
+    if not force and (row.pinned or row.kind != "none"):
+        return row
+    archive.activate(row, variant, empty_source=INSTRUMENTAL if instrumental else None)
+    if force:
+        row.pinned = False
     await s.flush()
     await _retag(s, track.id)
-    if found is not None:
+    if variant is not None:
         await check_recordings(s, {track.id})
     return row
 
@@ -218,8 +212,25 @@ async def _retag(s: AsyncSession, track_id: int) -> None:
 async def candidates(s: AsyncSession, track: Track) -> list[Found]:
     """What every enabled source has for the track («другой вариант»)."""
     q = await query_of(s, track)
-    found = await asyncio.gather(*(ask(src, q) for src in enabled(await get_settings_row(s))))
-    return [f for f in found if f is not None and f.kind != "none"]
+    sources = enabled(await get_settings_row(s))
+    cache = {r.source: r for r in await s.scalars(select(LyricsSourceRead).where(LyricsSourceRead.track_id == track.id))}
+    variants = []
+    pending = []
+    for source in sources:
+        key = await source_key(s, track, q, source)
+        saved = cache.get(source)
+        if fresh(saved, key):
+            if saved.variant_id and (variant := await s.get(LyricsVariant, saved.variant_id)):
+                variants.append(variant)
+        else:
+            pending.append((source, key, saved))
+    started = utcnow()
+    reads = await asyncio.gather(*(probe(q, source) for source, _, _ in pending))
+    for (source, key, saved), (status, found, _) in zip(pending, reads, strict=True):
+        if variant := await record_source(s, track.id, source, key, status, found, started, saved):
+            variants.append(variant)
+    variants.sort(key=lambda variant: sources.index(variant.source))
+    return [Found(v.source, v.lines_json, v.plain, variant_id=v.id) for v in variants]
 
 
 PROBE_WAIT_S = 15  # «Другой вариант» waits for a source this long, then says it did not answer
@@ -227,6 +238,7 @@ PROBE_WAIT_S = 15  # «Другой вариант» waits for a source this lon
 
 async def probe(query: Query, source: str) -> tuple[str, Found | None, float]:
     """One source asked for the track, on the clock: (found / none / timeout / error, the text, seconds)."""
+    from app import checks
     from app.lyrics import providers
 
     fn = providers.PROVIDERS.get(source)
@@ -236,34 +248,117 @@ async def probe(query: Query, source: str) -> tuple[str, Found | None, float]:
         found = await asyncio.wait_for(fn(query), PROBE_WAIT_S) if fn else None
         if found is not None and found.kind != "none":
             status = "found"
+        elif found is not None and found.instrumental:
+            status, found = "instrumental", None
         else:
             found = None
     except TimeoutError:
         status = "timeout"
+        checks.note(f"lyrics.{source}", False, "нет ответа", int((asyncio.get_running_loop().time() - started) * 1000))
     except Exception as e:
         log.info("lyrics: %s failed for %s - %s: %r", source, query.artist, query.title, e)
+        checks.note(f"lyrics.{source}", False, checks.error_words(e), int((asyncio.get_running_loop().time() - started) * 1000))
         status = "error"
-    return status, found, round(asyncio.get_running_loop().time() - started, 1)
+    elapsed = asyncio.get_running_loop().time() - started
+    if status in ("found", "instrumental"):
+        checks.note(f"lyrics.{source}", True, None, int(elapsed * 1000))
+    return status, found, round(elapsed, 1)
 
 
-async def choose(s: AsyncSession, track: Track, source: str | None) -> Lyrics:
+@dataclass
+class SourceResult:
+    status: str
+    variant: LyricsVariant | None
+    seconds: float = 0
+    cached: bool = False
+
+
+async def source_key(s: AsyncSession, track: Track, query: Query, source: str) -> str:
+    identity: list[Any] = [query.artist, query.title, query.album, query.duration_s, query.isrc, query.version, query.explicit]
+    if source == "file":
+        from app.library.files import main_of
+
+        main = await main_of(s, track.id)
+        identity.append(main.uid if main else None)
+        if query.path:
+            for path in (query.path, query.path.with_suffix(".lrc")):
+                try:
+                    identity.append(path.stat().st_mtime_ns)
+                except OSError:
+                    identity.append(None)
+    return archive.digest_of(identity)
+
+
+def fresh(saved: LyricsSourceRead | None, key: str) -> bool:
+    if saved is None or saved.query_key != key:
+        return False
+    lifetime = {"found": SOURCE_LIFETIME, "none": EMPTY_LIFETIME, "instrumental": EMPTY_LIFETIME}
+    return utcnow() - saved.checked_at < lifetime.get(saved.status, FAILED_LIFETIME)
+
+
+async def record_source(s: AsyncSession, track_id: int, source: str, key: str, status: str, found: Found | None,
+                        started: datetime, saved: LyricsSourceRead | None) -> LyricsVariant | None:
+    variant = None
+    if found is not None:
+        variant = await archive.keep(s, track_id, source, found.kind, found.lines, None if found.lines else found.plain,
+                                     taken_at=started)
+    elif status in ("error", "timeout") and saved and saved.query_key == key and saved.variant_id:
+        variant = await s.get(LyricsVariant, saved.variant_id)
+    stmt = insert(LyricsSourceRead).values(track_id=track_id, source=source, query_key=key,
+                                           variant_id=variant.id if variant else None, status=status, checked_at=started)
+    await s.execute(stmt.on_conflict_do_update(
+        index_elements=[LyricsSourceRead.track_id, LyricsSourceRead.source],
+        set_={field: stmt.excluded[field] for field in ("query_key", "variant_id", "status", "checked_at")},
+        where=LyricsSourceRead.checked_at <= stmt.excluded.checked_at,
+    ))
+    return variant
+
+
+async def read_source(s: AsyncSession, track: Track, q: Query, source: str, *, refresh: bool = False) -> SourceResult:
+    key = await source_key(s, track, q, source)
+    saved = await s.get(LyricsSourceRead, (track.id, source))
+    if not refresh and fresh(saved, key):
+        return SourceResult(saved.status, await s.get(LyricsVariant, saved.variant_id) if saved.variant_id else None,
+                            cached=True)
+    started = utcnow()
+    status, found, seconds = await probe(q, source)
+    variant = await record_source(s, track.id, source, key, status, found, started, saved)
+    return SourceResult(status, variant, seconds, cached=variant is not None and found is None)
+
+
+async def ensure_row(s: AsyncSession, track_id: int) -> None:
+    await s.execute(insert(Lyrics).values(track_id=track_id, kind="none")
+                    .on_conflict_do_nothing(index_elements=[Lyrics.track_id]))
+
+
+async def choose(s: AsyncSession, track: Track, source: str | None, *, variant_id: int | None = None) -> Lyrics:
     """The user's own choice: the text of this source, or none at all. It stays until they choose again."""
-    row = await s.get(Lyrics, track.id)
-    if row is None:
-        row = Lyrics(track_id=track.id, offset_ms=0, pinned=False)
-        s.add(row)
-    found = await ask(source, await query_of(s, track)) if source else None
-    if source and (found is None or found.kind == "none"):
+    from app.tidy.recordings import request as check_recordings
+
+    variant = await s.get(LyricsVariant, variant_id) if variant_id else None
+    if variant_id and (variant is None or variant.track_id != track.id):
+        raise LookupError("Вариант текста не найден")
+    if source:
+        variant = (await read_source(s, track, await query_of(s, track), source)).variant
+    if source and variant is None:
         raise LookupError("В этом источнике текста нет")
-    _store(row, found)
+    await ensure_row(s, track.id)
+    row = await s.get_one(Lyrics, track.id, with_for_update=True, populate_existing=True)
+    if row.variant_id is None and row.kind != "none":
+        await archive.selected(s, row)
+    changed = (variant.id if variant else None) != row.variant_id
+    if changed:
+        row.offset_ms = 0
+    archive.activate(row, variant)
     row.pinned = True
-    row.offset_ms = 0
     await s.flush()
-    if source is None:  # «no lyrics» said here outweighs a «без слов» tag taken off before
+    if variant is None:  # «no lyrics» said here outweighs a «без слов» tag taken off before
         from app import tags
 
         await tags.forgive_no_words(s, [track.id])
     await _retag(s, track.id)
+    if changed and variant is not None:
+        await check_recordings(s, {track.id})
     return row
 
 

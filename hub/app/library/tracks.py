@@ -257,6 +257,7 @@ async def merge_into(s: AsyncSession, gone: Track, keep: Track) -> dict[str, Any
     The caller then deletes `gone` (or puts it in the trash) and calls `bind_merged`."""
     from sqlalchemy import update
 
+    from app.lyrics import archive
     from app.models import DownloadItem, ImportItem, PlayEvent, PlaylistItem, TrackTag
 
     record: dict[str, Any] = {"moved": [], "shifted": [], "tags": [], "events": [], "imports": [], "downloads": [],
@@ -285,6 +286,7 @@ async def merge_into(s: AsyncSession, gone: Track, keep: Track) -> dict[str, Any
     record["refs"] = sorted({r for r in (gone.ref, *(await s.execute(
         select(TrackCatalogRef.ref).where(TrackCatalogRef.track_id == gone.id))).scalars()) if r})
     record["playlists"] = sorted(set(record["playlists"]))
+    await archive.restore(s, keep.id, await archive.snapshot(s, gone.id))
     await s.flush()
     return record
 

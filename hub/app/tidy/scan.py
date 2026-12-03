@@ -803,6 +803,18 @@ def _said(text: str) -> str:
     return " ".join(re.findall(r"\w+", text.casefold()))
 
 
+def _found_lyric_line(line: str, other_lines: list[str], whole: str) -> bool:
+    from rapidfuzz import fuzz
+
+    return bool(line and (f" {line} " in whole or (
+        len(line.split()) >= 4 and any(fuzz.ratio(line, other, score_cutoff=91) for other in other_lines)
+    )))
+
+
+def _lyric_lookup_key(track_id: int, state: dict[str, Any]) -> dict[str, Any]:
+    return {"id": track_id, **state, "refresh_week": utcnow().date().toordinal() // 7}
+
+
 async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int] | None = None) -> int:
     """The lines of a text that are not the song. An address, a site's own line — by rule, sure. A line that only
     looks like a call to subscribe or an advert («TikTok», «реклама», «подписка») is first laid against the other
@@ -839,10 +851,10 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int]
 
     # the suspect lines laid against the other sources of the song
     sung: dict[int, set[int]] = defaultdict(set)  # found in another source: part of the song
-    alone: dict[int, set[int]] = defaultdict(set)  # absent from a source that has the rest of the song
+    absent: dict[int, dict[int, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     looked: set[int] = set()
     weak_of = {tid: [j.index for j in junk if not j.sure] for tid, (_, junk) in found.items()}
-    questions = [{"id": tid, **states[tid]}
+    questions = [_lyric_lookup_key(tid, states[tid])
                  for tid, weak in weak_of.items() if weak and tid in tracks]
     for q in (await ai.unasked(s, "lyrics-sources", questions))[:LOOKUPS]:
         tid = q["id"]
@@ -857,24 +869,21 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int]
         for f in others:
             if f.source == texts[tid].source:
                 continue
-            theirs = _said(parse.plain_of(f.lines, f.plain).replace("\n", " \n "))
-            whole = f" {theirs} "
-            if not theirs:
+            theirs = [_said(line) for line in parse.plain_of(f.lines, f.plain).splitlines()]
+            whole = " " + " ".join(line for line in theirs if line) + " "
+            if not whole.strip():
                 continue
             for i in weak_of[tid]:
-                if ours.get(i) and f" {ours[i]} " in whole:
+                if _found_lyric_line(ours.get(i, ""), theirs, whole):
                     sung[tid].add(i)
-            # the rest of the song is there: what is not, is this source's own
-            if rest and sum(1 for w in rest if f" {w} " in whole) * 2 >= len(rest):
-                alone[tid] |= {i for i in weak_of[tid] if ours.get(i) and f" {ours[i]} " not in whole}
-        alone[tid] -= sung[tid]
+                elif f" {ours.get(i - 1, '')} {ours.get(i + 1, '')} " in whole and rest and (
+                    sum(f" {w} " in whole for w in rest) * 2 >= len(rest)
+                ):
+                    absent[tid][i].append({"source": f.source, "variant_id": f.variant_id})
+        for i in sung[tid]:
+            absent[tid].pop(i, None)
         looked.add(tid)
         await ai.mark_asked(s, "lyrics-sources", [q])
-    # texts whose sources were looked at in a look-through before: the AI may be asked (what it was asked before
-    # it is not again), never sure — what the sources said then is not kept
-    fresh = {x["id"] for x in await ai.unasked(s, "lyrics-sources", questions)}
-    looked |= {q["id"] for q in questions if q["id"] not in fresh}
-
     confirmed: dict[int, tuple[set[int], bool, str]] = {}
     if budget is not None:
         asked = []
@@ -884,12 +893,15 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int]
             if not weak:
                 continue
             near = sorted({k for i in weak for k in range(max(0, i - 2), min(len(lines), i + 3))})
-            asked.append({"id": tid, "lines": {str(k): lines[k] for k in near}, "suspects": weak})
+            asked.append({"id": tid, "lines": {str(k): lines[k] for k in near}, "suspects": weak,
+                          "compared": dict(absent[tid])})
         for item in await ai.ask(s, budget, "lyrics", asked):
             tid = item["id"]
             # only a line the sources showed to be the site's own: what the AI says of one nothing tells apart from
             # the song is no proposal — on the server it wanted «Канализационный люк — моя дверь» gone
-            drop = {int(i) for i in item.get("drop") or [] if isinstance(i, int) and i in alone[tid]}
+            drop = {int(i) for i in item.get("drop") or [] if isinstance(i, int) and i in absent[tid]}
+            if not item.get("sure"):
+                continue
             if drop:
                 confirmed[tid] = (drop, False, str(item.get("why") or "Не часть песни"))
     albums = await _albums(s, tracks.values())
@@ -905,7 +917,8 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int]
         n += await kinds.offer(
             s, kind="lyrics", subject_type="track", subject_id=track_id, was=states[track_id],
             to={"drop": drop}, show=_track_show(tracks[track_id], albums, title=tracks[track_id].title,
-                                                lines=[lines[i] for i in drop]),
+                                                lines=[lines[i] for i in drop],
+                                                evidence=[{"line": i, "sources": absent[track_id][i]} for i in more]),
             by=by, sure=sure if more else True, why=why)
     return n
 
@@ -941,9 +954,10 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None, track_ids: set[in
     tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(found)))}
     files = await library_files.mains(s, found)
     states = {i: await kinds.lyrics_state(s, t, found[i][0], files.get(i)) for i, t in tracks.items()}
-    questions = [{"id": tid, **state} for tid, state in states.items()]
+    questions = [_lyric_lookup_key(tid, state) for tid, state in states.items()]
     todo = (await ai.unasked(s, "uncensor-sources", questions))[:LOOKUPS]
     fixes: dict[int, dict[int, tuple[list[str], bool, str]]] = defaultdict(dict)
+    evidence: dict[int, dict[int, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     disagreements: dict[int, set[int]] = defaultdict(set)
     for q in todo:
         tid = q["id"]
@@ -963,9 +977,12 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None, track_ids: set[in
                     if prior := fixes[tid].get(i):
                         if [word.casefold() for word in prior[0]] != [word.casefold() for word in u.words]:
                             disagreements[tid].add(i)
+                        else:
+                            evidence[tid][i].append({"source": f.source, "variant_id": f.variant_id})
                     else:
                         sure = u.strict and all(any(c.isalpha() for c in mask) for mask in masks)
                         fixes[tid][i] = (list(u.words), sure, f.source)
+                        evidence[tid][i].append({"source": f.source, "variant_id": f.variant_id})
         await ai.mark_asked(s, "uncensor-sources", [q])
     if budget is not None:
         # what no source had: the AI, where the mask shows a letter (a bare «***» it would only guess)
@@ -988,12 +1005,13 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None, track_ids: set[in
             masks = found[tid][2][i]
             if len(words) == len(masks) and all(rules.fits(m, w) for m, w in zip(masks, words, strict=True)):
                 fixes[tid][i] = (words, False, "ai")
+                evidence[tid][i].append({"source": "ai", "variant_id": None})
     albums = await _albums(s, tracks.values())
     n = 0
     for tid, fixed in fixes.items():
         if not fixed:
             continue
-        row, lines, _hidden = found[tid]
+        row, lines, hidden = found[tid]
         sources = {src for _, _, src in fixed.values()}
         named = [SOURCES.get(x, x) for x in sorted(sources - {"ai"})]
         why = ("Восстановил ИИ по маске" if sources == {"ai"}
@@ -1001,11 +1019,15 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None, track_ids: set[in
         if disagreements[tid]:
             why = f"Варианты текста расходятся. Предложены слова из {', '.join(named)}"
         sure = not disagreements[tid] and all(strict and src != "ai" for _, strict, src in fixed.values())
-        pairs = [{"was": lines[i], "to": rules.put_words(lines[i], words)} for i, (words, _, _) in sorted(fixed.items())]
+        pairs = [{"was": lines[i], "to": rules.put_words(lines[i], words), "source": SOURCES.get(src, src) if src != "ai" else "ИИ"}
+                 for i, (words, _, src) in sorted(fixed.items())]
         n += await kinds.offer(
             s, kind="uncensor", subject_type="track", subject_id=tid, was=states[tid],
             to={"replace": {str(i): words for i, (words, _, _) in sorted(fixed.items())}},
-            show=_track_show(tracks[tid], albums, title=tracks[tid].title, pairs=pairs),
+            show=_track_show(tracks[tid], albums, title=tracks[tid].title, pairs=pairs,
+                             coverage={"fixed": len(fixed), "total": len(hidden)},
+                             evidence=[{"line": i, "sources": sources, "conflict": i in disagreements[tid]}
+                                       for i, sources in sorted(evidence[tid].items())]),
             by="ai" if "ai" in sources else "rule", sure=sure, why=why)
     return n
 

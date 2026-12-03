@@ -4,7 +4,7 @@ import { knownLyrics, loadLyrics, putLyrics } from '../lib/trackLyrics';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
 import { seek, useListen } from '../lib/listen';
-import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type TranslatePrefs } from '../lib/lyrics';
+import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type LyricsVariant, type TranslatePrefs } from '../lib/lyrics';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { navigate } from '../lib/router';
 import { dropMark, tidyPath, useTidyMarks } from '../lib/tidyMarks';
@@ -167,7 +167,8 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   };
 
   const trackId = data?.track_id ?? null;
-  const textKey = data ? `${data.kind}:${data.source ?? ''}:${data.lines?.length ?? data.plain?.length ?? 0}` : '';
+  const variantId = data?.variant_id;
+  const textKey = data ? `${data.kind}:${variantId ?? data.source ?? ''}` : '';
   const skipKey = prefs.skip.join(',');
   useEffect(() => {
     setTr(null);
@@ -175,14 +176,14 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     if (!prefs.on || trackId === null || !textKey || textKey.startsWith('none')) return void setTrSince(null);
     let alive = true;
     setTrSince(performance.now());
-    api.lyricsTranslation(trackId, prefs.lang, skipKey ? skipKey.split(',') : [], forced === trackId)
+    api.lyricsTranslation(trackId, prefs.lang, skipKey ? skipKey.split(',') : [], forced === trackId, variantId)
       .then((r) => alive && setTr(r))
       .catch((e) => alive && setTrError(errorMessage(e)))
       .finally(() => alive && setTrSince(null));
     return () => {
       alive = false;
     };
-  }, [prefs.on, prefs.lang, skipKey, trackId, textKey, forced]);
+  }, [prefs.on, prefs.lang, skipKey, trackId, textKey, variantId, forced]);
   useEffect(() => {
     if (trSince === null) return;
     const t = window.setInterval(() => setTick((n) => n + 1), 1000);
@@ -349,6 +350,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
       {trOpen && data.track_id !== null && (
         <TranslateSheet
           trackId={data.track_id}
+          variantId={variantId}
           prefs={prefs}
           tr={tr}
           busy={trSince !== null}
@@ -365,8 +367,9 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
       {lookOpen && <LookSheet look={look} reading={reading} timed={timed} onClose={() => setLookOpen(false)} />}
       {picking && data.track_id !== null && (
         <Variants
+          key={data.track_id}
           trackId={data.track_id}
-          current={data.source}
+          current={variantId}
           onClose={() => setPicking(false)}
           onPicked={(r) => {
             setData(r);
@@ -499,9 +502,10 @@ const LANG_FALLBACK = [{ code: 'ru', title: 'Русский' }, { code: 'en', ti
 
 /** «Перевод»: on or off, the language, under the line or in its place, the languages the listener reads (songs in
  * them are left alone); for a translation that is made — who made it, «again» with another translator, and the
- * lines to correct by hand. The translation itself is the Hub's: made once per language, kept for everyone. */
-function TranslateSheet({ trackId, prefs, tr, busy, error, original, onForce, onChanged, onClose }: {
+ * lines to correct by hand. The Hub shares translations of the same text across listeners. */
+function TranslateSheet({ trackId, variantId, prefs, tr, busy, error, original, onForce, onChanged, onClose }: {
   trackId: number;
+  variantId?: number | null;
   prefs: TranslatePrefs;
   tr: LyricsTranslation | null;
   busy: boolean;
@@ -525,13 +529,13 @@ function TranslateSheet({ trackId, prefs, tr, busy, error, original, onForce, on
   const name = (code?: string | null) => langs.find((l) => l.code === code)?.title ?? code ?? '';
   const redo = async (provider: string) => {
     setRedoing(provider);
-    const r = await attempt(() => api.lyricsRetranslate(trackId, prefs.lang, provider));
+    const r = await attempt(() => api.lyricsRetranslate(trackId, prefs.lang, provider, variantId));
     setRedoing(null);
     if (r) onChanged(r);
   };
   const saveLine = async (index: number, text: string) => {
     if (!tr || text.trim() === (tr.lines[index] ?? '')) return;
-    const r = await attempt(() => api.lyricsTranslationLine(trackId, prefs.lang, index, text));
+    const r = await attempt(() => api.lyricsTranslationLine(trackId, prefs.lang, index, text, variantId));
     if (r) onChanged(r);
   };
   const row = 'flex items-center justify-between gap-3 py-2 text-sm';
@@ -648,9 +652,10 @@ const secs = (n: number) => `${n.toFixed(1).replace('.', ',')} с`;
 /** «Другой вариант»: every source is asked at once, each on its own line — its clock runs while it looks, then what
  * it has (to take at once, without waiting for the slow ones), «no text» or «did not answer» with «Ещё раз». The
  * choice is kept for the track. The last line, apart: «this track has no lyrics». */
-function Variants({ trackId, current, onClose, onPicked }: { trackId: number; current?: string | null; onClose: () => void; onPicked: (r: LyricsOut) => void }) {
+function Variants({ trackId, current, onClose, onPicked }: { trackId: number; current?: number | null; onClose: () => void; onPicked: (r: LyricsOut) => void }) {
   const [rows, setRows] = useState<Asked[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [saved, setSaved] = useState<LyricsVariant[]>([]);
+  const [busy, setBusy] = useState<number | 'none' | null>(null);
   const [, setTick] = useState(0);
   const alive = useRef(true);
   // the player redraws the text many times a second, and `onClose` is a new function each time: the sources are
@@ -658,16 +663,17 @@ function Variants({ trackId, current, onClose, onPicked }: { trackId: number; cu
   const close = useRef(onClose);
   close.current = onClose;
 
-  const ask = (id: string) => {
+  const ask = (id: string, refresh = false) => {
     setRows((list) => list?.map((r) => (r.id === id ? { ...r, since: performance.now(), answer: null } : r)) ?? list);
     const put = (answer: Probe) => alive.current && setRows((list) => list?.map((r) => (r.id === id ? { ...r, answer } : r)) ?? list);
     const started = performance.now();
-    api.lyricsProbe(trackId, id)
+    api.lyricsProbe(trackId, id, refresh)
       .then(put)
       .catch(() => put({ source: id, source_title: '', status: 'error', seconds: (performance.now() - started) / 1000 }));
   };
   useEffect(() => {
     alive.current = true;
+    api.lyricsVariants(trackId).then((variants) => alive.current && setSaved(variants)).catch(() => undefined);
     api.lyricsSources()
       .then((list) => {
         if (!alive.current) return;
@@ -693,9 +699,9 @@ function Variants({ trackId, current, onClose, onPicked }: { trackId: number; cu
     return () => window.clearInterval(t);
   }, [waiting]);
 
-  const pick = async (source: string) => {
-    setBusy(source);
-    const r = await attempt(() => api.lyricsChoose(trackId, source));
+  const pick = async (variant: number) => {
+    setBusy(variant);
+    const r = await attempt(() => api.lyricsChoose(trackId, variant));
     setBusy(null);
     if (r) onPicked(r);
   };
@@ -707,9 +713,11 @@ function Variants({ trackId, current, onClose, onPicked }: { trackId: number; cu
     if (r) onPicked(r);
   };
   const found = rows?.filter((r) => r.answer?.status === 'found').length ?? 0;
+  const listed = new Set(rows?.map((row) => row.answer?.variant_id));
+  const archived = saved.filter((v) => !listed.has(v.variant_id));
 
   return (
-    <Sheet open onClose={onClose} title="Текст из другого источника">
+    <Sheet open onClose={onClose} title="Варианты текста">
       {!rows ? (
         <Loading />
       ) : (
@@ -732,7 +740,7 @@ function Variants({ trackId, current, onClose, onPicked }: { trackId: number; cu
                         {!a
                           ? `ищу… ${secs((performance.now() - r.since) / 1000)}`
                           : a.status === 'found'
-                            ? `${a.kind ? KIND_LABEL[a.kind] : ''} · ${secs(a.seconds)}`
+                            ? `${a.kind ? KIND_LABEL[a.kind] : ''} · ${a.cached ? 'сохранён' : secs(a.seconds)}`
                             : a.status === 'none'
                               ? `текста нет · ${secs(a.seconds)}`
                               : a.status === 'timeout'
@@ -746,20 +754,40 @@ function Variants({ trackId, current, onClose, onPicked }: { trackId: number; cu
                       !a && <p className="text-xs text-dim">{SOURCE_HINT[r.id] ?? ''}</p>
                     )}
                   </div>
-                  {(a?.status === 'found' || r.id === current) && (
-                    <MainStar main={r.id === current} onMake={() => void pick(r.id)} busy={busy === r.id} disabled={!!busy || a?.status !== 'found'}
-                      className="-my-2" label={r.id === current ? `Текст сейчас: ${r.title}` : `Взять текст: ${r.title}`}
-                      title={r.id === current ? 'Этот текст показывается сейчас' : 'Взять этот текст'} />
+                  {a?.variant_id && (
+                    <MainStar main={a.variant_id === current} onMake={() => void pick(a.variant_id!)}
+                      busy={busy === a.variant_id} disabled={busy !== null}
+                      className="-my-2" label={a.variant_id === current ? `Текст сейчас: ${r.title}` : `Взять текст: ${r.title}`} />
                   )}
-                  {(a?.status === 'timeout' || a?.status === 'error') && (
-                    <Button small disabled={!!busy} onClick={() => ask(r.id)}>
-                      Ещё раз
+                  {(a?.cached || a?.status === 'timeout' || a?.status === 'error') && (
+                    <Button small disabled={busy !== null} onClick={() => ask(r.id, true)}>
+                      {a.cached ? 'Обновить' : 'Ещё раз'}
                     </Button>
                   )}
                 </li>
               );
             })}
           </ul>
+          {archived.length > 0 && (
+            <section className="border-t border-line/60">
+              <h3 className="px-4 pb-1 pt-3 text-xs text-muted">Сохранённые варианты</h3>
+              <ul>
+                {archived.map((v) => (
+                  <li key={v.variant_id} className="flex items-start gap-3 border-t border-line/60 px-4 py-3 first:border-t-0">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold">{v.source_title}</div>
+                      <div className="text-xs text-muted">
+                        {v.coverage ? `Восстановлено строк ${v.coverage.fixed} из ${v.coverage.total}` : v.date}
+                      </div>
+                      <p className="mt-1 line-clamp-3 whitespace-pre-line text-xs text-muted">{v.preview}</p>
+                    </div>
+                    <MainStar main={v.variant_id === current} onMake={() => void pick(v.variant_id)} busy={busy === v.variant_id}
+                      disabled={busy !== null} label={`Выбрать: ${v.source_title}`} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {current && (
             <button type="button" disabled={!!busy} onClick={() => void none()} className="block w-full border-t border-line/60 px-4 py-3 text-center text-xs text-dim hover:bg-fg/5 hover:text-muted">
               Это не тот текст, а другого нет — не показывать текст для этого трека

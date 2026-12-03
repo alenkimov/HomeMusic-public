@@ -8,7 +8,7 @@ import { EditionDetails, EditionPreview, EditionSources } from '../components/Al
 import { catalogService } from '../components/CatalogSourceMarks';
 import { Icon } from '../components/Icon';
 import { ByMark, KIND_TITLE } from '../components/TidyMark';
-import { ServiceBadge } from '../components/ServiceBadge';
+import { ServiceBadge, serviceName } from '../components/ServiceBadge';
 import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, Segmented, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { fmtDuration, fmtWhen, plural, tracksWord } from '../lib/format';
@@ -489,6 +489,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
             <span key={i} className="block">
               <span className="block break-words text-[13px] text-muted line-through decoration-danger/70">{x.was}</span>
               <span className="block break-words text-[13px] font-semibold"><span className="text-dim">→ </span>{x.to}</span>
+              {x.source && <span className="block text-xs text-dim">{x.source}</span>}
             </span>
           ))}
         </span>
@@ -505,18 +506,35 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   }
 
   // what changes, without the track's name: under the track's own row
+  const coverage = p.show.coverage;
   const change: ReactNode = p.kind === 'lyrics' ? (
     <>
-      {(p.show.lines ?? []).map((line, i) => <s key={i} className="block truncate text-[13px] text-muted decoration-danger/70">{line}</s>)}
+      {(p.show.lines ?? []).map((line, i) => {
+        const proof = p.show.evidence?.find((item) => item.line === p.show.drop_at?.[i]);
+        return (
+          <span key={i} className="block">
+            <s className="block truncate text-[13px] text-muted decoration-danger/70">{line}</s>
+            {!!proof?.sources.length && (
+              <span className="block text-xs text-dim">
+                Сверено с {proof.sources.map((entry) => serviceName(entry.source)).join(', ')}
+              </span>
+            )}
+          </span>
+        );
+      })}
       <span className="mt-0.5 block text-[13px] font-semibold">{p.to}</span>
     </>
   ) : p.kind === 'uncensor' ? (
-    (p.show.pairs ?? []).map((x, i) => (
+    <>
+      {coverage && <span className="block text-xs text-muted">Восстановлено строк {coverage.fixed} из {coverage.total}</span>}
+      {(p.show.pairs ?? []).map((x, i) => (
       <span key={i} className="block">
         <s className="block break-words text-[13px] text-muted decoration-danger/70">{x.was}</s>
         <span className="block break-words text-[13px] font-semibold"><span className="text-dim">→ </span>{x.to}</span>
+        {x.source && <span className="block text-xs text-dim">{x.source}</span>}
       </span>
-    ))
+      ))}
+    </>
   ) : (
     <>
       <span className="line-clamp-2 block break-words text-[14px] text-muted line-through decoration-danger/70">{p.was}</span>

@@ -3,10 +3,10 @@
 Deleting a track moves its files to `.trash/<date>/…` (stirred out after `trash_days`) and deletes the track with
 everything that hangs on it. So that it can come back as it was, what is deleted is written down first
 (`trashed_tracks`): the track itself, its files and where each went, its album when the album goes with its last
-track, the places it had in playlists («Любимое» among them), its tags, its own cover. Bringing it back puts the
-files where they were and makes all of that again — under the track's old id while nothing has taken it, so what
-names the track by its id (the listens, the downloads) is the track's again. Its lyrics are not kept: they are
-found again as for any track. A row whose files have been stirred out is dropped with them.
+    track, the places it had in playlists («Любимое» among them), its tags, its lyrics and its cover. Bringing it
+    back puts the files where they were and makes all of that again under the track's old id while nothing has taken it, so what
+names the track by its id (the listens, the downloads) is the track's again. A row whose files have been stirred
+out is dropped with them.
 """
 
 from __future__ import annotations
@@ -69,17 +69,20 @@ def back_of(model: Any, data: dict[str, Any]) -> dict[str, Any]:
 
 
 async def hung_on(s: AsyncSession, track_id: int) -> dict[str, Any]:
-    """What hangs on a track that goes with it: its places in playlists («Любимое» among them) and its tags —
-    `{"playlists": [...], "tags": [...]}`, as `hang_back` puts them back."""
+    """Snapshot playlist positions, tags and lyrics for `hang_back`."""
+    from app.lyrics import archive
+
     places = [{"playlist_id": i.playlist_id, "position": i.position, "added_at": i.added_at.isoformat()}
               for i in (await s.execute(select(PlaylistItem).where(PlaylistItem.track_id == track_id))).scalars()]
     tags = [{"tag_id": t.tag_id, "auto": t.auto}
             for t in (await s.execute(select(TrackTag).where(TrackTag.track_id == track_id))).scalars()]
-    return {"playlists": places, "tags": tags}
+    return {"playlists": places, "tags": tags, "lyrics": await archive.snapshot(s, track_id)}
 
 
 async def hang_back(s: AsyncSession, track: Track, hung: dict[str, Any]) -> None:
     """What `hung_on` wrote, on the track again: the places of the playlists there still are, the tags still made."""
+    from app.lyrics import archive
+
     lists = set((await s.execute(select(Playlist.id).where(
         Playlist.id.in_({p["playlist_id"] for p in hung.get("playlists") or []})))).scalars())
     for p in hung.get("playlists") or []:
@@ -90,6 +93,8 @@ async def hang_back(s: AsyncSession, track: Track, hung: dict[str, Any]) -> None
     for t in hung.get("tags") or []:
         if t["tag_id"] in tags:
             s.add(TrackTag(track_id=track.id, tag_id=t["tag_id"], auto=bool(t.get("auto"))))
+    if lyrics := hung.get("lyrics"):
+        await archive.restore(s, track.id, lyrics)
     await s.flush()
 
 

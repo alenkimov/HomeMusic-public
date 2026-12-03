@@ -106,13 +106,22 @@ async def test_a_deleted_track_comes_back_with_its_journal(env, tmp_path):
 
     from app.db import session_scope
     from app.library import files, trash
-    from app.models import TrashedTrack
+    from app.lyrics import archive, translations
+    from app.models import Lyrics, LyricsTranslation, TrashedTrack
 
     c = env["client"]
     track_id = await _track(c)
     async with session_scope() as s:
         await _beside(s, track_id, tmp_path, "second.mp3")
         before = [(e.kind, e.why) for e in await files.history(s, track_id)]
+        text = "A remembered lyric"
+        variant = await archive.keep(s, track_id, "lrclib", "plain", None, text)
+        lyrics = await s.get_one(Lyrics, track_id)
+        archive.activate(lyrics, variant)
+        sig = translations.sig_of([text])
+        s.add(LyricsTranslation(track_id=track_id, lang="ru", source_sig=sig, provider="llm",
+                                lines_json=["Текст"], edited_json=[0]))
+        variant_id = variant.id
     assert (await c.delete(f"/api/library/tracks/{track_id}")).status_code in (200, 204)
     async with session_scope() as s:
         row = (await s.execute(select(TrashedTrack))).scalars().one()
@@ -121,6 +130,8 @@ async def test_a_deleted_track_comes_back_with_its_journal(env, tmp_path):
         assert len(mains) == 1 and mains[0].source == "ytdlp"
         after = [(e.kind, e.why) for e in await files.history(s, back.id)]
         assert after[0] == ("restored", "listener") and after[1:] == before
+        assert (await s.get_one(Lyrics, back.id)).variant_id == variant_id
+        assert (await s.get_one(LyricsTranslation, (back.id, "ru", sig))).edited_json == [0]
 
 
 async def test_the_like_moves_to_the_new_main_file_once_navidrome_has_it(env, tmp_path, monkeypatch):

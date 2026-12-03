@@ -135,6 +135,9 @@ async def test_not_found_is_remembered_and_a_choice_is_kept(env):
     assert (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()["kind"] == "none" and calls == []
 
     answers.update(lrclib=Found("lrclib", lines=[{"t": 0, "text": "a"}]), ovh=Found("ovh", plain="b\nc"))
+    assert (await c.get("/api/lyrics/candidates", params={"track_id": track_id})).json() == []
+    for source in ("lrclib", "ovh"):
+        await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": source, "refresh": True})
     found = (await c.get("/api/lyrics/candidates", params={"track_id": track_id})).json()
     assert [(x["source"], x["kind"], x["preview"]) for x in found] == [("lrclib", "synced", "a"), ("ovh", "plain", "b\nc")]
 
@@ -144,7 +147,7 @@ async def test_not_found_is_remembered_and_a_choice_is_kept(env):
     assert (r["status"], r["kind"], r["preview"], r["source_title"]) == ("found", "plain", "b\nc", "lyrics.ovh") and r["seconds"] >= 0
     assert (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "netease"})).json()["status"] == "none"
     answers["netease"] = RuntimeError("down")
-    assert (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "netease"})).json()["status"] == "error"
+    assert (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "netease", "refresh": True})).json()["status"] == "error"
     answers.pop("netease")
     assert (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "bogus"})).status_code == 400
 
@@ -155,6 +158,66 @@ async def test_not_found_is_remembered_and_a_choice_is_kept(env):
     assert (r["kind"], r["pinned"]) == ("none", True)  # «no lyrics for this track» stays
     r = (await c.post("/api/lyrics/reset", json={"track_id": track_id})).json()
     assert (r["kind"], r["source"], r["pinned"]) == ("synced", "lrclib", False)  # «Вернуть текст»: found again
+
+
+async def test_saved_lyrics_survive_source_updates_and_can_be_selected_offline(env):
+    from app.lyrics.providers import Found
+
+    c, calls, answers = env["client"], env["calls"], env["answers"]
+    track = await add_track()
+    probe = {"track_id": track, "source": "lrclib"}
+    answers["lrclib"] = Found("lrclib", lines=[{"t": 1000, "text": "Старый текст"}])
+    first = (await c.get("/api/lyrics/probe", params=probe)).json()["variant_id"]
+    calls.clear()
+    second = (await c.get("/api/lyrics/probe", params=probe)).json()
+    assert second["cached"] and second["variant_id"] == first and not calls
+    answers["lrclib"] = Found("lrclib", lines=[{"t": 1500, "text": "Новый текст"}])
+    updated = (await c.get("/api/lyrics/probe", params={**probe, "refresh": True})).json()
+    assert updated["variant_id"] != first and calls == ["lrclib"]
+    await c.get("/api/lyrics/probe", params={**probe, "refresh": True})
+    variants = (await c.get("/api/lyrics/variants", params={"track_id": track})).json()
+    assert [v["variant_id"] for v in variants] == [updated["variant_id"], first]
+    answers["lrclib"] = RuntimeError("offline")
+    calls.clear()
+    selected = (await c.post("/api/lyrics/choose", json={"track_id": track, "variant_id": first})).json()
+    assert selected["lines"] == [{"t": 1000, "text": "Старый текст"}] and not calls
+    other = await add_track("nd2")
+    assert (await c.post("/api/lyrics/choose", json={"track_id": other, "variant_id": first})).status_code == 404
+
+
+async def test_corrected_text_reuses_unchanged_translation_and_manual_lines(env, monkeypatch):
+    from app.db import session_scope
+    from app.lyrics import archive, translate
+    from app.lyrics.providers import Found
+
+    c, answers = env["client"], env["answers"]
+    track = await add_track()
+    before = [f"An ordinary song line {i}" for i in range(10)]
+    before[5] = "He heard a d*** noise"
+    answers["lrclib"] = Found("lrclib", plain="\n".join(before))
+    asked = []
+
+    async def llm(lines, target, **kw):
+        asked.append(list(lines))
+        return [f"{target}: {line}" for line in lines]
+
+    monkeypatch.setattr(translate, "llm", llm)
+    original = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()["variant_id"]
+    q = {"track_id": track, "lang": "ru", "variant_id": original}
+    await c.get("/api/lyrics/translation", params=q)
+    await c.put("/api/lyrics/translation/line", json={**q, "index": 1, "text": "Исправлено вручную"})
+
+    after = before.copy()
+    after[5] = "He heard a damn noise"
+    async with session_scope() as s:
+        corrected = (await archive.keep(s, track, "hub", "plain", None, "\n".join(after), parent_id=original,
+                                        details={"patch": {"replace": {"5": ["damn"]}}})).id
+    asked.clear()
+    r = (await c.get("/api/lyrics/translation", params={**q, "variant_id": corrected})).json()
+    assert asked == [after[3:8]]
+    assert r["lines"][1] == "Исправлено вручную" and r["edited"] == [1]
+    assert r["lines"][5] == "ru: He heard a damn noise"
+    assert (await c.get("/api/lyrics/translation", params=q)).json()["lines"][5] == "ru: He heard a d*** noise"
 
 
 async def test_settings_order_and_the_background_scan(env):
@@ -275,6 +338,18 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
     await c.post("/api/lyrics/choose", json={"track_id": track_id, "source": "ovh"})
     r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()
     assert (r["lines"], r["edited"]) == (["ru:one", "ru:two"], [])
+
+    asked.clear()
+    answers["netease"] = Found("netease", lines=[{"t": i * 1000, "text": line}
+                                              for i, line in enumerate(["君はつぶやいた", "", "猫の後を", "君はつぶやいた"])])
+    variant = (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "netease", "refresh": True})).json()
+    chosen = (await c.post("/api/lyrics/choose", json={"track_id": track_id, "variant_id": variant["variant_id"]})).json()
+    r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru",
+                                                       "variant_id": chosen["variant_id"]})).json()
+    assert (r["provider"], r["lines"][2], r["edited"]) == ("google", "вслед за котом", [2])
+    assert not asked
+    r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()
+    assert r["lines"][2] == "вслед за котом"
 
     # the admin's order of translators
     r = (await c.get("/api/lyrics/translators")).json()

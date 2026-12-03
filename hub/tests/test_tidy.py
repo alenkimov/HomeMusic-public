@@ -597,18 +597,23 @@ async def test_a_censored_word_comes_back_from_another_source_with_its_timing(en
     await _scan()
     (p,) = await _open(c, "lyrics")
     assert (p["kind"], p["by"], p["sure"], p["to"]) == ("uncensor", "rule", True, "Вернуть 1 слово без цензуры")
-    assert p["show"]["pairs"] == [{"was": "Я б***ь не знаю", "to": "Я блять не знаю"}] and "NetEase" in p["why"]
+    assert p["show"]["pairs"] == [{"was": "Я б***ь не знаю", "to": "Я блять не знаю", "source": "NetEase"}]
+    assert "NetEase" in p["why"] and p["show"]["coverage"] == {"fixed": 1, "total": 1}
     assert p["show"]["fix_at"] == [0]  # the place of the line in the text, as the pairs go
     await _scan()
     assert asked == [tid]  # a text is looked up once
     assert (await c.post(f"/api/tidy/proposals/{p['id']}/accept")).status_code == 200
+    archived = (await c.get("/api/lyrics/variants", params={"track_id": tid})).json()
+    corrected, original = archived
+    assert (corrected["source"], original["source"], corrected["parent_id"]) == ("hub", "lrclib", original["variant_id"])
     async with session_scope() as s:
         row = await s.get(Lyrics, tid)
         assert row.lines_json[0]["text"] == "Я блять не знаю" and row.lines_json[0]["words"][1] == {"t": 300, "text": "блять "}
         assert row.lines_json[1] == {"t": 2000, "text": "что делать"} and "блять" in row.search_text
     assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
     async with session_scope() as s:
-        assert (await s.get(Lyrics, tid)).lines_json[0]["words"][1]["text"] == "б***ь "
+        row = await s.get(Lyrics, tid)
+        assert row.lines_json[0]["words"][1]["text"] == "б***ь " and row.variant_id == original["variant_id"]
 
 
 async def test_what_no_source_has_the_ai_reads_off_the_mask_and_is_never_sure(env, monkeypatch):

@@ -21,6 +21,7 @@ export type LyricsKind = 'word' | 'synced' | 'plain' | 'none';
 export interface LyricsOut {
   /** null: the track is not in the Hub's library */
   track_id: number | null;
+  variant_id?: number | null;
   kind: LyricsKind;
   source?: string | null;
   source_title?: string | null;
@@ -45,6 +46,14 @@ export interface LyricsCandidate {
   source_title: string;
   kind: LyricsKind;
   preview: string;
+  variant_id?: number | null;
+}
+
+export interface LyricsVariant extends LyricsCandidate {
+  variant_id: number;
+  date: string;
+  parent_id?: number | null;
+  coverage?: { fixed: number; total: number } | null;
 }
 
 export interface LyricsSettings {

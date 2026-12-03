@@ -2063,7 +2063,9 @@ export interface TidyShow {
   /** a text: the lines to drop */
   lines?: string[];
   /** a text: its censored lines and what they become */
-  pairs?: { was: string; to: string }[];
+  pairs?: { was: string; to: string; source?: string }[];
+  coverage?: { fixed: number; total: number };
+  evidence?: { line: number; sources: { source: string; variant_id?: number | null }[] }[];
   /** a text: the places of the lines to drop (`lines`), of the censored ones (`pairs`), in the text as it is */
   drop_at?: number[];
   fix_at?: number[];

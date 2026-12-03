@@ -1,7 +1,7 @@
 import type { ListenTrack } from '../lib/listen';
 import type { RemoteQueueEntry } from '../lib/manualQueue';
 import { formats, type Formats } from '../lib/formats';
-import type { LyricsCandidate, LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators } from '../lib/lyrics';
+import type { LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators, LyricsVariant } from '../lib/lyrics';
 import type { StatsBy, StatsImportOut, StatsOut, StatsPeriod, StatsTrackOut } from '../lib/stats';
 import { timeZone } from '../lib/stats';
 import { hubFetch, noteAnswer, suspect } from '../lib/reach';
@@ -1019,22 +1019,22 @@ export const api = {
     request<LyricsOut>('GET', withQuery('/api/lyrics', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), { signal }),
   lyricsSearch: (q: string) =>
     request<{ track_id: number; nd_song_id?: string | null; ref?: string | null; line: string }[]>('GET', withQuery('/api/lyrics/search', { q })),
-  lyricsCandidates: (track_id: number) => request<LyricsCandidate[]>('GET', withQuery('/api/lyrics/candidates', { track_id })),
+  lyricsVariants: (track_id: number) => request<LyricsVariant[]>('GET', withQuery('/api/lyrics/variants', { track_id })),
   // the lyrics in another language (lib/lyrics.ts): made on the first ask, then from the Hub's database
-  lyricsTranslation: (track_id: number, lang: string, skip: readonly string[] = [], force = false) =>
-    request<LyricsTranslation>('GET', withQuery('/api/lyrics/translation', { track_id, lang, skip: skip.join(',') || undefined, force: force || undefined })),
-  lyricsRetranslate: (track_id: number, lang: string, provider: string | null) =>
-    request<LyricsTranslation>('POST', '/api/lyrics/translation/redo', { json: { track_id, lang, provider } }),
-  lyricsTranslationLine: (track_id: number, lang: string, index: number, text: string) =>
-    request<LyricsTranslation>('PUT', '/api/lyrics/translation/line', { json: { track_id, lang, index, text } }),
+  lyricsTranslation: (track_id: number, lang: string, skip: readonly string[] = [], force = false, variant_id?: number | null) =>
+    request<LyricsTranslation>('GET', withQuery('/api/lyrics/translation', { track_id, lang, skip: skip.join(',') || undefined, force: force || undefined, variant_id: variant_id ?? undefined })),
+  lyricsRetranslate: (track_id: number, lang: string, provider: string | null, variant_id?: number | null) =>
+    request<LyricsTranslation>('POST', '/api/lyrics/translation/redo', { json: { track_id, lang, provider, variant_id } }),
+  lyricsTranslationLine: (track_id: number, lang: string, index: number, text: string, variant_id?: number | null) =>
+    request<LyricsTranslation>('PUT', '/api/lyrics/translation/line', { json: { track_id, lang, index, text, variant_id } }),
   lyricsTranslators: (signal?: AbortSignal) => request<LyricsTranslators>('GET', '/api/lyrics/translators', { signal }),
   lyricsSaveTranslators: (providers: { id: string; on: boolean }[]) => request<LyricsTranslators>('PUT', '/api/lyrics/translators', { json: { providers } }),
   lyricsSources: () => request<{ id: string; title: string }[]>('GET', '/api/lyrics/sources'),
-  lyricsProbe: (track_id: number, source: string, signal?: AbortSignal) =>
-    request<{ source: string; source_title: string; status: 'found' | 'none' | 'timeout' | 'error'; seconds: number; kind?: LyricsOut['kind'] | null; preview?: string | null }>(
-      'GET', withQuery('/api/lyrics/probe', { track_id, source }), { signal }),
+  lyricsProbe: (track_id: number, source: string, refresh = false) =>
+    request<{ source: string; source_title: string; status: 'found' | 'none' | 'timeout' | 'error'; seconds: number; kind?: LyricsOut['kind'] | null; preview?: string | null; variant_id?: number | null; cached?: boolean }>(
+      'GET', withQuery('/api/lyrics/probe', { track_id, source, refresh: refresh || undefined })),
   lyricsReset: (track_id: number) => request<LyricsOut>('POST', '/api/lyrics/reset', { json: { track_id } }),
-  lyricsChoose: (track_id: number, source: string | null) => request<LyricsOut>('POST', '/api/lyrics/choose', { json: { track_id, source } }),
+  lyricsChoose: (track_id: number, variant_id: number | null) => request<LyricsOut>('POST', '/api/lyrics/choose', { json: { track_id, variant_id } }),
   lyricsOffset: (track_id: number, offset_ms: number) => request<LyricsOut>('POST', '/api/lyrics/offset', { json: { track_id, offset_ms } }),
   lyricsSettings: (signal?: AbortSignal) => request<LyricsSettings>('GET', '/api/lyrics/settings', { signal }),
   lyricsSaveSettings: (body: { sources: { id: string; on: boolean }[]; retry_days: number; on_add: boolean }) =>

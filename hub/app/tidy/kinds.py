@@ -522,7 +522,7 @@ async def _twin_revert(s: AsyncSession, user: User, p: TidyProposal, after: Afte
 async def lyrics_state(s: AsyncSession, track: Track, row: Lyrics, file: TrackFile | None) -> dict[str, Any]:
     from app.library.versions import label_of
 
-    return {"text": text_hash(row), "recording": {
+    return {"text": text_hash(row), "variant_id": row.variant_id, "recording": {
         "ref": track.ref, "isrc": track.isrc, "artist": track.artist, "title": track.title,
         "version": await label_of(s, track.id) or track.version, "explicit": track.explicit, "duration": track.duration_s,
         "file_uid": file.uid if file else None,
@@ -559,13 +559,6 @@ async def _lyrics_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None
     return await lyrics_state(s, track, row, (await mains(s, {track.id})).get(track.id))
 
 
-def _set_text(row: Lyrics, lines: list[dict] | None, plain: str | None) -> None:
-    from app.lyrics import parse
-
-    row.lines_json, row.plain = lines, plain
-    row.search_text = parse.plain_of(lines, plain).casefold()
-
-
 def _unmasked(line: dict[str, Any], words: list[str]) -> dict[str, Any]:
     """A timed line with its hidden words put in: the line's text, and the timed words each mask is in."""
     from app.tidy import rules
@@ -585,20 +578,33 @@ def _unmasked(line: dict[str, Any], words: list[str]) -> dict[str, Any]:
 async def _lyrics_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     """Drop the lines that are not the song (`drop`), put the words a censored line hides back (`replace`: the
     line's place -> its words in order)."""
+    from app.lyrics import archive, parse
     from app.lyrics.service import _retag
     from app.tidy import rules
 
-    row = await s.get(Lyrics, p.subject_id)
+    row = await s.get_one(Lyrics, p.subject_id, with_for_update=True, populate_existing=True)
+    if not await holds(s, p):
+        raise Changed("Текст с тех пор изменили")
+    base = await archive.selected(s, row)
     drop = set(p.to_json.get("drop") or [])
     replace = {int(k): v for k, v in (p.to_json.get("replace") or {}).items()}
-    undo = {"lines": row.lines_json, "plain": row.plain, "pinned": row.pinned}
+    lines = plain = None
     if row.lines_json:
-        _set_text(row, [_unmasked(ln, replace[i]) if i in replace else ln
-                        for i, ln in enumerate(row.lines_json) if i not in drop], None)
+        lines = [_unmasked(ln, replace[i]) if i in replace else ln
+                 for i, ln in enumerate(row.lines_json) if i not in drop]
     else:
-        kept = [rules.put_words(ln, replace[i]) if i in replace else ln
-                for i, ln in enumerate((row.plain or "").split("\n")) if i not in drop]
-        _set_text(row, None, "\n".join(kept).strip("\n"))
+        plain = "\n".join(rules.put_words(ln, replace[i]) if i in replace else ln
+                          for i, ln in enumerate((row.plain or "").split("\n")) if i not in drop)
+    kind = parse.kind_of(lines, plain)
+    if kind == "none":
+        raise ValueError("Правка убирает весь текст")
+    derived = await archive.keep(
+        s, row.track_id, archive.HUB_SOURCE, kind, lines, plain, parent_id=base.id,
+        details={"proposal_id": p.id, "kind": p.kind, "by": p.by, "patch": p.to_json,
+                 "coverage": p.show_json.get("coverage"), "evidence": p.show_json.get("evidence", [])},
+    )
+    undo = {"variant_id": base.id, "after_variant_id": derived.id, "pinned": row.pinned, "offset_ms": row.offset_ms}
+    archive.activate(row, derived)
     row.pinned = True  # put right by hand: the lyrics' search leaves it as it is
     await s.flush()
     await _retag(s, row.track_id)
@@ -606,14 +612,29 @@ async def _lyrics_apply(s: AsyncSession, user: User, p: TidyProposal, after: Aft
 
 
 async def _lyrics_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
+    from app.lyrics import archive, parse
     from app.lyrics.service import _retag
+    from app.models import LyricsVariant
 
-    row = await s.get(Lyrics, p.subject_id)
+    row = await s.get(Lyrics, p.subject_id, with_for_update=True, populate_existing=True)
     undo = p.undo_json or {}
     if row is None or text_hash(row) != undo.get("after"):
         raise Changed("Текст с тех пор изменили")
-    _set_text(row, undo.get("lines"), undo.get("plain"))
+    if "after_variant_id" in undo and row.variant_id != undo["after_variant_id"]:
+        raise Changed("Выбран другой текст")
+    current = await archive.selected(s, row)
+    previous_id = undo.get("variant_id")
+    if not previous_id and current and (current.details or {}).get("proposal_id") == p.id:
+        previous_id = current.parent_id
+    previous = await s.get(LyricsVariant, previous_id) if previous_id else None
+    if previous is None:
+        lines, plain = undo.get("lines"), undo.get("plain")
+        if parse.kind_of(lines, plain) == "none":
+            raise Changed("Исходный текст больше недоступен")
+        previous = await archive.keep(s, row.track_id, row.source or "library", parse.kind_of(lines, plain), lines, plain)
+    archive.activate(row, previous)
     row.pinned = bool(undo.get("pinned"))
+    row.offset_ms = undo.get("offset_ms", row.offset_ms)
     await s.flush()
     await _retag(s, row.track_id)
 
@@ -934,6 +955,9 @@ def visible_open():
         (p.kind.in_(("double", "listen")), and_(main_matches(p.subject_id, "file_uid"),
             main_matches(p.to_json["keep"].as_integer(), "keep_file_uid"))),
         (p.kind == "version", select(Track.id).where(Track.id == p.to_json["of"].as_integer()).exists()),
+        (p.kind.in_(("lyrics", "uncensor")), and_(p.was_json.has_key("recording"), p.was_json.has_key("variant_id"),
+            select(Lyrics.track_id).where(Lyrics.track_id == p.subject_id, Lyrics.kind != "none",
+                                         Lyrics.variant_id.is_not_distinct_from(p.was_json["variant_id"].as_integer())).exists())),
         (p.kind == "artist", and_(artist_exists(into), artists_apart, artists_unlinked)),
         (p.kind == "twin", artist_exists(into)),
         (p.kind == "album_edition", release_exists(into)),
