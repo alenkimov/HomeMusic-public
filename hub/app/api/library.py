@@ -526,6 +526,8 @@ async def track_artists(track_id: int, user: User = Depends(current_user),
 @router.put("/api/library/tracks/{track_id}/artists", response_model=TrackArtistsOut)
 async def set_track_artists(track_id: int, body: TrackArtistsIn, user: User = Depends(current_user),
                             s: AsyncSession = Depends(get_session, scope="function")):
+    from app.tidy.recordings import request as check_recordings
+
     t = await _own_track(s, user, track_id)
     try:
         main = await edits.picked(s, [x.model_dump() for x in body.artists])
@@ -533,6 +535,7 @@ async def set_track_artists(track_id: int, body: TrackArtistsIn, user: User = De
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     await edits.set_track_artists(s, user, t, main, feat)
+    await check_recordings(s, {t.id})
     await _after_edit(s, user, t.album_id)
     return await _track_artists_out(s, t)
 
@@ -706,7 +709,10 @@ async def set_track_album(track_id: int, body: TrackAlbumIn, user: User = Depend
 @router.patch("/api/library/tracks/{track_id}", response_model=LibTrackOut)
 async def patch_track(track_id: int, body: TrackPatchIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
+    from app.tidy.recordings import request as check_recordings
+
     t = await _track(s, track_id)
+    before = (t.artist, t.title)
     if body.artist is not None and edits.from_catalog(t) and artists.key(body.artist) not in {
             artists.key(t.artist), artists.key(edits.catalog_artist(t) or "")}:
         raise HTTPException(409, edits.ARTIST_FIXED)
@@ -714,6 +720,8 @@ async def patch_track(track_id: int, body: TrackPatchIn, user: User = Depends(cu
         await edits.update_track(s, user, t, **body.model_dump(exclude_unset=True))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    if (t.artist, t.title) != before:
+        await check_recordings(s, {t.id})
     await _after_edit(s, user, t.album_id)
     await s.refresh(t)
     return track_out(t, await main_of(s, t.id))
@@ -1332,6 +1340,7 @@ async def add_version(track_id: int, body: VersionIn, user: User = Depends(curre
                       s: AsyncSession = Depends(get_session, scope="function")):
     """Another track is a recording of the same song."""
     from app.library import versions
+    from app.library.importer import lock_library
     from app.lyrics.service import track_for
     from app.tidy.recordings import request
 
@@ -1340,6 +1349,7 @@ async def add_version(track_id: int, body: VersionIn, user: User = Depends(curre
     if other is None:
         raise HTTPException(404, "Трек не найден")
     try:
+        await lock_library(s)
         await versions.link(s, user.id, t, other)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
@@ -1351,11 +1361,13 @@ async def add_version(track_id: int, body: VersionIn, user: User = Depends(curre
 async def patch_version(track_id: int, body: VersionPatchIn, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")):
     from app.library import versions
+    from app.tidy.recordings import request as check_recordings
 
     t = await _version_track(s, track_id)
     try:
         if body.label is not None:
             await versions.label(s, user.id, t, body.label)
+            await check_recordings(s, {t.id})
         if body.preferred:
             await versions.prefer(s, user.id, t)
     except ValueError as e:
@@ -1369,9 +1381,12 @@ async def drop_version(track_id: int, of: int | None = None, user: User = Depend
     """The track is not a version of that song after all. `of`: the track whose window it was dropped in — the
     answer is that track's song."""
     from app.library import versions
+    from app.library.importer import lock_library
+    from app.tidy.recordings import request as check_recordings
 
     t = await _version_track(s, track_id)
-    await versions.unlink(s, user.id, t)
+    await lock_library(s)
+    await check_recordings(s, await versions.unlink(s, user.id, t, keep_separate=True))
     return await _versions(s, user, await _version_track(s, of) if of else t)
 
 

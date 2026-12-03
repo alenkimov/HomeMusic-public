@@ -674,13 +674,19 @@ async def handle_resolve(job: Job) -> None:
             return True, r
 
     resolved = await asyncio.gather(*(one(i, k) for i, k in ids))
+    from app.tidy.recordings import request as check_recordings
+
     async with session_scope() as s:
         imp = await _running_transfer(s, import_id, lock=True)
         if imp is None:
             return
+        track_ids: set[int] = set()
         for (item_id, kind), (ready, resolution) in zip(ids, resolved, strict=True):
             if ready and (item := await s.get(ImportItem, item_id)) is not None and item.status == "pending":
                 await apply.decide(s, imp, item, kind, resolution)
+                if item.track_id and kind in ("playlist", "likes"):
+                    track_ids.add(item.track_id)
+        await check_recordings(s, track_ids)
         await enqueue_once(s, "import_playlists", import_id, delay_s=0 if not down else PLAYLISTS_DELAY_S)
         if down:
             await enqueue(s, "import_resolve", {"import_id": import_id}, delay_s=60, priority=PRIORITY_IMPORT)

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import Integer, case, cast, delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -33,6 +34,7 @@ from app.models import (
     Song,
     SongTrack,
     Track,
+    TrackApart,
     TrackCatalogRef,
     TrackFile,
 )
@@ -40,6 +42,16 @@ from app.models import (
 
 async def _row(s: AsyncSession, track_id: int) -> SongTrack | None:
     return await s.get(SongTrack, track_id)
+
+
+async def manually_separated(s: AsyncSession, track_ids: Iterable[int] | None = None) -> set[frozenset[int]]:
+    split = Edit.changes_json["different_song_from"]
+    query = select(Edit.target_id, split[1]).where(
+        Edit.target_type == "track", Edit.changes_json.has_key("different_song_from"),
+    )
+    if track_ids is not None:
+        query = query.where(Edit.target_id.in_(track_ids))
+    return {frozenset((track_id, other)) for track_id, previous in await s.execute(query) for other in previous}
 
 
 async def _verified_members(s: AsyncSession, track_ids: Iterable[int]) -> dict[int, tuple[int, int]]:
@@ -327,12 +339,12 @@ async def link(s: AsyncSession, user_id: int | None, of: Track, other: Track) ->
     await s.flush()
 
 
-async def unlink(s: AsyncSession, user_id: int | None, track: Track) -> None:
+async def unlink(s: AsyncSession, user_id: int | None, track: Track, *, keep_separate: bool = False) -> set[int]:
     """The track is not a version of that song after all. A song left with one track is no song of several: the
     track is by itself again."""
     row = await _row(s, track.id)
     if row is None:
-        return
+        return set()
     song_id = row.song_id
     await s.delete(row)
     await s.flush()
@@ -344,8 +356,14 @@ async def unlink(s: AsyncSession, user_id: int | None, track: Track) -> None:
         song = await s.get(Song, song_id)
         if song is not None and song.preferred_track_id not in left:
             song.preferred_track_id = left[0]
-    _journal(s, user_id, track.id, {"version_of": ["", None]})
+    changes: dict[str, list[Any]] = {"version_of": ["", None]}
+    if keep_separate and left:
+        pairs = [{"low_id": min(track.id, other), "high_id": max(track.id, other)} for other in left]
+        await s.execute(insert(TrackApart).values(pairs).on_conflict_do_nothing())
+        changes["different_song_from"] = [[], left]
+    _journal(s, user_id, track.id, changes)
     await s.flush()
+    return {track.id, *left}
 
 
 async def prefer(s: AsyncSession, user_id: int | None, track: Track) -> None:

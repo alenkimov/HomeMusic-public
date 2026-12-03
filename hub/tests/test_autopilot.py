@@ -4,6 +4,8 @@ stops a look-through that would do too much at once."""
 
 from __future__ import annotations
 
+import pytest
+
 from tests.test_flow import env as env  # the fixture
 from tests.test_flow import src_mp3 as src_mp3  # its file
 from tests.test_tidy import _add, _open, _scan
@@ -110,9 +112,9 @@ async def test_two_recordings_perhaps_one_are_asked_to_be_listened_to(env, monke
     b = await _add(artist="Хвост", title="Орландина", path="x/b.mp3", codec="mp3", bitrate_kbps=320)
 
     async def pairs():
-        return [(a, b, 0.9)]
+        return {(a, b): 0.9}
 
-    monkeypatch.setattr(acoustic, "listen_pairs", pairs)
+    monkeypatch.setattr(acoustic, "main_file_pairs", pairs)
     await _trust()
     await _scan(auto=True)
     (p,) = [p for p in await _open(c, "versions") if p["kind"] == "listen"]
@@ -386,6 +388,71 @@ async def test_lyrics_wait_for_both_sides_of_a_pending_recording_version(env):
         assert list(history) == ["version", "lyrics", "lyrics"]
         for tid in (original, alternate):
             assert (await s.get(Lyrics, tid)).plain == "First line\nSecond line"
+
+
+@pytest.mark.parametrize("nightly", [False, True], ids=["on-change", "nightly"])
+async def test_title_and_recording_are_resolved_before_lyrics(env, nightly):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.lyrics import service
+    from app.models import Lyrics, SongTrack, TidyProposal, Track
+    from app.tidy import recordings
+
+    original = await _add(artist="The Weeknd", title="Wanderlust")
+    remix = await _add(artist="The Weeknd", title="Wanderlust (Pharrell Remix) | Official Video")
+    await _lyrics(remix, "First line\nhttps://example.com/song\nSecond line")
+    await _trust()
+    for _ in range(2):
+        if nightly:
+            await _scan(auto=True)
+        else:
+            await recordings.run(track_id=remix)
+
+    async with session_scope() as s:
+        assert (await s.get(Track, remix)).title == "Wanderlust (Pharrell Remix)"
+        assert (await s.get(SongTrack, remix)).song_id == (await s.get(SongTrack, original)).song_id
+        history = list(await s.scalars(select(TidyProposal).where(TidyProposal.subject_id == remix)
+                                       .order_by(TidyProposal.decided_at, TidyProposal.id)))
+        assert [(p.kind, p.state, p.auto) for p in history] == [
+            ("title", "accepted", True), ("version", "accepted", True), ("lyrics", "accepted", True),
+        ]
+        assert history[-1].was_json["recording"]["title"] == "Wanderlust (Pharrell Remix)"
+        version = history[1].to_json["label"]
+        assert history[-1].was_json["recording"]["version"] == version
+        assert (await service.query_of(s, await s.get_one(Track, remix))).version == version
+        assert (await s.get(Lyrics, remix)).plain == "First line\nSecond line"
+
+
+@pytest.mark.parametrize("nightly", [False, True], ids=["on-change", "nightly"])
+async def test_pending_audio_fingerprint_holds_lyrics_in_both_paths(env, nightly):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.library.files import main_of
+    from app.models import Lyrics, TidyProposal
+    from app.tidy import recordings
+
+    track = await _add(artist="Kanaria", title="ENVY BABY", path="envy.mp3", chroma=None)
+    await _lyrics(track, "First line\nhttps://example.com/song\nSecond line")
+    await _trust()
+
+    async def run():
+        if nightly:
+            await _scan(auto=True)
+        else:
+            await recordings.run(track_id=track)
+
+    await run()
+    c = env["client"]
+    waiting = (await c.get("/api/tidy/waiting")).json()
+    assert any(p["id"] == track and "аудиоотпечаток" in p["reason"] for p in waiting)
+    async with session_scope() as s:
+        assert not await s.scalar(select(TidyProposal.id).where(TidyProposal.kind == "lyrics"))
+        (await main_of(s, track)).chroma = b""
+    await run()
+    async with session_scope() as s:
+        assert (await s.get(Lyrics, track)).plain == "First line\nSecond line"
 
 
 async def test_conflicting_lyric_sources_wait_for_a_listener(env, monkeypatch):

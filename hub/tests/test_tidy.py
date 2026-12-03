@@ -60,7 +60,7 @@ async def _add(**fields) -> int:
     from app.library import artists
 
     async with session_scope() as s:
-        t = filed_track(**{"fingerprint": "x", **fields})
+        t = filed_track(**{"fingerprint": "x", "chroma": b"", **fields})
         s.add(t)
         await s.flush()
         await artists.credit_track(s, t)
@@ -312,7 +312,9 @@ async def test_different_songs_answer_is_remembered_across_version_offers(env):
     assert r.status_code == 200, r.text
     async with session_scope() as s:
         assert await s.get(TrackApart, (original, other)) is None
-    assert (await c.post(f"/api/tidy/proposals/{p['id']}/accept")).status_code == 200
+    r = await c.post(f"/api/tidy/proposals/{p['id']}/accept")
+    assert r.status_code == 200, r.text
+    assert r.json()["show"]["label"] == "Live"
 
 
 async def test_two_copies_become_one_track_and_part_again(env):

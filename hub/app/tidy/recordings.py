@@ -1,6 +1,9 @@
-"""Recheck a recording when its main file or a review decision changes."""
+"""The same recording checks for a nightly pass and a changed track."""
 
 from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import enqueue, handler, notify_after_commit
-from app.models import Job, Track, TrackFile
+from app.models import Job, Track
 from app.tidy import ai, autopilot, kinds, scan
 
 JOB = "tidy_recording"
@@ -39,33 +42,88 @@ async def check_recording(job: Job) -> None:
         for pending in await s.scalars(_queued(track_id).where(Job.id != job.id)):
             pending.status = "done"
 
-    affected = {track_id}
+    await run(track_id=track_id)
+    bus.broadcast("tidy", {"kind": "checked"})
+
+
+@dataclass
+class Result:
+    found: int = 0
+    done: int = 0
+    dropped: int = 0
+    fused: dict[str, dict[str, Any]] = field(default_factory=dict)
+    ai_state: str = "off"
+
+
+async def run(*, track_id: int | None = None, run_id: int | None = None) -> Result:
+    result = Result()
+    scope = {track_id} if track_id is not None else None
+    affected = set(scope) if scope is not None else None
+
+    async def apply(area: str, ids: set[int] | None = scope) -> None:
+        done, fused = await autopilot.apply(run_id, areas={area}, track_ids=ids)
+        result.done += done
+        result.fused.update(fused)
+
     async with session_scope() as s:
         trust = await autopilot.trust(s)
-        affected.update(await kinds.lyrics_waiting(s, {track_id}))
-        await kinds.drop_stale(s, track_ids={track_id})
-    if trust.levels.get("doubles") != "off":
-        async with session_scope() as s:
-            await scan._doubles(s, track_id, related_ids=affected)
-
-    async with session_scope() as s:
+        if affected is not None:
+            affected.update(await kinds.lyrics_waiting(s, scope))
+            result.dropped += await kinds.drop_stale(s, track_ids=scope)
         budget = await ai.Budget.of_month(s) if ai.available() else None
-        if trust.levels.get("versions") != "off" and track_id not in await kinds.lyrics_waiting(s, {track_id}):
-            await scan._versions(s, budget, track_id)
-            await scan._version_tails(s, budget, track_id)
+    on = {area for area, level in trust.levels.items() if level != "off"}
 
-    if trust.levels.get("lyrics") != "off":
+    if "titles" in on:
         async with session_scope() as s:
-            affected.update(await kinds.lyrics_waiting(s, {track_id}))
-            await kinds.drop_stale(s, section="lyrics", track_ids=affected)
-            main_id = TrackFile.track_id.in_(affected)
-            ready = set(await s.scalars(select(TrackFile.track_id).where(
-                main_id, TrackFile.main, func.octet_length(TrackFile.chroma) > 0,
-            )))
-            without_file = select(Track.id).where(Track.id.in_(affected), ~select(TrackFile.id).where(
-                TrackFile.track_id == Track.id, TrackFile.main,
-            ).exists())
-            ready.update(await s.scalars(without_file))
-            await scan._lyrics(s, budget, ready)
-            await scan._uncensor(s, budget, ready)
-    bus.broadcast("tidy", {"kind": "checked"})
+            result.found += await scan._titles(s, track_id)
+        await apply("titles")
+    if scope is None and on & {"artists", "doubles"}:
+        from app.library import acoustic
+
+        await acoustic.compare_new(None)
+    if scope is None and "artists" in on:
+        async with session_scope() as s:
+            result.found += await scan._profiles(s)
+        async with session_scope() as s:
+            result.found += await scan._twins(s, budget)
+        async with session_scope() as s:
+            result.found += await scan._artists(s, budget)
+        await apply("artists")
+    if budget is not None and "cyrillic" in on:
+        async with session_scope() as s:
+            result.found += await scan._cyrillic(s, budget, track_id)
+        await apply("cyrillic")
+
+    if on & {"doubles", "versions"}:
+        async with session_scope() as s:
+            result.dropped += await kinds.drop_stale(s, section="versions", track_ids=scope)
+    if "doubles" in on:
+        async with session_scope() as s:
+            result.found += await scan._doubles(s, track_id, related_ids=affected)
+        await apply("doubles")
+    if "versions" in on:
+        focus = [track_id]
+        if track_id is not None and result.done:
+            async with session_scope() as s:
+                if await s.get(Track, track_id) is None:
+                    focus = list(await s.scalars(select(Track.id).where(Track.id.in_(affected)).order_by(Track.id)))
+        async with session_scope() as s:
+            for ident in focus:
+                result.found += await scan._versions(s, budget, ident)
+        async with session_scope() as s:
+            for ident in focus:
+                result.found += await scan._version_tails(s, budget, ident)
+            if affected is not None:
+                affected.update(await kinds.lyrics_waiting(s, set(focus)))
+        await apply("versions", set(focus) if scope is not None else None)
+
+    if "lyrics" in on:
+        async with session_scope() as s:
+            result.dropped += await kinds.drop_stale(s, section="lyrics", track_ids=affected)
+        async with session_scope() as s:
+            result.found += await scan._lyrics(s, budget, affected)
+        async with session_scope() as s:
+            result.found += await scan._uncensor(s, budget, affected)
+        await apply("lyrics", affected)
+    result.ai_state = "off" if budget is None else "ok" if budget.left else "limit"
+    return result

@@ -335,6 +335,8 @@ async def test_what_waits_shows_in_its_playlist_and_extras_follow_the_tracks(env
     assert await playlist_tracks(c, "Моё") == [("Осень", "ndB"), ("Группа крови", None), ("Город золотой", "ndA"), ("Нет такого", None)]
     rows = (await c.get(f"/api/playlists/{mine}")).json()["tracks"]
     waiting_id = rows[1]["library_track_id"]
+    checks = await jobs("tidy_recording")
+    assert sorted(job.payload_json["track_id"] for job in checks) == sorted(row["library_track_id"] for row in rows)
     tag_map = (await c.get("/api/tags")).json()["map"]
     assert tag not in tag_map.get(str(waiting_id), [])
     tags = await by_songs(tag_map)

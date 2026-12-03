@@ -153,8 +153,9 @@ async def probe(track_id: int, source: str, user: User = Depends(current_user),
     if source not in TITLES:
         raise HTTPException(400, "Неизвестный источник")
     track = await _own(s, track_id)
+    query = await service.query_of(s, track)
     await s.close()  # nothing of the database is held while a source is slow
-    status, found, seconds = await service.probe(track, source)
+    status, found, seconds = await service.probe(query, source)
     return ProbeOut(source=source, source_title=TITLES[source], status=status, seconds=seconds,
                     kind=found.kind if found else None, preview=_preview(found) if found else None)
 

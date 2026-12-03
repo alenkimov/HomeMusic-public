@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
@@ -99,7 +99,7 @@ async def _actor(s: AsyncSession) -> int | None:
     return (await s.execute(select(User.id).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()
 
 
-async def apply(run_id: int, *, areas: set[str]) -> tuple[int, dict[str, dict[str, Any]]]:
+async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | None = None) -> tuple[int, dict[str, dict[str, Any]]]:
     """Accept the sure proposals of the areas trusted to be done by themselves, each in a transaction of its own (a
     join of two artists holds the library while it is done, not the whole look-through). Returns how many were done
     and where the fuse stopped it («kind:author» → the kind, the author, how much was taken back of how much done,
@@ -108,6 +108,7 @@ async def apply(run_id: int, *, areas: set[str]) -> tuple[int, dict[str, dict[st
         level = await trust(s)
         actor = await _actor(s)
         stopped = await taken_back(s, level.fuse)
+        pending = await kinds.lyrics_waiting(s, comparison_only=True) if "versions" in areas else set()
     if actor is None:
         return 0, {}
     done, fused = 0, {}
@@ -116,9 +117,18 @@ async def apply(run_id: int, *, areas: set[str]) -> tuple[int, dict[str, dict[st
             continue
         for kind in area_kinds:
             async with session_scope() as s:
-                rows = (await s.execute(select(TidyProposal.id, TidyProposal.by).where(
+                query = select(TidyProposal.id, TidyProposal.by).where(
                     TidyProposal.kind == kind, TidyProposal.state == "open", TidyProposal.sure,
-                    TidyProposal.user_id.is_(None)).order_by(TidyProposal.id))).all()
+                    TidyProposal.user_id.is_(None))
+                if track_ids is not None:
+                    query = query.where(TidyProposal.subject_type == "track", or_(
+                        TidyProposal.subject_id.in_(track_ids), kinds.recording_peer().in_(track_ids),
+                    ))
+                if area == "versions" and pending:
+                    query = query.where(TidyProposal.subject_id.not_in(pending))
+                    if kind == "version":
+                        query = query.where(kinds.recording_peer().not_in(pending))
+                rows = (await s.execute(query.order_by(TidyProposal.id))).all()
             for by in sorted({b for _, b in rows}):
                 ids = [i for i, b in rows if b == by]
                 if (kind, by) in stopped:  # people took back too much of it: a person decides now
@@ -130,7 +140,7 @@ async def apply(run_id: int, *, areas: set[str]) -> tuple[int, dict[str, dict[st
     return done, fused
 
 
-async def _accept(proposal_id: int, actor_id: int, run_id: int) -> int:
+async def _accept(proposal_id: int, actor_id: int, run_id: int | None) -> int:
     async with session_scope() as s:
         p, actor = await s.get(TidyProposal, proposal_id), await s.get(User, actor_id)
         if p is None or p.state != "open" or actor is None:

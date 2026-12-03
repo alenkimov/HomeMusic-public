@@ -335,10 +335,12 @@ async def sync_playlists(s: AsyncSession, imp: Import) -> None:
     from app import playlists
     from app.models import naive
     from app.playlists_mirror import enqueue_mirror
+    from app.tidy.recordings import request as check_recordings
 
     colls = (await s.execute(select(ImportCollection).where(
         ImportCollection.import_id == imp.id, ImportCollection.kind == "playlist",
         ImportCollection.selected.is_(True)))).scalars().all()
+    track_ids: set[int] = set()
     for c in colls:
         given = list(c.given or [])
         already_given = set(given)
@@ -351,6 +353,7 @@ async def sync_playlists(s: AsyncSession, imp: Import) -> None:
                 continue
             if it.track_id is None and (track := await track_of(s, it, imp.user_id)) is not None:
                 it.track_id = track.id
+                track_ids.add(track.id)
             if it.track_id is None or it.track_id in dates:
                 continue
             want.append(it.track_id)
@@ -379,6 +382,7 @@ async def sync_playlists(s: AsyncSession, imp: Import) -> None:
         await playlists.reorder(s, p, [first[t] for t in want if t in first])
         c.given = [*given, *fresh]
         await enqueue_mirror(s, p.id)
+    await check_recordings(s, track_ids)
     if colls:
         from app.lyrics.service import enqueue_scan_once
 
@@ -461,6 +465,8 @@ async def sync_likes(s: AsyncSession, imp: Import) -> None:
 
 async def apply_extras(s: AsyncSession, imp: Import) -> None:
     """Give resolved tracks their selected destinations. Apply tags when the transfer item is done."""
+    from app.tidy.recordings import request as check_recordings
+
     extra = (imp.options_json or {}).get("extra") or {}
     star, playlist_ids, tag_ids = bool(extra.get("star")), list(extra.get("playlist_ids") or []), list(extra.get("tag_ids") or [])
     has_destinations = star or bool(playlist_ids)
@@ -477,6 +483,7 @@ async def apply_extras(s: AsyncSession, imp: Import) -> None:
     placed_ids = {i.track_id for i in items if (i.raw_json or {}).get("extra") or (i.raw_json or {}).get("extra_placed")}
     to_place = []
     to_tag = []
+    new_tracks: set[int] = set()
     for item in items:
         raw = item.raw_json or {}
         if raw.get("extra"):
@@ -490,11 +497,13 @@ async def apply_extras(s: AsyncSession, imp: Import) -> None:
             if track is None:
                 continue
             item.track_id = track.id
+            new_tracks.add(track.id)
         if place_now:
             to_place.append(item)
         if tag_now:
             to_tag.append(item)
 
+    await check_recordings(s, new_tracks)
     track_ids = list(dict.fromkeys(i.track_id for i in to_place if i.track_id not in placed_ids))
     try:
         if playlist_ids and track_ids:

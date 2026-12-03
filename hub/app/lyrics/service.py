@@ -82,11 +82,13 @@ def enabled(settings: dict[str, Any]) -> list[str]:
 # --- finding ------------------------------------------------------------------------------------------
 
 
-def query_of(track: Track, album: str | None = None) -> Query:
+async def query_of(s: AsyncSession, track: Track, album: str | None = None) -> Query:
+    from app.library.versions import label_of
+
     main = track.artist.split(",")[0].strip() or track.artist
     return Query(artist=main, title=track.title, album=album, duration_s=track.duration_s,
                  path=get_settings().library_dir / track.path if track.path else None, isrc=track.isrc,
-                 version=track.version, explicit=track.explicit)
+                 version=await label_of(s, track.id) or track.version, explicit=track.explicit)
 
 
 async def track_of(s: AsyncSession, *, nd_song_id: str | None = None, ref: str | None = None) -> Track | None:
@@ -176,6 +178,8 @@ def _store(row: Lyrics, found: Found | None) -> None:
 
 async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyrics:
     """The track's lyrics row: from the database, or found now and stored."""
+    from app.tidy.recordings import request as check_recordings
+
     row = await s.get(Lyrics, track.id)
     settings = await get_settings_row(s)
     if row is not None and not force:
@@ -183,7 +187,7 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
         stale = row.kind == "none" and not row.pinned and retry and utcnow() - row.fetched_at > timedelta(days=retry)
         if not stale:
             return row
-    found = await find(query_of(track), enabled(settings))
+    found = await find(await query_of(s, track), enabled(settings))
     if row is None:
         # the search takes seconds: meanwhile the track may have got its row («без слов» set on an upload, the
         # player asking for the same text)
@@ -196,6 +200,8 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
     _store(row, found)
     await s.flush()
     await _retag(s, track.id)
+    if found is not None:
+        await check_recordings(s, {track.id})
     return row
 
 
@@ -211,7 +217,7 @@ async def _retag(s: AsyncSession, track_id: int) -> None:
 
 async def candidates(s: AsyncSession, track: Track) -> list[Found]:
     """What every enabled source has for the track («другой вариант»)."""
-    q = query_of(track)
+    q = await query_of(s, track)
     found = await asyncio.gather(*(ask(src, q) for src in enabled(await get_settings_row(s))))
     return [f for f in found if f is not None and f.kind != "none"]
 
@@ -219,7 +225,7 @@ async def candidates(s: AsyncSession, track: Track) -> list[Found]:
 PROBE_WAIT_S = 15  # «Другой вариант» waits for a source this long, then says it did not answer
 
 
-async def probe(track: Track, source: str) -> tuple[str, Found | None, float]:
+async def probe(query: Query, source: str) -> tuple[str, Found | None, float]:
     """One source asked for the track, on the clock: (found / none / timeout / error, the text, seconds)."""
     from app.lyrics import providers
 
@@ -227,7 +233,7 @@ async def probe(track: Track, source: str) -> tuple[str, Found | None, float]:
     started = asyncio.get_running_loop().time()
     status, found = "none", None
     try:
-        found = await asyncio.wait_for(fn(query_of(track)), PROBE_WAIT_S) if fn else None
+        found = await asyncio.wait_for(fn(query), PROBE_WAIT_S) if fn else None
         if found is not None and found.kind != "none":
             status = "found"
         else:
@@ -235,7 +241,7 @@ async def probe(track: Track, source: str) -> tuple[str, Found | None, float]:
     except TimeoutError:
         status = "timeout"
     except Exception as e:
-        log.info("lyrics: %s failed for %s - %s: %r", source, track.artist, track.title, e)
+        log.info("lyrics: %s failed for %s - %s: %r", source, query.artist, query.title, e)
         status = "error"
     return status, found, round(asyncio.get_running_loop().time() - started, 1)
 
@@ -246,7 +252,7 @@ async def choose(s: AsyncSession, track: Track, source: str | None) -> Lyrics:
     if row is None:
         row = Lyrics(track_id=track.id, offset_ms=0, pinned=False)
         s.add(row)
-    found = await ask(source, query_of(track)) if source else None
+    found = await ask(source, await query_of(s, track)) if source else None
     if source and (found is None or found.kind == "none"):
         raise LookupError("В этом источнике текста нет")
     _store(row, found)

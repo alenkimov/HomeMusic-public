@@ -12,6 +12,7 @@ async def test_versions_are_one_group_with_a_preferred_one(env, monkeypatch):
     from app.db import session_scope
     from app.library.owned import annotate_tracks
     from app.mixes import resolve
+    from app.tidy import scan
 
     songs = {f"dz:{n}": CatalogTrack(ref=f"dz:{n}", source="dz", id=str(n), title=title, artist="Thomas Mraz", artists=["Thomas Mraz"], duration_s=d)
              for n, title, d in ((71, "Дорогая", 207), (72, "Дорогая (Deluxe)", 243), (73, "Дорогая - Live", 250), (74, "Другая песня", 180))}
@@ -80,6 +81,8 @@ async def test_versions_are_one_group_with_a_preferred_one(env, monkeypatch):
     r = await c.post(f"/api/library/tracks/{old}/versions", json={"ref": "dz:75"})
     assert r.status_code == 200 and [(v["ref"], v["label"], v["has_file"]) for v in r.json()["versions"]] == [("dz:71", None, False), ("dz:75", "remix", False)], r.text
     assert (await c.post(f"/api/library/tracks/{old}/versions", json={"ref": "dz:404"})).status_code == 404
+    await scan.run()
+    assert (await of("dz:73"))["song_id"] is None
 
 
 async def test_a_doubt_is_answered_another_version_of_the_same_song(env, monkeypatch):

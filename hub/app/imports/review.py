@@ -41,6 +41,8 @@ async def unfound(s: AsyncSession, user_id: int, ids: set[int]) -> set[int]:
 async def acknowledge(s: AsyncSession, user_id: int, item_id: int, *, track_id: int | None = None) -> list[int]:
     """Remember a decision for this song from the same service across all of the listener's imports. Returns the
     rows marked (none: no such match to look over)."""
+    from app.tidy.recordings import request as check_recordings
+
     query = _items(user_id).where(ImportItem.match == "probable", ImportItem.track_id.is_not(None))
     found = (await s.execute(query.where(ImportItem.id == item_id))).one_or_none()
     if found is None:
@@ -53,6 +55,7 @@ async def acknowledge(s: AsyncSession, user_id: int, item_id: int, *, track_id: 
         ImportItem.track_id == item.track_id))).scalars())
     await s.execute(update(ImportItem).where(ImportItem.id.in_(same))
                     .values(raw_json=ImportItem.raw_json.concat(literal({"match_reviewed": True}, JSONB))))
+    await check_recordings(s, {item.track_id})
     return same
 
 
@@ -73,6 +76,7 @@ async def separate(s: AsyncSession, user_id: int, item_id: int, old_id: int) -> 
     from app.library import tracks
     from app.library.owned import ACTIVE_STATUSES
     from app.playlists_mirror import enqueue_mirror
+    from app.tidy.recordings import request as check_recordings
 
     query = _items(user_id).where(ImportItem.match == "probable", ImportItem.track_id == old_id,
                                  ImportItem.status.in_(_REVIEWABLE),
@@ -149,6 +153,7 @@ async def separate(s: AsyncSession, user_id: int, item_id: int, old_id: int) -> 
         await project_liked(s, user_id)
     for import_id in sorted(ids):
         await enqueue_once(s, "import_playlists", import_id)
+    await check_recordings(s, {old_id, target.id})
     return target.id
 
 

@@ -440,7 +440,7 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
     items.update(pending)
 
     for track in await s.scalars(select(Track).join(TrackFile).where(
-        TrackFile.main, TrackFile.chroma.is_(None), Track.id.not_in(tracks),
+        kinds.waiting_for_fingerprint(), Track.id.not_in(tracks),
     ).order_by(TrackFile.id.desc()).limit(30)):
         items["track", track.id] = WaitingOut(kind="track", id=track.id, title=track.title, artist=track.artist,
             cover=(track.catalog or {}).get("cover_small_url"), reason="Ждём аудиоотпечаток основного файла")
@@ -532,8 +532,16 @@ async def journal(section: Section | None = None, before: int | None = None, lim
     return await _out(s, user, rows)
 
 
+def _recordings_changed(p: TidyProposal) -> set[int]:
+    if p.subject_type != "track" or p.kind not in (*kinds.RECORDING_KINDS, "title", "cyrillic"):
+        return set()
+    return {i for i in (p.subject_id, p.to_json.get("of"), p.to_json.get("keep")) if i is not None}
+
+
 async def _decide(s: AsyncSession, user: User, proposal_id: int, what: str,
                   skip: frozenset[str] = frozenset()) -> TidyProposalOut:
+    from app.tidy.recordings import request
+
     p = await _proposal(s, proposal_id, user)
     after = None
     try:
@@ -561,10 +569,7 @@ async def _decide(s: AsyncSession, user: User, proposal_id: int, what: str,
         raise HTTPException(403, str(e)) from e
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    if p.kind in kinds.RECORDING_KINDS:
-        from app.tidy.recordings import request
-
-        await request(s, {i for i in (p.subject_id, p.to_json.get("of"), p.to_json.get("keep")) if i is not None})
+    await request(s, _recordings_changed(p))
     (out,) = await _out(s, user, [p])
     await _done(s, user, after)
     return out
@@ -622,11 +627,14 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     """Accept every sure proposal of the section; one that cannot be done (changed since, somebody else's file) is
     left, and the others go on."""
+    from app.tidy.recordings import request
+
     ids = list((await s.execute(select(TidyProposal.id).where(TidyProposal.section == body.section,
                                                               kinds.visible_open(), TidyProposal.sure, _mine(user))
                                 .order_by(TidyProposal.id))).scalars())
     accepted = failed = 0
     after = kinds.After(rewrite=set(), playlists=set())
+    track_ids: set[int] = set()
     for proposal_id in ids:
         p = await s.get(TidyProposal, proposal_id)
         try:
@@ -636,9 +644,11 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
             failed += 1
             continue
         accepted += 1
+        track_ids.update(_recordings_changed(p))
         after.rewrite |= done.rewrite
         after.scan = after.scan or done.scan
         after.playlists |= done.playlists or set()
+    await request(s, track_ids)
     await _done(s, user, after)
     return AcceptSureOut(accepted=accepted, failed=failed)
 

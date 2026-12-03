@@ -92,7 +92,7 @@ async def test_file_pair_with_unresolved_identity_is_not_an_automatic_merge(repl
             file_ids.append(track_file.id)
         s.add(RecordingLikeness(file_a=file_ids[0], file_b=file_ids[1], likeness=case["likeness"]))
     async with db.session_scope() as s:
-        await scan._listen(s)
+        await scan._doubles(s)
         offer = await s.scalar(select(TidyProposal).where(TidyProposal.kind == "listen"))
         assert offer is not None
         assert not offer.sure

@@ -6,7 +6,7 @@ from app.db import session_scope
 from app.jobs import queue
 from app.library import acoustic, files, versions
 from app.models import CatalogCorrection, Job, Lyrics, TidyProposal, Track, TrackFile, utcnow
-from app.tidy import ai, recordings
+from app.tidy import ai, recordings, scan
 from tests.test_acoustic import db as db
 
 
@@ -76,3 +76,29 @@ async def test_refresh_coalesces_and_rechecks_after_a_file_is_replaced(db, monke
         assert all(p.kind == "lyrics" and p.state == "open" for p in proposals.values())
         assert proposals[track_id].was_json["recording"]["file_uid"] == "new"
         assert "https://" in (await s.get_one(Lyrics, track_id)).plain
+
+
+async def test_nightly_and_recording_jobs_do_not_overlap(db):
+    async with session_scope() as s:
+        track = Track(title="Wanderlust", artist="The Weeknd", fingerprint="the weeknd|wanderlust")
+        s.add(track)
+        await s.flush()
+        track_id = track.id
+        await recordings.request(s, {track_id})
+        await scan.request(s)
+        task = await s.scalar(select(Job).where(Job.kind == recordings.JOB))
+        task.run_after = utcnow()
+
+    recording = await queue._claim("tidy-test")
+    assert recording.kind == recordings.JOB
+    assert await queue._claim("tidy-test") is None
+    await queue._finish(recording.id, ok=True)
+    nightly = await queue._claim("tidy-test")
+    assert nightly.kind == scan.JOB
+    async with session_scope() as s:
+        await recordings.request(s, {track_id})
+        task = await s.scalar(select(Job).where(Job.kind == recordings.JOB, Job.status == "queued"))
+        task.run_after = utcnow()
+    assert await queue._claim("tidy-test") is None
+    await queue._finish(nightly.id, ok=True)
+    assert (await queue._claim("tidy-test")).kind == recordings.JOB

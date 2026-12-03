@@ -210,11 +210,24 @@ async def _together(s: AsyncSession, a: int, b: int) -> bool:
     return a in rows and rows.get(a) == rows.get(b)
 
 
+def _version_names(track: Track, base: Track) -> dict[str, str]:
+    return {"title": track.title, "line": track.artist, "of_title": base.title, "of_artist": base.artist}
+
+
 async def _version_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
-    of = p.to_json["of"]
-    if await s.get(Track, p.subject_id) is None or await s.get(Track, of) is None:
+    from app.library.versions import manually_separated
+
+    track = await s.get(Track, p.subject_id)
+    base = await s.get(Track, p.to_json["of"])
+    if track is None or base is None:
         return None
-    return {"together": await _together(s, of, p.subject_id)}
+    for key, actual in _version_names(track, base).items():
+        if key in p.show_json and p.show_json[key] != actual:
+            return None
+    pair = frozenset((track.id, base.id))
+    if pair in await manually_separated(s, pair):
+        return None
+    return {"together": await _together(s, base.id, track.id)}
 
 
 async def _version_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
@@ -506,10 +519,12 @@ async def _twin_revert(s: AsyncSession, user: User, p: TidyProposal, after: Afte
 # ---------------------------------------------------------------- the lines of a text that are not the song
 
 
-def lyrics_state(track: Track, row: Lyrics, file: TrackFile | None) -> dict[str, Any]:
+async def lyrics_state(s: AsyncSession, track: Track, row: Lyrics, file: TrackFile | None) -> dict[str, Any]:
+    from app.library.versions import label_of
+
     return {"text": text_hash(row), "recording": {
         "ref": track.ref, "isrc": track.isrc, "artist": track.artist, "title": track.title,
-        "version": track.version, "explicit": track.explicit, "duration": track.duration_s,
+        "version": await label_of(s, track.id) or track.version, "explicit": track.explicit, "duration": track.duration_s,
         "file_uid": file.uid if file else None,
     }}
 
@@ -521,21 +536,27 @@ def recording_peer():
 RECORDING_KINDS = ("version", "vtail", "double", "listen")
 
 
-async def lyrics_waiting(s: AsyncSession, track_ids: set[int] | None = None) -> set[int]:
+async def lyrics_waiting(s: AsyncSession, track_ids: set[int] | None = None, *, comparison_only: bool = False) -> set[int]:
     peer = recording_peer()
     query = select(TidyProposal.subject_id, peer).where(
-        TidyProposal.state == "open", TidyProposal.kind.in_(RECORDING_KINDS),
+        TidyProposal.state == "open", TidyProposal.kind.in_(("double", "listen") if comparison_only else RECORDING_KINDS),
     )
     if track_ids is not None:
         query = query.where(or_(TidyProposal.subject_id.in_(track_ids), peer.in_(track_ids)))
     return {i for row in await s.execute(query) for i in row if i is not None}
 
 
+def waiting_for_fingerprint():
+    return TrackFile.main.is_(True) & TrackFile.chroma.is_(None)
+
+
 async def _lyrics_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
     track, row = await s.get(Track, p.subject_id), await s.get(Lyrics, p.subject_id)
     if track is None or row is None or row.kind == "none" or await lyrics_waiting(s, {p.subject_id}):
         return None
-    return lyrics_state(track, row, (await mains(s, {track.id})).get(track.id))
+    if await s.scalar(select(TrackFile.id).where(TrackFile.track_id == track.id, waiting_for_fingerprint())):
+        return None
+    return await lyrics_state(s, track, row, (await mains(s, {track.id})).get(track.id))
 
 
 def _set_text(row: Lyrics, lines: list[dict] | None, plain: str | None) -> None:
@@ -696,7 +717,7 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
         raise ValueError("Так можно ответить только на предложение о версиях")
     if p.state != "open":
         raise Changed("Это предложение уже решено")
-    if p.kind in ("double", "listen", "version", "lyrics", "uncensor"):
+    if p.subject_type == "track" and p.kind in (*RECORDING_KINDS, "title", "cyrillic", "lyrics", "uncensor"):
         await _lock_current_comparison(s, p)
     if p.kind == "album_edition":
         from app.catalog.registry import lock_editions
@@ -790,6 +811,22 @@ async def reopen(s: AsyncSession, p: TidyProposal) -> None:
     """A rejection taken back: the proposal is open again."""
     if p.state != "rejected":
         raise Changed("Это предложение не отклонено")
+    if p.kind == "version" and not await holds(s, p):
+        from app.library.versions import manually_separated
+        from app.tidy import rules
+
+        track = await s.get(Track, p.subject_id)
+        base = await s.get(Track, p.to_json["of"])
+        if track is None or base is None or await _together(s, base.id, track.id):
+            raise Changed("Эти записи с тех пор изменились")
+        pair = frozenset((track.id, base.id))
+        if pair in await manually_separated(s, pair):
+            raise Changed("Эти записи разъединили вручную")
+        version = rules.version_of(track.title)
+        label = version.label if version else None
+        p.to_json = {**p.to_json, "label": label}
+        p.show_json = {**p.show_json, **_version_names(track, base), "label": label}
+        p.sure = False
     await _unreject(s, p)
     p.state, p.decided_at, p.decided_by = "open", None, None
     await s.flush()
@@ -913,9 +950,10 @@ async def drop_stale(s: AsyncSession, *, section: str | None = None, track_ids: 
     if section is not None:
         query = query.where(TidyProposal.section == section)
     if track_ids is not None:
-        query = query.where(TidyProposal.kind.in_((*RECORDING_KINDS, "lyrics", "uncensor")),
+        query = query.where(TidyProposal.subject_type == "track",
+                            TidyProposal.kind.in_(("title", "cyrillic", *RECORDING_KINDS, "lyrics", "uncensor")),
                             or_(TidyProposal.subject_id.in_(track_ids), recording_peer().in_(track_ids)))
-    for p in await s.scalars(query):
+    for p in await s.scalars(query.order_by(TidyProposal.id).with_for_update(skip_locked=True)):
         if not await holds(s, p):
             await s.delete(p)
             n += 1
