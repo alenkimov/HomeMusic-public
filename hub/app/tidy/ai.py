@@ -136,9 +136,10 @@ _TASKS: dict[str, dict[str, Any]] = {
             "variant of a game's theme («Valak Mountain (Night)»). Leave out tails that are a part of the song's "
             "name («Sweet Dreams (Are Made Of This)», «No Mercy (Part Three)», «Around the World (La La La)»), and "
             "tails that only say where the song is from — a film, a series, a game, an anime («из фильма «Бойцовский "
-            "клуб»», «From \"Shrek 2\"», «OST», «Opening Theme»): those are not versions."
+            "клуб»», «From \"Shrek 2\"», «OST», «Opening Theme»): those are not versions. Say `version`: true only "
+            "for a tail that is a version; leave the rest out — a tail you are not sure of too."
         ),
-        "fields": {},
+        "fields": {"version": {"type": "boolean", "description": "true: the tail says which version this recording is"}},
     },
     "artist": {
         "prompt": (

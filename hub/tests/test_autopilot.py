@@ -553,9 +553,11 @@ async def test_a_name_held_by_a_record_of_no_music_takes_that_record_along(env):
 
 
 async def test_the_ai_says_a_tail_with_no_word_of_a_version_is_the_version(env, monkeypatch):
-    """«Valak Mountain (Night)»: the AI sure it is the version — told, shown grey; taken back, it is the name's."""
-    _fake_ai(monkeypatch, lambda items: [{"id": q["id"], "sure": True, "why": "Ночная версия темы"}
-                                         for q in items if q.get("tail") == "Night"])
+    """«Valak Mountain (Night)»: the AI sure it is the version — told, shown grey; taken back, it is the name's. A
+    tail it is not sure of, or says is no version, is no question: it stays the name's."""
+    _fake_ai(monkeypatch, lambda items: [
+        {"id": q["id"], "version": True, "sure": True, "why": "Ночная версия темы"} if q.get("tail") == "Night"
+        else {"id": q["id"], "version": False, "sure": False, "why": "часть названия, неясно"} for q in items])
     from app.db import session_scope
     from app.models import Track
 
@@ -568,6 +570,7 @@ async def test_the_ai_says_a_tail_with_no_word_of_a_version_is_the_version(env, 
         assert ((await s.get(Track, tid)).version, (await s.get(Track, other)).version) == ("Night", None)
     labels = {x["track_id"]: x["label"] for x in (await c.get("/api/library/version-labels")).json()}
     assert labels[tid] == "Night"
+    assert [p for p in (await c.get("/api/tidy/proposals", params={"section": "versions"})).json() if p["kind"] == "vtail"] == []
     (p,) = [p for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "vtail"]
     assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
     async with session_scope() as s:

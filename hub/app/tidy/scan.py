@@ -868,9 +868,13 @@ async def _version_tails(s: AsyncSession, budget: ai.Budget | None, track_id: in
     albums = await _albums(s, (t for t, _ in tracks.values()))
     n = 0
     for item in await ai.ask(s, budget, "vtail", questions):
+        # a tail the AI is not sure is a version stays a part of the name, shown as it is written: no question — it
+        # said of nearly every such one «не версия» or «неясно», and a person had 200 of them to turn down
+        if item.get("version") is not True or not item.get("sure"):
+            continue
         t, said = tracks[item["id"]]
         n += await kinds.offer(s, kind="vtail", subject_type="track", subject_id=t.id, was={"version": None},
-                               to={"version": said}, show=_track_show(t, albums), by="ai", sure=bool(item.get("sure")),
+                               to={"version": said}, show=_track_show(t, albums), by="ai", sure=True,
                                why=str(item.get("why") or "Версия записи"))
     return n
 
