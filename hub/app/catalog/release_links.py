@@ -72,8 +72,17 @@ def recording_keys(album: CatalogAlbum) -> set[str]:
 
 
 def _artists(track: CatalogTrack) -> set[str]:
+    """Who the track is credited to, each as one name whatever the alphabet («Света» and «Sveta» are one)."""
     return {name for artist in (*track.artists, track.artist, *normalize_title(track.title).featured)
-            if (name := normalize_artist(artist).text)}
+            if (name := normalize_artist(artist).latin)}
+
+
+def _credited(album: CatalogAlbum, single: CatalogAlbum) -> bool:
+    """The album's artist is one of the release's: its main one, or another it credits — a catalog may list a joint
+    single under the other artist («New Day» of WE and Daniel Shake, under Daniel Shake on Deezer)."""
+    ours = normalize_artist(album.artist).latin
+    names = {normalize_artist(name).latin for name in (single.artist, *single.artists)}
+    return bool(ours) and (ours in names or any(ours in _artists(track) for track in single.tracks or []))
 
 
 def recording_weight(a: CatalogTrack, b: CatalogTrack) -> int:
@@ -90,7 +99,10 @@ def recording_weight(a: CatalogTrack, b: CatalogTrack) -> int:
         return 0
     if title_a == title_b and label_a == label_b and (artists := _artists(a)):
         peers = _artists(b)
-        if artists == peers and (label_a not in {"remix", "live", "edit"} or len(artists) > 1):
+        # one catalog credits the track to its main artist alone, another to everyone on it (Deezer's «WE», Spotify's
+        # «WE, Daniel Shake»): the one within the other
+        if (peers and (artists <= peers or peers <= artists)
+                and (label_a not in {"remix", "live", "edit"} or len(artists | peers) > 1)):
             return 4 if evidence.duration_delta == 0 else 3
         if (label_a and (kind := version_kind(label_a)) in {"remix", "live"} and label_a != kind
                 and (artists <= peers or peers <= artists) and peers):
@@ -99,8 +111,7 @@ def recording_weight(a: CatalogTrack, b: CatalogTrack) -> int:
 
 
 def matches(album: CatalogAlbum, single: CatalogAlbum) -> list[Match]:
-    if (album.record_type != "album" or single.record_type not in SHORT_RELEASES
-            or normalize_artist(album.artist).text != normalize_artist(single.artist).text):
+    if album.record_type != "album" or single.record_type not in SHORT_RELEASES or not _credited(album, single):
         return []
     originals = [t for t in album.tracks or [] if not t.album_bonus]
     tracks = single.tracks or []

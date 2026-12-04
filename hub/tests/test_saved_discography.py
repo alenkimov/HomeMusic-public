@@ -697,3 +697,23 @@ def test_a_deluxe_track_s_pair_is_the_one_more_alike_than_its_bonus_versions():
     assert not editions.deluxe_confirmed(album, twice)  # a song twice under one name: a person's to look at
     album.tracks[0].isrc = twice.tracks[0].isrc = "USABC1900001"
     assert editions.deluxe_confirmed(album, twice)  # its code tells the album's recording from the other
+
+
+def test_a_joint_single_a_catalog_lists_under_the_other_artist_is_still_ours():
+    """Deezer lists «New Day» of WE and Daniel Shake under Daniel Shake, its track credited to WE alone; Spotify
+    credits the album's track to both, and a Russian name may be written in Latin letters in another catalog."""
+    album = release("album", "Album", ("New Day", "Other"))
+    album.tracks[0].artists = [PROFILE.name, "Daniel Shake"]
+    single = release("single", "New Day", ("New Day",), "single")
+    single.artist, single.artists = "Daniel Shake", [PROFILE.name, "Daniel Shake"]
+    single.tracks[0].artists = [PROFILE.name]
+    [pair] = release_links.matches(album, single)
+    assert release_links._proved(pair)
+    stranger = single.model_copy(update={"artists": ["Daniel Shake"]})
+    stranger.tracks = [single.tracks[0].model_copy(update={"artist": "Daniel Shake", "artists": ["Daniel Shake"]})]
+    assert release_links.matches(album, stranger) == []  # not credited to the album's artist at all
+    sveta = release("ru", "Альбом", ("Ты не мой",))
+    sveta.artist = "Света"
+    latin = release("lat", "Ty ne moy", ("Ты не мой",), "single")
+    latin.artist = "Sveta"
+    assert release_links._credited(sveta, latin)
