@@ -109,8 +109,11 @@ def main() -> None:
     elif a.cmd == "timings":
         got = _call("GET", f"/timings?limit={a.limit}" + ("&reset=true" if a.reset else ""))
         print("since", got["since"])
-        cols = ["what", "count", "total_s", "median_ms", "p95_ms", "max_ms", "avg_kb"]
-        print(_table(cols, [[r[c] for c in cols] for r in got["rows"]]))
+        cols = ["what", "count", "total_s", "db_s", "nd_s", "median_ms", "p95_ms", "max_ms", "avg_kb"]
+        print(_table(cols, [[r.get(c) for c in cols] for r in got["rows"]]))
+        for r in got["rows"]:
+            if r.get("worst_sql_ms", 0) >= 300:
+                print(f"\n{r['what']}: the slowest statement {r['worst_sql_ms']} ms\n  {r['worst_sql']}")
     elif a.cmd == "scan":
         print(json.dumps(_call("POST", "/tidy/scan"), ensure_ascii=False))
     elif a.cmd == "revert":
