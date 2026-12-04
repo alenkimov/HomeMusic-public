@@ -1,9 +1,9 @@
 import { useScrubAt } from '../lib/seek';
 import { MainStar } from './MainStar';
 import { knownLyrics, loadLyrics, putLyrics } from '../lib/trackLyrics';
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
-import { seek, useListen } from '../lib/listen';
+import { getListenState, seek, useListen } from '../lib/listen';
 import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type LyricsVariant, type TranslatePrefs } from '../lib/lyrics';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { navigate } from '../lib/router';
@@ -46,7 +46,9 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   const [, setTick] = useState(0);
   const position = useListen((s) => s.position);
   const playing = useListen((s) => s.phase === 'playing');
-  const [ms, setMs] = useState(0);
+  // where the song is from the first frame: a text opened again (the player hidden and shown) is not drawn at its
+  // start first
+  const [ms, setMs] = useState(() => getListenState().position * 1000);
   const clock = useRef({ pos: 0, at: 0 });
   const box = useRef<HTMLDivElement>(null);
   const held = useRef(0);
@@ -135,7 +137,10 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   const latin = look.reading ? reading?.lines : undefined;
   const ruby = look.furigana ? reading?.ruby : undefined;
 
-  useEffect(() => {
+  // the text is put at its line at once, before it is drawn, the first time it is shown (an opening of the player,
+  // another text); from then on it follows the song smoothly
+  const placed = useRef<readonly LyricsLine[] | null>(null);
+  useLayoutEffect(() => {
     if (at < 0 || (scrubAt === null && performance.now() < held.current)) return;
     // only the text's own box is scrolled: `scrollIntoView` would move the whole page too, once the last lines cannot
     // be centred inside the box
@@ -143,8 +148,11 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     if (!box.current || !el) return;
     const frame = box.current.getBoundingClientRect();
     const line = el.getBoundingClientRect();
-    box.current.scrollTo({ top: box.current.scrollTop + line.top - frame.top - (frame.height - line.height) / 2, behavior: scrubAt === null ? 'smooth' : 'auto' });
-  }, [at]);
+    const first = placed.current !== lines;
+    placed.current = lines;
+    box.current.scrollTo({ top: box.current.scrollTop + line.top - frame.top - (frame.height - line.height) / 2,
+      behavior: scrubAt === null && !first ? 'smooth' : 'auto' });
+  }, [at, lines]);
 
   const shift = (by: number) => {
     if (!data?.track_id) return;
