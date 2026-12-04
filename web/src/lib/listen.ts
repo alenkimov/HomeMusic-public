@@ -1632,6 +1632,17 @@ export function prev() {
   }
 }
 
+/** The file of a library track was put in another's place («Найти другой файл», `api.fileTake`): the Hub plays the
+ * new one at once. The track playing now, if it is that one, starts over from its new file — not on from the old
+ * one's stream, which the audio has open. */
+export function fileTaken(libraryTrackId: number) {
+  const playing = state.track;
+  if (!playing || (playing.library_track_id !== libraryTrackId && state.info?.track_id !== libraryTrackId)) return;
+  // the same entry of the queue (a track of the manual queue stays its own): its stream is asked anew — the Hub
+  // gives the main file of the track, and what this device kept of the old one is gone (`heard.fileReplaced`)
+  start(state.queue, state.index, { immediate: true, position: 0, autoplay: true });
+}
+
 /** `track` from `seconds` in: the one playing is taken there (and plays on), another starts there — a line of a text
  * tapped where the text is not the player's (`components/LyricsExcerpt.tsx`). */
 export function listenFrom(track: ListenTrack, seconds: number) {

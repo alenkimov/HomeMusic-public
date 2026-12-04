@@ -4,7 +4,7 @@ import { providerLabel } from '../lib/format';
 import { Link } from '../lib/router';
 import { ServiceBadge, ServiceIcon, ServiceText } from './ServiceBadge';
 import { Icon } from './Icon';
-import { cx } from './ui';
+import { IconButton, cx } from './ui';
 
 /** What plays, as a player says it: where the file came from — the mark of its source — then what it is and its
  * bitrate («MP3 · 320 кбит/с»). The Hub tells it with the file it picked (`ListenOut`): an own file says all of it, a
@@ -83,16 +83,18 @@ function Looking({ className }: { className?: string }) {
 }
 
 /** The file's row of the full player's card (`pages/Player.tsx`, under the artists and the album): the source
- * with its mark, the file's words, what the check after the download said of it. An own file's row opens «Файлы
- * трека» — the track's files and their journal, how each came; no arrow, as the rows above it have none. */
-export function FileRow({ info }: { info: ListenOut | null | undefined }) {
+ * by its mark alone (in the place of the pictures above it, not in a circle of its own), the file's words, what
+ * the check after the download said of it. An own file's row opens «Файлы трека» — the track's files and their
+ * journal, how each came; no arrow, as the rows above it have none. On its right, where an artist's row has its ♥:
+ * the magnifier, to find another file (`onFind`). */
+export function FileRow({ info, onFind }: { info: ListenOut | null | undefined; onFind?: () => void }) {
   if (!info?.source) return null;
   const words = fileWords(info);
   const journal = info.kind === 'library' && info.track_id ? `/file/${info.track_id}` : null;
   const body = (
     <>
-      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-fg/10">
-        <ServiceIcon service={info.source} size={22} />
+      <span className="flex h-12 w-12 shrink-0 items-center justify-center">
+        <ServiceIcon service={info.source} size={30} />
       </span>
       <span className="min-w-0 flex-1">
         <span className={cx('block truncate text-[15px] font-medium', journal && 'group-hover/file:underline')}>{words || providerLabel(info.source)}</span>
@@ -104,8 +106,13 @@ export function FileRow({ info }: { info: ListenOut | null | undefined }) {
       </span>
     </>
   );
-  const row = 'group/file flex min-h-16 items-center gap-3 py-2';
-  return journal
-    ? <Link to={journal} className={row} title="Файлы трека: откуда каждый, какой играет">{body}</Link>
-    : <div className={row}>{body}</div>;
+  const row = 'group/file flex min-w-0 flex-1 items-center gap-3';
+  return (
+    <div className="flex min-h-16 items-center gap-2 py-2">
+      {journal
+        ? <Link to={journal} className={row} title="Файлы трека: откуда каждый, какой играет">{body}</Link>
+        : <div className={row}>{body}</div>}
+      {onFind && <IconButton icon="search" label={info.kind === 'library' ? 'Найти другой файл' : 'Выбрать файл'} onClick={onFind} className="-mr-2 shrink-0" />}
+    </div>
+  );
 }

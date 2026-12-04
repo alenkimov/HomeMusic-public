@@ -7,7 +7,7 @@ import { useDesktop } from '../lib/desktop';
 import { closeFindFile, filePickerTarget, openFindFile, useFindFile, type FileSought } from '../lib/findFile';
 import { fmtDuration } from '../lib/format';
 import { useAsync } from '../lib/hooks';
-import { isUpload, pause, useListen } from '../lib/listen';
+import { fileTaken, isUpload, pause, useListen } from '../lib/listen';
 import { fileReplaced } from '../lib/heard';
 import { EDITED_EVENT } from '../lib/trackEdit';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
@@ -387,6 +387,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
       }
       window.dispatchEvent(new Event(EDITED_EVENT));
       fileReplaced(track); // a copy kept on this device for offline is fetched anew
+      fileTaken(id); // playing it: from the new file, from its start
       closeFindFile();
       if (existing == null) toast('Файл привязан к треку', 'success');
       else toast('Файл заменён. Прежний хранится 30 дней', 'success', { label: 'Сравнить', to: '/quality' });

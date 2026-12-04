@@ -1,5 +1,6 @@
 import { useState, type MouseEvent } from 'react';
 import { api } from '../api/client';
+import type { FileOut, ListenOut } from '../api/types';
 import { deleteFile } from '../lib/deleteFile';
 import { editTrackArtwork } from '../lib/coverPicker';
 import { openFindFile } from '../lib/findFile';
@@ -18,6 +19,7 @@ import { tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { closeTrackMenu, openTrackMenu, useTrackMenu, type TrackMenuState } from '../lib/trackMenu';
 import { artistSeed, startWave, trackSeed } from '../lib/wave';
 import { ContextMenu, MenuDetailBadge, menuAtButton, type MenuEntry } from './ContextMenu';
+import { FileInfo } from './FileInfo';
 import { type IconName } from './Icon';
 import { useMenuDestination } from './MenuDestination';
 import { KIND_TITLE } from './TidyMark';
@@ -35,6 +37,8 @@ export interface MenuTrack {
   library_track_id?: number | null;
   /** the library has a file of it: «Скачано», «Найти другой файл» and «Удалить файл» */
   has_file?: boolean;
+  /** that file: where it came from, what it is — said beside «Найти другой файл», as everywhere a file is */
+  file?: FileOut | null;
   /** known by its name alone — no file, no record of the catalog: «Выбрать файл» is offered, what plays is not */
   unknown?: boolean;
   onFindFile?: () => void;
@@ -201,7 +205,10 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
     },
     known && { icon: 'disc', label: 'Версии песни', shortcut: 'V', onSelect: () => openVersions({ title: track.title, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
     track.onFindFile && { icon: 'search', label: 'Выбрать файл', onSelect: () => track.onFindFile?.() },
-    fileId != null && { icon: 'search', label: 'Найти другой файл', onSelect: () => openFindFile({ library_track_id: fileId, title: track.title, artist: track.artist, has_file: true }) },
+    fileId != null && {
+      icon: 'search', label: 'Найти другой файл', onSelect: () => openFindFile({ library_track_id: fileId, title: track.title, artist: track.artist, has_file: true }),
+      detail: track.file ? <FileInfo info={track.file} className="whitespace-nowrap text-xs text-muted" /> : undefined,
+    },
     'sep',
     track.has_file ? { icon: 'download', label: 'Скачано', active: true, done: true, disabled: true, onSelect: () => {} }
       : track.downloading ? { icon: 'download', label: 'Скачивается', disabled: true, onSelect: () => {} }
@@ -227,7 +234,7 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
 
 /** A track of the player (the one that plays, the queue) for its menu: the same lines as its row in a list. `songId`
  * and `trackId` — what the player has learned of it since (`useListen().info`). */
-export function menuTrackOf(t: ListenTrack, known?: { nd_song_id?: string | null; track_id?: number | null } | null): MenuTrack {
+export function menuTrackOf(t: ListenTrack, known?: Pick<ListenOut, 'nd_song_id' | 'track_id' | 'kind' | 'source' | 'codec' | 'bitrate_kbps' | 'sounds_like_kbps'> | null): MenuTrack {
   const songId = known?.nd_song_id ?? t.nd_song_id;
   return {
     ...t,
@@ -237,5 +244,7 @@ export function menuTrackOf(t: ListenTrack, known?: { nd_song_id?: string | null
     nd_song_id: songId,
     library_track_id: known?.track_id ?? t.library_track_id,
     has_file: !!songId,
+    // the file the player plays — the library's own: the one «Найти другой файл» would put another in place of
+    file: known?.kind === 'library' ? known : null,
   };
 }

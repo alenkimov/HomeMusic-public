@@ -36,6 +36,7 @@ import { isUpload,
   artistTo,
   creditedOf,
 } from '../lib/listen';
+import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { Link, albumPath, enc, goBack } from '../lib/router';
 import type { ListenOut } from '../api/types';
 import { openShare } from '../lib/shareTrack';
@@ -411,13 +412,20 @@ function Credits({ track, info }: { track: ListenTrack; info: ListenOut | null |
     </>
   ) : null;
   const albumRow = 'group/album flex min-h-16 items-center gap-3 py-2';
+  // another file for the track: the library's, put in place of its own; else the first one for it
+  const libraryId = info?.track_id ?? track.library_track_id;
+  const target = isUpload(track) ? null
+    : info?.kind === 'library' && libraryId != null
+      ? { library_track_id: libraryId, title: track.title, artist: track.artist, has_file: true }
+      : filePickerTarget({ ...track, library_track_id: libraryId });
+  const findFile = target ? () => openFindFile(target) : undefined;
   return (
     <section aria-label="Исполнители, альбом и файл" className="mx-4 mt-5 rounded-2xl bg-surface px-4 py-1.5">
       <ul>
         {people.map((a, i) => <li key={`${a.ref ?? a.name}:${i}`}><Credit a={a} /></li>)}
       </ul>
       {album && (albumTo ? <Link to={albumTo} className={albumRow}>{album}</Link> : <div className={albumRow}>{album}</div>)}
-      <FileRow info={info} />
+      <FileRow info={info} onFind={findFile} />
     </section>
   );
 }
