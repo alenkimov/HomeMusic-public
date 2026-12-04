@@ -18,6 +18,11 @@ from app.matching.score import artist_sim
 
 SAME_AUDIO = 0.93
 SIMILAR_AUDIO = 0.87
+# How far apart the lengths of tracks may be, by what is asked of them — one set of names, used everywhere:
+ROUNDING_S = 1  # one recording in two catalogs: each rounds its length its own way
+TRACKLIST_S = 2  # one track in its place in two copies of a release (`identity.tracklists`)
+SAME_RECORDING_S = 3  # one recording from any two sources (a file, a catalog, a lyrics site): beyond, another cut
+CANDIDATE_S = 5  # a track worth looking at closer when a catalog is searched for one
 
 
 @lru_cache(maxsize=8192)
@@ -76,7 +81,7 @@ def version_of(recording: Recording) -> str | None:
 
 
 def compare(
-    left: Recording, right: Recording, *, tolerance: float = 3, sound: float | None = None,
+    left: Recording, right: Recording, *, tolerance: float = SAME_RECORDING_S, sound: float | None = None,
     combined_credits: bool = False,
 ) -> Comparison:
     title_a, title_b = _title(left.title), _title(right.title)

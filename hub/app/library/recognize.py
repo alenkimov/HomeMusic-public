@@ -24,6 +24,7 @@ from typing import Any
 from app.catalog import lookup
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack
 from app.config import get_settings
+from app.identity.recordings import SAME_RECORDING_S
 from app.library.credits import main_artist
 from app.matching.normalize import has_cyrillic, normalize_artist, split_version, to_latin, version_kind
 from app.matching.score import artist_sim
@@ -34,7 +35,7 @@ log = logging.getLogger(__name__)
 
 _NAME = re.compile(r"^\s*(?:\d{1,3}[.)]?\s+)?(?P<artist>.+?)\s+[-–—]\s+(?P<title>.+?)\s*$")
 _EXT = re.compile(r"\.[A-Za-z0-9]{2,5}$")
-SAME_LENGTH_S = 2  # two lengths this near are one recording's
+SAME_LENGTH_S = SAME_RECORDING_S  # two lengths this near are one recording's
 DOUBT_LENGTH_S = 5  # a record whose length differs by more is not surely the file's recording
 
 

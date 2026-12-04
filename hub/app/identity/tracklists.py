@@ -16,10 +16,10 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from app.identity.recordings import Recording, compare
+from app.identity.recordings import TRACKLIST_S, Recording, compare
 from app.matching.normalize import clean_isrc
 
-TOLERANCE = 2  # seconds
+TOLERANCE = TRACKLIST_S
 
 
 @dataclass(frozen=True)

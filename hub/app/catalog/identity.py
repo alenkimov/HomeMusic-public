@@ -7,7 +7,7 @@ from typing import Any
 
 from app.catalog.credits import contains_multiple_credits
 from app.catalog.models import CatalogTrack
-from app.identity.recordings import Comparison, Recording, compare
+from app.identity.recordings import SAME_RECORDING_S, TRACKLIST_S, Comparison, Recording, compare
 from app.identity.tracklists import pair_positions
 from app.matching.normalize import normalize_title, version_kind
 
@@ -32,7 +32,7 @@ def recording(track: Any, *, credited: Sequence[str] = (), refs: Sequence[str] =
     )
 
 
-def recording_evidence(a: Any, b: Any, *, credited: Sequence[str] = (), tolerance: float = 3,
+def recording_evidence(a: Any, b: Any, *, credited: Sequence[str] = (), tolerance: float = SAME_RECORDING_S,
                        people: Any = None) -> Comparison:
     """`people`: the Hub's `artists.Reader` of the two — who they are credited to decides, not their names."""
     left, right = recording(a, credited=credited, people=people), recording(b, people=people)
@@ -66,7 +66,7 @@ def edition_weight(a: CatalogTrack, b: CatalogTrack, people: Any = None) -> int:
         return 0
     if evidence.same_recording:
         return 12 if evidence.same_ref else 8
-    if evidence.same_names and evidence.duration_delta is not None and evidence.duration_delta <= 2:
+    if evidence.same_names and evidence.duration_delta is not None and evidence.duration_delta <= TRACKLIST_S:
         return 2 if evidence.duration_delta == 0 else 1
     return 0
 

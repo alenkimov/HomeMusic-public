@@ -23,13 +23,13 @@ from urllib.parse import quote
 import yaml
 from rapidfuzz import fuzz
 
-from app.identity.recordings import Recording, compare, version_of
+from app.identity.recordings import ROUNDING_S, SAME_RECORDING_S, Recording, compare, version_of
 from app.lyrics import parse
 from app.matching.normalize import normalize_artist, version_kind
 from app.net import make_client
 
 UA = "HomeMusicHub/0.1 (self-hosted music server; https://github.com/justman-1/HomeMusic-public)"
-DURATION_TOLERANCE_S = 3
+DURATION_TOLERANCE_S = SAME_RECORDING_S
 TITLES = {"file": "Теги файла", "lrclib": "LRCLIB", "lrcred": "lrc.red", "lyricsplus": "LyricsPlus",
           "netease": "NetEase", "ovh": "lyrics.ovh"}
 ORDER = ["file", "lrclib", "lrcred", "lyricsplus", "netease", "ovh"]
@@ -265,7 +265,7 @@ def _same_song(q: Query, name: str, artists: list[str], duration_ms: int | None)
         if fuzz.ratio(want.text, got.text) >= 80 or (want.latin and got.latin and fuzz.ratio(want.latin, got.latin) >= 80):
             return True
     # NetEase often names the artist in another script: a title and a length that agree to the second are enough
-    return bool(q.duration_s and duration_ms and abs(duration_ms / 1000 - q.duration_s) <= 1
+    return bool(q.duration_s and duration_ms and abs(duration_ms / 1000 - q.duration_s) <= ROUNDING_S
                 and fuzz.ratio(q.title.casefold(), (name or "").casefold()) >= 95)
 
 

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack
+from app.identity.recordings import ROUNDING_S
 from app.matching import versions
 from app.matching.normalize import clean_isrc, same_version, version_kind
 from app.models import CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink, Track, TrackApart
@@ -21,8 +22,7 @@ if TYPE_CHECKING:
 SHORT_RELEASES = {"single", "ep"}
 SAME_REF_WEIGHT = 12
 SAME_ISRC_WEIGHT = 10
-# the durations of one recording in two catalogs: rounded each its own way
-SAME_DURATION_S = 1
+SAME_DURATION_S = ROUNDING_S  # one recording in two catalogs
 
 
 @dataclass(frozen=True)

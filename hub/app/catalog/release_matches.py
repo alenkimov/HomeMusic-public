@@ -22,6 +22,7 @@ from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.identity import names
 from app.identity.clues import Bands, Clue, Judgement, judge, veto
+from app.identity.recordings import ROUNDING_S
 from app.identity.tracklists import TOLERANCE
 from app.library import album_names, artists
 from app.matching import versions
@@ -260,7 +261,7 @@ def _same_content(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | Non
         return True
     return len(pairs) >= 3 and all(
         normalize_title(x.title).text == normalize_title(y.title).text and x.duration_s and y.duration_s
-        and abs(x.duration_s - y.duration_s) <= 1 for x, y in pairs)
+        and abs(x.duration_s - y.duration_s) <= ROUNDING_S for x, y in pairs)
 
 
 async def _same_numbered_edition(
@@ -297,7 +298,7 @@ async def _same_numbered_edition(
     # a second, the same days — of one artist's page, under one name — are one release, however few the tracks
     if not near_day or any(d and d.month == d.day == 1 for d in (a.release_date, b.release_date)):
         return _same_content(a, b, people) and same_titles
-    return same_titles and all(left.duration_s and right.duration_s and abs(left.duration_s - right.duration_s) <= 1
+    return same_titles and all(left.duration_s and right.duration_s and abs(left.duration_s - right.duration_s) <= ROUNDING_S
                                for left, right in pairs)
 
 

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from app.catalog.identity import recording_evidence
 from app.catalog.models import ArtistPage, CatalogArtist, CatalogTrack, SearchResults
 from app.config import get_settings
+from app.identity.recordings import CANDIDATE_S
 from app.matching.normalize import clean_isrc, normalize_artist
 from app.matching.score import MIN_TRACK_TITLE_SIMILARITY, artist_sim
 from app.matching.select import Verdict, classify_scores, match_catalog
@@ -115,13 +116,13 @@ class TrackMatch:
 
 
 def _same_code(q: TrackQuery, t: CatalogTrack, credited: list[str]) -> bool:
-    evidence = recording_evidence(q, t, credited=credited, tolerance=5)
+    evidence = recording_evidence(q, t, credited=credited, tolerance=CANDIDATE_S)
     return evidence.same_code and evidence.same_recording
 
 
 def best_track_match(q: TrackQuery, tracks: list[CatalogTrack], credited: list[str]) -> TrackMatch | None:
     cfg = get_settings().cfg.matching
-    evidence = {t.ref: recording_evidence(q, t, credited=credited, tolerance=5) for t in tracks}
+    evidence = {t.ref: recording_evidence(q, t, credited=credited, tolerance=CANDIDATE_S) for t in tracks}
     candidates = [t for t in tracks if evidence[t.ref].artist_similarity >= cfg.artist_min_ratio
                   and not (set(evidence[t.ref].conflicts) - {"duration"})]
     coded = [t for t in tracks if evidence[t.ref].same_code and evidence[t.ref].same_recording]
