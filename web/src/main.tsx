@@ -1,4 +1,5 @@
 import { startupStep } from './lib/startup';
+import './lib/pageTiming';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';

@@ -285,6 +285,9 @@ def create_app() -> FastAPI:
 
     app.add_middleware(PurposeMiddleware)  # what a page asked the Hub for is what its outside requests were for
     app.add_middleware(HubMark)
+    from app.timings import TimingMiddleware
+
+    app.add_middleware(TimingMiddleware)  # how long each kind of question takes the Hub (`app/timings.py`)
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):

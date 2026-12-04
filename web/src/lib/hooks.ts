@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DependencyList } from 'react';
+import { pageData } from './pageTiming';
 import { startupStep } from './startup';
 import { currentApiAccount, errorMessage, isAbort } from '../api/client';
 import type { SourceStatus } from '../api/types';
@@ -130,6 +131,7 @@ export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: Depen
         if (fresh || ctl.signal.aborted || kept === undefined || lastOf(keep) !== undefined) return;
         last.set(keep, kept);
         startupStep('kept_list_shown');
+        pageData('kept');
         setData(kept as T);
         setLoading(false);
       });
@@ -147,6 +149,7 @@ export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: Depen
         if (ctl.signal.aborted) return;
         fresh = true;
         startupStep('hub_list_shown');
+        pageData('hub');
         setData(d);
         setLoading(false);
         if (keep) keepLast(keep, d);

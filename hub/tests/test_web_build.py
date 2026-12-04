@@ -56,3 +56,13 @@ async def test_how_long_the_app_took_to_open_is_written_to_the_log(env, caplog):
     assert r.status_code == 200, r.text
     [line] = [x.getMessage() for x in caplog.records if x.getMessage().startswith("opened on")]
     assert '"app_on_screen": 5400' in line and "/assets/index.js" in line
+
+
+async def test_how_long_pages_took_to_fill_is_written_to_the_log(env, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="app.api.system")
+    pages = [{"page": "/artist/:id", "kept": 40, "hub": 2300, "settled": 5100, "slow": [["/api/artists/:id/discography", 4900]]}]
+    assert (await env["client"].post("/api/system/client-pages", json={"pages": pages})).status_code == 200
+    [line] = [x.getMessage() for x in caplog.records if x.getMessage().startswith("pages on")]
+    assert '"/artist/:id"' in line and '"settled": 5100' in line

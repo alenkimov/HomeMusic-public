@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
@@ -124,4 +125,20 @@ async def client_startup(body: ClientStartupIn, request: Request, user: User = D
     log.info("opened on %s: %s | slow: %s | %s", user.nd_username, json.dumps(body.steps, ensure_ascii=False),
              json.dumps(body.slow, ensure_ascii=False)[:1500], (request.headers.get("user-agent") or "")[:160],
              extra={"user_id": user.id})
+    return {"ok": True}
+
+
+class ClientPagesIn(BaseModel):
+    """How long pages took to fill after they were opened (`web/src/lib/pageTiming.ts`), a few at a time."""
+
+    pages: list[dict[str, Any]] = Field(default_factory=list, max_length=30)
+
+
+@router.post("/api/system/client-pages")
+async def client_pages(body: ClientPagesIn, request: Request, user: User = Depends(current_user)) -> dict:
+    """Written to the Hub's log: read with `scripts/diag.py logs --contains "pages on"`. Nothing else is done."""
+    import json
+
+    log.info("pages on %s: %s | %s", user.nd_username, json.dumps(body.pages, ensure_ascii=False)[:4000],
+             (request.headers.get("user-agent") or "")[:120], extra={"user_id": user.id})
     return {"ok": True}

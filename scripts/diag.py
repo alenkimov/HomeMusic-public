@@ -8,6 +8,7 @@ The address and the token are read from `.env.dev` at the root of the repository
     python3 scripts/diag.py sql "SELECT kind, state, count(*) FROM tidy_proposals GROUP BY 1, 2"
     python3 scripts/diag.py logs --level WARNING --contains tidy --lines 100 [--process api|worker] [--since 60]
     python3 scripts/diag.py scan          # a look-through of «Наведение порядка» queued
+    python3 scripts/diag.py timings       # how long the Hub answers, by kind of question (--reset: from now on)
     python3 scripts/diag.py revert 123    # a proposal taken back; revert-run 7: all a look-through did by itself
 """
 
@@ -75,6 +76,9 @@ def main() -> None:
     lg.add_argument("--lines", type=int, default=200)
     lg.add_argument("--since", type=int, help="minutes")
     sub.add_parser("scan")
+    tm = sub.add_parser("timings", help="how long the Hub answers, by kind of question, the costliest first")
+    tm.add_argument("--reset", action="store_true", help="and count from now on")
+    tm.add_argument("--limit", type=int, default=40)
     rv = sub.add_parser("revert", help="take back a proposal of «Наведение порядка» by its id")
     rv.add_argument("proposal_id", type=int)
     rv.add_argument("--reopen", action="store_true", help="and ask it again")
@@ -102,6 +106,11 @@ def main() -> None:
         for r in got["lines"]:
             extra = f"\n{r['exc']}" if r.get("exc") else ""
             print(f"{r.get('ts', '')[:19]} {r.get('process', '')[:6]:6} {r.get('level', ''):7} {r.get('logger', '')}: {r.get('msg', '')}{extra}")
+    elif a.cmd == "timings":
+        got = _call("GET", f"/timings?limit={a.limit}" + ("&reset=true" if a.reset else ""))
+        print("since", got["since"])
+        cols = ["what", "count", "total_s", "median_ms", "p95_ms", "max_ms", "avg_kb"]
+        print(_table(cols, [[r[c] for c in cols] for r in got["rows"]]))
     elif a.cmd == "scan":
         print(json.dumps(_call("POST", "/tidy/scan"), ensure_ascii=False))
     elif a.cmd == "revert":

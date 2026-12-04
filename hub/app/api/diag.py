@@ -196,6 +196,18 @@ async def logs(process: Literal["api", "worker", "all", "both"] = "both", lines:
 # ---------------------------------------------------------------- doing
 
 
+@router.get("/timings")
+async def timings(reset: bool = False, limit: int = Query(40, ge=1, le=200)) -> dict[str, Any]:
+    """How long the Hub takes to answer what the app asks, by kind, the costliest all told first (`app/timings.py`);
+    `reset`: told, then counted from now on."""
+    from app import timings as t
+
+    out = t.report(limit)
+    if reset:
+        t.reset()
+    return out
+
+
 @router.post("/tidy/scan")
 async def tidy_scan(s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
     """A look-through of «Наведение порядка» queued now (as «Проверить сейчас»)."""
