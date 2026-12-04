@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import re
 
-_FEAT = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+", re.I)
+# «feat.» however it is written: «A feat. B», «A ft B», «A feat.B» (no space after the dot)
+_FEAT = re.compile(r"\s+(?:feat\.|ft\.|(?:featuring|feat|ft)(?=\s))\s*", re.I)
 _GOES_ON = re.compile(r"^(?:the|and|&)\b", re.I)
 
 
@@ -35,6 +36,16 @@ def split_artists(line: str | None) -> list[str]:
             if name.casefold() not in {x.casefold() for x in out}:
                 out.append(name)
     return out
+
+
+def composite(name: str | None) -> tuple[str, list[str]] | None:
+    """A catalog's record of an artist that is one artist with a guest («Flux Pavilion feat. Kata Kozma»: Yandex
+    keeps such pages): the artist and the guests. None: a name of one (a duo, «Simon & Garfunkel», is one — only
+    «feat.» makes a composite)."""
+    if not name or not _FEAT.search(name):
+        return None
+    names = split_artists(name)
+    return (names[0], names[1:]) if len(names) > 1 else None
 
 
 def main_artist(line: str | None) -> str:

@@ -33,7 +33,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.library.credits import split_artists
+from app.library.credits import composite, split_artists
 from app.matching.normalize import _clean, _prep, fingerprint, to_latin
 from app.models import (
     Album,
@@ -101,6 +101,27 @@ async def by_ref(s: AsyncSession, ref: str | None) -> Artist | None:
 async def by_id(s: AsyncSession, ident: int) -> Artist | None:
     artist = await s.get(Artist, ident)
     return await s.get(Artist, artist.merged_into_id) if artist and artist.merged_into_id else artist
+
+
+async def split_composites(s: AsyncSession) -> list[str]:
+    """Artists made of a catalog's page of one artist with a guest («Flux Pavilion feat. Kata Kozma» of Yandex),
+    before such a page was read as the two of them (`who`, `credits`): the page is nobody's record any more, and
+    their tracks and albums are credited anew — to the artist and the guest. Left with nothing, they go with the
+    rest (`forget_unused`). Returns their names."""
+    found = [a for a in (await s.execute(select(Artist).where(Artist.merged_into_id.is_(None)))).scalars()
+             if composite(a.name)]
+    for a in found:
+        await s.execute(delete(ArtistRef).where(ArtistRef.artist_id == a.id))
+        tracks = (await s.execute(select(Track).join(TrackArtist, TrackArtist.track_id == Track.id)
+                                  .where(TrackArtist.artist_id == a.id))).scalars().all()
+        albums = (await s.execute(select(Album).join(AlbumArtist, AlbumArtist.album_id == Album.id)
+                                  .where(AlbumArtist.artist_id == a.id))).scalars().all()
+        await s.flush()
+        for track in tracks:
+            await credit_track(s, track)
+        for album in albums:
+            await credit_album(s, album)
+    return [a.name for a in found]
 
 
 UNUSED_AFTER = "1 day"  # an artist made this lately may be getting their tracks still (an import, a scan)
@@ -189,6 +210,10 @@ async def who(s: AsyncSession, name: str | None, ref: str | None = None, source:
     a = await by_ref(s, ref)
     if a is not None:
         return a
+    if whole := composite(name):
+        # a catalog's page of one artist with a guest («Flux Pavilion feat. Kata Kozma» of Yandex) is not somebody
+        # of its own, nor a record of the artist's (their own page is): it is the artist, by name
+        return await who(s, whole[0], None, source, allow_name_match=allow_name_match)
     if not key(name):
         return None
     a = await holder(s, name)
@@ -233,6 +258,8 @@ class Reader:
         namesake, perhaps)."""
         if ref and ref in self.tied:
             return self.tied[ref]
+        if whole := composite(name):  # a catalog's page of an artist with a guest: the artist's
+            return self.artist(whole[0])
         hit = self.held.get(key(name))
         if hit is None or (ref and ref.partition(":")[0] in hit[2]):
             return None
@@ -249,6 +276,8 @@ class Reader:
         this: what is one artist here is one, wherever their names part."""
         if hit := self.artist(name, ref):
             return f"artist:{hit[0]}"
+        if whole := composite(name):
+            name = whole[0]
         folded = fold(name)
         return f"name:{folded}" if folded else ""
 
@@ -273,7 +302,13 @@ NOBODY_KNOWN = Reader({}, {})  # nobody here: names only, read in Latin letters
 
 
 async def reader(s: AsyncSession, names_: Iterable[str | None], refs: Iterable[str | None] = ()) -> Reader:
-    keys = {key(n) for n in names_ if n} - {""}
+    keys: set[str] = set()
+    for n in names_:
+        if n:
+            keys.add(key(n))
+            if whole := composite(n):  # read as its artist (`Reader.artist`)
+                keys.add(key(whole[0]))
+    keys -= {""}
     refs = {r for r in refs if r}
     tied = {r: (i, n) for r, i, n in (await s.execute(
         select(ArtistRef.ref, Artist.id, Artist.name).join(Artist, Artist.id == ArtistRef.artist_id).where(ArtistRef.ref.in_(refs)))).all()} if refs else {}
@@ -401,6 +436,17 @@ async def credits(s: AsyncSession, text: str | None, refs: dict[str, str] | None
     addresses = profile_refs if profile_refs and len(profile_refs) == len(parts) else [
         (refs or {}).get(key(p)) for p in parts
     ]
+    # a catalog's page of an artist with a guest (not tied to anybody here) is the two of them: the artist, then
+    # the guest — each once in the line
+    if any(composite(p) for p in parts):
+        pairs: list[tuple[str, str | None]] = []
+        for p, ref in zip(parts, addresses, strict=True):
+            whole = composite(p)
+            pairs += ([(n, None) for n in (whole[0], *whole[1])] if whole and await by_ref(s, ref) is None
+                      else [(p, ref)])
+        seen: set[str] = set()
+        pairs = [(n, ref) for n, ref in pairs if not (key(n) in seen or seen.add(key(n)))]
+        parts, addresses = [n for n, _ in pairs], [ref for _, ref in pairs]
     theirs = [a for a in [await who(s, p, ref, source) for p, ref in zip(parts, addresses, strict=True)] if a is not None]
     if len(theirs) != len(parts) or not parts:
         return (text or "").strip(), theirs

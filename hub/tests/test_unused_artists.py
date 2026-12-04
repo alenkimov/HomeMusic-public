@@ -37,3 +37,36 @@ async def test_an_artist_with_nothing_of_theirs_is_forgotten_and_the_rest_stay(e
     async with session_scope() as s:
         left = set((await s.execute(select(Artist.name))).scalars())
     assert {"Followed", "Profile", "Joined into", "Merged", "Fresh"} <= left
+
+
+async def test_a_catalog_page_of_an_artist_with_a_guest_is_the_two_of_them(env):
+    """Yandex keeps «Flux Pavilion feat. Kata Kozma» as a page of its own: a track credited to it is Flux
+    Pavilion's with Kata Kozma as the guest — the page is nobody here. One made before is put right."""
+    from app.db import session_scope
+    from app.library import artists
+    from app.models import Artist, ArtistRef, Track, TrackArtist, utcnow
+
+    async with session_scope() as s:
+        flux = await artists.who(s, "Flux Pavilion", "ym:111")
+        _, theirs = await artists.credits(s, None, names=["Flux Pavilion feat. Kata Kozma"], profile_refs=["ym:999"])
+        assert [a.name for a in theirs] == ["Flux Pavilion", "Kata Kozma"] and theirs[0].id == flux.id
+        assert await artists.by_ref(s, "ym:999") is None  # the page is tied to nobody
+        assert (await artists.who(s, "Flux Pavilion feat. Kata Kozma", "ym:998")).id == flux.id
+        people = await artists.reader(s, ["Flux Pavilion feat. Kata Kozma"], ["ym:997"])
+        assert people.who("Flux Pavilion feat. Kata Kozma", "ym:997") == f"artist:{flux.id}"
+
+        # made as an artist of its own before: its track is credited anew, the page untied, the artist let go
+        old = Artist(name="Flux Pavilion feat. Eli-Rose Sanford", created_at=utcnow() - timedelta(days=3))
+        s.add(old)
+        await s.flush()
+        s.add(ArtistRef(ref="ym:8383635", artist_id=old.id))
+        track = Track(title="Emotional", artist="Flux Pavilion feat. Eli-Rose Sanford", fingerprint="x",
+                      catalog={"artists": ["Flux Pavilion feat. Eli-Rose Sanford"], "artist_refs": ["ym:8383635"]})
+        s.add(track)
+        await s.flush()
+        s.add(TrackArtist(track_id=track.id, position=0, artist_id=old.id))
+        await s.flush()
+        assert await artists.split_composites(s) == ["Flux Pavilion feat. Eli-Rose Sanford"]
+        credited = (await artists.track_credits(s, [track.id]))[track.id]
+        assert [a.name for a in credited] == ["Flux Pavilion", "Eli-Rose Sanford"]
+        assert "Flux Pavilion feat. Eli-Rose Sanford" in await artists.forget_unused(s)
