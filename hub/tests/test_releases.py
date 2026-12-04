@@ -14,6 +14,17 @@ def album(id_: str, title: str, days_ago: int, kind: str = "album"):
                         record_type=kind, release_date=date.today() - timedelta(days=days_ago), nb_tracks=3)
 
 
+async def feed(c) -> dict:
+    """The feed once what opening it looks up has come (`api.releases._look`): as the page has it after the event."""
+    import asyncio
+
+    from app.api import releases as api
+
+    await c.get("/api/releases")
+    await asyncio.gather(*api._tasks)
+    return (await c.get("/api/releases")).json()
+
+
 async def like(c, **target):
     r = await c.post("/api/star", json={"targets": [target], "event_id": f"e-{target.get('ref')}-{target.get('unstar', '')}",
                                         "unstar": bool(target.pop("unstar", False)), "client": "pwa"})
@@ -44,11 +55,11 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
 
     # a liked track does not follow its artist
     await like(c, target_type="track", ref="dz:1001", target_data={"title": "Песня", "artist": "Кино", "artist_ref": "dz:7"})
-    r = (await c.get("/api/releases")).json()
+    r = await feed(c)
     assert (r["artists"], r["items"], asked) == (0, [], [])
 
     await like(c, target_type="artist", ref="dz:7", target_data={"name": "Кино"})
-    r = (await c.get("/api/releases")).json()
+    r = await feed(c)
     assert r["artists"] == 1 and r["unseen"] == 2
     assert [(x["title"], x["record_type"], x["new"]) for x in r["items"]] == [("Новый альбом", "album", True), ("Сингл", "single", True)]
     assert (await c.get("/api/releases/count")).json() == {"unseen": 2, "artists": 1}
@@ -66,12 +77,12 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
     from app.models import ArtistRelease
     async with session_scope() as s:
         await s.execute(update(ArtistRelease).where(ArtistRelease.album_ref == "dz:72").values(tracks_json=None))
-    r = (await c.get("/api/releases")).json()
+    r = await feed(c)
     assert [len(i["tracks"]) for i in r["items"]] == [2, 2]
 
     # opened: nothing is new any more; the artist is not looked up again before its time
     assert (await c.post("/api/releases/seen")).status_code == 200
-    r = (await c.get("/api/releases")).json()
+    r = await feed(c)
     assert r["unseen"] == 0 and asked == ["dz:7"]
 
     # the next look finds what has come out since, once
@@ -79,12 +90,12 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
     monkeypatch.setattr(releases, "CHECK_EVERY", timedelta(0))
     assert await releases.refresh(1) == 1
     assert await releases.refresh(1) == 0
-    r = (await c.get("/api/releases")).json()
+    r = await feed(c)
     assert [(x["title"], x["new"]) for x in r["items"]] == [("Вчерашний", True), ("Новый альбом", False), ("Сингл", False)]
 
     # not followed any more: out of the feed
     await like(c, target_type="artist", ref="dz:7", target_data={"name": "Кино"}, unstar=True)
-    r = (await c.get("/api/releases")).json()
+    r = await feed(c)
     assert (r["artists"], r["items"]) == (0, [])
     assert (await c.get("/api/releases/count")).json() == {"unseen": 0, "artists": 0}
 

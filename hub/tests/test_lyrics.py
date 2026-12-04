@@ -710,3 +710,29 @@ async def test_a_track_joined_away_while_its_tags_are_told_is_left_out_not_an_er
         await tags.sync(s, [gone, kept])
     async with session_scope() as s:
         assert set(await s.scalars(select(TrackTag.track_id))) == {kept}
+
+
+async def test_the_tags_unchanged_are_not_made_again(env):
+    """`/api/tags` asked again with the version it gave: 304; a track's tag changed: another version, the new map."""
+    from app import tags
+    from app.db import session_scope
+    from app.models import Track
+
+    track_id = await add_track("nd-tags-version")
+    async with session_scope() as s:
+        (await s.get(Track, track_id)).genre_sources = {"spotify": ["Shoegaze"]}
+        await s.flush()
+        await tags.sync(s, [track_id])
+    client = env["client"]
+    first = await client.get("/api/tags")
+    etag = first.headers["etag"]
+    assert (await client.get("/api/tags", headers={"If-None-Match": etag})).status_code == 304
+    own = (await client.post("/api/tags", json={"name": "Ночной"})).json()["id"]
+    await client.post("/api/tags/assign", json={"track_ids": [track_id], "add": [own]})
+    again = await client.get("/api/tags", headers={"If-None-Match": etag})
+    assert again.status_code == 200 and again.headers["etag"] != etag
+    assert own in again.json()["map"][str(track_id)]
+    async with session_scope() as s:  # the genre evidence of a track is a part of the version too
+        (await s.get(Track, track_id)).genre_sources = {"spotify": ["Shoegaze"], "lastfm": ["Shoegaze"]}
+    later = await client.get("/api/tags", headers={"If-None-Match": again.headers["etag"]})
+    assert later.status_code == 200 and set(later.json()["genre_sources"][str(track_id)].popitem()[1]) == {"spotify", "lastfm"}

@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.listening_summary import listened_threshold_ms
+from app.made import Made
 from app.matching.normalize import fingerprint
 from app.models import ListenHistory, PlayEvent, Tag, Track, TrackLink, TrackTag, utcnow
 
@@ -114,6 +115,42 @@ def _history_track(lib: Library, spotify_id: str | None, key: str) -> int | None
     if spotify_id and spotify_id in lib.by_spotify:
         return lib.by_spotify[spotify_id]
     return lib.by_fingerprint.get(key[2:]) if key.startswith("t:") else None
+
+
+# the listens of each user, by what they were made of (`_version`): tens of thousands of events are seconds to make
+# into listens, and every page of statistics asks for them; kept a while at most (`plays` reads the clock too)
+_made: Made[tuple[Library, list[Play]]] = Made(keep_s=600)
+
+
+async def _version(s: AsyncSession, user_id: int) -> str:
+    """What the listens of the user are made of, said shortly, by the database in one pass each: their events, their
+    imported history, the library's tracks and Spotify links (which a listen is told to be of)."""
+    def digest(*cols):
+        return func.coalesce(func.sum(func.hashtext(func.concat_ws(":", *cols))), 0)
+
+    parts = [
+        select(func.count(), func.max(PlayEvent.id), digest(
+            PlayEvent.id, PlayEvent.ts, PlayEvent.kind, PlayEvent.track_id, PlayEvent.nd_song_id, PlayEvent.ref,
+            PlayEvent.listened_ms, PlayEvent.superseded_scrobble)).where(PlayEvent.user_id == user_id),
+        select(func.count(), func.max(ListenHistory.id), digest(
+            ListenHistory.id, ListenHistory.ts, ListenHistory.ms, ListenHistory.key, ListenHistory.spotify_id))
+        .where(ListenHistory.user_id == user_id),
+        select(func.count(), digest(Track.id, Track.nd_song_id, Track.ref, Track.fingerprint, Track.title,
+                                    Track.artist, Track.album, Track.album_artist, Track.duration_s)),
+        select(func.count(), digest(TrackLink.track_id, TrackLink.external_id)).where(TrackLink.service == "spotify"),
+    ]
+    said = [":".join(str(x) for x in (await s.execute(q)).one()) for q in parts]
+    return "/".join(said)
+
+
+async def listened(s: AsyncSession, user_id: int) -> tuple[Library, list[Play]]:
+    """The library and every listen of the user (`plays`), made again only when what they are made of changed.
+    The listens are shared: read, never changed."""
+    async def make() -> tuple[Library, list[Play]]:
+        lib = await library(s)
+        return lib, await plays(s, user_id, lib)
+
+    return await _made.get(user_id, await _version(s, user_id), make)
 
 
 async def plays(s: AsyncSession, user_id: int, lib: Library | None = None) -> list[Play]:
@@ -216,8 +253,7 @@ async def overview(s: AsyncSession, user_id: int, *, period: str = "month", by: 
     except Exception:
         zone = ZoneInfo("UTC")
     now = now or utcnow()
-    lib = await library(s)
-    everything = await plays(s, user_id, lib)
+    lib, everything = await listened(s, user_id)
     genres = await _genres(s)
     days = PERIODS.get(period, 30)
     since = now - timedelta(days=days) if days else None
@@ -305,9 +341,9 @@ async def overview(s: AsyncSession, user_id: int, *, period: str = "month", by: 
 
 async def counts(s: AsyncSession, user_id: int) -> dict[str, int]:
     """Navidrome song id -> how many times the user listened to it, in all the time (the «Прослушивания» column)."""
-    lib = await library(s)
+    lib, everything = await listened(s, user_id)
     out: dict[str, int] = defaultdict(int)
-    for p in await plays(s, user_id, lib):
+    for p in everything:
         if p.counted and p.track_id is not None:
             nd = lib.tracks[p.track_id].nd_song_id
             if nd:
@@ -319,12 +355,12 @@ async def auto(s: AsyncSession, user_id: int, kind: str, now: datetime | None = 
     """An «автоплейлист»: the library songs of a rule, made anew every time — the most listened to of a period, or
     («Давно не слушал») those listened to much and not once lately. `plays`: the listens the rule counted."""
     now = now or utcnow()
-    lib = await library(s)
+    lib, everything = await listened(s, user_id)
     days = AUTO[kind][1]
     since = now - timedelta(days=days) if days else None
     count: dict[str, int] = defaultdict(int)
     last: dict[str, datetime] = {}
-    for p in await plays(s, user_id, lib):
+    for p in everything:
         nd = lib.tracks[p.track_id].nd_song_id if p.track_id is not None else None
         if not nd or not p.counted or (since and p.ts < since):
             continue
@@ -340,9 +376,9 @@ async def auto(s: AsyncSession, user_id: int, kind: str, now: datetime | None = 
 async def track(s: AsyncSession, user_id: int, nd_song_id: str, now: datetime | None = None) -> dict[str, Any]:
     """One library song: its listens in all the time, the first and the last of them, the last 8 weeks."""
     now = now or utcnow()
-    lib = await library(s)
+    lib, everything = await listened(s, user_id)
     tid = lib.by_song.get(nd_song_id)
-    mine = [p for p in await plays(s, user_id, lib) if tid is not None and p.track_id == tid]
+    mine = [p for p in everything if tid is not None and p.track_id == tid]
     counted = [p for p in mine if p.counted]
     weeks = [0] * TREND_WEEKS
     for p in counted:

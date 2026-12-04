@@ -182,13 +182,46 @@ async def follow_mix(s: AsyncSession, user_id: int, nd_playlist_id: str, name: s
     await enqueue_mirror(s, p.id, delay_s=0)
 
 
+# when Navidrome last said each mirror changed (`getPlaylists`), as last seen: an unchanged one is not read
+_seen: dict[str, str] = {}
+
+
+async def _changed(s: AsyncSession) -> list[int]:
+    """The playlists Navidrome may hold another state of than the Hub last gave it: changed there since last seen
+    (one list asked of Navidrome per listener, not each playlist), gone from there, or never mirrored."""
+    rows = (await s.execute(select(Playlist.id, Playlist.user_id, Playlist.nd_playlist_id)
+                            .where(Playlist.kind.in_((playlists.USER, MIX))))).all()
+    out: list[int] = []
+    for user_id in {r.user_id for r in rows}:
+        mine = [r for r in rows if r.user_id == user_id]
+        user = await s.get(User, user_id)
+        if user is None:
+            continue
+        nd = user_navidrome(user)
+        try:
+            there = {x["id"]: str(x.get("changed") or "") for x in await nd.get_playlists() if x.get("id")}
+        except Exception as e:  # Navidrome away: every mirror is read, as before
+            log.info("mirror: playlists of user %s not listed: %r", user_id, e)
+            out += [r.id for r in mine]
+            continue
+        finally:
+            await nd.aclose()
+        for r in mine:
+            changed = there.get(r.nd_playlist_id or "")
+            if changed is None or not changed or _seen.get(r.nd_playlist_id) != changed:
+                out.append(r.id)
+            if changed:
+                _seen[r.nd_playlist_id] = changed
+    return out
+
+
 async def loop() -> None:
-    """Now and then: what other apps did to the mirrors."""
+    """Now and then: what other apps did to the mirrors — those Navidrome says changed since last seen."""
     await asyncio.sleep(45)
     while True:
         try:
             async with session_scope() as s:
-                ids = list((await s.execute(select(Playlist.id).where(Playlist.kind.in_((playlists.USER, MIX))))).scalars())
+                ids = await _changed(s)
                 for pid in ids:
                     await enqueue_mirror(s, pid, delay_s=0)
             if ids:

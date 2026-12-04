@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import delete, func, select
+from sqlalchemy import text as sql
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -138,6 +139,21 @@ async def catalog(s: AsyncSession, user_id: int) -> dict[str, Any]:
                        "tags": [{"id": t.id, "group": gid, "name": t.name, "code": t.code, "count": counts.get(t.id, 0)}
                                 for t in mine if gid == "own" or counts.get(t.id, 0) or t.code == NO_WORDS[0]]})
     return {"groups": groups}
+
+
+async def version(s: AsyncSession, user_id: int) -> str:
+    """What the user's tags are now, said shortly: another when any tag, a track's tag or a track's genre evidence
+    changes (`catalog`, `tag_map`, `genre_source_map` read the same rows). Read by the database in one pass, tens of
+    ms, where making the lists is seconds."""
+    row = (await s.execute(sql(
+        """SELECT count(*), coalesce(sum(hashtext(tt.track_id || ':' || tt.tag_id || ':' || tt.auto::text)), 0),
+                  coalesce(sum(hashtext(coalesce(t.genre_sources::text, ''))) FILTER (WHERE g."group" = 'genre'), 0)
+           FROM track_tags tt JOIN tags g ON g.id = tt.tag_id JOIN tracks t ON t.id = tt.track_id
+           WHERE g.user_id IS NULL OR g.user_id = :u"""), {"u": user_id})).one()
+    names = (await s.execute(sql(
+        """SELECT count(*), coalesce(sum(hashtext(id || ':' || "group" || ':' || name || ':' || coalesce(code, ''))), 0)
+           FROM tags WHERE user_id IS NULL OR user_id = :u"""), {"u": user_id})).one()
+    return "-".join(str(x) for x in (*row, *names))
 
 
 async def tag_map(s: AsyncSession, user_id: int) -> dict[int, list[int]]:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -10,16 +12,40 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import releases
 from app.auth import current_user
 from app.db import get_session
+from app.events import bus
 from app.models import User
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/releases", tags=["releases"])
 
 
 @router.get("")
 async def feed(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
-    await releases.refresh(user.id, only_new=True)  # an artist followed since the last look is in the feed at once
-    await releases.fill_tracks(user.id, releases.FILL_AT_ONCE)  # the newest releases are shown with their tracks
+    """The feed as the Hub has it now. What an opening adds — the releases of an artist followed since the last look,
+    the tracks of the newest — is looked up meanwhile (`_look`), and the page is told when it comes: the feed never
+    waits for the catalogs, nor for the check of every followed artist that may be going on (`releases.loop`)."""
+    if user.id not in _looking:
+        _looking.add(user.id)
+        task = asyncio.create_task(_look(user.id))
+        _tasks.add(task)
+        task.add_done_callback(_tasks.discard)
     return await releases.feed(s, user.id)
+
+
+_looking: set[int] = set()
+_tasks: set[asyncio.Task] = set()
+
+
+async def _look(user_id: int) -> None:
+    try:
+        await releases.refresh(user_id, only_new=True)  # tells the page itself when it adds a release
+        if await releases.fill_tracks(user_id, releases.FILL_AT_ONCE):
+            bus.publish(user_id, "library", {"kind": "releases"})
+    except Exception:
+        log.exception("releases of user %s not looked up", user_id)
+    finally:
+        _looking.discard(user_id)
 
 
 @router.get("/count")

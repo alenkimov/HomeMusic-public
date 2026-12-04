@@ -21,6 +21,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.events import bus
 from app.jobs.queue import notify
+from app.made import Made
 from app.models import TidyProposal, User
 from app.tidy import ai, kinds, scan
 from app.words import plural
@@ -581,9 +582,23 @@ async def marks(user: User = Depends(current_user), s: AsyncSession = Depends(ge
     """Everything that waits for an answer, of every section: the pages mark what it is about (a track's row, an
     album's or an artist's name, the lines of a text) and lead from the mark to it."""
     await _ready(s, user)
-    rows = list((await s.execute(select(TidyProposal).where(kinds.visible_open(), _mine(user), TidyProposal.subject_type != "release")
-                                 .order_by(TidyProposal.sure.desc(), TidyProposal.id))).scalars())
-    return await _out(s, user, rows)
+    which = (kinds.visible_open(), _mine(user), TidyProposal.subject_type != "release")
+    # what is open, said shortly: asked every few seconds by every open app while a look-through goes, the marks
+    # are made anew only when a proposal came, went or changed (or a while passed: the names shown beside them)
+    version = ":".join(str(x) for x in (await s.execute(select(
+        func.count(), func.max(TidyProposal.id), func.coalesce(func.sum(func.hashtext(func.concat_ws(
+            ":", TidyProposal.id, TidyProposal.kind, TidyProposal.sure, TidyProposal.to_json, TidyProposal.show_json))), 0),
+    ).where(*which))).one())
+
+    async def make() -> list[TidyProposalOut]:
+        rows = list((await s.execute(select(TidyProposal).where(*which)
+                                     .order_by(TidyProposal.sure.desc(), TidyProposal.id))).scalars())
+        return await _out(s, user, rows)
+
+    return await _marks.get(user.id, version, make)
+
+
+_marks: Made[list[TidyProposalOut]] = Made(keep_s=60)
 
 
 @router.get("/journal", response_model=list[TidyProposalOut])

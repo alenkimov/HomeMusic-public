@@ -304,7 +304,7 @@ async def liked(request: Request, user: User = Depends(current_user),
     from app.models import naive
 
     try:
-        body = await nd_call(user, lambda nd: nd.get_starred2())
+        body = await nd_call(user, lambda nd: nd.get_starred2(shared=True))
     except HTTPException:  # Navidrome is away: the tracks are the Hub's own, the rest waits
         body = None
     await project_liked(s, user.id, body.get("song") or [] if body is not None else None)

@@ -1156,7 +1156,7 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
     # what the buttons of tracks go by is the Hub's own list; Navidrome is asked only about albums and artists
     nd = user_navidrome(user)
     try:
-        body = await nd.get_starred2()
+        body = await nd.get_starred2(shared=True)
     except Exception as e:
         log.info("starred: Navidrome did not say what is starred: %r", e)
         body = None

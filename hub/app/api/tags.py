@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import tags
 from app.auth import current_user
 from app.db import get_session
+from app.made import Made
 from app.models import TagSelection, User
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])
@@ -41,15 +44,32 @@ class TagAssignIn(BaseModel):
     remove: list[int] = Field(default_factory=list, max_length=100)
 
 
-async def _out(s: AsyncSession, user: User) -> TagsOut:
-    return TagsOut(groups=(await tags.catalog(s, user.id))["groups"], map=await tags.tag_map(s, user.id),
-                   genre_sources=await tags.genre_source_map(s, user.id))
+# the answer for each user, by the version of their tags (`tags.version`): the lists of every track's tags are
+# seconds to make, and asked whenever a page opens; unchanged, they are not made again
+_made: Made[bytes] = Made()
+
+
+async def _out(s: AsyncSession, user: User, request: Request | None = None) -> Response:
+    """`TagsOut`, written once per version of the user's tags; asked again with that version (`If-None-Match`): 304."""
+    version = await tags.version(s, user.id)
+    tag = f'W/"tags-{hashlib.blake2b(version.encode(), digest_size=12).hexdigest()}"'
+    headers = {"etag": tag, "cache-control": "no-cache, private"}
+    if request is not None and tag in [x.strip() for x in request.headers.get("if-none-match", "").split(",")]:
+        return Response(status_code=304, headers=headers)
+
+    async def make() -> bytes:
+        body = {"groups": (await tags.catalog(s, user.id))["groups"], "map": await tags.tag_map(s, user.id),
+                "genre_sources": await tags.genre_source_map(s, user.id)}
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+
+    return Response(await _made.get(user.id, version, make), media_type="application/json", headers=headers)
 
 
 @router.get("", response_model=TagsOut)
-async def all_tags(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def all_tags(request: Request, user: User = Depends(current_user),
+                   s: AsyncSession = Depends(get_session, scope="function")):
     """The user's tags by group and the tags of every library track: the page filters its lists by them itself."""
-    return await _out(s, user)
+    return await _out(s, user, request)
 
 
 @router.post("", response_model=TagOut)

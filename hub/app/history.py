@@ -39,10 +39,10 @@ def local_day(ts) -> str:
 
 async def entries(s: AsyncSession, user_id: int, *, show: str = "all", q: str = "") -> tuple[list[stats.Play], stats.Library]:
     """The user's listens worth showing, the newest first. `show`: "finished" / "skipped"; `q`: words of the name."""
-    lib = await stats.library(s)
+    lib, everything = await stats.listened(s, user_id)
     needle = q.strip().casefold()
     out: list[stats.Play] = []
-    for p in await stats.plays(s, user_id, lib):
+    for p in everything:
         if p.ms < SHOWN_MS or not p.uid:
             continue
         if (show == "finished" and not p.counted) or (show == "skipped" and p.counted):

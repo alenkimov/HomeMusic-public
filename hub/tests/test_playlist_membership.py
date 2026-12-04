@@ -24,7 +24,8 @@ class FakeNd:
         pass
 
     async def get_playlists(self):
-        return [{"id": pid, "name": p["name"], "owner": p.get("owner")} for pid, p in self.state["playlists"].items()]
+        return [{"id": pid, "name": p["name"], "owner": p.get("owner"), "changed": p.get("changed", "t0")}
+                for pid, p in self.state["playlists"].items()]
 
     async def get_playlist(self, pid):
         if pid not in self.state["playlists"]:
@@ -381,3 +382,25 @@ async def test_the_cards_of_some_tracks_are_given_by_their_ids(env):
     listed = (await c.get(f"/api/playlists/{pid}")).json()["tracks"][0]
     assert {key: v for key, v in listed.items() if key != "added_at"} == {key: v for key, v in got[2].items() if key != "added_at"}
     assert (await c.post("/api/tracks/cards", json={"ids": list(range(2001))})).status_code == 422
+
+
+async def test_the_mirrors_are_read_again_only_when_navidrome_says_they_changed(env, nd):
+    """Now and then the Hub looks at what other apps did to the mirrors: one list of Navidrome's playlists, and only
+    those changed there since last seen (or gone, or never made) are read again."""
+    from app import playlists_mirror
+    from app.db import session_scope
+    from app.playlists_mirror import _changed, mirror
+
+    c = env["client"]
+    first, second = await new_playlist(c, "Утро"), await new_playlist(c, "Вечер")
+    playlists_mirror._seen.clear()
+    for pid in (first, second):
+        await mirror(int(pid))
+    async with session_scope() as s:
+        assert set(await _changed(s)) == {int(first), int(second)}  # never seen: both
+        assert await _changed(s) == []  # nothing changed since
+        nd_first = next(k for k, v in nd["playlists"].items() if v["name"] == "Утро")
+        nd["playlists"][nd_first]["changed"] = "t1"  # another app edited it
+        assert await _changed(s) == [int(first)]
+        nd["playlists"].pop(nd_first)  # deleted there: made again by its mirror
+        assert await _changed(s) == [int(first)]

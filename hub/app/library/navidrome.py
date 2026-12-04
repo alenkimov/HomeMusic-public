@@ -12,12 +12,16 @@ from urllib.parse import urlencode
 
 import httpx
 
+from app import timings
 from app.config import get_settings
 
 log = logging.getLogger(__name__)
 
 API_VERSION = "1.16.1"
 CLIENT_NAME = "homemusic-hub"
+STARRED_KEEP_S = 10
+# (Navidrome, user) -> when asked, the answer of `getStarred2` (being asked, or given)
+_starred: dict[tuple[str, str], tuple[float, asyncio.Future, NavidromeClient]] = {}
 
 
 class SubsonicError(Exception):
@@ -68,11 +72,15 @@ class NavidromeClient:
                     items.append((k, v))
         elif params:
             items.extend(params)
-        if form:
-            r = await self._client.post(f"{self.base_url}/rest/{endpoint}", content=urlencode(items),
-                                        headers={"Content-Type": "application/x-www-form-urlencoded"})
-        else:
-            r = await self._client.get(f"{self.base_url}/rest/{endpoint}", params=items)
+        asked = time.monotonic()
+        try:
+            if form:
+                r = await self._client.post(f"{self.base_url}/rest/{endpoint}", content=urlencode(items),
+                                            headers={"Content-Type": "application/x-www-form-urlencoded"})
+            else:
+                r = await self._client.get(f"{self.base_url}/rest/{endpoint}", params=items)
+        finally:
+            timings.spend("nd", time.monotonic() - asked)
         r.raise_for_status()
         body = r.json().get("subsonic-response", {})
         if body.get("status") != "ok":
@@ -150,7 +158,26 @@ class NavidromeClient:
         body = await self.call("getAlbumList2", {"type": type_, "size": size, "offset": offset})
         return body.get("albumList2", {}).get("album", [])
 
-    async def get_starred2(self) -> dict:
+    async def get_starred2(self, *, shared: bool = False) -> dict:
+        """What the user starred. `shared`: for a page — thousands of songs are seconds for Navidrome to say, and
+        the pages opened together ask it together: they share one answer, and one of the last `STARRED_KEEP_S`,
+        unless this Hub starred or unstarred anything of the user's meanwhile (`star`, `unstar`). Whatever decides
+        by the answer (a reconciliation, an import) asks Navidrome itself."""
+        if not shared:
+            return await self._get_starred2()
+        key = (self.base_url, self.username)
+        kept = _starred.get(key)
+        if kept is None or (kept[1].done() and (time.monotonic() - kept[0] > STARRED_KEEP_S
+                                                or kept[1].cancelled() or kept[1].exception() is not None)):
+            kept = _starred[key] = (time.monotonic(), asyncio.ensure_future(self._get_starred2()), self)
+        try:
+            return await asyncio.shield(kept[1])
+        except Exception:
+            if kept[2] is self:
+                raise
+            return await self._get_starred2()  # the one who asked first went away with their client: asked anew
+
+    async def _get_starred2(self) -> dict:
         body = await self.call("getStarred2")
         if not isinstance(body.get("starred2"), dict):
             raise SubsonicError(0, "Incomplete getStarred2 response")
@@ -203,10 +230,12 @@ class NavidromeClient:
 
     # --- annotations ----------------------------------------------------------------
     async def star(self, *, song_ids: list[str] = (), album_ids: list[str] = (), artist_ids: list[str] = ()) -> None:
+        _starred.pop((self.base_url, self.username), None)
         await self.call("star", {"id": list(song_ids) or None, "albumId": list(album_ids) or None,
                                  "artistId": list(artist_ids) or None})
 
     async def unstar(self, *, song_ids: list[str] = (), album_ids: list[str] = (), artist_ids: list[str] = ()) -> None:
+        _starred.pop((self.base_url, self.username), None)
         await self.call("unstar", {"id": list(song_ids) or None, "albumId": list(album_ids) or None,
                                    "artistId": list(artist_ids) or None})
 
