@@ -7,7 +7,7 @@ import { heardInfo, heardPlays, heardRef, initHeard, noteHeard } from './heard';
 import { OFFLINE_WAVE, waveAudio } from './offlineWave';
 import { ApiError, api, errorMessage, isAbort, listenStreamUrl } from '../api/client';
 import { ANY_FORMAT } from './formats';
-import type { LaunchOrigin, ListenOut } from '../api/types';
+import type { FileOut, LaunchOrigin, ListenOut } from '../api/types';
 import { startDownload } from './actions';
 import { hubEvents } from './events';
 import { listeningAccount, newEventId, newLaunch, playEvent, routeContext, type Launch } from './plays';
@@ -44,8 +44,9 @@ export interface ListenTrack {
   rec?: { label: string; session: string; liked?: boolean } | null;
   /** The current track came from the manual queue. Pending manual entries are kept separately. */
   queued?: boolean;
-  /** an owned track: which file it has (`FileOut.uid`) — a kept copy of another file is not played (`keptPlays`) */
-  file?: { uid?: string | null } | null;
+  /** an owned track: its file as the list knows it — which one (`FileOut.uid`: a kept copy of another file is not
+   * played, `keptPlays`), where it came from, what it is (shown until the Hub says what plays) */
+  file?: FileOut | null;
   verified_audio_ref?: string | null;
   title: string;
   artist: string;
@@ -219,6 +220,15 @@ let autoAdvanceOnFailure = false;
 const AHEAD = 3;
 /** What the Hub was asked to load ahead: ref -> how much of it, and the request. */
 const prefetching = new Map<string, { how: 'whole' | 'head'; ctl: AbortController }>();
+/** What the Hub said of the files of tracks lately (the ones played, the ones asked for ahead), by the ref they are
+ * played by: a switch to one shows its file at once, with its name — the Hub is asked again all the same. */
+const said = new Map<string, ListenOut>();
+const SAID_MAX = 200;
+function remember(ref: string, info: ListenOut) {
+  said.delete(ref);
+  said.set(ref, info);
+  if (said.size > SAID_MAX) said.delete(said.keys().next().value!);
+}
 /** Seconds into a track after which ⏮ restarts it instead of going to the previous one. */
 const RESTART_AFTER_S = 3;
 /** Left after this share of a track: it counts as played to the end (`finish`), earlier — `skip`. */
@@ -782,7 +792,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   pendingPosition = !prepared && typeof position === 'function' ? position : null;
   pendingSeek = prepared ? 0 : typeof position === 'function' ? position() : position;
   set({ track, pending: null, queue, index, context: listContext, page: listPage,
-    phase: autoplay ? 'resolving' : 'paused', info: null, ...(list ? { smart: false } : {}),
+    phase: autoplay ? 'resolving' : 'paused', info: source.info ?? said.get(source.ref) ?? null, ...(list ? { smart: false } : {}),
     error: null, position: prepared?.currentTime ?? pendingSeek,
     duration: prepared && Number.isFinite(prepared.duration) ? prepared.duration : track.duration_s || 0,
     ...(claim ? { manualQueue: state.manualQueue.filter((entry) => entry.key !== claim.key) } : {}) });
@@ -817,6 +827,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     (info) => {
       if (resolving !== resolution) return;
       resolution.pending = false;
+      remember(ref, info);
       set({ info });
       if (a.error) {
         mediaFailed(a);
@@ -890,7 +901,7 @@ function prefetchNext() {
     prefetching.get(ref)?.ctl.abort(); // it was a start, it is the next track now
     const ctl = new AbortController();
     prefetching.set(ref, { how, ctl });
-    api.listen(ref, ctl.signal, how).catch(() => {
+    api.listen(ref, ctl.signal, how).then((info) => remember(ref, info), () => {
       /* the track itself will show the error when it is reached */
     });
   }
@@ -1650,6 +1661,7 @@ export function fileTaken(libraryTrackId: number) {
   if (!playing || (playing.library_track_id !== libraryTrackId && state.info?.track_id !== libraryTrackId)) return;
   // the same entry of the queue (a track of the manual queue stays its own): its stream is asked anew — the Hub
   // gives the main file of the track, and what this device kept of the old one is gone (`heard.fileReplaced`)
+  said.clear();
   start(state.queue, state.index, { immediate: true, position: 0, autoplay: true });
 }
 

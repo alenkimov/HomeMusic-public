@@ -39,7 +39,15 @@ export function FileInfo({ info, className }: { info: FileOut | null | undefined
  * that is (once it opens the track plays, the rest comes as it plays); a bar would be an ornament. Not playing: the
  * source and what went wrong, in red («YouTube · не отдал файл»), the whole of it under the mouse. The line of the
  * artists above it stays the artists'. */
-export function PlayLine({ phase, info, error, className }: { phase: string; info: ListenOut | null | undefined; error?: string | null; className?: string }) {
+export function PlayLine({ phase, info, error, file, steady, className }: {
+  phase: string; info: ListenOut | null | undefined; error?: string | null;
+  /** the track's own file as its list knows it: shown until the Hub says what plays */
+  file?: FileOut | null;
+  /** the file's own line (a player's third line), not a status beside the artists: an own file — opened in a moment —
+   * is said at once, with the name, not after a «загрузка…» of its own */
+  steady?: boolean;
+  className?: string;
+}) {
   if (phase === 'error') {
     const message = error || 'не играет';
     const text = [providerLabel(info?.source), message].filter(Boolean).join(' · ');
@@ -50,7 +58,9 @@ export function PlayLine({ phase, info, error, className }: { phase: string; inf
       </span>
     );
   }
+  const own = info?.source ? (info.kind === 'library' ? info : null) : file?.source ? file : null;
   if (phase === 'resolving' || phase === 'loading') {
+    if (steady && own) return <FileInfo info={own} className={className} />;
     // no source is picked yet: it is being looked for. One is: its file is being opened — «YouTube · загрузка…»
     if (!info?.source) return <Looking className={className} />;
     return (
@@ -59,7 +69,7 @@ export function PlayLine({ phase, info, error, className }: { phase: string; inf
       </span>
     );
   }
-  if (!info?.source) return null;
+  if (!info?.source) return own ? <FileInfo info={own} className={className} /> : null;
   return <FileInfo info={info} className={className} />;
 }
 
@@ -87,7 +97,14 @@ function Looking({ className }: { className?: string }) {
  * the check after the download said of it. An own file's row opens «Файлы трека» — the track's files and their
  * journal, how each came; no arrow, as the rows above it have none. On its right, where an artist's row has its ♥:
  * the magnifier, to find another file (`onFind`). */
-export function FileRow({ info, onFind }: { info: ListenOut | null | undefined; onFind?: () => void }) {
+export function FileRow({ info: told, file, trackId, onFind }: {
+  info: ListenOut | null | undefined;
+  /** the track's own file as its list knows it (`trackId`: the track): its row until the Hub says what plays */
+  file?: FileOut | null; trackId?: number | null;
+  onFind?: () => void;
+}) {
+  const info: Pick<ListenOut, 'source' | 'codec' | 'bitrate_kbps' | 'sounds_like_kbps' | 'kind' | 'track_id'> | null =
+    told?.source ? told : file?.source ? { ...file, kind: 'library', track_id: trackId ?? null } : null;
   if (!info?.source) return null;
   const words = fileWords(info);
   const journal = info.kind === 'library' && info.track_id ? `/file/${info.track_id}` : null;

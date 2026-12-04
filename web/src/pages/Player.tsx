@@ -425,7 +425,7 @@ function Credits({ track, info }: { track: ListenTrack; info: ListenOut | null |
         {people.map((a, i) => <li key={`${a.ref ?? a.name}:${i}`}><Credit a={a} /></li>)}
       </ul>
       {album && (albumTo ? <Link to={albumTo} className={albumRow}>{album}</Link> : <div className={albumRow}>{album}</div>)}
-      <FileRow info={info} onFind={findFile} />
+      <FileRow info={info} file={track.file} trackId={libraryId} onFind={findFile} />
     </section>
   );
 }

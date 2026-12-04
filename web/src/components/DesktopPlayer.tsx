@@ -83,7 +83,7 @@ export function DesktopPlayer() {
                 </span>
                 {/* the file's line: what plays — its source's mark, what it is, its bitrate — or what the player is
                     doing about it */}
-                <PlayLine phase={phase} info={info} error={error} className="block truncate text-[11px] leading-4 text-dim" />
+                <PlayLine phase={phase} info={info} error={error} file={track.file} steady className="block truncate text-[11px] leading-4 text-dim" />
               </span>
               <ChoosePlaybackFile compact />
               {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} className="ml-1 !w-9" />}
