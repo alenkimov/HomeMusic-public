@@ -16,7 +16,7 @@ import { WaveGlow } from './WaveGlow';
  * A newcomer's wave has nothing to start from: the button says so and leads to «Кого вы слушаете?» — the wave
  * starts from there, once the artists are picked. */
 export function WaveHero() {
-  const { title, starting, usingReserve } = useWave();
+  const { personal, starting, usingReserve } = useWave();
   const wave = useListen((s) => !!s.track && s.context.startsWith('wave:'));
   const localWave = useListen((s) => s.context === OFFLINE_WAVE && !!s.track);
   const phase = useListen((s) => s.phase);
@@ -25,7 +25,7 @@ export function WaveHero() {
   const online = useHubReachable();
   const reserve = useWaveReserve();
   const busy = starting === '';
-  const own = localWave || (wave && title === 'Моя волна');
+  const own = localWave || (wave && personal);
   const on = own && phase !== 'ended';
   const playing = on && phase === 'playing';
   // wanted to play (loading the next track counts): the button then offers a pause

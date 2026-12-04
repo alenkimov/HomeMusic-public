@@ -29,6 +29,8 @@ export interface Toast {
   kind: 'info' | 'success' | 'error';
   /** a button: goes to `to`, or runs `run` (an undo) */
   link?: { label: string; to?: string; run?: () => void };
+  /** the text names services («в Telegram»): shown by their marks (an error's always is) */
+  services?: boolean;
 }
 
 const toastStore = createStore<Toast[]>([]);
@@ -54,10 +56,10 @@ const toastTimers = new Map<number, number>();
 
 /** Said again while it is still shown (a button tapped twice), a toast is not shown twice: the one on the screen
  * stays where it is, for its whole time anew — with the new button, whose undo is of the last action. */
-export function toast(text: string, kind: Toast['kind'] = 'info', link?: Toast['link']): number {
+export function toast(text: string, kind: Toast['kind'] = 'info', link?: Toast['link'], services = false): number {
   if (kind === 'error') report(text);
   const shown = toastStore.get().find((x) => x.text === text && x.kind === kind);
-  const t: Toast = { id: shown?.id ?? ++toastSeq, text, kind, link };
+  const t: Toast = { id: shown?.id ?? ++toastSeq, text, kind, link, services };
   toastStore.set(shown ? toastStore.get().map((x) => (x === shown ? t : x)) : [...toastStore.get().slice(-2), t]);
   window.clearTimeout(toastTimers.get(t.id));
   toastTimers.set(t.id, window.setTimeout(() => dismissToast(t.id), kind === 'error' ? 6000 : 3500));
@@ -84,6 +86,8 @@ export interface DialogState {
   okLabel: string;
   cancelLabel: string;
   danger: boolean | 'solid';
+  /** the text names services: shown by their marks */
+  services?: boolean;
   resolve: (ok: boolean) => void;
 }
 
@@ -102,6 +106,7 @@ export function confirmDialog(opts: {
   okLabel?: string;
   cancelLabel?: string;
   danger?: DialogState['danger'];
+  services?: boolean;
 }): Promise<boolean> {
   return new Promise((resolve) => {
     dialogStore.get()?.resolve(false);
@@ -111,6 +116,7 @@ export function confirmDialog(opts: {
       okLabel: opts.okLabel ?? 'Да',
       cancelLabel: opts.cancelLabel ?? 'Отмена',
       danger: opts.danger ?? false,
+      services: opts.services ?? false,
       resolve: (ok) => {
         dialogStore.set(null);
         resolve(ok);

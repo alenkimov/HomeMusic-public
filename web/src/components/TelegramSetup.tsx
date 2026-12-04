@@ -47,7 +47,7 @@ function Connection() {
     }
     setup.setData({ ...next, start_url: null });
     window.dispatchEvent(new Event(TELEGRAM_LINK_EVENT));
-    toast('Telegram подключён', 'success');
+    toast('Telegram подключён', 'success', undefined, true);
   };
   useInterval(() => void check(), waiting && st?.configured && !st.ready ? 2500 : null);
 

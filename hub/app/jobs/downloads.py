@@ -92,7 +92,7 @@ def item_out(item: DownloadItem, *, detail: bool = False,
         album=meta.get("album") or q.get("album"),
         duration_s=q.get("duration_s"),
         provider=item.provider,
-        error=item.error,
+        error=item.error, error_kind=item.error_kind,
         warnings=item.warnings or [],
         track_id=item.track_id,
         attach_to_track_id=meta.get("track_id"),
@@ -580,21 +580,21 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
         await step(item_id, "info", "Лучше файла не нашлось — остаётся тот, что есть" + (f" ({last_reason})" if last_reason else ""))
         return
     if chosen:
-        verdict = f"Файл не подошёл ({last_reason})"
+        verdict, kind = f"Файл не подошёл ({last_reason})", "rejected"
     elif not all_cands:
         if errors and len(errors) >= len(providers):
             raise RuntimeError("все источники недоступны: " + "; ".join(errors))
-        verdict = "Не найдено ни в одном источнике"
+        verdict, kind = "Не найдено ни в одном источнике", "not_found"
     elif pick_only:
         await update_item(item_id, status="needs_review", error=None)
         await step(item_id, "info", "Поиск завершён — выберите файл")
         return
     elif not meta:
         sure = classify(all_cands, get_settings().cfg.matching) == "auto"
-        verdict = "Нет записи в каталоге — " + ("подтвердите файл" if sure else "выберите файл")
+        verdict, kind = "Нет записи в каталоге — " + ("подтвердите файл" if sure else "выберите файл"), "no_catalog_record"
     else:
-        verdict = "Ни один кандидат не подошёл" + (f" ({last_reason})" if last_reason else "")
-    await update_item(item_id, status="needs_review", error=verdict)
+        verdict, kind = "Ни один кандидат не подошёл" + (f" ({last_reason})" if last_reason else ""), "none_fit"
+    await update_item(item_id, status="needs_review", error=verdict, error_kind=kind)
     await step(item_id, "bad", f"Итог: {verdict[0].lower()}{verdict[1:]}. Нужен ваш выбор")
 
 

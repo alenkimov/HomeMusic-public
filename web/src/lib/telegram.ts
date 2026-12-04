@@ -87,18 +87,18 @@ export async function deliverToTelegram(tracks: readonly ShareTrack[], { withLyr
   const session = apiSessionSignal();
   const to = chat && chat.kind !== 'private' ? `в «${chat.title}»` : 'в Telegram';
   const chatId = chat?.kind === 'private' ? null : chat?.id ?? null;
-  if (sending) return void toast('Предыдущая отправка в Telegram ещё идёт', 'info');
+  if (sending) return void toast('Предыдущая отправка в Telegram ещё идёт', 'info', undefined, true);
   const settings = { with_lyrics: withLyrics, chat: chatId, with_link: shareWithLink(), anonymous };
   const send = (track: ShareTrack) => api.telegramSend({ nd_song_id: track.nd_song_id ?? null, ref: track.ref ?? null, ...settings });
   sending = true;
   try {
     if (tracks.length === 1) {
-      toast(`Отправляю ${to}: «${titleWithVersion(tracks[0].title, tracks[0])}»…`);
+      toast(`Отправляю ${to}: «${titleWithVersion(tracks[0].title, tracks[0])}»…`, 'info', undefined, true);
       const r = await attempt(() => send(tracks[0]));
-      if (r && !session.aborted) toast(`Отправлено ${to}: «${titleWithVersion(r.title, tracks[0], r.version_label ?? undefined)}»${r.lyrics ? ' с текстом' : withLyrics ? ' (текста у трека нет)' : ''}${r.light ? ' — сжатая копия: файл больше 50 МБ' : ''}`, 'success');
+      if (r && !session.aborted) toast(`Отправлено ${to}: «${titleWithVersion(r.title, tracks[0], r.version_label ?? undefined)}»${r.lyrics ? ' с текстом' : withLyrics ? ' (текста у трека нет)' : ''}${r.light ? ' — сжатая копия: файл больше 50 МБ' : ''}`, 'success', undefined, true);
       return;
     }
-    toast(`Отправляю ${to} ${tracksWord(tracks.length)} — это займёт время…`);
+    toast(`Отправляю ${to} ${tracksWord(tracks.length)} — это займёт время…`, 'info', undefined, true);
     let ok = 0;
     let firstError = '';
     for (const t of tracks) {
@@ -111,7 +111,7 @@ export async function deliverToTelegram(tracks: readonly ShareTrack[], { withLyr
       }
     }
     if (session.aborted) return;
-    if (ok === tracks.length) toast(`Отправлено ${to}: ${tracksWord(ok)}`, 'success');
+    if (ok === tracks.length) toast(`Отправлено ${to}: ${tracksWord(ok)}`, 'success', undefined, true);
     else toast(`Отправлено ${ok} из ${tracks.length}. ${firstError}`, ok ? 'info' : 'error');
   } finally {
     sending = false;

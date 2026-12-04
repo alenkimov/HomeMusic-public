@@ -45,11 +45,11 @@ let sessionAccount: number | null = null;
 const SESSION_KEY = 'hm-wave-session:';
 let starting: string | null = null; // the seed being started ('' — the user's own wave)
 const subscribers = new Set<() => void>();
-let snapshot: { title: string | null; starting: string | null; usingReserve: boolean } = { title: null, starting: null, usingReserve: false };
+let snapshot: { title: string | null; personal: boolean; starting: string | null; usingReserve: boolean } = { title: null, personal: false, starting: null, usingReserve: false };
 
 function emit() {
   persistWave();
-  snapshot = { title: session?.title ?? null, starting, usingReserve: !!session?.usingReserve };
+  snapshot = { title: session?.title ?? null, personal: !!session?.personal, starting, usingReserve: !!session?.usingReserve };
   for (const fn of subscribers) fn();
 }
 
@@ -81,7 +81,7 @@ export function restorePlayerWave() {
     try { saved = JSON.parse(localStorage.getItem(SESSION_KEY + account) ?? 'null'); } catch { /* rebuild from the queue */ }
     if (saved?.id !== id) saved = null;
     session = { id, title: typeof saved?.title === 'string' ? saved.title : 'Моя волна', context: st.context,
-      personal: saved?.personal ?? (saved?.title === 'Моя волна'),
+      personal: saved?.personal === true,
       refs: new Set([...(Array.isArray(saved?.refs) ? saved.refs.filter((r) => typeof r === 'string') : []), ...st.queue.map((t) => t.ref)]),
       songs: new Set(Array.isArray(saved?.songs) ? saved.songs.filter((r) => typeof r === 'string') : []),
       pending: Array.isArray(saved?.pending) ? saved.pending.filter((e) => e && typeof e.event_id === 'string') : [],
@@ -105,7 +105,8 @@ function subscribe(fn: () => void) {
   };
 }
 
-/** The playing wave's title (null — none) and the seed being started. */
+/** The playing wave's title (null — none), whether it is the listener's own («Моя волна», not one of a seed), and
+ * the seed being started. */
 export function useWave() {
   return useSyncExternalStore(subscribe, () => snapshot);
 }

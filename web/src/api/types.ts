@@ -685,6 +685,8 @@ export interface DownloadItemOut {
   duration_s?: number | null;
   provider?: string | null;
   error?: string | null;
+  /** what the error is, to tell by (not its words) */
+  error_kind?: 'not_found' | 'no_catalog_record' | 'rejected' | 'none_fit' | null;
   warnings: unknown[];
   track_id?: number | null;
   attach_to_track_id?: number | null;

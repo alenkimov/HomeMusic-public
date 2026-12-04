@@ -806,6 +806,8 @@ class DownloadItemOut(BaseModel):
     duration_s: int | None = None
     provider: str | None = None
     error: str | None = None
+    # what the error is, for the page to tell by: not_found / no_catalog_record / rejected / none_fit; none — other
+    error_kind: Literal["not_found", "no_catalog_record", "rejected", "none_fit"] | None = None
     warnings: list[Any] = []
     track_id: int | None = None
     attach_to_track_id: int | None = None  # a manually selected file goes into this existing recording

@@ -1230,17 +1230,17 @@ function FileRow({ u, r, desktop, cols, inAlbum, number, picture, picked, menu, 
   // what stands with the row — said by a mark of its own beside the name, which the name is cut before: a sign and
   // one word (the sign alone where the row is narrow). A tap lays out under the row what it means, and what to do
   const [tip, setTip] = useState(false);
-  const mark: { icon: 'disc' | 'help'; word: string; tone: string } | null = isVersion(u, r)
-    ? { icon: 'disc', word: 'версия', tone: 'bg-info/20 text-info' }
+  const mark: { icon: 'disc' | 'help'; word: string; tone: string; version: boolean } | null = isVersion(u, r)
+    ? { icon: 'disc', word: 'версия', tone: 'bg-info/20 text-info', version: true }
     : unsure(u, r)
-      ? { icon: 'help', word: 'уточню', tone: 'bg-warn/15 text-warn' }
+      ? { icon: 'help', word: 'уточню', tone: 'bg-warn/15 text-warn', version: false }
       : null;
   const status = mark && (
     <button
       type="button"
       data-own
       aria-expanded={tip}
-      title={mark.word === 'версия' ? 'Другая версия песни из каталога — нажмите, чтобы узнать больше' : 'В каталоге есть похожая запись — нажмите, чтобы узнать больше'}
+      title={mark.version ? 'Другая версия песни из каталога — нажмите, чтобы узнать больше' : 'В каталоге есть похожая запись — нажмите, чтобы узнать больше'}
       onClick={(e) => {
         e.stopPropagation();
         setTip((v) => !v);
@@ -1261,7 +1261,7 @@ function FileRow({ u, r, desktop, cols, inAlbum, number, picture, picked, menu, 
   const tipBox = tip && mark && (
     <div className="pb-2 pl-12 pr-4 md:pl-[5.75rem]" data-own>
       <div className="max-w-xl rounded-xl bg-fg/[0.06] px-3 py-2 text-xs text-muted">
-        {mark.word === 'версия' ? (
+        {mark.version ? (
           <>
             <p className="font-semibold text-fg">Другая версия песни из каталога</p>
             <p>{record}</p>

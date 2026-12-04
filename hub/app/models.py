@@ -25,7 +25,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column, relationship, validates
 
 
 def utcnow() -> datetime:
@@ -430,6 +430,8 @@ class DownloadItem(Base):
     # the journal: its steps in order ({t, kind: info/ok/warn/bad, text, cand?}) — `jobs.downloads.step`
     log_json: Mapped[list[Any]] = mapped_column(JSONB, default=list, server_default="[]")
     error: Mapped[str | None] = mapped_column(Text)
+    # what the error is, for the page to tell by (not its words): `ERROR_KINDS`; none — whatever the words say
+    error_kind: Mapped[str | None] = mapped_column(String(32))
     warnings: Mapped[list[Any]] = mapped_column(JSONB, default=list)
     track_id: Mapped[int | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
     # the transfer it was made for (the Hub's own download, not shown among the user's): its counts are read by it
@@ -439,6 +441,14 @@ class DownloadItem(Base):
     hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+    @validates("error")
+    def _error_said(self, _key: str, value: str | None) -> str | None:
+        """Other words of an error are another error: its kind is told anew with them, or there is none."""
+        if value != self.error:
+            self.error_kind = None
+        return value
+
 
 
 class Job(Base):

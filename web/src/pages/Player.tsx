@@ -283,7 +283,7 @@ export function PlayerPage() {
         <div className="mx-6 mt-4 flex items-center gap-1 rounded-xl bg-accent/10 py-1 pl-3 pr-1" role="group" aria-label="Рекомендация">
           <Icon name="sparkle" size={18} className="shrink-0 text-accent" />
           <span className="min-w-0 flex-1 text-[13px] leading-tight">{track.rec.label}</span>
-          <IconButton icon="plus" label={track.rec.label.includes('любим') ? 'В любимое' : 'Добавить в плейлист'} onClick={() => void addRec(track)} className="!text-accent" />
+          <IconButton icon="plus" label={track.rec.liked ? 'В любимое' : 'Добавить в плейлист'} onClick={() => void addRec(track)} className="!text-accent" />
           <IconButton icon="minus" label="Не рекомендовать здесь" onClick={() => void hideRec(track)} className="text-muted" />
         </div>
       )}

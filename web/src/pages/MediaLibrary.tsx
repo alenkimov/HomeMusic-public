@@ -23,7 +23,7 @@ import { SaveSelection, TagFilterChips } from '../components/Tags';
 import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
 import { Button, Cover, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, Spinner, cx , SectionTitle, buttonClass } from '../components/ui';
-import { fmtLength, tracksWord } from '../lib/format';
+import { fmtLength, tracksWord, parseTime } from '../lib/format';
 import { playCount, usePlayCounts } from '../lib/stats';
 import { useDesktop } from '../lib/desktop';
 import { openAlbumArtwork } from '../lib/coverPicker';
@@ -98,7 +98,7 @@ export function ListActions({ children }: { children?: ReactNode }) {
 function byAdded<T extends { t: TrackOut; i: number }>(list: T[], sort: ListSort): T[] {
   if (!sort) return list;
   if (sort === 'most' || sort === 'least') return [...list].sort((a, b) => (playCount(b.t.nd_song_id) - playCount(a.t.nd_song_id)) * (sort === 'most' ? 1 : -1) || a.i - b.i);
-  const at = (t: TrackOut) => (t.added_at ? Date.parse(/T[\d:.]+$/.test(t.added_at) ? t.added_at + 'Z' : t.added_at) : NaN);
+  const at = (t: TrackOut) => (t.added_at ? parseTime(t.added_at).getTime() : NaN);
   return [...list].sort((a, b) => {
     const x = at(a.t);
     const y = at(b.t);

@@ -64,7 +64,7 @@ export function StatsPage() {
   const bySong = useSongsOf(d ? KINDS.flatMap((k) => d[k.kind].items.map((x) => x.nd_song_id)) : []);
 
   const forget = async () => {
-    if (!(await confirmDialog({ title: 'Удалить импортированную историю?', body: `${playsWord(d?.imported ?? 0)} из Spotify исчезнут из статистики. То, что вы слушали здесь, останется.`, okLabel: 'Удалить', danger: true }))) return;
+    if (!(await confirmDialog({ services: true, title: 'Удалить импортированную историю?', body: `${playsWord(d?.imported ?? 0)} из Spotify исчезнут из статистики. То, что вы слушали здесь, останется.`, okLabel: 'Удалить', danger: true }))) return;
     if (await attempt(() => api.statsForget(), 'Импортированная история удалена')) {
       stats.reload(true);
       void refreshPlayCounts();

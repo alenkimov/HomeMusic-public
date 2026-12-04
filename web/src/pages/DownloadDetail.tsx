@@ -66,8 +66,9 @@ export function DownloadDetailPage({ id }: { id: number }) {
     : item.status === 'failed' ? 'Не удалось скачать файл'
     : item.status === 'searching' ? 'Ищем файл…'
     : downloadStatusLabel(item.status, item.progress);
-  const showError = !checked && item.error && !(noFile && item.error === 'Не найдено ни в одном источнике')
-    && !(choosing && item.error.startsWith('Нет записи в каталоге'));
+  // an error the page says itself is not said twice: «Файл не найден» on top, the files to choose from below
+  const showError = !checked && item.error && !(noFile && item.error_kind === 'not_found')
+    && !(choosing && item.error_kind === 'no_catalog_record');
   const apply = (r: DownloadItemOut | undefined) => r && res.setData((prev) => ({ ...prev, ...r, candidates: r.candidates ?? prev?.candidates, log: r.log ?? prev?.log }));
 
   const run = async (key: string, fn: () => Promise<DownloadItemOut>) => {

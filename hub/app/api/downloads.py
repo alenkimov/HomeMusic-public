@@ -384,7 +384,7 @@ async def retry(item_id: int, body: RetryIn, user: User = Depends(current_user),
             payload["prepared_file"] = path.relative_to(root).as_posix()
             query["attachment_file"] = payload["prepared_file"]
             claim = await s.execute(update(DownloadItem).where(DownloadItem.id == item.id, DownloadItem.status == status)
-                                    .values(status="queued", error=None, progress=0, chosen_candidate_json=chosen,
+                                    .values(status="queued", error=None, error_kind=None, progress=0, chosen_candidate_json=chosen,
                                             query_json=query))
             if not claim.rowcount:
                 raise HTTPException(409, "Загрузка уже изменилась")

@@ -41,7 +41,7 @@ export interface ListenTrack {
   library_track_id?: number | null;
   /** a recommendation of the smart shuffle (`lib/smartShuffle.ts`): ✨ in the player and the queue; `label` — «Рекомендация
    * на основе …», `session` — the Hub's session (its events carry the context `smart:<session>`) */
-  rec?: { label: string; session: string } | null;
+  rec?: { label: string; session: string; liked?: boolean } | null;
   /** The current track came from the manual queue. Pending manual entries are kept separately. */
   queued?: boolean;
   /** an owned track: which file it has (`FileOut.uid`) — a kept copy of another file is not played (`keptPlays`) */

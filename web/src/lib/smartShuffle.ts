@@ -100,7 +100,7 @@ export const labelOf = (context: string, title: string | null) =>
 const asTrack = (r: SmartRecOut, s: Session): ListenTrack => ({
   ref: r.ref,
   nd_song_id: r.owned ? r.nd_song_id : null,
-  rec: { label: s.label, session: s.id },
+  rec: { label: s.label, session: s.id, liked: s.context === 'liked' },
   title: r.title,
   artist: r.artists?.length ? r.artists.join(', ') : r.artist,
   cover_url: r.cover_url,
