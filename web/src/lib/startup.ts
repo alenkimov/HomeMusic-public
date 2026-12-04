@@ -43,11 +43,21 @@ async function storeSizes(): Promise<Record<string, number>> {
   return out;
 }
 
-// read early, while the page is in front: the report itself may be sent as it is put away, with no time to ask
+// the worker's steps read at once — cheap, and the report may be sent as the page is put away, with no time to ask;
+// the stores counted apart, and told in a line of their own when done: counting them took longer than the app was
+// open on a phone, and the report waited for it in vain
 let extra: Record<string, number | boolean> = {};
+void workerSteps().then((sw) => { extra = sw; });
 window.setTimeout(() => {
-  void Promise.all([workerSteps(), storeSizes()]).then(([sw, sizes]) => { extra = { ...sw, ...sizes }; });
-}, 3000);
+  const started = performance.now();
+  void storeSizes().then((sizes) => {
+    const body = { steps: { ...sizes, stores_counted_in: Math.round(performance.now() - started), build: __HM_BUILD__ }, slow: [] };
+    const json = JSON.stringify(body);
+    if (!navigator.sendBeacon?.('/api/system/client-startup', new Blob([json], { type: 'application/json' }))) {
+      void hubFetch('/api/system/client-startup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: json, credentials: 'include' }).catch(() => {});
+    }
+  });
+}, 1000);
 
 function report() {
   const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
