@@ -308,3 +308,51 @@ def test_the_name_that_reads_best_is_shown():
     assert release_matches.readable("Chernaya Rechka", ["Чёрная речка"]) == ("Чёрная речка", ["Chernaya Rechka"])
     assert release_matches.readable("Reunion -Hello ver.-", ["Reunion -Hello ver.-"]) == ("Reunion -Hello ver.-", [])
     assert release_matches.readable("아이유", []) == ("아이유", [])
+
+
+def test_what_only_one_catalog_writes_of_a_name_is_left_out():
+    assert release_matches.plain_title("Wake Me Up (Single Version)") == "Wake Me Up"
+    assert release_matches.plain_title("Live At SoFi Stadium (Live)") == "Live At SoFi Stadium"
+    assert release_matches.plain_title("House Of Balloons (Original)") == "House Of Balloons"
+    assert release_matches.plain_title("Song (Remix)") == "Song (Remix)"  # another release
+
+
+async def no_cover(_):
+    return None
+
+
+async def test_copies_of_a_single_from_three_catalogs_are_one_without_their_covers():
+    """The nightly look-through fetches no covers: one name, the same day in a week (Deezer's later), the same
+    track as long to a second — one release; a remix of it under its own name is not."""
+    spotify = release("sp", "1", "Wake Me Up", "Wake Me Up", day=date(2025, 1, 29))
+    yandex = release("ym", "2", "Wake Me Up (Single Version)", "Wake Me Up", day=date(2025, 1, 29), duration=162)
+    deezer = release("dz", "3", "Wake Me Up (Single Version)", "Wake Me Up", day=date(2025, 2, 5))
+    late = release("dz", "4", "Wake Me Up", "Wake Me Up", day=date(2025, 4, 5))
+    assert await release_matches._same_numbered_edition(spotify, yandex, no_cover)
+    assert await release_matches._same_numbered_edition(yandex, deezer, no_cover)
+    assert not await release_matches._same_numbered_edition(spotify, late, no_cover)  # months apart: not told
+    remix = release("ym", "5", "Wake Me Up (Remix)", "Wake Me Up (Remix)", day=date(2025, 1, 29))
+    assert not await release_matches._same_numbered_edition(spotify, remix, no_cover)
+
+
+async def test_a_reissue_dated_by_its_new_day_is_its_release_by_its_recordings():
+    """Deezer dates «Thursday (Original)» 2021, Spotify 2011: every track's code the same — one release."""
+    spotify = album("sp", "1", "Thursday (Original)", ["Lonely Star", "Life Of The Party", "Thursday"], [276, 290, 315],
+                    day=date(2011, 8, 18), isrc=True)
+    deezer = album("dz", "2", "Thursday (Original)", ["Lonely Star", "Life Of The Party", "Thursday"], [276, 290, 315],
+                   day=date(2021, 8, 18), isrc=True)
+    assert await release_matches._same_numbered_edition(spotify, deezer, no_cover)
+    other = album("dz", "3", "Thursday (Original)", ["Lonely Star", "Life Of The Party", "Thursday"], [250, 290, 315],
+                  day=date(2021, 8, 18))
+    assert not await release_matches._same_numbered_edition(spotify, other, no_cover)
+
+
+def test_a_joint_release_a_catalog_lists_under_the_other_artist_is_theirs_alike():
+    from app.library.artists import Reader
+
+    spotify, deezer = release("sp", "1", "K-POP", "K-POP"), release("dz", "2", "K-POP", "K-POP")
+    spotify.artist, spotify.artist_ref, spotify.artists = "Travis Scott", "sp:travis", ["Travis Scott", "The Weeknd"]
+    spotify.artist_refs = ["sp:travis", "sp:weeknd"]
+    deezer.artist, deezer.artist_ref = "The Weeknd", "dz:weeknd"
+    people = Reader({"sp:weeknd": (919, "The Weeknd"), "dz:weeknd": (919, "The Weeknd"), "sp:travis": (5, "Travis Scott")}, {})
+    assert release_matches._same_artist(spotify, deezer, people)

@@ -70,6 +70,26 @@ def alternate_titles(title: str, names: Iterable[str]) -> list[str]:
     return list(unique.values())[1:]
 
 
+# what a catalog adds to a name that says no other release: «Wake Me Up (Single Version)» of Yandex is «Wake Me Up» of
+# Spotify, «Live At SoFi Stadium (Live)» is «Live At SoFi Stadium»
+_NEUTRAL = re.compile(r"\s*[(\[]\s*(?:single version|album version|original version|original|explicit|explicit version)\s*[)\]]\s*$", re.I)
+_TAIL = re.compile(r"\s*[(\[]\s*([^()\[\]]+?)\s*[)\]]\s*$")
+# the days the catalogs may give one release: Deezer's often a few later
+_CATALOG_DAYS = 7
+
+
+def plain_title(title: str) -> str:
+    """A release's name without what only one catalog writes of it: a neutral label («(Single Version)»), a tail that
+    says again what the name says («Live At SoFi Stadium (Live)»)."""
+    while True:
+        cut = _NEUTRAL.sub("", title)
+        if (m := _TAIL.search(cut)) and set(m[1].casefold().split()) <= set(cut[:m.start()].casefold().split()):
+            cut = cut[:m.start()]
+        if cut == title:
+            return title
+        title = cut
+
+
 def _upc(a: CatalogAlbum) -> str | None:
     value = (a.upc or "").strip()
     return (value.lstrip("0") or None) if value.isascii() and value.isdecimal() else None
@@ -106,13 +126,14 @@ def _metadata(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
         out.append(veto("year", "Вышли в разные годы"))
     if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
         out.append(veto("explicit", "Один с цензурой, другой без"))
-    if (set(_EDITIONS.findall(a.title.casefold())) != set(_EDITIONS.findall(b.title.casefold()))
-            or names.version(a.title) != names.version(b.title)):
+    plain_a, plain_b = plain_title(a.title), plain_title(b.title)
+    if (set(_EDITIONS.findall(plain_a.casefold())) != set(_EDITIONS.findall(plain_b.casefold()))
+            or names.version(plain_a) != names.version(plain_b)):
         out.append(veto("edition", "Разные издания"))
     return out
 
 
-def _tracklist(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
+def _tracklist(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None) -> list[Clue]:
     """What the two tracklists say, both of them whole: every track paired with one of the other in order — by its
     recording code, else by its length (`identity.tracklists`) — or a veto."""
     left, right = _ordered(a), _ordered(b)
@@ -121,7 +142,8 @@ def _tracklist(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
         return [veto("tracks", "Трек-лист неполный")]
     if len(left) != len(right):
         return [veto("tracks", "Трек-листы расходятся")]
-    pairs = [recording_evidence(x, y, tolerance=TOLERANCE) for x, y in zip(left, right, strict=True)]
+    pairs = [recording_evidence(x, y, tolerance=TOLERANCE, people=people or artists.NOBODY_KNOWN)
+             for x, y in zip(left, right, strict=True)]
     if any(pair.conflicts or (pair.duration_delta is None and not pair.same_recording) for pair in pairs):
         return [veto("tracks", "Трек-листы расходятся")]
     n = len(left)
@@ -143,10 +165,9 @@ def compatible(a: CatalogAlbum, b: CatalogAlbum, *, linked_profiles: bool = Fals
 
 
 def _same_artist(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader) -> bool:
-    left, right = people.tied.get(a.artist_ref), people.tied.get(b.artist_ref)
-    return left[0] == right[0] if left and right else (
-        bool(a.artist and b.artist) and artists.key(a.artist) == artists.key(b.artist)
-    )
+    """Whose the two are: one artist here among those they credit (`Reader.who`) — a joint single listed under the
+    other artist by one catalog («K-POP» of Travis Scott on Spotify, of The Weeknd on Deezer) is theirs alike."""
+    return bool(people.credited(a) & people.credited(b))
 
 
 def _priority(a: CatalogAlbum, b: CatalogAlbum) -> int:
@@ -239,21 +260,41 @@ async def _kept_cover(album: CatalogAlbum) -> bytes | None:
 
 
 def _catalog_dates(a: CatalogAlbum, b: CatalogAlbum) -> bool:
+    """The days two catalogs give may be one release's: a day apart, a week between two catalogs (Deezer's often
+    later), or one of them only a year (January 1st)."""
     left, right = a.release_date, b.release_date
-    if not left or not right or left.year != right.year:
+    if not left or not right:
         return False
-    return abs((left - right).days) <= 1 or (
-        a.source != b.source and any(day.month == day.day == 1 for day in (left, right))
-    )
+    apart = abs((left - right).days)
+    if a.source != b.source:
+        return apart <= _CATALOG_DAYS or (left.year == right.year and any(day.month == day.day == 1 for day in (left, right)))
+    return apart <= 1
+
+
+def _same_content(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None) -> bool:
+    """The two hold the same recordings: every track's code the same — or, of three tracks and more, every track
+    named the same and as long to a second. A catalog dating a reissue by its new day («House Of Balloons
+    (Original)», 2011 on Spotify and 2021 on Deezer) holds the release's own recordings: the dates are not
+    believed then."""
+    pairs = list(zip(_ordered(a), _ordered(b), strict=False))
+    if not pairs or len(pairs) != _count(a) or _count(a) != _count(b):
+        return False
+    if all(x.isrc and y.isrc and x.isrc.upper() == y.isrc.upper() for x, y in pairs):
+        return True
+    return len(pairs) >= 3 and all(
+        normalize_title(x.title).text == normalize_title(y.title).text and x.duration_s and y.duration_s
+        and abs(x.duration_s - y.duration_s) <= 1 for x, y in pairs)
 
 
 async def _same_numbered_edition(
     a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]],
+    people: artists.Reader | None = None,
 ) -> bool:
     metadata = _metadata(a, b)
-    if any(clue.veto and (clue.kind != "day" or not _catalog_dates(a, b)) for clue in metadata):
+    dates_told = _catalog_dates(a, b) or _same_content(a, b, people)
+    if any(clue.veto and (clue.kind not in ("day", "year") or not dates_told) for clue in metadata):
         return False
-    tracks = _tracklist(a, b)
+    tracks = _tracklist(a, b, people)
     if any(clue.veto for clue in tracks):
         return False
     if judge(metadata + tracks, BANDS).one:
@@ -262,6 +303,7 @@ async def _same_numbered_edition(
     titles = [normalize_title(left.title).text for left, _ in pairs]
     same_titles = titles == [normalize_title(right.title).text for _, right in pairs]
     same_day = a.release_date is not None and a.release_date == b.release_date
+    near_day = same_day or _catalog_dates(a, b)
     if not same_titles and not same_day:
         return False
     if a.cover_small_url and a.cover_small_url == b.cover_small_url:
@@ -274,11 +316,12 @@ async def _same_numbered_edition(
     if same_titles and any(left.verified_audio_ref == right.ref or right.verified_audio_ref == left.ref
                            for left, right in pairs):
         return True
-    if not same_day or (a.release_date.month == a.release_date.day == 1):
-        return False
-    return (same_titles and len(set(titles) - {""}) >= 8
-            and all(left.duration_s and right.duration_s and abs(left.duration_s - right.duration_s) <= 1
-                    for left, right in pairs))
+    # no cover to compare (the nightly look-through does not fetch them): the same tracks, named so and as long to
+    # a second, the same days — of one artist's page, under one name — are one release, however few the tracks
+    if not near_day or any(d and d.month == d.day == 1 for d in (a.release_date, b.release_date)):
+        return _same_content(a, b, people) and same_titles
+    return same_titles and all(left.duration_s and right.duration_s and abs(left.duration_s - right.duration_s) <= 1
+                               for left, right in pairs)
 
 
 async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False,
@@ -287,7 +330,7 @@ async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogA
     for ident, copies in releases.items():
         for album in copies:
             if album.tracks and len(album.tracks) == _count(album):
-                key = artists.fold(album.title), _kind(album), len(album.tracks)
+                key = artists.fold(plain_title(album.title)), _kind(album), len(album.tracks)
                 buckets[key].append((ident, album))
     pairs = [(a, b) for bucket in buckets.values() if affected is None or any(i in affected for i, _ in bucket)
              for (left, a), (right, b) in combinations(bucket, 2) if left != right]
@@ -295,6 +338,7 @@ async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogA
         return []
     refs = {a.ref for pair in pairs for a in pair}
     saved = await groups_for(s, refs)
+    people = await artists.reader_of(s, [a for pair in pairs for a in pair])
     owners = dict((await s.execute(
         select(CatalogReleaseRef.ref, CatalogRelease.album_id).join(CatalogRelease)
         .where(CatalogReleaseRef.ref.in_(refs))
@@ -320,7 +364,7 @@ async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogA
             return None
         if owners.get(a.ref) and owners.get(b.ref) and owners[a.ref] != owners[b.ref]:
             return None
-        if await _same_numbered_edition(a, b, cover):
+        if await _same_numbered_edition(a, b, cover, people):
             return a, b
         return None
 
@@ -472,7 +516,7 @@ async def discover(
         touched = [a for a in candidates if a.ref in affected]
         untouched = [a for a in candidates if a.ref not in affected]
         comparisons = chain(combinations(touched, 2), product(touched, untouched))
-    people = await artists.reader(s, [], [a.artist_ref for a in candidates])
+    people = await artists.reader_of(s, candidates)
     pairs = [
         (a, b) for a, b in comparisons
         if not (a.ref in saved and any(p.ref == b.ref for p in saved[a.ref]))

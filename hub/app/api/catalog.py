@@ -1216,12 +1216,15 @@ async def album_editions(ref: str, compare_with: int | None = None, user: User =
     compare_album = await registry.combined_edition(s, await registry.editions(s, original), include_attached=False) \
         if compare_with is not None and original and original.album_json else None
     snapshots = await corrections.albums(s, [registry.edition_snapshot(member) for member in members])
+    from app.library.artists import reader_of
+
+    people = await reader_of(s, [*snapshots, *([compare_album] if compare_album else [])])
     out = []
     for member, album in zip(members, snapshots, strict=True):
         tracks = album.tracks or []
-        matching = {j for _, j in edition_pairs(base_tracks, tracks)} if base_tracks else set()
+        matching = {j for _, j in edition_pairs(base_tracks, tracks, people)} if base_tracks else set()
         linked = attached.get(member.id)
-        proposed = {pair.track.ref: pair.label for pair in release_links.matches(compare_album, album)} if compare_album else {}
+        proposed = {pair.track.ref: pair.label for pair in release_links.matches(compare_album, album, people)} if compare_album else {}
         out.append(AlbumEditionOut(
             release_id=member.id, title=album.title, artist=album.artist,
             year=album.year or (album.release_date.year if album.release_date else None),

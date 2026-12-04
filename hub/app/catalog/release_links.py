@@ -5,14 +5,18 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence, Set
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack
-from app.matching.normalize import clean_isrc, normalize_artist, normalize_title, same_version, version_kind
+from app.matching.normalize import clean_isrc, normalize_title, same_version, version_kind
 from app.models import CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink, Track, TrackApart
+
+if TYPE_CHECKING:
+    from app.library.artists import Reader
 
 SHORT_RELEASES = {"single", "ep"}
 SAME_REF_WEIGHT = 12
@@ -71,22 +75,23 @@ def recording_keys(album: CatalogAlbum) -> set[str]:
     return keys
 
 
-def _artists(track: CatalogTrack) -> set[str]:
-    """Who the track is credited to, each as one name whatever the alphabet («Света» and «Sveta» are one)."""
-    return {name for artist in (*track.artists, track.artist, *normalize_title(track.title).featured)
-            if (name := normalize_artist(artist).latin)}
+def _nobody() -> Reader:
+    from app.library.artists import NOBODY_KNOWN
+
+    return NOBODY_KNOWN
 
 
-def _credited(album: CatalogAlbum, single: CatalogAlbum) -> bool:
-    """The album's artist is one of the release's: its main one, or another it credits — a catalog may list a joint
-    single under the other artist («New Day» of WE and Daniel Shake, under Daniel Shake on Deezer)."""
-    ours = normalize_artist(album.artist).latin
-    names = {normalize_artist(name).latin for name in (single.artist, *single.artists)}
-    return bool(ours) and (ours in names or any(ours in _artists(track) for track in single.tracks or []))
+def _credited(album: CatalogAlbum, single: CatalogAlbum, people: Reader) -> bool:
+    """The album's artist is one of the release's: its main one, or another it or its tracks credit — a catalog may
+    list a joint single under the other artist («New Day» of WE and Daniel Shake, under Daniel Shake on Deezer).
+    Who is who is the Hub's (`people`): one artist under every name and record of theirs."""
+    ours = people.main(album)
+    return bool(ours) and (ours in people.credited(single) or any(ours in people.credited(t) for t in single.tracks or []))
 
 
-def recording_weight(a: CatalogTrack, b: CatalogTrack) -> int:
-    evidence = recording_evidence(a, b)
+def recording_weight(a: CatalogTrack, b: CatalogTrack, people: Reader | None = None) -> int:
+    people = people or _nobody()
+    evidence = recording_evidence(a, b, people=people)
     if evidence.conflicts:
         return 0
     title_a, label_a = _name_version(a)
@@ -97,8 +102,8 @@ def recording_weight(a: CatalogTrack, b: CatalogTrack) -> int:
         return SAME_REF_WEIGHT if evidence.same_ref else SAME_ISRC_WEIGHT
     if evidence.same_code or evidence.duration_delta is None:
         return 0
-    if title_a == title_b and label_a == label_b and (artists := _artists(a)):
-        peers = _artists(b)
+    if title_a == title_b and label_a == label_b and (artists := people.credited(a)):
+        peers = people.credited(b)
         # one catalog credits the track to its main artist alone, another to everyone on it (Deezer's «WE», Spotify's
         # «WE, Daniel Shake»): the one within the other
         if (peers and (artists <= peers or peers <= artists)
@@ -110,8 +115,11 @@ def recording_weight(a: CatalogTrack, b: CatalogTrack) -> int:
     return 0
 
 
-def matches(album: CatalogAlbum, single: CatalogAlbum) -> list[Match]:
-    if album.record_type != "album" or single.record_type not in SHORT_RELEASES or not _credited(album, single):
+def matches(album: CatalogAlbum, single: CatalogAlbum, people: Reader | None = None) -> list[Match]:
+    """The single's tracks on the album, each the album's recording or a version of its song. `people`: the Hub's
+    `artists.Reader` of the two (`artists.reader_of`) — without it, names alone tell who is who."""
+    people = people or _nobody()
+    if album.record_type != "album" or single.record_type not in SHORT_RELEASES or not _credited(album, single, people):
         return []
     originals = [t for t in album.tracks or [] if not t.album_bonus]
     tracks = single.tracks or []
@@ -119,7 +127,7 @@ def matches(album: CatalogAlbum, single: CatalogAlbum) -> list[Match]:
         return []
     result = []
     for track in tracks:
-        same = [(weight, target) for target in originals if (weight := recording_weight(target, track))]
+        same = [(weight, target) for target in originals if (weight := recording_weight(target, track, people))]
         top = max((weight for weight, _ in same), default=0)
         linked = [target for weight, target in same if weight == top]
         if len(linked) == 1:
@@ -129,7 +137,7 @@ def matches(album: CatalogAlbum, single: CatalogAlbum) -> list[Match]:
         if len(linked) > 1 or not stem or not label:
             return []
         versions = [target for target in originals if _name_version(target) == (stem, None)
-                    and _artists(target) & _artists(track)]
+                    and people.credited(target) & people.credited(track)]
         if len(versions) != 1:
             return []
         result.append(Match(track, versions[0], 1, label))
@@ -141,8 +149,11 @@ async def match_editions(s: AsyncSession, album: CatalogAlbum, rows: list[Catalo
 
     if any(row.album_json is None for row in rows):
         return []
+    from app.library.artists import reader_of
+
     singles = await corrections.albums(s, [registry.edition_snapshot(row) for row in rows])
-    pairs = [matches(album, single) for single in singles]
+    people = await reader_of(s, [album, *singles])
+    pairs = [matches(album, single, people) for single in singles]
     return pairs if all(pairs) else []
 
 
@@ -281,8 +292,11 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
     told = [(ident, copy) for ident, snapshot in snapshots
             if (copy := CatalogAlbum.model_validate(snapshot)).tracks
             and (copy.nb_tracks is None or copy.nb_tracks == len(copy.tracks))]
+    from app.library.artists import reader_of
+
     alternatives = await corrections.albums(s, (copy for _, copy in told))
-    alternative_groups = [matches(album, alt) for alt in alternatives]
+    people = await reader_of(s, [album, *alternatives])
+    alternative_groups = [matches(album, alt, people) for alt in alternatives]
     positions = {ident: {pair.album_track.ref for pair in group} for ident, group in zip(ids, groups, strict=True)}
     if any({pair.album_track.ref for pair in group} != positions[ident]
            for (ident, _), group in zip(told, alternative_groups, strict=True)):

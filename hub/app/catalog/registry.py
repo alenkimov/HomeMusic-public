@@ -126,13 +126,16 @@ async def with_copy_codes(s: AsyncSession, albums: dict[int, CatalogAlbum]) -> d
                 CatalogReleaseRef.release_id.in_(albums), CatalogReleaseRef.album_json.is_not(None),
                 ~CatalogReleaseRef.ref.startswith("lib:"))):
             copies[ident].append(CatalogAlbum.model_validate(snapshot))
+    from app.library.artists import reader_of
+
+    people = await reader_of(s, [*albums.values(), *(c for cs in copies.values() for c in cs)])
     out = {}
     for ident, album in albums.items():
         tracks = list(album.tracks or [])
         for copy in copies.get(ident, []):
             if copy.ref == album.ref or not copy.tracks:
                 continue
-            for i, j in edition_pairs(tracks, copy.tracks):
+            for i, j in edition_pairs(tracks, copy.tracks, people):
                 if not tracks[i].isrc and copy.tracks[j].isrc:
                     tracks[i] = tracks[i].model_copy(update={"isrc": copy.tracks[j].isrc})
         out[ident] = album.model_copy(update={"tracks": tracks}) if album.tracks else album
@@ -150,10 +153,13 @@ async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, inclu
     records = [record for record in [head, *rest] if record.source != "nd"]
     if library:
         records.append(library)
+    from app.library.artists import reader_of
+
+    people = await reader_of(s, [*records, *albums])
     tracks: list[CatalogTrack] = []
     for record in records:
         incoming = list({track.ref: track for track in record.tracks or []}.values())
-        used = {j for _, j in edition_pairs(tracks, incoming)}
+        used = {j for _, j in edition_pairs(tracks, incoming, people)}
         seen = {track.ref for track in tracks}
         tracks.extend(track for j, track in enumerate(incoming) if j not in used and track.ref not in seen)
     positions: Counter[int] = Counter()
@@ -176,7 +182,7 @@ async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, inclu
                     names = list(dict.fromkeys([*original.alternate_titles, track.title, *track.alternate_titles]))
                     ordered[pos] = original.model_copy(update={"alternate_titles": [n for n in names if n != original.title]})
                 continue
-            match = next((i for i, t in enumerate(ordered) if release_links.recording_weight(t, track)), None)
+            match = next((i for i, t in enumerate(ordered) if release_links.recording_weight(t, track, people)), None)
             if match is None:
                 ordered.append(track.model_copy(update={"album_bonus": True, "track_no": None, "disc_no": None}))
             elif ordered[match].album_bonus and track.explicit is True and ordered[match].explicit is not True:

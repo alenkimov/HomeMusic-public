@@ -13,6 +13,7 @@ from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogT
 from app.db import get_database_url, migration_config, run_migrations, session_scope
 from app.jobs import queue
 from app.library import artists
+from app.library.artists import NOBODY_KNOWN, Reader
 from app.models import (
     Album,
     ArtistCatalogRelease,
@@ -716,4 +717,21 @@ def test_a_joint_single_a_catalog_lists_under_the_other_artist_is_still_ours():
     sveta.artist = "Света"
     latin = release("lat", "Ty ne moy", ("Ты не мой",), "single")
     latin.artist = "Sveta"
-    assert release_links._credited(sveta, latin)
+    assert release_links._credited(sveta, latin, NOBODY_KNOWN)  # unknown here: their names, read in Latin letters
+
+
+def test_one_artist_here_is_one_whatever_the_catalogs_call_them():
+    """«АукцЫон» of Yandex and «Auktyon» of Spotify read apart in any letters — but the Hub knows both are its
+    «Аукцыон»: the single of the one is the album's recording of the other."""
+    album = release("album", "Мечты", ("Догоняя волны", "Тиша"))
+    single = release("single", "Тиша", ("Тиша",), "single")
+    album.artist = "АукцЫон"
+    for track in album.tracks:
+        track.artist, track.artists = "АукцЫон", ["АукцЫон"]
+    single.artist = single.tracks[0].artist = "Auktyon"
+    single.tracks[0].artists = ["Auktyon"]
+    single.tracks[0].duration_s = album.tracks[1].duration_s
+    assert release_links.matches(album, single) == []  # names alone: two artists
+    people = Reader({}, {"аукцыон": (9, "Аукцыон", set()), "auktyon": (9, "Аукцыон", set())})
+    [pair] = release_links.matches(album, single, people)
+    assert pair.album_track.title == "Тиша" and release_links._proved(pair)

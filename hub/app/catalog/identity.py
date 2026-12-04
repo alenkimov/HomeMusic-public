@@ -18,7 +18,7 @@ def edition_version(track: CatalogTrack) -> str | None:
 
 
 def recording(track: Any, *, credited: Sequence[str] = (), refs: Sequence[str] = (),
-              codes: Sequence[str] = ()) -> Recording:
+              codes: Sequence[str] = (), people: Any = None) -> Recording:
     spotify = getattr(track, "spotify_id", None)
     refs = (*refs, getattr(track, "ref", None), getattr(track, "verified_audio_ref", None),
             f"sp:{spotify}" if spotify else None)
@@ -28,11 +28,14 @@ def recording(track: Any, *, credited: Sequence[str] = (), refs: Sequence[str] =
         refs=frozenset(r for r in refs if r), artist_refs=frozenset(r for r in artist_refs if r),
         codes=frozenset(code for code in (*codes, getattr(track, "isrc", None)) if code),
         version=getattr(track, "version", None), explicit=getattr(track, "explicit", None), duration=track.duration_s,
+        people=frozenset(people.credited(track)) if people is not None else frozenset(),
     )
 
 
-def recording_evidence(a: Any, b: Any, *, credited: Sequence[str] = (), tolerance: float = 3) -> Comparison:
-    left, right = recording(a, credited=credited), recording(b)
+def recording_evidence(a: Any, b: Any, *, credited: Sequence[str] = (), tolerance: float = 3,
+                       people: Any = None) -> Comparison:
+    """`people`: the Hub's `artists.Reader` of the two — who they are credited to decides, not their names."""
+    left, right = recording(a, credited=credited, people=people), recording(b, people=people)
     combined = bool(left.codes and right.codes) and (
         any(contains_multiple_credits(name, right.artists) for name in left.artists)
         or any(contains_multiple_credits(name, left.artists) for name in right.artists)
@@ -55,10 +58,10 @@ def matched_track(track: Any, candidates: list[CatalogTrack]) -> CatalogTrack | 
     return next(iter(matches.values())) if len(matches) == 1 else None
 
 
-def edition_weight(a: CatalogTrack, b: CatalogTrack) -> int:
+def edition_weight(a: CatalogTrack, b: CatalogTrack, people: Any = None) -> int:
     if edition_version(a) != edition_version(b):
         return 0
-    evidence = recording_evidence(a, b)
+    evidence = recording_evidence(a, b, people=people)
     if evidence.conflicts:
         return 0
     if evidence.same_recording:
@@ -68,5 +71,5 @@ def edition_weight(a: CatalogTrack, b: CatalogTrack) -> int:
     return 0
 
 
-def edition_pairs(left: Sequence[CatalogTrack], right: Sequence[CatalogTrack]) -> tuple[tuple[int, int], ...]:
-    return pair_positions(left, right, edition_weight)
+def edition_pairs(left: Sequence[CatalogTrack], right: Sequence[CatalogTrack], people: Any = None) -> tuple[tuple[int, int], ...]:
+    return pair_positions(left, right, lambda a, b: edition_weight(a, b, people))

@@ -219,6 +219,35 @@ class Reader:
         hit = self.artist(name, ref)
         return hit[1] if hit else name
 
+    def who(self, name: str | None, ref: str | None = None) -> str:
+        """One person, whatever a catalog calls them: «artist:<id>» — an artist here, by the catalog's record of
+        them or a spelling of theirs («Auktyon» of Spotify and «АукцЫон» of Yandex are «Аукцыон»); else the name
+        read in Latin letters (`fold`). Every comparison of who made a release or a recording asks this, and only
+        this: what is one artist here is one, wherever their names part."""
+        if hit := self.artist(name, ref):
+            return f"artist:{hit[0]}"
+        folded = fold(name)
+        return f"name:{folded}" if folded else ""
+
+    def main(self, o: Any) -> str:
+        """Who a release or a track is first of all (its catalog's main artist)."""
+        return self.who(getattr(o, "artist", None), getattr(o, "artist_ref", None))
+
+    def credited(self, o: Any) -> set[str]:
+        """Everyone a release or a track is credited to: its main artist, the others it names (with their records
+        where the catalog gave them), the guests in its title («(feat. X)»)."""
+        from app.matching.normalize import normalize_title
+
+        names = list(getattr(o, "artists", None) or [])
+        refs = list(getattr(o, "artist_refs", None) or [])
+        out = {self.main(o)}
+        out.update(self.who(n, refs[i] if i < len(refs) else None) for i, n in enumerate(names))
+        out.update(self.who(n) for n in normalize_title(getattr(o, "title", "") or "").featured)
+        return out - {""}
+
+
+NOBODY_KNOWN = Reader({}, {})  # nobody here: names only, read in Latin letters
+
 
 async def reader(s: AsyncSession, names_: Iterable[str | None], refs: Iterable[str | None] = ()) -> Reader:
     keys = {key(n) for n in names_ if n} - {""}
@@ -234,6 +263,17 @@ async def reader(s: AsyncSession, names_: Iterable[str | None], refs: Iterable[s
                 catalogs.setdefault(i, set()).add(r.partition(":")[0])
         held = {k: (i, n, catalogs.get(i, set())) for k, i, n in rows}
     return Reader(tied, held)
+
+
+async def reader_of(s: AsyncSession, things: Iterable[Any]) -> Reader:
+    """The `Reader` of everyone credited on these releases and their tracks."""
+    names: list[str | None] = []
+    refs: list[str | None] = []
+    for o in things:
+        for x in (o, *(getattr(o, "tracks", None) or [])):
+            names += [getattr(x, "artist", None), *(getattr(x, "artists", None) or [])]
+            refs += [getattr(x, "artist_ref", None), *(getattr(x, "artist_refs", None) or [])]
+    return await reader(s, names, refs)
 
 
 def put_right(o: Any, r: Reader) -> None:

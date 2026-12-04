@@ -40,6 +40,9 @@ class Recording:
     version: str | None = None
     explicit: bool | None = None
     duration: float | None = None
+    # who it is credited to, as the Hub knows them (`artists.Reader.credited`): one artist here under the names the
+    # catalogs part them by («Auktyon», «АукцЫон») — said where it is known, then it decides over the names
+    people: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +83,7 @@ def compare(
     codes_a, codes_b = ({code for value in row.codes if (code := clean_isrc(value))} for row in (left, right))
     same_ref = bool(left.refs & right.refs)
     same_code = bool(codes_a & codes_b)
-    same_artist = bool(left.artist_refs & right.artist_refs)
+    same_artist = bool(left.artist_refs & right.artist_refs) or bool(left.people & right.people)
     artist_similarity = max((artist_sim(_artist(a), _artist(b)) for a in left.artists for b in right.artists), default=0.0)
     if same_artist or (same_code and combined_credits):
         artist_similarity = 1.0
