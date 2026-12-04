@@ -16,6 +16,39 @@ export function startupStep(name: string) {
 
 startupStep('script');
 
+/** What the service worker says of the app's opening: when it woke, was asked for the page, opened its store and
+ * found the page there — ms since the tap, as the steps are (`public/sw.js`, `shell`). */
+function workerSteps(): Promise<Record<string, number | boolean>> {
+  const worker = navigator.serviceWorker?.controller;
+  if (!worker) return Promise.resolve({});
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = window.setTimeout(() => resolve({}), 2000);
+    channel.port1.onmessage = (e) => {
+      window.clearTimeout(timer);
+      const o = e.data as { woke: number; asked: number; open: number; found: number; hit: boolean } | null;
+      const at = (t: number) => Math.round(t - performance.timeOrigin);
+      resolve(o ? { sw_woke: at(o.woke), sw_asked: at(o.asked), sw_store_open: at(o.open), sw_page_found: at(o.found), sw_hit: o.hit } : {});
+    };
+    worker.postMessage({ type: 'hm-opened' }, [channel.port2]);
+  });
+}
+
+/** How many entries each of the app's stores on the device holds (`public/sw.js`): covers, the Hub's answers, the
+ * tracks kept. */
+async function storeSizes(): Promise<Record<string, number>> {
+  if (typeof caches === 'undefined') return {};
+  const out: Record<string, number> = {};
+  for (const name of await caches.keys()) out[`store ${name.replace(/^hm-/, '')}`] = (await (await caches.open(name)).keys()).length;
+  return out;
+}
+
+// read early, while the page is in front: the report itself may be sent as it is put away, with no time to ask
+let extra: Record<string, number | boolean> = {};
+window.setTimeout(() => {
+  void Promise.all([workerSteps(), storeSizes()]).then(([sw, sizes]) => { extra = { ...sw, ...sizes }; });
+}, 3000);
+
 function report() {
   const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
   const paint = Object.fromEntries(performance.getEntriesByType('paint').map((p) => [p.name, Math.round(p.startTime)]));
@@ -36,6 +69,7 @@ function report() {
       installed: window.matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true,
       online: navigator.onLine,
       build: __HM_BUILD__,
+      ...extra,
     },
     slow,
   };

@@ -2,6 +2,10 @@
    the network (`src/lib/offline.ts`): the audio kept for offline, the lists and covers read lately.
    BUILD_ID is stamped by vite.config.ts at build time. */
 const BUILD_ID = '__BUILD_ID__';
+// when this worker woke, and how long its last opening of the app took, step by step (epoch ms): the page asks for
+// it and tells the Hub's log (`src/lib/startup.ts`) — on a phone the app's page waited seconds for the worker
+const WOKE = Date.now();
+let opened = null;
 const SHELL = `hm-shell-${BUILD_ID}`;
 const ASSETS = 'hm-assets-v1'; // hashed file names: safe to keep across builds
 // Kept across builds, and filled by the page (`src/lib/offline.ts`) as well as here:
@@ -100,7 +104,11 @@ self.addEventListener('fetch', (event) => {
    its scripts are this build's, kept with it (`install`); a new build comes with its own worker, which the page
    waits for before it reloads into it (`src/lib/update.ts`). Nothing kept yet (the first visit): the network. */
 async function shell(req) {
-  const hit = await (await caches.open(SHELL)).match('/');
+  const asked = Date.now();
+  const cache = await caches.open(SHELL);
+  const open = Date.now();
+  const hit = await cache.match('/');
+  opened = { woke: WOKE, asked, open, found: Date.now(), hit: !!hit };
   return hit || fetch(req);
 }
 
@@ -212,6 +220,7 @@ function networkFirst(event, cacheName, key, keep, waitMs = Infinity) {
 self.addEventListener('message', (event) => {
   // which build's shell this worker opens: the page waits for the new one before it reloads (`src/lib/update.ts`)
   if (event.data && event.data.type === 'hm-build' && event.ports[0]) event.ports[0].postMessage(BUILD_ID);
+  if (event.data && event.data.type === 'hm-opened' && event.ports[0]) event.ports[0].postMessage(opened);
   if (event.data && event.data.type === 'hm-forget') event.waitUntil(Promise.all([caches.delete(API), caches.delete(AUDIO), caches.delete(HEARD)]));
 });
 
