@@ -24,19 +24,13 @@ from app.identity import names
 from app.identity.clues import Bands, Clue, Judgement, judge, veto
 from app.identity.tracklists import TOLERANCE
 from app.library import album_names, artists
+from app.matching import versions
 from app.matching.normalize import has_cyrillic, normalize_title
 from app.models import Album, CatalogRelease, CatalogReleaseMatch, CatalogReleaseRef
 from app.words import count
 
 log = logging.getLogger(__name__)
 _ORDER = {"sp": 0, "dz": 1, "ym": 2}
-_EDITIONS = re.compile(
-    r"\b(?:deluxe|expanded|anniversary|remaster\w*|reissue|bonus|international edition|"
-    r"special edition|limited edition|standard edition|mono|stereo|clean|explicit)\b"
-    r"|デラックス|リマスター|限定盤|通常盤|初回盤|делюкс|ремастер\w*",
-    re.IGNORECASE,
-)
-
 def _order(a: CatalogAlbum) -> tuple[int, str]:
     return _ORDER.get(a.source, len(_ORDER)), a.ref
 
@@ -70,24 +64,8 @@ def alternate_titles(title: str, names: Iterable[str]) -> list[str]:
     return list(unique.values())[1:]
 
 
-# what a catalog adds to a name that says no other release: «Wake Me Up (Single Version)» of Yandex is «Wake Me Up» of
-# Spotify, «Live At SoFi Stadium (Live)» is «Live At SoFi Stadium»
-_NEUTRAL = re.compile(r"\s*[(\[]\s*(?:single version|album version|original version|original|explicit|explicit version)\s*[)\]]\s*$", re.I)
-_TAIL = re.compile(r"\s*[(\[]\s*([^()\[\]]+?)\s*[)\]]\s*$")
 # the days the catalogs may give one release: Deezer's often a few later
 _CATALOG_DAYS = 7
-
-
-def plain_title(title: str) -> str:
-    """A release's name without what only one catalog writes of it: a neutral label («(Single Version)»), a tail that
-    says again what the name says («Live At SoFi Stadium (Live)»)."""
-    while True:
-        cut = _NEUTRAL.sub("", title)
-        if (m := _TAIL.search(cut)) and set(m[1].casefold().split()) <= set(cut[:m.start()].casefold().split()):
-            cut = cut[:m.start()]
-        if cut == title:
-            return title
-        title = cut
 
 
 def _upc(a: CatalogAlbum) -> str | None:
@@ -126,9 +104,8 @@ def _metadata(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
         out.append(veto("year", "Вышли в разные годы"))
     if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
         out.append(veto("explicit", "Один с цензурой, другой без"))
-    plain_a, plain_b = plain_title(a.title), plain_title(b.title)
-    if (set(_EDITIONS.findall(plain_a.casefold())) != set(_EDITIONS.findall(plain_b.casefold()))
-            or names.version(plain_a) != names.version(plain_b)):
+    if (versions.edition_marks(a.title) != versions.edition_marks(b.title)
+            or names.version(versions.release_title(a.title)) != names.version(versions.release_title(b.title))):
         out.append(veto("edition", "Разные издания"))
     return out
 
@@ -330,7 +307,7 @@ async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogA
     for ident, copies in releases.items():
         for album in copies:
             if album.tracks and len(album.tracks) == _count(album):
-                key = artists.fold(plain_title(album.title)), _kind(album), len(album.tracks)
+                key = artists.fold(versions.release_title(album.title)), _kind(album), len(album.tracks)
                 buckets[key].append((ident, album))
     pairs = [(a, b) for bucket in buckets.values() if affected is None or any(i in affected for i, _ in bucket)
              for (left, a), (right, b) in combinations(bucket, 2) if left != right]

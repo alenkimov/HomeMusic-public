@@ -114,28 +114,11 @@ _CLEAN_RE = re.compile(
 )
 _MARKER_FILLER_RE = re.compile(r"(?<!\w)(?:version|versión|версия|ver|edition|content|lyrics|mix)(?!\w)", re.IGNORECASE)
 
-# (kind, pattern) in priority order; the kind is what counts when comparing versions.
-_KIND_PATTERNS: list[tuple[str, str]] = [
-    ("karaoke", r"karaoke|караоке"),
-    ("instrumental", r"instrumental\w*|инструментал\w*|минус\w*|minus\s?one|backing\s+track|a\s?cappella|acapella"),
-    ("cover", r"cover|covered\s+by|кавер\w*"),
-    ("slowed", r"slowed|reverb|замедл\w*"),
-    ("sped up", r"sped\s?up|speed\s?up|nightcore|ускор\w*"),
-    ("8d", r"8d(?:\s+audio)?"),
-    ("bass boosted", r"bass\s?boost\w*"),
-    ("remix", r"remix\w*|rmx|ремикс\w*|bootleg|rework|flip|(?<!original )(?<!album )mix|vip|dub"),
-    ("acoustic", r"acoustic\w*|акустик\w*|акустич\w*|unplugged|piano\s+version"),
-    ("live", r"live|лайв|концерт\w*|concert|живой|живьем"),
-    ("demo", r"demo|демо"),
-    ("extended", r"extended"),
-    ("edit", r"(?<!radio )(?<!clean )edit"),
-]
+# the kinds of version and the words that change no recording: the one vocabulary (`app/matching/versions.py`)
+from app.matching.versions import BENIGN as _BENIGN  # noqa: E402
+from app.matching.versions import KINDS as _KIND_PATTERNS  # noqa: E402
+
 _KIND_RES = [(kind, re.compile(rf"(?<!\w)(?:{pat})(?!\w)", re.IGNORECASE)) for kind, pat in _KIND_PATTERNS]
-# Version-ish words that do not change the recording (no penalty when compared to the plain title).
-_BENIGN = (
-    r"remaster\w*|ремастер\w*|version|versión|версия|ver|mono|stereo|original\s+mix|album\s+version|soundtrack|ost|"
-)
-_BENIGN += r"deluxe|bonus\s+track|anniversary|single\s+version|сингл|edition"
 _VERSION_RE = re.compile(rf"(?<!\w)(?:{'|'.join(p for _, p in _KIND_PATTERNS)}|{_BENIGN})(?!\w)", re.IGNORECASE)
 
 _BRACKET_FEAT_RE = re.compile(

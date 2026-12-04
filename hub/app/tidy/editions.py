@@ -17,14 +17,13 @@ from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.db import session_scope
 from app.jobs.queue import enqueue, handler
 from app.library.artists import Reader, reader_of
-from app.matching.normalize import normalize_title, version_kind
+from app.matching import versions
+from app.matching.normalize import normalize_title
 from app.models import ArtistCatalogRelease, ArtistRef, CatalogRelease, CatalogReleaseRef, Job, TidyProposal, User
 
 if TYPE_CHECKING:
     from app.tidy.kinds import After
 
-DELUXE = re.compile(r"[\s\-–—([]+deluxe(?:\s+(?:edition|version))?[\s)\]]*$", re.I)
-SPEED = re.compile(r"[\s\-–—([]+(sped\s*up|speed\s*up|slowed)(?:\s*[+&]\s*reverb)?[\s)\]]*$", re.I)
 EDITION_SUFFIX = re.compile(r"\s+\([^()]+\)$")
 SAME_RECORDING_WEIGHT = 8  # `edition_weight` of one recording by its code (8) or reference (12); below: by name
 JOB = "tidy_discography"
@@ -130,10 +129,7 @@ def _tracklist(album: CatalogAlbum) -> list[CatalogTrack]:
 
 
 def _version(title: str) -> tuple[str, str | None]:
-    if match := SPEED.search(title):
-        return normalize_title(title[:match.start()]).text, version_kind(match[1])
-    normal = normalize_title(title)
-    return normal.text, version_kind(normal.version)
+    return versions.speed(title)
 
 
 def evidence(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None) -> str | None:
@@ -141,9 +137,9 @@ def evidence(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None =
         return None
     left, right = _tracklist(target), _tracklist(source)
     if target.record_type == source.record_type == "album":
-        if DELUXE.search(target.title) or not DELUXE.search(source.title):
+        if versions.expanded(target.title) or not versions.expanded(source.title):
             return None
-        if normalize_title(target.title).text != normalize_title(DELUXE.sub("", source.title)).text:
+        if normalize_title(target.title).text != normalize_title(versions.without_expanded(source.title)).text:
             return None
         if len(left) < 2 or len(right) < len(left):
             return None
@@ -169,7 +165,7 @@ def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader 
     either: the same recording by its code where the rest is alike by name only, or the one named the same word for
     word where the rest is named otherwise («I Eat Boys», not «I Eat Boys (feat. dodie)» beside it); a song twice
     under one name is a person's to look at. The Deluxe's other tracks are its bonus tracks: the edition keeps them."""
-    if not evidence(target, source, people) or not DELUXE.search(source.title):
+    if not evidence(target, source, people) or not versions.expanded(source.title):
         return False
     left, right = _tracklist(target), _tracklist(source)
     pairs = edition_pairs(left, right, people)
@@ -316,9 +312,9 @@ def _attachment(single: CatalogAlbum, albums: dict[int, CatalogAlbum], grouped: 
         return None
     titles = {ident: normalize_title(albums[ident].title).text for ident in candidates}
     for ident in list(candidates):
-        shorter = normalize_title(EDITION_SUFFIX.sub("", DELUXE.sub("", albums[ident].title))).text
+        shorter = normalize_title(EDITION_SUFFIX.sub("", versions.without_expanded(albums[ident].title))).text
         if any(other != ident and titles[other] == shorter and (
-            shorter != titles[ident] or (DELUXE.search(albums[ident].title) and not DELUXE.search(albums[other].title))
+            shorter != titles[ident] or (versions.expanded(albums[ident].title) and not versions.expanded(albums[other].title))
         ) for other in candidates):
             del candidates[ident]
     dates = {title: min((albums[i].release_date for i in candidates if titles[i] == title and albums[i].release_date),
@@ -373,7 +369,7 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
         if not key:
             continue
         editions.setdefault(key, []).append(album)
-        if not (DELUXE.search(album.title) or _version(album.title)[1]):
+        if not (versions.expanded(album.title) or _version(album.title)[1]):
             originals.setdefault(key, []).append((ident, album))
     proposals = []
     for ident, album in candidates:
@@ -458,7 +454,7 @@ async def _offer(s: AsyncSession, artist_id: int, records: dict[int, list[Catalo
 
 def _edition_key(album: CatalogAlbum) -> tuple[str, str] | None:
     if album.record_type == "album":
-        return "album", normalize_title(DELUXE.sub("", album.title)).text
+        return "album", normalize_title(versions.without_expanded(album.title)).text
     if album.record_type == "single" and len(tracks := _tracklist(album)) == 1:
         return "single", _version(tracks[0].title)[0]
     return None

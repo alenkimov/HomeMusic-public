@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence, Set
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -12,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack
-from app.matching.normalize import clean_isrc, normalize_title, same_version, version_kind
+from app.matching import versions
+from app.matching.normalize import clean_isrc, same_version, version_kind
 from app.models import CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink, Track, TrackApart
 
 if TYPE_CHECKING:
@@ -21,14 +21,6 @@ if TYPE_CHECKING:
 SHORT_RELEASES = {"single", "ep"}
 SAME_REF_WEIGHT = 12
 SAME_ISRC_WEIGHT = 10
-_EDIT = re.compile(r"\b(single version|radio (?:edit|version))\b", re.I)
-_EDIT_SUFFIX = re.compile(r"(?:\s*\(|\s+-\s+)([^()]*\b(?:radio (?:edit|version)|single version)\b)[\s)]*$", re.I)
-_A_CAPPELLA = re.compile(r"[\s\-–—([]+(a\s*cap{1,2}ella)(?:\s+version)?[\s)\]]*$", re.I)
-_TYPES = {"remix", "live", "acoustic", "instrumental", "extended", "edit", "demo", "sped up", "slowed"}
-# a version named as such: «String Quintet Version», «Orchestral Version», «Версия 2026» — another recording of the
-# song; not the album's own one («Album Version», «Original Version»)
-_NAMED_VERSION = re.compile(r"\bversion\b|\bверси[яи]\b", re.I)
-_SAME_AS_ALBUM = re.compile(r"\b(?:album|original|lp|main|explicit|clean|dirty)\s+version\b", re.I)
 # the durations of one recording in two catalogs: rounded each its own way
 SAME_DURATION_S = 1
 
@@ -48,16 +40,8 @@ class AttachmentEvidence:
 
 
 def _name_version(track: CatalogTrack) -> tuple[str, str | None]:
-    name = track.title
-    if marker := _A_CAPPELLA.search(name):
-        return normalize_title(name[:marker.start()]).text, "a cappella"
-    if marker := _EDIT_SUFFIX.search(name):
-        return normalize_title(name[:marker.start()]).text, marker[1].casefold()[:64]
-    title = normalize_title(name)
-    if title.version and (_EDIT.search(title.version) or version_kind(title.version) in _TYPES or (
-            _NAMED_VERSION.search(title.version) and not _SAME_AS_ALBUM.search(title.version))):
-        return title.text, title.version[:64]
-    return title.text, None
+    """The track's name and the version it says (`versions.track_version`)."""
+    return versions.track_version(track.title)
 
 
 def recording_keys(album: CatalogAlbum) -> set[str]:

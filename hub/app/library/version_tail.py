@@ -15,12 +15,9 @@ from __future__ import annotations
 
 import re
 
-WORDS = re.compile(
-    r"(?<![\w])(?:live|ver\.?|version|versión|remix(?:ed)?|rmx|mix|edit|acoustic|acústico|demo|instrumentals?|"
-    r"remaster(?:ed)?|sped[\s-]*up|speed[\s-]*up|slowed|reverb|nightcore|cover|unplugged|radio|extended|bootleg|"
-    r"karaoke|a\s?cappella|acapella|session|dub|vip|flip|reprise|alternate|alt\.?|mono|stereo|remake|"
-    r"ремикс|версия|акустика|лайв|кавер)(?![\w])",
-    re.IGNORECASE)
+from app.matching import versions
+
+WORDS = versions.TAIL_WORDS  # the one vocabulary (`app/matching/versions.py`)
 # the last tail of a name: (…), […], « -…-», « - …»
 _TAIL = re.compile(r"\s*(?:\((?P<p>[^()]+)\)|\[(?P<b>[^\[\]]+)\]|\s[-–—](?P<w>[^-–—]+)[-–—]|\s[-–—]\s(?P<d>[^()\[\]]+?))\s*$")
 

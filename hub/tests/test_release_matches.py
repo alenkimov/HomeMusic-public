@@ -8,6 +8,7 @@ from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.db import dispose, session_scope
 from app.library import album_names, artists
 from app.library.tracks import of_catalog
+from app.matching import versions
 from app.models import Album
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
@@ -311,10 +312,10 @@ def test_the_name_that_reads_best_is_shown():
 
 
 def test_what_only_one_catalog_writes_of_a_name_is_left_out():
-    assert release_matches.plain_title("Wake Me Up (Single Version)") == "Wake Me Up"
-    assert release_matches.plain_title("Live At SoFi Stadium (Live)") == "Live At SoFi Stadium"
-    assert release_matches.plain_title("House Of Balloons (Original)") == "House Of Balloons"
-    assert release_matches.plain_title("Song (Remix)") == "Song (Remix)"  # another release
+    assert versions.release_title("Wake Me Up (Single Version)") == "Wake Me Up"
+    assert versions.release_title("Live At SoFi Stadium (Live)") == "Live At SoFi Stadium"
+    assert versions.release_title("House Of Balloons (Original)") == "House Of Balloons"
+    assert versions.release_title("Song (Remix)") == "Song (Remix)"  # another release
 
 
 async def no_cover(_):
