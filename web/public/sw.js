@@ -13,7 +13,12 @@ const AUDIO = 'hm-audio-v1'; // tracks kept for offline, by `/api/listen/stream?
 const WAVE_AUDIO = 'hm-wave-audio-v1'; // separate from manually saved lists
 const HEARD = 'hm-heard-v1'; // tracks heard lately (`src/lib/heard.ts`): played from here when the page says so (`heard=1`)
 const API = 'hm-api-v1'; // the last answer of the Hub to what a page reads: shown when the Hub cannot be reached
-const IMG = 'hm-img-v1'; // covers
+/* Covers are not kept here: the Hub gives them for a year as they are (`immutable`), the browser's own cache keeps
+   them. Kept here they came to ten thousand on a phone, and a worker woken with that many waited seconds on Safari
+   before it gave the app its page. The old store goes (`housekeeping`). */
+const IMG_GONE = 'hm-img-v1';
+/* The answers of the Hub kept, at the most: the newest (a copy is put anew each time it is read). */
+const API_MAX = 400;
 /* What a page reads to draw the library: kept as last answered, for when there is no network. Not what must be live
    (downloads, the search of the catalog, events) nor what is asked once (the admin's pages). */
 const KEPT = ['/api/auth/me', '/api/playlists', '/api/nd/', '/api/for-you', '/api/tags', '/api/starred', '/api/stats/counts',
@@ -53,8 +58,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      const keep = new Set([SHELL, ASSETS, AUDIO, WAVE_AUDIO, HEARD, API, IMG]);
-      for (const key of await caches.keys()) if (!keep.has(key)) await caches.delete(key);
+      // only the old builds' shells here: what is big goes later (`housekeeping`) — fetches wait for the activation
+      for (const key of await caches.keys()) if (key.startsWith('hm-shell-') && key !== SHELL) await caches.delete(key);
       await self.clients.claim();
     })(),
   );
@@ -75,11 +80,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.pathname.startsWith('/api/')) {
-    // a catalog's picture kept by the Hub (`/api/covers`), a cover whose address names its version: the same
-    // picture for good — from the device once it is there, without asking. Other covers: shown, then checked.
-    if (url.pathname === '/api/covers' || (/\/cover(\/|$)/.test(url.pathname) && url.searchParams.has('v'))) event.respondWith(cacheFirst(req, IMG));
-    else if (/\/cover(\/|$)/.test(url.pathname)) event.respondWith(staleWhileRevalidate(req, IMG));
-    else if (KEPT.some((x) => url.pathname.startsWith(x)) && !NOT_KEPT.some((x) => url.pathname.startsWith(x)))
+    housekeeping(event);
+    // covers: the browser's own cache (see `IMG_GONE`)
+    if (url.pathname === '/api/covers' || /\/cover(\/|$)/.test(url.pathname)) return;
+    if (KEPT.some((x) => url.pathname.startsWith(x)) && !NOT_KEPT.some((x) => url.pathname.startsWith(x)))
       networkFirst(event, API, req.url, (res) => (res.headers.get('content-type') || '').includes('json'));
     return;
   }
@@ -97,6 +101,22 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(staleWhileRevalidate(req, SHELL));
   }
 });
+
+/* What makes the worker slow to wake on a phone goes, once a waking, some seconds after the app opened — never while
+   it opens: the old store of covers, the Hub's answers past `API_MAX` (the oldest first), stores of names no longer
+   used. */
+let housekept = false;
+function housekeeping(event) {
+  if (housekept) return;
+  housekept = true;
+  event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(async () => {
+    const used = new Set([SHELL, ASSETS, AUDIO, WAVE_AUDIO, HEARD, API]);
+    for (const key of await caches.keys()) if (!used.has(key)) await caches.delete(key);
+    const api = await caches.open(API);
+    const keys = await api.keys();
+    for (const req of keys.slice(0, Math.max(0, keys.length - API_MAX))) await api.delete(req);
+  }).catch(() => {}));
+}
 
 /* Every page of the app is the same index.html, kept as '/' by this worker's build: opened from the device at once,
    without asking the network — on a phone without it a request often does not fail but hangs (Wi-Fi without the
