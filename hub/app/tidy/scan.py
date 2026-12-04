@@ -1125,7 +1125,7 @@ async def run() -> dict[str, Any]:
     """Look through the library, each step in a transaction of its own; then do by itself what is sure in the
     areas trusted to (`autopilot.apply`). Returns the status written down."""
     from app.models import TidyRun
-    from app.tidy import autopilot, editions, recordings, spotify_isrc
+    from app.tidy import autopilot, editions, progress, recordings, spotify_isrc
 
     async with session_scope() as s:
         dropped = await kinds.drop_stale(s)
@@ -1133,11 +1133,17 @@ async def run() -> dict[str, Any]:
         s.add(row)
         await s.flush()
         run_id = row.id
-    checked = await recordings.run(run_id=run_id)
-    async with session_scope() as s:
-        found = checked.found + await editions.scan(s)
-        await spotify_isrc.request(s)
-    applied_albums = await autopilot.apply(run_id, areas={autopilot.ALBUM_ATTACHMENTS})
+    await progress.start(run_id)
+    try:
+        checked = await recordings.run(run_id=run_id)
+        await progress.step("editions")
+        async with session_scope() as s:
+            found = checked.found + await editions.scan(s)
+            await spotify_isrc.request(s)
+        await progress.step("attach")
+        applied_albums = await autopilot.apply(run_id, areas={autopilot.ALBUM_ATTACHMENTS})
+    finally:
+        await progress.finish()
     dropped += checked.dropped
     done = checked.done + applied_albums
     value = {"checked_at": utcnow().isoformat(), "found": found, "dropped": dropped, "ai": checked.ai_state, "done": done,

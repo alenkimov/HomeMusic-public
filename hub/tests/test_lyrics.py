@@ -680,3 +680,33 @@ async def test_a_track_that_only_plays_has_its_text_too(env, monkeypatch):
     again = (await c.get("/api/lyrics", params={"ref": "dz:55"})).json()
     assert again["track_id"] == r["track_id"] and len(calls) == asked  # kept: the sources are not asked twice
     assert (await c.get("/api/lyrics", params={"ref": "dz:56"})).json()["track_id"] is None
+
+
+async def test_a_track_joined_away_while_its_tags_are_told_is_left_out_not_an_error(env, monkeypatch):
+    """The sync at start reads every track, then writes their tags: a track «Наведение порядка» joined into another
+    meanwhile is gone by then — its tags are not written, the others' are."""
+    from sqlalchemy import delete, select
+
+    from app import tags
+    from app.db import session_scope
+    from app.models import Track, TrackTag
+
+    gone, kept = await add_track("nd-gone"), await add_track("nd-kept")
+    async with session_scope() as s:
+        for tid in (gone, kept):
+            (await s.get(Track, tid)).genre = "Rock"
+    real = tags.get_or_create
+    joined = []
+
+    async def get_or_create(s, *args, **kw):  # its second call is once the tracks are read: one is joined away now
+        joined.append(args)
+        if len(joined) == 2:
+            async with session_scope() as other:
+                await other.execute(delete(Track).where(Track.id == gone))
+        return await real(s, *args, **kw)
+
+    monkeypatch.setattr(tags, "get_or_create", get_or_create)
+    async with session_scope() as s:
+        await tags.sync(s, [gone, kept])
+    async with session_scope() as s:
+        assert set(await s.scalars(select(TrackTag.track_id))) == {kept}

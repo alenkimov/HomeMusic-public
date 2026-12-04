@@ -48,6 +48,20 @@ class TidyAreaDoneOut(BaseModel):
     count: int
 
 
+class TidyProgressOut(BaseModel):
+    """How far the look-through going on has got (`app.tidy.progress`)."""
+    run_id: int
+    started_at: datetime
+    step: int  # of `steps`, from 1
+    steps: int
+    key: str
+    title: str
+    step_started_at: datetime | None = None
+    done: int  # of the step
+    total: int | None = None  # None: not known
+    did: list[TidyAreaDoneOut]  # done by itself so far, by area of «Доверие»
+
+
 class TidyOverviewOut(BaseModel):
     checked_at: datetime | None = None
     running: bool
@@ -57,6 +71,8 @@ class TidyOverviewOut(BaseModel):
     total: int  # waiting for an answer
     done_week: int  # done by itself in the last seven days
     done_areas: list[TidyAreaDoneOut]  # of them, by area
+    progress: TidyProgressOut | None = None  # while a look-through goes
+    reading_texts: int = 0  # texts waiting to be laid against their other sources, in the background
 
 
 class TidyAreaOut(BaseModel):
@@ -354,13 +370,20 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         .group_by(TidyProposal.kind))).all())
     done_areas = [TidyAreaDoneOut(id=area, title=title, count=n) for area, (title, area_kinds) in autopilot.AREAS.items()
                   if (n := sum(done_by_kind.get(k, 0) for k in area_kinds))]
+    from app.tidy import lyric_sources, progress
+
     status = await scan.status(s)
+    is_running = await scan.running(s)
+    now = await progress.now(s) if is_running else None
     spent = await ai.spent(s)
     limit = get_settings().tidy_ai_usd_month
     state = "off" if not ai.available() else "ok" if spent < limit else "limit"
     return TidyOverviewOut(
         checked_at=datetime.fromisoformat(status["checked_at"]) if status.get("checked_at") else None,
-        running=await scan.running(s), can_scan=user.is_admin,
+        running=is_running, can_scan=user.is_admin,
+        progress=TidyProgressOut.model_validate({**now, "step_started_at": now.get("step_started_at") or None})
+        if now and now.get("step") else None,
+        reading_texts=len(await lyric_sources.waiting(s)),
         ai=TidyAiOut(state=state, spent_usd=round(spent, 4), limit_usd=limit),
         sections=sections, total=sum(x.count for x in sections),
         done_week=sum(x.count for x in done_areas), done_areas=done_areas)

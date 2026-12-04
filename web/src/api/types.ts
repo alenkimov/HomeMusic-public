@@ -1565,6 +1565,8 @@ export interface HubEventMap {
   ping: Record<string, never>;
   /** «Наведение порядка» looked through the library, or somebody answered it: its counts are new */
   tidy: { kind: 'checked' | 'decided' | 'answered' };
+  /** the look-through's progress; `{}` when it is over */
+  tidy_progress: TidyProgressOut | Record<string, never>;
   /** an artist's page was put together anew (`hub/app/artist_pages.py`): a page of theirs open takes it, quietly —
    * `id` the Hub's artist, `refs` their records in the catalogs */
   artist: { id: number; refs: string[] };
@@ -1942,6 +1944,22 @@ export interface TidySectionOut {
   sure: number;
 }
 
+/** How far the look-through going on has got: its step, how much of it is done, what it did by itself so far. */
+export interface TidyProgressOut {
+  run_id: number;
+  started_at: string;
+  /** of `steps`, from 1 */
+  step: number;
+  steps: number;
+  key: string;
+  title: string;
+  step_started_at: string | null;
+  done: number;
+  /** null: not known */
+  total: number | null;
+  did: { id: string; title: string; count: number }[];
+}
+
 export interface TidyOverviewOut {
   checked_at: string | null;
   running: boolean;
@@ -1954,6 +1972,10 @@ export interface TidyOverviewOut {
   /** done by itself in the last seven days, and of it by area */
   done_week: number;
   done_areas: { id: string; title: string; count: number }[];
+  /** while a look-through goes */
+  progress: TidyProgressOut | null;
+  /** texts waiting to be laid against their other sources, in the background */
+  reading_texts: number;
 }
 
 export type TidyLevel = 'auto' | 'ask' | 'off';

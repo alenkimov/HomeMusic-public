@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
 from app.models import AppSetting, TidyProposal, User
-from app.tidy import kinds
+from app.tidy import kinds, progress
 
 log = logging.getLogger(__name__)
 
@@ -105,8 +105,11 @@ async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | No
                     if kind == "version":
                         query = query.where(kinds.recording_peer().not_in(pending))
                 ids = list((await s.execute(query.order_by(TidyProposal.id))).scalars())
+            await progress.more(len(ids))
             for proposal_id in ids:
-                done += await _accept(proposal_id, actor, run_id)
+                got = await _accept(proposal_id, actor, run_id)
+                done += got
+                await progress.tick(area=area if got else None)
     return done
 
 

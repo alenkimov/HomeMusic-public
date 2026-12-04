@@ -129,6 +129,15 @@ async def test_lastfm_error_is_source_down(lastfm, respx_mock: respx.MockRouter)
         await sources.lastfm_similar_tracks("Кино", "Группа крови")
 
 
+async def test_a_method_last_fm_refuses_is_asked_once_not_again_and_again(lastfm, respx_mock: respx.MockRouter) -> None:
+    route = respx_mock.get(LASTFM).respond(403, json={"error": 33, "message": "Pro Required"})
+
+    for _ in range(2):
+        with pytest.raises(SourceDown, match="Pro Required"):
+            await sources.lastfm_similar_tracks("Кино", f"Песня {_}")
+    assert route.call_count == 1  # no retry of the refusal, and the method not asked again today
+
+
 async def test_lastfm_similar_artists_and_tags(lastfm, respx_mock: respx.MockRouter) -> None:
     def answer(request: httpx.Request) -> httpx.Response:
         method = request.url.params["method"]

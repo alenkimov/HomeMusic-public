@@ -111,8 +111,11 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
             have.setdefault(track_id, {})[tid] = auto
         gone = {(t, g) for t, g in (await s.execute(
             select(TagRemoved.track_id, TagRemoved.tag_id).where(TagRemoved.track_id.in_(part)))).all()}
+        # the tracks of the part still there — a track joined into another meanwhile («Наведение порядка» going on)
+        # is gone — and held there until this is written, as a tag of one holds it anyway
+        there = set(await s.scalars(select(Track.id).where(Track.id.in_(part)).with_for_update(key_share=True)))
         add, drop = [], []
-        for track_id in part:
+        for track_id in (t for t in part if t in there):
             mine = have.get(track_id, {})
             add += [{"track_id": track_id, "tag_id": tid, "auto": True} for tid in want[track_id]
                     if tid not in mine and (track_id, tid) not in gone]

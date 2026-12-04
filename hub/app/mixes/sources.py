@@ -15,10 +15,10 @@ from typing import Any
 import httpx
 
 from app import integrations
-from app.catalog.cache import cached
+from app.catalog.cache import cache_get, cache_set, cached
 from app.config import get_settings
 from app.db import session_scope
-from app.net import RateLimiter, make_client, request_with_backoff
+from app.net import RETRY_STATUSES, RateLimiter, make_client, request_with_backoff
 from app.providers.ytdlp import (
     YTM_API_URL,
     YTM_SONGS_PARAMS,
@@ -158,25 +158,44 @@ async def lastfm_configured() -> bool:
         return await integrations.lastfm_connection(s) is not None
 
 
+# Last.fm's refusal of a method for the key: not asked again for a day. Its 403 is always one — a key wrong or
+# suspended, a method only Pro keys may call («Pro Required», 33, `track.getSimilar` since 2026-12) — never a
+# passing failure to try again in a second
+LASTFM_REFUSED_TTL_S = 86400
+_LASTFM_RETRY = RETRY_STATUSES - {403}
+
+
+def _lastfm_refused_key(method: str, key: str) -> str:
+    return f"lfm:refused:{method}:{hashlib.sha256(key.encode()).hexdigest()[:12]}"
+
+
 async def _lastfm(method: str, *, key: str | None = None, **params: Any) -> dict[str, Any]:
-    """One call; an unknown artist/track (`error` 6) is an empty answer, other errors are `SourceDown`."""
+    """One call; an unknown artist/track (`error` 6) is an empty answer, other errors are `SourceDown`. A method
+    Last.fm refused (403) is not asked again for a day."""
     global _lastfm_limiter
     if _lastfm_limiter is None:
         _lastfm_limiter = RateLimiter(LASTFM_RATE)
     key = key if key is not None else await integrations.lastfm_key()
     if not key:
         raise SourceDown("Last.fm не подключён")
+    refused_key = _lastfm_refused_key(method, key)
+    if refused := await cache_get(refused_key):
+        raise SourceDown(f"Last.fm {method}: {refused}")
     q = {"method": method, "api_key": key, "format": "json", "autocorrect": 1, **params}
     try:
         async with make_client(timeout=20) as c:
-            r = await request_with_backoff(c, "GET", LASTFM_URL, limiter=_lastfm_limiter, params=q, retries=2)
+            r = await request_with_backoff(c, "GET", LASTFM_URL, limiter=_lastfm_limiter, params=q, retries=2,
+                                           retry_statuses=_LASTFM_RETRY)
         body = r.json()
     except (httpx.HTTPError, ValueError):
         raise SourceDown("Last.fm не ответил") from None
     if isinstance(body, dict) and body.get("error"):
         if body["error"] == 6:  # not found
             return {}
-        raise SourceDown(f"Last.fm {method}: {body.get('message')} ({body['error']})")
+        why = f"{body.get('message')} ({body['error']})"
+        if r.status_code == 403:
+            await cache_set(refused_key, why, LASTFM_REFUSED_TTL_S)
+        raise SourceDown(f"Last.fm {method}: {why}")
     return body if isinstance(body, dict) else {}
 
 

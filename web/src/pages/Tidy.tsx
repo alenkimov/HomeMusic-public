@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type TidyDecision } from '../api/client';
-import type { ImportSource, TidyOverviewOut, TidyProposalOut, TidyProposalSection, TidySectionId, TrackOut } from '../api/types';
+import type { ImportSource, TidyOverviewOut, TidyProgressOut, TidyProposalOut, TidyProposalSection, TidySectionId, TrackOut } from '../api/types';
 import { TrackRow } from '../components/catalog';
 import { LyricsExcerpt } from '../components/LyricsExcerpt';
 import { ArtistAnswers } from '../components/ArtistNames';
@@ -9,11 +9,11 @@ import { catalogService } from '../components/CatalogSourceMarks';
 import { Icon } from '../components/Icon';
 import { ByMark, KIND_TITLE } from '../components/TidyMark';
 import { ServiceBadge, serviceName } from '../components/ServiceBadge';
-import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows, Segmented, cx } from '../components/ui';
+import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, ProgressBar, SkeletonRows, Segmented, Spinner, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
-import { fmtDuration, fmtWhen, plural, tracksWord } from '../lib/format';
+import { fmtDuration, fmtWhen, parseTime, plural, tracksWord } from '../lib/format';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
-import { useAsync, useWindowEvent } from '../lib/hooks';
+import { useAsync, useInterval, useWindowEvent } from '../lib/hooks';
 import { Link, albumPath, artistPath, goBack, navigate, useRoute } from '../lib/router';
 import { dropMark } from '../lib/tidyMarks';
 import { EDITED_EVENT } from '../lib/trackEdit';
@@ -51,6 +51,58 @@ function statusLine(o: TidyOverviewOut): string {
       ? `ИИ: лимит месяца исчерпан (${money(o.ai.spent_usd)} из ${money(o.ai.limit_usd)})`
       : `ИИ за месяц: ${money(o.ai.spent_usd)} из ${money(o.ai.limit_usd)}`;
   return `${checked} · ${ai}`;
+}
+
+/** A stretch of time in a few words: «меньше минуты», «12 мин», «1 ч 5 мин». */
+function span(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 1) return 'меньше минуты';
+  return minutes < 60 ? `${minutes} мин` : `${Math.floor(minutes / 60)} ч${minutes % 60 ? ` ${minutes % 60} мин` : ''}`;
+}
+
+const count = (n: number) => n.toLocaleString('ru-RU');
+
+/** The look-through going on, as it goes: its step, how much of the step is done (where that is known) and how long
+ * the rest will take, what it did by itself so far — sent by the worker as it changes (`tidy_progress`). */
+function TidyProgress({ o, onOver }: { o: TidyOverviewOut; onOver: () => void }) {
+  const [live, setLive] = useState<TidyProgressOut | null>(o.progress);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => setLive(o.progress), [o.progress]);
+  useInterval(() => setNow(Date.now()), 5_000);
+  useHubEvent('tidy_progress', (d) => {
+    if ('step' in d && d.step) setLive(d as TidyProgressOut);
+    else onOver();
+  });
+  if (!live) {
+    return <p className="flex items-center gap-2 pt-2 text-xs text-muted"><Spinner size={12} />Проверяю…</p>;
+  }
+  const total = live.total ?? 0;
+  const stepFor = live.step_started_at ? now - parseTime(live.step_started_at).getTime() : 0;
+  // the rest of the step at the pace it went so far: said once there is pace enough to tell
+  const left = total > live.done && live.done > 0 && stepFor > 20_000 ? (total - live.done) * (stepFor / live.done) : null;
+  return (
+    <section aria-label="Ход проверки" className="mt-2 max-w-xl rounded-2xl bg-surface px-4 py-3">
+      <p className="flex min-w-0 items-center gap-2 text-[14px]">
+        <Spinner size={14} className="shrink-0 text-accent" />
+        <span className="font-semibold">Проверка</span>
+        <span className="truncate text-muted">· шаг {live.step} из {live.steps} · {live.title}</span>
+      </p>
+      {total > 0 && <>
+        <ProgressBar value={live.done / total} className="mt-2.5" label={`${live.title}: ${live.done} из ${total}`} />
+        <p className="mt-1 text-xs tabular-nums text-muted">{count(live.done)} из {count(total)}</p>
+      </>}
+      {live.did.length > 0 && (
+        <p className="mt-1.5 text-xs">
+          <span className="text-muted">Сделано само: </span>
+          {live.did.map((x) => `${x.title} — ${count(x.count)}`).join(' · ')}
+        </p>
+      )}
+      <p className="mt-1.5 flex items-center gap-2 text-xs text-muted">
+        <span className="tabular-nums">идёт {span(now - parseTime(live.started_at).getTime())}{left != null && ` · осталось ≈ ${span(left)}`}</span>
+        {live.did.length > 0 && <Link to="/tidy/journal" className="ml-auto font-semibold text-accent hover:underline">Журнал</Link>}
+      </p>
+    </section>
+  );
 }
 
 /** «Наведение порядка» (from «Меню»): what the Hub puts right in the library by itself, and what it asks. On top, what
@@ -118,7 +170,11 @@ export function TidyPage() {
               { value: 'waiting', label: 'Ждём данных' },
               { value: 'fixed', label: 'Исправлено' },
             ]} />
-            <p className="pt-2 text-xs text-muted">{statusLine(o)}</p>
+            {o.running ? <TidyProgress o={o} onOver={() => overview.reload(true)} />
+              : <p className="pt-2 text-xs text-muted">{statusLine(o)}</p>}
+            {o.reading_texts > 0 && (
+              <p className="pt-1 text-xs text-muted">Сверяю тексты с другими источниками · осталось {count(o.reading_texts)}</p>
+            )}
           </div>
           {view === 'waiting' && <WaitingForEvidence />}
           {view === 'fixed' && <TidyHistory applied />}

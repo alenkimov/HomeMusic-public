@@ -448,7 +448,15 @@ async def scan(s: AsyncSession, artist_ids: Iterable[int] | None = None) -> int:
         artist_ids = list(await s.scalars(select(ArtistRef.artist_id).join(
             ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref,
         ).distinct()))
-    return sum([await offer_for_artist(s, ident) for ident in artist_ids])
+    from app.tidy import progress
+
+    artist_ids = list(artist_ids)
+    await progress.more(len(artist_ids))
+    found = 0
+    for ident in artist_ids:
+        found += await offer_for_artist(s, ident)
+        await progress.tick()
+    return found
 
 
 async def now(s: AsyncSession, proposal: TidyProposal) -> dict | None:

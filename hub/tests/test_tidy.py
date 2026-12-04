@@ -986,3 +986,29 @@ async def test_the_nightly_look_through_queues_old_texts_to_be_read_against_thei
     (p,) = await _open(c, "lyrics")
     assert p["kind"] == "uncensor" and p["sure"]
     assert ("track", tid) not in {(w["kind"], w["id"]) for w in (await c.get("/api/tidy/waiting")).json()}
+
+
+async def test_a_look_through_tells_its_steps_and_what_it_did_as_it_goes(env, monkeypatch):
+    from app.events import bus
+    from app.tidy import progress
+
+    c = env["client"]
+    await _add(artist="Jin", title="Kagerou Days (Official Video)")
+    sent: list[dict] = []
+    real = bus.broadcast
+
+    def broadcast(event, data):
+        if event == progress.EVENT:
+            sent.append(dict(data))
+        real(event, data)
+
+    monkeypatch.setattr(bus, "broadcast", broadcast)
+    monkeypatch.setattr(progress, "FLUSH_S", 0.0)
+    await _scan(auto=True)
+    steps = [x["key"] for x in sent if x]
+    assert steps[0] == "titles" and steps[-1] == "attach"
+    assert [k for k, _ in progress.STEPS] == list(dict.fromkeys(steps))  # every step, in its order
+    assert any(x.get("did") == [{"id": "titles", "title": "Лишнее в названиях", "count": 1}] for x in sent)
+    assert sent[-1] == {}  # over: the page puts the summary back
+    o = (await c.get("/api/tidy")).json()
+    assert o["progress"] is None and o["reading_texts"] == 0

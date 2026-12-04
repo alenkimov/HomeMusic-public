@@ -11,7 +11,7 @@ from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import enqueue, handler, notify_after_commit
 from app.models import Job, Track
-from app.tidy import ai, autopilot, kinds, scan
+from app.tidy import ai, autopilot, kinds, progress, scan
 
 JOB = "tidy_recording"
 
@@ -69,10 +69,16 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
         budget = await ai.Budget.of_month(s) if ai.available() else None
     on = {area for area, level in trust.levels.items() if level != "off"}
 
+    async def step(key: str) -> None:  # the whole library's look-through: how far it has got
+        if scope is None:
+            await progress.step(key)
+
+    await step("titles")
     if "titles" in on:
         async with session_scope() as s:
             result.found += await scan._titles(s, track_id)
         await apply("titles")
+    await step("artists")
     if scope is None and on & {"artists", "doubles"}:
         from app.library import acoustic
 
@@ -85,11 +91,13 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
         async with session_scope() as s:
             result.found += await scan._artists(s, budget)
         await apply("artists")
+    await step("cyrillic")
     if budget is not None and "cyrillic" in on:
         async with session_scope() as s:
             result.found += await scan._cyrillic(s, budget, track_id)
         await apply("cyrillic")
 
+    await step("doubles")
     if on & {"doubles", "versions"}:
         async with session_scope() as s:
             result.dropped += await kinds.drop_stale(s, section="versions", track_ids=scope)
@@ -97,6 +105,7 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
         async with session_scope() as s:
             result.found += await scan._doubles(s, track_id, related_ids=affected)
         await apply("doubles")
+    await step("versions")
     if "versions" in on:
         focus = [track_id]
         if track_id is not None and result.done:
@@ -113,6 +122,7 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
                 affected.update(await kinds.lyrics_waiting(s, set(focus)))
         await apply("versions", set(focus) if scope is not None else None)
 
+    await step("lyrics")
     if "lyrics" in on:
         async with session_scope() as s:
             result.dropped += await kinds.drop_stale(s, section="lyrics", track_ids=affected)
