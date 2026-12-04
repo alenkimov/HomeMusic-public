@@ -596,7 +596,8 @@ type StartOptions = {
   claim?: ManualClaim; list?: ListStart;
 };
 type MediaSource = ReturnType<typeof sourceOf>;
-let pendingPlayback: { deck: HTMLAudioElement; controller: AbortController; claim?: ManualClaim } | null = null;
+// the track asked for that is being opened while the one before plays on; `queue` and `index`: its place
+let pendingPlayback: { deck: HTMLAudioElement; controller: AbortController; claim?: ManualClaim; queue: readonly ListenTrack[]; index: number } | null = null;
 
 function sourceOf(track: ListenTrack, context: string) {
   const online = hubReachable();
@@ -646,7 +647,7 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
   const a = standby ??= makeAudio();
   const controller = new AbortController();
   const { signal } = controller;
-  pendingPlayback = { deck: a, controller, claim: options.claim };
+  pendingPlayback = { deck: a, controller, claim: options.claim, queue, index };
   set({ pending: { track, context } });
   if (options.claim) renderManualQueue();
   const sameQueue = !options.list && queue === state.queue;
@@ -1597,8 +1598,14 @@ function advance(auto: boolean, wrap = true): boolean {
   return nextAutomatic(auto, wrap);
 }
 
+/** Where ⏭ and ⏮ go from: the track asked for and still being opened (pressed twice, each goes one further), else
+ * the one that plays. */
+function stepFrom(): number {
+  return pendingPlayback && pendingPlayback.queue === state.queue && !pendingPlayback.claim ? pendingPlayback.index : state.index;
+}
+
 function nextAutomatic(auto: boolean, wrap: boolean): boolean {
-  const after = ahead(state.index);
+  const after = ahead(stepFrom());
   if (after < state.queue.length) start(state.queue, after, { auto });
   else if (wrap && state.repeat === 'all' && state.track && !onWave()) {
     const first = state.queue.findIndex((track) => !track.queued && !passed(track));
@@ -1622,9 +1629,12 @@ function ahead(from: number, step: 1 | -1 = 1): number {
   return i;
 }
 
-/** ⏮: back to the start of the track, or (near its start) the previous track. */
+/** ⏮: back to the start of the track, or (near its start) the previous track. Pressed again while the track it went
+ * to is still being opened: the one before that (what plays meanwhile is no start to go back to). */
 export function prev() {
-  if (hasPrev(state) && ahead(state.index, -1) >= 0 && (state.position < RESTART_AFTER_S || state.phase === 'error')) start(state.queue, ahead(state.index, -1));
+  const from = stepFrom();
+  const opening = from !== state.index;
+  if (from > 0 && ahead(from, -1) >= 0 && (opening || state.position < RESTART_AFTER_S || state.phase === 'error')) start(state.queue, ahead(from, -1));
   else if (state.track) {
     cancelPendingPlayback();
     seek(0);
