@@ -101,8 +101,11 @@ _TASKS: dict[str, dict[str, Any]] = {
             "Cyrillic: «Mikhail Krug» is «Михаил Круг», «Gruppa krovi» by Кино is «Группа крови», «Kino» is «Кино». "
             "Give the spelling the artist themselves use. Leave out names that are officially written in Latin "
             "letters even by Russian artists (Markul, Oxxxymiron, Miyagi, SLAVA MARLOW, Pharaoh, MORGENSHTERN, "
-            "Tesla Boy), English or other foreign words and names, and anything you do not recognise. A track's or "
-            "an album's context says whose it is."
+            "Tesla Boy), English or other foreign words and names, and an artist you do not recognise. A track's or "
+            "an album's name you need not know: if its words are Russian words written in Latin letters (read them "
+            "aloud: «Novogodnyaya kolybelnaya» is «Новогодняя колыбельная», «Pomnish» is «Помнишь»), write them in "
+            "Cyrillic; an English word, a brand or a name stays as it is («Sport», «Million», «Niagara»). Its artist "
+            "and, for a track, the first lines of its `lyrics` say in what language it is sung."
         ),
         "fields": {"name": {"type": "string", "description": "the name in Cyrillic, as the artist writes it"}},
     },

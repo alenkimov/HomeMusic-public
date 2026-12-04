@@ -1012,3 +1012,48 @@ async def test_a_look_through_tells_its_steps_and_what_it_did_as_it_goes(env, mo
     assert sent[-1] == {}  # over: the page puts the summary back
     o = (await c.get("/api/tidy")).json()
     assert o["progress"] is None and o["reading_texts"] == 0
+
+
+async def test_a_track_s_name_a_catalog_writes_in_cyrillic_is_put_so_with_no_ai(env):
+    """«Novogodnyaya kolybelnaya» of Смешарики: Deezer, whose recording the track is, writes «Новогодняя колыбельная».
+    A catalog's name of another reading is no proposal (a film's name in brackets after an English one)."""
+    from app.catalog.cache import cache_set
+    from app.db import session_scope
+    from app.models import TrackCatalogRef
+
+    c = env["client"]
+    lullaby = await _add(artist="Смешарики", title="Novogodnyaya kolybelnaya")
+    english = await _add(artist="Смешарики", title="Only Time")
+    async with session_scope() as s:
+        s.add(TrackCatalogRef(ref="dz:1537544742", track_id=lullaby))
+        s.add(TrackCatalogRef(ref="dz:42", track_id=english))
+    await cache_set("dz:track:1537544742", {"title": "Новогодняя колыбельная"}, 3600)
+    await cache_set("dz:track:42", {"title": "Only Time (из фильма «Сладкий ноябрь»)"}, 3600)
+    await _scan()  # the AI is not set up
+    [p] = [p for p in await _open(c, "names") if p["kind"] == "cyrillic"]
+    assert (p["subject_id"], p["to"], p["by"], p["sure"]) == (lullaby, "Новогодняя колыбельная", "rule", True)
+    assert p["why"] == "Так пишет каталог: «Новогодняя колыбельная»"
+
+
+async def test_the_ai_is_shown_what_a_track_is_sung_in(env, monkeypatch):
+    import json
+
+    from app.ai.llm import LLMClient, LLMUsage
+    from app.db import session_scope
+    from app.models import Lyrics
+    from app.tidy import ai
+
+    tid = await _add(artist="Кто-то", title="Pomnish")
+    async with session_scope() as s:
+        s.add(Lyrics(track_id=tid, kind="plain", source="lrclib", plain="x", search_text="помнишь, как мы\nshine bright\nшли домой"))
+    asked: list[dict] = []
+
+    async def call_tool(self, *, user_content, **kw):
+        asked.extend(json.loads(user_content.split("Items:\n", 1)[1]))
+        return {"items": []}, LLMUsage()
+
+    monkeypatch.setattr(ai, "available", lambda: True)
+    monkeypatch.setattr(LLMClient, "call_tool", call_tool)
+    await _scan()
+    [q] = [q for q in asked if q.get("type") == "track"]
+    assert q["lyrics"] == ["помнишь, как мы", "шли домой"]

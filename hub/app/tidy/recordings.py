@@ -92,7 +92,7 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
             result.found += await scan._artists(s, budget)
         await apply("artists")
     await step("cyrillic")
-    if budget is not None and "cyrillic" in on:
+    if "cyrillic" in on:  # what a catalog writes in Cyrillic needs no AI
         async with session_scope() as s:
             result.found += await scan._cyrillic(s, budget, track_id)
         await apply("cyrillic")
