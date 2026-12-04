@@ -39,9 +39,25 @@ function report() {
     },
     slow,
   };
+  const json = JSON.stringify(body);
+  // a beacon goes even as the page is put away
+  if (navigator.sendBeacon?.('/api/system/client-startup', new Blob([json], { type: 'application/json' }))) return;
   void hubFetch('/api/system/client-startup', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'include',
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: json, credentials: 'include',
   }).catch(() => {});
 }
 
-if (__HM_BUILD__ !== 'dev') window.setTimeout(report, REPORT_AFTER_MS);
+let sent = false;
+function once() {
+  if (sent) return;
+  sent = true;
+  report();
+}
+
+// after the first seconds, or when the app is put away sooner (a phone stops a page's timers in the background:
+// an app closed in ten seconds never told)
+if (__HM_BUILD__ !== 'dev') {
+  window.setTimeout(once, REPORT_AFTER_MS);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') once(); });
+  window.addEventListener('pagehide', once);
+}

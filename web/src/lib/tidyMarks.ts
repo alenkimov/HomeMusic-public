@@ -60,12 +60,16 @@ export function useTidyMarks(on: MarkSubject | null | undefined, text = false): 
 /** Where a proposal is answered: its tab of «Наведение порядка», scrolled to it. */
 export const tidyPath = (p: TidyProposalOut) => `/tidy?tab=${p.tab}&p=${p.id}`;
 
+const QUIET_MS = 15_000;
+
 export function useTidyMarksSync(account: number | null | undefined) {
   useEffect(() => {
     if (account == null) return;
     let request: AbortController | undefined;
     let timer: number | undefined;
+    let loadedAt = 0;
     const load = () => {
+      loadedAt = Date.now();
       request?.abort();
       const controller = new AbortController();
       request = controller;
@@ -77,7 +81,15 @@ export function useTidyMarksSync(account: number | null | undefined) {
       window.clearTimeout(timer);
       timer = window.setTimeout(load, 300);
     };
-    const offTidy = hubEvents.on('tidy', refresh);
+    // the Hub's background work (a track checked, a discography looked through) says «checked» every few seconds while
+    // it goes: the marks are read again at most every `QUIET_MS` then — every open app asked for them each time, a
+    // heavy read three times every three seconds. An answer given (here or elsewhere) is shown at once.
+    const later = () => {
+      if (timer !== undefined && Date.now() - loadedAt < QUIET_MS) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { timer = undefined; load(); }, Math.max(300, loadedAt + QUIET_MS - Date.now()));
+    };
+    const offTidy = hubEvents.on('tidy', ({ kind }) => (kind === 'checked' ? later() : refresh()));
     const offLibrary = hubEvents.on('library', ({ kind }) => {
       if (kind === 'changed' || kind === 'imported') refresh();
     });
