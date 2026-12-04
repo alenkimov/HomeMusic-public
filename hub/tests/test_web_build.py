@@ -7,6 +7,8 @@ import os
 from types import SimpleNamespace
 
 from app.api import system
+from tests.test_flow import env as env  # the fixture
+from tests.test_flow import src_mp3 as src_mp3  # its file
 
 INDEX = '<!doctype html><html><head><meta charset="UTF-8" />\n    <meta name="hm-build" content="{id}" />\n</head></html>'
 
@@ -42,3 +44,15 @@ def test_healthz_reports_web_build(tmp_path, monkeypatch):
     monkeypatch.setattr(system, "get_settings", lambda: SimpleNamespace(static_dir=tmp_path))
     out = asyncio.run(system.healthz())
     assert out.ok and out.navidrome and out.web_build == "b1"
+
+
+async def test_how_long_the_app_took_to_open_is_written_to_the_log(env, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="app.api.system")
+    body = {"steps": {"script": 120, "app_on_screen": 5400, "worker": True, "page_from_device": False},
+            "slow": [["/assets/index.js", 300, 4800, 386000]]}
+    r = await env["client"].post("/api/system/client-startup", json=body)
+    assert r.status_code == 200, r.text
+    [line] = [x.getMessage() for x in caplog.records if x.getMessage().startswith("opened on")]
+    assert '"app_on_screen": 5400' in line and "/assets/index.js" in line

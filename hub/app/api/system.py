@@ -106,3 +106,22 @@ async def client_error(body: ClientErrorIn, request: Request, user: User = Depen
                 (request.headers.get("user-agent") or "")[:160], extra={"user_id": user.id})
     return {"ok": True}
 
+
+
+class ClientStartupIn(BaseModel):
+    """How long the app took to open on a device, by its steps (ms since the tap that opened it)."""
+
+    steps: dict[str, float | int | str | bool | None] = Field(default_factory=dict, max_length=40)
+    slow: list[list[float | int | str]] = Field(default_factory=list, max_length=12)  # [what, start, took, bytes]
+
+
+@router.post("/api/system/client-startup")
+async def client_startup(body: ClientStartupIn, request: Request, user: User = Depends(current_user)) -> dict:
+    """Written to the Hub's log, as a client error is: what a phone shows that a computer does not (the app opening
+    slowly there), read with `scripts/diag.py logs --contains "opened on"`. Nothing else is done with it."""
+    import json
+
+    log.info("opened on %s: %s | slow: %s | %s", user.nd_username, json.dumps(body.steps, ensure_ascii=False),
+             json.dumps(body.slow, ensure_ascii=False)[:1500], (request.headers.get("user-agent") or "")[:160],
+             extra={"user_id": user.id})
+    return {"ok": True}

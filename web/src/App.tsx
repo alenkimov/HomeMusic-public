@@ -1,4 +1,5 @@
 import { PageScrollbar } from './components/PageScrollbar';
+import { startupStep } from './lib/startup';
 import { useVersionLabelsSync } from './lib/versionLabels';
 import { useTidyMarksSync } from './lib/tidyMarks';
 import { setListeningAccount } from './lib/plays';
@@ -245,7 +246,10 @@ export function App() {
     setBootError(undefined);
     api
       .me()
-      .then(updateSession)
+      .then((next) => {
+        startupStep('hub_said_who');
+        updateSession(next);
+      })
       .catch((e) => {
         if (isAbort(e)) return;
         if (e instanceof ApiError && e.status === 401) updateSession(null);
@@ -258,8 +262,13 @@ export function App() {
   // whom this device knows: opened for them before the first paint, the Hub asked meanwhile
   useLayoutEffect(() => {
     const known = rememberedMe();
-    if (known) updateSession(known);
+    if (known) {
+      startupStep('opened_for_known');
+      updateSession(known);
+    }
   }, [updateSession]);
+  // the app on screen: its tabs, for somebody
+  useEffect(() => { if (me) startupStep('app_on_screen'); }, [me]);
   useEffect(boot, [boot]);
 
   useEffect(() => {

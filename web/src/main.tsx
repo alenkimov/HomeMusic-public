@@ -1,3 +1,4 @@
+import { startupStep } from './lib/startup';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
@@ -23,6 +24,7 @@ createRoot(document.getElementById('root')!).render(
 );
 
 startUpdateWatcher();
+startupStep('rendered');
 
 if ('serviceWorker' in navigator && (import.meta.env.PROD || import.meta.env.VITE_SW === '1')) {
   window.addEventListener('load', () => {
