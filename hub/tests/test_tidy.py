@@ -112,9 +112,12 @@ async def _read_lyric_sources() -> None:
 
 
 async def _open(c, section: str) -> list[dict]:
-    r = await c.get("/api/tidy/proposals", params={"section": section})
+    """The open questions of a section (`TidyProposal.section`: names, versions…), or of a tab of the page."""
+    from app.tidy import kinds
+
+    r = await c.get("/api/tidy/proposals", params={"tab": section} if section in kinds.TABS else {})
     assert r.status_code == 200, r.text
-    return r.json()
+    return [p for p in r.json() if section in kinds.TABS or p["section"] == section]
 
 
 async def test_a_name_is_put_right_written_down_and_taken_back(env):
@@ -127,7 +130,8 @@ async def test_a_name_is_put_right_written_down_and_taken_back(env):
     status = await _scan()
     assert status["ai"] == "off"
     ov = (await c.get("/api/tidy")).json()
-    assert {x["id"]: x["count"] for x in ov["sections"]}["names"] == 1 and ov["checked_at"]
+    tracks = next(x for x in ov["sections"] if x["id"] == "tracks")  # a track's name: the tracks' tab, its names
+    assert [(f["id"], f["count"], f["sure"]) for f in tracks["fixes"]] == [("names", 1, 1)] and ov["checked_at"]
 
     (p,) = await _open(c, "names")
     assert (p["was"], p["to"], p["by"], p["sure"], p["subject_id"]) == ("Kagerou Days (Official Video)", "Kagerou Days", "rule", True, tid)
@@ -447,7 +451,7 @@ async def test_the_lines_of_a_text_that_are_not_the_song_are_dropped_and_come_ba
     assert (p["to"], p["show"]["lines"]) == ("Убрать 2 строки", ["Подписывайтесь: t.me/abc", "https://vk.com/x"])
     assert p["show"]["drop_at"] == [0, 2]  # the places the text's mark finds them by
     assert [m["id"] for m in (await c.get("/api/tidy/marks")).json()] == [p["id"]]
-    assert (await c.post("/api/tidy/accept-sure", json={"section": "lyrics"})).json() == {"accepted": 1, "failed": 0}
+    assert (await c.post("/api/tidy/accept-sure", json={"tab": "lyrics"})).json() == {"accepted": 1, "failed": 0}
     async with session_scope() as s:
         row = await s.get(Lyrics, tid)
         assert (row.plain, row.pinned) == ("I am a hero", True)
@@ -720,7 +724,7 @@ async def test_an_ai_guess_outside_the_censored_words_is_never_sure(env, monkeyp
     await _scan()
     (p,) = await _open(c, "lyrics")
     assert (p["by"], p["sure"]) == ("ai", False)
-    assert (await c.post("/api/tidy/accept-sure", json={"section": "lyrics"})).json()["accepted"] == 0
+    assert (await c.post("/api/tidy/accept-sure", json={"tab": "lyrics"})).json()["accepted"] == 0
 
 
 async def test_a_word_the_mask_tells_is_put_back_at_once_with_no_source_asked(env, monkeypatch):
@@ -1121,6 +1125,9 @@ async def test_an_artist_s_page_shows_the_name_proposed_for_them_until_it_is_ans
         await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=a.id, was={"name": "PERMSKY KRAY"},
                           to={"name": "ПЕРМСКИЙ КРАЙ"}, show={"what": "Исполнитель", "artist_id": a.id}, by="ai",
                           sure=False, why="Русская группа латиницей")
+    # an artist's name: the artists' tab of the page, its names
+    tabs = {x["id"]: [(f["id"], f["count"]) for f in x["fixes"]] for x in (await c.get("/api/tidy")).json()["sections"]}
+    assert tabs["artists"] == [("names", 1)] and tabs["tracks"] == []
     card = (await c.get("/api/artists/of", params={"name": "PERMSKY KRAY"})).json()
     proposed = card["proposed_name"]
     assert (proposed["name"], proposed["by"], proposed["why"]) == ("ПЕРМСКИЙ КРАЙ", "ai", "Русская группа латиницей")

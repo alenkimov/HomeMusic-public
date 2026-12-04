@@ -221,7 +221,7 @@ async def test_tidy_offers_only_clear_editions_and_merges_using_saved_releases(e
         assert await editions.offer_for_artist(s, who.id) == 3
         assert await editions.offer_for_artist(s, who.id) == 0
     c = env["client"]
-    r = await c.get("/api/tidy/proposals", params={"section": "albums"})
+    r = await c.get("/api/tidy/proposals", params={"tab": "albums"})
     assert r.status_code == 200, r.text
     proposed = {p["was"]: p for p in r.json()}
     assert set(proposed) == {"Album (Deluxe Edition)", "Song Sped Up", "Song (Slowed + Reverb)"}
@@ -275,7 +275,7 @@ async def test_tidy_attaches_singles_and_remixes_to_original_album(env, monkeypa
         root = (await registry.by_address(s, album.ref)).id
     monkeypatch.setattr(svc, "spotify", None)
     client = env["client"]
-    proposals = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    proposals = (await client.get("/api/tidy/proposals", params={"tab": "albums"})).json()
     assert {p["was"] for p in proposals} == {single.title, bundle.title}
     for proposal in proposals:
         assert proposal["show"]["attachment"] and proposal["show"]["target_edition"]["id"] == root
@@ -357,7 +357,7 @@ async def test_tidy_automatically_attaches_confirmed_recordings_and_keeps_manual
     assert (await scan.run())["done"] == 1
     after = (await client.get("/api/tidy/journal")).json()
     assert after[0]["was"] == "One (Slowed)" and len(after) == len(journal) + 1
-    open_items = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    open_items = (await client.get("/api/tidy/proposals", params={"tab": "albums"})).json()
     assert {row["was"] for row in open_items} == {single.title, conflicting.title}
     assert all(not row["sure"] for row in open_items)
     # matched by name and length alone, its Spotify recordings' codes would prove it: it waits for them, not for a
@@ -548,13 +548,13 @@ async def test_album_questions_reconcile_provider_copies_and_count_one_question_
     c = env["client"]
     overview = await c.get("/api/tidy")
     assert next(row for row in overview.json()["sections"] if row["id"] == "albums")["count"] == 1
-    proposals = (await c.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    proposals = (await c.get("/api/tidy/proposals", params={"tab": "albums"})).json()
     assert {row["show"]["target_edition"]["id"] for row in proposals} == {primary}
     assert {row["show"]["source_edition"]["tracks"] for row in proposals} == {3, 10}
     assert all(len(row["show"]["target_edition"]["links"]) == 2 for row in proposals)
-    one_card = await c.get("/api/tidy/proposals", params={"section": "albums", "limit": 1})
+    one_card = await c.get("/api/tidy/proposals", params={"tab": "albums", "limit": 1})
     assert one_card.json() == proposals
-    next_page = await c.get("/api/tidy/proposals", params={"section": "albums", "limit": 1, "offset": 1})
+    next_page = await c.get("/api/tidy/proposals", params={"tab": "albums", "limit": 1, "offset": 1})
     assert next_page.json() == []
 
 
@@ -586,14 +586,14 @@ async def test_attachment_is_proved_by_any_catalog_copy_and_asks_a_person_when_s
         other_id = proposals["Other"].id
 
     client = env["client"]
-    asked = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    asked = (await client.get("/api/tidy/proposals", params={"tab": "albums"})).json()
     assert other_id not in {p["id"] for p in asked}
     await cache_set(release_links.no_code_key(waits.tracks[0].ref), True, 3600)
     async with session_scope() as s:
         await editions.recheck_attachments(s, who.id, {(await registry.by_address(s, waits.ref)).id})
         p = await s.get_one(TidyProposal, other_id)
         assert p.state == "open" and not p.sure and not p.show_json["spotify_isrc_refs"]
-    asked = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
+    asked = (await client.get("/api/tidy/proposals", params={"tab": "albums"})).json()
     assert other_id in {p["id"] for p in asked}
 
 

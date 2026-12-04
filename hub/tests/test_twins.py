@@ -88,7 +88,7 @@ async def test_a_twin_is_found_joined_with_its_music_and_parted_again(env, monke
     case = p["show"]["case"]
     assert [(a["source"]["id"], a["target"]["id"]) for a in case["albums"]] == [(x["album2"], x["album"])]
     assert [(t["gone"]["id"], t["keep"]["id"]) for t in case["tracks"]] == [(x["orl2"], x["orl"])]
-    assert not await _open(c, "artists")  # the plain question of the two is the case's
+    assert [p["kind"] for p in await _open(c, "artists")] == ["twin"]  # the plain question of the two is the case's
 
     r = await c.post(f"/api/tidy/proposals/{p['id']}/accept", json={"skip": []})
     assert r.status_code == 200, r.text

@@ -542,7 +542,7 @@ async def test_review_from_playlists_and_liked_survives_reload(env):
         return next(x for x in r.json()[key] if x["title"] == title)
 
     # the doubt is a question of «Наведение порядка» (`test_a_transfers_doubt_is_a_question_of_tidy`)
-    (p,) = (await c.get("/api/tidy/proposals", params={"section": "imports"})).json()
+    (p,) = (await c.get("/api/tidy/proposals", params={"fix": "imports"})).json()
     assert p["show"]["source"] == "yandex" and p["show"]["duration_s"] == 255
     assert (await c.post(f"/api/tidy/proposals/{p['id']}/accept")).status_code == 200
     assert all(row["match"] == "probable" for row in await items(c, imp, match="probable"))
@@ -1009,11 +1009,12 @@ async def test_a_transfers_doubt_is_a_question_of_tidy(env):
         for row in rows:
             row.match = "probable"
 
-    r = await c.get("/api/tidy/proposals", params={"section": "imports"})
+    r = await c.get("/api/tidy/proposals", params={"fix": "imports"})
     assert r.status_code == 200, r.text
     (p,) = r.json()
     assert p["kind"] == "import_match" and p["show"]["source"] == "yandex" and p["show"]["title"] == KROVI["title"]
-    assert next(x for x in (await c.get("/api/tidy")).json()["sections"] if x["id"] == "imports")["count"] == 1
+    tracks = next(x for x in (await c.get("/api/tidy")).json()["sections"] if x["id"] == "tracks")
+    assert {f["id"]: f["count"] for f in tracks["fixes"]}["imports"] == 1 == tracks["count"]
     assert [m["id"] for m in (await c.get("/api/tidy/marks")).json() if m["kind"] == "import_match"] == [p["id"]]
 
     r = await c.post(f"/api/tidy/proposals/{p['id']}/accept")  # «Совпадает»
@@ -1022,7 +1023,7 @@ async def test_a_transfers_doubt_is_a_question_of_tidy(env):
         got = (await s.scalars(select(ImportItem).where(ImportItem.import_id == imp["id"], ImportItem.external_id == "1",
                                                         ImportItem.track_id.is_not(None)))).all()
         assert got and all((x.raw_json or {}).get("match_reviewed") for x in got)
-    assert (await c.get("/api/tidy/proposals", params={"section": "imports"})).json() == []
+    assert (await c.get("/api/tidy/proposals", params={"fix": "imports"})).json() == []
     # taken back: a question again
     assert (await c.post(f"/api/tidy/proposals/{p['id']}/review")).json()["state"] == "open"
     async with session_scope() as s:
@@ -1037,7 +1038,7 @@ async def test_a_transfers_doubt_is_a_question_of_tidy(env):
     async with session_scope() as s:
         owner = (await s.get(Import, imp["id"])).user_id
         assert await review.acknowledge(s, owner, got[0].id)
-    assert (await c.get("/api/tidy/proposals", params={"section": "imports"})).json() == []
+    assert (await c.get("/api/tidy/proposals", params={"fix": "imports"})).json() == []
 
 
 async def test_rejecting_a_transfer_match_separates_its_recording(env):
@@ -1059,7 +1060,7 @@ async def test_rejecting_a_transfer_match_separates_its_recording(env):
         item.match = "probable"
     pid = next(p["id"] for p in (await client.get("/api/playlists")).json() if p["name"] == "Дорога")
     before = (await client.get(f"/api/playlists/{pid}")).json()["tracks"]
-    proposal, = (await client.get("/api/tidy/proposals", params={"section": "imports"})).json()
+    proposal, = (await client.get("/api/tidy/proposals", params={"fix": "imports"})).json()
     result = await client.post(f"/api/tidy/proposals/{proposal['id']}/reject")
     assert result.status_code == 200, result.text
     new = result.json()["show"]["separated_track_id"]

@@ -570,7 +570,7 @@ async def test_the_ai_says_a_tail_with_no_word_of_a_version_is_the_version(env, 
         assert ((await s.get(Track, tid)).version, (await s.get(Track, other)).version) == ("Night", None)
     labels = {x["track_id"]: x["label"] for x in (await c.get("/api/library/version-labels")).json()}
     assert labels[tid] == "Night"
-    assert [p for p in (await c.get("/api/tidy/proposals", params={"section": "versions"})).json() if p["kind"] == "vtail"] == []
+    assert [p for p in (await c.get("/api/tidy/proposals", params={"fix": "versions"})).json() if p["kind"] == "vtail"] == []
     (p,) = [p for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "vtail"]
     assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
     async with session_scope() as s:

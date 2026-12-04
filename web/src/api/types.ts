@@ -1934,16 +1934,27 @@ export interface DownloadsOverviewOut {
 
 // --- «Наведение порядка» (hub/app/api/tidy.py) ------------------------------------------------------------------
 
-export type TidySectionId = 'names' | 'twins' | 'versions' | 'artists' | 'albums' | 'lyrics' | 'imports';
-export type TidyProposalSection = TidySectionId;
+/** What a proposal may not be asked of its subject twice at a time with (`hub/app/tidy/kinds.py` `section`). */
+export type TidyProposalSection = 'names' | 'twins' | 'versions' | 'artists' | 'albums' | 'lyrics' | 'imports';
+/** A tab of the page: what the questions are about. */
+export type TidyTab = 'artists' | 'albums' | 'tracks' | 'lyrics';
+
+/** What is to be done, within a tab (`kinds.FIXES`): «Названия», «Дубли», «Импорт»… */
+export interface TidyFixOut {
+  id: string;
+  title: string;
+  count: number;
+  sure: number;
+}
 
 export interface TidySectionOut {
-  id: TidySectionId;
+  id: TidyTab;
   title: string;
   /** waiting for an answer */
   count: number;
   /** of them, found by a rule or by a sure AI: «Принять уверенные» */
   sure: number;
+  fixes: TidyFixOut[];
 }
 
 /** How far the look-through going on has got: its step, how much of it is done, what it did by itself so far. */
@@ -2110,6 +2121,10 @@ export interface TidyProposalOut {
   id: number;
   kind: 'title' | 'cyrillic' | 'version' | 'double' | 'listen' | 'artist' | 'twin' | 'profile' | 'vtail' | 'lyrics' | 'uncensor' | 'import_match' | 'album_edition';
   section: TidyProposalSection;
+  /** what it is about: its tab of the page */
+  tab: TidyTab;
+  /** what is to be done of it: its chip in the tab */
+  fix: string;
   subject_type: 'track' | 'album' | 'artist' | 'release';
   subject_id: number;
   was: string;

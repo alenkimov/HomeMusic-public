@@ -124,7 +124,7 @@ import type {
   TidyAlbumEvidence,
   TidyProposalOut,
   TidyWaitingOut,
-  TidyProposalSection,
+  TidyTab,
   TidyRunOut,
   TidyTrustOut,
   TrackAlbumChoice,
@@ -662,8 +662,8 @@ export const api = {
   /** «Наведение порядка»: the sections and what waits in each, the last look-through, the AI's month. */
   tidy: (signal?: AbortSignal) => request<TidyOverviewOut>('GET', '/api/tidy', { signal }),
   /** what waits for an answer: in the section, or in all of them (`null`: «Вопросы») */
-  tidyProposals: (section: TidyProposalSection | null, page: { offset?: number; limit: number; focus: number | null }, signal?: AbortSignal) =>
-    request<TidyProposalOut[]>('GET', withQuery('/api/tidy/proposals', { section: section ?? undefined, ...page, focus: page.focus ?? undefined }), { signal }),
+  tidyProposals: (at: { tab: TidyTab | null; fix: string | null }, page: { offset?: number; limit: number; focus: number | null }, signal?: AbortSignal) =>
+    request<TidyProposalOut[]>('GET', withQuery('/api/tidy/proposals', { tab: at.tab ?? undefined, fix: at.fix ?? undefined, ...page, focus: page.focus ?? undefined }), { signal }),
   /** «Доверие»: by area, done by itself / asked about / not looked for */
   tidyTrust: (signal?: AbortSignal) => request<TidyTrustOut>('GET', '/api/tidy/trust', { signal }),
   tidySetTrust: (body: { levels: Record<string, TidyLevel> }) =>
@@ -686,8 +686,8 @@ export const api = {
     if (result.kind === 'album_edition') invalidateAlbumPages();
     return result;
   },
-  tidyAcceptSure: (section: TidyProposalSection) =>
-    request<{ accepted: number; failed: number }>('POST', '/api/tidy/accept-sure', { json: { section } }),
+  tidyAcceptSure: (tab: TidyTab, fix: string | null) =>
+    request<{ accepted: number; failed: number }>('POST', '/api/tidy/accept-sure', { json: { tab, fix } }),
   tidyScan: () => request<TidyOverviewOut>('POST', '/api/tidy/scan'),
   splitAlbums: (signal?: AbortSignal) => request<SplitAlbums[]>('GET', '/api/library/albums/split', { signal }),
   /** «Это разные альбомы» / and back: the group is (not) offered for joining. */

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type TidyDecision } from '../api/client';
-import type { ImportSource, TidyOverviewOut, TidyProgressOut, TidyProposalOut, TidyProposalSection, TidySectionId, TrackOut } from '../api/types';
+import type { ImportSource, TidyOverviewOut, TidyProgressOut, TidyProposalOut, TidyTab, TrackOut } from '../api/types';
 import { TrackRow } from '../components/catalog';
 import { LyricsExcerpt } from '../components/LyricsExcerpt';
 import { ArtistAnswers } from '../components/ArtistNames';
@@ -23,22 +23,32 @@ import { ListenCard, ReplaceComparedFile } from './ListenCase';
 import { AlbumEvidencePanel, WaitingForEvidence } from './TidyEvidence';
 import { TwinCard } from './TwinCase';
 
-const SECTIONS: TidySectionId[] = ['names', 'twins', 'versions', 'artists', 'albums', 'lyrics', 'imports'];
-const isSection = (x: string | null): x is TidySectionId => !!x && (SECTIONS as string[]).includes(x);
-/** a tab of the page: one section, or every question at once */
-type Tab = TidySectionId | 'all';
+const TABS: TidyTab[] = ['artists', 'albums', 'tracks', 'lyrics'];
+/** the tabs of before, in links kept somewhere: what each is about now */
+const WAS: Record<string, TidyTab> = { names: 'tracks', twins: 'artists', versions: 'tracks', imports: 'tracks' };
+const tabOf = (x: string | null): TidyTab | null =>
+  x && (TABS as string[]).includes(x) ? x as TidyTab : x && WAS[x] ? WAS[x] : null;
+/** a tab of the page: what the questions are about, or every question at once */
+type Tab = TidyTab | 'all';
 type View = 'decide' | 'waiting' | 'fixed';
 
-/** What a section looks for, in a line under its tabs. */
-const ABOUT: Record<Tab, string> = {
-  all: '',
-  names: 'Лишнее в названиях — «(Official Video)», «[Lyrics]», имя исполнителя — и русские названия, записанные латиницей.',
-  twins: 'Один человек под двумя именами — с его альбомами и треками. Объединяется всё сразу, по порядку: исполнитель, альбомы, треки. Что не нужно — снимите галочку.',
-  versions: 'Другие записи той же песни (Sped Up, Live, Remix…) — связать с оригиналом как версии. Одна запись дважды — объединить в один трек с лучшим файлом.',
-  artists: 'Один исполнитель под разными написаниями — объединить. Прежние написания останутся: по ним тоже найдётся.',
-  albums: 'Издания одного альбома, его синглы и релизы с ремиксами.',
+/** What a tab's questions are, in a line under its chips; what a chip's are, when one is picked. */
+const ABOUT: Record<TidyTab, string> = {
+  artists: 'Один исполнитель под разными написаниями или под двумя именами — с его альбомами и треками; русское имя, записанное латиницей; пустые страницы каталогов.',
+  albums: 'Издания одного альбома, его синглы и релизы с ремиксами; альбом, разбитый на части; название альбома.',
+  tracks: 'Лишнее в названиях и русские названия латиницей; другие записи той же песни (Sped Up, Live, Remix…); одна запись дважды; песни ваших импортов, для которых нашёлся похожий трек.',
   lyrics: 'Строки текста, которые не поются (ссылки, призывы подписаться, реклама), и слова, скрытые цензурой: «б***ь», «[цензура]».',
+};
+const FIX_ABOUT: Record<string, string> = {
+  twins: 'Один человек под двумя именами — с его альбомами и треками. Объединяется всё сразу, по порядку: исполнитель, альбомы, треки. Что не нужно — снимите галочку.',
+  merge: 'Один исполнитель под разными написаниями — объединить. Прежние написания останутся: по ним тоже найдётся.',
+  names: 'Лишнее в названиях — «(Official Video)», «[Lyrics]», имя исполнителя — и русские названия, записанные латиницей.',
+  versions: 'Другие записи той же песни (Sped Up, Live, Remix…) — связать с оригиналом как версии.',
+  doubles: 'Одна запись дважды — объединить в один трек с лучшим файлом. Звучат похоже, но не наверняка — послушайте.',
   imports: 'Песни ваших импортов, для которых нашёлся похожий трек, но не наверняка: та ли это песня — «Совпадает», если нет — найти другой файл.',
+  editions: 'Издания одного альбома, его синглы и релизы с ремиксами.',
+  lines: 'Строки текста, которые не поются: ссылки, призывы подписаться, реклама, титры.',
+  censored: 'Слова, скрытые цензурой: «б***ь», «[цензура]».',
 };
 
 /** The AI's month and the last look-through, in a line. */
@@ -107,11 +117,12 @@ function TidyProgress({ o, onOver }: { o: TidyOverviewOut; onOver: () => void })
 
 /** «Наведение порядка» (from «Меню»): what the Hub puts right in the library by itself, and what it asks. On top, what
  * was done by itself this week (to «Журнал», where it is taken back) and what waits for an answer; then the questions —
- * all at once, or a section's. «Доверие» says what is done by itself, asked or not looked for. The admins start a
+ * all at once, or a tab's — what they are about — and within it what is to be done. «Доверие» says what is done by itself, asked or not looked for. The admins start a
  * look-through by hand; it also runs every night. */
 export function TidyPage() {
   const route = useRoute();
   const asked = route.query.get('tab');
+  const fix = route.query.get('fix');
   // come from a mark on a page (`lib/tidyMarks`): that proposal, lit, and the way back
   const focus = Number(route.query.get('p')) || null;
   const viewParam = route.query.get('view');
@@ -119,9 +130,12 @@ export function TidyPage() {
   const setView = (value: View) => navigate(value === 'decide' ? '/tidy' : `/tidy?view=${value}`, { replace: true });
   const overview = useAsync((s) => api.tidy(s), [], true, 'tidy');
   const o = overview.data;
-  // the tab asked for, else every question at once
-  const section: Tab = isSection(asked) ? asked : 'all';
-  const pick = (id: Tab) => navigate(`/tidy?tab=${id}${focus ? `&p=${focus}` : ''}`, { replace: true });
+  // the tab asked for, else every question at once; within it, what is to be done, or all of it
+  const tab: Tab = tabOf(asked) ?? 'all';
+  const pick = (id: Tab, what: string | null = null) =>
+    navigate(`/tidy?tab=${id}${what ? `&fix=${what}` : ''}${focus ? `&p=${focus}` : ''}`, { replace: true });
+  const shownTab = tab === 'all' ? null : o?.sections.find((x) => x.id === tab) ?? null;
+  const shownFix = shownTab?.fixes.find((f) => f.id === fix) ?? null;
   const [scanning, setScanning] = useState(false);
 
   useHubEvent('tidy', () => overview.reload(true));
@@ -181,12 +195,24 @@ export function TidyPage() {
           {view === 'decide' && <>
           <div className="px-4 pt-3 lg:px-6">
             <Segmented<Tab>
-              label="Какие вопросы"
-              value={section}
-              onChange={pick}
+              label="О чём вопросы"
+              value={tab}
+              onChange={(id) => pick(id)}
               options={[{ value: 'all' as Tab, label: 'Все', count: o.total || null },
                         ...o.sections.map((x) => ({ value: x.id as Tab, label: x.title, count: x.count || null }))]}
             />
+            {shownTab && shownTab.fixes.length > 1 && (
+              <div role="group" aria-label="Что сделать" className="mt-2 flex flex-wrap gap-1.5">
+                {[{ id: null as string | null, title: 'Всё', count: shownTab.count }, ...shownTab.fixes].map((f) => (
+                  <button key={f.id ?? 'all'} type="button" aria-pressed={(shownFix?.id ?? null) === f.id}
+                    onClick={() => pick(shownTab.id, f.id)}
+                    className={cx('min-h-8 rounded-full px-3 text-[13px] font-medium transition',
+                      (shownFix?.id ?? null) === f.id ? 'bg-fg text-bg' : 'bg-fg/8 text-muted hover:bg-fg/15 hover:text-fg')}>
+                    {f.title}{f.count ? <span className="ml-1.5 tabular-nums opacity-70">{f.count}</span> : null}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           {focus && (
             <button type="button" onClick={() => goBack('/tidy')} className="mx-4 mt-3 flex min-h-9 items-center gap-1 text-[13px] font-semibold text-ai hover:underline lg:mx-6">
@@ -195,14 +221,15 @@ export function TidyPage() {
             </button>
           )}
           <Proposals
-              key={section}
-              section={section === 'all' ? null : section}
-              sure={section === 'all' ? 0 : o.sections.find((x) => x.id === section)?.sure ?? 0}
+              key={`${tab}:${shownFix?.id ?? ''}`}
+              tab={tab === 'all' ? null : tab}
+              fix={shownFix?.id ?? null}
+              sure={shownFix ? shownFix.sure : shownTab?.sure ?? 0}
               focus={focus}
               checked={o.checked_at}
               onChange={() => overview.reload(true)}
           />
-          {section === 'albums' && <AlbumMergeSection onChange={() => overview.reload(true)} />}
+          {tab === 'albums' && !shownFix && <AlbumMergeSection onChange={() => overview.reload(true)} />}
           </>}
         </>
       )}
@@ -210,7 +237,7 @@ export function TidyPage() {
   );
 }
 
-/** A section's proposals. A decided one stays where it was, dimmed, with «Отменить», until the list is asked anew
+/** A tab's proposals (of what is to be done in it, if one is picked). A decided one stays where it was, dimmed, with «Отменить», until the list is asked anew
  * (another tab, a look-through done). */
 /** The tracks the proposals are about, as every list shows them: their cards, asked in one request. */
 /** The other track a proposal is about: a double's copy that stays, a version's original — its row is on the card
@@ -345,8 +372,8 @@ function EditionProposalCard({ proposals, lit, busy, onDecide }: {
 
 const PROPOSALS_PAGE = 32;
 
-function Proposals({ section, sure, focus, checked, onChange }: { section: TidyProposalSection | null; sure: number; focus: number | null; checked: string | null; onChange: () => void }) {
-  const res = useAsync((s) => api.tidyProposals(section, { limit: PROPOSALS_PAGE, focus }, s), [section, focus]);
+function Proposals({ tab, fix, sure, focus, checked, onChange }: { tab: TidyTab | null; fix: string | null; sure: number; focus: number | null; checked: string | null; onChange: () => void }) {
+  const res = useAsync((s) => api.tidyProposals({ tab, fix }, { limit: PROPOSALS_PAGE, focus }, s), [tab, fix, focus]);
   const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
   const [offset, setOffset] = useState(0);
   const [more, setMore] = useState(false);
@@ -390,7 +417,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
 
   const loadMore = async () => {
     setBusy('more');
-    const page = await attempt(() => api.tidyProposals(section, { offset, limit: PROPOSALS_PAGE, focus }));
+    const page = await attempt(() => api.tidyProposals({ tab, fix }, { offset, limit: PROPOSALS_PAGE, focus }));
     setBusy(null);
     if (!page) return;
     const added = proposalCards(page).length;
@@ -401,8 +428,8 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
 
   const acceptSure = async () => {
     setBusy('sure');
-    if (!section) return;
-    const r = await attempt(() => api.tidyAcceptSure(section));
+    if (!tab) return;
+    const r = await attempt(() => api.tidyAcceptSure(tab, fix));
     setBusy(null);
     if (r) {
       toast(r.failed ? `Принято: ${r.accepted}. Не получилось: ${r.failed} — уже изменились.` : `Принято: ${r.accepted}`, 'success');
@@ -414,11 +441,11 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
   const shown = rows ?? res.data;
   const tracks = useTrackCards(shown);
   const waiting = (shown ?? []).filter((p) => p.state === 'open' && p.sure).length;
-  if (section === 'albums' && shown?.length === 0) return null;
+  if (tab === 'albums' && !fix && shown?.length === 0) return null;
   return (
     <div className="max-w-4xl">
       <div className="flex flex-wrap items-center gap-3 px-4 pt-3 lg:px-6">
-        {section && <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted max-sm:basis-full">{ABOUT[section]}</p>}
+        {tab && <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted max-sm:basis-full">{(fix && FIX_ABOUT[fix]) || ABOUT[tab]}</p>}
         {sure > 0 && waiting > 0 && (
           <Button small variant="primary" icon="check" busy={busy === 'sure'} onClick={acceptSure} className="whitespace-nowrap max-sm:w-full">
             Принять уверенные · {sure}
@@ -428,7 +455,7 @@ function Proposals({ section, sure, focus, checked, onChange }: { section: TidyP
       {!shown ? (
         res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={5} />
       ) : shown.length === 0 ? (
-        <Empty icon="check" title={section ? 'Здесь всё в порядке' : 'Вопросов нет'}
+        <Empty icon="check" title={tab ? 'Здесь всё в порядке' : 'Вопросов нет'}
           text={checked ? `Последняя проверка ${fmtWhen(checked)}` : undefined} />
       ) : (
         <>

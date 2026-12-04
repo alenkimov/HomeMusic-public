@@ -57,8 +57,8 @@ export function useTidyMarks(on: MarkSubject | null | undefined, text = false): 
   return some.length === all.length ? all : some.length ? some : NONE;
 }
 
-/** Where a proposal is answered: its section of «Наведение порядка», scrolled to it. */
-export const tidyPath = (p: TidyProposalOut) => `/tidy?tab=${p.section}&p=${p.id}`;
+/** Where a proposal is answered: its tab of «Наведение порядка», scrolled to it. */
+export const tidyPath = (p: TidyProposalOut) => `/tidy?tab=${p.tab}&p=${p.id}`;
 
 export function useTidyMarksSync(account: number | null | undefined) {
   useEffect(() => {
