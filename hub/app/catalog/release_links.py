@@ -265,11 +265,16 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
         CatalogReleaseRef.release_id.in_(ids), CatalogReleaseRef.album_json.is_not(None),
         CatalogReleaseRef.ref.not_in(canonical), ~CatalogReleaseRef.ref.startswith("lib:"),
     ))).all()
-    alternatives = await corrections.albums(s, (CatalogAlbum.model_validate(snapshot) for _, snapshot in snapshots))
+    # a copy whose tracklist its catalog did not give (a Deezer release listed without tracks) says nothing of the
+    # recordings: it neither proves nor gainsays
+    told = [(ident, copy) for ident, snapshot in snapshots
+            if (copy := CatalogAlbum.model_validate(snapshot)).tracks
+            and (copy.nb_tracks is None or copy.nb_tracks == len(copy.tracks))]
+    alternatives = await corrections.albums(s, (copy for _, copy in told))
     alternative_groups = [matches(album, alt) for alt in alternatives]
     positions = {ident: {pair.album_track.ref for pair in group} for ident, group in zip(ids, groups, strict=True)}
     if any({pair.album_track.ref for pair in group} != positions[ident]
-           for (ident, _), group in zip(snapshots, alternative_groups, strict=True)):
+           for (ident, _), group in zip(told, alternative_groups, strict=True)):
         return AttachmentEvidence()
     every = [*groups, *alternative_groups]
     missing = _missing_spotify_refs(every, await no_code(s, {

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 DELUXE = re.compile(r"[\s\-–—([]+deluxe(?:\s+(?:edition|version))?[\s)\]]*$", re.I)
 SPEED = re.compile(r"[\s\-–—([]+(sped\s*up|speed\s*up|slowed)(?:\s*[+&]\s*reverb)?[\s)\]]*$", re.I)
 EDITION_SUFFIX = re.compile(r"\s+\([^()]+\)$")
+SAME_RECORDING_WEIGHT = 8  # `edition_weight` of one recording by its code (8) or reference (12); below: by name
 JOB = "tidy_discography"
 
 
@@ -163,9 +164,10 @@ def evidence(target: CatalogAlbum, source: CatalogAlbum) -> str | None:
 
 def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum) -> bool:
     """A Deluxe edition put with its album by itself: every track of the album has its one recording in the Deluxe,
-    in the album's order, and nothing else there could be it — no track of the album is alike two of the Deluxe, no
-    track of the Deluxe alike two of the album (a song twice is a person's to look at). The Deluxe's other tracks
-    are its bonus tracks: the edition keeps them."""
+    in the album's order, told from anything else there alike it — its pair is more alike than any other track of
+    either: the same recording by its code where the rest is alike by name only, or the one named the same word for
+    word where the rest is named otherwise («I Eat Boys», not «I Eat Boys (feat. dodie)» beside it); a song twice
+    under one name is a person's to look at. The Deluxe's other tracks are its bonus tracks: the edition keeps them."""
     if not evidence(target, source) or not DELUXE.search(source.title):
         return False
     left, right = _tracklist(target), _tracklist(source)
@@ -173,7 +175,22 @@ def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum) -> bool:
     if len(pairs) != len(left):
         return False
     weights = [[edition_weight(a, b) for b in right] for a in left]
-    return all(sum(1 for w in weights[i] if w) == 1 and sum(1 for row in weights if row[j]) == 1 for i, j in pairs)
+    def named(a: CatalogTrack, b: CatalogTrack) -> bool:
+        return " ".join(a.title.casefold().split()) == " ".join(b.title.casefold().split())
+
+    def told(i: int, j: int) -> bool:
+        row = [k for k, w in enumerate(weights[i]) if k != j and w]
+        column = [k for k, r in enumerate(weights) if k != i and r[j]]
+        if not row and not column:  # alone alike it
+            return True
+        others = [weights[i][k] for k in row] + [weights[k][j] for k in column]
+        if weights[i][j] >= SAME_RECORDING_WEIGHT and max(others) < SAME_RECORDING_WEIGHT:
+            return True  # the same recording by its code or reference, the rest alike by name only
+        # named the same word for word, the rest otherwise: «I Eat Boys», not «I Eat Boys (feat. dodie)» beside it
+        return (named(left[i], right[j]) and not any(named(left[i], right[k]) for k in row)
+                and not any(named(left[k], right[j]) for k in column))
+
+    return all(told(i, j) for i, j in pairs)
 
 
 def speed_confirmed(target: CatalogAlbum, source: CatalogAlbum) -> bool:

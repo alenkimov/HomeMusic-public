@@ -670,3 +670,30 @@ def test_a_slowed_single_is_not_doubted_for_its_original_beside_it():
     slowed = release("slowed", "Song (Slowed)", ("Song (Slowed)",), "single")
     assert editions._warning(slowed, [original, slowed], original) is None
     assert editions.speed_confirmed(original, slowed)
+
+
+async def test_a_copy_whose_catalog_gave_no_tracklist_neither_proves_nor_gainsays(env):
+    album = release("album", "Album", ("Song", "Other"))
+    single = release("single", "Song", ("Song",), "single")
+    trackless = single.model_copy(update={"ref": "dz:single", "source": "dz", "id": "single", "tracks": None, "nb_tracks": None})
+    async with session_scope() as s:
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        await discographies.save(s, [album, single], {PROFILE.ref: {album.ref, single.ref}}, set())
+        row = await registry.by_address(s, single.ref)
+        s.add(CatalogReleaseRef(ref=trackless.ref, release_id=row.id, album_json=trackless.model_dump(mode="json")))
+        await s.flush()
+        await editions.offer_for_artist(s, who.id)
+        [p] = await s.scalars(select(TidyProposal))
+        assert p.sure
+
+
+def test_a_deluxe_track_s_pair_is_the_one_more_alike_than_its_bonus_versions():
+    album = release("album", "Album", ("I Eat Boys", "Two"))
+    deluxe = release("deluxe", "Album (Deluxe)", ("I Eat Boys", "Two", "I Eat Boys (feat. dodie)"))
+    deluxe.tracks[2].duration_s = album.tracks[0].duration_s  # alike it by name and length too
+    assert editions.deluxe_confirmed(album, deluxe)  # the bonus one is named otherwise
+    twice = release("twice", "Album (Deluxe)", ("I Eat Boys", "Two", "I Eat Boys"))
+    twice.tracks[2].duration_s = album.tracks[0].duration_s
+    assert not editions.deluxe_confirmed(album, twice)  # a song twice under one name: a person's to look at
+    album.tracks[0].isrc = twice.tracks[0].isrc = "USABC1900001"
+    assert editions.deluxe_confirmed(album, twice)  # its code tells the album's recording from the other
