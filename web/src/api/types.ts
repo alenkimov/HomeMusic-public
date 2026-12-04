@@ -1954,10 +1954,6 @@ export interface TidyOverviewOut {
   /** done by itself in the last seven days, and of it by area */
   done_week: number;
   done_areas: { id: string; title: string; count: number }[];
-  /** where the last look-through's fuse stopped it: kind → how many it found */
-  fused: TidyFusedOut[];
-  /** done by itself as the AI judged it, this month, not looked over yet («Проверить выборочно») */
-  to_check: number;
 }
 
 export type TidyLevel = 'auto' | 'ask' | 'off';
@@ -1965,11 +1961,10 @@ export type TidyLevel = 'auto' | 'ask' | 'off';
 /** «Доверие» of «Наведение порядка». */
 export interface TidyTrustOut {
   areas: { id: string; title: string; level: TidyLevel }[];
-  fuse: number;
   can_edit: boolean;
 }
 
-/** A look-through and what it did by itself (by kind, still standing); where its fuse stopped it. */
+/** A look-through and what it did by itself (by kind, still standing). */
 export interface TidyRunOut {
   id: number;
   started_at: string;
@@ -1977,7 +1972,6 @@ export interface TidyRunOut {
   found: number;
   done: number;
   kinds: Record<string, number>;
-  fused: TidyFusedOut[];
 }
 
 /** What a page draws of a proposal's subject; which of the keys there are depends on the kind. */
@@ -2107,8 +2101,6 @@ export interface TidyProposalOut {
   auto: boolean;
   /** the look-through that did it by itself */
   run_id: number | null;
-  /** done by itself, then looked over and found right («Верно») */
-  checked_at: string | null;
 }
 
 export interface TidyWaitingOut {
@@ -2290,15 +2282,6 @@ export interface HiddenArtistOut {
   name: string;
   picture_url?: string | null;
   hidden_at: string;
-}
-
-/** A kind of one author that people took back too much of: its sure proposals wait for a person. */
-export interface TidyFusedOut {
-  kind: string;
-  by: 'rule' | 'ai';
-  taken_back: number;
-  done: number;
-  waiting: number;
 }
 
 /** An artist picked in «Исполнители»: one the Hub has (`id`), or a new name. */

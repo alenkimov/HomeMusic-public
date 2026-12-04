@@ -53,7 +53,6 @@ async def test_history_report_verifies_original_lyrics_and_pending_state(replay_
 
     report = await history_report()
     assert report["total"] == 2
-    assert report["reviewed_automatic"] == 0
     assert report["open_cases"] == [{
         "id": pending_id, "kind": "lyrics", "sure": False, "matches_saved_state": False, "signals": {},
     }]

@@ -1083,17 +1083,17 @@ async def run() -> dict[str, Any]:
     async with session_scope() as s:
         found = checked.found + await editions.scan(s)
         await spotify_isrc.request(s)
-    applied_albums, fused_albums = await autopilot.apply(run_id, areas={autopilot.ALBUM_ATTACHMENTS})
+    applied_albums = await autopilot.apply(run_id, areas={autopilot.ALBUM_ATTACHMENTS})
     dropped += checked.dropped
-    done, fused = checked.done + applied_albums, {**checked.fused, **fused_albums}
+    done = checked.done + applied_albums
     value = {"checked_at": utcnow().isoformat(), "found": found, "dropped": dropped, "ai": checked.ai_state, "done": done,
              "run_id": run_id}
     async with session_scope() as s:
         row = await s.get(TidyRun, run_id)
-        row.finished_at, row.found, row.done, row.fused = utcnow(), found, done, fused
+        row.finished_at, row.found, row.done = utcnow(), found, done
         await _save_status(s, value)
-    log.info("tidy: %s proposals found, %s done by itself, %s dropped as stale, ai %s%s", found, done, dropped,
-             checked.ai_state, f", fuse: {fused}" if fused else "")
+    log.info("tidy: %s proposals found, %s done by itself, %s dropped as stale, ai %s", found, done, dropped,
+             checked.ai_state)
     return value
 
 

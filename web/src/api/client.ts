@@ -664,15 +664,12 @@ export const api = {
   /** what waits for an answer: in the section, or in all of them (`null`: «Вопросы») */
   tidyProposals: (section: TidyProposalSection | null, page: { offset?: number; limit: number; focus: number | null }, signal?: AbortSignal) =>
     request<TidyProposalOut[]>('GET', withQuery('/api/tidy/proposals', { section: section ?? undefined, ...page, focus: page.focus ?? undefined }), { signal }),
-  /** «Доверие»: by area, done by itself / asked about / not looked for; and the fuse */
+  /** «Доверие»: by area, done by itself / asked about / not looked for */
   tidyTrust: (signal?: AbortSignal) => request<TidyTrustOut>('GET', '/api/tidy/trust', { signal }),
-  tidySetTrust: (body: { levels: Record<string, TidyLevel>; fuse: number }) =>
+  tidySetTrust: (body: { levels: Record<string, TidyLevel> }) =>
     request<TidyTrustOut>('PUT', '/api/tidy/trust', { json: body }),
   /** the latest look-throughs and what each did by itself */
   tidyRuns: (signal?: AbortSignal) => request<TidyRunOut[]>('GET', '/api/tidy/runs', { signal }),
-  /** «Проверить выборочно»: a few of the AI's decisions done by itself, to be looked over; «Верно» */
-  tidySpotCheck: (signal?: AbortSignal) => request<TidyProposalOut[]>('GET', '/api/tidy/spot-check', { signal }),
-  tidyConfirm: (id: number) => request<TidyProposalOut>('POST', `/api/tidy/proposals/${id}/confirm`),
   tidyRevertRun: (id: number) => request<{ reverted: number; failed: number }>('POST', `/api/tidy/runs/${id}/revert`),
   listenStorage: (signal?: AbortSignal) =>
     request<{ count: number; bytes: number; keep_days: number; limit_bytes: number }>('GET', '/api/listen/storage', { signal }),

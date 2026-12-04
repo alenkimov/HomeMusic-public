@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,7 +50,6 @@ class Result:
     found: int = 0
     done: int = 0
     dropped: int = 0
-    fused: dict[str, dict[str, Any]] = field(default_factory=dict)
     ai_state: str = "off"
 
 
@@ -61,9 +59,7 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
     affected = set(scope) if scope is not None else None
 
     async def apply(area: str, ids: set[int] | None = scope) -> None:
-        done, fused = await autopilot.apply(run_id, areas={area}, track_ids=ids)
-        result.done += done
-        result.fused.update(fused)
+        result.done += await autopilot.apply(run_id, areas={area}, track_ids=ids)
 
     async with session_scope() as s:
         trust = await autopilot.trust(s)

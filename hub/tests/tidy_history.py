@@ -95,7 +95,6 @@ async def history_report() -> dict:
                     text_cases.append(await _text_report(s, proposal))
             return {
                 "total": len(journal), "open_cases": open_cases,
-                "reviewed_automatic": sum(p.auto and p.checked_at is not None for p in journal),
                 "counts": [{"kind": kind, "state": state, "by": by, "auto": auto, "count": n}
                            for (kind, state, by, auto), n in sorted(counts.items())],
                 "text_cases": text_cases,

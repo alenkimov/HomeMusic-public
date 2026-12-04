@@ -116,7 +116,7 @@ async def check_refresh(job: Job) -> None:
         await spotify_isrc.request(s)
         changed = bool(corrected or before != await release_matches.groups_for(s, refs))
         profiles = await artists.profiles(s, artist_id) if changed else []
-    done, _ = await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=artist_id)
+    done = await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=artist_id)
     if changed or done:
         bus.broadcast("artist", {"id": artist_id, "refs": profiles})
     bus.broadcast("tidy", {"kind": "checked"})

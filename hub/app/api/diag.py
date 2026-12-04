@@ -90,7 +90,7 @@ async def status(s: AsyncSession = Depends(get_session, scope="function")) -> di
     failed = [_plain({"id": j.id, "kind": j.kind, "error": (j.last_error or "")[:300], "at": j.updated_at})
               for j in (await s.execute(select(Job).where(Job.status == "failed").order_by(Job.id.desc()).limit(10))).scalars()]
     runs = [_plain({"id": r.id, "started_at": r.started_at, "finished_at": r.finished_at, "found": r.found,
-                    "done": r.done, "fused": r.fused})
+                    "done": r.done})
             for r in (await s.execute(select(TidyRun).order_by(TidyRun.id.desc()).limit(5))).scalars()]
     open_by = [{"kind": k, "by": b, "sure": sure, "n": n} for k, b, sure, n in (await s.execute(
         select(TidyProposal.kind, TidyProposal.by, TidyProposal.sure, func.count())
@@ -109,7 +109,7 @@ async def status(s: AsyncSession = Depends(get_session, scope="function")) -> di
                     "files_with_sound": await count(TrackFile, TrackFile.chroma.is_not(None)),
                     "likeness_pairs": await count(RecordingLikeness)},
         "jobs": jobs, "jobs_failed": failed,
-        "tidy": {"runs": runs, "open": open_by, "trust": {"levels": trust.levels, "fuse": trust.fuse}},
+        "tidy": {"runs": runs, "open": open_by, "trust": {"levels": trust.levels}},
     }
 
 

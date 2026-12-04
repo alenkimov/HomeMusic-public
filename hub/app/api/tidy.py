@@ -25,7 +25,6 @@ from app.tidy import ai, kinds, scan
 from app.words import plural
 
 router = APIRouter(prefix="/api/tidy", tags=["tidy"])
-SPOT_CHECK = 5  # decisions of the AI shown at a time to be looked over
 
 Section = Literal["names", "twins", "versions", "artists", "albums", "lyrics", "imports"]
 
@@ -49,19 +48,6 @@ class TidyAreaDoneOut(BaseModel):
     count: int
 
 
-class TidyFusedOut(BaseModel):
-    """A kind of one author that people took back too much of: its sure proposals wait for a person."""
-    kind: str
-    by: Literal["rule", "ai"]
-    taken_back: int  # of what it did by itself in the last days
-    done: int
-    waiting: int  # sure proposals of it that wait for a person
-
-
-def _fused(value: dict[str, Any] | None) -> list[TidyFusedOut]:
-    return [TidyFusedOut.model_validate(x) for x in (value or {}).values() if isinstance(x, dict)]
-
-
 class TidyOverviewOut(BaseModel):
     checked_at: datetime | None = None
     running: bool
@@ -71,8 +57,6 @@ class TidyOverviewOut(BaseModel):
     total: int  # waiting for an answer
     done_week: int  # done by itself in the last seven days
     done_areas: list[TidyAreaDoneOut]  # of them, by area
-    fused: list[TidyFusedOut]  # where the last look-through's fuse stopped it
-    to_check: int  # done by itself as the AI judged it, this month, not looked over yet («Проверить выборочно»)
 
 
 class TidyAreaOut(BaseModel):
@@ -83,13 +67,11 @@ class TidyAreaOut(BaseModel):
 
 class TidyTrustOut(BaseModel):
     areas: list[TidyAreaOut]
-    fuse: int
     can_edit: bool
 
 
 class TidyTrustIn(BaseModel):
     levels: dict[str, Literal["auto", "ask", "off"]]
-    fuse: int
 
 
 class TidyRunOut(BaseModel):
@@ -99,7 +81,6 @@ class TidyRunOut(BaseModel):
     found: int
     done: int  # done by itself
     kinds: dict[str, int]  # of them, by kind, still accepted
-    fused: list[TidyFusedOut]
 
 
 class TidyRunRevertOut(BaseModel):
@@ -124,7 +105,6 @@ class TidyProposalOut(BaseModel):
     decided_by: str | None = None  # who answered; none and `auto` — it was done by itself
     auto: bool = False
     run_id: int | None = None  # the look-through that did it by itself
-    checked_at: datetime | None = None  # done by itself, then looked over and found right
 
 
 class WaitingOut(BaseModel):
@@ -318,7 +298,7 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
         out.append(TidyProposalOut(
             id=p.id, kind=p.kind, section=p.section, subject_type=p.subject_type, subject_id=p.subject_id, was=was,
             to=to, show=show, by=p.by, sure=p.sure, why=p.why, state=p.state, decided_at=p.decided_at,
-            decided_by=who.get(p.decided_by), auto=p.auto, run_id=p.run_id, checked_at=p.checked_at))
+            decided_by=who.get(p.decided_by), auto=p.auto, run_id=p.run_id))
     return out
 
 
@@ -365,7 +345,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
                                sure=0 if sec == "albums" else counts.get(sec, (0, 0))[1]) for sec in kinds.SECTIONS]
     from datetime import timedelta
 
-    from app.models import TidyRun, utcnow
+    from app.models import utcnow
     from app.tidy import autopilot
 
     done_by_kind = dict((await s.execute(
@@ -374,9 +354,6 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         .group_by(TidyProposal.kind))).all())
     done_areas = [TidyAreaDoneOut(id=area, title=title, count=n) for area, (title, area_kinds) in autopilot.AREAS.items()
                   if (n := sum(done_by_kind.get(k, 0) for k in area_kinds))]
-    to_check = await s.scalar(select(func.count(TidyProposal.id)).where(_to_check())) or 0
-    last = (await s.execute(select(TidyRun).where(TidyRun.finished_at.is_not(None))
-                            .order_by(TidyRun.id.desc()).limit(1))).scalar_one_or_none()
     status = await scan.status(s)
     spent = await ai.spent(s)
     limit = get_settings().tidy_ai_usd_month
@@ -386,8 +363,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         running=await scan.running(s), can_scan=user.is_admin,
         ai=TidyAiOut(state=state, spent_usd=round(spent, 4), limit_usd=limit),
         sections=sections, total=sum(x.count for x in sections),
-        done_week=sum(x.count for x in done_areas), done_areas=done_areas, fused=_fused(last.fused if last else None),
-        to_check=to_check)
+        done_week=sum(x.count for x in done_areas), done_areas=done_areas)
 
 
 @router.get("/waiting", response_model=list[WaitingOut])
@@ -701,50 +677,15 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
     return AcceptSureOut(accepted=accepted, failed=failed)
 
 
-def _to_check():
-    """What was done by itself as the AI judged it, in the last thirty days, standing and not looked over."""
-    from datetime import timedelta
-
-    from app.models import utcnow
-
-    return (TidyProposal.auto & (TidyProposal.by == "ai") & (TidyProposal.state == "accepted")
-            & TidyProposal.checked_at.is_(None) & (TidyProposal.decided_at >= utcnow() - timedelta(days=30)))
-
-
-@router.get("/spot-check", response_model=list[TidyProposalOut])
-async def spot_check(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    """«Проверить выборочно»: a few of the AI's decisions done by itself, picked at random — a person looks them over
-    («Верно», or «Откатить»), and the AI's work is trusted as far as it is found right."""
-    rows = list((await s.execute(select(TidyProposal).where(_to_check(), _mine(user))
-                                 .order_by(func.random()).limit(SPOT_CHECK))).scalars())
-    return await _out(s, user, rows)
-
-
-@router.post("/proposals/{proposal_id}/confirm", response_model=TidyProposalOut)
-async def confirm(proposal_id: int, user: User = Depends(current_user),
-                  s: AsyncSession = Depends(get_session, scope="function")):
-    """«Верно»: a decision done by itself, looked over and found right."""
-    from app.models import utcnow
-
-    p = await _proposal(s, proposal_id, user)
-    if not (p.auto and p.state == "accepted"):
-        raise HTTPException(409, "Это не решение, сделанное само")
-    p.checked_at = p.checked_at or utcnow()
-    await s.commit()
-    bus.broadcast("tidy", {"kind": "decided"})
-    (out,) = await _out(s, user, [p])
-    return out
-
-
 @router.get("/trust", response_model=TidyTrustOut)
 async def get_trust(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    """«Доверие»: what is done by itself, asked about, or not looked for — by area; and the fuse."""
+    """«Доверие»: what is done by itself, asked about, or not looked for — by area."""
     from app.tidy import autopilot
 
     level = await autopilot.trust(s)
     return TidyTrustOut(areas=[TidyAreaOut(id=area, title=title, level=level.levels[area])
                                for area, (title, _) in autopilot.AREAS.items()],
-                        fuse=level.fuse, can_edit=user.is_admin)
+                        can_edit=user.is_admin)
 
 
 @router.put("/trust", response_model=TidyTrustOut)
@@ -753,7 +694,7 @@ async def put_trust(body: TidyTrustIn, user: User = Depends(admin_user),
     from app.tidy import autopilot
 
     try:
-        await autopilot.set_trust(s, autopilot.Trust(levels=dict(body.levels), fuse=body.fuse))
+        await autopilot.set_trust(s, autopilot.Trust(levels=dict(body.levels)))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     await s.commit()
@@ -776,7 +717,7 @@ async def runs(limit: int = Query(20, ge=1, le=100), user: User = Depends(curren
                 .group_by(TidyProposal.run_id, TidyProposal.kind))).all():
             by_run.setdefault(run_id, {})[kind] = n
     return [TidyRunOut(id=r.id, started_at=r.started_at, finished_at=r.finished_at, found=r.found, done=r.done,
-                       kinds=by_run.get(r.id, {}), fused=_fused(r.fused)) for r in rows]
+                       kinds=by_run.get(r.id, {})) for r in rows]
 
 
 @router.post("/runs/{run_id}/revert", response_model=TidyRunRevertOut)

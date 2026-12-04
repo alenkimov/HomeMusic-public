@@ -386,7 +386,7 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
         proposal_id = p.id
         await autopilot.set_trust(s, autopilot.Trust())
         await discographies.save(s, [changed], {PROFILE.ref: {changed.ref}}, set())
-    assert await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=who.id) == (0, {})
+    assert await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=who.id) == 0
     async with session_scope() as s:
         p = await s.get_one(TidyProposal, proposal_id)
         assert p.state == "open" and not p.sure

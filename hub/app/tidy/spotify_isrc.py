@@ -76,7 +76,7 @@ async def _recheck(affected: dict[int, set[int]]) -> None:
     for artist_id, release_ids in sorted(affected.items()):
         async with session_scope() as s:
             await editions.recheck_attachments(s, artist_id, release_ids)
-        done, _ = await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=artist_id)
+        done = await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=artist_id)
         if done:
             bus.broadcast("artist", {"id": artist_id, "refs": []})
     bus.broadcast("tidy", {"kind": "checked"})

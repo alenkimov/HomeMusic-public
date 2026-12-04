@@ -1,6 +1,5 @@
 """«Наведение порядка» by itself (`app/tidy/autopilot.py`): what is sure is done where «Доверие» lets it, marked so
-and taken back as one look-through; what is asked waits; what is not to be touched is not looked for; the fuse
-stops a look-through that would do too much at once."""
+and taken back as one look-through; what is asked waits; what is not to be touched is not looked for."""
 
 from __future__ import annotations
 
@@ -11,13 +10,12 @@ from tests.test_flow import src_mp3 as src_mp3  # its file
 from tests.test_tidy import _add, _open, _scan
 
 
-async def _trust(levels: dict[str, str] | None = None, fuse: int = 10) -> None:
+async def _trust(levels: dict[str, str] | None = None) -> None:
     from app.db import session_scope
     from app.tidy import autopilot
 
     async with session_scope() as s:
-        await autopilot.set_trust(s, autopilot.Trust(levels={**dict.fromkeys(autopilot.AREAS, "auto"), **(levels or {})},
-                                                     fuse=fuse))
+        await autopilot.set_trust(s, autopilot.Trust(levels={**dict.fromkeys(autopilot.AREAS, "auto"), **(levels or {})}))
 
 
 async def _titles(*ids: int) -> list[str]:
@@ -61,31 +59,29 @@ async def test_an_area_asked_about_waits_and_one_not_to_be_touched_is_not_looked
 
     t = (await c.get("/api/tidy/trust")).json()
     assert {x["id"]: x["level"] for x in t["areas"]}["titles"] == "ask" and t["can_edit"]
-    r = await c.put("/api/tidy/trust", json={"levels": {"titles": "off"}, "fuse": 10})
+    r = await c.put("/api/tidy/trust", json={"levels": {"titles": "off"}})
     assert r.status_code == 200, r.text
     b = await _add(artist="Hayd", title="Superhero [Lyrics]")
     await _scan(auto=True)
     assert b not in [p["subject_id"] for p in await _open(c, "names")]
 
 
-async def test_the_fuse_stops_a_kind_people_took_back_too_much_of_not_one_that_has_much_to_do(env):
-    """However much there is to do, it is done; when people took back enough of what a kind did by itself, its
-    sure proposals wait for a person, and the overview says why."""
+async def test_what_was_taken_back_is_not_done_again_and_the_rest_still_is(env):
+    """However much there is to do, it is done; what people took back stays as they left it, and the same kind of
+    sure proposal is still done by itself."""
     c = env["client"]
     ids = [await _add(artist="Jin", title=f"Song {n} (Official Video)") for n in range(4)]
-    await _trust(fuse=50)
+    await _trust()
     await _scan(auto=True)
     assert await _titles(*ids) == [f"Song {n}" for n in range(4)]  # no cap on how much
-    assert (await c.get("/api/tidy")).json()["fused"] == []
     done = [p for p in (await c.get("/api/tidy/journal")).json() if p["kind"] == "title"]
-    for p in done[:3]:  # three of four taken back: 75 % — past the fuse
+    for p in done[:3]:
         assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
     more = await _add(artist="Jin", title="Song 9 (Official Video)")
     await _scan(auto=True)
-    assert await _titles(more) == ["Song 9 (Official Video)"]
-    assert (await c.get("/api/tidy")).json()["fused"] == [
-        {"kind": "title", "by": "rule", "taken_back": 3, "done": 4, "waiting": 1}]
-    assert more in [p["subject_id"] for p in await _open(c, "names")]  # waits for a person
+    assert await _titles(more) == ["Song 9"]
+    back = {p["subject_id"] for p in done[:3]}
+    assert await _titles(*ids) == [f"Song {n} (Official Video)" if i in back else f"Song {n}" for n, i in enumerate(ids)]
 
 
 async def test_a_twin_every_clue_of_which_agrees_is_joined_by_itself(env, monkeypatch):
@@ -206,35 +202,6 @@ async def test_two_recordings_stay_two_whichever_of_them_would_stay(env):
         await s.execute(update(TrackFile).where(TrackFile.track_id == b).values(codec="flac", bitrate_kbps=1411))
     await _scan()
     assert not [p for p in await _open(c, "versions") if p["kind"] == "double"]
-
-
-async def test_the_ai_s_decisions_done_by_itself_are_looked_over_by_a_person(env, monkeypatch):
-    """«Проверить выборочно»: what the AI decided and was done by itself is shown to be looked over; «Верно» takes it
-    off the list. What a rule did is not shown there."""
-    import json
-
-    from app.ai.llm import LLMClient, LLMUsage
-    from app.tidy import ai
-
-    async def call_tool(self, *, system, user_content, tool_name, tool_description, parameters, max_tokens):
-        items = json.loads(user_content.split("Items:\n", 1)[1])
-        return {"items": [{"id": q["id"], "name": "Группа крови", "sure": True, "why": "Транслит"}
-                          for q in items if q.get("name") == "Gruppa krovi"]}, LLMUsage(tokens_in=10, tokens_out=5, cost_usd=0.0001)
-
-    monkeypatch.setattr(ai, "available", lambda: True)
-    monkeypatch.setattr(LLMClient, "call_tool", call_tool)
-    c = env["client"]
-    await _add(artist="Кино", title="Gruppa krovi")
-    await _add(artist="Jin", title="Kagerou Days (Official Video)")  # a rule's: not looked over
-    await _trust()
-    await _scan(auto=True)
-    assert (await c.get("/api/tidy")).json()["to_check"] == 1
-    (p,) = (await c.get("/api/tidy/spot-check")).json()
-    assert (p["kind"], p["by"], p["auto"], p["to"]) == ("cyrillic", "ai", True, "Группа крови")
-    r = await c.post(f"/api/tidy/proposals/{p['id']}/confirm")
-    assert r.status_code == 200 and r.json()["checked_at"]
-    assert (await c.get("/api/tidy/spot-check")).json() == []
-    assert (await c.get("/api/tidy")).json()["to_check"] == 0
 
 
 def _fake_ai(monkeypatch, answer):

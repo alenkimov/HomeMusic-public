@@ -1446,8 +1446,7 @@ class ArtistReleaseCheck(Base):
 
 class TidyRun(Base):
     """One look-through of «Наведение порядка» (app/tidy/scan.py): when, what it found, what it did by itself
-    (`app/tidy/autopilot.py`) — and where the fuse stopped it (`fused`: kind → how many it found, more than one
-    look-through is let do of a kind). What it did is taken back as one (its proposals, `TidyProposal.run_id`)."""
+    (`app/tidy/autopilot.py`). What it did is taken back as one (its proposals, `TidyProposal.run_id`)."""
 
     __tablename__ = "tidy_runs"
 
@@ -1456,7 +1455,6 @@ class TidyRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
     found: Mapped[int] = mapped_column(Integer, default=0)
     done: Mapped[int] = mapped_column(Integer, default=0)
-    fused: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
 
 
 class TidyProposal(Base):
@@ -1489,7 +1487,6 @@ class TidyProposal(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     auto: Mapped[bool] = mapped_column(Boolean, default=False)  # done by the look-through itself, nobody asked
-    checked_at: Mapped[datetime | None] = mapped_column(DateTime)  # done by itself, then looked over: «Верно»
     run_id: Mapped[int | None] = mapped_column(ForeignKey("tidy_runs.id", ondelete="SET NULL"), index=True)
     # whose question it is: one of the library, everybody's (None), or one of a listener's own (a match of their
     # transfer to look over, «import_match»): shown to them alone

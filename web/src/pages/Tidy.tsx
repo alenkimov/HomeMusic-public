@@ -53,25 +53,6 @@ function statusLine(o: TidyOverviewOut): string {
   return `${checked} · ${ai}`;
 }
 
-/** A look-through that stopped at its fuse: people took back too much of what a kind did by itself — its sure
- * proposals wait for them. */
-function Fused({ o }: { o: TidyOverviewOut }) {
-  const kinds = o.fused;
-  if (!kinds.length) return null;
-  return (
-    <div role="status" className="mx-4 mt-3 flex gap-3 rounded-2xl bg-warn/10 px-4 py-3 text-[14px] lg:mx-6">
-      <Icon name="alert" size={20} className="mt-0.5 shrink-0 text-warn" />
-      <span className="min-w-0">
-        <span className="block font-semibold">Сработал предохранитель</span>
-        <span className="block text-muted">
-          {kinds.map((f) => `${KIND_TITLE[f.kind as TidyProposalOut['kind']] ?? f.kind} (${f.by === 'ai' ? 'ИИ' : 'правило'}): откатили ${f.taken_back} из ${f.done}, ждут вас — ${f.waiting}`).join(' · ')}.
-          Это больше не делается само, пока откаченное не устареет (30 дней): решаете вы. Порог — в «Доверии».
-        </span>
-      </span>
-    </div>
-  );
-}
-
 /** «Наведение порядка» (from «Меню»): what the Hub puts right in the library by itself, and what it asks. On top, what
  * was done by itself this week (to «Журнал», where it is taken back) and what waits for an answer; then the questions —
  * all at once, or a section's. «Доверие» says what is done by itself, asked or not looked for. The admins start a
@@ -142,7 +123,6 @@ export function TidyPage() {
           {view === 'waiting' && <WaitingForEvidence />}
           {view === 'fixed' && <TidyHistory applied />}
           {view === 'decide' && <>
-          <Fused o={o} />
           <div className="px-4 pt-3 lg:px-6">
             <Segmented<Tab>
               label="Какие вопросы"
@@ -883,55 +863,6 @@ const WHO: { value: Who; label: string; test: (p: TidyProposalOut) => boolean }[
   { value: 'person', label: 'Ответили вы', test: (p) => !p.auto },
 ];
 
-/** «Проверить выборочно»: a few of the AI's decisions done by itself, at random — each looked over: «Верно» takes it
- * off the list, «Откатить» (on the card) takes it back. Found right as far as they are, the AI is trusted so. */
-function SpotCheck({ onChange }: { onChange: () => void }) {
-  const res = useAsync((s) => api.tidySpotCheck(s), []);
-  const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
-  const [busy, setBusy] = useState<number | null>(null);
-  useEffect(() => { if (res.data) setRows(res.data); }, [res.data]);
-  const cards = useTrackCards(rows);
-  const shown = rows ?? [];
-  if (!shown.length) return null;
-  const drop = (id: number) => setRows((xs) => (xs ?? []).filter((x) => x.id !== id));
-  const confirm = async (p: TidyProposalOut) => {
-    setBusy(p.id);
-    const ok = await attempt(() => api.tidyConfirm(p.id));
-    setBusy(null);
-    if (ok) {
-      drop(p.id);
-      onChange();
-    }
-  };
-  const decide = async (p: TidyProposalOut, what: TidyDecision) => {
-    setBusy(p.id);
-    const next = await attempt(() => api.tidyDecide(p.id, what), 'Откачено');
-    setBusy(null);
-    if (next) {
-      drop(p.id);
-      onChange();
-    }
-  };
-  return (
-    <section aria-label="Проверить выборочно" className="mx-2 mt-3 rounded-2xl bg-info/10 p-2 lg:mx-4">
-      <div className="flex flex-wrap items-baseline gap-2 px-2 pb-2 pt-1">
-        <h2 className="flex-1 text-[16px] font-semibold">Проверить выборочно — {shown.length} {plural(shown.length, ['решение', 'решения', 'решений'])} ИИ</h2>
-        <span className="text-[13px] text-muted">что верно — «Верно», что нет — «Откатить»</span>
-      </div>
-      <ul className="space-y-2">
-        {shown.map((p) => (
-          <li key={p.id} className="space-y-1">
-            <ProposalCard p={p} journal busy={busy === p.id} onDecide={(what) => void decide(p, what)} cards={cards} />
-            <div className="flex justify-end px-2">
-              <Button small variant="primary" busy={busy === p.id} onClick={() => void confirm(p)}>Верно</Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 /** The latest look-throughs that did something by themselves: when, how much, of what; «Откатить всю проверку». */
 function Runs({ canUndo, onUndone }: { canUndo: boolean; onUndone: () => void }) {
   const res = useAsync((s) => api.tidyRuns(s), []);
@@ -1023,7 +954,6 @@ function TidyHistory({ applied = false }: { applied?: boolean }) {
         <Empty icon="history" title={applied ? 'В журнале пока нет применённых правок' : 'Пока ничего не решено'} />
       ) : (
         <div className="max-w-4xl">
-          <SpotCheck onChange={() => first.reload(true)} />
           <Runs canUndo={!!trust.data?.can_edit} onUndone={() => first.reload(true)} />
           <div className="px-4 pt-4 lg:px-6">
             <Segmented<Who> label="Кто решил" value={who} onChange={setWho}
