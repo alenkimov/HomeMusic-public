@@ -5,6 +5,11 @@ const BUILD_ID = '__BUILD_ID__';
 // when this worker woke, and how long its last opening of the app took, step by step (epoch ms): the page asks for
 // it and tells the Hub's log (`src/lib/startup.ts`) — on a phone the app's page waited seconds for the worker
 const WOKE = Date.now();
+/* The app's page, this build's, written into the worker as it is built (`vite.config.ts`): given at once, without
+   opening the worker's store — on a phone Safari took a second and more to open it on waking, however little was in
+   it. Not built (the dev server): the page kept in the store. */
+const SHELL_HTML = '__SHELL_HTML__';
+const BUILT = !SHELL_HTML.startsWith('__');
 let opened = null;
 const SHELL = `hm-shell-${BUILD_ID}`;
 const ASSETS = 'hm-assets-v1'; // hashed file names: safe to keep across builds
@@ -90,7 +95,7 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname === '/healthz') return;
 
   if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(cacheFirst(req, ASSETS));
+    event.respondWith(asset(req));
     return;
   }
   if (req.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
@@ -125,6 +130,10 @@ function housekeeping(event) {
    waits for before it reloads into it (`src/lib/update.ts`). Nothing kept yet (the first visit): the network. */
 async function shell(req) {
   const asked = Date.now();
+  if (BUILT) {
+    opened = { woke: WOKE, asked, open: asked, found: Date.now(), hit: true };
+    return new Response(SHELL_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  }
   const cache = await caches.open(SHELL);
   const open = Date.now();
   const hit = await cache.match('/');
@@ -132,13 +141,22 @@ async function shell(req) {
   return hit || fetch(req);
 }
 
-async function cacheFirst(req, cacheName) {
-  const cache = await caches.open(cacheName);
-  const hit = await cache.match(req);
-  if (hit) return hit;
-  const res = await fetch(req);
-  if (res.ok) cache.put(req, res.clone());
-  return res;
+/* An app's file (hashed: the same name, the same file for good): the browser's own cache first — the Hub gives them
+   for a year (`hub/app/main.py`, `ForGood`), so it answers at once, network or not, without the worker's store,
+   slow to open on a phone. The store (filled on `install`) where the browser has no copy and the network fails or
+   hangs. */
+async function asset(req) {
+  const net = fetch(req);
+  const kept = () => caches.open(ASSETS).then((c) => c.match(req));
+  try {
+    const res = await Promise.race([net, new Promise((resolve) => setTimeout(resolve, 2000, null))]);
+    if (res && res.ok) return res;
+    return (await kept()) || (res ?? (await net));
+  } catch (e) {
+    const hit = await kept();
+    if (hit) return hit;
+    throw e;
+  }
 }
 
 async function staleWhileRevalidate(req, cacheName) {

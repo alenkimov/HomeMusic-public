@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -185,6 +186,18 @@ async def _sync_tags() -> None:
         log.exception("tags: the sync at start failed")
 
 
+class ForGood(StaticFiles):
+    """The app's files under `/assets`: each build's names carry a hash of what is in them, so a file of a name is
+    that file for good — kept by the browser for a year, never asked about again (a phone opened the app from its
+    copies at once; asking each time «has it changed?» cost a trip to the Hub on every opening)."""
+
+    async def get_response(self, path: str, scope: Any) -> Any:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 class HubMark:
     """Every answer of the Hub says it is the Hub's (`X-HomeMusic-Hub`). The page tells by it a 502/503/504 of the
     Hub's own (a catalog or Navidrome behind it did not answer) from one the gateway on the VPS gives for a Hub it
@@ -281,7 +294,7 @@ def create_app() -> FastAPI:
     static = get_settings().static_dir
     if (static / "index.html").is_file():
         if (static / "assets").is_dir():
-            app.mount("/assets", StaticFiles(directory=static / "assets"), name="assets")
+            app.mount("/assets", ForGood(directory=static / "assets"), name="assets")
 
         @app.get("/{path:path}", include_in_schema=False)
         async def spa(path: str):

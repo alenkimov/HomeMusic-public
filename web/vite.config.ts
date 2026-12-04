@@ -23,7 +23,11 @@ function buildId(): Plugin {
     closeBundle() {
       const file = resolve(outDir, 'sw.js');
       if (!existsSync(file)) return;
-      writeFileSync(file, readFileSync(file, 'utf8').replace('__BUILD_ID__', BUILD_ID));
+      // the app's page, in the worker itself: given without opening its store (`public/sw.js`, `shell`)
+      const page = readFileSync(resolve(outDir, 'index.html'), 'utf8');
+      writeFileSync(file, readFileSync(file, 'utf8')
+        .replace('__BUILD_ID__', BUILD_ID)
+        .replace("'__SHELL_HTML__'", () => JSON.stringify(page)));
     },
   };
 }
