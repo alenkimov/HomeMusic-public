@@ -633,7 +633,8 @@ function noteReplaced(to: ListenTrack, why: string) {
 let srcSetAt = 0; // when the playing audio was given its source
 const retriedEarly = new Set<string>(); // the plays asked anew so (`OpenPlay.playbackId`)
 function endedEarly(a: HTMLAudioElement): boolean {
-  const length = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : state.duration || state.track?.duration_s || 0;
+  // the length the element says is not believed alone: iOS said a moment as the length of a track minutes long
+  const length = Math.max(Number.isFinite(a.duration) ? a.duration : 0, state.track?.duration_s || 0);
   if (a.currentTime >= 5 || (length > 0 && a.currentTime >= length - 1)) return false;
   const src = new URL(a.src, window.location.href);
   notePlayer({ why: 'ended-early', ref: played?.ref ?? state.track?.ref, at_s: +a.currentTime.toFixed(2),
@@ -655,6 +656,7 @@ type StartOptions = {
 };
 type MediaSource = ReturnType<typeof sourceOf>;
 // the track asked for that is being opened while the one before plays on; `queue` and `index`: its place
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 let pendingPlayback: { deck: HTMLAudioElement; controller: AbortController; claim?: ManualClaim; queue: readonly ListenTrack[]; index: number } | null = null;
 
 function sourceOf(track: ListenTrack, context: string) {
@@ -697,7 +699,9 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
   cancelPendingPlayback();
   const context = options.list?.context ?? listContext;
   const source = sourceOf(track, context);
-  const canKeepPlaying = audio && !audio.paused && !audio.ended &&
+  // iOS keeps one audio element playing at a time: a second one opened beside it (to switch only once it sounds)
+  // came out «ended» a moment after it began — the next track then took its place. There a track starts at once.
+  const canKeepPlaying = !IOS && audio && !audio.paused && !audio.ended &&
     (state.phase === 'playing' || (state.phase === 'loading' && played?.started));
   if (options.immediate || options.autoplay === false || !canKeepPlaying) {
     startNow(queue, index, options, source);
