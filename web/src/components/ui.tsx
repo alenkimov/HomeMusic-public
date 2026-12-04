@@ -4,6 +4,7 @@ import { useDesktop } from '../lib/desktop';
 import { imageUrl } from '../lib/img';
 import { goBack } from '../lib/router';
 import { downloadStatusLabel, percent } from '../lib/format';
+import { useBackDismiss } from '../lib/backDismiss';
 import type { OwnedStatus } from '../api/types';
 import { Icon, type IconName } from './Icon';
 import { ServiceText } from './ServiceBadge';
@@ -434,6 +435,7 @@ export function Radio({ checked }: { checked: boolean }) {
 
 export function Sheet({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const headingId = useId();
+  useBackDismiss(open, onClose);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();

@@ -1,3 +1,4 @@
+import { useBackDismiss } from '../lib/backDismiss';
 import { dismissToast, useDialog, useToasts } from '../lib/ui';
 import { TrackEdit } from './TrackEdit';
 import { CoverPicker } from './CoverPicker';
@@ -43,6 +44,7 @@ export function closeAccountOverlays() {
 export function Overlays() {
   const toasts = useToasts();
   const dialog = useDialog();
+  useBackDismiss(!!dialog, () => dialog?.resolve(false));  // «назад» is «Отмена»
   return (
     <>
       <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar-h)+var(--player-h,0px)+12px+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-3" aria-live="polite">

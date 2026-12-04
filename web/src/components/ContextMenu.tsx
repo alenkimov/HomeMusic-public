@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
 import { Icon, type IconName } from './Icon';
 import { cx } from './ui';
@@ -118,6 +119,7 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
   // the line whose submenu is open, and where that line is
   const [sub, setSub] = useState<{ label: string; row: Element } | null>(null);
   const subItem = sub ? items.find((it): it is MenuItemSpec => it !== 'sep' && it.label === sub.label) : undefined;
+  useBackDismiss(true, onClose);  // the phone's «назад» closes the menu, not the page under it
 
   const openSub = (it: MenuItemSpec, row: Element | null, focus = false) => {
     if (!row) return;

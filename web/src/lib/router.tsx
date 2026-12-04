@@ -1,5 +1,6 @@
 // A tiny hash router: FastAPI only has to serve index.html, everything after "#" is client side.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
+import { isDismissEntry } from './backDismiss';
 
 /** Fired by `navigate()` (pushState does not fire `hashchange`). */
 export const ROUTE_EVENT = 'hm:route';
@@ -56,6 +57,12 @@ export function navigate(to: string, opts: NavigationOptions = {}) {
   const target = '#' + to;
   if (opts.replace) {
     window.history.replaceState({ idx: idx() }, '', target);
+  } else if (isDismissEntry()) {
+    // gone to from what was open over the page (a line of a menu): the page takes the place of its entry — its
+    // «назад» goes back to the page it was opened on, not to the same page without the menu
+    const state: HistoryEntry = { idx: idx() };
+    if (opts.overlay) state.background = getHash();
+    window.history.replaceState(state, '', target);
   } else if (window.location.hash !== target) {
     const state: HistoryEntry = { idx: idx() + 1 };
     if (opts.overlay) state.background = getHash();

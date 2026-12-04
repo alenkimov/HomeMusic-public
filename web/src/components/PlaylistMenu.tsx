@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useBackDismiss } from '../lib/backDismiss';
 import { api } from '../api/client';
 import { closePlaylistMenu, usePlaylistMenu, type MenuPlaylist } from '../lib/playlistMenu';
 import { navigate } from '../lib/router';
@@ -103,6 +104,7 @@ function Rename({ playlist, onClose }: { playlist: MenuPlaylist; onClose: () => 
  * «Выбрать другую обложку», and «Вернуть коллаж» when the picture is the user's own. */
 export function CoverView({ src, title, playlistId, own, onClose, onChange }: { src: string | null | undefined; title: string; playlistId?: string; own?: boolean; onClose: () => void; onChange?: () => void }) {
   const [busy, setBusy] = useState(false);
+  useBackDismiss(true, onClose);
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', key);

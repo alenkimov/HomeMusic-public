@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } f
 import { createPortal } from 'react-dom';
 import { ApiError, api, isAbort, withQuery } from '../api/client';
 import type { Candidate, FileComparisonOut, PickOut } from '../api/types';
+import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
 import { closeFindFile, filePickerTarget, openFindFile, useFindFile, type FileSought } from '../lib/findFile';
 import { fmtDuration } from '../lib/format';
@@ -252,6 +253,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
     latestAction.current++;
     closeFindFile();
   }, []);
+  useBackDismiss(true, close);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', onKey);
