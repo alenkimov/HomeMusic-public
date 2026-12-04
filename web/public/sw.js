@@ -16,12 +16,6 @@ const KEPT = ['/api/auth/me', '/api/playlists', '/api/nd/', '/api/for-you', '/ap
   '/api/lyrics', '/api/mixes/today', '/api/plays/history', '/api/library/version-labels'];
 const NOT_KEPT = ['/api/lyrics/candidates', '/api/lyrics/search', '/api/lyrics/probe', '/api/lyrics/sources', '/api/lyrics/settings', '/api/lyrics/translators'];
 const audioKey = (ref) => `${self.location.origin}/api/listen/stream?ref=${encodeURIComponent(ref)}`;
-/* How long the app shell waits for the network before what is kept is opened. Without the network a request on a
-   phone often does not fail but hangs (Wi-Fi without the internet, a weak signal, a VPN): the app stayed a black
-   screen. Only the shell: until it is open no script of the page runs to tell a slow Hub from a lost one. What a
-   page reads waits for the Hub however long it takes — the page gives up on it itself when it finds the Hub gone
-   (`src/lib/reach.ts`, `hubFetch`). */
-const SHELL_WAIT_MS = 3000;
 /* Caddy on the VPS answers for a Hub it cannot reach (the computer or the tunnel is down) with 502/503/504 and
    without the Hub's mark: that is no answer. The Hub's own 502 (a catalog behind it did not answer) is one. */
 const UNREACHABLE = new Set([502, 503, 504]);
@@ -92,14 +86,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (req.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
-    // every page of the app is the same index.html: kept as '/'
-    networkFirst(event, SHELL, '/', (res) => (res.headers.get('content-type') || '').includes('text/html'), SHELL_WAIT_MS);
+    event.respondWith(shell(req));
     return;
   }
   if (SHELL_URLS.includes(url.pathname) || url.pathname.startsWith('/icons/')) {
     event.respondWith(staleWhileRevalidate(req, SHELL));
   }
 });
+
+/* Every page of the app is the same index.html, kept as '/' by this worker's build: opened from the device at once,
+   without asking the network — on a phone without it a request often does not fail but hangs (Wi-Fi without the
+   internet, a weak signal), and the app stayed a black screen for as long. The shell kept is never another build's:
+   its scripts are this build's, kept with it (`install`); a new build comes with its own worker, which the page
+   waits for before it reloads into it (`src/lib/update.ts`). Nothing kept yet (the first visit): the network. */
+async function shell(req) {
+  const hit = await (await caches.open(SHELL)).match('/');
+  return hit || fetch(req);
+}
 
 async function cacheFirst(req, cacheName) {
   const cache = await caches.open(cacheName);
@@ -207,6 +210,8 @@ function networkFirst(event, cacheName, key, keep, waitMs = Infinity) {
 
 // The page says when the account leaves: what was read for it is not shown to the next one.
 self.addEventListener('message', (event) => {
+  // which build's shell this worker opens: the page waits for the new one before it reloads (`src/lib/update.ts`)
+  if (event.data && event.data.type === 'hm-build' && event.ports[0]) event.ports[0].postMessage(BUILD_ID);
   if (event.data && event.data.type === 'hm-forget') event.waitUntil(Promise.all([caches.delete(API), caches.delete(AUDIO), caches.delete(HEARD)]));
 });
 

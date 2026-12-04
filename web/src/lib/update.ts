@@ -86,10 +86,38 @@ function canReload(): boolean {
   return true;
 }
 
+/** The app opens from what its service worker keeps of its build (`public/sw.js`, `shell`): the new build's worker
+ * is let in first — fetched, installed with the new build's files, in control — and only then is the page reloaded,
+ * or it would open the old build again. Not waited for long: the network may be gone in between. */
+async function reload(): Promise<void> {
+  const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+  const registration = await sw?.getRegistration().catch(() => undefined);
+  if (sw && registration && newer && (await workerBuild(sw)) !== newer) {
+    const taken = new Promise<void>((resolve) => sw.addEventListener('controllerchange', () => resolve(), { once: true }));
+    await Promise.race([registration.update().then(() => taken), new Promise((r) => setTimeout(r, 15_000))]).catch(() => {});
+  }
+  window.location.reload();
+}
+
+/** The build whose shell the worker in control opens (`public/sw.js`); null: none answers. */
+function workerBuild(sw: ServiceWorkerContainer): Promise<string | null> {
+  const worker = sw.controller;
+  if (!worker) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => resolve(null), 2000);
+    channel.port1.onmessage = (e) => {
+      clearTimeout(timer);
+      resolve(typeof e.data === 'string' ? e.data : null);
+    };
+    worker.postMessage({ type: 'hm-build' }, [channel.port2]);
+  });
+}
+
 async function onResume() {
   if (document.visibilityState !== 'visible') return;
   await check(false);
-  if (newer && !holdsState() && canReload()) window.location.reload();
+  if (newer && !holdsState() && canReload()) void reload();
 }
 
 function onRouteChange() {
@@ -99,7 +127,7 @@ function onRouteChange() {
   shownPath = path;
   if (newer && left) {
     // the previous screen is gone: whatever it held is not lost by a reload
-    if (!onHoldRoute() && canReload()) window.location.reload();
+    if (!onHoldRoute() && canReload()) void reload();
     return;
   }
   if (!newer) void check(true);

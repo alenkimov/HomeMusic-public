@@ -3,7 +3,7 @@ import { useVersionLabelsSync } from './lib/versionLabels';
 import { useTidyMarksSync } from './lib/tidyMarks';
 import { setListeningAccount } from './lib/plays';
 import { forgetLast } from './lib/hooks';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, isAbort, setApiAccount } from './api/client';
 import { clearAccountMessages, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
@@ -173,6 +173,30 @@ function resolve(route: Route): { tab: Tab | null; node: ReactNode; width?: Widt
   return null;
 }
 
+/** Who was signed in on this device, kept for the next opening: the app opens for them at once, and asks the Hub in
+ * the background (`boot`) — without the network, or with one that hangs, it opened only when the Hub answered. The
+ * Hub's word wins when it comes: another account, or none (the session gone). Not the e-mail: nothing to show it. */
+const ME_KEY = 'hm-me';
+
+function rememberedMe(): MeOut | null {
+  try {
+    const raw = localStorage.getItem(ME_KEY);
+    const me = raw ? (JSON.parse(raw) as MeOut) : null;
+    return me && typeof me.id === 'number' && typeof me.username === 'string' ? me : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberMe(me: MeOut | null) {
+  try {
+    if (me) localStorage.setItem(ME_KEY, JSON.stringify({ ...me, email: undefined }));
+    else localStorage.removeItem(ME_KEY);
+  } catch {
+    /* no storage: the next opening asks the Hub first */
+  }
+}
+
 export function App() {
   const [me, setMe] = useState<MeOut | null | undefined>(undefined);
   const [bootError, setBootError] = useState<string>();
@@ -208,6 +232,7 @@ export function App() {
       setApiAccount(account);
       setOfflineWaveAccount(account);
     }
+    rememberMe(next);
     setMe(next);
   }, []);
 
@@ -224,10 +249,17 @@ export function App() {
       .catch((e) => {
         if (isAbort(e)) return;
         if (e instanceof ApiError && e.status === 401) updateSession(null);
-        else setBootError(errorMessage(e));
+        // the Hub not reached: the app opened for whom it knows goes on as it is — the Hub is asked again by what
+        // the pages read; nobody known yet: the error, with «Повторить»
+        else if (accountRef.current == null) setBootError(errorMessage(e));
       });
   }, []);
 
+  // whom this device knows: opened for them before the first paint, the Hub asked meanwhile
+  useLayoutEffect(() => {
+    const known = rememberedMe();
+    if (known) updateSession(known);
+  }, [updateSession]);
   useEffect(boot, [boot]);
 
   useEffect(() => {
