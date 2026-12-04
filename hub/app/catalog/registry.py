@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 
 from sqlalchemy import func, select, update
@@ -115,6 +115,28 @@ async def join_editions(s: AsyncSession, source: CatalogRelease, root: CatalogRe
 
 def edition_snapshot(row: CatalogRelease) -> CatalogAlbum:
     return CatalogAlbum.model_validate(row.album_json)
+
+
+async def with_copy_codes(s: AsyncSession, albums: dict[int, CatalogAlbum]) -> dict[int, CatalogAlbum]:
+    """The albums with the recording codes their other catalogs' copies know: a Spotify album has none, its Deezer
+    copy has them — and a Deezer single is then told the album's recording by its code."""
+    copies: dict[int, list[CatalogAlbum]] = defaultdict(list)
+    if albums:
+        for ident, snapshot in await s.execute(select(CatalogReleaseRef.release_id, CatalogReleaseRef.album_json).where(
+                CatalogReleaseRef.release_id.in_(albums), CatalogReleaseRef.album_json.is_not(None),
+                ~CatalogReleaseRef.ref.startswith("lib:"))):
+            copies[ident].append(CatalogAlbum.model_validate(snapshot))
+    out = {}
+    for ident, album in albums.items():
+        tracks = list(album.tracks or [])
+        for copy in copies.get(ident, []):
+            if copy.ref == album.ref or not copy.tracks:
+                continue
+            for i, j in edition_pairs(tracks, copy.tracks):
+                if not tracks[i].isrc and copy.tracks[j].isrc:
+                    tracks[i] = tracks[i].model_copy(update={"isrc": copy.tracks[j].isrc})
+        out[ident] = album.model_copy(update={"tracks": tracks}) if album.tracks else album
+    return out
 
 
 async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, include_attached: bool = True) -> CatalogAlbum:

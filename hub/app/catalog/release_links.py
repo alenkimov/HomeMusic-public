@@ -21,6 +21,12 @@ _EDIT = re.compile(r"\b(single version|radio (?:edit|version))\b", re.I)
 _EDIT_SUFFIX = re.compile(r"(?:\s*\(|\s+-\s+)([^()]*\b(?:radio (?:edit|version)|single version)\b)[\s)]*$", re.I)
 _A_CAPPELLA = re.compile(r"[\s\-–—([]+(a\s*cap{1,2}ella)(?:\s+version)?[\s)\]]*$", re.I)
 _TYPES = {"remix", "live", "acoustic", "instrumental", "extended", "edit", "demo", "sped up", "slowed"}
+# a version named as such: «String Quintet Version», «Orchestral Version», «Версия 2026» — another recording of the
+# song; not the album's own one («Album Version», «Original Version»)
+_NAMED_VERSION = re.compile(r"\bversion\b|\bверси[яи]\b", re.I)
+_SAME_AS_ALBUM = re.compile(r"\b(?:album|original|lp|main|explicit|clean|dirty)\s+version\b", re.I)
+# the durations of one recording in two catalogs: rounded each its own way
+SAME_DURATION_S = 1
 
 
 @dataclass(frozen=True)
@@ -44,7 +50,8 @@ def _name_version(track: CatalogTrack) -> tuple[str, str | None]:
     if marker := _EDIT_SUFFIX.search(name):
         return normalize_title(name[:marker.start()]).text, marker[1].casefold()[:64]
     title = normalize_title(name)
-    if title.version and (_EDIT.search(title.version) or version_kind(title.version) in _TYPES):
+    if title.version and (_EDIT.search(title.version) or version_kind(title.version) in _TYPES or (
+            _NAMED_VERSION.search(title.version) and not _SAME_AS_ALBUM.search(title.version))):
         return title.text, title.version[:64]
     return title.text, None
 
@@ -132,6 +139,16 @@ def _strong(pair: Match) -> bool:
     return pair.weight in (SAME_REF_WEIGHT, SAME_ISRC_WEIGHT)
 
 
+def _proved(pair: Match) -> bool:
+    """The single's track is the album's recording: the same reference or code; or the same name, the same artists
+    and the same length to a second — a catalog without codes (Yandex) says no more, and a single's own edit of a
+    song is never as long as the album's."""
+    if _strong(pair):
+        return True
+    a, b = pair.track.duration_s, pair.album_track.duration_s
+    return pair.weight >= 3 and a is not None and b is not None and abs(a - b) <= SAME_DURATION_S
+
+
 def _fetchable(pair: Match) -> set[str] | None:
     """The Spotify recordings whose codes would prove the pair: those of its tracks that have no code. None: a
     track without a code is not Spotify's — nothing would prove it."""
@@ -141,23 +158,29 @@ def _fetchable(pair: Match) -> set[str] | None:
     return {track.ref for track in missing}
 
 
+def _place(pair: Match) -> tuple[str, str | None]:
+    """Where a single's track goes on the album: the album's recording, or a version of it, told by its label."""
+    return pair.album_track.ref, pair.label.casefold() if pair.label is not None else None
+
+
 def _missing_spotify_refs(groups: Sequence[Sequence[Match]], unknown: Set[str] = frozenset()) -> set[str] | None:
     """Of every catalog's copy of a release, matched to the album: the Spotify recordings whose codes are still
-    wanted. A place on the album is proved by any copy that has its recording by the same reference or code (a
-    Yandex single, which knows no codes, by the Deezer copy of it); one not proved yet, by the codes of a copy's
-    Spotify recordings. Empty: every place is proved. None: some place cannot be (a new version, a copy that
-    matches no recording, codes nobody has — `unknown`: Spotify said it has none)."""
-    if not groups or any(not group or len({pair.album_track.ref for pair in group}) != len(group) for group in groups):
+    wanted. A place on the album is proved by any copy that has its recording (`_proved`: by the same reference or
+    code, or by name, artists and length — a Yandex single, which knows no codes, too); one not proved yet, by the
+    codes of a copy's Spotify recordings. A new version of an album's song («Remix», «Sped Up») needs no proof: it
+    is another recording, put with the one song of the album it is a version of (`matches`); several versions of
+    one song («Dance Remixes») each in its own place. Empty: every place is proved. None: some place cannot be (a
+    copy that matches no recording, or the album's recording twice; codes nobody has — `unknown`: Spotify said it
+    has none)."""
+    if not groups or any(not group or len({_place(pair) for pair in group}) != len(group) for group in groups):
         return None
-    places: dict[str, list[Match]] = {}
+    places: dict[tuple[str, str | None], list[Match]] = {}
     for group in groups:
         for pair in group:
-            if pair.label is not None:
-                return None
-            places.setdefault(pair.album_track.ref, []).append(pair)
+            places.setdefault(_place(pair), []).append(pair)
     refs: set[str] = set()
-    for pairs in places.values():
-        if any(_strong(pair) for pair in pairs):
+    for (_, label), pairs in places.items():
+        if label is not None or any(_proved(pair) for pair in pairs):
             continue
         wanted = [found for pair in pairs if (found := _fetchable(pair)) is not None and not found & unknown]
         if not wanted:
@@ -257,8 +280,8 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
         return AttachmentEvidence(missing_spotify_refs=frozenset(missing))
     pairs = [pair for group in [*groups, *alternative_groups] for pair in group]
     bound = await _bound_tracks(s, pairs)
-    for pair in pairs:
-        if await _separated(s, bound.get(pair.album_track.ref), bound.get(pair.track.ref)):
+    for pair in pairs:  # a listener said two recordings: not the album's one (a version is another anyway)
+        if pair.label is None and await _separated(s, bound.get(pair.album_track.ref), bound.get(pair.track.ref)):
             return AttachmentEvidence()
     return AttachmentEvidence(confirmed=True)
 

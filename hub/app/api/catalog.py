@@ -1268,6 +1268,7 @@ async def merge_release_editions(s: AsyncSession, user: User, target_id: int, so
             await access.need_own_album(s, user, target.album_id)
         children = await registry.editions(s, source)
         primary = await registry.combined_edition(s, await registry.editions(s, target), include_attached=False)
+        primary = (await registry.with_copy_codes(s, {target.id: primary}))[target.id]
         if not (pairs := await release_links.match_editions(s, primary, children)):
             raise HTTPException(422, "Не у всех треков сингла есть подтверждённая связь с этим альбомом")
         if require_confirmed_attachment and not (await release_links.attachment_evidence(s, primary, children, pairs)).confirmed:

@@ -226,7 +226,9 @@ async def test_tidy_offers_only_clear_editions_and_merges_using_saved_releases(e
     proposed = {p["was"]: p for p in r.json()}
     assert set(proposed) == {"Album (Deluxe Edition)", "Song Sped Up", "Song (Slowed + Reverb)"}
     assert all(p["kind"] == "album_edition" for p in proposed.values())
-    assert {was for was, p in proposed.items() if p["sure"]} == {"Album (Deluxe Edition)"}
+    # a single of the song slowed down, its track named so, joins the song's single by itself; «Song Sped Up», whose
+    # track is named «Song», may be the original itself
+    assert {was for was, p in proposed.items() if p["sure"]} == {"Album (Deluxe Edition)", "Song (Slowed + Reverb)"}
     slow = proposed["Song (Slowed + Reverb)"]["id"]
     assert (await c.post(f"/api/tidy/proposals/{slow}/reject")).status_code == 200
     fast = proposed["Song Sped Up"]["id"]
@@ -335,23 +337,28 @@ async def test_tidy_automatically_attaches_confirmed_recordings_and_keeps_manual
         proposal.show_json = {k: v for k, v in proposal.show_json.items() if k != "confirmed_attachment"}
 
     result = await scan.run()
-    assert result["done"] == 2
+    assert result["done"] == 3  # the slowed single too: a version of the album's song, put with it
     client = env["client"]
     monkeypatch.setattr(svc, "spotify", None)
     applied = (await client.get("/api/tidy/journal", params={"applied": True})).json()
-    assert {row["was"] for row in applied} == {single.title, ep.title}
+    assert {row["was"] for row in applied} == {single.title, ep.title, remix.title}
     assert all(row["auto"] for row in applied)
     assert proposal_id in {row["id"] for row in applied}
     album_page = (await client.get(f"/api/catalog/album/{original}")).json()
-    assert [track["ref"] for track in album_page["tracks"]] == [track.ref for track in album.tracks]
+    # the album's tracks, and the version the slowed single brought, after them
+    assert [track["ref"] for track in album_page["tracks"]] == [track.ref for track in album.tracks] + [remix.tracks[0].ref]
     editions_page = (await client.get(f"/api/catalog/album/{original}/editions")).json()
-    assert {row["title"] for row in editions_page if row["attached"]} == {single.title, ep.title}
+    assert {row["title"] for row in editions_page if row["attached"]} == {single.title, ep.title, remix.title}
 
     review = await client.post(f"/api/tidy/proposals/{proposal_id}/review")
     assert review.status_code == 200 and review.json()["state"] == "open", review.text
-    assert (await scan.run())["done"] == 0
+    # nothing of the albums done again; the slowed track the single brought is put with its song
+    journal = (await client.get("/api/tidy/journal")).json()
+    assert (await scan.run())["done"] == 1
+    after = (await client.get("/api/tidy/journal")).json()
+    assert after[0]["was"] == "One (Slowed)" and len(after) == len(journal) + 1
     open_items = (await client.get("/api/tidy/proposals", params={"section": "albums"})).json()
-    assert {row["was"] for row in open_items} == {single.title, remix.title, conflicting.title}
+    assert {row["was"] for row in open_items} == {single.title, conflicting.title}
     assert all(not row["sure"] for row in open_items)
     # matched by name and length alone, its Spotify recordings' codes would prove it: it waits for them, not for a
     # person — in «Ждём данных», with what it waits for
@@ -379,7 +386,8 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
     await editions.check_refresh(pending)
     await queue._finish(pending.id, ok=True)
     changed = single.model_copy(deep=True)
-    changed.tracks[0].isrc = None
+    changed.tracks[0].isrc = None  # 2 s off the album's now: nothing proves it
+    changed.tracks[0].duration_s += 2
     async with session_scope() as s:
         p = await s.scalar(select(TidyProposal))
         assert p.sure and p.state == "open"
@@ -411,6 +419,8 @@ async def test_album_isrc_recheck_uses_saved_import_codes_and_only_shared_spotif
         single.tracks[0].id = ident
         single.tracks[0].ref = f"sp:{ident}"
     local, remote, conflict, unavailable = singles
+    for track, single in zip(album.tracks, singles, strict=True):  # 2 s off the album's: only codes prove them
+        single.tracks[0].duration_s = track.duration_s + 2
     async with session_scope() as s:
         user = await s.scalar(select(User).where(User.is_admin))
         connection = await integrations.save(s, provider="spotify", owner_id=user.id, subject="listener",
@@ -560,7 +570,8 @@ async def test_attachment_is_proved_by_any_catalog_copy_and_asks_a_person_when_s
     copy = release("single-dz", "Song", ("Song",), "single")
     copy.ref, copy.source = "dz:single", "dz"
     copy.tracks[0].source, copy.tracks[0].ref, copy.tracks[0].isrc = "dz", "dz:single-1", album.tracks[0].isrc
-    waits = release("other", "Other", ("Other",), "single")  # Spotify's, matched by name and length alone
+    waits = release("other", "Other", ("Other",), "single")  # Spotify's, matched by name; 2 s off: codes prove it
+    waits.tracks[0].duration_s = album.tracks[1].duration_s + 2
     async with session_scope() as s:
         who = await artists.who(s, PROFILE.name, PROFILE.ref)
         records = [album, single, waits]
@@ -607,3 +618,55 @@ async def test_a_deluxe_whose_every_track_has_one_pair_joins_its_album_by_itself
         assert done.auto and done.show_json["confirmed_edition"]
     page = (await env["client"].get(f"/api/catalog/album/{root}")).json()
     assert [t["title"] for t in page["tracks"]] == ["One", "Two", "Three", "Bonus", "Two Remix"]
+
+
+def test_a_single_is_the_album_s_recording_by_its_code_or_its_name_and_length_to_a_second():
+    album = release("album", "Album", ("Song", "Other"))
+    same = release("single", "Song", ("Song",), "single")
+    longer = release("longer", "Song", ("Song",), "single")
+    longer.tracks[0].duration_s += 2  # a single's own edit
+    assert release_links._missing_spotify_refs([release_links.matches(album, same)]) == set()
+    # its Spotify recordings' codes would tell it
+    assert release_links._missing_spotify_refs([release_links.matches(album, longer)]) == {longer.tracks[0].ref, album.tracks[0].ref}
+    # a version named as such is another recording, not the album's one
+    quintet = release("quintet", "Song", ("Song (String Quintet Version)",), "single")
+    [pair] = release_links.matches(album, quintet)
+    assert pair.label.casefold() == "string quintet version"
+    assert release_links._name_version(release("x", "x", ("Song (Album Version)",), "single").tracks[0])[1] is None
+
+
+def test_versions_of_one_song_each_go_with_it_with_no_proof_wanted():
+    album = release("album", "Album", ("Song", "Other"))
+    remixes = release("remixes", "Song (Dance Remixes)", ("Song (MK Remix)", "Song (Salva Remix)", "Song"), "ep")
+    remixes.tracks[2].duration_s = album.tracks[0].duration_s  # the album's recording itself
+    groups = [release_links.matches(album, remixes)]
+    assert [p.label for p in groups[0]] == ["mk remix", "salva remix", None]
+    assert release_links._missing_spotify_refs(groups) == set()
+
+
+async def test_an_album_s_other_catalog_tells_the_codes_its_spotify_copy_lacks(env):
+    album = release("album", "Album", ("Song", "Other", "Third"))
+    deezer = release("album-dz", "Album", ("Song", "Other", "Third"))
+    deezer.ref, deezer.source = "dz:album", "dz"
+    for i, track in enumerate(deezer.tracks, 1):
+        track.source, track.ref, track.isrc = "dz", f"dz:album-{i}", f"USABC190000{i}"
+    single = release("single-dz", "Other", ("Other",), "single")
+    single.ref, single.source = "dz:single", "dz"
+    single.tracks[0].source, single.tracks[0].ref, single.tracks[0].isrc = "dz", "dz:single-1", deezer.tracks[1].isrc
+    single.tracks[0].duration_s += 2  # not by its length: by its code
+    async with session_scope() as s:
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        await discographies.save(s, [album, single], {PROFILE.ref: {album.ref, single.ref}}, set())
+        row = await registry.by_address(s, album.ref)
+        s.add(CatalogReleaseRef(ref=deezer.ref, release_id=row.id, album_json=deezer.model_dump(mode="json")))
+        await s.flush()
+        await editions.offer_for_artist(s, who.id)
+        [p] = await s.scalars(select(TidyProposal))
+        assert p.sure and p.show_json["confirmed_attachment"]
+
+
+def test_a_slowed_single_is_not_doubted_for_its_original_beside_it():
+    original = release("song", "Song", ("Song",), "single")
+    slowed = release("slowed", "Song (Slowed)", ("Song (Slowed)",), "single")
+    assert editions._warning(slowed, [original, slowed], original) is None
+    assert editions.speed_confirmed(original, slowed)

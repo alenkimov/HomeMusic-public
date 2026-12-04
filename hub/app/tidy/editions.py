@@ -176,6 +176,14 @@ def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum) -> bool:
     return all(sum(1 for w in weights[i] if w) == 1 and sum(1 for row in weights if row[j]) == 1 for i, j in pairs)
 
 
+def speed_confirmed(target: CatalogAlbum, source: CatalogAlbum) -> bool:
+    """A single of a song sped up or slowed down, put with the single of the song by itself: the catalog names its
+    one track the same song of the same artists, and nothing but the speed tells them apart (`evidence`) — the
+    track's own name says so: one named as the original («Song» in «Song Sped Up») may be the original itself."""
+    return bool((why := evidence(target, source)) and why.startswith("Синглы с одной песней")
+                and _version(_tracklist(source)[0].title)[1] in {"sped up", "slowed"})
+
+
 def _sure(show: dict) -> bool:
     return (show["confirmed_attachment"] or show.get("confirmed_edition", False)) and not show.get("manual_review", False)
 
@@ -214,9 +222,15 @@ async def _records(s: AsyncSession, artist_id: int, ids: set[int] | None = None,
     return {ident: [next(fixed) for _ in copies] for ident, copies in albums.items()}
 
 
-def _warning(album: CatalogAlbum, siblings: list[CatalogAlbum]) -> str | None:
+def _warning(album: CatalogAlbum, siblings: list[CatalogAlbum], target: CatalogAlbum) -> str | None:
+    """What makes the release doubtful: another release of the same name — the same version of it, not «(Slowed)»
+    beside the original, nor the release it is put with — whose catalog labels a track's version otherwise, or
+    dates it otherwise."""
+    name = normalize_title(album.title)
     for other in siblings:
-        if (album.ref == other.ref or normalize_title(album.title).text != normalize_title(other.title).text
+        theirs = normalize_title(other.title)
+        if (other.ref in (album.ref, target.ref) or name.text != theirs.text
+                or (name.version or "").casefold() != (theirs.version or "").casefold()
                 or len(_tracklist(album)) != len(_tracklist(other))):
             continue
         for track, peer in zip(_tracklist(album), _tracklist(other), strict=True):
@@ -241,11 +255,13 @@ async def _attached_targets(s: AsyncSession, albums: dict[int, CatalogAlbum]) ->
             children.setdefault(row.edition_of_id, []).append(row)
     roots = {row.id: row for row in rows if row.id in ids}
     fixed = await corrections.albums(s, [registry.edition_snapshot(row) for row in roots.values()])
-    return {
+    albums = {
         ident: (await registry.combined_edition(s, [row, *children[ident]], include_attached=False)
                 if ident in children else snapshot)
         for (ident, row), snapshot in zip(roots.items(), fixed, strict=True)
-    }, {ident for ident, group in children.items() if any(row.album_json.get("record_type") == "album" for row in group)}
+    }
+    return await registry.with_copy_codes(s, albums), {
+        ident for ident, group in children.items() if any(row.album_json.get("record_type") == "album" for row in group)}
 
 
 def _studio_albums(albums: dict[int, CatalogAlbum], candidates: set[int]) -> dict[int, CatalogAlbum]:
@@ -360,12 +376,12 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
                                                               if (why := evidence(a, b))), None))])
         if len(matches) == 1:
             target_id, target, reason = matches[0]
-            warning = _warning(album, editions.get(key, []))
+            warning = _warning(album, editions.get(key, []), target)
             show = {"source_edition": _part(album, ident), "target_edition": _part(target, target_id),
                     "attachment": attached is not None, "edition_warning": warning,
                     "confirmed_attachment": proof.confirmed and not warning,
                     "confirmed_edition": not attached and not warning and any(
-                        deluxe_confirmed(a, b) for a in records[target_id] for b in records[ident]),
+                        deluxe_confirmed(a, b) or speed_confirmed(a, b) for a in records[target_id] for b in records[ident]),
                     "spotify_isrc_refs": sorted(proof.missing_spotify_refs) if not warning else []}
             proposals.append((ident, target_id, reason, show))
     return subjects, proposals
