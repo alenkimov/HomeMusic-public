@@ -495,6 +495,7 @@ function makeAudio(): HTMLAudioElement {
   });
   a.addEventListener('ended', () => {
     if (a !== audio) return;
+    if (endedEarly(a)) return;
     reportEnd(true);
     if (pendingPlayback || manualOpening) set({ phase: 'ended' });
     else if (state.repeat === 'one') { because('repeat-one'); start(state.queue, state.index, { auto: true }); }
@@ -613,15 +614,40 @@ let startedAt = 0; // when the playing track was first heard (`reportStart`)
 let touchedAt = 0; // the listener's last touch, click or key
 for (const kind of ['pointerdown', 'keydown'] as const) document.addEventListener(kind, () => { touchedAt = performance.now(); }, { capture: true, passive: true });
 const SOON_MS = 3000;
-function noteReplaced(to: ListenTrack, why: string) {
-  const now = performance.now();
-  if (!played?.started || now - startedAt > SOON_MS || now - touchedAt < 1500) return;
+function notePlayer(note: Record<string, unknown>) {
   void hubFetch('/api/system/client-player', {
     method: 'POST', credentials: 'include', keepalive: true, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ note: { why, after_ms: Math.round(now - startedAt), touched_ms_ago: Math.round(now - touchedAt),
-      from: played.ref, to: to.ref, phase: state.phase, pending: !!pendingPlayback, context: state.context,
+    body: JSON.stringify({ note: { ...note, touched_ms_ago: Math.round(performance.now() - touchedAt), context: state.context,
       visible: document.visibilityState } }),
   }).catch(() => undefined);
+}
+function noteReplaced(to: ListenTrack, why: string) {
+  const now = performance.now();
+  if (!played?.started || now - startedAt > SOON_MS || why === 'next' || why === 'prev' || why === 'list-tap'
+      || why === 'queue-tap' || why === 'manual-queue-tap') return;
+  notePlayer({ why, after_ms: Math.round(now - startedAt), from: played.ref, to: to.ref, phase: state.phase, pending: !!pendingPlayback });
+}
+
+// --- an end that is none: iOS says a track ended a moment after it began, though it lasts minutes (its audio was
+// not read whole). Such a track is asked of the Hub anew, past the device's copies, once — not left for the next.
+let srcSetAt = 0; // when the playing audio was given its source
+const retriedEarly = new Set<string>(); // the plays asked anew so (`OpenPlay.playbackId`)
+function endedEarly(a: HTMLAudioElement): boolean {
+  const length = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : state.duration || state.track?.duration_s || 0;
+  if (a.currentTime >= 5 || (length > 0 && a.currentTime >= length - 1)) return false;
+  const src = new URL(a.src, window.location.href);
+  notePlayer({ why: 'ended-early', ref: played?.ref ?? state.track?.ref, at_s: +a.currentTime.toFixed(2),
+    duration_s: Number.isFinite(a.duration) ? +a.duration.toFixed(1) : String(a.duration), length_s: length,
+    ready: a.readyState, network: a.networkState, buffered: a.buffered.length ? +a.buffered.end(a.buffered.length - 1).toFixed(2) : 0,
+    since_src_ms: Math.round(performance.now() - srcSetAt), src: src.pathname + src.search, retried: !!played && retriedEarly.has(played.playbackId) });
+  if (!played || retriedEarly.has(played.playbackId) || src.pathname !== '/api/listen/stream') return false;
+  retriedEarly.add(played.playbackId);
+  src.searchParams.set('fresh', '1');
+  src.searchParams.delete('heard');
+  a.src = src.href;
+  srcSetAt = performance.now();
+  play(a);
+  return true;
 }
 type StartOptions = {
   auto?: boolean; position?: number | (() => number); autoplay?: boolean; immediate?: boolean;
@@ -774,6 +800,7 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
   a.addEventListener('error', () => void mediaError(), { signal });
   a.muted = true;
   a.src = source.url;
+  srcSetAt = performance.now();
   requestPlay();
 }
 
@@ -827,6 +854,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   a.muted = false;
   if (!prepared) {
     a.src = url;
+    srcSetAt = performance.now();
     if (autoplay) play(a);
     else a.load();
   }
