@@ -32,7 +32,6 @@ from app.favorites import confirmed_unstars, parse_time
 from app.imports.resolve import Resolution, owned_track, track_query
 from app.jobs.queue import PRIORITY_IMPORT, enqueue
 from app.library.owned import ACTIVE_STATUSES, find_owned
-from app.matching.normalize import normalize_artist
 from app.mixes.resolve import remembered_track
 from app.models import (
     Album,
@@ -589,14 +588,13 @@ async def star_albums_artists(s: AsyncSession, imp: Import) -> None:
                                                       target_data=it.raw_json))
             elif kind == "artists":
                 name = (it.raw_json or {}).get("name") or ""
-                want = normalize_artist(name).text
-                found = (await nd.search3(name, song_count=0, artist_count=5)).get("artist", [])
-                hit = next((a for a in found if normalize_artist(a.get("name")).text == want), None)
-                if hit:
-                    artist_ids.append(hit["id"])
+                from app.favorites import nd_artist_id
+
+                if hit := await nd_artist_id(s, nd, name, it.ref):
+                    artist_ids.append(hit)
                     from app.api.schemas import FavoriteTarget
                     from app.favorites import remember
-                    await remember(s, FavoriteTarget(target_type="artist", ref=it.ref, nd_artist_id=hit["id"],
+                    await remember(s, FavoriteTarget(target_type="artist", ref=it.ref, nd_artist_id=hit,
                                                       target_data={"name": name}))
         if album_ids or artist_ids:
             await nd.star(album_ids=album_ids, artist_ids=artist_ids)

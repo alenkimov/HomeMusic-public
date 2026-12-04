@@ -265,6 +265,14 @@ async def reader(s: AsyncSession, names_: Iterable[str | None], refs: Iterable[s
     return Reader(tied, held)
 
 
+async def spellings(s: AsyncSession, artist_id: int) -> set[str]:
+    """Every name the artist is known by here, as compared (`key`): their own, and the others they were found under."""
+    out = set(await s.scalars(select(ArtistName.key).where(ArtistName.artist_id == artist_id)))
+    if (a := await s.get(Artist, artist_id)) is not None:
+        out.add(key(a.name))
+    return out
+
+
 async def reader_of(s: AsyncSession, things: Iterable[Any]) -> Reader:
     """The `Reader` of everyone credited on these releases and their tracks."""
     names: list[str | None] = []

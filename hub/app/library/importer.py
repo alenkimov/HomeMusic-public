@@ -22,7 +22,7 @@ from app.library import tagger
 from app.library.files import main_of
 from app.library.layout import album_dirname, next_version_path, sanitize_component, track_filename, unique_path
 from app.library.tracks import bind_refs, by_ref, catalog_bound, dz_id, dz_ref
-from app.matching.normalize import fingerprint, normalize_artist, normalize_title
+from app.matching.normalize import fingerprint, normalize_title
 from app.models import Album, AlbumName, CatalogRelease, CatalogReleaseRef, Track, TrackFile, utcnow
 
 log = logging.getLogger(__name__)
@@ -126,18 +126,22 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
         ))
         if a := await s.scalar(select(Album).where(Album.id.in_(album_ids)).order_by(Album.id).limit(1)):
             return a
-    nt, na = normalize_title(title), normalize_artist(album_artist).text
-
-    def compatible(a: Album) -> bool:
-        return (normalize_artist(a.album_artist).text == na
-                and not (deezer_album_id and a.deezer_album_id and a.deezer_album_id != str(deezer_album_id))
-                and not (upc and a.upc and a.upc.lstrip("0") != upc.lstrip("0"))
-                and not (year and a.year and year != a.year))
+    nt = normalize_title(title)
+    from app.library import artists
 
     rows = (await s.execute(select(Album).where(Album.title == title))).scalars().all()
     if not rows:
         # same album typed with a different case/ё/punctuation
         rows = (await s.execute(select(Album))).scalars().all()
+    # whose album it is: the artist here under any spelling of theirs («Auktyon» of a catalog is «Аукцыон» here)
+    people = await artists.reader(s, [album_artist, *(a.album_artist for a in rows)])
+    na = people.who(album_artist)
+
+    def compatible(a: Album) -> bool:
+        return (people.who(a.album_artist) == na
+                and not (deezer_album_id and a.deezer_album_id and a.deezer_album_id != str(deezer_album_id))
+                and not (upc and a.upc and a.upc.lstrip("0") != upc.lstrip("0"))
+                and not (year and a.year and year != a.year))
     for a in rows:
         current = normalize_title(a.title)
         if (current.text, current.version) == (nt.text, nt.version) and compatible(a):

@@ -195,7 +195,8 @@ async def _tie_deezer(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
         async with asyncio.timeout(8):
             found = await _tracked(progress, "dz", svc.deezer.search(page.artist.name, kinds=("artist",), limit=5),
                                    lambda result: _availability(result.artists))
-            candidates = [a for a in found.artists if artists.key(a.name) == artists.key(page.artist.name)
+            known = await artists.spellings(s, who.id) | {artists.key(page.artist.name)}
+            candidates = [a for a in found.artists if artists.key(a.name) in known  # any name of theirs here
                           and await artists.by_ref(s, a.ref) is None]
             pages = await asyncio.gather(*(_tracked(progress, "dz", get_artist_page(a.ref)) for a in candidates),
                                          return_exceptions=True)

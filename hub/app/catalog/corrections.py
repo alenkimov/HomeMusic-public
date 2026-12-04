@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from itertools import chain
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import itunes
 from app.catalog.models import CatalogAlbum, CatalogCorrectionOut, CatalogTrack, ReleaseDate
-from app.matching.normalize import clean_isrc, normalize_artist, normalize_title, version_kind
+from app.matching.normalize import clean_isrc, normalize_title, version_kind
 from app.models import CatalogCorrection, TrackCatalogRef, utcnow
 from app.providers.base import TrackQuery
 
@@ -141,9 +141,11 @@ async def _pick(s: AsyncSession, album: CatalogAlbum, pos: Position, hints: list
     return None
 
 
-def _align(album: CatalogAlbum, source: Evidence) -> bool:
+def _align(album: CatalogAlbum, source: Evidence, people: Any) -> bool:
+    """A reference catalog's record (MusicBrainz, iTunes) is of this release: its name, its artist — one here,
+    under any name of theirs (`Reader.who`) — and its tracks."""
     if (_title(album.title) != _title(source.title)
-            or normalize_artist(album.artist).text != normalize_artist(source.artist).text):
+            or people.who(source.artist) not in people.credited(album)):
         return False
     tracks = _full(album)
     if not tracks or not tracks.keys() <= source.tracks.keys() or len(source.tracks) - len(tracks) > 3:
@@ -226,10 +228,13 @@ async def observe_dates(s: AsyncSession, albums: Iterable[CatalogAlbum]) -> None
 async def reconcile(s: AsyncSession, albums: list[CatalogAlbum], *, limit: int = 3,
                     affected: set[str] | None = None) -> list[tuple[str, str]]:
     """Ask the reference catalogs only for unresolved, comparable editions."""
+    from app.library.artists import reader_of
+
+    people = await reader_of(s, albums)
     groups: dict[tuple[str, str, int], list[CatalogAlbum]] = defaultdict(list)
     for album in albums:
         if tracks := _full(album):
-            groups[normalize_artist(album.artist).text, _title(album.title), len(tracks)].append(album)
+            groups[people.main(album), _title(album.title), len(tracks)].append(album)
     comparable = [copies for copies in groups.values() if len({a.source for a in copies}) >= 2
                   and (affected is None or any(a.ref in affected for a in copies))]
     corrected = {(p.ref, p.field) for p in await _get(s, [ref for copies in comparable for a in copies
@@ -262,20 +267,20 @@ async def reconcile(s: AsyncSession, albums: list[CatalogAlbum], *, limit: int =
         limit -= 1
         sources = await _sources(first, len(_full(first)), next((a.upc for a in copies if a.upc), None))
         for pos, tracks in disputed.items():
-            hints = [(row, row.tracks[pos]) for row in sources if pos in row.tracks and _align(first, row)
+            hints = [(row, row.tracks[pos]) for row in sources if pos in row.tracks and _align(first, row, people)
                      and _claim(row.tracks[pos].title)]
             tagged = [t for t in tracks if _claim(t.title)]
             answer = await _pick(s, first, pos, hints, tagged)
             if answer is None:
                 continue
             evidence, title, author = answer
-            audio_ids = {t.ref for album in copies if _align(album, evidence)
+            audio_ids = {t.ref for album in copies if _align(album, evidence, people)
                          and (t := _full(album).get(pos)) and t.source == "ym"
                          and _claim(t.title) == _claim(title.title)}
             audio_ref = next(iter(audio_ids)) if len(audio_ids) == 1 else None
             for album in copies:
                 t = _full(album).get(pos)
-                if t is None or _variant(t.title) or not _align(album, evidence) or (t.ref, "track_title") in corrected:
+                if t is None or _variant(t.title) or not _align(album, evidence, people) or (t.ref, "track_title") in corrected:
                     continue
                 proposed.append(_candidate(t.ref, "track_title", t.title, title.title,
                                  f"Подтверждена версия трека на позиции {pos[1]} в совпадающем треклисте.",
@@ -283,7 +288,7 @@ async def reconcile(s: AsyncSession, albums: list[CatalogAlbum], *, limit: int =
         for album in dates:
             hits = [row for row in sources if row.source == "musicbrainz" and row.digital and row.upc
                     and row.upc.lstrip("0") == album.upc.lstrip("0") and len(row.tracks) == len(_full(album))
-                    and _day(row.date) and _align(album, row)]
+                    and _day(row.date) and _align(album, row, people)]
             provider_days = {peer.release_date.isoformat() for peer in copies if peer.release_date and peer.upc
                              and peer.upc.lstrip("0") == album.upc.lstrip("0")}
             if (hits and len({row.date for row in hits}) == 1 and hits[0].date[:4] != str(album.year)

@@ -21,7 +21,6 @@ from app.library.tracks import tracks_by_refs
 from app.matching.normalize import (
     clean_isrc,
     fingerprint,
-    normalize_artist,
     normalize_title,
 )
 from app.models import Album, DownloadItem, Track, TrackFile, TrackLink
@@ -316,9 +315,11 @@ async def annotate_tracks(
     return out
 
 
-def _album_key(artist: str, title: str) -> tuple[str, str, str | None]:
+def _album_key(people: Any, artist: str, title: str, ref: str | None = None) -> tuple[str, str, str | None]:
+    """An album as it is looked for in the library: whose (the artist here, under any name of theirs — `Reader.who`),
+    its name and its version."""
     name = normalize_title(title)
-    return normalize_artist(artist).text, name.text, name.version
+    return people.who(artist, ref), name.text, name.version
 
 
 async def annotate_albums(
@@ -347,8 +348,13 @@ async def annotate_albums(
     unnamed: dict[tuple[str, str, str | None], Album] = {}
     by_id = {local.id: (local, n) for local, n in lib_albums}
     by_uid = {local.uid: local for local, _ in lib_albums}
+    from app.library import artists
+
+    spelt = await artists.reader(s, [*(n for a in albums for n in (a.artist, *(a.artists or []))),
+                                     *(local.album_artist for local, _ in lib_albums)],
+                                 [r for a in albums for r in (a.artist_ref, *(a.artist_refs or []))])
     for local, n in lib_albums:
-        k = _album_key(local.album_artist, local.title)
+        k = _album_key(spelt, local.album_artist, local.title)
         counts_key[k] = max(counts_key.get(k, 0), n)
         by_name.setdefault(k, local)
         if local.deezer_album_id:
@@ -384,14 +390,12 @@ async def annotate_albums(
             if name.source in ("catalog", "renamed"):
                 by_former.setdefault(name.key, []).append(local)
 
-    spelt = await artists.reader(s, [n for a in albums for n in (a.artist, *(a.artists or []))],
-                                 [r for a in albums for r in (a.artist_ref, *(a.artist_refs or []))])
     out: list[AlbumOut] = []
     for a in albums:
         d = a.model_dump(exclude={"tracks"})
         o = AlbumOut(**d)
         artists.put_right(o, spelt)
-        k = _album_key(a.artist, a.title)
+        k = _album_key(spelt, a.artist, a.title, a.artist_ref)
         group = confirmed.get(a.ref, [a])
         related = [fixed_peers[row.ref] for row in group if row.ref in fixed_peers]
         original_dates = {x.original_release.model_dump_json(): x.original_release for x in related if x.original_release}
@@ -415,7 +419,7 @@ async def annotate_albums(
             year = a.year or (a.release_date.year if a.release_date else None)
             options = ([direct] if direct else []) + by_former.get(artists.key(a.title), [])
             compatible = {row.id: row for row in options
-                          if normalize_artist(row.album_artist).text == normalize_artist(a.artist).text
+                          if spelt.who(row.album_artist) in spelt.credited(a)
                           and not (year and row.year and year != row.year)
                           and not (a.source == "dz" and row.deezer_album_id and row.deezer_album_id != a.id)
                           and not (a.upc and row.upc and a.upc.lstrip("0") != row.upc.lstrip("0"))}
@@ -428,7 +432,7 @@ async def annotate_albums(
             o.library_album_id = local.id
             o.release_id = o.release_id or release_by_album.get(local.id)
             o.title = local.title
-            if normalize_artist(local.album_artist).text != normalize_artist(o.artist).text:
+            if spelt.who(local.album_artist) != spelt.who(o.artist, o.artist_ref):
                 o.artist, o.artists = local.album_artist, [local.album_artist]
                 o.artist_ref, o.artist_refs = None, []
                 o.hub_artist_id, o.hub_artist_ids = None, []

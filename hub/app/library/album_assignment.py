@@ -15,7 +15,7 @@ from app.library import access, editor, edits, tagger
 from app.library.artwork import album_cover_url
 from app.library.importer import album_reldir, library_abs, lock_library
 from app.library.tracks import catalog_bound
-from app.matching.normalize import normalize_artist, normalize_title
+from app.matching.normalize import normalize_title
 from app.models import (
     Album,
     ArtistCatalogRelease,
@@ -92,7 +92,8 @@ async def _pixels(data: bytes | None) -> bytes | None:
 async def suggestions(s: AsyncSession, user: User, track: Track, query: str | None) -> list[dict]:
     picture = await _pixels(await _track_picture(s, track))
     words = normalize_title(query).text.split() if query else []
-    artist = normalize_artist(track.artist).text
+    from app.library import artists as artists_
+
     original_album = TrackFileEvent.file["original_album"].as_string()
     hint = normalize_title(await s.scalar(select(original_album).where(
         TrackFileEvent.track_id == track.id, original_album.is_not(None),
@@ -100,7 +101,9 @@ async def suggestions(s: AsyncSession, user: User, track: Track, query: str | No
     local = list(await s.scalars(select(Album).where(access.albums_of(user)).order_by(Album.updated_at.desc())))
     local = [a for a in local if a.id != track.album_id and (
         not words or all(w in normalize_title(f"{a.title} {a.album_artist}").text for w in words))]
-    local.sort(key=lambda a: (normalize_artist(a.album_artist).text != artist, normalize_title(a.title).text != hint))
+    people = await artists_.reader(s, [track.artist, *(a.album_artist for a in local)])
+    artist = people.who(track.artist)
+    local.sort(key=lambda a: (people.who(a.album_artist) != artist, normalize_title(a.title).text != hint))
     local = local[:180 if picture else 45]
     saved_covers = dict((await s.execute(select(CoverVariant.subject_id, CoverVariant.pixels).where(
         CoverVariant.subject_type == "album", CoverVariant.main, CoverVariant.subject_id.in_([a.id for a in local]),
@@ -152,7 +155,8 @@ async def suggestions(s: AsyncSession, user: User, track: Track, query: str | No
     found = await asyncio.gather(*(local_choice(a) for a in local), *(
         catalog_choice(i, a, not words and n < 8) for n, (i, a) in enumerate(snapshots)
     ))
+    people = await artists_.reader(s, [a["artist"] for a in found])
     found.sort(key=lambda a: (not a["cover_match"], not a.get("in_tracklist", False),
-                              normalize_title(a["title"]).text != hint, normalize_artist(a["artist"]).text != artist,
+                              normalize_title(a["title"]).text != hint, people.who(a["artist"]) != artist,
                               not a.get("album_id")))
     return found[:30]

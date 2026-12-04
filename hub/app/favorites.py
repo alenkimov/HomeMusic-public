@@ -350,6 +350,20 @@ async def name_track(s: AsyncSession, target: FavoriteTarget) -> None:
         target.track_id = await registry.id_of(s, target.ref, target.nd_song_id)
 
 
+async def nd_artist_id(s: AsyncSession, nd: Any, name: str, ref: str | None = None) -> str | None:
+    """The artist's id in Navidrome: there the artist is under the name the Hub writes in the files — its own name
+    for them, whatever a catalog or a transfer calls them («Auktyon» is «Аукцыон» there). The one artist of that name
+    in Navidrome's search, or none."""
+    from app.library import artists
+
+    people = await artists.reader(s, [name], [ref])
+    known = people.artist(name, ref)
+    want = known[1] if known else name
+    found = (await nd.search3(want, song_count=0, artist_count=5)).get("artist", [])
+    same = [a for a in found if artists.key(a.get("name")) == artists.key(want)]
+    return same[0].get("id") if len(same) == 1 else None
+
+
 async def remember(s: AsyncSession, target: FavoriteTarget, *, extra_aliases: Iterable[str] = ()) -> FavoriteSubject:
     """Keep the verified names of an album or an artist together. A track is not kept here (`subjects_of`): what
     is known of it is told, nothing is written."""
@@ -893,7 +907,6 @@ async def sync_user(user: User) -> int:
 async def enrich_pending_subjects(s: AsyncSession, nd) -> None:
     """Verified late binding of catalog album/artist decisions when their library objects arrive."""
     from app.catalog.models import split_ref
-    from app.matching.normalize import normalize_artist
 
     rows = list((await s.execute(select(FavoriteSubject).where(FavoriteSubject.nd_id.is_(None),
                     FavoriteSubject.target_type.in_(("album", "artist"))))).scalars())
@@ -909,10 +922,7 @@ async def enrich_pending_subjects(s: AsyncSession, nd) -> None:
                 if song:
                     nd_id = (await nd.get_song(song)).get("albumId")
             elif name := (row.data or {}).get("name"):
-                found = (await nd.search3(name, song_count=0, artist_count=5)).get("artist", [])
-                matches = [a for a in found if normalize_artist(a.get("name")).text == normalize_artist(name).text]
-                if len(matches) == 1:
-                    nd_id = matches[0].get("id")
+                nd_id = await nd_artist_id(s, nd, name, row.ref)
             if nd_id:
                 await remember(s, FavoriteTarget(target_type=row.target_type, ref=row.ref,
                     **{ND_FIELDS[row.target_type]: nd_id}, target_data=row.data))
@@ -923,7 +933,6 @@ async def enrich_pending_subjects(s: AsyncSession, nd) -> None:
 async def recover_import_subjects(s: AsyncSession, user_id: int, body: dict, nd) -> None:
     """Recover legacy import provenance through verified ND responses, never a guessed song-derived id."""
     from app.catalog.models import split_ref
-    from app.matching.normalize import normalize_artist
 
     rows = (await s.execute(select(Import, ImportItem, ImportCollection.kind).join(
         ImportItem, ImportItem.import_id == Import.id).join(ImportCollection,
@@ -950,10 +959,7 @@ async def recover_import_subjects(s: AsyncSession, user_id: int, body: dict, nd)
                 name = (item.raw_json or {}).get("name")
                 if not name:
                     continue
-                found = (await nd.search3(name, song_count=0, artist_count=5)).get("artist", [])
-                matches = [a for a in found if normalize_artist(a.get("name")).text == normalize_artist(name).text]
-                if len(matches) == 1:
-                    nd_id = matches[0].get("id")
+                nd_id = await nd_artist_id(s, nd, name, item.ref)
             if not nd_id:
                 continue
             await remember(s, FavoriteTarget(target_type=typ, ref=item.ref, **{ND_FIELDS[typ]: nd_id},
