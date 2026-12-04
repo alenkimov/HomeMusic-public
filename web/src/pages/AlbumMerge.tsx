@@ -277,7 +277,7 @@ function GroupView({ group, mergedInto, onMerged, onDismissed }: { group: Group;
               {tracks.length > 0 && <li><TrackTableHeader numbered /></li>}
               {tracks.map(({ t, from }, i) => (
                 <li key={`${t.library_track_id}:${i}`}>
-                  <TrackRow track={t} index={i + 1} queue={tracks.map((x) => x.t)} link={false} note={from && <SourceLine x={from} />} />
+                  <TrackRow track={t} index={i + 1} queue={tracks.map((x) => x.t)} note={from && <SourceLine x={from} />} />
                 </li>
               ))}
             </ul>

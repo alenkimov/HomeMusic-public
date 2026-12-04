@@ -12,7 +12,7 @@ import { startDownload } from './actions';
 import { hubEvents } from './events';
 import { listeningAccount, newEventId, newLaunch, playEvent, routeContext, type Launch } from './plays';
 import { toast } from './ui';
-import { hubReachable, onHubReach, recheckHub } from './reach';
+import { hubFetch, hubReachable, onHubReach, recheckHub } from './reach';
 import { dropQueue, loadQueue, saveQueue } from './listenStore';
 import { onManualQueueChange, pendingManualQueue, refreshManualQueue, removeManualQueue, restoreManualQueue,
   type ManualQueueEntry } from './manualQueue';
@@ -375,6 +375,7 @@ function reportStart() {
   if (!p || p.started || state.track?.ref !== p.ref || !state.info) return;
   if (state.phase !== 'playing') return;
   p.started = true;
+  startedAt = performance.now();
   p.ndSongId = state.info.nd_song_id;
   p.trackId = state.info.track_id ?? state.track?.library_track_id ?? null;
   p.anchor = performance.now();
@@ -496,8 +497,8 @@ function makeAudio(): HTMLAudioElement {
     if (a !== audio) return;
     reportEnd(true);
     if (pendingPlayback || manualOpening) set({ phase: 'ended' });
-    else if (state.repeat === 'one') start(state.queue, state.index, { auto: true });
-    else if (!advance(true)) set({ phase: 'ended' });
+    else if (state.repeat === 'one') { because('repeat-one'); start(state.queue, state.index, { auto: true }); }
+    else if (!(because('ended'), advance(true))) { cause = null; set({ phase: 'ended' }); }
   });
   a.addEventListener('error', () => { if (a === audio) mediaFailed(a); });
   return a;
@@ -570,7 +571,8 @@ function playbackFailed(message: string) {
       failedManualEntries.add(activeManual.key);
       releaseManualPlayback();
     }
-    advance(true, false);
+    because('failed');
+    if (!advance(true, false)) cause = null;
   }
 }
 
@@ -601,6 +603,26 @@ function play(a: HTMLAudioElement, soft = false) {
 }
 
 type ListStart = { context: string; page: string; launch: Launch; order: readonly ListenTrack[] | null; startSmart?: () => void };
+
+// --- why a track is replaced: a track that played for a moment and gave way though nobody touched anything is told
+// to the Hub with what replaced it — the cause of a «tapped a track, the next one started» is found from there
+let cause: string | null = null;
+/** Says why the next `start` is asked for (a tap on a list, ⏭, the end of the track…). */
+const because = (why: string) => { cause = why; };
+let startedAt = 0; // when the playing track was first heard (`reportStart`)
+let touchedAt = 0; // the listener's last touch, click or key
+for (const kind of ['pointerdown', 'keydown'] as const) document.addEventListener(kind, () => { touchedAt = performance.now(); }, { capture: true, passive: true });
+const SOON_MS = 3000;
+function noteReplaced(to: ListenTrack, why: string) {
+  const now = performance.now();
+  if (!played?.started || now - startedAt > SOON_MS || now - touchedAt < 1500) return;
+  void hubFetch('/api/system/client-player', {
+    method: 'POST', credentials: 'include', keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ note: { why, after_ms: Math.round(now - startedAt), touched_ms_ago: Math.round(now - touchedAt),
+      from: played.ref, to: to.ref, phase: state.phase, pending: !!pendingPlayback, context: state.context,
+      visible: document.visibilityState } }),
+  }).catch(() => undefined);
+}
 type StartOptions = {
   auto?: boolean; position?: number | (() => number); autoplay?: boolean; immediate?: boolean;
   claim?: ManualClaim; list?: ListStart;
@@ -643,6 +665,8 @@ function cancelPendingPlayback() {
 /** A request can change while the old track plays. Only the current request may switch the audio or the queue. */
 function start(queue: readonly ListenTrack[], index: number, options: StartOptions = {}) {
   const track = queue[index];
+  noteReplaced(track, cause ?? 'unknown');
+  cause = null;
   cancelManualOpening();
   cancelPendingPlayback();
   const context = options.list?.context ?? listContext;
@@ -689,7 +713,10 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
     if (options.claim) failedManualEntries.add(options.claim.key);
     cancelPendingPlayback();
     toast(`«${track.title}» — ${message}`, 'error');
-    if (state.phase === 'ended') advance(true);
+    if (state.phase === 'ended') {
+      because('opening-failed');
+      advance(true);
+    }
   }
 
   async function mediaError() {
@@ -1006,6 +1033,7 @@ function notOnDevice() {
 }
 
 function startList(track: ListenTrack, queue?: readonly ListenTrack[], context = routeContext(), origin?: LaunchOrigin, page?: string, position = 0) {
+  because(cause ?? 'list-tap');
   // offline the list plays through what is on the device, not past tracks that each fail in turn
   if (queue && !hubReachable()) queue = queue.filter((t) => t.ref === track.ref || playableNow(t, context));
   listRevision++;
@@ -1220,6 +1248,7 @@ export function startTransferredPlayback(snapshot: PlaybackSnapshot, position: (
   listPage = snapshot.page;
   listLaunch = newLaunch(listContext);
   set({ shuffle: snapshot.shuffle, smart: snapshot.smart, repeat: snapshot.repeat });
+  because('transfer');
   start(snapshot.queue, snapshot.index, { position, autoplay: snapshot.autoplay, immediate: true });
   smartHooks?.restored();
 }
@@ -1302,6 +1331,7 @@ async function restoreSaved(account: number) {
       ? { id: saved.launch.id, origin: typeof saved.launch.origin === 'string' ? saved.launch.origin : null }
       : newLaunch(saved.context);
     set({ shuffle: saved.shuffle === true, smart: saved.smart === true, repeat: saved.repeat === 'all' || saved.repeat === 'one' ? saved.repeat : 'off' });
+    because('restore');
     start(queue, saved.index, { position: saved.position, autoplay: saved.autoplay === true, immediate: true });
     smartHooks?.restored();
     for (const fn of restoredSubs) fn();
@@ -1431,7 +1461,10 @@ export function insertAfterOwn(items: ReadonlyArray<{ after: string; track: List
   }
   if (!added) return;
   set({ queue });
-  if (state.phase === 'ended' && hasNext(state)) advance(true);
+  if (state.phase === 'ended' && hasNext(state)) {
+    because('smart-insert');
+    advance(true);
+  }
   else if (state.phase !== 'error') prefetchNext();
 }
 
@@ -1544,6 +1577,7 @@ export function playManualQueueAt(key: string) {
     cancelManualOpening();
     cancelPendingPlayback();
     failedManualEntries.delete(key);
+    because('manual-queue-tap');
     void openManualQueue([entry], false);
   }
 }
@@ -1566,6 +1600,7 @@ export function playQueueAt(index: number) {
   if (index === state.index) return toggle();
   if (index < 0 || index >= state.queue.length) return;
   if (!playableNow(state.queue[index], state.context)) return notOnDevice();
+  because('queue-tap');
   start(state.queue, index);
 }
 
@@ -1584,7 +1619,10 @@ export function replaceUpcoming(list: readonly ListenTrack[]) {
   if (!state.track) return;
   const ended = state.phase === 'ended';
   set({ queue: [...state.queue.slice(0, state.index + 1), ...list] });
-  if (ended && !pendingPlayback && hasNext(state)) advance(true);
+  if (ended && !pendingPlayback && hasNext(state)) {
+    because('wave-refill');
+    advance(true);
+  }
   else if (state.phase !== 'error') prefetchNext();
 }
 
@@ -1593,7 +1631,8 @@ export const hasNext = (s: ListenState) => s.index + 1 < s.queue.length ||
 export const hasPrev = (s: ListenState) => s.index > 0;
 
 /** Plays the next track of the queue; false at its end. */
-export function next(): boolean {
+export function next(why = 'next'): boolean {
+  because(why);
   return advance(false);
 }
 
@@ -1643,6 +1682,7 @@ function ahead(from: number, step: 1 | -1 = 1): number {
 /** ⏮: back to the start of the track, or (near its start) the previous track. Pressed again while the track it went
  * to is still being opened: the one before that (what plays meanwhile is no start to go back to). */
 export function prev() {
+  because(cause ?? 'prev');
   const from = stepFrom();
   const opening = from !== state.index;
   if (from > 0 && ahead(from, -1) >= 0 && (opening || state.position < RESTART_AFTER_S || state.phase === 'error')) start(state.queue, ahead(from, -1));
@@ -1662,6 +1702,7 @@ export function fileTaken(libraryTrackId: number) {
   // the same entry of the queue (a track of the manual queue stays its own): its stream is asked anew — the Hub
   // gives the main file of the track, and what this device kept of the old one is gone (`heard.fileReplaced`)
   said.clear();
+  because('file-taken');
   start(state.queue, state.index, { immediate: true, position: 0, autoplay: true });
 }
 
@@ -1687,8 +1728,10 @@ function resume() {
   const a = audio;
   const track = state.track;
   if (!a || !track) return;
-  if (state.phase === 'error') return start(state.queue, state.index);
-  if (state.phase === 'ended') return start(state.queue, state.index);
+  if (state.phase === 'error' || state.phase === 'ended') {
+    because('resume');
+    return start(state.queue, state.index);
+  }
   // what the browser holds from here on plays at once: the player says «играет» now, not «загрузка» until the
   // element's own word comes. What it lacks is loading, and the element says so (`waiting`)
   const ready = a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
@@ -1824,8 +1867,8 @@ function mediaSession(track: ListenTrack) {
     ms.setActionHandler('play', resume);
     ms.setActionHandler('pause', pause);
     ms.setActionHandler('seekto', (d) => d.seekTime !== undefined && seek(d.seekTime));
-    ms.setActionHandler('nexttrack', hasNext(state) || state.repeat === 'all' ? () => void next() : null);
-    ms.setActionHandler('previoustrack', prev);
+    ms.setActionHandler('nexttrack', hasNext(state) || state.repeat === 'all' ? () => void next('media-next') : null);
+    ms.setActionHandler('previoustrack', () => { because('media-prev'); prev(); });
   } catch {
     /* an action the browser doesn't know */
   }

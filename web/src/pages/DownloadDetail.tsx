@@ -251,7 +251,6 @@ function DownloadCandidates({ candidates, attach, ready, busy, onPick }: { candi
               queue={tracks}
               index={i + 1}
               showAlbum
-              link={false}
               note={!desktop && <FileInfo info={track.file} className="block truncate text-xs text-muted" />}
               menuExtra={track.page_url ? [{
                 icon: 'external',

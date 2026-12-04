@@ -181,7 +181,7 @@ export function AlbumPage({ refId }: { refId: string }) {
             <div key={disc}>
               {discs.length > 1 && <div className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {disc}</div>}
               {list.map((t, i) => (
-                <TrackRow key={t.ref} track={t} number={t.track_no ?? i + 1} link={false} queue={playableTracks} rows={mainTracks} />
+                <TrackRow key={t.ref} track={t} number={t.track_no ?? i + 1} queue={playableTracks} rows={mainTracks} />
               ))}
             </div>
           ))}
@@ -194,7 +194,7 @@ export function AlbumPage({ refId }: { refId: string }) {
           <h2 id="album-bonus-tracks" className="px-4 pb-2 text-lg font-bold lg:px-6">Дополнительные треки</h2>
           <TrackTable tracks={bonusTracks} kind="album">
             {bonusTracks.map((track) => (
-              <TrackRow key={track.ref} track={track} link={false} queue={playableBonus} rows={bonusTracks} />
+              <TrackRow key={track.ref} track={track} queue={playableBonus} rows={bonusTracks} />
             ))}
           </TrackTable>
         </section>

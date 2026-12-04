@@ -142,3 +142,19 @@ async def client_pages(body: ClientPagesIn, request: Request, user: User = Depen
     log.info("pages on %s: %s | %s", user.nd_username, json.dumps(body.pages, ensure_ascii=False)[:4000],
              (request.headers.get("user-agent") or "")[:120], extra={"user_id": user.id})
     return {"ok": True}
+
+
+class ClientPlayerIn(BaseModel):
+    """A track that played for a moment and gave way with nobody touching anything (`web/src/lib/listen.ts`
+    `noteReplaced`): why the player started the next one, on what device."""
+    note: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/api/system/client-player")
+async def client_player(body: ClientPlayerIn, request: Request, user: User = Depends(current_user)) -> dict:
+    """Written to the Hub's log: read with `scripts/diag.py logs --contains "player on"`. Nothing else is done."""
+    import json
+
+    log.info("player on %s: %s | %s", user.nd_username, json.dumps(body.note, ensure_ascii=False)[:2000],
+             (request.headers.get("user-agent") or "")[:120], extra={"user_id": user.id})
+    return {"ok": True}

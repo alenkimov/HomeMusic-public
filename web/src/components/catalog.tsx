@@ -11,7 +11,7 @@ import { fmtAdded, fmtCompactCount, fmtDuration, fmtNum, parseTime } from '../li
 import { useDesktop } from '../lib/desktop';
 import { downloadRef, listen, listenAll, touchTrack, useListen, useTrackListenPhase, watchOnScreen, type ListenTrack } from '../lib/listen';
 import { addToQueue } from '../lib/manualQueue';
-import { Link, albumPath, artistPath, enc, navigate } from '../lib/router';
+import { Link, albumPath, artistPath, enc } from '../lib/router';
 import { beginDragAction, dragActionOver, useDragMark } from '../lib/dragAction';
 import { beginDragSelect, dragSelectMoved, dragSelectOver, selectRange, showList, toggleSelected, useSelected, useSelectionCount, type SelTrack } from '../lib/selection';
 import { useInPlaylists } from '../lib/inPlaylists';
@@ -169,7 +169,6 @@ export function TrackRow({
   showPlays = false,
   playsOf,
   showTags = false,
-  link = true,
   queue,
   rows,
   menuExtra,
@@ -192,7 +191,6 @@ export function TrackRow({
   playsOf?: number;
   /** the «Язык», «Жанр» and «Теги» columns of a library list (`lib/tags.ts`) */
   showTags?: boolean;
-  link?: boolean;
   /** The list this row is in: the page player plays on through it. */
   queue?: readonly TrackOut[];
   /** Every row of the list as shown, the grey ones (no file yet) too, where `queue` leaves them out: what a pick
@@ -262,13 +260,10 @@ export function TrackRow({
   const trackName = <TrackTitle title={releaseFeed ? <span className="line-clamp-2 whitespace-normal wrap-anywhere">{track.title}</span> : track.title} label={label} mark={track.owned ? track.library_track_id : null} />;
   const sourceMarks = foundIn?.length ? <CatalogSourceMarks services={foundIn} /> : null;
   const action = needsFile || searchOnCover ? undefined : !track.owned ? listenHere : play;
-  const toAlbum = link && track.owned && (track.album_ref || track.release_id)
-    ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id }) : null;
-  const openTrack = toAlbum ? () => navigate(toAlbum) : action;
-  const tap = (className: string, children: ReactNode, linkToAlbum = true) =>
-    toAlbum && linkToAlbum ? (
-      <Link to={toAlbum} onClick={(e) => e.stopPropagation()} className={className}>{children}</Link>
-    ) : action ? (
+  // a tap on a track plays it, in every list: its album is a link of its own (the album column, «Перейти к альбому»)
+  const openTrack = action;
+  const tap = (className: string, children: ReactNode) =>
+    action ? (
       <button type="button" onClick={(e) => { e.stopPropagation(); action(); }} onPointerDown={track.owned ? undefined : () => touchTrack(track.ref)} className={cx(className, 'cursor-pointer')} aria-label={playLabel}>
         {children}
       </button>
@@ -475,7 +470,7 @@ export function TrackRow({
         <div
           onClick={openTrack}
           onPointerDown={!action || track.owned ? undefined : () => touchTrack(track.ref)}
-          className={cx('flex min-w-0 items-center gap-3 py-1.5 text-left', (toAlbum || action) && 'cursor-pointer')}
+          className={cx('flex min-w-0 items-center gap-3 py-1.5 text-left', action && 'cursor-pointer')}
         >
           {showCover &&
             (searchOnCover ? missingCover(40) : action ? (
@@ -605,7 +600,7 @@ export function TrackRow({
         <div className={cx('flex min-h-16 items-center', releaseFeed ? 'group/track min-w-0 gap-2 rounded-lg px-2 py-1 hover:bg-fg/5 focus-within:bg-fg/5' : 'gap-1 pl-4 pr-1', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
           {releaseFeed ? (
             <>
-              {tap('flex min-h-11 shrink-0 items-center gap-2 rounded-md', lead(desktop), false)}
+              {tap('flex min-h-11 shrink-0 items-center gap-2 rounded-md', lead(desktop))}
               {names(artistLinks(), true)}
             </>
           ) : (sourceMarks || correctionMark) ? (

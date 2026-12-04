@@ -320,7 +320,7 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
                       {day} <span className="font-normal text-dim">· {tracksWord(days.get(day as string) ?? 0)}</span>
                     </h2>
                   )}
-                  <TrackRow track={t} queue={shown} link={false} showAlbum showAdded index={i + 1} />
+                  <TrackRow track={t} queue={shown} showAlbum showAdded index={i + 1} />
                 </li>
               );
             })}
