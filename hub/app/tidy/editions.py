@@ -226,8 +226,10 @@ async def _records(s: AsyncSession, artist_id: int, ids: set[int] | None = None,
     seen = set()
     for profile, ident, snapshot in rows:
         album = CatalogAlbum.model_validate(snapshot)
-        if (album.ref not in seen and album.artist_ref in profiles and album.ref not in namesakes.of(profile)
-                and _tracklist(album)):
+        # the artist's: theirs first, or one of the artists of the whole release (a joint single a catalog files
+        # under the other one) — as their discography shows it; not a compilation with one track of theirs
+        if (album.ref not in seen and ({album.artist_ref, *(album.artist_refs or [])} & profiles)
+                and album.ref not in namesakes.of(profile) and _tracklist(album)):
             albums.setdefault(ident, []).append(album)
             seen.add(album.ref)
     if raw:

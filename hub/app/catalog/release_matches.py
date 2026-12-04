@@ -450,10 +450,13 @@ async def _save(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlbum]])
         for a, b in pairs:
             left, right = saved.get(a.ref, [a]), saved.get(b.ref, [b])
             refs_a, refs_b = {x.ref for x in left}, {x.ref for x in right}
-            if refs_a & refs_b or any(
-                frozenset((x.ref, y.ref)) not in verified for x in left for y in right
-            ):
-                continue  # require every pair; transitive matches can bridge two editions
+            # two groups become one when a pair of them was proved one release here and nothing rules out any other
+            # pair (`compatible`): a copy proved by one member of a group joins it though another member is written
+            # in another language and has no cover at hand; a release proved alike to two editions bridges nothing
+            # — the editions rule each other out
+            if refs_a & refs_b or any(frozenset((x.ref, y.ref)) not in verified
+                                      and not compatible(x, y, linked_profiles=True) for x in left for y in right):
+                continue
             group = sorted([*left, *right], key=_order)
             changed.pop(left[0].ref, None)
             changed.pop(right[0].ref, None)

@@ -71,6 +71,10 @@ _EXPANDED = re.compile(
 _RELEASE_LABEL = re.compile(
     r"\s*[(\[]\s*(?:single version|album version|original version|original|explicit|explicit version)\s*[)\]]\s*$", re.I)
 _TAIL = re.compile(r"\s*[(\[]\s*([^()\[\]]+?)\s*[)\]]\s*$")
+# the guests a catalog writes in a release's name («Wah Wah World (feat. Hatsune Miku & Kagamine Rin)» of Yandex,
+# «Wah Wah World» of Deezer): credits, not the name
+_GUESTS = re.compile(r"\s*[(\[]\s*(?:feat\.?|ft\.?|featuring)\s[^()\[\]]*[)\]]\s*$"
+                     r"|\s+(?:feat\.|ft\.|featuring)\s[^()\[\]]+$", re.I)
 # a single of a song sped up or slowed down, said in its name («Song Sped Up», «Song (Slowed + Reverb)»)
 _SPEED = re.compile(r"[\s\-–—([]+(sped\s*up|speed\s*up|slowed)(?:\s*[+&]\s*reverb)?[\s)\]]*$", re.I)
 
@@ -107,9 +111,9 @@ def edition_marks(title: str) -> frozenset[str]:
 
 def release_title(title: str) -> str:
     """A release's name without what only one catalog writes of it: a label («(Single Version)», «(Original)»), a
-    tail that says again what the name says («Live At SoFi Stadium (Live)»)."""
+    tail that says again what the name says («Live At SoFi Stadium (Live)»), its guests («(feat. X)»)."""
     while True:
-        cut = _RELEASE_LABEL.sub("", title)
+        cut = _GUESTS.sub("", _RELEASE_LABEL.sub("", title)) or title
         if (m := _TAIL.search(cut)) and set(m[1].casefold().split()) <= set(cut[:m.start()].casefold().split()):
             cut = cut[:m.start()]
         if cut == title:

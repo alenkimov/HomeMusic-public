@@ -735,3 +735,49 @@ def test_one_artist_here_is_one_whatever_the_catalogs_call_them():
     people = Reader({}, {"аукцыон": (9, "Аукцыон", set()), "auktyon": (9, "Аукцыон", set())})
     [pair] = release_links.matches(album, single, people)
     assert pair.album_track.title == "Тиша" and release_links._proved(pair)
+
+
+def _copy(source: str, id_: str, name: str, songs: list[str], *, main: str = "", guest: bool = False) -> CatalogAlbum:
+    """A copy of a release in a catalog, of the artist's profile there (`<source>:artist`)."""
+    ref, profile = f"{source}:{id_}", f"{source}:artist"
+    artist, artist_ref = (main, f"{source}:other") if main else (PROFILE.name, profile)
+    return CatalogAlbum(
+        ref=ref, id=id_, source=source, title=name, artist=artist, artist_ref=artist_ref,
+        artists=[artist, PROFILE.name] if main else [PROFILE.name], artist_refs=[artist_ref, profile] if main else [profile],
+        record_type="album", release_date=date(2019, 11, 6), nb_tracks=len(songs), tracks=[
+            CatalogTrack(ref=f"{ref}-{i}", id=f"{id_}-{i}", source=source, title=song, artist=PROFILE.name,
+                         artist_ref=profile, duration_s=200 + i + (1 if guest and i % 2 else 0), track_no=i,
+                         album_ref=ref, album_title=name)
+            for i, song in enumerate(songs, 1)])
+
+
+async def test_copies_of_one_release_join_by_one_proved_pair_whatever_language_or_credit(env):
+    """Mitchie M's «VIRTUAL POP STAR»: Spotify names its tracks in Japanese, Deezer and Yandex in Latin letters; no
+    cover is at hand at night. Spotify's and Deezer's are one already; Yandex's is proved one with Deezer's and
+    ruled out by none — it joins them. «Wah Wah World» Yandex files under the guest (Giga) with «(feat. …)» in its
+    name: still the artist's release, the one Deezer has."""
+    latin = ["Ooedo Julia Night", "Suki! Yuki! Honki Magic", "Burenai Ai de"]
+    spotify = _copy("sp", "vps", "バーチャル・ポップスター", ["大江戸ジュリアナイト", "好き!雪!本気マジック", "ぶれないアイで"])
+    deezer = _copy("dz", "vps", "VIRTUAL POP STAR", latin)
+    yandex = _copy("ym", "vps", "VIRTUAL POP STAR", latin, guest=True)
+    wah = _copy("dz", "wah", "Wah Wah World", ["Wah Wah World", "Wah Wah World (Instrumental)", "Wah Wah World (TV)"])
+    wah_ym = _copy("ym", "wah", "Wah Wah World (feat. Hatsune Miku & Kagamine Rin)",
+                   [t.title for t in wah.tracks], main="Giga")
+    async with session_scope() as s:
+        who = await artists.who(s, PROFILE.name, PROFILE.ref)
+        for ref in ("dz:artist", "ym:artist"):
+            await artists.tie_profile(s, who.id, ref)
+        await discographies.save(s, [spotify, deezer], {"sp:artist": {spotify.ref}, "dz:artist": {deezer.ref}}, set())
+        await release_matches_save(s, [(spotify, deezer)])
+        await discographies.save(s, [yandex, wah, wah_ym], {"ym:artist": {yandex.ref, wah_ym.ref}, "dz:artist": {wah.ref}}, set())
+        await editions.offer_for_artist(s, who.id)
+        one = (await registry.by_address(s, deezer.ref)).id
+        assert (await registry.by_address(s, spotify.ref)).id == one
+        assert (await registry.by_address(s, yandex.ref)).id == one
+        assert (await registry.by_address(s, wah_ym.ref)).id == (await registry.by_address(s, wah.ref)).id
+
+
+async def release_matches_save(s, pairs):
+    from app.catalog import release_matches
+
+    await release_matches._save(s, pairs)
