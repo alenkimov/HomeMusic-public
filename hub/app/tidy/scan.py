@@ -307,6 +307,46 @@ async def _cyrillic_tracks(s: AsyncSession, budget: ai.Budget | None, russian: s
     return n
 
 
+async def _holder(s: AsyncSession, artist_id: int, name: str) -> Artist | None:
+    """Another artist of music of their own who has this name: «Егор Крид» of 9 tracks, the Cyrillic of «Egor
+    Kreed» of 2 — one person under two names, not a name to give."""
+    holder = await s.scalar(select(Artist).join(ArtistName, ArtistName.artist_id == Artist.id).where(
+        ArtistName.key == artists_.key(name), Artist.id != artist_id, Artist.merged_into_id.is_(None)))
+    return holder if holder is not None and await kinds._has_music(s, holder.id) else None
+
+
+async def _offer_artist_name(s: AsyncSession, a: Artist, name: str, music: dict[int, int], *, by: str, sure: bool,
+                             why: str) -> int:
+    """An artist's name in Cyrillic — or, where another artist of music of their own has it already, the question
+    whether the two are one (`artist`: the one in Latin letters joins the one in Cyrillic)."""
+    if (holder := await _holder(s, a.id, name)) is not None:
+        return await kinds.offer(
+            s, kind="artist", subject_type="artist", subject_id=a.id, was={"apart": True}, to={"into": holder.id},
+            show={"what": "Исполнитель", "line": _tracks_word(music.get(a.id, 0)), "artist_id": a.id,
+                  "into_name": holder.name, "into_line": _tracks_word(music.get(holder.id, 0)), "name": a.name},
+            by=by, sure=False, why=f"«{a.name}» — это «{name}» латиницей, а «{holder.name}» в библиотеке уже есть")
+    return await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=a.id, was={"name": a.name},
+                             to={"name": name}, show={"what": "Исполнитель", "line": _tracks_word(music.get(a.id, 0)),
+                                                      "artist_id": a.id},
+                             by=by, sure=sure, why=why)
+
+
+async def _names_held(s: AsyncSession, music: dict[int, int]) -> int:
+    """The open proposals of an artist's Cyrillic name another artist has had since: asked again as whether the two
+    are one — a name proposal there cannot be done."""
+    n = 0
+    for p in list(await s.scalars(select(TidyProposal).where(
+            TidyProposal.kind == "cyrillic", TidyProposal.subject_type == "artist", TidyProposal.state == "open"))):
+        a = await s.get(Artist, p.subject_id)
+        name = str(p.to_json.get("name") or "")
+        if a is None or a.merged_into_id is not None or not name or await _holder(s, a.id, name) is None:
+            continue
+        await s.delete(p)
+        await s.flush()
+        n += await _offer_artist_name(s, a, name, music, by=p.by, sure=False, why=p.why or "")
+    return n
+
+
 async def _cyrillic(s: AsyncSession, budget: ai.Budget | None, track_id: int | None = None) -> int:
     """Russian names written in Latin letters: the artists first — whose music is Russian then tells which albums
     and tracks to ask about."""
@@ -327,16 +367,14 @@ async def _cyrillic(s: AsyncSession, budget: ai.Budget | None, track_id: int | N
     # Latin letters, «Dmitry Malikov» is a transliteration, and the AI tells the two apart no better than a coin (the
     # catalogs neither: they write a Russian name in Latin letters where they are asked from abroad). What the AI is
     # not sure of is not asked at all: «неясно, как исполнитель пишет имя сам» is no question for a person
+    n += await _names_held(s, music)
     latin = [a for a in who.values() if rules.needs_cyrillic(a.name) and ("artist", a.id) not in busy]
     said = await _catalog_names(s, (a.id for a in latin))
     questions = []
     for a in latin:
         if cyr := next((x for x in said.get(a.id, []) if has_cyrillic(x) and _cyrillic_answer({"name": x}, a.name)), None):
             russian.add(a.id)
-            n += await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=a.id, was={"name": a.name},
-                                   to={"name": cyr}, show={"what": "Исполнитель", "line": _tracks_word(music.get(a.id, 0)),
-                                                           "artist_id": a.id},
-                                   by="rule", sure=True, why=f"Так пишет каталог: «{cyr}»")
+            n += await _offer_artist_name(s, a, cyr, music, by="rule", sure=True, why=f"Так пишет каталог: «{cyr}»")
         else:
             questions.append({"id": a.id, "type": "artist", "name": a.name, "tracks": sample.get(a.id, [])})
     for item in await ai.ask(s, budget, "cyrillic", questions) if budget is not None else []:
@@ -344,10 +382,8 @@ async def _cyrillic(s: AsyncSession, budget: ai.Budget | None, track_id: int | N
         if not item.get("sure") or not (name := _cyrillic_answer(item, a.name)):
             continue
         russian.add(a.id)
-        n += await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=a.id, was={"name": a.name},
-                               to={"name": name}, show={"what": "Исполнитель", "line": _tracks_word(music.get(a.id, 0)),
-                                                        "artist_id": a.id},
-                               by="ai", sure=False, why=str(item.get("why") or "Русское имя латиницей"))
+        n += await _offer_artist_name(s, a, name, music, by="ai", sure=False,
+                                      why=str(item.get("why") or "Русское имя латиницей"))
     # an artist the AI was asked about before keeps telling: a proposal of their name, open or decided, says so
     russian |= set((await s.execute(select(TidyProposal.subject_id).where(TidyProposal.kind == "cyrillic",
                                                                            TidyProposal.subject_type == "artist"))).scalars())

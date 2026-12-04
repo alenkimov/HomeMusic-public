@@ -1057,3 +1057,51 @@ async def test_the_ai_is_shown_what_a_track_is_sung_in(env, monkeypatch):
     await _scan()
     [q] = [q for q in asked if q.get("type") == "track"]
     assert q["lyrics"] == ["помнишь, как мы", "шли домой"]
+
+
+async def test_a_cyrillic_name_another_artist_has_is_the_question_whether_they_are_one(env, monkeypatch):
+    """The AI writes «Egor Kreed» as «Егор Крид» — and «Егор Крид» of music of his own is in the library: no name to
+    give, but two records of one person to join."""
+    import json
+
+    from app.ai.llm import LLMClient, LLMUsage
+    from app.tidy import ai
+
+    c = env["client"]
+    await _add(artist="Егор Крид", title="Будильник")
+    await _add(artist="Egor Kreed", title="Grustnaya pesnya")
+
+    async def call_tool(self, *, user_content, **kw):
+        items = json.loads(user_content.split("Items:\n", 1)[1])
+        return {"items": [{"id": q["id"], "name": "Егор Крид", "sure": True, "why": "Транслит"}
+                          for q in items if q.get("type") == "artist" and q["name"] == "Egor Kreed"]}, LLMUsage()
+
+    monkeypatch.setattr(ai, "available", lambda: True)
+    monkeypatch.setattr(LLMClient, "call_tool", call_tool)
+    await _scan()
+    names = [p for p in await _open(c, "names") if p["subject_type"] == "artist"]
+    assert names == []
+    [p] = [p for p in await _open(c, "artists") if p["kind"] == "artist"]
+    assert p["show"]["name"] == "Egor Kreed" and p["show"]["into_name"] == "Егор Крид"
+    assert "уже есть" in p["why"]
+
+
+async def test_an_open_name_proposal_another_artist_s_name_since_is_asked_again_as_one_artist(env):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.models import Artist
+    from app.tidy import kinds
+
+    c = env["client"]
+    await _add(artist="Егор Крид", title="Будильник")
+    await _add(artist="Egor Kreed", title="Grustnaya pesnya")
+    async with session_scope() as s:
+        latin = await s.scalar(select(Artist).where(Artist.name == "Egor Kreed"))
+        await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=latin.id, was={"name": "Egor Kreed"},
+                          to={"name": "Егор Крид"}, show={"what": "Исполнитель", "artist_id": latin.id}, by="ai",
+                          sure=False, why="Русское имя латиницей")
+    await _scan()
+    assert [p for p in await _open(c, "names") if p["subject_type"] == "artist"] == []
+    [p] = [p for p in await _open(c, "artists") if p["kind"] == "artist"]
+    assert (p["subject_id"], p["by"], p["show"]["into_name"]) == (latin.id, "ai", "Егор Крид")
