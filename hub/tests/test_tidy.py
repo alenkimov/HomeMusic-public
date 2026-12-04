@@ -52,6 +52,14 @@ def test_the_lines_of_a_text_that_are_not_the_song():
     assert [(j.index, j.sure) for j in junk] == [(0, True), (2, False), (3, True)]
 
 
+def test_the_credits_a_text_opens_or_closes_with_are_not_the_song():
+    from app.tidy import rules
+
+    lines = ["Lyrics: milka", "Vocals: nachi", "Arranged by: Shibayan", "", "ざわめく風", "Music: a sung line",
+             "わたしの目", "作曲：Shibayan", "Lyrics & Music: X"]
+    assert [j.index for j in rules.lyric_junk(lines) if j.sure] == [0, 1, 2, 7, 8]
+
+
 # ---------------------------------------------------------------- the library
 
 
@@ -576,6 +584,8 @@ def test_a_censored_word_and_what_may_hide_behind_it():
     assert rules.masks("toushindai no ura•omote") == rules.masks("くって*ねて*あそべ！") == []
     assert rules.masks("ネバーランド - DECO*27") == rules.masks("*sigh* okay") == []
     assert rules.masks("I'm ****ing 'em both, (beep)") == ["****ing", "(beep)"]
+    # a bare «beep» is a word of the song
+    assert rules.masks("I got a beep from Kim") == rules.masks("They always beep me on a payday") == []
     assert (rules.fits("б***ь", "блять"), rules.fits("б**", "блять"), rules.fits("б***ь", "блин"), rules.fits("х*й", "хуй")) == (
         "strict", "loose", None, "strict")
     assert rules.fits("б***ь", "б***ь") is None
@@ -583,6 +593,19 @@ def test_a_censored_word_and_what_may_hide_behind_it():
     assert got == rules.Unmasked(("блять", "хуй"), True)
     assert rules.unmask("Я б***ь не знаю", ["Мы блять не знаем"]) is None  # another line, not this one whole
     assert rules.put_words("«Б***ь», — сказал", ["блять"]) == "«Блять», — сказал"
+    assert rules.put_words("a big ****\xa0boy", ["dick"]) == "a big dick\xa0boy"  # the spaces as they were
+    assert rules.put_words("just do that (Beep)", ["what"]) == "just do that (what)"
+
+
+def test_a_mask_one_censored_word_alone_fits_tells_it():
+    from app.tidy import profanity
+
+    assert [profanity.only_fit(m) for m in ("f*ck", "mother****er", "****ing", "с*ка", "по*уй", "B***h")] == [
+        "fuck", "motherfucker", "fucking", "сука", "похуй", "bitch"]
+    assert profanity.only_fit("s**t") is None and profanity.fits_of("s**t") == ("shit", "slut")  # the line decides
+    assert profanity.only_fit("пиз**") is None and "пизде" in profanity.fits_of("пиз**")
+    assert profanity.only_fit("****") is None and profanity.only_fit("(beep)") is None  # no letter shown
+    assert profanity.known("nigga's") and profanity.known("Bitches") and not profanity.known("True's")
 
 
 async def _censored(tid: int, timed: bool) -> str:
@@ -641,7 +664,7 @@ async def test_a_censored_word_comes_back_from_another_source_with_its_timing(en
         assert row.lines_json[0]["words"][1]["text"] == "б***ь " and row.variant_id == original["variant_id"]
 
 
-async def test_what_no_source_has_the_ai_reads_off_the_mask_and_is_never_sure(env, monkeypatch):
+async def test_of_the_censored_words_a_mask_fits_the_ai_chooses_by_the_line(env, monkeypatch):
     import json
 
     from app.ai.llm import LLMClient, LLMUsage
@@ -658,6 +681,7 @@ async def test_what_no_source_has_the_ai_reads_off_the_mask_and_is_never_sure(en
     async def call_tool(self, *, user_content, **kw):
         items = json.loads(user_content.split("Items:\n", 1)[1])
         assert items[0]["masks"] == ["б***ь"] and items[0]["context"][1] == "что делать"
+        assert items[0]["candidates"] == [["блядь", "блять"]]
         return {"items": [{"id": items[0]["id"], "words": ["блять"], "sure": True}]}, LLMUsage()
 
     monkeypatch.setattr(lyrics_, "candidates", candidates)
@@ -665,8 +689,83 @@ async def test_what_no_source_has_the_ai_reads_off_the_mask_and_is_never_sure(en
     monkeypatch.setattr(LLMClient, "call_tool", call_tool)
     await _scan()
     (p,) = await _open(c, "lyrics")
-    assert (p["kind"], p["by"], p["sure"], p["why"]) == ("uncensor", "ai", False, "Восстановил ИИ по маске")
+    assert (p["kind"], p["by"], p["sure"], p["why"]) == ("uncensor", "ai", True, "Восстановил ИИ по маске")
+
+
+async def test_an_ai_guess_outside_the_censored_words_is_never_sure(env, monkeypatch):
+    import json
+
+    from app.ai.llm import LLMClient, LLMUsage
+    from app.db import session_scope
+    from app.lyrics import service as lyrics_
+    from app.models import Lyrics
+    from app.tidy import ai
+
+    c = env["client"]
+    tid = await _add(artist="Кто-то", title="Песня")
+    async with session_scope() as s:
+        s.add(Lyrics(track_id=tid, kind="plain", source="lrclib", plain="не курил т***у", search_text="x"))
+
+    async def candidates(s, track):
+        return []
+
+    async def call_tool(self, *, user_content, **kw):
+        items = json.loads(user_content.split("Items:\n", 1)[1])
+        assert "candidates" not in items[0]
+        return {"items": [{"id": items[0]["id"], "words": ["трубку"], "sure": True}]}, LLMUsage()
+
+    monkeypatch.setattr(lyrics_, "candidates", candidates)
+    monkeypatch.setattr(ai, "available", lambda: True)
+    monkeypatch.setattr(LLMClient, "call_tool", call_tool)
+    await _scan()
+    (p,) = await _open(c, "lyrics")
+    assert (p["by"], p["sure"]) == ("ai", False)
     assert (await c.post("/api/tidy/accept-sure", json={"section": "lyrics"})).json()["accepted"] == 0
+
+
+async def test_a_word_the_mask_tells_is_put_back_at_once_with_no_source_asked(env, monkeypatch):
+    from app.db import session_scope
+    from app.lyrics import service as lyrics_
+    from app.models import Lyrics
+
+    c = env["client"]
+    tid = await _add(artist="Кто-то", title="Song")
+    async with session_scope() as s:
+        s.add(Lyrics(track_id=tid, kind="plain", source="lrclib", plain="Tell her f*ck that\nso ****ing tired",
+                     search_text="x"))
+    asked = []
+
+    async def candidates(s, track):
+        asked.append(track.id)
+        return []
+
+    monkeypatch.setattr(lyrics_, "candidates", candidates)
+    await _scan()
+    (p,) = await _open(c, "lyrics")
+    assert (p["by"], p["sure"], p["why"]) == ("rule", True, "По маске подходит одно слово")
+    assert [x["to"] for x in p["show"]["pairs"]] == ["Tell her fuck that", "so fucking tired"]
+    assert asked == []  # nothing to ask anybody
+
+
+async def test_a_censored_word_a_source_puts_in_a_bare_mask_is_sure_another_word_is_not(env, monkeypatch):
+    from app.db import session_scope
+    from app.lyrics import service as lyrics_
+    from app.lyrics.providers import Found
+    from app.models import Lyrics
+
+    c = env["client"]
+    a, b = await _add(artist="X", title="One"), await _add(artist="X", title="Two")
+    async with session_scope() as s:
+        s.add(Lyrics(track_id=a, kind="plain", source="lrclib", plain="Hot ****, I belong\nla", search_text="x"))
+        s.add(Lyrics(track_id=b, kind="plain", source="lrclib", plain="Fake ****, that's that\nla", search_text="x"))
+
+    async def candidates(s, track):
+        return [Found(source="netease", plain="Hot nigga, I belong\nla" if track.id == a else "Fake True's, that's that\nla")]
+
+    monkeypatch.setattr(lyrics_, "candidates", candidates)
+    await _scan()
+    got = {p["subject_id"]: p["sure"] for p in await _open(c, "lyrics")}
+    assert got == {a: True, b: False}
 
 
 async def test_an_ai_word_that_does_not_fit_the_mask_is_not_offered(env, monkeypatch):

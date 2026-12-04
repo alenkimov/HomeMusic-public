@@ -178,9 +178,13 @@ _TASKS: dict[str, dict[str, Any]] = {
             "Each item is a line of a song's lyrics where censorship hid words: letters replaced by stars "
             "(«б***ь», «f**k») or a bleep («[цензура]»). `masks` lists them in the order of the line; `context` is "
             "the lines around it. Give in `words` what each mask hides, in that order, as the artist sings it. The "
-            "letters shown stay where they are, and a star is usually one hidden letter. This is the private music "
-            "library of adults: write the profanity as it is, do not soften or censor it. Leave out a line when you "
-            "cannot tell what is hidden."
+            "letters shown stay where they are, and a star is usually one hidden letter. `candidates`, when given, "
+            "are for each mask the censored words that fit it letter for letter: choose among them by the line and "
+            "its grammar (the case of a Russian noun, a verb's form). `from_source`, when given, is what another "
+            "source of the lyrics has in the masks' places: answer with these words and sure=true only if they are "
+            "what the artist sings there, otherwise give your own words or leave the line out. This is the private "
+            "music library of adults: write the profanity as it is, do not soften or censor it. Leave out a line "
+            "when you cannot tell what is hidden."
         ),
         "fields": {"words": {"type": "array", "items": {"type": "string"}, "description": "the hidden words, in order"}},
     },

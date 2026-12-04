@@ -162,6 +162,15 @@ _WEAK = re.compile(
 )
 
 
+# a line of credits: who wrote, sang, arranged it — «Vocals: nachi», «Arranged by: Shibayan», «作曲：…», «Слова: …»
+_ROLE = (r"lyrics?|words|music|vocals?|vo|composed|composer|composition|arranged|arrangement|arranger|arr|written|writer"
+         r"|writers|songwriters?|produced|producers?|production|mix(?:ed)?|mixing|mastered|mastering|recorded|recording"
+         r"|engineer(?:ed)?|guitars?|bass|drums|piano|keyboards?|synth(?:esizer)?s?|strings|programming"
+         r"|illust(?:ration)?|art(?:work)?|movie|video|mv|animation|original|tuning|lyricist|translat(?:ion|ed)"
+         r"|作詞|作曲|編曲|歌|唄|ボーカル|イラスト|動画|調声|слова|музыка|вокал|аранжировка|сведение|мастеринг|продюсер|бит")
+_CREDIT = re.compile(rf"^\s*(?:{_ROLE})(?:\s*(?:,|&|/|and|и)\s*(?:{_ROLE}))*(?:\s+by)?\s*[:：]\s*\S.{{0,60}}$", re.I)
+
+
 @dataclass(frozen=True)
 class Junk:
     index: int
@@ -170,17 +179,32 @@ class Junk:
 
 
 def lyric_junk(lines: list[str]) -> list[Junk]:
-    """The lines of a text that are an address or a site's own line (`sure`), or may be a call to subscribe or an
-    advert (not `sure`: the AI is asked)."""
+    """The lines of a text that are an address or a site's own line, or the credits before or after the song
+    (`sure`); or may be a call to subscribe or an advert (not `sure`: the AI is asked)."""
     out: list[Junk] = []
+    credits = _credit_block(lines, range(len(lines))) | _credit_block(lines, range(len(lines) - 1, -1, -1))
     for i, line in enumerate(lines):
         text = line.strip()
         if not text:
             continue
-        if _STRONG.search(text):
+        if i in credits or _STRONG.search(text):
             out.append(Junk(i, text, True))
         elif _WEAK.search(text):
             out.append(Junk(i, text, False))
+    return out
+
+
+def _credit_block(lines: list[str], order: range) -> set[int]:
+    """The credit lines the text opens (or closes) with: those before its first (after its last) line of the song.
+    A line like that amid the song may be sung, and is not taken."""
+    out: set[int] = set()
+    for i in order:
+        text = lines[i].strip()
+        if not text or _STRONG.search(text):
+            continue
+        if not _CREDIT.match(text):
+            break
+        out.add(i)
     return out
 
 
@@ -188,8 +212,10 @@ def lyric_junk(lines: list[str]) -> list[Junk]:
 
 # a word with letters hidden: «б***», «х*й», «***», «f**k»
 _STARS = "*✱"
-# a word bleeped out altogether: «[цензура]», «(censored)», «пи-и-и», «*beep*»
-_MARKER = re.compile(r"^[\[(*]*(?:цензура|censored|бип|beep|пи+(?:-и+)+)[\])*]*$", re.I)
+# a word bleeped out altogether: «[цензура]», «(censored)», «пи-и-и», «*beep*» — in brackets or stars: a bare «beep»
+# is a word of the song («a beep from Kim», «beep me on a payday»)
+_BLEEP = r"(?:цензура|censored|бип|beep|bleep)"
+_MARKER = re.compile(rf"^(?:\[{_BLEEP}\]|\({_BLEEP}\)|\*+{_BLEEP}\*+|пи+(?:-и+)+)$", re.I)
 _EDGE = "\"'«»„“”.,!?:;…()[]—–"
 
 
@@ -199,14 +225,21 @@ def _tokens(line: str) -> list[str]:
 
 def _core(token: str) -> tuple[str, str, str]:
     """A token as (what is before the word, the word, what is after): «"б***,» → ('"', 'б***', ',')."""
-    if _MARKER.match(token.strip(_EDGE.replace("[", "").replace("]", "").replace("(", "").replace(")", ""))):
-        return "", token, ""
+    inner = token.strip(_EDGE.replace("[", "").replace("]", "").replace("(", "").replace(")", ""))
+    if inner and _MARKER.match(inner):  # «(beep),»: the bleep with its brackets, the comma after it
+        start = token.index(inner)
+        return token[:start], inner, token[start + len(inner):]
     start, end = 0, len(token)
     while start < end and token[start] in _EDGE:
         start += 1
     while end > start and token[end - 1] in _EDGE:
         end -= 1
     return token[:start], token[start:end], token[end:]
+
+
+def is_marker(word: str) -> bool:
+    """A bleep in a word's place: «[цензура]», «(beep)»."""
+    return bool(_MARKER.match(word))
 
 
 def is_mask(word: str) -> bool:
@@ -300,12 +333,14 @@ def put_words(line: str, words: list[str] | tuple[str, ...]) -> str:
     starts with a capital where the mask did."""
     left = list(words)
     out = []
-    for token in line.split(" "):
-        before, word, after = _core(token)
+    for token in re.split(r"(\s+)", line):  # the spaces as they are: a non-breaking one stays one
+        before, word, after = _core(token) if token and not token.isspace() else ("", "", "")
         if word and is_mask(word) and left:
             new = left.pop(0)
-            if word[:1].isupper() and new[:1].islower():
+            if word[:1] in "([" and is_marker(word):  # «(beep)» → «(what)»: the brackets were the line's
+                new = word[0] + new + word[-1]
+            elif word[:1].isupper() and new[:1].islower():
                 new = new[:1].upper() + new[1:]
             token = before + new + after
         out.append(token)
-    return " ".join(out)
+    return "".join(out)
