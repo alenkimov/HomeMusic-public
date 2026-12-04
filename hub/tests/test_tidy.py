@@ -1105,3 +1105,25 @@ async def test_an_open_name_proposal_another_artist_s_name_since_is_asked_again_
     assert [p for p in await _open(c, "names") if p["subject_type"] == "artist"] == []
     [p] = [p for p in await _open(c, "artists") if p["kind"] == "artist"]
     assert (p["subject_id"], p["by"], p["show"]["into_name"]) == (latin.id, "ai", "Егор Крид")
+
+
+async def test_an_artist_s_page_shows_the_name_proposed_for_them_until_it_is_answered(env):
+    from sqlalchemy import select
+
+    from app.db import session_scope
+    from app.models import Artist
+    from app.tidy import kinds
+
+    c = env["client"]
+    await _add(artist="PERMSKY KRAY", title="Sever")
+    async with session_scope() as s:
+        a = await s.scalar(select(Artist).where(Artist.name == "PERMSKY KRAY"))
+        await kinds.offer(s, kind="cyrillic", subject_type="artist", subject_id=a.id, was={"name": "PERMSKY KRAY"},
+                          to={"name": "ПЕРМСКИЙ КРАЙ"}, show={"what": "Исполнитель", "artist_id": a.id}, by="ai",
+                          sure=False, why="Русская группа латиницей")
+    card = (await c.get("/api/artists/of", params={"name": "PERMSKY KRAY"})).json()
+    proposed = card["proposed_name"]
+    assert (proposed["name"], proposed["by"], proposed["why"]) == ("ПЕРМСКИЙ КРАЙ", "ai", "Русская группа латиницей")
+    assert (await c.post(f"/api/tidy/proposals/{proposed['proposal_id']}/accept")).status_code == 200
+    card = (await c.get("/api/artists/of", params={"name": "ПЕРМСКИЙ КРАЙ"})).json()
+    assert card["name"] == "ПЕРМСКИЙ КРАЙ" and card["proposed_name"] is None

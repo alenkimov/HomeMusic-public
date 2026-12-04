@@ -57,8 +57,9 @@ export function ArtistProjects({ card }: { card: ArtistCardOut | null }) {
   );
 }
 
-/** Somebody looks like the same artist under another spelling: the page's ⋯ says so with a dot. */
-export const artistHint = (card: ArtistCardOut | null) => (card?.suggestions.length ?? 0) > 0;
+/** Somebody looks like the same artist under another spelling, or «Наведение порядка» proposes another name: the
+ * page's ⋯ says so with a dot. */
+export const artistHint = (card: ArtistCardOut | null) => (card?.suggestions.length ?? 0) > 0 || !!card?.proposed_name;
 
 type OnProfileDetached = (ref: string, card: ArtistCardOut) => void;
 
@@ -157,6 +158,21 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
     return ok ? run(() => api.artistMerge(card.id, who), REWRITE) : false;
   };
   const project = (who: ArtistOtherIn) => run(() => api.artistAddProject(card.id, who), 'Проект добавлен');
+  // the name «Наведение порядка» proposes: taken here as there (its proposal accepted — the library rewritten under
+  // it, taken back from the journal), or turned down (not proposed again)
+  const proposed = card.proposed_name;
+  const takeProposed = async () => {
+    if (!proposed) return;
+    const ok = await confirmDialog({ title: `Основное имя — «${proposed.name}»?`, body: `Все увидят исполнителя под этим именем. Треки и альбомы, где он записан как «${card.name}», будут переписаны, в том числе теги в файлах. Отменить можно в журнале «Наведения порядка».`, okLabel: 'Сделать основным' });
+    if (ok) await run(async () => {
+      await api.tidyDecide(proposed.proposal_id, 'accept');
+      return (await api.artistOf({ name: proposed.name })) ?? card;
+    }, REWRITE);
+  };
+  const keepName = () => run(async () => {
+    if (proposed) await api.tidyDecide(proposed.proposal_id, 'reject');
+    return (await api.artistOf({ name: card.name })) ?? { ...card, proposed_name: null };
+  });
   const addName = async (name: string) => {
     // a name that is somebody's: the two are joined, by the listener's word
     const theirs = (await api.artistFind(name).catch(() => [])).find((x) => x.id !== card.id && x.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
@@ -216,6 +232,20 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
 
         <section aria-labelledby="artist-names">
           <h3 id="artist-names" className={heading}>Имена</h3>
+          {proposed && (
+            <div className="mb-2 space-y-2 rounded-2xl bg-ai/10 px-3 pb-3 pt-2.5 ring-1 ring-ai/35">
+              <p className="flex items-center gap-1.5 text-[12px] font-semibold text-ai">
+                <Icon name="sparkle" size={13} filled stroke={0} />
+                {proposed.by === 'ai' ? 'ИИ предлагает имя' : 'Предлагаемое имя'}
+              </p>
+              <p className="break-words text-[15px] font-semibold">{proposed.name}</p>
+              {proposed.why && <p className="text-xs text-muted">{proposed.why}</p>}
+              <div className="flex gap-1.5">
+                <button type="button" disabled={busy} className={cx(pill, 'flex-1 bg-ai text-bg hover:opacity-90 disabled:opacity-50')} onClick={() => void takeProposed()}>Сделать основным</button>
+                <button type="button" disabled={busy} className={cx(pill, 'flex-1 whitespace-nowrap bg-ai/15 text-ai hover:bg-ai/25 disabled:opacity-50')} onClick={() => void keepName()}>Оставить как есть</button>
+              </div>
+            </div>
+          )}
           <ul>
             {card.names.map((n) => (
               <li key={n.id ?? n.name} className="flex min-h-12 items-center gap-1">

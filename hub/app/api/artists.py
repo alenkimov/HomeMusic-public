@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile
 from fastapi.responses import Response
@@ -62,6 +62,13 @@ class ArtistProjectOut(ArtistBriefOut):
     also: list[str] = []
 
 
+class ArtistProposedNameOut(BaseModel):
+    proposal_id: int  # decided as any proposal: POST /api/tidy/proposals/{id}/accept | reject
+    name: str
+    why: str
+    by: Literal["rule", "ai"]
+
+
 class ArtistCardOut(BaseModel):
     """An artist as the Hub knows them: the one name, the other spellings, the projects linked, and who looks like
     the same artist under another spelling. `rewriting`: the library is being written in the name just now."""
@@ -73,6 +80,7 @@ class ArtistCardOut(BaseModel):
     profiles: list[str] = []  # the catalog's records of the artist
     projects: list[ArtistProjectOut] = []
     suggestions: list[ArtistBriefOut] = []
+    proposed_name: ArtistProposedNameOut | None = None  # «Наведение порядка» proposes this name, not answered yet
     rewriting: bool = False
 
 

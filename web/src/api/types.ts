@@ -1422,6 +1422,8 @@ export interface ArtistCardOut {
   profiles?: string[];
   projects: (ArtistBriefOut & { also: string[] })[];
   suggestions: ArtistBriefOut[];
+  /** the name «Наведение порядка» proposes, not answered yet: decided as its proposal is */
+  proposed_name?: { proposal_id: number; name: string; why: string; by: 'rule' | 'ai' } | null;
   rewriting?: boolean;
 }
 

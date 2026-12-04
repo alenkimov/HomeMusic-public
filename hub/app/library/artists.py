@@ -546,7 +546,21 @@ async def card(s: AsyncSession, artist: Artist) -> dict[str, Any]:
         "id": artist.id, "name": artist.name, "names": names_, "held_by": held_by,
         "profiles": await profiles(s, artist.id), "projects": out_projects,
         "suggestions": [await _brief(s, a) for a in await suggestions(s, artist)],
+        "proposed_name": await proposed_name(s, artist.id),
     }
+
+
+async def proposed_name(s: AsyncSession, artist_id: int) -> dict[str, Any] | None:
+    """The name «Наведение порядка» proposes for the artist and nobody has answered yet («PERMSKY KRAY» →
+    «ПЕРМСКИЙ КРАЙ»): the page shows it where the names are, to be taken or turned down there."""
+    from app.models import TidyProposal
+
+    p = (await s.execute(select(TidyProposal).where(
+        TidyProposal.kind == "cyrillic", TidyProposal.subject_type == "artist", TidyProposal.subject_id == artist_id,
+        TidyProposal.state == "open", TidyProposal.user_id.is_(None)).order_by(TidyProposal.id.desc()).limit(1))).scalar_one_or_none()
+    if p is None or not (name := str(p.to_json.get("name") or "")):
+        return None
+    return {"proposal_id": p.id, "name": name, "why": p.why or "", "by": p.by}
 
 
 async def find(s: AsyncSession, q: str, limit: int = 12) -> list[dict[str, Any]]:
