@@ -1257,6 +1257,9 @@ async def run() -> dict[str, Any]:
             await spotify_isrc.request(s)
         await progress.step("attach")
         applied_albums = await autopilot.apply(run_id, areas={autopilot.ALBUM_ATTACHMENTS})
+        async with session_scope() as s:  # those left with nothing — by this look-through too — are let go
+            if forgotten := await artists_.forget_unused(s):
+                log.info("tidy: %s artists nothing is of any more, forgotten: %s", len(forgotten), ", ".join(forgotten[:20]))
     finally:
         await progress.finish()
     dropped += checked.dropped

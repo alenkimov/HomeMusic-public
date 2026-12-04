@@ -103,6 +103,29 @@ async def by_id(s: AsyncSession, ident: int) -> Artist | None:
     return await s.get(Artist, artist.merged_into_id) if artist and artist.merged_into_id else artist
 
 
+UNUSED_AFTER = "1 day"  # an artist made this lately may be getting their tracks still (an import, a scan)
+
+
+async def forget_unused(s: AsyncSession) -> list[str]:
+    """The artists nothing is of any more: no track, no album, no catalog's record of them, nobody's like or follow
+    of them, no artist joined into them. Their last tracks were deleted, folded into others or credited otherwise
+    (or a credit was read whole once — «Shibayan feat.3L» — and read apart since): they are gone, with their names
+    and pictures, and no longer offered as somebody to join («Это он — объединить», 0 треков). Returns their names."""
+    from sqlalchemy import text
+
+    gone = (await s.execute(text(f"""
+        DELETE FROM artists a
+        WHERE a.merged_into_id IS NULL AND a.created_at < now() - interval '{UNUSED_AFTER}'
+          AND NOT EXISTS (SELECT 1 FROM track_artists x WHERE x.artist_id = a.id)
+          AND NOT EXISTS (SELECT 1 FROM album_artists x WHERE x.artist_id = a.id)
+          AND NOT EXISTS (SELECT 1 FROM artist_refs x WHERE x.artist_id = a.id)
+          AND NOT EXISTS (SELECT 1 FROM artists m WHERE m.merged_into_id = a.id)
+          AND NOT EXISTS (SELECT 1 FROM play_events e
+                          WHERE e.target_type = 'artist' AND e.ref = 'artist:' || a.id)
+        RETURNING a.name"""))).scalars().all()
+    return list(gone)
+
+
 async def tie_profile(s: AsyncSession, artist_id: int, ref: str) -> None:
     """Associate an independently verified profile without moving someone else's profile — never one last found
     with no music of its own (`catalog.profiles`): an empty page is nobody's, and is tied again once it has music."""
