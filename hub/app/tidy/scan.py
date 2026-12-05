@@ -24,9 +24,9 @@ from app.db import session_scope
 from app.events import bus
 from app.identity.recordings import SAME_AUDIO, compare
 from app.jobs.queue import enqueue, handler
+from app.library import acoustic, recording_checks, version_tail
 from app.library import artists as artists_
 from app.library import files as library_files
-from app.library import version_tail
 from app.library.artwork import album_cover_url
 from app.library.layout import lock_library
 from app.lyrics import parse
@@ -534,7 +534,6 @@ async def _apart(s: AsyncSession, track_id: int | None = None) -> set[tuple[int,
 async def _doubles(s: AsyncSession, track_id: int | None = None, *, related_ids: set[int] | None = None) -> int:
     from itertools import combinations
 
-    from app.library import acoustic, recording_checks
 
     observed = {}
     if track_id is None:
@@ -639,7 +638,6 @@ async def _twins(s: AsyncSession, budget: ai.Budget | None) -> int:
     plain question of joining the two (section «Исполнители»), where it was open, is the case's now."""
     from sqlalchemy import delete, or_
 
-    from app.library import acoustic
 
     busy = await _busy(s, "twins")
     music = await _music_counts(s)

@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import registry, release_matches
+from app.catalog import release_links, release_matches
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum
 from app.library import access, editor, edits, tagger
@@ -132,7 +132,7 @@ async def suggestions(s: AsyncSession, user: User, track: Track, query: str | No
                    CatalogRelease.album_id.is_(None), CatalogRelease.merged_into_id.is_(None),
                    CatalogRelease.edition_of_id.is_(None), CatalogRelease.album_json.is_not(None))
             .distinct().order_by(CatalogRelease.id.desc()).limit(100))).all()
-    snapshots = [(row.id, registry.edition_snapshot(row)) for row in saved]
+    snapshots = [(row.id, release_links.edition_snapshot(row)) for row in saved]
     if words:
         snapshots = [(i, a) for i, a in snapshots if all(w in normalize_title(f"{a.title} {a.artist}").text for w in words)]
 

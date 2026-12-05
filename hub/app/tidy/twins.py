@@ -35,6 +35,7 @@ from app.identity.clues import Bands, Clue, judge
 from app.identity.recordings import SAME_AUDIO, compare
 from app.identity.tracklists import Item, align
 from app.library import artists as artists_
+from app.library import files as library_files
 from app.library.layout import library_abs
 from app.library.quality import rank
 from app.matching.normalize import has_cyrillic
@@ -239,7 +240,6 @@ async def plan(s: AsyncSession, other: int, into: int, sound_pairs: dict[tuple[i
     """What joining the two does to the library as it is now: `{"albums": [{"source", "target"}], "tracks":
     [{"gone", "keep"}]}` — each album of `other` into the album of `into` it is (`same_albums`), each recording of
     both into one track (the better file stays)."""
-    from app.library import files as library_files
 
     owned: dict[int, list[Album]] = defaultdict(list)
     for album, artist_id in (await s.execute(select(Album, AlbumArtist.artist_id).join(AlbumArtist, AlbumArtist.album_id == Album.id)

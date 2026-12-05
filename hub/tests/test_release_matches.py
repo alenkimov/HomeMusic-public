@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from app.api import search
-from app.catalog import artist_page, release_matches, release_records
+from app.catalog import artist_page, merged_records, release_matches, release_records
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.db import dispose, session_scope
 from app.library import album_names, artists, song_search
@@ -43,7 +43,7 @@ def test_confirmed_recording_uses_individually_credited_artists():
     assert same_recording(deezer, spotify)
     assert not same_recording(deezer, spotify.model_copy(update={"isrc": "JP92Q2200969"}))
     assert not same_recording(deezer, spotify.model_copy(update={"isrc": None}))
-    card = release_matches.combined_track([deezer, spotify])
+    card = merged_records.combined_track([deezer, spotify])
     assert (card.ref, card.artists, card.artist_refs) == (deezer.ref, spotify.artists, spotify.artist_refs)
 
 
@@ -304,11 +304,11 @@ async def test_catalog_album_names_can_be_edited_before_it_has_files(env, monkey
 def test_the_name_that_reads_best_is_shown():
     """Of the names catalogs give a release, the one in Cyrillic, else in Latin letters; never one a listener here does
     not read when another is there."""
-    assert release_matches.readable("デコミク LIVE starring 初音ミク『Hello』", ["DecoMiku LIVE starring Hatsune Miku"]) == (
+    assert merged_records.readable("デコミク LIVE starring 初音ミク『Hello』", ["DecoMiku LIVE starring Hatsune Miku"]) == (
         "DecoMiku LIVE starring Hatsune Miku", ["デコミク LIVE starring 初音ミク『Hello』"])
-    assert release_matches.readable("Chernaya Rechka", ["Чёрная речка"]) == ("Чёрная речка", ["Chernaya Rechka"])
-    assert release_matches.readable("Reunion -Hello ver.-", ["Reunion -Hello ver.-"]) == ("Reunion -Hello ver.-", [])
-    assert release_matches.readable("아이유", []) == ("아이유", [])
+    assert merged_records.readable("Chernaya Rechka", ["Чёрная речка"]) == ("Чёрная речка", ["Chernaya Rechka"])
+    assert merged_records.readable("Reunion -Hello ver.-", ["Reunion -Hello ver.-"]) == ("Reunion -Hello ver.-", [])
+    assert merged_records.readable("아이유", []) == ("아이유", [])
 
 
 def test_what_only_one_catalog_writes_of_a_name_is_left_out():

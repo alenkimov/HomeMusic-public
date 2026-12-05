@@ -29,7 +29,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CatalogAlbum
 from app.db import session_scope
-from app.models import ArtistProfileCheck, HiddenArtistProfile, utcnow
+from app.models import (
+    ArtistProfileCheck,
+    ArtistRef,
+    HiddenArtistProfile,
+    utcnow,
+)
+from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +48,6 @@ _running: dict[str, asyncio.Task[None]] = {}
 
 async def releases_of(ref: str) -> int | None:
     """How many releases of its own the profile has (None: not known — the catalog is away or did not finish)."""
-    from app.services import svc
 
     source, _, id_ = ref.partition(":")
     if source == "sp" and svc.spotify is not None:
@@ -146,3 +151,11 @@ async def show(s: AsyncSession, ref: str) -> None:
 
 async def listed(s: AsyncSession) -> list[HiddenArtistProfile]:
     return list((await s.execute(select(HiddenArtistProfile).order_by(HiddenArtistProfile.hidden_at.desc()))).scalars())
+
+
+async def tie_profile(s: AsyncSession, artist_id: int, ref: str) -> None:
+    """Associate an independently verified profile without moving someone else's profile — never one last found
+    with no music of its own (`known_empty`): an empty page is nobody's, and is tied again once it has music."""
+    if await known_empty(s, [ref]):
+        return
+    await s.execute(insert(ArtistRef).values(ref=ref, artist_id=artist_id).on_conflict_do_nothing())

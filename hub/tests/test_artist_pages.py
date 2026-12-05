@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from app import artist_pages
-from app.catalog import artist_page
+from app.catalog import artist_page, profiles
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist
 from app.db import session_scope
-from app.library import artists
 from app.models import Artist, ArtistRef
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
@@ -55,7 +54,7 @@ async def test_a_page_not_theirs_any_more_is_put_together_again(env, monkeypatch
     await client.get(f"/api/catalog/artist/{ident}")
     n = len(asked)
     async with session_scope() as s:
-        await artists.tie_profile(s, ident, "dz:2")  # another record of theirs
+        await profiles.tie_profile(s, ident, "dz:2")  # another record of theirs
     await client.get(f"/api/catalog/artist/{ident}")
     assert len(asked) > n
 

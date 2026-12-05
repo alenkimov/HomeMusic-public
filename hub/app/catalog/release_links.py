@@ -6,7 +6,7 @@ from collections.abc import Sequence, Set
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import corrections
@@ -137,12 +137,10 @@ def matches(album: CatalogAlbum, single: CatalogAlbum, people: Reader | None = N
 
 
 async def match_editions(s: AsyncSession, album: CatalogAlbum, rows: list[CatalogRelease]) -> list[list[Match]]:
-    from app.catalog import corrections, registry
-
     if any(row.album_json is None for row in rows):
         return []
 
-    singles = await corrections.albums(s, [registry.edition_snapshot(row) for row in rows])
+    singles = await corrections.albums(s, [edition_snapshot(row) for row in rows])
     people = await reader_of(s, [album, *singles])
     pairs = [matches(album, single, people) for single in singles]
     return pairs if all(pairs) else []
@@ -209,7 +207,6 @@ def no_code_key(ref: str) -> str:
 
 async def no_code(s: AsyncSession, refs: Set[str]) -> set[str]:
     """Of these Spotify recordings, those Spotify said it has no code of (lately: it is asked again later)."""
-    from sqlalchemy import func
 
 
     if not refs:
@@ -321,3 +318,7 @@ async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
         s.add(CatalogReleaseTrackLink(release_id=release_id, track_ref=pair.track.ref, album_track_ref=pair.album_track.ref,
                                       relation="version" if pair.label else "same", label=pair.label))
     await s.flush()
+
+
+def edition_snapshot(row: CatalogRelease) -> CatalogAlbum:
+    return CatalogAlbum.model_validate(row.album_json)

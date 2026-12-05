@@ -147,16 +147,6 @@ async def forget_unused(s: AsyncSession) -> list[str]:
     return list(gone)
 
 
-async def tie_profile(s: AsyncSession, artist_id: int, ref: str) -> None:
-    """Associate an independently verified profile without moving someone else's profile — never one last found
-    with no music of its own (`catalog.profiles`): an empty page is nobody's, and is tied again once it has music."""
-    from app.catalog import profiles as profiles_
-
-    if await profiles_.known_empty(s, [ref]):
-        return
-    await s.execute(insert(ArtistRef).values(ref=ref, artist_id=artist_id).on_conflict_do_nothing())
-
-
 async def profiles(s: AsyncSession, artist_id: int) -> list[str]:
     """The catalog's records of the artist, the first one tied first."""
     return list((await s.execute(select(ArtistRef.ref).where(ArtistRef.artist_id == artist_id).order_by(ArtistRef.tied_at, ArtistRef.ref))).scalars())

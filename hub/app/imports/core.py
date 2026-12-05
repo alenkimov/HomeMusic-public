@@ -59,6 +59,7 @@ from app.models import (
     utcnow,
 )
 from app.security import decrypt, encrypt
+from app.tidy.recheck import request as check_recordings
 
 log = logging.getLogger(__name__)
 
@@ -674,7 +675,6 @@ async def handle_resolve(job: Job) -> None:
             return True, r
 
     resolved = await asyncio.gather(*(one(i, k) for i, k in ids))
-    from app.tidy.recheck import request as check_recordings
 
     async with session_scope() as s:
         imp = await _running_transfer(s, import_id, lock=True)

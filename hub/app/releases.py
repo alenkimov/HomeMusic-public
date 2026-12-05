@@ -20,7 +20,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import timings
-from app.catalog import lookup, registry, release_matches
+from app.catalog import lookup, profiles, registry, release_matches
 from app.catalog.models import CatalogAlbum, CatalogTrack, split_ref
 from app.catalog.schemas import TrackOut
 from app.db import session_scope
@@ -151,13 +151,13 @@ async def _records(s: AsyncSession, whom: list[Follow]) -> dict[str, Follow]:
         out.setdefault(f.ref, f)
     holders = dict((await s.execute(select(ArtistRef.ref, ArtistRef.artist_id)
                                     .where(ArtistRef.ref.in_([f.ref for f in whom])))).all()) if whom else {}
-    profiles: dict[int, list[str]] = defaultdict(list)
+    refs_of: dict[int, list[str]] = defaultdict(list)
     if holders:
         for artist_id, ref in (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).where(
                 ArtistRef.artist_id.in_(set(holders.values()))).order_by(ArtistRef.tied_at, ArtistRef.ref))).all():
-            profiles[artist_id].append(ref)
+            refs_of[artist_id].append(ref)
     for f in whom:
-        for ref in profiles.get(holders.get(f.ref, -1), []):
+        for ref in refs_of.get(holders.get(f.ref, -1), []):
             out.setdefault(ref, f)
     return out
 
@@ -188,7 +188,7 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
                if ref not in checks or (not only_new and now - checks[ref] >= CHECK_EVERY)]
         found: dict[str, list[CatalogAlbum]] = {}
         pictures: dict[str, str | None] = {}
-        profiles: dict[str, int] = {}
+        to_tie: dict[str, int] = {}
         found_profiles: set[int] = set()
         for ref in due:  # the network, with no transaction open
             if not lookup.source_available(ref):
@@ -210,7 +210,7 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
                     if profile := await spotify_profile(page):
                         found_profiles.add(unlinked[ref])
                         sp = profile.artist.ref
-                        profiles[sp] = unlinked[ref]
+                        to_tie[sp] = unlinked[ref]
                         artists[sp] = artists[ref]
                         found[sp] = profile.albums
                         pictures[sp] = profile.artist.picture_small_url or profile.artist.picture_url
@@ -227,8 +227,8 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
                     candidates.setdefault(a.ref, (ref, a))
 
         async with session_scope() as s:
-            for ref, artist_id in profiles.items():
-                await artist_names.tie_profile(s, artist_id, ref)
+            for ref, artist_id in to_tie.items():
+                await profiles.tie_profile(s, artist_id, ref)
         async with session_scope() as s:
             groups = await release_matches.discover(s, (a for _, a in candidates.values()), lambda a: svc.album(a.ref))
         known = {r.album_ref for r in known_releases}

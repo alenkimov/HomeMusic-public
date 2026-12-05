@@ -53,7 +53,7 @@ from app.api.schemas import (
     VersionsOut,
 )
 from app.auth import current_user, user_navidrome
-from app.catalog import registry
+from app.catalog import registry, release_links
 from app.catalog.models import CatalogAlbum, split_ref
 from app.catalog.release_editions import editable_release, release_spec
 from app.catalog.schemas import FileOut
@@ -768,7 +768,7 @@ async def set_track_album(track_id: int, body: TrackAlbumIn, user: User = Depend
         if saved.album_id:
             target = await access.need_album(s, user, saved.album_id)
         elif saved.album_json:
-            target = await get_or_create_album(s, release_spec(registry.edition_snapshot(saved), user))
+            target = await get_or_create_album(s, release_spec(release_links.edition_snapshot(saved), user))
         else:
             raise HTTPException(404, "Альбом не найден")
     elif body.album_id:

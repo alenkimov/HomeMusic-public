@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
-import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -18,9 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import registry
 from app.catalog.cache import cache_get, cache_set
-from app.catalog.credits import names as credit_names
-from app.catalog.credits import preferred as preferred_credits
 from app.catalog.identity import recording_evidence
+from app.catalog.merged_records import combined_track, readable
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.covers import allowed, fetch_cover, kept_path
 from app.identity import names
@@ -28,42 +26,13 @@ from app.identity.recordings import ROUNDING_S
 from app.identity.tracklists import TOLERANCE
 from app.library import album_names, artists
 from app.matching import versions
-from app.matching.normalize import has_cyrillic, normalize_title
+from app.matching.normalize import normalize_title
 from app.models import Album, CatalogRelease, CatalogReleaseMatch, CatalogReleaseRef
 
 log = logging.getLogger(__name__)
 _ORDER = {"sp": 0, "dz": 1, "ym": 2}
 def _order(a: CatalogAlbum) -> tuple[int, str]:
     return _ORDER.get(a.source, len(_ORDER)), a.ref
-
-
-# letters a listener here does not read: Japanese, Chinese, Korean, Hebrew, Arabic, Thai…
-_UNREAD = re.compile(r"[\u0590-\u08ff\u0e00-\u0eff\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af"
-                     r"\uf900-\ufaff\uff66-\uff9f]")
-
-
-def readability(title: str) -> int:
-    """How well a name reads here: Cyrillic 0, Latin 1, written in other letters (Japanese, Korean…) 2."""
-    if _UNREAD.search(title):
-        return 2
-    return 0 if has_cyrillic(title) else 1
-
-
-def readable(title: str, names: Iterable[str]) -> tuple[str, list[str]]:
-    """The name of a release (or a track) that is shown, of all the catalogs give it: the one that reads best
-    («DecoMiku LIVE starring Hatsune Miku» of Deezer rather than «デコミク LIVE starring 初音ミク『Hello』» of Spotify,
-    «Чёрная речка» rather than «Chernaya Rechka»); an equal one, the first. The rest are its other names."""
-    candidates = [title, *(n for n in names if n.strip())]
-    best = min(candidates, key=readability)
-    return best, alternate_titles(best, candidates)
-
-
-def alternate_titles(title: str, names: Iterable[str]) -> list[str]:
-    unique = {artists.key(title): title}
-    for name in names:
-        if name.strip():
-            unique.setdefault(artists.key(name), name)
-    return list(unique.values())[1:]
 
 
 # the days the catalogs may give one release: Deezer's often a few later
@@ -443,24 +412,6 @@ def combined(group: list[CatalogAlbum]) -> CatalogAlbum:
 
 def track_groups(group: list[CatalogAlbum]) -> list[list[CatalogTrack]]:
     return [list(tracks) for tracks in zip(*map(_ordered, sorted(group, key=_order)), strict=True)]
-
-
-def combined_track(group: list[CatalogTrack]) -> CatalogTrack:
-    head, *others = group
-    credits = preferred_credits(group)
-    spotify = next((t for t in group if t.source == "sp"), None)
-    title, names = readable(head.title, [*head.alternate_titles, *(t.title for t in others)])
-    return head.model_copy(update={
-        "title": title,
-        "alternate_titles": names,
-        "artist": credits.artist,
-        "artists": credit_names(credits),
-        "artist_ref": credits.artist_ref,
-        "artist_refs": credits.artist_refs,
-        "credits_complete": credits.credits_complete,
-        "isrc": next((t.isrc for t in group if t.isrc), None),
-        **({"spotify_id": spotify.id, "spotify_plays": spotify.spotify_plays} if spotify else {}),
-    })
 
 
 def track_versions(group: list[CatalogAlbum], ref: str | None) -> list[CatalogTrack]:

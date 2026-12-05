@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.library import split_waiting
 from app.auth import admin_user, current_user
-from app.catalog import discographies, registry
+from app.catalog import discographies, registry, release_links
 from app.catalog.models import CatalogCorrectionOut, Source
 from app.catalog.release_editions import edition_links, edition_sources
 from app.catalog.schemas import ServiceLinkOut
@@ -707,7 +707,7 @@ async def album_evidence(q: str = Query(min_length=2, max_length=160), user: Use
         if not root.album_json:
             continue
         members = [r for r in await registry.editions(s, root) if r.album_json]
-        fixed = await corrections.albums(s, [registry.edition_snapshot(r) for r in members])
+        fixed = await corrections.albums(s, [release_links.edition_snapshot(r) for r in members])
         refs = await registry.edition_refs(s, [r.id for r in members])
         album = await registry.combined_edition(s, members) if len(members) > 1 else fixed[0]
         edits = {}

@@ -191,7 +191,7 @@ async def test_a_replacement_that_fails_leaves_the_old_file(env, tmp_path, monke
     monkeypatch.setattr(importer, "import_file", broken)
     with pytest.raises(RuntimeError):
         async with session_scope() as s:
-            await files.replace_main(s, track_id, await _staged(tmp_path, "better.mp3"), importer.ImportSpec(
+            await importer.replace_main(s, track_id, await _staged(tmp_path, "better.mp3"), importer.ImportSpec(
                 artist="Кино", title="Группа крови", track_id=track_id), why="upgrade", user_id=None)
     async with session_scope() as s:
         now = await files.main_of(s, track_id)

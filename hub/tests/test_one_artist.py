@@ -11,6 +11,7 @@ from tests.test_flow import src_mp3 as src_mp3  # its file
 
 
 async def _library_album() -> int:
+    from app.catalog import profiles
     from app.db import session_scope
     from app.library import artists
     from app.models import Album
@@ -18,7 +19,7 @@ async def _library_album() -> int:
     async with session_scope() as s:
         band = await artists.who(s, "Аукцыон")
         await artists.add_name(s, None, band, "Auktyon")
-        await artists.tie_profile(s, band.id, "sp:auktyon")
+        await profiles.tie_profile(s, band.id, "sp:auktyon")
         album = Album(uid="mechty", title="Мечты", album_artist="Аукцыон", year=2020)
         s.add(album)
         await s.flush()

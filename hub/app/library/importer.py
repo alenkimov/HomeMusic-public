@@ -12,15 +12,16 @@ import shutil
 import uuid
 from datetime import date
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.library import tagger
+from app.library import acoustic, files, tagger
 from app.library.album_names import catalog_uid
-from app.library.files import main_of
+from app.library.files import kept, main_of, trash
 from app.library.layout import (
     album_dirname,
     library_abs,
@@ -33,7 +34,7 @@ from app.library.layout import (
 )
 from app.library.tracks import bind_refs, by_ref, catalog_bound, dz_id, dz_ref
 from app.matching.normalize import fingerprint, normalize_title
-from app.models import Album, AlbumName, CatalogRelease, CatalogReleaseRef, Track, TrackFile, utcnow
+from app.models import Album, AlbumName, CatalogRelease, CatalogReleaseRef, Track, TrackFile, TrackFileEvent, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
 
 
 async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
-    from app.catalog import registry, release_matches
+    from app.catalog import registry, release_links, release_matches
     from app.library import album_names, titles
 
     if spec.album_id:
@@ -165,7 +166,7 @@ async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
         if root.id != release.id or len(await registry.editions(s, root)) > 1:
             if root.album_id is not None and (current := await s.get(Album, root.album_id)):
                 return current
-            head = registry.edition_snapshot(root)
+            head = release_links.edition_snapshot(root)
             spec = spec.model_copy(update={
                 "album": head.title, "album_artist": head.artist, "year": head.year,
                 "release_date": head.release_date, "upc": head.upc, "genre": head.genre,
@@ -424,7 +425,6 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
 
     file.path = PurePosixPath(album_dir_rel, dest.name).as_posix()
     if file.chroma is None:  # the picture of its sound: the next file that is this recording is known by it
-        from app.library import acoustic
 
         got = await acoustic.of_file(dest)
         file.chroma = got[0] if got else None
@@ -445,7 +445,6 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     if album and album_by and album.album_artist == spec.album_artist:
         await artists.credit_album(s, album, album_by)
     file.track_id = track.id
-    from app.library import files
 
     # the main file of its track from now on (the one before stays beside it), written in the track's journal
     await files.added(s, file, why=spec.why, user_id=spec.added_by, download_item_id=spec.download_item_id,
@@ -475,3 +474,38 @@ def copy_limited(src, dest: Path, limit: int) -> int:
 
 def cleanup_dir(d: Path) -> None:
     shutil.rmtree(d, ignore_errors=True)
+
+
+async def replace_main(s: AsyncSession, track_id: int, path: Path, spec: Any, *, why: str, user_id: int | None,
+                       expected_file_uid: str | None = None) -> TrackFileEvent | None:
+    """`path` (in the staging folder) comes in the place of the track's main file, which goes to the trash folder
+    (the track's other files stay). Returns the main file's «trashed» event (None: the track had no file): what
+    takes the replacement back (`restore`). If the new file does not come in, the old one is put back where it
+    was, and the caller's rollback brings its row back. `expected_file_uid`: the main file the caller saw — another
+    one there is `TrackAlreadyFiled`."""
+    from app.library.importer import TrackAlreadyFiled, import_file
+
+    await lock_library(s)
+    main = await main_of(s, track_id)
+    if expected_file_uid is not None and (main is None or main.uid != expected_file_uid):
+        raise TrackAlreadyFiled()
+    gone = await trash(s, main, why=why, user_id=user_id, promote=False) if main is not None else None
+    spec.why = why
+    try:
+        await import_file(s, path, spec)
+    except Exception:
+        if gone is not None and (src := kept(gone)) is not None:
+            # the library is still this transaction's (`trash` took it); the session may be broken: the disk alone
+            home = library_abs(gone.file["path"])
+            if not await asyncio.to_thread(home.exists):
+                await asyncio.to_thread(home.parent.mkdir, parents=True, exist_ok=True)
+                await asyncio.to_thread(move_file, src, home)
+        raise
+    if gone is not None:
+        # the new file is the main one in the old one's place: the ♥ moves from the old file's song to it
+        came = (await s.execute(select(TrackFileEvent).where(TrackFileEvent.track_id == track_id,
+                                                             TrackFileEvent.kind == "added")
+                                .order_by(TrackFileEvent.id.desc()).limit(1))).scalar_one()
+        came.star_from = came.star_from or (gone.file or {}).get("nd_song_id")
+        await s.flush()
+    return gone

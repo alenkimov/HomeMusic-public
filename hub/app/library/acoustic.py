@@ -33,6 +33,7 @@ from app.library.layout import library_abs
 from app.library.probe import yielding
 from app.models import RecordingLikeness, Track, TrackFile
 from app.schema import Schema
+from app.tidy.recheck import request
 
 log = logging.getLogger(__name__)
 
@@ -451,7 +452,6 @@ async def fill(s: AsyncSession, limit: int = 100) -> int:
             affected.add(f.track_id)
         n += 1 if got else 0
     await s.flush()
-    from app.tidy.recheck import request
 
     await request(s, affected)
     return n

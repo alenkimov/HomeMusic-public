@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import (
     lookup,
+    merged_records,
     registry,
     release_links,
     release_matches,
@@ -130,7 +131,7 @@ async def release_record(
             refs = await registry.edition_refs(s, [member.id for member in members])
             attached = await release_links.links(s, [member.id for member in members[1:]])
             return (await registry.combined_edition(s, members),
-                    [registry.edition_snapshot(member) for member in members], row,
+                    [release_links.edition_snapshot(member) for member in members], row,
                     [ref for member in members if member.id not in attached for ref in refs.get(member.id, [])])
     saved = CatalogAlbum.model_validate(row.album_json) if row and row.album_json else None
     if row and (saved is None or saved.tracks is None):
@@ -164,15 +165,15 @@ async def release_record(
         alternatives = {track.ref: [track] for track in known.tracks or []}
         if group:
             alternatives.update((track.ref, tracks) for tracks in release_matches.track_groups(group) for track in tracks)
-        title, others = release_matches.readable(live.title, [
+        title, others = merged_records.readable(live.title, [
             known.title, *known.alternate_titles, *(a.title for a in group),
         ])
 
         def one(t: CatalogTrack, alternatives: dict[str, list[CatalogTrack]] = alternatives) -> CatalogTrack:
-            name, names = release_matches.readable(t.title, [
+            name, names = merged_records.readable(t.title, [
                 *t.alternate_titles, *(n for m in alternatives.get(t.ref, []) for n in [m.title, *m.alternate_titles]),
             ])
-            return release_matches.combined_track([t, *(m for m in alternatives.get(t.ref, []) if m.ref != t.ref)]) \
+            return merged_records.combined_track([t, *(m for m in alternatives.get(t.ref, []) if m.ref != t.ref)]) \
                 .model_copy(update={"title": name, "alternate_titles": names})
 
         live = live.model_copy(update={

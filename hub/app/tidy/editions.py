@@ -270,7 +270,7 @@ async def _attached_targets(s: AsyncSession, albums: dict[int, CatalogAlbum]) ->
         if row.edition_of_id in ids:
             children.setdefault(row.edition_of_id, []).append(row)
     roots = {row.id: row for row in rows if row.id in ids}
-    fixed = await corrections.albums(s, [registry.edition_snapshot(row) for row in roots.values()])
+    fixed = await corrections.albums(s, [release_links.edition_snapshot(row) for row in roots.values()])
     albums = {
         ident: (await registry.combined_edition(s, [row, *children[ident]], include_attached=False)
                 if ident in children else snapshot)

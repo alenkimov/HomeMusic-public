@@ -27,6 +27,7 @@ from app.catalog.models import (
 from app.catalog.yandex import yandex_client, yandex_track_row
 from app.catalog.ym import YandexError
 from app.integrations import shared_search_credential
+from app.library.artists import key
 
 log = logging.getLogger(__name__)
 
@@ -200,7 +201,6 @@ class YandexCatalog:
 
     async def find_artist(self, name: str) -> CatalogArtist | None:
         """The artist Yandex knows by exactly this name (None: nobody, or only somebody of another name)."""
-        from app.library.artists import key
 
         return next((a for a in (await self.search(name)).artists if key(a.name) == key(name)), None)
 

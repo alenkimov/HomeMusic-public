@@ -85,7 +85,7 @@ async def _tie_yandex(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
         return {artists.fold(split_suffix(x.title)[0]) for x in [*p.albums, *p.top_tracks]}
 
     if names(page) & names(theirs):
-        await artists.tie_profile(s, who.id, found.ref)
+        await profiles.tie_profile(s, who.id, found.ref)
 
 
 def _same_artist(a: ArtistPage, b: ArtistPage) -> bool:
@@ -151,7 +151,7 @@ async def _tie_deezer(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
                                          return_exceptions=True)
             matches = [other for other in pages if isinstance(other, ArtistPage) and _same_artist(page, other)]
             if len(matches) == 1:
-                await artists.tie_profile(s, who.id, matches[0].artist.ref)
+                await profiles.tie_profile(s, who.id, matches[0].artist.ref)
     except Exception as e:
         log.info("Artist %s: Deezer search failed: %r", page.artist.ref, e)
 
@@ -184,7 +184,7 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
         match, allow_name_match = await _profile_holder(s, page, progress)
         async with _artist_registration:
             if match is not None:
-                await artists.tie_profile(s, match.id, ref)
+                await profiles.tie_profile(s, match.id, ref)
             who = await artists.who(s, page.artist.name, ref, "catalog", allow_name_match=allow_name_match)
             await s.commit()
         if who is None:
@@ -218,7 +218,7 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
         await s.commit()
         if not any(r.startswith("sp:") for r in await artists.profiles(s, who.id)):
             if spotify := await spotify_profile(page, progress):
-                await artists.tie_profile(s, who.id, spotify.artist.ref)
+                await profiles.tie_profile(s, who.id, spotify.artist.ref)
                 await s.commit()
     if tie:
         await read_profiles()

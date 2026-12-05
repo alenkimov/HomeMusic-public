@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import handler
+from app.library import acoustic
 from app.models import Job, Track
 from app.tidy import ai, autopilot, kinds, progress, scan
 from app.tidy.recheck import JOB, lock_check_queue, queued_check
@@ -61,8 +62,6 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
         await apply("titles")
     await step("artists")
     if scope is None and on & {"artists", "doubles"}:
-        from app.library import acoustic
-
         await acoustic.compare_new(None)
     if scope is None and "artists" in on:
         async with session_scope() as s:

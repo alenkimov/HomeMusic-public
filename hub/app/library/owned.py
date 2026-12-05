@@ -19,6 +19,7 @@ from app.library import album_names, artists
 from app.library.artists import key
 from app.library.artwork import album_cover_url
 from app.library.credits import split_artists
+from app.library.files import mains
 from app.library.tracks import by_ref as track_by_ref
 from app.library.tracks import tracks_by_refs
 from app.matching.normalize import (
@@ -64,7 +65,6 @@ def file_out(f: TrackFile) -> FileOut:
 
 async def with_files(s: AsyncSession, tracks: list[Any]) -> None:
     """The owned tracks of a list (`TrackOut`s) are told their files."""
-    from app.library.files import mains
 
     owned = [t for t in tracks if t.owned and t.library_track_id and t.file is None]
     if not owned:
@@ -361,7 +361,7 @@ async def annotate_albums(
         else:
             unnamed.setdefault(k, local)
 
-    from app.catalog import corrections, registry, release_matches
+    from app.catalog import corrections, merged_records, registry, release_matches
 
     confirmed = await release_matches.groups_for(s, (a.ref for a in albums))
     peers = {a.ref: a for group in confirmed.values() for a in group}
@@ -433,7 +433,7 @@ async def annotate_albums(
                 o.artist, o.artists = local.album_artist, [local.album_artist]
                 o.artist_ref, o.artist_refs = None, []
                 o.hub_artist_id, o.hub_artist_ids = None, []
-            o.alternate_titles = release_matches.alternate_titles(o.title, [
+            o.alternate_titles = merged_records.alternate_titles(o.title, [
                 a.title, *o.alternate_titles, *(row.name for row in names.get(local.id, [])),
             ])
             if cover := album_cover_url(local):

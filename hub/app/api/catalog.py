@@ -375,10 +375,10 @@ async def album_editions(ref: str, compare_with: int | None = None, user: User =
     refs = await registry.edition_refs(s, [member.id for member in members])
     attached = await release_links.links(s, [member.id for member in members])
     original = await registry.by_address(s, str(compare_with)) if compare_with is not None else root
-    base_tracks = registry.edition_snapshot(original).tracks if original and original.album_json else None
+    base_tracks = release_links.edition_snapshot(original).tracks if original and original.album_json else None
     compare_album = await registry.combined_edition(s, await registry.editions(s, original), include_attached=False) \
         if compare_with is not None and original and original.album_json else None
-    snapshots = await corrections.albums(s, [registry.edition_snapshot(member) for member in members])
+    snapshots = await corrections.albums(s, [release_links.edition_snapshot(member) for member in members])
 
     people = await reader_of(s, [*snapshots, *([compare_album] if compare_album else [])])
     out = []

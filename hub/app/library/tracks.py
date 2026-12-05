@@ -119,7 +119,7 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
     takes the name instead of a second track being made. `word` False: `c` is what somebody else called the song
     (a music service's row matched with the catalog's track), not the catalog's record of it — the track is named
     by it, and the catalog's own word is asked for later (`fill_catalog`)."""
-    from app.catalog import release_matches
+    from app.catalog import merged_records, release_matches
 
     ref = c.ref if c.source != "nd" else None
     variants = []
@@ -132,7 +132,7 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
         known = await tracks_by_refs(s, [t.ref for t in variants])
         track = min(known.values(), key=lambda t: (t.path is None, t.id), default=None)
         if track is None:
-            c = release_matches.combined_track(variants)
+            c = merged_records.combined_track(variants)
             ref = c.ref
     said = c.model_dump(mode="json") if word else None
     if track is not None:

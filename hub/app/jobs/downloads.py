@@ -19,9 +19,10 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import corrections
+from app.catalog import corrections, lookup
 from app.catalog.asking import SourceState
 from app.catalog.identity import edition_version
+from app.catalog.merged_records import combined_track
 from app.catalog.models import CATALOGS, CatalogAlbum, CatalogNotFound, CatalogTrack, split_ref
 from app.catalog.yandex import russian_original
 from app.config import get_settings
@@ -259,7 +260,6 @@ async def complete_meta(meta: dict[str, Any]) -> dict[str, Any]:
         hit = next((x for x in album.tracks if x.id == t.id), None)
         if hit:
             t = t.model_copy(update={"track_no": hit.track_no or t.track_no, "disc_no": hit.disc_no or t.disc_no})
-    from app.catalog.release_matches import combined_track
     from app.mixes.resolve import remembered_track
 
     if saved := await remembered_track(t.ref):
@@ -282,8 +282,6 @@ async def resolve_catalog_meta(q: TrackQuery) -> dict[str, Any] | None:
 
 
 async def resolve_catalog_track(q: TrackQuery) -> CatalogTrack | None:
-    from app.catalog import lookup
-
     try:
         match = await lookup.match_track(q)
     except lookup.CatalogUnavailable:
@@ -1224,7 +1222,6 @@ async def handle_expand_batch(job: Job) -> None:
         except CatalogNotFound as e:
             log.warning("expand_batch %s: skip track %s: %r", p["batch_id"], ref, e)
             continue
-        from app.catalog.release_matches import combined_track
         from app.mixes.resolve import remembered_track
 
         if saved := await remembered_track(ref):

@@ -18,9 +18,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.jobs.queue import enqueue
-from app.library import access, artists
+from app.library import access, acoustic, artists
 from app.library.files import mains
 from app.library.layout import lock_library
+from app.library.recording_checks import confirmed_duplicate, duplicate_evidence
 from app.lyrics import archive, parse
 from app.models import (
     Album,
@@ -373,8 +374,6 @@ async def _double_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None
     if files is None or await s.get(TrackApart, tuple(sorted(ids))) is not None or await _together(s, *ids):
         return None
     if p.kind == "double" and p.state == "open" and p.sure:
-        from app.library.recording_checks import confirmed_duplicate, duplicate_evidence
-
         evidence = await duplicate_evidence(s, *ids)
         if evidence is None or not confirmed_duplicate(evidence):
             return None
@@ -509,7 +508,6 @@ async def _profile_revert(s: AsyncSession, user: User, p: TidyProposal, after: A
 
 
 async def _twin_steps(s: AsyncSession, p: TidyProposal) -> dict[str, Any]:
-    from app.library import acoustic
     from app.tidy import twins
 
     return await twins.plan(s, p.subject_id, p.to_json["into"], await acoustic.main_file_pairs())

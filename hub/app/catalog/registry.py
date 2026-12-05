@@ -10,8 +10,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import corrections, release_links
 from app.catalog.identity import edition_pairs
 from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
+from app.catalog.release_links import edition_snapshot
 from app.library.artists import reader_of
 from app.library.artwork import album_cover_url
 from app.models import Album, CatalogRelease, CatalogReleaseRef, Track
@@ -99,8 +101,6 @@ async def remember_library(s: AsyncSession, album: Album) -> CatalogRelease:
 
 
 async def join_editions(s: AsyncSession, source: CatalogRelease, root: CatalogRelease) -> list[int]:
-    from app.catalog import release_links
-
     children = (await editions(s, source))[1:]
     attached = await release_links.links(s, [row.id for row in children])
     for row in [source, *children]:
@@ -109,10 +109,6 @@ async def join_editions(s: AsyncSession, source: CatalogRelease, root: CatalogRe
             row.album_id = None
     await s.flush()
     return [row.id for row in children]
-
-
-def edition_snapshot(row: CatalogRelease) -> CatalogAlbum:
-    return CatalogAlbum.model_validate(row.album_json)
 
 
 async def with_copy_codes(s: AsyncSession, albums: dict[int, CatalogAlbum]) -> dict[int, CatalogAlbum]:
@@ -140,8 +136,6 @@ async def with_copy_codes(s: AsyncSession, albums: dict[int, CatalogAlbum]) -> d
 
 
 async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, include_attached: bool = True) -> CatalogAlbum:
-    from app.catalog import corrections, release_links
-
     attached = await release_links.links(s, [row.id for row in rows[1:]])
     included = [row for row in rows if include_attached or row.id not in attached]
     albums = await corrections.albums(s, [edition_snapshot(row) for row in included])

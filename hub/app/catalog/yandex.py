@@ -15,6 +15,7 @@ from app.catalog.cache import cached
 from app.catalog.ym import YandexMusic
 from app.config import get_settings
 from app.matching.normalize import has_cyrillic, is_russian_query
+from app.matching.russian import russian_artist
 from app.matching.score import score
 from app.matching.select import same_recording
 from app.providers.base import TrackQuery
@@ -149,7 +150,6 @@ async def russian_original(q: TrackQuery, upc: str | None = None) -> tuple[Track
         title = (found.get("base") or found["title"]) + split_suffix(q.title)[1]
         tag_q = q.model_copy(update={"title": title}) if has_cyrillic(title) else q
         return tag_q, q.model_copy(update={"artist": artist, "title": title, "lang": "ru", **same})
-    from app.matching.russian import russian_artist
 
     if cis_release(upc, q.isrc) or await russian_artist(q.artist):
         return q, q.model_copy(update={"lang": "ru", **same})

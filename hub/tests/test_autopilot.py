@@ -513,7 +513,7 @@ async def test_an_empty_page_of_a_catalog_is_untied_by_itself_and_never_tied_aga
     async with session_scope() as s:
         a = (await s.execute(select(Artist).where(Artist.name == "почтисчастье"))).scalar_one()
         assert sorted(await artists.profiles(s, a.id)) == ["sp:real"]
-        await artists.tie_profile(s, a.id, "sp:empty")  # an empty page is nobody's
+        await profiles.tie_profile(s, a.id, "sp:empty")  # an empty page is nobody's
         assert await s.get(ArtistRef, "sp:empty") is None
     assert (await c.post(f"/api/tidy/proposals/{p['id']}/revert")).status_code == 200
     async with session_scope() as s:

@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.api import search
-from app.catalog import artist_page, registry, release_editions, release_matches, release_records
+from app.catalog import artist_page, profiles, registry, release_editions, release_matches, release_records
 from app.catalog.models import ArtistPage, CatalogArtist, SearchResults
 from app.db import session_scope
 from app.library import artists
@@ -85,7 +85,7 @@ async def test_search_then_open_artist_and_keep_its_address_without_deezer(env, 
     ident = first["artist"]["hub_artist_id"]
     assert ident
     async with session_scope() as s:
-        await artists.tie_profile(s, ident, sp.ref)
+        await profiles.tie_profile(s, ident, sp.ref)
         old = await artists.who(s, "Old duplicate spelling")
         await artists.merge(s, None, await artists.by_id(s, ident), old)
         old_id = old.id

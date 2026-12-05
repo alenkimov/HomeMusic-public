@@ -27,10 +27,12 @@ from app.catalog.models import split_ref
 from app.config import get_settings
 from app.db import session_scope
 from app.jobs.queue import RetryLater, enqueue, handler
+from app.library.files import main_of
 from app.library.tracks import dz_id
 from app.lyrics import archive, parse, providers
 from app.lyrics.providers import ORDER, TITLES, Found, Query
 from app.models import AppSetting, Job, Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant, Track, utcnow
+from app.tidy.recheck import request as check_recordings
 
 log = logging.getLogger(__name__)
 
@@ -176,7 +178,6 @@ async def set_no_words(s: AsyncSession, track_ids: list[int], on: bool) -> None:
 
 async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyrics:
     """The track's lyrics row: from the database, or found now and stored."""
-    from app.tidy.recheck import request as check_recordings
 
     row = await s.get(Lyrics, track.id)
     settings = await get_settings_row(s)
@@ -276,8 +277,6 @@ class SourceResult:
 async def source_key(s: AsyncSession, track: Track, query: Query, source: str) -> str:
     identity: list[Any] = [query.artist, query.title, query.album, query.duration_s, query.isrc, query.version, query.explicit]
     if source == "file":
-        from app.library.files import main_of
-
         main = await main_of(s, track.id)
         identity.append(main.uid if main else None)
         if query.path:
@@ -333,7 +332,6 @@ async def ensure_row(s: AsyncSession, track_id: int) -> None:
 
 async def choose(s: AsyncSession, track: Track, source: str | None, *, variant_id: int | None = None) -> Lyrics:
     """The user's own choice: the text of this source, or none at all. It stays until they choose again."""
-    from app.tidy.recheck import request as check_recordings
 
     variant = await s.get(LyricsVariant, variant_id) if variant_id else None
     if variant_id and (variant is None or variant.track_id != track.id):

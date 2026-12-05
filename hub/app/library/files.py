@@ -11,7 +11,7 @@ track's journal (`TrackFileEvent`):
 - a file goes to the trash folder (`trash`): its row goes, the journal keeps the file as it was and where it lies;
   the main one gone, the newest of the others is the main one;
 - a file comes back from the trash folder (`restore`) as the main one — as long as the trash folder keeps it;
-- the main file is replaced (`replace_main`): the new one comes, and only the main one goes to the trash folder —
+- the main file is replaced (`importer.replace_main`): the new one comes, and only the main one goes to the trash folder —
   the others stay. It is taken back from the journal (`restore`), as any file in the trash folder.
 
 When the main file changes, a ♥ the listeners have on the track moves in Navidrome from the old file's song to the
@@ -35,6 +35,7 @@ from app.config import get_settings
 from app.events import bus
 from app.library.layout import library_abs, lock_library, move_file, remove_empty_dirs, unique_path
 from app.models import Playlist, PlaylistItem, Track, TrackFile, TrackFileEvent, User, utcnow
+from app.tidy.recheck import request
 
 log = logging.getLogger(__name__)
 
@@ -121,8 +122,6 @@ async def make_main(s: AsyncSession, file: TrackFile, *, why: str = "listener", 
 
 
 async def _check_recording(s: AsyncSession, track_id: int) -> None:
-    from app.tidy.recheck import request
-
     await request(s, {track_id})
 
 
@@ -223,41 +222,6 @@ async def restore(s: AsyncSession, event: TrackFileEvent, *, why: str = "listene
     await note(s, track.id, "restored", file=file, why=why, user_id=user_id)
     await make_main(s, file, why=why, user_id=user_id)
     return file
-
-
-async def replace_main(s: AsyncSession, track_id: int, path: Path, spec: Any, *, why: str, user_id: int | None,
-                       expected_file_uid: str | None = None) -> TrackFileEvent | None:
-    """`path` (in the staging folder) comes in the place of the track's main file, which goes to the trash folder
-    (the track's other files stay). Returns the main file's «trashed» event (None: the track had no file): what
-    takes the replacement back (`restore`). If the new file does not come in, the old one is put back where it
-    was, and the caller's rollback brings its row back. `expected_file_uid`: the main file the caller saw — another
-    one there is `TrackAlreadyFiled`."""
-    from app.library.importer import TrackAlreadyFiled, import_file
-
-    await lock_library(s)
-    main = await main_of(s, track_id)
-    if expected_file_uid is not None and (main is None or main.uid != expected_file_uid):
-        raise TrackAlreadyFiled()
-    gone = await trash(s, main, why=why, user_id=user_id, promote=False) if main is not None else None
-    spec.why = why
-    try:
-        await import_file(s, path, spec)
-    except Exception:
-        if gone is not None and (src := kept(gone)) is not None:
-            # the library is still this transaction's (`trash` took it); the session may be broken: the disk alone
-            home = library_abs(gone.file["path"])
-            if not await asyncio.to_thread(home.exists):
-                await asyncio.to_thread(home.parent.mkdir, parents=True, exist_ok=True)
-                await asyncio.to_thread(move_file, src, home)
-        raise
-    if gone is not None:
-        # the new file is the main one in the old one's place: the ♥ moves from the old file's song to it
-        came = (await s.execute(select(TrackFileEvent).where(TrackFileEvent.track_id == track_id,
-                                                             TrackFileEvent.kind == "added")
-                                .order_by(TrackFileEvent.id.desc()).limit(1))).scalar_one()
-        came.star_from = came.star_from or (gone.file or {}).get("nd_song_id")
-        await s.flush()
-    return gone
 
 
 async def history(s: AsyncSession, track_id: int) -> list[TrackFileEvent]:

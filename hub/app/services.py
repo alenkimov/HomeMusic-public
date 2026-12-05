@@ -10,6 +10,7 @@ from app.catalog.hitmoz_catalog import HitmozCatalog
 from app.catalog.models import CatalogNotFound, split_ref
 from app.catalog.musicbrainz import MusicBrainzClient
 from app.catalog.spotify import SpotifyCatalog
+from app.catalog.yandex_catalog import YandexCatalog
 from app.checks import watch
 from app.config import get_settings
 from app.matching.normalize import is_russian_query
@@ -17,6 +18,7 @@ from app.providers.base import Provider, TrackQuery
 from app.providers.hitmos_fm import HitmosFmProvider
 from app.providers.hitmoz import HitmozProvider
 from app.providers.reuploads import SoundcloudProvider, YtReuploadProvider
+from app.providers.yandex import YandexProvider
 from app.providers.ytdlp import YoutubeAccess, YtdlpProvider
 
 if TYPE_CHECKING:
@@ -51,15 +53,12 @@ class Services:
             "soundcloud": SoundcloudProvider(cfg.ytdlp),
         }
         if get_settings().yandex_catalog:
-            from app.providers.yandex import YandexProvider
-
             self.providers["yandex"] = YandexProvider()  # finds nothing without an account with Plus
 
         # each search, download and opening of a file is a check of its source (`app.checks`)
         self.providers = {name: watch(p) for name, p in self.providers.items()}
         self.deezer = DeezerClient(cfg.catalog) if get_settings().deezer_catalog else None
         self.hitmoz_catalog = HitmozCatalog(hitmoz)
-        from app.catalog.yandex_catalog import YandexCatalog
 
         self.yandex = YandexCatalog() if get_settings().yandex_catalog else None
         self.musicbrainz = MusicBrainzClient(cfg.catalog)

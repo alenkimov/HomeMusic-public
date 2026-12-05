@@ -16,6 +16,7 @@ import time
 from sqlalchemy import select
 
 from app.db import session_scope
+from app.library import artists
 from app.matching.normalize import has_cyrillic
 from app.models import ArtistRef, Track, TrackArtist
 
@@ -54,8 +55,6 @@ async def russian_artist(name: str) -> bool:
 
 
 async def _said(main: str) -> bool:
-    from app.library import artists
-
     async with session_scope() as s:
         who = await artists.holder(s, main)
         if who is None:

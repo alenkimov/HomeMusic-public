@@ -142,7 +142,7 @@ async def merge_release_editions(s: AsyncSession, user: User, target_id: int, so
     target_album = await access.need_own_album(s, user, target.album_id) if target.album_id is not None else None
     source_album = await access.need_own_album(s, user, source.album_id) if source.album_id is not None else None
     if source_album and target_album is None:
-        target_album = await get_or_create_album(s, release_spec(registry.edition_snapshot(target), user))
+        target_album = await get_or_create_album(s, release_spec(release_links.edition_snapshot(target), user))
         target.album_id = target_album.id
     if source_album and target_album and source_album.id != target_album.id:
         record = await editor.join_albums(s, source_album, target_album)

@@ -6,7 +6,7 @@ from alembic import command
 from sqlalchemy import create_engine, select, text
 
 from app import integrations
-from app.catalog import artist_page, discographies, registry, release_links, release_records
+from app.catalog import artist_page, discographies, profiles, registry, release_links, release_records
 from app.catalog.cache import cache_delete, cache_set
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack
 from app.db import get_database_url, migration_config, run_migrations, session_scope
@@ -765,7 +765,7 @@ async def test_copies_of_one_release_join_by_one_proved_pair_whatever_language_o
     async with session_scope() as s:
         who = await artists.who(s, PROFILE.name, PROFILE.ref)
         for ref in ("dz:artist", "ym:artist"):
-            await artists.tie_profile(s, who.id, ref)
+            await profiles.tie_profile(s, who.id, ref)
         await discographies.save(s, [spotify, deezer], {"sp:artist": {spotify.ref}, "dz:artist": {deezer.ref}}, set())
         await release_matches_save(s, [(spotify, deezer)])
         await discographies.save(s, [yandex, wah, wah_ym], {"ym:artist": {yandex.ref, wah_ym.ref}, "dz:artist": {wah.ref}}, set())

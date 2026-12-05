@@ -118,7 +118,7 @@ async def test_discography_stream_reports_active_catalogs_and_pending_spotify(en
     import httpx
     from fastapi import HTTPException
 
-    from app.catalog import artist_page, release_records
+    from app.catalog import artist_page, profiles, release_records
     from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist
     from app.db import session_scope
     from app.library import artists
@@ -132,8 +132,8 @@ async def test_discography_stream_reports_active_catalogs_and_pending_spotify(en
     pages = {source: page(source) for source in ("dz", "sp")}
     async with session_scope() as s:
         who = await artists.who(s, "TAK", "dz:50")
-        await artists.tie_profile(s, who.id, "sp:50")
-        await artists.tie_profile(s, who.id, "ym:50")
+        await profiles.tie_profile(s, who.id, "sp:50")
+        await profiles.tie_profile(s, who.id, "ym:50")
 
     async def get_artist_page(ref):
         source = ref.partition(":")[0]
@@ -475,7 +475,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
 
     from sqlalchemy import select
 
-    from app.catalog import discographies
+    from app.catalog import discographies, profiles
     from app.db import session_scope
     from app.library import artists
     from app.models import Job
@@ -483,7 +483,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
     pages["sp:8"] = page("sp", 8, 0, [], [])
     async with session_scope() as s:
         who = await artists.by_ref(s, "dz:1")
-        await artists.tie_profile(s, who.id, "sp:8")
+        await profiles.tie_profile(s, who.id, "sp:8")
         await s.commit()
 
     async def spotify_discography(id_, *, wait=False):
@@ -511,11 +511,11 @@ async def test_popular_tracks_fill_missing_covers_from_the_library_and_catalog(e
     from uuid import uuid4
 
     from app import artist_pages
+    from app.catalog import profiles
     from app.catalog.artist_page import ArtistAssembly, RankedTrack
     from app.catalog.cache import cache_purge_expired, cache_set
     from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack
     from app.db import session_scope
-    from app.library import artists
     from app.library.artwork import album_cover_url
     from app.models import Album, Artist
     from app.services import svc
@@ -536,7 +536,7 @@ async def test_popular_tracks_fill_missing_covers_from_the_library_and_catalog(e
         album = Album(uid=str(uuid4()), title="Library album", album_artist=profile.name, cover_path="cover.jpg")
         s.add_all([who, album])
         await s.flush()
-        await artists.tie_profile(s, who.id, profile.ref)
+        await profiles.tie_profile(s, who.id, profile.ref)
         s.add(filed_track(artist=profile.name, title=library.title, fingerprint="example|owned",
                           ref=library.ref, album_id=album.id, nd_song_id="owned-file"))
         local_cover = album_cover_url(album)

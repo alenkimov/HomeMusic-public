@@ -36,7 +36,7 @@ from app.api.schemas import (
     SearchTracksOut,
 )
 from app.auth import current_user
-from app.catalog import lookup, profiles, release_matches
+from app.catalog import lookup, merged_records, profiles, release_matches
 from app.catalog.asking import EmitProgress
 from app.catalog.cache import cache_get, cache_set_many
 from app.catalog.identity import same_recording
@@ -307,7 +307,7 @@ def _services(rows: list[CatalogArtist] | list[CatalogAlbum] | list[CatalogTrack
 
 
 async def _search_track_rows(s: AsyncSession, groups: list[list[CatalogTrack]], user_id: int) -> list[SearchTrackOut]:
-    records = [release_matches.combined_track(group) for group in groups]
+    records = [merged_records.combined_track(group) for group in groups]
     for group, record in zip(groups, records, strict=True):
         if len(group) > 1 and record.artists != group[0].artists:
             await remember_track(record, s)

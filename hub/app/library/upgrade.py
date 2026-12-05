@@ -43,13 +43,14 @@ from app.covers import fetch_cover
 from app.db import session_scope
 from app.identity.recordings import SAME_AUDIO, Recording, compare
 from app.jobs.queue import enqueue as enqueue_job
-from app.library import acoustic, files, quality, tagger
+from app.library import acoustic, files, importer, quality, tagger
 from app.library.credits import split_artists
 from app.library.files import mains
 from app.library.importer import ImportSpec, import_file
 from app.library.layout import library_abs, lock_library, move_file
 from app.models import DownloadBatch, DownloadItem, Track, TrackCover, TrackFile, TrackFileEvent, Upgrade, utcnow
 from app.providers.base import TrackQuery
+from app.tidy.recheck import request
 
 log = logging.getLogger(__name__)
 
@@ -142,8 +143,6 @@ async def _main_picture(s: AsyncSession, file: TrackFile) -> bytes | None:
     drawn = await acoustic.of_file(library_abs(file.path))
     file.chroma = drawn[0] if drawn else b""
     if file.chroma:
-        from app.tidy.recheck import request
-
         await request(s, {file.track_id})
     return file.chroma or None
 
@@ -331,7 +330,7 @@ async def put(s: AsyncSession, track_id: int, path: Path, *, user_id: int | None
     if attach:
         await import_file(s, path, spec, require_missing=True, fallback_cover=fallback_cover)
         return None
-    return await files.replace_main(s, track_id, path, spec, why=why, user_id=user_id, expected_file_uid=expected_file_uid)
+    return await importer.replace_main(s, track_id, path, spec, why=why, user_id=user_id, expected_file_uid=expected_file_uid)
 
 
 async def take_picked(s: AsyncSession, user_id: int, track: Track, path: Path, *, codec: str | None, bitrate_kbps: int | None,
