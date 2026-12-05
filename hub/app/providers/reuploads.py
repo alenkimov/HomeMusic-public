@@ -26,11 +26,10 @@ from app.matching.normalize import (
 )
 from app.matching.score import artist_sim
 from app.providers.base import Candidate, ProviderError, StreamSource, TrackQuery
-from app.providers.ytdlp import (
+from app.providers.ytdlp import YoutubeAccess, YtdlpProvider
+from app.providers.ytdlp_results import (
     _TOPIC_SUFFIX,
     _VEVO_SUFFIX,
-    YoutubeAccess,
-    YtdlpProvider,
     _parse_upload_date,
     entry_to_candidate,
     search_text,

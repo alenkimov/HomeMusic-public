@@ -12,12 +12,11 @@ import respx
 from yt_dlp.utils import DownloadError
 
 import app.providers.ytdlp as ytdlp_mod
+import app.providers.ytdlp_media as ytdlp_media
 from app.config import YtdlpCfg
 from app.providers.base import Candidate, Provider, ProviderError, TrackQuery
-from app.providers.ytdlp import (
-    YTM_API_URL,
-    YTM_SONGS_PARAMS,
-    YtdlpProvider,
+from app.providers.ytdlp import YTM_API_URL, YTM_SONGS_PARAMS, YtdlpProvider
+from app.providers.ytdlp_results import (
     clean_artist,
     entry_to_candidate,
     listen_format,
@@ -557,14 +556,14 @@ def media_servers(monkeypatch: pytest.MonkeyPatch, *answering: str) -> list[str]
         probed.append(host)
         return host in answering
 
-    monkeypatch.setattr(ytdlp_mod, "_media_host_answers", answers)
-    monkeypatch.setattr(ytdlp_mod, "_media_url_answers", lambda url, headers=None: True)  # no network in tests
+    monkeypatch.setattr(ytdlp_media, "_media_host_answers", answers)
+    monkeypatch.setattr(ytdlp_media, "_media_url_answers", lambda url, headers=None: True)  # no network in tests
     return probed
 
 
 def test_media_mirrors_are_the_videos_other_cache_servers() -> None:
-    assert ytdlp_mod.media_mirrors(GV) == [GV.replace("rr7---sn-isp1", "rr1---sn-far2")]
-    assert ytdlp_mod.media_mirrors("https://g.test/140?mn=sn-a") == []  # not a YouTube media server
+    assert ytdlp_media.media_mirrors(GV) == [GV.replace("rr7---sn-isp1", "rr1---sn-far2")]
+    assert ytdlp_media.media_mirrors("https://g.test/140?mn=sn-a") == []  # not a YouTube media server
 
 
 @pytest.mark.parametrize(("answering", "expected"), [
@@ -574,7 +573,7 @@ def test_media_mirrors_are_the_videos_other_cache_servers() -> None:
 ], ids=["own-server-answers", "own-server-hangs", "none-answers"])
 def test_answering_url(monkeypatch: pytest.MonkeyPatch, answering: tuple[str, ...], expected: str) -> None:
     media_servers(monkeypatch, *answering)
-    assert ytdlp_mod.answering_url(GV) == expected
+    assert ytdlp_media.answering_url(GV) == expected
 
 
 async def test_fetch_downloads_from_a_cache_server_that_answers(monkeypatch: pytest.MonkeyPatch,
@@ -632,22 +631,22 @@ async def test_network_ytsearch_fallback_only() -> None:
 
 def test_media_mirrors_try_rr1_as_well_as_the_number_the_client_was_given() -> None:
     url = GV.replace("fvip=1", "fvip=4")
-    assert ytdlp_mod.media_mirrors(url) == [url.replace("rr7---sn-isp1", "rr1---sn-far2"),
+    assert ytdlp_media.media_mirrors(url) == [url.replace("rr7---sn-isp1", "rr1---sn-far2"),
                                             url.replace("rr7---sn-isp1", "rr4---sn-far2")]
 
 
 def test_a_mirror_that_does_not_give_the_file_is_passed_by(monkeypatch: pytest.MonkeyPatch) -> None:
     url = GV.replace("fvip=1", "fvip=4")
     media_servers(monkeypatch, "rr1---sn-far2.googlevideo.com", "rr4---sn-far2.googlevideo.com")
-    monkeypatch.setattr(ytdlp_mod, "_media_url_answers", lambda u, headers=None: "rr4---" in u)  # rr1 answers 403
-    assert ytdlp_mod.answering_url(url) == url.replace("rr7---sn-isp1", "rr4---sn-far2")
+    monkeypatch.setattr(ytdlp_media, "_media_url_answers", lambda u, headers=None: "rr4---" in u)  # rr1 answers 403
+    assert ytdlp_media.answering_url(url) == url.replace("rr7---sn-isp1", "rr4---sn-far2")
 
 
 def test_the_log_speaks_of_a_switch_only_when_the_server_changed(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level("INFO", logger=ytdlp_mod.log.name):
-        ytdlp_mod._log_switch("https://rr7---sn-isp1.googlevideo.com/", GV)  # the same server: nothing to say
+    with caplog.at_level("INFO", logger=ytdlp_media.log.name):
+        ytdlp_media.log_switch("https://rr7---sn-isp1.googlevideo.com/", GV)  # the same server: nothing to say
         assert not caplog.records
-        ytdlp_mod._log_switch("https://rr7---sn-isp1.googlevideo.com/", GV.replace("rr7---sn-isp1", "rr1---sn-far2"))
+        ytdlp_media.log_switch("https://rr7---sn-isp1.googlevideo.com/", GV.replace("rr7---sn-isp1", "rr1---sn-far2"))
         assert len(caplog.records) == 1
 
 

@@ -22,14 +22,8 @@ from app.config import get_settings
 from app.db import session_scope
 from app.matching.score import score
 from app.net import RETRY_STATUSES, RateLimiter, make_client, request_with_backoff
-from app.providers.ytdlp import (
-    YTM_API_URL,
-    YTM_SONGS_PARAMS,
-    _parse_duration,
-    _ytm_items,
-    ytm_client_version,
-    ytm_item_to_candidate,
-)
+from app.providers.ytdlp import YTM_API_URL, YTM_SONGS_PARAMS
+from app.providers.ytdlp_results import _parse_duration, ytm_client_version, ytm_item_to_candidate, ytm_items
 
 log = logging.getLogger(__name__)
 
@@ -119,7 +113,7 @@ async def _ytm_video_id(c: httpx.AsyncClient, artist: str, title: str) -> str | 
     r.raise_for_status()
 
     best: tuple[float, str | None] = (0.0, None)
-    for item in _ytm_items(r.json().get("contents") or {})[:5]:
+    for item in ytm_items(r.json().get("contents") or {})[:5]:
         if (cand := ytm_item_to_candidate(item)) is not None:
             sc = score(artist, title, cand.artist, cand.title).total
             if sc > best[0]:

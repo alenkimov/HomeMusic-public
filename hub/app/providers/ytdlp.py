@@ -14,20 +14,16 @@ import logging
 import os
 import re
 import shutil
-import socket
-import ssl
 import threading
 import time
 import warnings
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
-from datetime import date
 from http.cookiejar import LoadError, MozillaCookieJar
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote_plus, urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.parse import quote_plus, urlsplit
 
 import httpx
 import yt_dlp
@@ -37,44 +33,76 @@ from app import outbound
 from app.config import YtdlpCfg
 from app.net import PrioritySemaphore, make_client
 from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery
+from app.providers.ytdlp_media import (
+    MEDIA_HOST_SUFFIX,
+    ad_wait_s,
+    answering_url,
+    log_switch,
+    on_answering_servers,
+)
+from app.providers.ytdlp_results import (
+    WATCH_URL,
+    entry_to_candidate,
+    listen_format,
+    search_text,
+    ytm_client_version,
+    ytm_item_to_candidate,
+    ytm_items,
+    ytsearch_query,
+)
 
 log = logging.getLogger(__name__)
 
-WATCH_URL = "https://www.youtube.com/watch?v={id}"
+
 YTM_SEARCH_URL = "https://music.youtube.com/search?q={q}#songs"
+
+
 # The YouTube Music web app's own search request ("Songs" filter): one request gives artist, album and duration,
 # where yt-dlp's flat search gives only titles and needs a full extraction per hit (~2 s each)
 YTM_API_URL = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+
+
 YTM_SONGS_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
-YTM_CLIENT_VERSION = "1.20260707.12.00"  # used when yt-dlp's own (kept current by its updates) can't be read
-_DURATION_RE = re.compile(r"^\d+(?::\d{2}){1,2}$")
-_YTM_ROW_TYPES = {"Song", "Video"}  # a leading type label (unfiltered results)
-_TOPIC_SUFFIX = re.compile(r"\s*-\s*Topic$", re.IGNORECASE)
-_VEVO_SUFFIX = re.compile(r"VEVO$")
-_PREFIX_RE = re.compile(r"^([a-z]+?)(\d+|all)?:$")
+
+
 _AUDIO_EXTS = {".opus", ".m4a", ".mp3", ".ogg", ".flac", ".wav", ".aac", ".webm", ".mka"}
+
+
 LISTEN_FORMAT = "bestaudio[ext=m4a]/bestaudio/best"
+
+
 _MEDIA_TYPES = {"m4a": "audio/mp4", "mp4": "audio/mp4", "webm": "audio/webm", "mp3": "audio/mpeg", "ogg": "audio/ogg"}
+
+
 STREAM_URL_TTL_S = 20 * 60  # audio URLs from a metadata lookup, reused by `stream` (googlevideo links live ~6 h)
-MEDIA_HOST_SUFFIX = ".googlevideo.com"
-MEDIA_PROBE_TIMEOUT_S = 5.0
+
+
 # what a download says when the server, not the file, is at fault: worth one more try from another server
 TRANSIENT_ERRORS = ("timed out", "timeout", "connection reset", "remote end closed",
                     "http error 500", "http error 502", "http error 503", "http error 504")
-MEDIA_PROBE_TTL_S = 10 * 60  # how long a media server's probe result is trusted
+
+
 # YouTube may put an ad before the video: its audio URL answers 403 until the ad could be skipped (yt-dlp's
 # `available_at`). A stream waits that long, up to this; a longer ad makes the file count as not opening.
 MAX_AD_WAIT_S = 40
+
+
 METADATA_TTL_S = 10 * 60
+
+
 BOT_MESSAGE = (
     "YouTube запросил проверку «не робот» и не отдал файл. "
     "Попробуйте позже или выберите другой источник. "
     "Если ошибка повторяется, сообщите владельцу сервера."
 )
+
+
 COOKIES_MESSAGE = (
     "Сессия YouTube истекла или была отозвана. Владельцу сервера нужно заменить файл cookies. "
     "Пока выберите другой источник."
 )
+
+
 RATE_MESSAGE = "YouTube временно ограничил запросы. Попробуйте позже или выберите другой источник."
 
 
@@ -139,94 +167,6 @@ class YoutubeAccess:
             self._message = message
 
 
-_media_hosts: dict[str, tuple[float, bool]] = {}  # googlevideo host -> (monotonic time, answers)
-_media_lock = threading.Lock()
-
-
-def _media_host_answers(host: str) -> bool:
-    """A TLS handshake with the media server within `MEDIA_PROBE_TIMEOUT_S` (remembered a while)."""
-    now = time.monotonic()
-    with _media_lock:
-        hit = _media_hosts.get(host)
-    if hit and now - hit[0] < MEDIA_PROBE_TTL_S:
-        return hit[1]
-    try:
-        with socket.create_connection((host, 443), timeout=MEDIA_PROBE_TIMEOUT_S) as sock, \
-                ssl.create_default_context().wrap_socket(sock, server_hostname=host):
-            ok = True
-    except OSError:
-        ok = False
-    with _media_lock:
-        _media_hosts[host] = (now, ok)
-    return ok
-
-
-def media_mirrors(url: str) -> list[str]:
-    """The same googlevideo file on the video's other cache servers (`mn`, YouTube's own list, in its order)."""
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    if not host.endswith(MEDIA_HOST_SUFFIX):
-        return []
-    qs = parse_qs(parts.query)
-    fvip = (qs.get("fvip") or ["1"])[0]
-    servers = [s for s in (qs.get("mn") or [""])[0].split(",") if s and f"---{s}." not in host]
-    # the other cluster may know the file only as rr1, whatever `fvip` says of the one the client was sent to
-    return [parts._replace(netloc=f"rr{n}---{s}{MEDIA_HOST_SUFFIX}").geturl()
-            for s in servers for n in dict.fromkeys(("1", fvip))]
-
-
-def _media_url_answers(url: str, headers: dict | None = None) -> bool:
-    """The mirror serves this very file: its first byte comes. A guessed host may complete TLS and still answer 403
-    to the signed URL."""
-    try:
-        request = Request(url, headers={**(headers or {}), "Range": "bytes=0-0"})
-        with build_opener(ProxyHandler({})).open(request, timeout=MEDIA_PROBE_TIMEOUT_S) as response:
-            return response.status in (200, 206) and bool(response.read(1))
-    except (OSError, ValueError):
-        return False
-
-
-def answering_url(url: str, *, headers: dict | None = None, avoid_hosts: set[str] | None = None) -> str:
-    """`url`, or the same file on another of the video's cache servers when its own doesn't answer. YouTube may
-    send a client to a cache inside its ISP that hangs on the TLS handshake for some videos; yt-dlp has no
-    fallback and gives up after its retries. `avoid_hosts`: servers a download has just failed on — they answer
-    the probe and still don't give the file."""
-    avoid = avoid_hosts or set()
-    host = urlsplit(url).hostname or ""
-    if not host.endswith(MEDIA_HOST_SUFFIX) or (host not in avoid and _media_host_answers(host)):
-        return url
-    return next((alt for alt in media_mirrors(url)
-                 if (h := urlsplit(alt).hostname or "") not in avoid and _media_host_answers(h)
-                 and _media_url_answers(alt, headers)), url)
-
-
-def ad_wait_s(fmt: dict, now: float) -> float:
-    """Seconds until the format's URL serves the file (0: it does already)."""
-    available_at = fmt.get("available_at")
-    return max(float(available_at) - now, 0.0) if isinstance(available_at, (int, float)) else 0.0
-
-
-async def _sleep(seconds: float) -> None:  # replaced in tests
-    await asyncio.sleep(seconds)
-
-
-def _log_switch(old: str, new: str) -> None:
-    if urlsplit(old).hostname != urlsplit(new).hostname:
-        log.info("youtube media server %s doesn't answer, using %s", urlsplit(old).hostname, urlsplit(new).hostname)
-
-
-def on_answering_servers(info: dict, *, avoid_hosts: set[str] | None = None) -> dict:
-    """An extraction whose formats on a media server that doesn't answer point to one that does."""
-    switched: dict[str | None, str] = {}
-    for f in info.get("formats") or []:
-        if isinstance(url := f.get("url"), str):
-            f["url"] = answering_url(url, headers=info.get("http_headers"), avoid_hosts=avoid_hosts)
-            switched.setdefault(urlsplit(url).hostname, f["url"])
-    for host, url in switched.items():
-        _log_switch(f"https://{host}/", url)
-    return info
-
-
 class _YdlLogger:
     """Route yt-dlp output to logging (it calls debug() for both [debug] and info lines)."""
 
@@ -250,6 +190,10 @@ class _YdlLogger:
         log.error("yt-dlp: %s", msg)
 
 
+async def _sleep(seconds: float) -> None:  # replaced in tests
+    await asyncio.sleep(seconds)
+
+
 def detect_js_runtimes() -> dict[str, dict]:
     """JS runtimes available on PATH, in yt-dlp `js_runtimes` format (deno preferred)."""
     found: dict[str, dict] = {}
@@ -257,216 +201,6 @@ def detect_js_runtimes() -> dict[str, dict]:
         if exe := shutil.which(name):
             found[name] = {"path": exe}
     return found
-
-
-def clean_artist(name: str | None) -> str:
-    """Strip YouTube auto-channel decorations: 'Кино - Topic' -> 'Кино'."""
-    name = (name or "").strip()
-    name = _TOPIC_SUFFIX.sub("", name)
-    return name.strip()
-
-
-def _parse_upload_date(v: Any) -> date | None:
-    if not v:
-        return None
-    s = str(v)
-    try:
-        return date(int(s[0:4]), int(s[4:6]), int(s[6:8])) if len(s) == 8 and s.isdigit() else date.fromisoformat(s)
-    except ValueError:
-        return None
-
-
-def _best_abr(info: dict) -> int | None:
-    if info.get("abr"):
-        return round(float(info["abr"]))
-    for rf in info.get("requested_formats") or []:
-        if rf.get("acodec") not in (None, "none") and rf.get("abr"):
-            return round(float(rf["abr"]))
-    abrs = [
-        float(f["abr"]) for f in info.get("formats") or []
-        if f.get("abr") and f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none")
-    ]
-    return round(max(abrs)) if abrs else None
-
-
-def entry_to_candidate(entry: dict, source: str = "ytsearch") -> Candidate | None:
-    """Map a yt-dlp info dict (flat search entry or full extraction) to a Candidate. None if unusable."""
-    vid = entry.get("id")
-    if not vid or (entry.get("_type") == "url" and entry.get("ie_key") not in (None, "Youtube")):
-        return None
-    if entry.get("live_status") in {"is_live", "is_upcoming"}:
-        return None
-
-    raw_title = (entry.get("title") or "").strip()
-    track = (entry.get("track") or "").strip()
-    artists = [a for a in (entry.get("artists") or []) if a]
-    artist = ", ".join(artists) if artists else (entry.get("artist") or entry.get("creator") or "").strip()
-    channel = entry.get("channel") or entry.get("uploader") or ""
-    title = track or raw_title
-    if not artist:
-        if _TOPIC_SUFFIX.search(channel):
-            artist = clean_artist(channel)  # auto-generated "Artist - Topic" upload: title is the bare track title
-        elif not track and " - " in raw_title:
-            # regular upload "Artist - Title": trust the title over a random channel name
-            artist, title = (p.strip() for p in raw_title.split(" - ", 1))
-        else:
-            artist = _VEVO_SUFFIX.sub("", clean_artist(channel)).strip()
-    if not title:
-        return None
-
-    duration = entry.get("duration")
-    thumbs = entry.get("thumbnails") or []
-    cover = entry.get("thumbnail") or (thumbs[-1].get("url") if thumbs else None)
-    year = entry.get("release_year")
-    extra = {
-        "source": source,
-        "channel": channel or None,
-        "channel_id": entry.get("channel_id"),
-        "original_title": raw_title or None,
-        "view_count": entry.get("view_count"),
-        "channel_is_verified": entry.get("channel_is_verified"),
-        "acodec": entry.get("acodec") if entry.get("acodec") not in (None, "none") else None,
-        "release_date": entry.get("release_date"),
-    }
-    if code := entry.get("isrc"):
-        extra["isrc"] = code
-    return Candidate(
-        provider="ytdlp",
-        provider_id=str(vid),
-        artist=artist,
-        title=title,
-        duration_s=round(float(duration)) if duration else None,
-        bitrate_kbps=_best_abr(entry),
-        explicit=None,  # YouTube doesn't expose the explicit flag
-        upload_date=_parse_upload_date(entry.get("upload_date")),
-        page_url=WATCH_URL.format(id=vid),
-        download_url=None,
-        cover_url=cover,
-        album=entry.get("album") or None,
-        year=int(year) if year else None,
-        extra={k: v for k, v in extra.items() if v is not None},
-    )
-
-
-def listen_format(info: dict) -> dict | None:
-    """The format `LISTEN_FORMAT` would pick among an extraction's formats: audio-only m4a with the best bitrate,
-    else any audio-only format (plain HTTP(S), not HLS/DASH manifests)."""
-    audio = [
-        f for f in info.get("formats") or []
-        if f.get("url") and f.get("acodec") not in (None, "none") and f.get("vcodec") in (None, "none")
-        and f.get("protocol", "https") in ("http", "https")
-    ]
-    m4a = [f for f in audio if f.get("ext") == "m4a"]
-    pool = m4a or audio
-    return max(pool, key=lambda f: f.get("abr") or f.get("tbr") or 0) if pool else None
-
-
-def ytm_client_version() -> str:
-    try:
-        from yt_dlp.extractor.youtube._base import INNERTUBE_CLIENTS
-
-        return str(INNERTUBE_CLIENTS["web_music"]["INNERTUBE_CONTEXT"]["client"]["clientVersion"])
-    except Exception:
-        return YTM_CLIENT_VERSION
-
-
-def _ytm_items(o: Any) -> list[dict]:
-    """The song rows (`musicResponsiveListItemRenderer`) of a YouTube Music search response, in order."""
-    out: list[dict] = []
-    stack = [o]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, dict):
-            if isinstance(item := cur.get("musicResponsiveListItemRenderer"), dict):
-                out.append(item)
-                continue
-            stack.extend(reversed(list(cur.values())))
-        elif isinstance(cur, list):
-            stack.extend(reversed(cur))
-    return out
-
-
-def _parse_duration(s: str) -> int | None:
-    if not _DURATION_RE.match(s):
-        return None
-    total = 0
-    for part in s.split(":"):
-        total = total * 60 + int(part)
-    return total
-
-
-def ytm_item_to_candidate(item: dict) -> Candidate | None:
-    """Map a YouTube Music search row to a Candidate: title in the first column, "artists • album • duration"
-    in the second, an Explicit badge. None if it isn't a playable song."""
-    vid = (item.get("playlistItemData") or {}).get("videoId")
-    cols = [
-        ((c.get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text") or {}).get("runs") or []
-        for c in item.get("flexColumns") or []
-    ]
-    if not vid or len(cols) < 2:
-        return None
-    title = "".join(r.get("text", "") for r in cols[0]).strip()
-    segments: list[list[dict]] = [[]]
-    for r in cols[1]:
-        if r.get("text", "").strip() == "•":
-            segments.append([])
-        else:
-            segments[-1].append(r)
-
-    def page_type(r: dict) -> str:
-        cfg = ((r.get("navigationEndpoint") or {}).get("browseEndpoint") or {}).get(
-            "browseEndpointContextSupportedConfigs") or {}
-        return (cfg.get("browseEndpointContextMusicConfig") or {}).get("pageType", "")
-
-    def text(seg: list[dict]) -> str:
-        return "".join(r.get("text", "") for r in seg).strip()
-
-    duration = _parse_duration(text(segments[-1])) if len(segments) > 1 else None
-    if duration is not None:
-        segments = segments[:-1]
-    if len(segments) > 1 and text(segments[0]) in _YTM_ROW_TYPES:
-        segments = segments[1:]
-    # the runs link to artist and album pages, or (another variant of the response) are plain text in that order
-    artists = [text([r]) for seg in segments for r in seg if page_type(r) == "MUSIC_PAGE_TYPE_ARTIST"]
-    albums = [text([r]) for seg in segments for r in seg if page_type(r) == "MUSIC_PAGE_TYPE_ALBUM"]
-    if artists or albums:
-        artist = ", ".join(artists) or text(segments[0])
-        album = albums[0] if albums else None
-    else:
-        artist = text(segments[0])
-        album = text(segments[1]) if len(segments) > 1 else None
-    if not title or not artist:
-        return None
-    badges = [((b.get("musicInlineBadgeRenderer") or {}).get("icon") or {}).get("iconType")
-              for b in item.get("badges") or []]
-    thumbs = (((item.get("thumbnail") or {}).get("musicThumbnailRenderer") or {}).get("thumbnail") or {}).get(
-        "thumbnails") or []
-    return Candidate(
-        provider="ytdlp",
-        provider_id=str(vid),
-        artist=artist,
-        title=title,
-        duration_s=duration,
-        explicit=True if "MUSIC_EXPLICIT_BADGE" in badges else None,  # no badge doesn't mean a clean version
-        page_url=WATCH_URL.format(id=vid),
-        cover_url=thumbs[-1].get("url") if thumbs else None,
-        album=album,
-        extra={"source": "ytmusic"},
-    )
-
-
-def search_text(q: TrackQuery) -> str:
-    parts = [q.artist, "-", q.title] if q.artist and q.title else [q.artist or q.title]
-    if q.version:
-        parts.append(q.version)
-    return " ".join(p for p in parts if p).strip()
-
-
-def ytsearch_query(prefix: str, text: str, limit: int) -> str:
-    """`'ytsearch5:'` + limit 10 -> `'ytsearch10:<text>'` (keeps the configured search key)."""
-    m = _PREFIX_RE.match(prefix.strip())
-    key = m.group(1) if m else "ytsearch"
-    return f"{key}{max(1, limit)}:{text}"
 
 
 class YtdlpProvider:
@@ -633,7 +367,7 @@ class YtdlpProvider:
         if "contents" not in data:
             raise ProviderError("YouTube Music: unexpected search response")
         out: list[Candidate] = []
-        for item in _ytm_items(data["contents"]):
+        for item in ytm_items(data["contents"]):
             if c := ytm_item_to_candidate(item):
                 out.append(c)
                 if len(out) >= limit:
@@ -845,7 +579,7 @@ class YtdlpProvider:
             log.info("youtube %s: waiting %.1f s for the ad before it", c.provider_id, wait)
             await _sleep(wait)
         url, original = await asyncio.to_thread(answering_url, url), url
-        _log_switch(original, url)
+        log_switch(original, url)
         if self._http is None:
             self._http = make_client(timeout=60)
         headers = {k: v for k, v in (info.get("http_headers") or {}).items() if isinstance(v, str)}

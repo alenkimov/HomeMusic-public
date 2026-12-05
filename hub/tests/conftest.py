@@ -90,7 +90,7 @@ def _clear_caches() -> None:
     from app import accounts, config, security
     from app.library.navidrome import NavidromeAdmin, NavidromeHistory
     from app.mixes import sources, wave_state
-    from app.providers import ytdlp
+    from app.providers import ytdlp_media
 
     config.get_settings.cache_clear()
     security._fernet.cache_clear()
@@ -109,7 +109,7 @@ def _clear_caches() -> None:
     tags_api._sources_made.clear()
     tidy_api._marks.clear()
     NavidromeHistory.forget_tokens()
-    ytdlp._media_hosts.clear()
+    ytdlp_media._media_hosts.clear()
     sources._lastfm_limiter = None
     wave_state._rt.clear()
 

@@ -8,7 +8,7 @@
   "py.local_imports": 0,
   "py.cycle_modules": 0,
   "py.domain_imports_api": 0,
-  "big.excess_lines": 2577,
+  "big.excess_lines": 2518,
   "ts.suppressions": 15,
   "ts.any": 5,
   "ts.empty_catch": 50,

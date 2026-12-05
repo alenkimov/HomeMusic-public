@@ -183,7 +183,7 @@ async def test_metadata_cache_keeps_stream_shortcut_for_both_youtube_providers(m
 
     monkeypatch.setattr(first, "_extract", extract)
     monkeypatch.setattr(other, "_extract", extract)
-    from app.providers.ytdlp import entry_to_candidate
+    from app.providers.ytdlp_results import entry_to_candidate
 
     c = entry_to_candidate(await first._metadata("test"))
     await other._metadata("test")
