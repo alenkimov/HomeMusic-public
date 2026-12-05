@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import edition_pairs
 from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
+from app.library.artists import reader_of
 from app.library.artwork import album_cover_url
 from app.models import Album, CatalogRelease, CatalogReleaseRef, Track
 
@@ -123,7 +124,6 @@ async def with_copy_codes(s: AsyncSession, albums: dict[int, CatalogAlbum]) -> d
                 CatalogReleaseRef.release_id.in_(albums), CatalogReleaseRef.album_json.is_not(None),
                 ~CatalogReleaseRef.ref.startswith("lib:"))):
             copies[ident].append(CatalogAlbum.model_validate(snapshot))
-    from app.library.artists import reader_of
 
     people = await reader_of(s, [*albums.values(), *(c for cs in copies.values() for c in cs)])
     out = {}
@@ -150,7 +150,6 @@ async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, inclu
     records = [record for record in [head, *rest] if record.source != "nd"]
     if library:
         records.append(library)
-    from app.library.artists import reader_of
 
     people = await reader_of(s, [*records, *albums])
     tracks: list[CatalogTrack] = []

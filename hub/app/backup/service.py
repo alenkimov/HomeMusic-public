@@ -16,7 +16,8 @@ from app.backup import drive
 from app.config import get_settings
 from app.db import session_scope
 from app.jobs.queue import PermanentError, enqueue, handler
-from app.library.importer import album_reldir, library_abs
+from app.library.importer import album_reldir
+from app.library.layout import library_abs
 from app.models import Album, AppSetting, BackupFile, Edit, Job, TrackFile, utcnow
 from app.security import decrypt, encrypt
 

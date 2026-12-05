@@ -19,26 +19,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.library import tagger
+from app.library.album_names import catalog_uid
 from app.library.files import main_of
-from app.library.layout import album_dirname, next_version_path, sanitize_component, track_filename, unique_path
+from app.library.layout import (
+    album_dirname,
+    library_abs,
+    lock_library,
+    move_file,
+    next_version_path,
+    sanitize_component,
+    track_filename,
+    unique_path,
+)
 from app.library.tracks import bind_refs, by_ref, catalog_bound, dz_id, dz_ref
 from app.matching.normalize import fingerprint, normalize_title
 from app.models import Album, AlbumName, CatalogRelease, CatalogReleaseRef, Track, TrackFile, utcnow
 
 log = logging.getLogger(__name__)
-
-LIBRARY_LOCK = 7013427
-
-
-async def lock_library(s: AsyncSession) -> None:
-    """One import / library edit at a time — they touch the same folders and album rows — held by the transaction
-    that makes it until it ends (it is not let go before: what the edit wrote stays locked till then as well).
-
-    Not a lock of the process let go at the end of its block: the rows written under it were locked on till commit,
-    so the next edit took the lock and waited on those rows, while the first one, in the same transaction, waited
-    for the lock — out of sight of the database, forever. Here every wait is the database's, and a circle of them is
-    broken by it with an error."""
-    await s.execute(select(func.pg_advisory_xact_lock(LIBRARY_LOCK)))
 
 
 class ImportSpec(BaseModel):
@@ -92,14 +89,9 @@ def track_reldir(track: Track, album: Album | None) -> PurePosixPath:
     return album_reldir(album) if album else PurePosixPath("_Без альбома", sanitize_component(track.artist))
 
 
-def library_abs(rel: str | PurePosixPath) -> Path:
-    return get_settings().library_dir / Path(*PurePosixPath(rel).parts)
-
-
 async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_album_id: str | None,
                      upc: str | None = None, year: int | None = None, catalog_refs: tuple[str, ...] = (),
                      track_refs: tuple[str, ...] = ()) -> Album | None:
-    from app.library.album_names import catalog_uid
     from app.library.artists import key
 
     if catalog_refs:
@@ -250,14 +242,6 @@ def tagdata_for(track: Track, album: Album | None, file: TrackFile, *, cover: by
         producer=track.producer,
         cover=cover,
     )
-
-
-def _move(src: Path, dest: Path) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.replace(src, dest)
-    except OSError:
-        shutil.move(str(src), str(dest))
 
 
 def _write_cover_file(album_dir: Path, cover: bytes) -> None:
@@ -431,7 +415,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     dest = album_dir / name
     if dest.exists():
         dest = next_version_path(dest) if spec.force else unique_path(album_dir, name)
-    await asyncio.to_thread(_move, src, dest)
+    await asyncio.to_thread(move_file, src, dest)
     if album and cover and not (album_dir / "cover.jpg").is_file():
         await asyncio.to_thread(_write_cover_file, album_dir, cover)
         album.cover_path = (album_dir_rel / "cover.jpg").as_posix()

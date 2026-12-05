@@ -35,7 +35,8 @@ from app.jobs.downloads import enqueue_scan, item_links, item_out
 from app.jobs.queue import notify
 from app.library import acoustic, probe, tagger, upgrade
 from app.library.files import main_of
-from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, library_abs, staging_dir_for
+from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, staging_dir_for
+from app.library.layout import library_abs
 from app.library.tracks import by_ref, of_catalog
 from app.mixes.resolve import remembered_track
 from app.models import Track, User

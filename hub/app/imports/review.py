@@ -11,6 +11,7 @@ from app import playlists
 from app.catalog.models import CatalogTrack
 from app.catalog.schemas import TrackOut
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, TrackApart, utcnow
+from app.playlists_mirror import enqueue_mirror
 
 _REVIEWABLE = ("done", "waiting", "failed")
 
@@ -43,7 +44,7 @@ async def unfound(s: AsyncSession, user_id: int, ids: set[int]) -> set[int]:
 async def acknowledge(s: AsyncSession, user_id: int, item_id: int, *, track_id: int | None = None) -> list[int]:
     """Remember a decision for this song from the same service across all of the listener's imports. Returns the
     rows marked (none: no such match to look over)."""
-    from app.tidy.recordings import request as check_recordings
+    from app.tidy.recheck import request as check_recordings
 
     query = _items(user_id).where(ImportItem.match == "probable", ImportItem.track_id.is_not(None))
     found = (await s.execute(query.where(ImportItem.id == item_id))).one_or_none()
@@ -75,8 +76,7 @@ async def separate(s: AsyncSession, user_id: int, item_id: int, old_id: int) -> 
     from app.imports.resolve import Resolution, _remember, track_query
     from app.library import tracks
     from app.library.owned import ACTIVE_STATUSES
-    from app.playlists_mirror import enqueue_mirror
-    from app.tidy.recordings import request as check_recordings
+    from app.tidy.recheck import request as check_recordings
 
     query = _items(user_id).where(ImportItem.match == "probable", ImportItem.track_id == old_id,
                                  ImportItem.status.in_(_REVIEWABLE),

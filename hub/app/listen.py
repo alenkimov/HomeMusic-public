@@ -63,6 +63,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import light, relay
+from app.catalog import corrections
 from app.catalog.cache import cache_delete, cache_get, cache_set, cache_set_many
 from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack, split_ref
 from app.catalog.yandex import russian_original
@@ -915,7 +916,6 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
                 from app.errors import explain, service_of_ref
 
                 raise ListenError(502, str(explain(e, service_of_ref(external)))) from e
-    from app.catalog import corrections
 
     async with session_scope() as s:
         t = (await corrections.tracks(s, [t]))[0]
@@ -1866,8 +1866,6 @@ async def _remembered(ref: str, *, library: bool = True) -> Choice | None:
     if c.candidate is not None and c.pquery:
         query = TrackQuery.model_validate(c.pquery)
         if library:
-            from app.catalog import corrections
-
             async with session_scope() as s:
                 updated = await corrections.query(s, ref, query)
             if updated != query:

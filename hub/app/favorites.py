@@ -23,6 +23,7 @@ from app import playlists
 from app.catalog.models import CATALOGS, CatalogTrack, split_ref
 from app.db import session_scope
 from app.events import bus
+from app.library import artists, presence
 from app.library.navidrome import SubsonicError
 from app.models import (
     Album,
@@ -288,7 +289,6 @@ async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iter
     the Navidrome song of every file it has — so its names are read from the library, for the tracks these
     events, `refs` and `songs` speak of. An event that knows its track (`PlayEvent.track_id`) ties whatever
     else it called it (a provider's file, say) to that track by itself."""
-    from app.library import artists
 
     out = list((await s.execute(select(FavoriteSubject).where(FavoriteSubject.target_type != "track"))).scalars())
     # after the kept ones: the address of an artist is what their state is told by (`fold`)
@@ -362,7 +362,6 @@ async def nd_artist_id(s: AsyncSession, nd: Any, name: str, ref: str | None = No
     """The artist's id in Navidrome: there the artist is under the name the Hub writes in the files — its own name
     for them, whatever a catalog or a transfer calls them («Auktyon» is «Аукцыон» there). The one artist of that name
     in Navidrome's search, or none."""
-    from app.library import artists
 
     people = await artists.reader(s, [name], [ref])
     known = people.artist(name, ref)
@@ -781,7 +780,6 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
             have[key], dates[key] = target, parse_time(obj.get("starred"))
             if typ != "track":  # a track's names are the library's: nothing of it is kept (`remember`)
                 await remember(s, target)
-    from app.library import presence
 
     dropped = [(key, st) for key, st in before.items() if st.liked and st.nd_id and key not in have
                and not st.event.mirror_pending and now - st.received_at >= GRACE]

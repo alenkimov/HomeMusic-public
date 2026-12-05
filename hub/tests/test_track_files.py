@@ -38,7 +38,7 @@ async def test_a_replacement_takes_the_main_file_only_and_is_taken_back(env, tmp
     the other stays. Taken back from the journal, the old main one plays again, the new one goes to the trash."""
     from app.db import session_scope
     from app.library import files, upgrade
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
 
     c = env["client"]
     track_id = await _track(c)
@@ -177,7 +177,7 @@ async def test_a_replacement_that_fails_leaves_the_old_file(env, tmp_path, monke
 
     from app.db import session_scope
     from app.library import files, importer
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
 
     c = env["client"]
     track_id = await _track(c)

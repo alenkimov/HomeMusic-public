@@ -24,7 +24,8 @@ async def _album(title: str, artist: str, songs: list[str], lengths: list[int] |
 
     from app.db import session_scope
     from app.library import artists
-    from app.library.importer import album_reldir, library_abs
+    from app.library.importer import album_reldir
+    from app.library.layout import library_abs
     from app.models import Album, Track, TrackFile
 
     async with session_scope() as s:
@@ -76,7 +77,7 @@ async def _library(monkeypatch) -> dict[str, int]:
 
 async def test_a_twin_is_found_joined_with_its_music_and_parted_again(env, monkeypatch):
     from app.db import session_scope
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import Album, Artist, Track
 
     c = env["client"]

@@ -289,7 +289,7 @@ async def test_economy_import_likes_and_playlists_in_order(env):
 
     # the user takes the ♥ off Город золотой in the app: the import leaves it alone from then on
     from app.imports.apply import sync_likes
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import TrackFile
 
     # its file is gone from the disk (a drive away): Navidrome does not list it — no unlike of the listener's
@@ -1076,7 +1076,7 @@ async def test_a_song_navidrome_hides_is_not_taken_out_of_the_playlist(env):
     """The mirror of a playlist takes out what was taken out in another app — not a song Navidrome stopped listing
     because its file is not there (a drive away for a while): that one stays, and goes back to Navidrome."""
     from app.db import session_scope
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import TrackFile
     from app.playlists_mirror import mirror
 

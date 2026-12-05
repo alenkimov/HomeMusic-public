@@ -27,6 +27,8 @@ from urllib.parse import quote
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import banners
+from app.catalog.banners import WIDTH
 from app.catalog.models import CatalogArtist, split_ref
 from app.covers import fetch_cover
 from app.library import artists
@@ -43,6 +45,7 @@ from app.models import (
     TrackArtist,
     utcnow,
 )
+from app.services import svc
 
 PHOTO_PX = 640  # a round photo is small wherever it is shown
 FOUND_FOR_S = 3600  # a wide picture found for a spelling is kept in memory this long, for the window that offers it
@@ -56,7 +59,6 @@ async def of(s: AsyncSession, artist_id: int) -> ArtistLook | None:
 
 async def profile_card(ref: str | None) -> CatalogArtist | None:
     """The catalog's own card of a record (kept by the catalog's client); None: the catalog is away, or knows it no more."""
-    from app.services import svc
 
     if not ref:
         return None
@@ -140,7 +142,6 @@ def banner(artist_id: int, look: ArtistLook | None) -> tuple[bool, str | None]:
 async def _titles(s: AsyncSession, artist: Artist) -> list[str]:
     """What the artist is known by — the songs and releases of every record a catalog keeps of them, and the tracks
     of theirs here: a page that carries any of it is theirs, not a namesake's."""
-    from app.services import svc
 
     out: list[str] = list((await s.execute(
         select(Track.title).join(TrackArtist, TrackArtist.track_id == Track.id).where(TrackArtist.artist_id == artist.id).limit(200))).scalars())
@@ -167,7 +168,6 @@ async def spellings(s: AsyncSession, artist: Artist) -> list[str]:
 
 async def found_banner(s: AsyncSession, artist: Artist, name: str) -> bytes | None:
     """The wide picture found for the artist asked by this spelling of theirs (None: none). Kept in memory a while."""
-    from app.catalog import banners
 
     if artists.key(name) not in {artists.key(n) for n in await spellings(s, artist)}:
         return None
@@ -251,7 +251,6 @@ async def choose_photo(s: AsyncSession, user_id: int | None, artist: Artist, cho
 async def choose_banner(s: AsyncSession, user_id: int | None, artist: Artist, choice: str | None, image: bytes | None = None) -> None:
     """The wide picture over the artist's page: `name:<spelling>` (the one found by it), `none`, `own` (with the
     picture), or None — the one the Hub finds by itself."""
-    from app.catalog.banners import WIDTH
 
     spotify_banner = None
     if choice and choice.startswith("profile:"):

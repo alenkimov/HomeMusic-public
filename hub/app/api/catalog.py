@@ -44,7 +44,8 @@ from app.errors import http_error
 from app.library import artists, looks, tagger
 from app.library.artists import reader_of
 from app.library.artwork import album_cover_url
-from app.library.importer import get_or_create_album, lock_library
+from app.library.importer import get_or_create_album
+from app.library.layout import lock_library
 from app.library.owned import annotate_albums
 from app.models import (
     Album,

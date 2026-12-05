@@ -18,9 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import itunes
 from app.catalog.models import CatalogAlbum, CatalogCorrectionOut, CatalogTrack, ReleaseDate
+from app.library.artists import reader_of
 from app.matching.normalize import clean_isrc, normalize_title, version_kind
 from app.models import CatalogCorrection, TrackCatalogRef, utcnow
 from app.providers.base import TrackQuery
+from app.services import svc
 from app.tidy import ai
 
 log = logging.getLogger(__name__)
@@ -169,8 +171,6 @@ def _align(album: CatalogAlbum, source: Evidence, people: Any) -> bool:
 
 
 async def _sources(album: CatalogAlbum, count: int, upc: str | None) -> list[Evidence]:
-    from app.services import svc
-
     async def brainz() -> list[Evidence]:
         if svc.musicbrainz is None:
             return []
@@ -228,7 +228,6 @@ async def observe_dates(s: AsyncSession, albums: Iterable[CatalogAlbum]) -> None
 async def reconcile(s: AsyncSession, albums: list[CatalogAlbum], *, limit: int = 3,
                     affected: set[str] | None = None) -> list[tuple[str, str]]:
     """Ask the reference catalogs only for unresolved, comparable editions."""
-    from app.library.artists import reader_of
 
     people = await reader_of(s, albums)
     groups: dict[tuple[str, str, int], list[CatalogAlbum]] = defaultdict(list)

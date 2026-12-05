@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import corrections
 from app.catalog.asking import SourceState
 from app.catalog.identity import edition_version
 from app.catalog.models import CATALOGS, CatalogAlbum, CatalogNotFound, CatalogTrack, split_ref
@@ -32,8 +33,8 @@ from app.jobs.schemas import DownloadItemOut
 from app.library import files, probe, upgrade
 from app.library import songs as library_songs
 from app.library.files import main_of
-from app.library.importer import ImportSpec, cleanup_dir, import_file, library_abs, lock_library, staging_dir_for
-from app.library.layout import same_file
+from app.library.importer import ImportSpec, cleanup_dir, import_file, staging_dir_for
+from app.library.layout import library_abs, lock_library, same_file
 from app.library.navidrome import admin_client
 from app.library.owned import find_owned, origin, quiet
 from app.library.tracks import has_file
@@ -58,6 +59,7 @@ from app.models import (
     utcnow,
 )
 from app.net import in_background
+from app.playlists_mirror import enqueue_mirror, enqueue_stale
 from app.providers.base import Candidate, Provider, ProviderError, TrackQuery, file_ref
 from app.services import svc
 
@@ -434,8 +436,6 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
     q = TrackQuery(**qj["query"])
     meta: dict[str, Any] = dict(qj.get("meta") or {})
     if not chosen and (ref := meta.get("track_ref") or (f"lib:{meta['track_id']}" if meta.get("track_id") else None)):
-        from app.catalog import corrections
-
         async with session_scope() as s:
             q = await corrections.query(s, ref, q)
         if meta.get("title") == qj["query"]["title"]:
@@ -614,7 +614,6 @@ async def _fold_into(track_id: int, ref: str | None, user_id: int) -> None:
     track without a file made of it before (a like, a transfer's row — «Любимое» showed it apart, without its file,
     named as the catalog spells it) becomes the track (`tracks.fold`)."""
     from app.library import tracks as registry
-    from app.playlists_mirror import enqueue_mirror
 
     if not ref:
         return
@@ -942,7 +941,6 @@ async def handle_scan(job: Job) -> None:
     finally:
         await nd.aclose()
     log.info("navidrome scan done, linked %s tracks", linked)
-    from app.playlists_mirror import enqueue_stale
 
     library_songs.forget()  # Navidrome has new songs: lists are drawn from a fresh look at it
     async with session_scope() as s:
@@ -1096,7 +1094,6 @@ async def mixes_done(s: AsyncSession, items: list[DownloadItem]) -> None:
 async def into_playlists(s: AsyncSession, user_id: int, playlist_ids: list[Any], track_ids: list[int]) -> None:
     """Put the tracks at the end of the user's playlists, in this order (one already there stays where it is)."""
     from app import playlists
-    from app.playlists_mirror import enqueue_mirror
 
     for pid in dict.fromkeys(str(x) for x in playlist_ids):
         p = await playlists.own(s, user_id, int(pid)) if pid.isdigit() else None
@@ -1179,7 +1176,6 @@ def query_from_track(t: CatalogTrack) -> TrackQuery:
 async def get_catalog_album(ref: str) -> CatalogAlbum:
     from fastapi import HTTPException
 
-    from app.catalog import corrections
     from app.catalog.release_records import release_record
 
     try:

@@ -46,7 +46,8 @@ from app.jobs.queue import enqueue as enqueue_job
 from app.library import acoustic, files, quality, tagger
 from app.library.credits import split_artists
 from app.library.files import mains
-from app.library.importer import ImportSpec, _move, import_file, library_abs, lock_library
+from app.library.importer import ImportSpec, import_file
+from app.library.layout import library_abs, lock_library, move_file
 from app.models import DownloadBatch, DownloadItem, Track, TrackCover, TrackFile, TrackFileEvent, Upgrade, utcnow
 from app.providers.base import TrackQuery
 
@@ -141,7 +142,7 @@ async def _main_picture(s: AsyncSession, file: TrackFile) -> bytes | None:
     drawn = await acoustic.of_file(library_abs(file.path))
     file.chroma = drawn[0] if drawn else b""
     if file.chroma:
-        from app.tidy.recordings import request
+        from app.tidy.recheck import request
 
         await request(s, {file.track_id})
     return file.chroma or None
@@ -203,7 +204,7 @@ async def take(meta: dict[str, Any], path: Path, check: Any, cand: Any, user_id:
         dest = get_settings().staging_dir / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.unlink(missing_ok=True)
-        await asyncio.to_thread(_move, path, dest)
+        await asyncio.to_thread(move_file, path, dest)
         await mark_in(s, meta, state="found", staged_path=rel.as_posix(), **found)
         return "found", words
 
@@ -249,7 +250,7 @@ async def _settle(s: AsyncSession, meta: dict[str, Any], track_id: int, path: Pa
     dest = get_settings().staging_dir / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.unlink(missing_ok=True)
-    await asyncio.to_thread(_move, path, dest)
+    await asyncio.to_thread(move_file, path, dest)
     words = (f"похожая запись (сходство по звуку {alike:.2f})" if alike < SAME_AUDIO
              else f"та же запись (сходство {alike:.2f}), но файлы расходятся {places(gaps)}" if gaps
              else f"звучит так же (сходство {alike:.2f}), но длина другая")

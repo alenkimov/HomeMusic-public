@@ -186,7 +186,6 @@ async def build(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
 
     from sqlalchemy.dialects.postgresql import insert
 
-    from app.library import artists as artist_names
     from app.library.owned import _track_variants
     from app.listen import _key as check_key
 

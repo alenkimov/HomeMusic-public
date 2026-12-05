@@ -1,9 +1,17 @@
-"""On-disk library layout: safe path components and file naming."""
+"""Where the library lies on disk: safe path components and file naming, moving files there, and the lock every
+edit of the library holds."""
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 from pathlib import Path, PurePosixPath
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
 
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _WHITESPACE = re.compile(r"\s+")
@@ -92,3 +100,40 @@ def next_version_path(path: Path) -> Path:
         if not candidate.exists():
             return candidate
         n += 1
+
+
+LIBRARY_LOCK = 7013427
+
+
+async def lock_library(s: AsyncSession) -> None:
+    """One import / library edit at a time — they touch the same folders and album rows — held by the transaction
+    that makes it until it ends (it is not let go before: what the edit wrote stays locked till then as well).
+
+    Not a lock of the process let go at the end of its block: the rows written under it were locked on till commit,
+    so the next edit took the lock and waited on those rows, while the first one, in the same transaction, waited
+    for the lock — out of sight of the database, forever. Here every wait is the database's, and a circle of them is
+    broken by it with an error."""
+    await s.execute(select(func.pg_advisory_xact_lock(LIBRARY_LOCK)))
+
+
+def library_abs(rel: str | PurePosixPath) -> Path:
+    return get_settings().library_dir / Path(*PurePosixPath(rel).parts)
+
+
+def move_file(src: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(src, dest)
+    except OSError:
+        shutil.move(str(src), str(dest))
+
+
+def remove_empty_dirs(start: Path) -> None:
+    root = get_settings().library_dir.resolve()
+    d = start
+    while d.resolve() != root and d.is_dir():
+        leftovers = [p for p in d.iterdir() if p.name not in ("cover.jpg", ".cover.jpg.part")]
+        if leftovers:
+            return
+        shutil.rmtree(d, ignore_errors=True)
+        d = d.parent

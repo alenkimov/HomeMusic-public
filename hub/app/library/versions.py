@@ -23,7 +23,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.library import edits
+from app.catalog import corrections
+from app.library import edits, song_search
 from app.library.files import mains
 from app.matching.normalize import split_version
 from app.models import (
@@ -266,8 +267,6 @@ async def _cover(s: AsyncSession, t: Track) -> str | None:
 
 
 async def _out(s: AsyncSession, t: Track, row: SongTrack | None, preferred: bool, file: Any) -> dict[str, Any]:
-    from app.catalog import corrections
-
     q = TrackQuery(title=t.title, artist=t.artist)
     verified = await corrections.query(s, f"lib:{t.id}", q) if not t.renamed_at else q
     return {
@@ -392,7 +391,6 @@ async def label(s: AsyncSession, user_id: int | None, track: Track, text: str | 
 
 async def candidates(s: AsyncSession, track: Track, q: str, limit: int = 12) -> list[dict[str, Any]]:
     """Tracks of the library that may be joined to the song as its versions: found by the words, not its versions yet."""
-    from app.library import song_search
 
     groups, _ = await _groups(s, {track.id})
     group = groups.get(track.id)

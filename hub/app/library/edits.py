@@ -21,11 +21,11 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.library import album_names, editor, tagger
+from app.library import album_names, artists, editor, tagger
 from app.library.artwork import album_cover_url
 from app.library.credits import line_of, main_count
 from app.library.files import main_of
-from app.library.importer import library_abs
+from app.library.layout import library_abs
 from app.models import Album, AlbumArtist, Artist, Edit, Track, TrackArtist, TrackCover, User, utcnow
 from app.schema import Schema
 
@@ -39,7 +39,6 @@ def _journal(s: AsyncSession, user_id: int, kind: str, target_id: int, changes: 
 
 async def update_track(s: AsyncSession, user: User, track: Track, **fields: Any) -> Track:
     """Change the track's fields (the names, the number, the genre…) and write it down."""
-    from app.library import artists
 
     fields = {k: (v.strip() if isinstance(v, str) else v) for k, v in fields.items() if v is not None}
     if fields.get("artist"):  # written in the artists' names, whatever spelling was typed
@@ -193,8 +192,6 @@ async def info(s: AsyncSession, track: Track) -> dict[str, Any]:
 
 
 async def _other_names(s: AsyncSession, track: Track) -> list[dict[str, Any]]:
-    from app.library import artists
-
     return await artists.titles(s, track)
 
 
@@ -220,7 +217,6 @@ async def artists_of_track(s: AsyncSession, track: Track) -> tuple[list[Artist],
 
 async def picked(s: AsyncSession, picks: list[dict[str, Any]]) -> list[Artist]:
     """The artists picked in a form: one the Hub has (`id`), or a name — the artist of that spelling, or a new one."""
-    from app.library import artists
 
     out: list[Artist] = []
     for p in picks:
@@ -236,7 +232,6 @@ async def picked(s: AsyncSession, picks: list[dict[str, Any]]) -> list[Artist]:
 
 async def set_track_artists(s: AsyncSession, user: User, track: Track, main: list[Artist], feat: list[Artist]) -> bool:
     """Say who the track is by, its guests after; its line and its files follow. Returns whether anything changed."""
-    from app.library import artists
 
     feat = [a for a in feat if a.id not in {m.id for m in main}]
     line = line_of([a.name for a in main], [a.name for a in feat])
@@ -255,7 +250,6 @@ async def set_track_artists(s: AsyncSession, user: User, track: Track, main: lis
 async def set_album_artists(s: AsyncSession, user: User, album: Album, theirs: list[Artist], *, tracks: bool) -> int:
     """Say who the album is by. `tracks`: its tracks that were by the album's artists are by these now (their guests
     stay). Returns how many tracks changed."""
-    from app.library import artists
 
     was = [a.id for a in await artists_of_album(s, album)]
     line = ", ".join(a.name for a in theirs)

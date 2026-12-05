@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from app.library import artists
 from app.models import Album, Dislike, DownloadItem, MixSettings, PlayEvent, Track
 
 
@@ -115,7 +116,6 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
         if not quiet(item.query_json):
             downloads.append(SavedDownload((item.query_json.get("meta") or {}).get("track_ref"), nd,
                                            item.created_at))
-    from app.library import artists
 
     marked: list[DislikedTarget] = []
     for x in (await session.execute(select(Dislike).where(Dislike.user_id == user_id, Dislike.created_at <= now))).scalars():

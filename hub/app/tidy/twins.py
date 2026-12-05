@@ -35,6 +35,7 @@ from app.identity.clues import Bands, Clue, judge
 from app.identity.recordings import SAME_AUDIO, compare
 from app.identity.tracklists import Item, align
 from app.library import artists as artists_
+from app.library.layout import library_abs
 from app.library.quality import rank
 from app.matching.normalize import has_cyrillic
 from app.models import (
@@ -112,7 +113,7 @@ async def _cover(album: Album) -> bytes | None:
     import asyncio
 
     from app.catalog.release_matches import pixels
-    from app.library.importer import album_reldir, library_abs
+    from app.library.importer import album_reldir
 
     p = library_abs(album_reldir(album)) / "cover.jpg"
     if not await asyncio.to_thread(p.is_file):

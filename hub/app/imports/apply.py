@@ -33,6 +33,7 @@ from app.events import bus
 from app.favorites import confirmed_unstars, parse_time
 from app.imports.resolve import Resolution, owned_track, track_query
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, enqueue
+from app.library.album_names import catalog_uid
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.mixes.resolve import remembered_track
 from app.models import (
@@ -47,6 +48,7 @@ from app.models import (
     naive,
     utcnow,
 )
+from app.playlists_mirror import enqueue_mirror
 
 log = logging.getLogger(__name__)
 
@@ -338,8 +340,7 @@ async def sync_playlists(s: AsyncSession, imp: Import) -> None:
     service's order and with the date it was added there — whether the library has its file yet or not, and whether
     the catalog knows the song or not (`track_of`). A row not matched yet waits; one the user left out is not
     there."""
-    from app.playlists_mirror import enqueue_mirror
-    from app.tidy.recordings import request as check_recordings
+    from app.tidy.recheck import request as check_recordings
 
     colls = (await s.execute(select(ImportCollection).where(
         ImportCollection.import_id == imp.id, ImportCollection.kind == "playlist",
@@ -467,7 +468,7 @@ async def sync_likes(s: AsyncSession, imp: Import) -> None:
 
 async def apply_extras(s: AsyncSession, imp: Import) -> None:
     """Give resolved tracks their selected destinations. Apply tags when the transfer item is done."""
-    from app.tidy.recordings import request as check_recordings
+    from app.tidy.recheck import request as check_recordings
 
     extra = (imp.options_json or {}).get("extra") or {}
     star, playlist_ids, tag_ids = bool(extra.get("star")), list(extra.get("playlist_ids") or []), list(extra.get("tag_ids") or [])
@@ -547,7 +548,6 @@ async def album_owned(s: AsyncSession, ref: str | None) -> bool:
 
 async def _library_album_id(s: AsyncSession, ref: str | None) -> int | None:
     from app.catalog import registry
-    from app.library.album_names import catalog_uid
 
     if not ref:
         return None

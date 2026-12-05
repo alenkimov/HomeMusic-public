@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import profiles
 from app.db import session_scope
 from app.events import bus
 from app.identity.recordings import SAME_AUDIO, compare
@@ -27,6 +28,7 @@ from app.library import artists as artists_
 from app.library import files as library_files
 from app.library import version_tail
 from app.library.artwork import album_cover_url
+from app.library.layout import lock_library
 from app.lyrics import parse
 from app.lyrics.providers import TITLES as SOURCES
 from app.matching.normalize import has_cyrillic
@@ -204,7 +206,6 @@ async def _catalog_names(s: AsyncSession, artist_ids: Iterable[int]) -> dict[int
 async def _apart_in_a_catalog(s: AsyncSession, pairs: Iterable[tuple[int, int]]) -> set[tuple[int, int]]:
     """The pairs of artists a catalog has as two profiles: each has a profile of it, none the other's. Catalogs do
     split one artist at times — a sign for a person to weigh, not a proof."""
-    from app.catalog import profiles
 
     pairs = list(pairs)
     ids = {i for p in pairs for i in p}
@@ -545,8 +546,6 @@ async def _doubles(s: AsyncSession, track_id: int | None = None, *, related_ids:
                 by_code[code].add(ident)
         coded = {pair for tracks in by_code.values() for pair in combinations(sorted(tracks), 2)}
     else:
-        from app.library.importer import lock_library
-
         observed = await acoustic.main_pairs_for(s, track_id)
         await lock_library(s)
         peers = await recording_checks.code_peers(s, track_id)

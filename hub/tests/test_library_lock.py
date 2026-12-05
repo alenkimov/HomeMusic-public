@@ -53,7 +53,7 @@ async def test_an_edit_that_goes_on_to_the_next_album_is_not_waited_for_forever(
 
 async def test_album_path_alias_keeps_the_file_and_navidrome_link(albums):
     from app.library.files import main_of
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from tests.support import filed_track
 
     before = "Кино/Альбом 1/song.mp3"

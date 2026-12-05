@@ -37,6 +37,7 @@ from app.catalog.asking import SourceTimer
 from app.catalog.models import numeric_id
 from app.db import session_scope
 from app.events import bus
+from app.library import artists
 from app.models import CatalogCache, utcnow
 
 log = logging.getLogger(__name__)
@@ -149,7 +150,6 @@ async def refresh(ref: str) -> set[str]:
 
 async def _wanted(ref: str, fresh_s: float) -> bool:
     """The page of `ref` is to be put together: none kept, an incomplete one, or one older than `fresh_s`."""
-    from app.library import artists
 
     async with session_scope() as s:
         ident = numeric_id(ref)

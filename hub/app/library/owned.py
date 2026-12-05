@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.identity import recording_evidence, same_recording
 from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
 from app.catalog.schemas import AlbumOut, FileOut, TrackOut
+from app.library import album_names, artists
+from app.library.artists import key
 from app.library.artwork import album_cover_url
 from app.library.credits import split_artists
 from app.library.tracks import by_ref as track_by_ref
@@ -183,8 +185,6 @@ def put_right(o: Any, t: Track) -> None:
     the name it was given by hand, and its own cover."""
     if t.renamed_at is not None:
         if o.artist != t.artist:
-            from app.library.artists import key
-
             names = split_artists(t.artist)
             for field, main in (("artist_refs", "artist_ref"), ("hub_artist_ids", "hub_artist_id"),
                                 ("nd_artist_ids", "nd_artist_id")):
@@ -348,7 +348,6 @@ async def annotate_albums(
     unnamed: dict[tuple[str, str, str | None], Album] = {}
     by_id = {local.id: (local, n) for local, n in lib_albums}
     by_uid = {local.uid: local for local, _ in lib_albums}
-    from app.library import artists
 
     spelt = await artists.reader(s, [*(n for a in albums for n in (a.artist, *(a.artists or []))),
                                      *(local.album_artist for local, _ in lib_albums)],
@@ -363,7 +362,6 @@ async def annotate_albums(
             unnamed.setdefault(k, local)
 
     from app.catalog import corrections, registry, release_matches
-    from app.library import album_names, artists
 
     confirmed = await release_matches.groups_for(s, (a.ref for a in albums))
     peers = {a.ref: a for group in confirmed.values() for a in group}

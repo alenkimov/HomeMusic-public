@@ -4,41 +4,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from app.db import session_scope
 from app.events import bus
-from app.jobs.queue import enqueue, handler, notify_after_commit
+from app.jobs.queue import handler
 from app.models import Job, Track
 from app.tidy import ai, autopilot, kinds, progress, scan
-
-JOB = "tidy_recording"
-
-
-def _queued(track_id: int):
-    return select(Job).where(Job.kind == JOB, Job.status == "queued",
-                             Job.payload_json["track_id"].as_integer() == track_id).order_by(Job.id).with_for_update()
-
-
-async def _lock_queue(s: AsyncSession, track_id: int) -> None:
-    await s.execute(select(func.pg_advisory_xact_lock(7013440, track_id)))
-
-
-async def request(s: AsyncSession, track_ids: set[int]) -> None:
-    for track_id in sorted(track_ids):
-        await _lock_queue(s, track_id)
-        if await s.scalar(_queued(track_id).limit(1)) is None:
-            await enqueue(s, JOB, {"track_id": track_id}, priority=-4, delay_s=2)
-            notify_after_commit(s)
+from app.tidy.recheck import JOB, lock_check_queue, queued_check
 
 
 @handler(JOB)
 async def check_recording(job: Job) -> None:
     track_id = job.payload_json["track_id"]
     async with session_scope() as s:
-        await _lock_queue(s, track_id)
-        for pending in await s.scalars(_queued(track_id).where(Job.id != job.id)):
+        await lock_check_queue(s, track_id)
+        for pending in await s.scalars(queued_check(track_id).where(Job.id != job.id)):
             pending.status = "done"
 
     await run(track_id=track_id)

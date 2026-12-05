@@ -29,6 +29,7 @@ from sqlalchemy.orm import undefer
 
 from app.db import session_scope
 from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
+from app.library.layout import library_abs
 from app.library.probe import yielding
 from app.models import RecordingLikeness, Track, TrackFile
 from app.schema import Schema
@@ -444,15 +445,13 @@ async def fill(s: AsyncSession, limit: int = 100) -> int:
     n = 0
     affected = set()
     for f in files:
-        from app.library.importer import library_abs
-
         got = await of_file(library_abs(f.path))
         f.chroma = got[0] if got else b""  # empty: tried, nothing to draw
         if got and f.main:
             affected.add(f.track_id)
         n += 1 if got else 0
     await s.flush()
-    from app.tidy.recordings import request
+    from app.tidy.recheck import request
 
     await request(s, affected)
     return n

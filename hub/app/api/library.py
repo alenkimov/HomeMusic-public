@@ -84,7 +84,8 @@ from app.library.artwork import album_cover_url
 from app.library.cards import tracks_out
 from app.library.credits import main_artist, split_artists
 from app.library.files import main_of, mains
-from app.library.importer import album_reldir, get_or_create_album, library_abs, lock_library
+from app.library.importer import album_reldir, get_or_create_album
+from app.library.layout import library_abs, lock_library
 from app.library.owned import file_out
 from app.library.schemas import NdSongOut
 from app.listen import forget
@@ -110,8 +111,8 @@ from app.models import (
 from app.play_events import FavoriteTarget
 from app.providers.base import TrackQuery
 from app.schema import Schema
-from app.tidy.recordings import request
-from app.tidy.recordings import request as check_recordings
+from app.tidy.recheck import request
+from app.tidy.recheck import request as check_recordings
 
 router = APIRouter(tags=["library"])
 log = logging.getLogger(__name__)

@@ -8,7 +8,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.library import looks
 from app.library.artists import addresses, holder, key, linked_ids, profiles, reader, suggestions
+from app.library.looks import profile_card
 from app.models import (
     Artist,
     ArtistLook,
@@ -25,7 +27,6 @@ async def shown(s: AsyncSession, found_: list[Any], *, exact: bool = False) -> l
         return found_
     at_ = await addresses(s, [a.ref for a in found_])
     r = await reader(s, [a.name for a in found_], [a.ref for a in found_])
-    from app.library import looks
 
     hits = [r.tied.get(a.ref) if exact else r.artist(a.name, a.ref) for a in found_]
     # only a photo someone chose is shown here, and only an artist with a look has one: both read at once
@@ -55,7 +56,6 @@ async def shown(s: AsyncSession, found_: list[Any], *, exact: bool = False) -> l
 
 async def _catalog(ref: str | None) -> Any | None:
     """The catalog's own card of a record (kept by the catalog's client); None: no such record, or the catalog is away."""
-    from app.library.looks import profile_card
 
     return await profile_card(ref)
 
@@ -63,7 +63,6 @@ async def _catalog(ref: str | None) -> Any | None:
 async def _picture(s: AsyncSession, artist: Artist, ref: str | None) -> str | None:
     """A small picture of the artist: the one chosen for them (app/library/looks.py), else the catalog's, else the
     cover of an album of theirs here."""
-    from app.library import looks
 
     chosen = await looks.photo(s, artist, chosen_only=True)
     if chosen:

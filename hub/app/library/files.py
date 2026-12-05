@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import playlists
 from app.config import get_settings
 from app.events import bus
-from app.library.layout import unique_path
+from app.library.layout import library_abs, lock_library, move_file, remove_empty_dirs, unique_path
 from app.models import Playlist, PlaylistItem, Track, TrackFile, TrackFileEvent, User, utcnow
 
 log = logging.getLogger(__name__)
@@ -121,7 +121,7 @@ async def make_main(s: AsyncSession, file: TrackFile, *, why: str = "listener", 
 
 
 async def _check_recording(s: AsyncSession, track_id: int) -> None:
-    from app.tidy.recordings import request
+    from app.tidy.recheck import request
 
     await request(s, {track_id})
 
@@ -136,7 +136,6 @@ async def trash(s: AsyncSession, file: TrackFile, *, why: str, user_id: int | No
     """The file goes to the trash folder (kept there `library.trash_days`), its row with it; the journal keeps what
     it was and where it lies. The main one gone, the newest of the track's others is the main one (unless
     `promote` is False: one comes in its place)."""
-    from app.library.importer import _move, library_abs, lock_library
 
     was_main, track_id, data = file.main, file.track_id, snapshot(file)
     src = library_abs(file.path)
@@ -145,10 +144,9 @@ async def trash(s: AsyncSession, file: TrackFile, *, why: str, user_id: int | No
     if await asyncio.to_thread(src.is_file):
         dest = _trash_place(file.path)
         await asyncio.to_thread(dest.parent.mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread(_move, src, dest)
-        from app.library.editor import _remove_empty_dirs
+        await asyncio.to_thread(move_file, src, dest)
 
-        await asyncio.to_thread(_remove_empty_dirs, src.parent)
+        await asyncio.to_thread(remove_empty_dirs, src.parent)
     await s.delete(file)
     await s.flush()
     event = await note(s, track_id, "trashed", data=data, why=why, user_id=user_id,
@@ -187,7 +185,6 @@ def kept(event: TrackFileEvent) -> Path | None:
 async def restore(s: AsyncSession, event: TrackFileEvent, *, why: str = "listener", user_id: int | None = None) -> TrackFile:
     """A file of the trash folder (its «trashed» event) back into the library, beside the track's other files, as
     the main one. `FileGone`: the trash folder keeps it no more."""
-    from app.library.importer import _move, library_abs, lock_library
 
     src = kept(event)
     if src is None:
@@ -208,7 +205,7 @@ async def restore(s: AsyncSession, event: TrackFileEvent, *, why: str = "listene
     if await asyncio.to_thread(dest.exists):
         dest = unique_path(dest.parent, dest.name)
     await asyncio.to_thread(dest.parent.mkdir, parents=True, exist_ok=True)
-    await asyncio.to_thread(_move, src, dest)
+    await asyncio.to_thread(move_file, src, dest)
     uid = data.get("uid")
     if not uid or (await s.execute(select(TrackFile.id).where(TrackFile.uid == uid))).first() is not None:
         uid = str(uuid.uuid4())
@@ -235,7 +232,7 @@ async def replace_main(s: AsyncSession, track_id: int, path: Path, spec: Any, *,
     takes the replacement back (`restore`). If the new file does not come in, the old one is put back where it
     was, and the caller's rollback brings its row back. `expected_file_uid`: the main file the caller saw — another
     one there is `TrackAlreadyFiled`."""
-    from app.library.importer import TrackAlreadyFiled, _move, import_file, library_abs, lock_library
+    from app.library.importer import TrackAlreadyFiled, import_file
 
     await lock_library(s)
     main = await main_of(s, track_id)
@@ -251,7 +248,7 @@ async def replace_main(s: AsyncSession, track_id: int, path: Path, spec: Any, *,
             home = library_abs(gone.file["path"])
             if not await asyncio.to_thread(home.exists):
                 await asyncio.to_thread(home.parent.mkdir, parents=True, exist_ok=True)
-                await asyncio.to_thread(_move, src, home)
+                await asyncio.to_thread(move_file, src, home)
         raise
     if gone is not None:
         # the new file is the main one in the old one's place: the ♥ moves from the old file's song to it

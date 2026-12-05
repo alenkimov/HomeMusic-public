@@ -39,6 +39,8 @@ from app.catalog.schemas import ArtistPageOut, ArtistSourceOut
 from app.catalog.yandex import split_suffix
 from app.errors import http_error
 from app.jobs.queue import notify
+from app.library import artists, looks
+from app.library.artists import fold
 from app.library.owned import annotate_albums, annotate_tracks
 from app.models import (
     AlbumArtist,
@@ -68,7 +70,6 @@ async def _tie_yandex(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
     """The artist Yandex knows by the same name, with music in common, is the same artist: their record there is
     tied to them — once; from then on the record itself says who it is, and their page is drawn of it too. A
     namesake has the name and none of the music: nobody is tied."""
-    from app.library import artists
 
     if svc.yandex is None or page.artist.source == "ym" or any(r.startswith("ym:") for r in await artists.profiles(s, who.id)):
         return
@@ -88,8 +89,6 @@ async def _tie_yandex(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
 
 
 def _same_artist(a: ArtistPage, b: ArtistPage) -> bool:
-    from app.library.artists import fold
-
     def titles(rows: list) -> set[str]:
         return {fold(x.title) for x in rows} - {""}
 
@@ -99,8 +98,6 @@ def _same_artist(a: ArtistPage, b: ArtistPage) -> bool:
 
 
 async def spotify_profile(page: ArtistPage, progress: SourceProgress | None = None) -> ArtistPage | None:
-    from app.library.artists import fold
-
     if svc.spotify is None:
         return None
     try:
@@ -118,8 +115,6 @@ async def spotify_profile(page: ArtistPage, progress: SourceProgress | None = No
 
 
 async def _profile_holder(s: AsyncSession, page: ArtistPage, progress: SourceProgress | None = None) -> tuple[Any, bool]:
-    from app.library import artists
-
     who = await artists.holder(s, page.artist.name)
     if who is None:
         return None, True
@@ -142,7 +137,6 @@ async def _profile_holder(s: AsyncSession, page: ArtistPage, progress: SourcePro
 
 async def _tie_deezer(s: AsyncSession, who: Any, page: ArtistPage, progress: SourceProgress | None = None) -> None:
     """Find the Deezer profile when a Spotify page has room for fallback tracks."""
-    from app.library import artists
 
     if svc.deezer is None or any(r.startswith("dz:") for r in await artists.profiles(s, who.id)):
         return
@@ -173,7 +167,6 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
     `tie`: the artist's records in the catalogs that have none of theirs yet are looked for (by the name, checked by
     the music) and tied to them. Without it the page is of the records known: an artist's first page does not wait
     for that search — the warming (`app.artist_pages`) does it right after."""
-    from app.library import artists
 
     ident = numeric_id(ref)
     who = await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
@@ -356,8 +349,6 @@ def _excluded(records: list[str]) -> int:
 
 
 async def still_theirs(s: AsyncSession, who: Any, page: ArtistAssembly) -> bool:
-    from app.library import artists
-
     return (page.name == who.name and page.profile_refs == sorted(await artists.profiles(s, who.id))
             and page.excluded == _excluded(page.records))
 
@@ -366,7 +357,6 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
                           tie: bool = True, timer: SourceTimer | None = None) -> ArtistAssembly:
     """What the catalogs say of the artist, put together: their records, releases (one of each), the most listened
     tracks, the wide picture. How long each step and each catalog took goes to the log."""
-    from app.library import artists, looks
 
     t0 = time.monotonic()
     steps: list[str] = []

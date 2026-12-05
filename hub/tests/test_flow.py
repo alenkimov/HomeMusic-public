@@ -875,7 +875,7 @@ async def test_navidrome_rejects_same_path_suffix_in_another_folder(env, reporte
 async def test_navidrome_links_another_path_spelling_only_for_the_same_file(env):
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import Track
 
     rel = "Kizaru/Album/Song.mp3"
@@ -899,7 +899,7 @@ async def test_navidrome_links_another_path_spelling_only_for_the_same_file(env)
 
 async def test_navidrome_does_not_link_two_distinct_files_with_case_variant_paths(env):
     from app.jobs.downloads import link_unlinked
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
 
     rel = "Kizaru/Album/Song.mp3"
     alternate = "kizaru/Album/Song.mp3"
@@ -924,7 +924,7 @@ async def test_navidrome_does_not_bind_a_path_that_changed_during_search(env):
 
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked
-    from app.library.importer import lock_library
+    from app.library.layout import lock_library
     from app.models import TrackFile
 
     old_path = "Artist/Old/Song.mp3"
@@ -951,7 +951,7 @@ async def test_navidrome_checks_the_owner_before_transferring_a_binding(env, con
 
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked
-    from app.library.importer import lock_library
+    from app.library.layout import lock_library
     from app.models import TrackFile
 
     target_path, owner_path = "Artist/Target/Song.mp3", "Artist/Other/Song.mp3"

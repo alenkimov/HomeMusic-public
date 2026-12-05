@@ -27,6 +27,7 @@ from app.catalog.models import (
 from app.catalog.schemas import ServiceLinkOut
 from app.catalog.yandex import split_suffix
 from app.errors import http_error
+from app.library import artists
 from app.models import (
     CatalogRelease,
     CatalogReleaseRef,
@@ -48,7 +49,6 @@ TWIN_WAIT_S = 4.0  # a release's page does not wait longer for the other catalog
 
 def same_release(a: CatalogAlbum, b: CatalogAlbum, *, linked_profiles: bool = False) -> bool:
     """Recognize the same catalog title when neither provider gives conflicting edition metadata."""
-    from app.library import artists
 
     def year(x: CatalogAlbum) -> int | None:
         return x.release_date.year if x.release_date else x.year

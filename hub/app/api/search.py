@@ -53,7 +53,7 @@ from app.library import artists as artist_names
 from app.library.artwork import cover_info
 from app.library.cards import tracks_out
 from app.library.files import mains
-from app.library.importer import library_abs
+from app.library.layout import library_abs
 from app.library.owned import annotate_albums, annotate_tracks
 from app.library.tracks import tracks_by_refs
 from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title

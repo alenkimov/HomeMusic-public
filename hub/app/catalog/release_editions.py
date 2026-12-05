@@ -18,7 +18,8 @@ from app.catalog.models import (
 )
 from app.catalog.schemas import AlbumOut, ServiceLinkOut
 from app.library import access, editor
-from app.library.importer import ImportSpec, find_album, get_or_create_album, lock_library
+from app.library.importer import ImportSpec, find_album, get_or_create_album
+from app.library.layout import lock_library
 from app.library.owned import annotate_albums
 from app.models import (
     Album,

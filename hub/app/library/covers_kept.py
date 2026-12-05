@@ -27,6 +27,7 @@ from app.catalog.release_matches import pixels, same_picture
 from app.config import get_settings
 from app.library.artwork import cover_info
 from app.models import Album, CatalogRelease, CatalogReleaseRef, CoverVariant, Track, TrackCatalogRef, utcnow
+from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -151,7 +152,6 @@ async def gather_album(s: AsyncSession, album: Album, current: bytes | None) -> 
 async def gather_track(s: AsyncSession, track: Track, own: bytes | None) -> None:
     """The track's pictures: its own (kept as the main one when nothing is kept yet) and the picture of every
     release it came out on — a single's, an album's — as the catalogs that know the recording say."""
-    from app.services import svc
 
     if own and not await listed(s, "track", track.id):
         await add(s, "track", track.id, own, {"source": "file"}, main=True)

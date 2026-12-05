@@ -273,7 +273,7 @@ async def test_version_answer_can_merge_as_duplicate_and_be_reopened(env, copy_h
     from app.db import session_scope
     from app.library import artists, versions
     from app.library.files import mains
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import Song, SongTrack, Track
 
     c = env["client"]
@@ -361,7 +361,7 @@ async def test_two_copies_become_one_track_and_part_again(env):
 
     from app import playlists
     from app.db import session_scope
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import PlaylistItem, Track, User, utcnow
 
     c = env["client"]

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import playback_queue
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.db import session_scope
+from app.library import artists
 from app.library.navidrome import NavidromeHistory
 from app.models import (
     CatalogCache,
@@ -407,7 +408,6 @@ async def user_events(s: AsyncSession, user_id: int, days: float = 30, *, kinds:
 
 async def _of_artist(s: AsyncSession, artist_ref: str):
     """The marks of an artist: one put on any record a catalog keeps of them is a mark of the artist."""
-    from app.library import artists
 
     return Dislike.artist_ref.in_((await artists.whole(s, artist_ref))[0])
 

@@ -145,7 +145,7 @@ async def _connect(c, fake: FakeDrive) -> dict:
 
 async def _uploaded_track(name: str = "mine.mp3") -> tuple[int, str]:
     from app.db import session_scope
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
 
     p = library_abs(f"Me/{name}")
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -230,7 +230,7 @@ async def test_a_restore_puts_the_own_files_back_and_queues_the_downloaded_ones(
 
     from app.backup import drive, restore
     from app.db import session_scope
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import DownloadItem, Job, TrackFile
 
     c = env["client"]

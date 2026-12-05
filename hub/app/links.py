@@ -25,6 +25,7 @@ from app.library import files
 from app.library.tracks import dz_id
 from app.matching.normalize import fingerprint
 from app.models import Track, TrackIsrc, TrackLink, utcnow
+from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -129,7 +130,6 @@ async def _of_files(s: AsyncSession, track_id: int, ids: dict[str, str]) -> dict
 
 async def spotify_id(s: AsyncSession, *, track: Track | None = None, ref: str | None = None) -> str | None:
     """Find and remember a Spotify identity for the exact recording."""
-    from app.services import svc
 
     ref = track.ref if track and track.ref else ref
     if ref and ref.startswith("sp:"):

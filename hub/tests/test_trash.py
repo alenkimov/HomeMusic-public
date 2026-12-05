@@ -14,7 +14,7 @@ async def test_a_deleted_track_comes_back_with_its_places(env):
 
     from app import playlists as lists
     from app.db import session_scope
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import Album, PlaylistItem, Track, TrackFile, TrashedTrack, User
 
     c = env["client"]

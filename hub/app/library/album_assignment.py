@@ -14,7 +14,8 @@ from app.catalog.models import CatalogAlbum
 from app.library import access, editor, edits, tagger
 from app.library import artists as artists_
 from app.library.artwork import album_cover_url
-from app.library.importer import album_reldir, library_abs, lock_library
+from app.library.importer import album_reldir
+from app.library.layout import library_abs, lock_library
 from app.library.tracks import catalog_bound
 from app.matching.normalize import normalize_title
 from app.models import (

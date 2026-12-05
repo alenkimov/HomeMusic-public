@@ -35,7 +35,8 @@ from app.db import get_database_url, session_scope
 from app.jobs.downloads import meta_from_catalog
 from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler
 from app.library import files as library_files
-from app.library.importer import album_reldir, library_abs
+from app.library.importer import album_reldir
+from app.library.layout import library_abs
 from app.library.navidrome import NavidromeAdmin, NavidromeUserExists
 from app.models import Album, BackupFile, DownloadBatch, DownloadItem, Job, Track, TrackFile, User
 from app.providers.base import TrackQuery

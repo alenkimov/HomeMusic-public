@@ -25,6 +25,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app import integrations, listenbrainz
 from app.catalog.models import CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
@@ -149,7 +150,6 @@ async def pick(p: Profile, cands: list[Cand], *, known_artists: set[str], past: 
 
 
 async def listenbrainz_tracks(user_id: int) -> list[CatalogTrack]:
-    from app import integrations, listenbrainz
     from app.mixes.resolve import resolve_hits
 
     async with session_scope() as s:

@@ -192,7 +192,8 @@ async def test_manual_catalog_editions_keep_sources_and_distinct_recordings(env,
     async with session_scope() as s:
         _, cards, _ = await search._catalog_matches(s, [SearchResults(albums=[head, sped, deluxe])], 1, "Single", complete=False)
         assert [(a.release_id, a.title) for a in cards] == [(primary_id, head.title)]
-        from app.library.importer import get_or_create_album, lock_library
+        from app.library.importer import get_or_create_album
+        from app.library.layout import lock_library
         from app.models import User
 
         await lock_library(s)

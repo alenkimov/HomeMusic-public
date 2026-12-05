@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.library import album_names
 from app.library.artists import fold
 from app.models import (
     ArtistName,
@@ -28,7 +29,6 @@ async def found(s: AsyncSession, q: str, limit: int = 20, *, among: Iterable[int
     other: dict[int, list[str]] = {}
     for tid, n in (await s.execute(select(TrackName.track_id, TrackName.name))).all():
         other.setdefault(tid, []).append(n)
-    from app.library import album_names
 
     album_titles = await album_names.listed(s)
     spelt: dict[int, list[str]] = {}  # an artist -> every spelling of theirs

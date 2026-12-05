@@ -151,7 +151,7 @@ async def test_the_codes_of_a_copy_are_the_track_s_it_is_joined_with_and_go_back
     a = await _add(artist="Кино", title="Кукушка", path="x/a.flac", codec="flac", bitrate_kbps=900, isrc="RUA111111111",
                    nd_song_id="nd-a")
     b = await _add(artist="Кино", title="Кукушка", path="x/b.mp3", codec="mp3", bitrate_kbps=320, isrc="RUA222222222")
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
 
     for rel in ("x/a.flac", "x/b.mp3"):  # the copy's file waits in the trash folder to be brought back
         library_abs(rel).parent.mkdir(parents=True, exist_ok=True)

@@ -60,7 +60,7 @@ async def test_the_library_is_gone_through_once(env):
     from app.db import session_scope
     from app.jobs.queue import enqueue
     from app.library import tagger, titles
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import Track, TrackFile
 
     c = env["client"]

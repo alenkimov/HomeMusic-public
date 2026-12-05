@@ -25,17 +25,8 @@ from app.library import tagger
 from app.library.artists import credit_line, holder, key, track_credits, trusted_track_credits
 from app.library.credits import split_artists
 from app.library.files import main_of, of_track
-from app.library.importer import (
-    _move,
-    _write_cover_file,
-    album_reldir,
-    find_album,
-    library_abs,
-    lock_library,
-    tagdata_for,
-    track_reldir,
-)
-from app.library.layout import same_file, unique_path
+from app.library.importer import _write_cover_file, album_reldir, find_album, tagdata_for, track_reldir
+from app.library.layout import library_abs, lock_library, move_file, remove_empty_dirs, same_file, unique_path
 from app.matching.normalize import fingerprint
 from app.models import (
     Album,
@@ -52,17 +43,6 @@ from app.models import (
 )
 
 log = logging.getLogger(__name__)
-
-
-def _remove_empty_dirs(start: Path) -> None:
-    root = get_settings().library_dir.resolve()
-    d = start
-    while d.resolve() != root and d.is_dir():
-        leftovers = [p for p in d.iterdir() if p.name not in ("cover.jpg", ".cover.jpg.part")]
-        if leftovers:
-            return
-        shutil.rmtree(d, ignore_errors=True)
-        d = d.parent
 
 
 async def _album_cover(album: Album) -> bytes | None:
@@ -107,11 +87,11 @@ async def relocate_track(s: AsyncSession, track: Track, album: Album | None, *, 
             continue
         if dest.exists():
             dest = unique_path(dest.parent, old_abs.name)
-        await asyncio.to_thread(_move, old_abs, dest)
+        await asyncio.to_thread(move_file, old_abs, dest)
         file.path = (new_dir_rel / dest.name).as_posix()
         file.nd_song_id = None
         if clean_source:
-            await asyncio.to_thread(_remove_empty_dirs, old_abs.parent)
+            await asyncio.to_thread(remove_empty_dirs, old_abs.parent)
 
 
 async def update_album(s: AsyncSession, album: Album, **fields) -> Album:
@@ -127,7 +107,7 @@ async def update_album(s: AsyncSession, album: Album, **fields) -> Album:
         await relocate_track(s, t, album, cover=cover)
     if cover and old_dir != new_dir:
         await asyncio.to_thread(_write_cover_file, new_dir, cover)
-        await asyncio.to_thread(_remove_empty_dirs, old_dir)
+        await asyncio.to_thread(remove_empty_dirs, old_dir)
     album.cover_path = (album_reldir(album) / "cover.jpg").as_posix() if cover else album.cover_path
     await s.flush()
     return album
@@ -168,7 +148,7 @@ async def move_tracks(s: AsyncSession, track_ids: list[int], target: Album) -> l
         if n == 0:
             a = await s.get(Album, aid)
             if a:
-                await asyncio.to_thread(_remove_empty_dirs, library_abs(album_reldir(a)))
+                await asyncio.to_thread(remove_empty_dirs, library_abs(album_reldir(a)))
                 removed.append(a)
                 await s.delete(a)
     await s.flush()
@@ -307,8 +287,8 @@ async def trash_track(s: AsyncSession, track: Track, user_id: int | None = None,
             dest = get_settings().trash_dir / datetime.now().strftime("%Y-%m-%d") / Path(*PurePosixPath(file.path).parts)
             if dest.exists():
                 dest = unique_path(dest.parent, dest.name)
-            await asyncio.to_thread(_move, src, dest)
-            await asyncio.to_thread(_remove_empty_dirs, src.parent)
+            await asyncio.to_thread(move_file, src, dest)
+            await asyncio.to_thread(remove_empty_dirs, src.parent)
             moved[file.id] = str(dest.resolve())
     album_id = track.album_id
     last = album_id is not None and (await s.execute(select(func.count(Track.id)).where(

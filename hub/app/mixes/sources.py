@@ -16,6 +16,7 @@ import httpx
 
 from app import integrations
 from app.catalog.cache import cache_get, cache_set, cached
+from app.catalog.yandex import yandex_track_row
 from app.config import get_settings
 from app.db import session_scope
 from app.matching.score import score
@@ -255,8 +256,6 @@ async def lastfm_track_tags(artist: str, title: str) -> list[str]:
 
 
 def _yandex_rows(tracks: Any) -> list[Hit]:
-    from app.catalog.yandex import yandex_track_row
-
     out: list[Hit] = []
     for t in tracks or []:
         if (row := yandex_track_row(t)) is not None:

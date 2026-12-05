@@ -23,7 +23,7 @@ from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import notify
 from app.library import access, acoustic, files, quality, upgrade
 from app.library.files import main_of, mains
-from app.library.importer import library_abs
+from app.library.layout import library_abs
 from app.models import DownloadItem, Track, TrackFile, Upgrade, User
 from app.schema import Schema
 

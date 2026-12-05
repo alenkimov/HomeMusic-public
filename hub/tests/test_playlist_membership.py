@@ -203,7 +203,7 @@ async def test_the_mirror_gets_the_songs_and_what_other_apps_did_comes_back(env,
     # both come back, the track without a file stays in its place
     from sqlalchemy import select
 
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
     from app.models import TrackFile
 
     async with session_scope() as s:

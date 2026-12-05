@@ -18,6 +18,7 @@ from collections.abc import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.library.layout import library_abs
 from app.models import TrackFile
 
 log = logging.getLogger(__name__)
@@ -35,7 +36,6 @@ async def away(s: AsyncSession, song_ids: Iterable[str]) -> set[str]:
     """The Navidrome songs whose file the Hub has, but not on the disk now (a drive away shows so: none of its files
     is there). A song the Hub has no file row of (put into the library by hand) is not said to be away: nothing is
     known of it — the many at once of a drive away are `mass`."""
-    from app.library.importer import library_abs
 
     ids = [x for x in dict.fromkeys(song_ids) if x]
     if not ids:

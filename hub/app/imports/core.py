@@ -674,7 +674,7 @@ async def handle_resolve(job: Job) -> None:
             return True, r
 
     resolved = await asyncio.gather(*(one(i, k) for i, k in ids))
-    from app.tidy.recordings import request as check_recordings
+    from app.tidy.recheck import request as check_recordings
 
     async with session_scope() as s:
         imp = await _running_transfer(s, import_id, lock=True)

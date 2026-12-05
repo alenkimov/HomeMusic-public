@@ -9,9 +9,11 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import corrections
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.identity.recordings import ROUNDING_S
+from app.library.artists import NOBODY_KNOWN, reader_of
 from app.matching import versions
 from app.matching.normalize import clean_isrc, same_version, version_kind
 from app.models import (
@@ -68,8 +70,6 @@ def recording_keys(album: CatalogAlbum) -> set[str]:
 
 
 def _nobody() -> Reader:
-    from app.library.artists import NOBODY_KNOWN
-
     return NOBODY_KNOWN
 
 
@@ -141,7 +141,6 @@ async def match_editions(s: AsyncSession, album: CatalogAlbum, rows: list[Catalo
 
     if any(row.album_json is None for row in rows):
         return []
-    from app.library.artists import reader_of
 
     singles = await corrections.albums(s, [registry.edition_snapshot(row) for row in rows])
     people = await reader_of(s, [album, *singles])
@@ -268,8 +267,6 @@ async def _separated(s: AsyncSession, original: Track | None, version: Track | N
 
 async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequence[CatalogRelease],
                               groups: list[list[Match]]) -> AttachmentEvidence:
-    from app.catalog import corrections
-
     ids = [row.id for row in rows]
     if not groups or await links(s, ids):
         return AttachmentEvidence()
@@ -283,7 +280,6 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
     told = [(ident, copy) for ident, snapshot in snapshots
             if (copy := CatalogAlbum.model_validate(snapshot)).tracks
             and (copy.nb_tracks is None or copy.nb_tracks == len(copy.tracks))]
-    from app.library.artists import reader_of
 
     alternatives = await corrections.albums(s, (copy for _, copy in told))
     people = await reader_of(s, [album, *alternatives])

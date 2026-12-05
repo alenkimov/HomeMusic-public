@@ -17,6 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CATALOGS, CatalogTrack, numeric_id
 from app.db import session_scope
+from app.library import artists
+from app.library.layout import lock_library
 from app.lyrics import archive
 from app.matching.normalize import fingerprint, isrc_conflicts
 from app.models import (
@@ -34,6 +36,7 @@ from app.models import (
     TrackIsrc,
     TrackTag,
 )
+from app.playlists_mirror import enqueue_mirror
 from app.providers.base import TrackQuery
 
 
@@ -96,7 +99,6 @@ async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None
     is nothing of it to play, yet it is a track like any other: it has its places in playlists, its ♥ and its tags.
     It plays once it is given a file (`ImportSpec.track_id`), and takes the catalog's name once it is matched with
     the catalog (`of_catalog`)."""
-    from app.library import artists
 
     track = await _unnamed(s, artist=artist, title=title, duration_s=duration_s, isrc=isrc, exclude_id=exclude_id)
     if track is not None:
@@ -118,7 +120,6 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
     (a music service's row matched with the catalog's track), not the catalog's record of it — the track is named
     by it, and the catalog's own word is asked for later (`fill_catalog`)."""
     from app.catalog import release_matches
-    from app.library import artists
 
     ref = c.ref if c.source != "nd" else None
     variants = []
@@ -176,7 +177,6 @@ async def fill_catalog(s: AsyncSession, tracks: Iterable[Track] | None = None, l
     say whose record the artist is. Keep identified guest credits even when the track already has a file.
     `tracks`: these ones (an artist's page needs its few at once);
     none: any that lack it, `limit` at a time. Returns how many were filled."""
-    from app.library import artists
     from app.mixes.resolve import catalog_track
 
     def lacks(t: Track) -> bool:
@@ -405,7 +405,6 @@ async def part(s: AsyncSession, keep: Track, record: dict[str, Any], *, user_id:
     events = [await s.get(TrackFileEvent, i) for i in record["files"]]
     if any(e is None or e.track_id != keep.id or files.kept(e) is None for e in events):
         raise Parted("Файла копии уже нет в корзине: его вернули к этому треку или он стёрт")
-    from app.library.importer import lock_library
 
     await lock_library(s)
     back = await trash.revive(s, record["track"], record.get("album"))
@@ -436,7 +435,6 @@ async def fold(s: AsyncSession, stub: Track, into: Track) -> set[int]:
     playlists that changed. A track with a file is not folded."""
     if stub.id == into.id or await has_file(s, stub.id):
         return set()
-    from app.library import artists
 
     catalog = stub.catalog
     record = await merge_into(s, stub, into)
@@ -473,8 +471,6 @@ async def fold_known() -> int:
             changed |= await fold(s, stub, into)
             n += 1
         if changed:
-            from app.playlists_mirror import enqueue_mirror
-
             for p in (await s.execute(select(Playlist).where(Playlist.id.in_(changed), Playlist.kind == "user"))).scalars():
                 await enqueue_mirror(s, p.id)
         await s.commit()

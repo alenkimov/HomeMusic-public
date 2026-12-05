@@ -18,8 +18,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.jobs.queue import enqueue
-from app.library import access
+from app.library import access, artists
 from app.library.files import mains
+from app.library.layout import lock_library
 from app.lyrics import archive, parse
 from app.models import (
     Album,
@@ -44,6 +45,7 @@ from app.models import (
     User,
     utcnow,
 )
+from app.playlists_mirror import enqueue_mirror
 from app.tidy import editions, rules
 
 SECTIONS = ("names", "twins", "versions", "artists", "albums", "lyrics", "imports")
@@ -116,7 +118,6 @@ class After:
 
     async def queue(self, s: AsyncSession, user: User | None) -> None:
         from app.jobs.downloads import enqueue_scan
-        from app.playlists_mirror import enqueue_mirror
 
         for artist_id in sorted(self.rewrite):
             await enqueue(s, "artist_rewrite", {"artist_id": artist_id, "user_id": user.id if user else None})
@@ -214,8 +215,6 @@ async def _name_apply(s: AsyncSession, user: User, p: TidyProposal, after: After
 
 
 async def _name_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from app.library import artists
-
     obj = await _named(s, p.subject_type, p.subject_id)
     if obj is None or _name_of(obj) != p.to_json["name"]:
         raise Changed("Название с тех пор изменили")
@@ -332,7 +331,6 @@ async def _version_duplicate(s: AsyncSession, user: User, p: TidyProposal, after
 
 async def _version_duplicate_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
     from app.library import trash
-    from app.library.importer import lock_library
 
     await lock_library(s)
     keep_id = p.undo_json["duplicate_keep"]
@@ -384,8 +382,6 @@ async def _double_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None
 
 
 async def _lock_current_comparison(s: AsyncSession, p: TidyProposal) -> None:
-    from app.library.importer import lock_library
-
     await lock_library(s)
     current = await s.get(TidyProposal, p.id, populate_existing=True)
     if current is None or current.state != "open":
@@ -449,8 +445,6 @@ async def _artist_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None
 
 
 async def _artist_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
-    from app.library import artists
-
     other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
     was = await artists.merge(s, user.id, into, other)
     after.rewrite.add(into.id)
@@ -458,8 +452,6 @@ async def _artist_apply(s: AsyncSession, user: User, p: TidyProposal, after: Aft
 
 
 async def _artist_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from app.library import artists
-
     other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
     if (p.undo_json or {}).get("project"):  # «Это его проект»: the two are not projects of one person any more
         if other is None or into is None:
@@ -548,7 +540,6 @@ async def _twin_revert(s: AsyncSession, user: User, p: TidyProposal, after: Afte
     if other is None or into is None:
         raise Changed("Одного из исполнителей уже нет")
     if undo.get("project"):  # «Его проект»: not one person, two projects of one — apart again
-        from app.library import artists
 
         await artists.link(s, user.id, into, other, on=False)
         return
@@ -784,7 +775,6 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
         await _lock_current_comparison(s, p)
     if p.kind == "album_edition":
         from app.catalog.registry import lock_editions
-        from app.library.importer import lock_library
 
         await lock_library(s)
         await lock_editions(s)
@@ -818,8 +808,6 @@ async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
     if p.state != "open":
         raise Changed("Это предложение уже решено")
     if p.kind in ("artist", "twin"):
-        from app.library import artists
-
         other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
         if other is not None and into is not None:
             await artists.apart(s, into, other)
@@ -847,7 +835,6 @@ async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
 async def project(s: AsyncSession, user: User, p: TidyProposal) -> None:
     """«Это его проект» of two artists: not one artist — two projects of one person, each named on the other's page
     (`artists.link`). Taken back (`revert`), they are apart again."""
-    from app.library import artists
 
     if p.kind not in ("artist", "twin"):
         raise ValueError("Так можно ответить только про исполнителей")

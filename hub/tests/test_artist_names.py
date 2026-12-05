@@ -22,7 +22,7 @@ async def _library_track():
 
 async def test_a_spelling_made_the_name_rewrites_the_library_and_its_files(env):
     from app.library import tagger
-    from app.library.importer import library_abs
+    from app.library.layout import library_abs
 
     c = env["client"]
     await download_one(c, {"artist": "Кино", "title": "Группа крови"})

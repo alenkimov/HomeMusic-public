@@ -53,8 +53,8 @@ from app.models import (
 )
 from app.playlists import LIKED
 from app.schema import Schema
-from app.tidy import ai, autopilot, kinds, lyric_sources, scan, twins
-from app.tidy.recordings import request
+from app.tidy import ai, autopilot, kinds, lyric_sources, recheck, scan, twins
+from app.tidy.recheck import request
 from app.words import plural
 
 router = APIRouter(prefix="/api/tidy", tags=["tidy"])
@@ -596,7 +596,7 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
                   s: AsyncSession = Depends(get_session, scope="function")):
     from datetime import timedelta
 
-    from app.tidy import editions, recordings
+    from app.tidy import editions
 
     snapshot = CatalogReleaseRef.album_json
     track_count = case((func.jsonb_typeof(snapshot["tracks"]) == "array", func.jsonb_array_length(snapshot["tracks"])), else_=0)
@@ -619,16 +619,16 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
         return list(pending.values())
 
     queued = (await s.execute(select(Job.kind, Job.status, Job.payload_json).where(
-        Job.status.in_(("queued", "running")), Job.kind.in_((discographies.JOB, editions.JOB, recordings.JOB)),
+        Job.status.in_(("queued", "running")), Job.kind.in_((discographies.JOB, editions.JOB, recheck.JOB)),
     ).order_by((Job.status == "running").desc(), Job.id).limit(60))).all()
     artists = {a.id: a.name for a in await s.scalars(select(Artist).where(Artist.id.in_(
-        {payload["artist_id"] for kind, _, payload in queued if kind != recordings.JOB})))}
+        {payload["artist_id"] for kind, _, payload in queued if kind != recheck.JOB})))}
     tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(
-        {payload["track_id"] for kind, _, payload in queued if kind == recordings.JOB})))}
+        {payload["track_id"] for kind, _, payload in queued if kind == recheck.JOB})))}
     items: dict[tuple[str, int], WaitingOut] = {}
     for kind, status, payload in queued:
         running = status == "running"
-        if kind == recordings.JOB:
+        if kind == recheck.JOB:
             if track := tracks.get(payload["track_id"]):
                 items.setdefault(("track", track.id), WaitingOut(kind="track", id=track.id, title=track.title,
                     artist=track.artist, cover=(track.catalog or {}).get("cover_small_url"),

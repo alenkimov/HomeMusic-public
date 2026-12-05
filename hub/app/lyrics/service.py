@@ -176,7 +176,7 @@ async def set_no_words(s: AsyncSession, track_ids: list[int], on: bool) -> None:
 
 async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyrics:
     """The track's lyrics row: from the database, or found now and stored."""
-    from app.tidy.recordings import request as check_recordings
+    from app.tidy.recheck import request as check_recordings
 
     row = await s.get(Lyrics, track.id)
     settings = await get_settings_row(s)
@@ -333,7 +333,7 @@ async def ensure_row(s: AsyncSession, track_id: int) -> None:
 
 async def choose(s: AsyncSession, track: Track, source: str | None, *, variant_id: int | None = None) -> Lyrics:
     """The user's own choice: the text of this source, or none at all. It stays until they choose again."""
-    from app.tidy.recordings import request as check_recordings
+    from app.tidy.recheck import request as check_recordings
 
     variant = await s.get(LyricsVariant, variant_id) if variant_id else None
     if variant_id and (variant is None or variant.track_id != track.id):

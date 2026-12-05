@@ -22,8 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.library import files as library_files
 from app.library import versions
-from app.library.importer import _move, library_abs, lock_library
-from app.library.layout import unique_path
+from app.library.layout import library_abs, lock_library, move_file, unique_path
 from app.lyrics import archive
 from app.models import (
     Album,
@@ -173,7 +172,7 @@ async def restore(s: AsyncSession, row: TrashedTrack) -> Track:
         dest = library_abs(f["path"])
         if dest.exists():
             dest = unique_path(dest.parent, dest.name)
-        await asyncio.to_thread(_move, Path(f["trash_path"]), dest)
+        await asyncio.to_thread(move_file, Path(f["trash_path"]), dest)
         cols = back_of(TrackFile, f)
         cols.pop("id", None)
         cols.update(track_id=track.id, path=dest.relative_to(library_abs("")).as_posix(), nd_song_id=None, main=False)
