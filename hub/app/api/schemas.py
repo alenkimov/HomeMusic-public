@@ -1140,7 +1140,7 @@ class PlaylistPageOut(PlaylistOut):
 
 
 class PlaylistAddIn(BaseModel):
-    track_ids: list[int] = Field(min_length=1, max_length=5000)
+    track_ids: list[int] = Field(min_length=1, max_length=50_000)  # all of «Любимое» picked, as many as it has
 
 
 # --- imports from music services ----------------------------------------------------------
@@ -1630,7 +1630,8 @@ class SmartStartIn(BaseModel):
     context: str = Field(max_length=80, pattern=r"^(liked|playlist:\S{1,64})$")  # "liked" or "playlist:<Navidrome id>"
     # the context's songs in its order (a playlist: new ones at the end; «Любимое»: the newest first): a
     # Navidrome song id, or a catalog ref (has a colon) for a ♥ not downloaded yet
-    songs: list[str] = Field(min_length=1, max_length=5000)
+    # as many as a list has: «Любимое» of years of likes is thousands (5305 here, where 5000 said «недоступно»)
+    songs: list[str] = Field(min_length=1, max_length=50_000)
     current: str | None = Field(default=None, max_length=80)  # the song tapped or playing now: it plays first
     title: str | None = Field(default=None, max_length=256)  # the playlist's name, kept for the analytics
     origin: str | None = Field(default=None, max_length=32, pattern=ORIGIN_PATTERN)

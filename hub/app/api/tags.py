@@ -39,7 +39,7 @@ class TagCreateIn(BaseModel):
 
 
 class TagAssignIn(BaseModel):
-    track_ids: list[int] = Field(min_length=1, max_length=5000)
+    track_ids: list[int] = Field(min_length=1, max_length=50_000)  # all of «Любимое» picked, as many as it has
     add: list[int] = Field(default_factory=list, max_length=100)
     remove: list[int] = Field(default_factory=list, max_length=100)
 

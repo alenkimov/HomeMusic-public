@@ -463,3 +463,10 @@ async def test_the_v2_taste_model_learns_from_the_session_and_survives_a_restart
     await smart.reset()
     again = await c.post(f"/api/smart-shuffle/{sid}/next", json={"at": plan["own"][14]})
     assert again.status_code == 200 and smart._rt[sid].state.taste_model == "v2"
+
+
+async def test_a_liked_list_of_thousands_starts(env) -> None:
+    """«Любимое» of years of likes: 5305 songs (5000 was the limit, and the smart shuffle said «недоступно»)."""
+    songs = [f"dz:{100000 + i}" for i in range(5305)]
+    plan = await start(env["client"], songs, context="liked", current=songs[0])
+    assert len(plan["own"]) == 5305 and plan["own"][0] == songs[0]
