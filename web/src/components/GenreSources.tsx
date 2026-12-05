@@ -1,9 +1,11 @@
 import { Chip } from './Chip';
 import { useState } from 'react';
-import { GENRE_SOURCES, type GenreSource, type Tag, type TrackGenreSources } from '../lib/tags';
+import { GENRE_SOURCES, useGenreSources, type GenreSource, type Tag, type TrackGenreSources } from '../lib/tags';
 import { Icon } from './Icon';
 import { ServiceIcon, serviceName } from './ServiceBadge';
 import { Sheet, cx } from './ui';
+
+const EMPTY: TrackGenreSources = {};
 
 const SOURCE_DETAILS: Record<GenreSource, string> = {
   file: 'Метаданные аудиофайла',
@@ -74,8 +76,9 @@ function GenreDetails({ genres, sources }: { genres: Tag[]; sources: TrackGenreS
   );
 }
 
-export function GenreCell({ genres, sources, title }: { genres: Tag[]; sources: TrackGenreSources; title: string }) {
+export function GenreCell({ genres, trackKey, title }: { genres: Tag[]; trackKey: string | null | undefined; title: string }) {
   const [open, setOpen] = useState(false);
+  const sources: TrackGenreSources = useGenreSources()[trackKey ?? ''] ?? EMPTY;
   const priority = (genre: Tag) => GENRE_SOURCES.indexOf(sourcesOf(sources, genre.id)[0]);
   const list = [...genres].sort((a, b) => priority(a) - priority(b));
   const first = list[0];

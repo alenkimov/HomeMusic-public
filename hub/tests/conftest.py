@@ -106,6 +106,7 @@ def _clear_caches() -> None:
     stats._made.clear()
     releases._follows.clear()
     tags_api._made.clear()
+    tags_api._sources_made.clear()
     tidy_api._marks.clear()
     NavidromeHistory.forget_tokens()
     ytdlp._media_hosts.clear()

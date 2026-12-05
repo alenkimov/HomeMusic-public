@@ -11,12 +11,14 @@ queue). Everything is each user's own.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import re
 import zipfile
 from bisect import bisect_left
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, BinaryIO
@@ -154,9 +156,25 @@ async def listened(s: AsyncSession, user_id: int) -> tuple[Library, list[Play]]:
 
 
 async def plays(s: AsyncSession, user_id: int, lib: Library | None = None) -> list[Play]:
-    """Every listen of the user, oldest first."""
+    """Every listen of the user, oldest first. Read by the database; made into listens apart from the Hub's loop
+    (`_plays`, in a thread): hundreds of thousands of lines of an imported history, which held every other answer
+    up for seconds."""
     lib = lib or await library(s)
     now = utcnow()
+    rows = (await s.execute(
+        select(PlayEvent.ts, PlayEvent.kind, PlayEvent.ref, PlayEvent.nd_song_id, PlayEvent.track_id, PlayEvent.playback_id,
+               PlayEvent.device_id, PlayEvent.listened_ms, PlayEvent.duration_s, PlayEvent.track_metadata, PlayEvent.client,
+               PlayEvent.id, PlayEvent.context, PlayEvent.page)
+        .where(PlayEvent.user_id == user_id, PlayEvent.ts <= now, PlayEvent.kind.in_(LISTEN_KINDS),
+               PlayEvent.superseded_scrobble.is_(False)).order_by(PlayEvent.ts, PlayEvent.id))).all()
+    history = (await s.execute(select(ListenHistory.ts, ListenHistory.ms, ListenHistory.key, ListenHistory.spotify_id,
+                                      ListenHistory.title, ListenHistory.artist, ListenHistory.album, ListenHistory.id,
+                                      ListenHistory.source)
+                               .where(ListenHistory.user_id == user_id, ListenHistory.ts <= now))).all()
+    return await asyncio.to_thread(_plays, lib, rows, history)
+
+
+def _plays(lib: Library, rows: Sequence[Any], history: Sequence[Any]) -> list[Play]:
     out: list[Play] = []
 
     def play(ts: datetime, ms: int, counted: bool, nd: str | None, ref: str | None, meta: dict[str, Any],
@@ -171,12 +189,6 @@ async def plays(s: AsyncSession, user_id: int, lib: Library | None = None) -> li
             return  # nothing to show it by
         out.append(Play(ts, ms, counted, tid, ref or f"nd:{nd}", title, artist, meta.get("album"), **more))
 
-    rows = (await s.execute(
-        select(PlayEvent.ts, PlayEvent.kind, PlayEvent.ref, PlayEvent.nd_song_id, PlayEvent.track_id, PlayEvent.playback_id,
-               PlayEvent.device_id, PlayEvent.listened_ms, PlayEvent.duration_s, PlayEvent.track_metadata, PlayEvent.client,
-               PlayEvent.id, PlayEvent.context, PlayEvent.page)
-        .where(PlayEvent.user_id == user_id, PlayEvent.ts <= now, PlayEvent.kind.in_(LISTEN_KINDS),
-               PlayEvent.superseded_scrobble.is_(False)).order_by(PlayEvent.ts, PlayEvent.id))).all()
     groups: dict[tuple[str, str], list[Any]] = defaultdict(list)
     for r in rows:
         if r.playback_id and r.device_id:
@@ -205,10 +217,6 @@ async def plays(s: AsyncSession, user_id: int, lib: Library | None = None) -> li
              context=next((e.context for e in events if e.context), None), page=next((e.page for e in events if e.page), None),
              duration_ms=int(duration * 1000) if duration else None)
 
-    history = (await s.execute(select(ListenHistory.ts, ListenHistory.ms, ListenHistory.key, ListenHistory.spotify_id,
-                                      ListenHistory.title, ListenHistory.artist, ListenHistory.album, ListenHistory.id,
-                                      ListenHistory.source)
-                               .where(ListenHistory.user_id == user_id, ListenHistory.ts <= now))).all()
     for ts, ms, key, spotify_id, title, artist, album, line, source in history:
         if ms < TOUCHED_MS:
             continue
@@ -342,13 +350,17 @@ async def overview(s: AsyncSession, user_id: int, *, period: str = "month", by: 
 async def counts(s: AsyncSession, user_id: int) -> dict[str, int]:
     """Navidrome song id -> how many times the user listened to it, in all the time (the «Прослушивания» column)."""
     lib, everything = await listened(s, user_id)
-    out: dict[str, int] = defaultdict(int)
-    for p in everything:
-        if p.counted and p.track_id is not None:
-            nd = lib.tracks[p.track_id].nd_song_id
-            if nd:
-                out[nd] += 1
-    return dict(out)
+
+    def count() -> dict[str, int]:  # every listen of all the time gone through: apart from the Hub's loop
+        out: dict[str, int] = defaultdict(int)
+        for p in everything:
+            if p.counted and p.track_id is not None:
+                nd = lib.tracks[p.track_id].nd_song_id
+                if nd:
+                    out[nd] += 1
+        return dict(out)
+
+    return await asyncio.to_thread(count)
 
 
 async def auto(s: AsyncSession, user_id: int, kind: str, now: datetime | None = None) -> list[dict[str, Any]]:

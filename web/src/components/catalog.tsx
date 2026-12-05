@@ -509,7 +509,7 @@ export function TrackRow({
           (track.album_title ? <AlbumLink title={track.album_title} to={albumTo} /> : <span />)}
         {visible.tagLang && tagCell('lang', 2)}
         {visible.tagGenre && <GenreCell genres={myTags.filter((t) => t.group === 'genre')}
-          sources={tagState.genre_sources[trackTagKey ?? ''] ?? {}} title={track.title} />}
+          trackKey={trackTagKey} title={track.title} />}
         {visible.tagOwn && tagCell('own', 2)}
         {visible.added && <span className="truncate text-sm text-muted" title={track.added_at ? parseTime(track.added_at).toLocaleString('ru-RU') : undefined}>{fmtAdded(track.added_at)}</span>}
         {visible.plays && <PlaysCell songId={track.nd_song_id} count={playsOf ?? ((track.nd_song_id && playCounts[track.nd_song_id]) || 0)} title={track.title} artist={track.artist} />}

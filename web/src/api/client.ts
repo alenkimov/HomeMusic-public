@@ -5,7 +5,7 @@ import type { LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators, L
 import type { StatsBy, StatsImportOut, StatsOut, StatsPeriod, StatsTrackOut } from '../lib/stats';
 import { timeZone } from '../lib/stats';
 import { hubFetch, noteAnswer, suspect } from '../lib/reach';
-import type { Tag, TagSelection, TagsData } from '../lib/tags';
+import type { GenreSourcesData, Tag, TagSelection, TagsData } from '../lib/tags';
 import type { TelegramChat, TelegramStatus } from '../lib/telegram';
 import type {
   AboutOut,
@@ -965,6 +965,7 @@ export const api = {
     request<{ ok: boolean; title: string; version_label?: string | null; light: boolean; lyrics: boolean }>('POST', '/api/telegram/send', { json: body }),
   // tags of tracks (lib/tags.ts)
   tags: () => request<TagsData>('GET', '/api/tags'),
+  tagGenreSources: () => request<GenreSourcesData>('GET', '/api/tags/genre-sources'),
   tagCreate: (name: string) => request<Tag>('POST', '/api/tags', { json: { name } }),
   tagsAssign: (body: { tracks: string[]; add: number[]; remove: number[] }) => request<TagsData>('POST', '/api/tags/assign', { json: { track_ids: body.tracks.map(Number), add: body.add, remove: body.remove } }),
   tagRename: (id: number, name: string) => request<TagsData>('PUT', `/api/tags/${id}`, { json: { name } }),

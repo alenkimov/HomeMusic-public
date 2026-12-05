@@ -31,7 +31,6 @@ class TagOut(BaseModel):
 class TagsOut(BaseModel):
     groups: list[dict[str, Any]]  # {id, title, tags: [TagOut]}
     map: dict[int, list[int]]  # track (the Hub's id) -> its tags
-    genre_sources: dict[int, dict[int, list[str]]]
 
 
 class TagCreateIn(BaseModel):
@@ -44,23 +43,31 @@ class TagAssignIn(BaseModel):
     remove: list[int] = Field(default_factory=list, max_length=100)
 
 
-# the answer for each user, by the version of their tags (`tags.version`): the lists of every track's tags are
-# seconds to make, and asked whenever a page opens; unchanged, they are not made again
+# the answers for each user, by the version of what they are made of (`tags.version`, `tags.sources_version`): asked
+# whenever a page opens and by every open page each time a track joins the library; unchanged, not made again
 _made: Made[bytes] = Made()
+_sources_made: Made[bytes] = Made()
+
+
+def _etag(kind: str, version: str) -> str:
+    return f'W/"{kind}-{hashlib.blake2b(version.encode(), digest_size=12).hexdigest()}"'
+
+
+def _unchanged(request: Request | None, tag: str) -> bool:
+    return request is not None and tag in [x.strip() for x in request.headers.get("if-none-match", "").split(",")]
 
 
 async def _out(s: AsyncSession, user: User, request: Request | None = None) -> Response:
     """`TagsOut`, written once per version of the user's tags; asked again with that version (`If-None-Match`): 304."""
     version = await tags.version(s, user.id)
-    tag = f'W/"tags-{hashlib.blake2b(version.encode(), digest_size=12).hexdigest()}"'
+    tag = _etag("tags", version)
     headers = {"etag": tag, "cache-control": "no-cache, private"}
-    if request is not None and tag in [x.strip() for x in request.headers.get("if-none-match", "").split(",")]:
+    if _unchanged(request, tag):
         return Response(status_code=304, headers=headers)
 
     async def make() -> bytes:
-        body = {"groups": (await tags.catalog(s, user.id))["groups"], "map": await tags.tag_map(s, user.id),
-                "genre_sources": await tags.genre_source_map(s, user.id)}
-        return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
+        groups = json.dumps((await tags.catalog(s, user.id))["groups"], ensure_ascii=False, separators=(",", ":"))
+        return f'{{"groups":{groups},"map":{await tags.map_json(s, user.id)}}}'.encode()
 
     return Response(await _made.get(user.id, version, make), media_type="application/json", headers=headers)
 
@@ -70,6 +77,23 @@ async def all_tags(request: Request, user: User = Depends(current_user),
                    s: AsyncSession = Depends(get_session, scope="function")):
     """The user's tags by group and the tags of every library track: the page filters its lists by them itself."""
     return await _out(s, user, request)
+
+
+@router.get("/genre-sources", response_model=dict[int, dict[int, list[str]]])
+async def genre_sources(request: Request, user: User = Depends(current_user),
+                        s: AsyncSession = Depends(get_session, scope="function")):
+    """Where each genre of each library track comes from (track -> tag -> sources): asked only by what shows it — the
+    genre column, the tags window, the tags page — and apart from the tags, as it is the larger and costlier part."""
+    version = await tags.sources_version(s, user.id)
+    tag = _etag("genre-sources", version)
+    headers = {"etag": tag, "cache-control": "no-cache, private"}
+    if _unchanged(request, tag):
+        return Response(status_code=304, headers=headers)
+
+    async def make() -> bytes:
+        return (await tags.genre_sources_json(s, user.id)).encode()
+
+    return Response(await _sources_made.get(user.id, version, make), media_type="application/json", headers=headers)
 
 
 @router.post("", response_model=TagOut)

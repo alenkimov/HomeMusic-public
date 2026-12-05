@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { selectedTracks, useSelectionCount } from '../lib/selection';
 import { api } from '../api/client';
 import { tracksWord } from '../lib/format';
-import { UNTAGGED, closeTagsSheet, filterActive, filterWords, genreSourcesFor, selectionsChanged, setTagsData, useTags, useTagsSheet, type GenreSource, type Tag, type TagFilter, type TagSelection } from '../lib/tags';
+import { UNTAGGED, closeTagsSheet, filterActive, filterWords, genreSourcesFor, selectionsChanged, setTagsData, useGenreSources, useTags, useTagsSheet, type GenreSource, type Tag, type TagFilter, type TagSelection } from '../lib/tags';
 import { attempt, toast } from '../lib/ui';
 import { Chip } from './Chip';
 import { Icon } from './Icon';
@@ -28,7 +28,8 @@ function Body({ songIds, title, pick }: { songIds: string[]; title: string; pick
   const [q, setQ] = useState('');
   const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
   const [busy, setBusy] = useState(false);
-  const origins = useMemo(() => genreSourcesFor(tags.genre_sources, pick ? undefined : songIds), [tags.genre_sources, songIds, pick]);
+  const genreSources = useGenreSources();
+  const origins = useMemo(() => genreSourcesFor(genreSources, pick ? undefined : songIds), [genreSources, songIds, pick]);
 
   const counts = useMemo(() => {
     const out = new Map<number, number>();
@@ -184,7 +185,8 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
   const [q, setQ] = useState('');
   const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
   const [whole, setWhole] = useState<string[]>([]); // groups opened by «ещё»
-  const origins = useMemo(() => genreSourcesFor(tags.genre_sources, songIds), [tags.genre_sources, songIds]);
+  const genreSources = useGenreSources();
+  const origins = useMemo(() => genreSourcesFor(genreSources, songIds), [genreSources, songIds]);
   if (!tags.loaded) return <Loading />;
   const needle = q.trim().toLocaleLowerCase('ru');
   const count = (t: Tag) => present.counts.get(t.id) ?? 0;

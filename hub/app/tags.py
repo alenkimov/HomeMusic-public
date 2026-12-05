@@ -142,13 +142,11 @@ async def catalog(s: AsyncSession, user_id: int) -> dict[str, Any]:
 
 
 async def version(s: AsyncSession, user_id: int) -> str:
-    """What the user's tags are now, said shortly: another when any tag, a track's tag or a track's genre evidence
-    changes (`catalog`, `tag_map`, `genre_source_map` read the same rows). Read by the database in one pass, tens of
-    ms, where making the lists is seconds."""
+    """What the user's tags are now, said shortly: another when any tag or a track's tag changes (`catalog`,
+    `map_json` read the same rows). Read by the database in one pass, tens of ms."""
     row = (await s.execute(sql(
-        """SELECT count(*), coalesce(sum(hashtext(tt.track_id || ':' || tt.tag_id || ':' || tt.auto::text)), 0),
-                  coalesce(sum(hashtext(coalesce(t.genre_sources::text, ''))) FILTER (WHERE g."group" = 'genre'), 0)
-           FROM track_tags tt JOIN tags g ON g.id = tt.tag_id JOIN tracks t ON t.id = tt.track_id
+        """SELECT count(*), coalesce(sum(hashtext(tt.track_id || ':' || tt.tag_id || ':' || tt.auto::text)), 0)
+           FROM track_tags tt JOIN tags g ON g.id = tt.tag_id
            WHERE g.user_id IS NULL OR g.user_id = :u"""), {"u": user_id})).one()
     names = (await s.execute(sql(
         """SELECT count(*), coalesce(sum(hashtext(id || ':' || "group" || ':' || name || ':' || coalesce(code, ''))), 0)
@@ -156,28 +154,41 @@ async def version(s: AsyncSession, user_id: int) -> str:
     return "-".join(str(x) for x in (*row, *names))
 
 
-async def tag_map(s: AsyncSession, user_id: int) -> dict[int, list[int]]:
-    """track -> the ids of its tags (the ones this user sees)."""
-    out: dict[int, list[int]] = {}
-    q = (select(TrackTag.track_id, TrackTag.tag_id).join(Tag, Tag.id == TrackTag.tag_id).where(visible(user_id)))
-    for track_id, tid in (await s.execute(q)).all():
-        out.setdefault(track_id, []).append(tid)
-    return out
+async def map_json(s: AsyncSession, user_id: int) -> str:
+    """track -> the ids of its tags (the ones this user sees), as JSON written by the database: tens of thousands of
+    rows, which made into Python objects and written out held the Hub up for seconds."""
+    return (await s.execute(sql(
+        """SELECT coalesce(jsonb_object_agg(track_id, ids), '{}')::text FROM (
+             SELECT tt.track_id, jsonb_agg(tt.tag_id ORDER BY tt.tag_id) ids
+             FROM track_tags tt JOIN tags g ON g.id = tt.tag_id
+             WHERE g.user_id IS NULL OR g.user_id = :u GROUP BY tt.track_id) m"""), {"u": user_id})).scalar_one()
 
 
-async def genre_source_map(s: AsyncSession, user_id: int) -> dict[int, dict[int, list[str]]]:
-    out: dict[int, dict[int, list[str]]] = {}
-    q = (select(TrackTag.track_id, TrackTag.tag_id, Tag.name, TrackTag.auto, Track.genre_sources)
-         .join(Tag, Tag.id == TrackTag.tag_id).join(Track, Track.id == TrackTag.track_id)
-         .where(Tag.group == "genre", visible(user_id)).order_by(TrackTag.track_id))
-    previous = None
-    evidence: dict[str, list[str]] = {}
-    for track_id, tag_id, name, auto, sources in (await s.execute(q)).all():
-        if previous != track_id:
-            evidence = genre_evidence(sources)
-            previous = track_id
-        out.setdefault(track_id, {})[tag_id] = evidence.get(name.casefold()) or ["unknown" if auto else "manual"]
-    return out
+async def sources_version(s: AsyncSession, user_id: int) -> str:
+    """What `genre_sources_json` is made of, said shortly: the genre tags of tracks and the genre evidence of theirs."""
+    row = (await s.execute(sql(
+        """SELECT count(*), coalesce(sum(hashtext(tt.track_id || ':' || tt.tag_id || ':' || tt.auto::text || ':'
+                                                    || g.name || ':' || coalesce(t.genre_sources::text, ''))), 0)
+           FROM track_tags tt JOIN tags g ON g.id = tt.tag_id JOIN tracks t ON t.id = tt.track_id
+           WHERE g."group" = 'genre' AND (g.user_id IS NULL OR g.user_id = :u)"""), {"u": user_id})).one()
+    return "-".join(str(x) for x in row)
+
+
+async def genre_sources_json(s: AsyncSession, user_id: int) -> str:
+    """track -> genre tag -> the sources that tell it (`genre_evidence`: a name the way `genre_names` writes it, its
+    letters' case aside; none tells it: «unknown» when the Hub put it on, «manual» when the user did), as JSON written
+    by the database."""
+    return (await s.execute(sql(
+        r"""SELECT coalesce(jsonb_object_agg(track_id, src), '{}')::text FROM (
+              SELECT tt.track_id, jsonb_object_agg(tt.tag_id, coalesce(
+                  (SELECT jsonb_agg(e.key ORDER BY e.n) FROM json_each(t.genre_sources) WITH ORDINALITY e(key, value, n)
+                   WHERE json_typeof(e.value) = 'array' AND EXISTS (
+                     SELECT 1 FROM json_array_elements_text(e.value) v(x)
+                     WHERE lower(left(btrim(regexp_replace(v.x, '\s+', ' ', 'g')), 64)) = lower(g.name))),
+                  CASE WHEN tt.auto THEN '["unknown"]'::jsonb ELSE '["manual"]'::jsonb END)) src
+              FROM track_tags tt JOIN tags g ON g.id = tt.tag_id JOIN tracks t ON t.id = tt.track_id
+              WHERE g."group" = 'genre' AND (g.user_id IS NULL OR g.user_id = :u)
+              GROUP BY tt.track_id) m"""), {"u": user_id})).scalar_one()
 
 
 async def known_tracks(s: AsyncSession, track_ids: list[int]) -> list[int]:

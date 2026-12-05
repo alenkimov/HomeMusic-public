@@ -7,7 +7,7 @@ import { Button, ErrorState, Field, IconButton, Loading, PageHeader, Sheet } fro
 import { tracksWord } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { Link } from '../lib/router';
-import { UNTAGGED, filterWords, genreSourcesFor, selectionsChanged, setTagsData, useTags, type GenreSource, type Tag } from '../lib/tags';
+import { UNTAGGED, filterWords, genreSourcesFor, selectionsChanged, setTagsData, useGenreSources, useTags, type GenreSource, type Tag } from '../lib/tags';
 import { attempt, confirmDialog } from '../lib/ui';
 
 const GROUP_NOTE: Record<string, string> = {
@@ -26,7 +26,8 @@ export function TagsPage() {
   const [editing, setEditing] = useState<Tag | null>(null);
   const [busy, setBusy] = useState(false);
   const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
-  const origins = useMemo(() => genreSourcesFor(tags.genre_sources), [tags.genre_sources]);
+  const genreSources = useGenreSources();
+  const origins = useMemo(() => genreSourcesFor(genreSources), [genreSources]);
   const own = tags.groups.find((g) => g.id === 'own')?.tags ?? [];
 
   const create = async () => {

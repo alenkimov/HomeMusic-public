@@ -3,7 +3,8 @@ import { api, apiSessionSignal } from '../api/client';
 
 /** Tags of the library's tracks (hub `app/tags.py`): «Язык» and «Жанр» the Hub sets by itself, «Теги» are the
  * user's own. The whole of it — the tags and which song has which — is loaded once and kept here, so a list filters
- * itself without asking the Hub (`passes`), and a change shows everywhere at once. */
+ * itself without asking the Hub (`passes`), and a change shows everywhere at once. Where each genre of a track comes
+ * from is the larger part and loaded apart, only once something shows it (`useGenreSources`). */
 
 export interface Tag {
   id: number;
@@ -24,14 +25,16 @@ export interface TagsData {
   groups: TagGroup[];
   /** Hub track id -> the ids of its tags */
   map: Record<string, number[]>;
-  genre_sources: Record<string, TrackGenreSources>;
 }
+
+/** Hub track id -> its genre tags -> the sources that tell each */
+export type GenreSourcesData = Record<string, TrackGenreSources>;
 
 export type GenreSource = 'spotify' | 'file' | 'deezer' | 'yandex' | 'hitmoz' | 'lastfm' | 'manual' | 'unknown';
 export type TrackGenreSources = Record<number, GenreSource[]>;
 export const GENRE_SOURCES: readonly GenreSource[] = ['file', 'spotify', 'deezer', 'yandex', 'hitmoz', 'lastfm', 'manual', 'unknown'];
 
-export function genreSourcesFor(data: TagsData['genre_sources'], songIds?: readonly (string | null | undefined)[]) {
+export function genreSourcesFor(data: GenreSourcesData, songIds?: readonly (string | null | undefined)[]) {
   const byGenre = new Map<number, Set<GenreSource>>();
   const rows = songIds ? songIds.flatMap((id) => id && data[id] ? [data[id]] : []) : Object.values(data);
   for (const row of rows) {
@@ -50,7 +53,7 @@ interface State extends TagsData {
   byId: Map<number, Tag>;
 }
 
-const emptyState = (): State => ({ groups: [], map: {}, genre_sources: {}, loaded: false, byId: new Map() });
+const emptyState = (): State => ({ groups: [], map: {}, loaded: false, byId: new Map() });
 let state: State = emptyState();
 let loading: Promise<void> | null = null;
 const subs = new Set<() => void>();
@@ -60,8 +63,9 @@ const subscribe = (cb: () => void) => {
 };
 
 export function setTagsData(data: TagsData) {
-  state = { ...data, genre_sources: data.genre_sources ?? {}, loaded: true, byId: new Map(data.groups.flatMap((g) => g.tags.map((t) => [t.id, t] as const))) };
+  state = { groups: data.groups, map: data.map, loaded: true, byId: new Map(data.groups.flatMap((g) => g.tags.map((t) => [t.id, t] as const))) };
   subs.forEach((f) => f());
+  if (sources.loaded) void refreshSources(); // a tag put on or taken off by hand says where it comes from too
 }
 
 export function refreshTags(): Promise<void> {
@@ -78,11 +82,42 @@ export function refreshTags(): Promise<void> {
 export function resetTags() {
   state = emptyState();
   loading = null;
+  sources = { data: {}, loaded: false };
+  sourcesLoading = null;
   subs.forEach((f) => f());
 }
 
 export function refreshLoadedTags() {
   if (state.loaded) void refreshTags();
+  else if (sources.loaded) void refreshSources();
+}
+
+// --- where the genres come from: loaded only once something shows it -------------------------------------------
+
+let sources: { data: GenreSourcesData; loaded: boolean } = { data: {}, loaded: false };
+let sourcesLoading: Promise<void> | null = null;
+
+function refreshSources(): Promise<void> {
+  const session = apiSessionSignal();
+  sourcesLoading ??= api
+    .tagGenreSources()
+    .then((data) => {
+      if (session.aborted) return;
+      sources = { data, loaded: true };
+      subs.forEach((f) => f());
+    }, () => undefined)
+    .finally(() => {
+      if (!session.aborted) sourcesLoading = null;
+    });
+  return sourcesLoading;
+}
+
+/** Hub track id -> its genres -> their sources; empty until loaded (asked the first time it is used). */
+export function useGenreSources(): GenreSourcesData {
+  useEffect(() => {
+    if (!sources.loaded) void refreshSources();
+  }, []);
+  return useSyncExternalStore(subscribe, () => sources.data, () => sources.data);
 }
 
 export function useTags(): State {

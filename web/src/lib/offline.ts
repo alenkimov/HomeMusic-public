@@ -7,7 +7,7 @@ import { needsTrackFile } from './findFile';
 import type { ListenTrack } from './listen';
 import { hubFetch, hubReachable, onHubBack } from './reach';
 import { translatePrefs, type LyricsOut, type LyricsTranslation } from './lyrics';
-import { startupFact } from './startup';
+import { startupFacts } from './startup';
 import { setDeviceLyrics } from './trackLyrics';
 
 /** «Офлайн»: lists kept on the device — a playlist, «Любимое», a list of «Для вас» — so they play without the network.
@@ -165,6 +165,7 @@ export function initOffline(): Promise<void> {
       await reconcile();
     } catch (e) {
       console.warn('offline: what is kept could not be read', e);
+      startupFacts({ offline_failed: true });
     }
     emit();
     void refetchUnplayable();
@@ -265,6 +266,7 @@ const isFull = (e: unknown) => e instanceof DOMException && (e.name === 'QuotaEx
  * (or said not to fit) — so the page never says «on the device» of what is not. As the app opens, and when it is
  * looked at again after a while. */
 async function reconcile() {
+  const started = performance.now();
   const have = new Set((await (await caches.open(AUDIO)).keys()).map((r) => r.url));
   const gone = [...tracks.values()].filter((k) => !have.has(audioKey(k.ref)));
   for (const kept of gone) {
@@ -275,10 +277,11 @@ async function reconcile() {
   }
   lost += gone.length;
   const room = await navigator.storage?.estimate?.().catch(() => undefined);
-  startupFact('offline_kept', tracks.size);
-  startupFact('offline_lost', gone.length);
-  if (room?.usage != null) startupFact('offline_usage_mb', Math.round(room.usage / 2 ** 20));
-  if (room?.quota != null) startupFact('offline_quota_mb', Math.round(room.quota / 2 ** 20));
+  startupFacts({
+    offline_kept: tracks.size, offline_lost: gone.length, offline_checked_in: Math.round(performance.now() - started),
+    ...(room?.usage != null ? { offline_usage_mb: Math.round(room.usage / 2 ** 20) } : {}),
+    ...(room?.quota != null ? { offline_quota_mb: Math.round(room.quota / 2 ** 20) } : {}),
+  });
   if (gone.length) {
     console.warn(`offline: ${gone.length} kept tracks had no audio on the device any more: fetched again`);
     emit();

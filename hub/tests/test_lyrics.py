@@ -386,7 +386,7 @@ async def test_genre_sources_share_one_tag_and_respect_removal(env):
     data = (await client.get("/api/tags")).json()
     names = {t["name"]: str(t["id"]) for g in data["groups"] if g["id"] == "genre" for t in g["tags"]}
     assert set(names) == {"Dance Pop", "Legacy"}
-    provenance = data["genre_sources"][str(track_id)]
+    provenance = (await client.get("/api/tags/genre-sources")).json()[str(track_id)]
     assert set(provenance[names["Dance Pop"]]) == {"spotify", "file"}
     assert provenance[names["Legacy"]] == ["unknown"]
 
@@ -397,8 +397,8 @@ async def test_genre_sources_share_one_tag_and_respect_removal(env):
         track.genre_sources = {**track.genre_sources, "lastfm": ["dance pop"]}
         await s.flush()
         await tags.sync(s, [track_id])
-    data = (await client.get("/api/tags")).json()
-    assert data["genre_sources"][str(track_id)] == {names["Legacy"]: ["unknown"]}
+    sources = (await client.get("/api/tags/genre-sources")).json()
+    assert sources[str(track_id)] == {names["Legacy"]: ["unknown"]}
 
 
 async def test_tags_languages_genres_and_ones_own(env):
@@ -732,7 +732,11 @@ async def test_the_tags_unchanged_are_not_made_again(env):
     again = await client.get("/api/tags", headers={"If-None-Match": etag})
     assert again.status_code == 200 and again.headers["etag"] != etag
     assert own in again.json()["map"][str(track_id)]
-    async with session_scope() as s:  # the genre evidence of a track is a part of the version too
+    # where a track's genre comes from is asked apart, by its own version: evidence changed, the tags stay unchanged
+    sources = await client.get("/api/tags/genre-sources")
+    assert (await client.get("/api/tags/genre-sources", headers={"If-None-Match": sources.headers["etag"]})).status_code == 304
+    async with session_scope() as s:
         (await s.get(Track, track_id)).genre_sources = {"spotify": ["Shoegaze"], "lastfm": ["Shoegaze"]}
-    later = await client.get("/api/tags", headers={"If-None-Match": again.headers["etag"]})
-    assert later.status_code == 200 and set(later.json()["genre_sources"][str(track_id)].popitem()[1]) == {"spotify", "lastfm"}
+    assert (await client.get("/api/tags", headers={"If-None-Match": again.headers["etag"]})).status_code == 304
+    later = await client.get("/api/tags/genre-sources", headers={"If-None-Match": sources.headers["etag"]})
+    assert later.status_code == 200 and set(later.json()[str(track_id)].popitem()[1]) == {"spotify", "lastfm"}

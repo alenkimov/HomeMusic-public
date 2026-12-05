@@ -49,19 +49,23 @@ async function storeSizes(): Promise<Record<string, number>> {
 let extra: Record<string, number | boolean> = {};
 void workerSteps().then((sw) => { extra = { ...extra, ...sw }; });
 
-/** Something the app found as it opened, told with the steps (what is on the device: `lib/offline.ts`). */
-export function startupFact(name: string, value: number | boolean) {
-  extra = { ...extra, [name]: value };
+/** A line of its own in the Hub's log, beside the report (`/api/system/client-startup`). */
+function tell(steps: Record<string, number | boolean | string>) {
+  const json = JSON.stringify({ steps: { ...steps, build: __HM_BUILD__ }, slow: [] });
+  if (!navigator.sendBeacon?.('/api/system/client-startup', new Blob([json], { type: 'application/json' }))) {
+    void hubFetch('/api/system/client-startup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: json, credentials: 'include' }).catch(() => {});
+  }
+}
+
+/** What the app found as it opened, told with the steps (what is on the device: `lib/offline.ts`); found after the
+ * report was sent (a phone takes its time going through thousands of kept tracks), told in a line of its own. */
+export function startupFacts(facts: Record<string, number | boolean>) {
+  if (sent) tell(facts);
+  else extra = { ...extra, ...facts };
 }
 window.setTimeout(() => {
   const started = performance.now();
-  void storeSizes().then((sizes) => {
-    const body = { steps: { ...sizes, stores_counted_in: Math.round(performance.now() - started), build: __HM_BUILD__ }, slow: [] };
-    const json = JSON.stringify(body);
-    if (!navigator.sendBeacon?.('/api/system/client-startup', new Blob([json], { type: 'application/json' }))) {
-      void hubFetch('/api/system/client-startup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: json, credentials: 'include' }).catch(() => {});
-    }
-  });
+  void storeSizes().then((sizes) => tell({ ...sizes, stores_counted_in: Math.round(performance.now() - started) }));
 }, 1000);
 
 function report() {
