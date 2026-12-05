@@ -152,7 +152,7 @@ class Album(Base):
     upc: Mapped[str | None] = mapped_column(String(32))
     genre: Mapped[str | None] = mapped_column(String(128))
     cover_path: Mapped[str | None] = mapped_column(String(1024))  # relative to library/, cover.jpg in album dir
-    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -162,7 +162,7 @@ class AlbumName(Base):
     __table_args__ = (UniqueConstraint("album_id", "key", name="uq_album_names"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    album_id: Mapped[int] = mapped_column(ForeignKey("albums.id", ondelete="CASCADE"), index=True)
+    album_id: Mapped[int] = mapped_column(ForeignKey("albums.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(512))
     key: Mapped[str] = mapped_column(String(512))
     source: Mapped[str] = mapped_column(String(16), default="manual")
@@ -270,7 +270,7 @@ class Track(Base):
     # artists there. A track without a file is drawn from this; None — the catalog does not know the song
     catalog: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     # a listener put its name right (app/library/edits.py): the lists the catalog answers show this name then
     renamed_at: Mapped[datetime | None] = mapped_column(DateTime)
     # it has a cover of its own (`track_covers`); the key changes with the picture, for the caches of a page
@@ -299,6 +299,11 @@ class TrackCard(Base):
     """A track as every list shows it, kept (`app.library.cards`; migration 30a000000004 says how it is kept fresh)."""
 
     __tablename__ = "track_cards"
+    __table_args__ = (
+        Index("ix_track_cards_deps", "deps", postgresql_using="gin"),
+        Index("ix_track_cards_dirty", "track_id", postgresql_where=text("dirty")),
+        Index("ix_track_cards_valid_until", "valid_until", postgresql_where=text("valid_until IS NOT NULL")),
+    )
 
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
     card: Mapped[dict[str, Any]] = mapped_column(JSONB)
@@ -375,7 +380,7 @@ class TrackFileEvent(Base):
     # the main file before (`added` as the main one, `main`): its song — the ♥ of the track moves to the new one in
     # Navidrome once it has scanned it (`files.move_stars`); None once moved, or when there was none
     star_from: Mapped[str | None] = mapped_column(String(64))
-    download_item_id: Mapped[int | None] = mapped_column(ForeignKey("download_items.id", ondelete="SET NULL"))
+    download_item_id: Mapped[int | None] = mapped_column(ForeignKey("download_items.id", ondelete="SET NULL"), index=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
@@ -433,7 +438,7 @@ class DownloadItem(Base):
     # what the error is, for the page to tell by (not its words): `ERROR_KINDS`; none — whatever the words say
     error_kind: Mapped[str | None] = mapped_column(String(32))
     warnings: Mapped[list[Any]] = mapped_column(JSONB, default=list)
-    track_id: Mapped[int | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    track_id: Mapped[int | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"), index=True)
     # the transfer it was made for (the Hub's own download, not shown among the user's): its counts are read by it
     import_id: Mapped[int | None] = mapped_column(ForeignKey("imports.id", ondelete="SET NULL"), index=True)
     force: Mapped[bool] = mapped_column(Boolean, default=False)  # explicit re-download (new file next to locked one)
@@ -482,7 +487,7 @@ class Upload(Base):
     probed_tags_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     status: Mapped[str] = mapped_column(String(16), default="uploaded")  # uploaded/imported/failed/discarded
     error: Mapped[str | None] = mapped_column(Text)
-    track_id: Mapped[int | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    track_id: Mapped[int | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     # the picture of its sound and its length: by them it is told to be a recording the library has
     chroma: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
@@ -499,7 +504,7 @@ class Upgrade(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
-    item_id: Mapped[int | None] = mapped_column(ForeignKey("download_items.id", ondelete="SET NULL"))
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("download_items.id", ondelete="SET NULL"), index=True)
     state: Mapped[str] = mapped_column(String(16), default="queued")
     # what is looked for: "better" — a better file of the track; "identify" — whether the track is the catalog's
     # record `meta_json` (a download's meta of it), told by the sound of that record's file
@@ -516,7 +521,7 @@ class Upgrade(Base):
     was_kbps: Mapped[int | None] = mapped_column(Integer)
     # that file gone to the trash folder (`TrackFileEvent` «trashed»): heard beside the new one, and brought back
     # from there while it is kept
-    was_event_id: Mapped[int | None] = mapped_column(ForeignKey("track_file_events.id", ondelete="SET NULL"))
+    was_event_id: Mapped[int | None] = mapped_column(ForeignKey("track_file_events.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -710,7 +715,7 @@ class ImportCollection(Base):
     selected: Mapped[bool] = mapped_column(Boolean, default=True)
     cover_url: Mapped[str | None] = mapped_column(String(1024))
     # a playlist of the service: the Hub's playlist made of it, and the track ids it has already been given
-    playlist_id: Mapped[int | None] = mapped_column(ForeignKey("playlists.id", ondelete="SET NULL"))
+    playlist_id: Mapped[int | None] = mapped_column(ForeignKey("playlists.id", ondelete="SET NULL"), index=True)
     given: Mapped[list[Any]] = mapped_column(JSONB, default=list)
 
 
@@ -731,7 +736,7 @@ class ImportItem(Base):
     score: Mapped[float | None] = mapped_column(Float)
     # pending/waiting/queued/done/failed/not_found/skipped
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
-    track_id: Mapped[int | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"))
+    track_id: Mapped[int | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"), index=True)
     download_item_id: Mapped[int | None] = mapped_column(ForeignKey("download_items.id", ondelete="SET NULL"),
                                                          index=True)
 
@@ -875,7 +880,7 @@ class Mix(Base):
     kind: Mapped[str] = mapped_column(String(16), default="daily", server_default="daily")  # daily/weekly
     nd_playlist_id: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default="active")  # active/closed
-    batch_id: Mapped[int | None] = mapped_column(ForeignKey("download_batches.id", ondelete="SET NULL"))
+    batch_id: Mapped[int | None] = mapped_column(ForeignKey("download_batches.id", ondelete="SET NULL"), index=True)
     stats_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)  # generators, timings (the report)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
@@ -924,12 +929,12 @@ class WaveSession(Base):
     __table_args__ = (Index("ix_wave_sessions_user_created", "user_id", "created_at"),)
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     mode: Mapped[str] = mapped_column(String(16), default="normal")  # normal/favorites/discover, as a mix's
     seed_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # {ref|nd_song_id|artist_ref, title}: «по треку»
-    batch_id: Mapped[int | None] = mapped_column(ForeignKey("download_batches.id", ondelete="SET NULL"))
+    batch_id: Mapped[int | None] = mapped_column(ForeignKey("download_batches.id", ondelete="SET NULL"), index=True)
     state_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     # analytics: where the wave was started, by what client, the raw request; a session the
     # app made again after a 404 names the old one (`origin` "restart"). Never read by the wave itself.
@@ -950,7 +955,7 @@ class WaveItem(Base):
     __table_args__ = (UniqueConstraint("session_id", "ref", name="uq_wave_items_session_ref"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    session_id: Mapped[str] = mapped_column(ForeignKey("wave_sessions.id", ondelete="CASCADE"), index=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("wave_sessions.id", ondelete="CASCADE"))
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     first_handed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_handed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -978,7 +983,7 @@ class SmartSession(Base):
     __table_args__ = (Index("ix_smart_sessions_user_context", "user_id", "context", "created_at"),)
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     context: Mapped[str] = mapped_column(String(80))  # "liked" or "playlist:<Navidrome id>"
@@ -1000,7 +1005,7 @@ class SmartItem(Base):
     __table_args__ = (UniqueConstraint("session_id", "ref", name="uq_smart_items_session_ref"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    session_id: Mapped[str] = mapped_column(ForeignKey("smart_sessions.id", ondelete="CASCADE"), index=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("smart_sessions.id", ondelete="CASCADE"))
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     handed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     position: Mapped[int] = mapped_column(Integer)  # the order of hand-outs in the session, from 0
@@ -1027,7 +1032,7 @@ class SmartHidden(Base):
     __table_args__ = (UniqueConstraint("user_id", "context", "fingerprint", name="uq_smart_hidden"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     context: Mapped[str] = mapped_column(String(80))
     fingerprint: Mapped[str] = mapped_column(String(1024))
     ref: Mapped[str | None] = mapped_column(String(64))
@@ -1068,7 +1073,7 @@ class LyricsVariant(Base):
     digest: Mapped[str] = mapped_column(String(64))
     lines_json: Mapped[list[Any] | None] = mapped_column(JSONB)
     plain: Mapped[str | None] = mapped_column(Text)
-    parent_id: Mapped[int | None] = mapped_column(ForeignKey("lyrics_variants.id", ondelete="SET NULL"))
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("lyrics_variants.id", ondelete="SET NULL"), index=True)
     details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -1081,7 +1086,7 @@ class LyricsSourceRead(Base):
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
     source: Mapped[str] = mapped_column(String(16), primary_key=True)
     query_key: Mapped[str] = mapped_column(String(64))
-    variant_id: Mapped[int | None] = mapped_column(ForeignKey("lyrics_variants.id", ondelete="SET NULL"))
+    variant_id: Mapped[int | None] = mapped_column(ForeignKey("lyrics_variants.id", ondelete="SET NULL"), index=True)
     status: Mapped[str] = mapped_column(String(12))
     checked_at: Mapped[datetime] = mapped_column(DateTime)
 
@@ -1167,8 +1172,7 @@ class CoverVariant(Base):
     album's). The image lies on the Hub's disk (`data/covers/variants/<sha>.jpg`)."""
 
     __tablename__ = "cover_variants"
-    __table_args__ = (UniqueConstraint("subject_type", "subject_id", "sha", name="uq_cover_variant"),
-                      Index("ix_cover_variants_subject", "subject_type", "subject_id"))
+    __table_args__ = (UniqueConstraint("subject_type", "subject_id", "sha", name="uq_cover_variant"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     subject_type: Mapped[str] = mapped_column(String(8))  # album / track
@@ -1281,7 +1285,7 @@ class TagRemoved(Base):
     __tablename__ = "tags_removed"
 
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
-    tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class TagSelection(Base):
@@ -1306,7 +1310,6 @@ class ListenHistory(Base):
     __tablename__ = "listen_history"
     __table_args__ = (
         UniqueConstraint("user_id", "ts", "key", name="uq_listen_history"),
-        Index("ix_listen_history_user_ts", "user_id", "ts"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -1645,7 +1648,7 @@ class ArtistLink(Base):
     __tablename__ = "artist_links"
 
     low_id: Mapped[int] = mapped_column(ForeignKey("artists.id", ondelete="CASCADE"), primary_key=True)
-    high_id: Mapped[int] = mapped_column(ForeignKey("artists.id", ondelete="CASCADE"), primary_key=True)
+    high_id: Mapped[int] = mapped_column(ForeignKey("artists.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class ArtistApart(Base):
@@ -1654,7 +1657,7 @@ class ArtistApart(Base):
     __tablename__ = "artist_apart"
 
     low_id: Mapped[int] = mapped_column(ForeignKey("artists.id", ondelete="CASCADE"), primary_key=True)
-    high_id: Mapped[int] = mapped_column(ForeignKey("artists.id", ondelete="CASCADE"), primary_key=True)
+    high_id: Mapped[int] = mapped_column(ForeignKey("artists.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class TrackApart(Base):
@@ -1664,7 +1667,7 @@ class TrackApart(Base):
     __tablename__ = "track_apart"
 
     low_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
-    high_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    high_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class TrackIsrc(Base):
@@ -1686,7 +1689,7 @@ class TrackName(Base):
     __table_args__ = (UniqueConstraint("track_id", "key", name="uq_track_names"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(512))
     key: Mapped[str] = mapped_column(String(512))
     source: Mapped[str] = mapped_column(String(16), default="manual")
@@ -1715,3 +1718,13 @@ class SongTrack(Base):
     label: Mapped[str | None] = mapped_column(String(64))
     joined_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
+
+class RelayMessage(Base):
+    """A message too long for a NOTIFY, waiting for the other Hub process (`app.relay`, which reads and prunes it in
+    SQL by the server's clock: hence the one time kept with its zone)."""
+
+    __tablename__ = "relay_messages"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
