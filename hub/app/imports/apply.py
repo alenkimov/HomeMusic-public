@@ -175,6 +175,13 @@ async def queue_track(s: AsyncSession, imp: Import, it: ImportItem, kind: str, *
     if (track := await track_of(s, it, imp.user_id)) is not None:
         it.track_id = track.id
         meta["track_id"] = track.id
+        from app.library.tracks import has_file
+
+        if await has_file(s, track.id):
+            # the row's track has its file already (downloaded by hand, under names another catalog spells
+            # otherwise — «Edita Piekha» of Spotify is «Эдита Пьеха» here): nothing to download, nothing to wait for
+            it.status = "done"
+            return False
     qj: dict[str, Any] = {"query": q.model_dump(), "meta": meta, "import": {"id": imp.id, "item": it.id}}
     dl = await new_download(s, imp, qj, priority)
     it.download_item_id, it.status = dl.id, "queued"
@@ -225,9 +232,14 @@ async def refresh_items(s: AsyncSession, imp: Import) -> None:
     rows = (await s.execute(
         select(ImportItem, DownloadItem).join(DownloadItem, DownloadItem.id == ImportItem.download_item_id)
         .where(ImportItem.import_id == imp.id, ImportItem.status.in_(("queued", "failed"))))).all()
+    from app.library.tracks import has_file
+
     for it, dl in rows:
         if dl.status == "done":
             it.status, it.track_id = "done", dl.track_id or it.track_id
+        elif (it.track_id and dl.status not in ("searching", "downloading", "tagging", "importing")
+              and await has_file(s, it.track_id)):
+            it.status = "done"  # its track got its file another way (by hand, by another download): nothing waits
         elif dl.status in ("failed", "needs_review", "cancelled"):
             it.status = "failed"
         elif dl.status in ACTIVE_STATUSES:

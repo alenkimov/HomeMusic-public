@@ -33,7 +33,7 @@ from app.jobs.queue import enqueue, notify
 from app.library.files import main_of
 from app.library.importer import cleanup_dir
 from app.library.owned import ACTIVE_STATUSES, ORIGINS, find_owned, quiet
-from app.models import DownloadBatch, DownloadItem, Import, ImportCollection, Job, User
+from app.models import DownloadBatch, DownloadItem, Import, ImportCollection, Job, User, utcnow
 from app.providers.base import Candidate, TrackQuery, file_ref
 from app.services import svc
 
@@ -371,6 +371,11 @@ async def retry(item_id: int, body: RetryIn, user: User = Depends(current_user),
     if candidate is not None:
         query["selected_file"] = True
     payload: dict = {"item_id": item.id}
+    if candidate is None and await _owned_already(s, item):
+        await s.commit()
+        out = item_out(item)
+        bus.publish(user.id, "download", out.model_dump(mode="json"))
+        return out
     folder: Path | None = None
     try:
         if candidate and (query.get("meta") or {}).get("track_id"):
@@ -420,6 +425,23 @@ async def cancel(item_id: int, user: User = Depends(current_user), s: AsyncSessi
 RETRIABLE = ("failed", "needs_review", "cancelled")
 
 
+async def _owned_already(s: AsyncSession, item: DownloadItem) -> bool:
+    """A download asked again whose track got its file meanwhile (by hand, by another download): it is done, as its
+    job would find — not queued to be looked for once more. Its playlists and transfer are told."""
+    from app.imports.core import reconcile_filed
+    from app.library.tracks import has_file
+
+    track_id = (item.query_json or {}).get("meta", {}).get("track_id") or item.track_id
+    if item.force or not track_id or not await has_file(s, track_id):
+        return False
+    item.status, item.error, item.progress, item.track_id = "done", None, 1, track_id
+    item.warnings = ["Уже есть в библиотеке"]
+    item.log_json = [*(item.log_json or []), {"t": utcnow().isoformat(), "kind": "ok", "text": "Уже есть в библиотеке — скачивать не нужно"}]
+    await reconcile_filed(s, track_id=track_id)
+    return True
+
+
+
 async def _own_items(s: AsyncSession, user: User, ids: list[int]) -> list[DownloadItem]:
     out: list[DownloadItem] = []
     ids = list(dict.fromkeys(ids))
@@ -451,7 +473,11 @@ async def retry_many(body: DownloadIdsIn, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
     """«Повторить» for several downloads at once: each is looked for again, as with its own ↻."""
     items = [x for x in await _own_items(s, user, body.ids) if x.status in RETRIABLE]
+    owned = 0
     for item in items:
+        if await _owned_already(s, item):
+            owned += 1
+            continue
         query = dict(item.query_json or {})
         query.pop("attachment_file", None)
         query.pop("selected_file", None)
@@ -462,7 +488,7 @@ async def retry_many(body: DownloadIdsIn, user: User = Depends(current_user),
     notify()
     for item in items:
         bus.publish(user.id, "download", item_out(item).model_dump(mode="json"))
-    return {"queued": len(items)}
+    return {"queued": len(items) - owned}
 
 
 @router.post("/retry-group")

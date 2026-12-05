@@ -832,7 +832,8 @@ async def reconcile_filed(s: AsyncSession, *, track_id: int | None = None,
         update(DownloadItem).where(
             *filed, ImportItem.status.in_((*unresolved, "done")),
             DownloadItem.id == ImportItem.download_item_id, DownloadItem.import_id == ImportItem.import_id,
-            DownloadItem.status.in_(("failed", "needs_review")), ~DownloadItem.force, ~DownloadItem.hidden,
+            # one still waiting for its turn too: it is not to be shown as going to be looked for (its job finds it done)
+            DownloadItem.status.in_(("failed", "needs_review", "queued")), ~DownloadItem.force, ~DownloadItem.hidden,
             ~shared_with_other_track,
             (DownloadItem.track_id.is_(None) | (DownloadItem.track_id == ImportItem.track_id)),
         ).values(
