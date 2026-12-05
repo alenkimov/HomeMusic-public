@@ -1,11 +1,11 @@
-"""Typed favorite decisions, causal rollback, verified aliases and Navidrome reconciliation.
+"""Typed favorite decisions, causal rollback and verified aliases: the journal of a listener's ♥. «Любимое» is laid out
+of it in `app.favorites_liked`, Navidrome's stars are reconciled with it in `app.favorites_navidrome`.
 
 The journal is the source of own state. Imported stars remain display-only provenance.
 No scoring window is applied when folding state; consumers decide how old a contribution may be.
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
 import uuid
@@ -14,36 +14,26 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists
-from app.catalog.models import CATALOGS, CatalogTrack, split_ref
-from app.db import session_scope
-from app.events import bus
-from app.library import artists, catalog_tracks, presence
+from app.imports.row_tracks import unlike_refs
+from app.library import artists
 from app.library import tracks as registry
-from app.library.navidrome import SubsonicError
 from app.models import (
-    Album,
-    CatalogCache,
     FavoriteSubject,
     Import,
     ImportCollection,
     ImportItem,
-    NavidromeSync,
     PlayEvent,
-    PlaylistItem,
     Track,
     TrackFile,
-    TrackFileEvent,
     User,
-    naive,
     utcnow,
 )
-from app.play_events import FavoriteTarget
+from app.play_events import FavoriteTarget, event_time
+from app.song_ids import Ids
 
 log = logging.getLogger(__name__)
 ND_FIELDS = {"track": "nd_song_id", "album": "nd_album_id", "artist": "nd_artist_id"}
@@ -212,10 +202,10 @@ def fold(events: Iterable[PlayEvent], subjects: Iterable[FavoriteSubject] = (),
     Repeated states don't renew `since`. A rollback never becomes an independent opposite decision.
     Its target is checked as well as its id, so an unrelated object cannot be rolled back.
     """
-    return _fold(events, list(subjects), now)[0]
+    return fold_with_aliases(events, list(subjects), now)[0]
 
 
-def _fold(
+def fold_with_aliases(
     events: Iterable[PlayEvent], subjects: list[FavoriteSubject], now: datetime | None,
 ) -> tuple[dict[tuple[str, str], State], AliasIndex]:
     rows, index, active, roots, ordered, redundant = _decision_inputs(events, subjects, now)
@@ -264,12 +254,12 @@ async def snapshot(s: AsyncSession, user_id: int, now: datetime | None = None, *
     """The state of every like (`fold`). `only`: of one kind of thing ("artist", "album") — the kinds never share
     a name (`AliasIndex`), so theirs is the same state without reading the thousands of track likes."""
     now = now or utcnow()
-    events = await _favorite_events(s, user_id, now, only)
+    events = await favorite_events(s, user_id, now, only)
     # a track's names are the library's: the albums' and the artists' (all of their records) are not read for it
     return fold(events, await (_track_subjects(s, events) if only == "track" else subjects_of(s, events)), now)
 
 
-async def _favorite_events(s: AsyncSession, user_id: int, now: datetime, only: str | None = None) -> list[PlayEvent]:
+async def favorite_events(s: AsyncSession, user_id: int, now: datetime, only: str | None = None) -> list[PlayEvent]:
     q = select(PlayEvent).where(PlayEvent.user_id == user_id, PlayEvent.kind.in_(("like", "unlike")))
     q = q.where(PlayEvent.ts <= now)
     if only == "track":  # a track's like may be told without its kind
@@ -414,8 +404,6 @@ async def record(s: AsyncSession, user_id: int, target: FavoriteTarget, liked: b
                  operation: str | None = None, ts: datetime | None = None, client: str = "hub",
                  context: str | None = None, reverts_event_id: str | None = None,
                  mirror_pending: bool = False, normalize: bool = True, event_id: str | None = None) -> PlayEvent:
-    from app.plays import Ids, event_time
-
     target = target.model_copy()
     if target.target_type == "track":
         target.ref, target.nd_song_id = await Ids(s).complete(target.ref, target.nd_song_id)
@@ -458,7 +446,7 @@ async def command(s: AsyncSession, user: User, targets: list[FavoriteTarget], *,
                          for t in group}
             for t in group:
                 if typ == "track":
-                    from app.plays import Ids
+                    from app.song_ids import Ids
                     t.ref, t.nd_song_id = await Ids(s).complete(t.ref, t.nd_song_id)
                     await name_track(s, t)
             active = []
@@ -473,7 +461,7 @@ async def command(s: AsyncSession, user: User, targets: list[FavoriteTarget], *,
                 if previous:
                     events.append(previous)
                     continue  # Retried old commands must not undo a newer decision in Navidrome.
-                from app.plays import event_time
+                from app.play_events import event_time
                 at = event_time(ts or utcnow())
                 if states is None:
                     states = await snapshot(s, user.id)
@@ -508,7 +496,6 @@ async def command(s: AsyncSession, user: User, targets: list[FavoriteTarget], *,
 
 async def clear_pending(s: AsyncSession, user_id: int, ref: str):
     """♥ taken off a catalog track: an import that brought it as liked no longer downloads it for that."""
-    from app.imports.apply import unlike_refs
 
     await unlike_refs(s, user_id, [ref])
 
@@ -533,435 +520,9 @@ async def imported_targets(s: AsyncSession, user_id: int) -> set[tuple[str, str]
 # --- «Любимое» -------------------------------------------------------------------------------------------------
 
 
-async def _liked_track(s: AsyncSession, user_id: int, ref: str | None, nd_id: str | None,
-                       data: dict[str, Any] | None) -> int | None:
-    """The track a like names: by the Navidrome song of its file, else by its catalog ref — made of what the like
-    itself says of the song if the Hub has not met it (a like of a catalog track is a track with no file yet)."""
-
-    if nd_id:
-        track_id = (await s.execute(select(TrackFile.track_id).where(TrackFile.nd_song_id == nd_id).limit(1))
-                    ).scalar_one_or_none()
-        if track_id is not None:
-            return track_id
-    src, _, ident = (ref or "").partition(":")
-    if src not in CATALOGS or not ident:
-        return None
-    track = await registry.by_ref(s, ref)
-    if track is not None:
-        return track.id
-    data = data or {}
-    if not data.get("title"):  # an old like kept only the ref: what the Hub has cached of the catalog names it
-
-        keys = [f"listen:{ref}", f"mix:track:{ref}", *([f"dz:track:{ident}"] if src == "dz" else [])]
-        for row in (await s.execute(select(CatalogCache).where(CatalogCache.key.in_(keys)))).scalars():
-            data = {**((row.payload_json or {}).get("v") or {}), **data}
-    duration = data.get("duration_s") or data.get("duration")
-    # a like that says nothing of the song (an old one) is still a like: the track is named by its ref until the
-    # catalog is asked
-    return (await catalog_tracks.of_catalog(s, CatalogTrack(
-        ref=ref, source=src, id=ident, title=str(data.get("title") or ref), artist=str(data.get("artist") or ""),
-        album_title=data.get("album_title"), duration_s=int(duration) if isinstance(duration, (int, float)) else None,
-        artist_ref=data.get("artist_ref"), album_ref=data.get("album_ref"), cover_url=data.get("cover_url"),
-        cover_small_url=data.get("cover_small_url") or data.get("cover_url")), user_id=user_id)).id
-
-
-async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | None = None, *,
-                        preserve_import_id: int | None = None) -> bool:
-    """Make «Любимое» — the user's playlist of `kind` "liked" (app/playlists.py) — say what the journal says.
-
-    The journal of likes and unlikes stays what decides (the taste profile reads it, and it is what is reconciled
-    with Navidrome's stars); the playlist is the list it comes to: the tracks the user likes now, the newest like
-    on top, each with the day it was liked. A track an import brought as liked is in it too, and so is a song
-    starred in Navidrome (`starred`: its starred songs as it gives them, when it was asked) — unless the user has
-    since said otherwise. A liked track the library has no file of is a track like any other: it has its place,
-    its date and its tags — one the catalog does not know too (`tracks.by_name`). Navidrome not asked (`starred` None): what the playlist has and nobody unliked stays.
-    Returns whether the playlist changed."""
-    from app.imports.apply import track_of
-
-    p = await playlists.liked(s, user_id)
-    inputs = await _liked_inputs(s, user_id, starred)
-    if preserve_import_id is None and p.projected_from == inputs:
-        return False  # made from these very inputs already
-    p.projected_from = inputs
-
-    want: dict[int, datetime] = {}
-    bootstrapped: set[int] = set()
-    decided: set[str] = set()  # what the user has decided about themself: an import or a star does not overrule it
-    states = list((await snapshot(s, user_id, only="track")).values())
-    for st in states:
-        decided.update(st.aliases)
-        if not st.liked:
-            continue
-        # the journal names the track itself where an event knew it; else it is found, or made, by what it was called
-        track_id = next((int(a[2:]) for a in st.aliases if a.startswith("t:")), None)
-        if track_id is None:
-            track_id = await _liked_track(s, user_id, st.ref, st.nd_id, st.data)
-        if track_id is not None and track_id not in want:
-            want[track_id] = st.since or st.event.ts
-            if st.event.client == "navidrome" and st.event.context == "favorite:bootstrap":
-                bootstrapped.add(track_id)
-    # the imports' liked rows: what is needed of them, not the whole of each (its service record) — a row whose track
-    # is known is that track; only one that is not is gone through as a row (`track_of`, which may name it)
-    rows = (await s.execute(
-        select(ImportItem.id, ImportItem.track_id, ImportItem.ref, ImportItem.import_id,
-               ImportItem.raw_json["liked_at"].as_string(), Import.created_at)
-        .join(ImportCollection, ImportCollection.id == ImportItem.collection_id)
-        .join(Import, Import.id == ImportItem.import_id)
-        .where(Import.user_id == user_id, ImportCollection.kind == "likes", ImportCollection.selected.is_(True),
-               ImportItem.status.not_in(("skipped", "pending")))
-        .order_by(ImportItem.import_id, ImportItem.position))).all()
-    known = sorted({r[1] for r in rows if r[1]})
-    songs_of: dict[int, str | None] = {}
-    for k in range(0, len(known), 500):
-        songs_of.update((await s.execute(select(Track.id, Track.nd_song_id).where(Track.id.in_(known[k:k + 500])))).all())
-    unnamed = [r[0] for r in rows if r[1] not in songs_of]
-    whole = {it.id: it for k in range(0, len(unnamed), 500)
-             for it in (await s.execute(select(ImportItem).where(ImportItem.id.in_(unnamed[k:k + 500])))).scalars()}
-    for position, (item_id, item_track, item_ref, import_id, liked_at, imported_at) in enumerate(rows):
-        if item_ref and f"ref:{item_ref}" in decided and item_track not in bootstrapped:
-            continue
-        if item_track in songs_of:
-            track_id, song = item_track, songs_of[item_track]
-        else:
-            track = await track_of(s, whole[item_id], user_id)
-            if track is None:
-                continue
-            whole[item_id].track_id = track.id
-            track_id, song = track.id, track.nd_song_id
-        if track_id not in bootstrapped and (track_id in want or f"t:{track_id}" in decided
-                                             or (song and f"nd:{song}" in decided)):
-            continue
-        # The transfer can know when a song was liked before Navidrome first mirrored its star.
-        # Use that date for a bootstrap observation; an actual like or unlike still takes precedence.
-        at = naive(parse_time(liked_at)) or imported_at - timedelta(seconds=position)
-        want[track_id] = min(want[track_id], at) if track_id in bootstrapped else at
-        if import_id == preserve_import_id:
-            await record(s, user_id, FavoriteTarget(track_id=track_id), True, ts=min(at, utcnow()), normalize=False,
-                         context="import", operation=f"import:{import_id}:liked:{track_id}",
-                         mirror_pending=not song)
-    # the playlist as it is: its rows, not their tracks
-    have = list((await s.execute(select(PlaylistItem).where(PlaylistItem.playlist_id == p.id)
-                                 .order_by(PlaylistItem.position, PlaylistItem.id))).scalars())
-    for item in have:
-        if item.track_id in bootstrapped:
-            # Discovery of a mirrored star does not change an established date in «Любимое».
-            want[item.track_id] = item.added_at
-    if starred is not None:
-        songs = {str(x["id"]): parse_time(x.get("starred")) for x in starred if x.get("id")}
-        ids = list(songs)
-        for k in range(0, len(ids), 500):
-            for song, track_id in (await s.execute(select(TrackFile.nd_song_id, TrackFile.track_id).where(
-                    TrackFile.nd_song_id.in_(ids[k:k + 500])))).all():
-                if f"nd:{song}" not in decided:
-                    want.setdefault(track_id, songs[song] or utcnow())
-    else:
-        unliked = {a for st in states if not st.liked for a in st.aliases}
-        names = {t: (r, n) for t, r, n in (await s.execute(select(Track.id, Track.ref, Track.nd_song_id)
-                                                           .where(Track.id.in_({i.track_id for i in have})))).all()}
-        for item in have:
-            ref, song = names.get(item.track_id, (None, None))
-            if not {f"ref:{ref}" if ref else "", f"nd:{song}" if song else ""} & unliked:
-                want.setdefault(item.track_id, item.added_at)
-    order = sorted(want, key=lambda t: (want[t], t), reverse=True)
-
-    if [i.track_id for i in have] == order and all(i.added_at == want[i.track_id] for i in have):
-        return False
-    kept: dict[int, PlaylistItem] = {}
-    for item in have:
-        if item.track_id in want and item.track_id not in kept:
-            kept[item.track_id] = item
-        else:
-            await s.delete(item)
-    for position, track_id in enumerate(order):
-        item = kept.get(track_id)
-        if item is None:
-            s.add(PlaylistItem(playlist_id=p.id, track_id=track_id, position=position, added_at=want[track_id]))
-        else:
-            item.position, item.added_at = position, want[track_id]
-    p.updated_at = utcnow()
-    await s.flush()
-    return True
-
-
-async def _liked_inputs(s: AsyncSession, user_id: int, starred: list[dict] | None) -> str:
-    """What «Любимое» is made of (`project_liked`), told in a few aggregate queries: the journal of likes as it
-    stands now, the liked rows of the imports (they change in place as a transfer matches and fetches them), the
-    library's tracks and files (a liked name comes to be a track, a file to have its Navidrome song), the verified
-    names and Navidrome's stars as given. The same answer: the same list — reading «Любимое» does not make it anew,
-    which took a second and a half of a 4000 tracks' list on every read."""
-    from sqlalchemy import Text, func, literal_column
-    from sqlalchemy.dialects.postgresql import aggregate_order_by
-
-
-    now = utcnow()
-    likes = (await s.execute(select(func.max(PlayEvent.id), func.count()).where(
-        PlayEvent.user_id == user_id, PlayEvent.kind.in_(("like", "unlike")), PlayEvent.ts <= now))).one()
-    row = func.concat_ws(":", ImportItem.id, ImportItem.track_id, ImportItem.status, ImportItem.ref, ImportItem.match)
-    imported = (await s.execute(
-        select(func.md5(func.string_agg(row, aggregate_order_by(literal_column("','"), ImportItem.id))))
-        .join(ImportCollection, ImportCollection.id == ImportItem.collection_id)
-        .join(Import, Import.id == ImportItem.import_id)
-        .where(Import.user_id == user_id, ImportCollection.kind == "likes", ImportCollection.selected.is_(True)))).scalar()
-    tracks = (await s.execute(select(func.max(Track.id), func.count()))).one()
-    # Include each binding's identity so relinks invalidate the projection even when counts stay the same.
-    binding = func.row(TrackFile.id, TrackFile.track_id, TrackFile.nd_song_id, TrackFile.main).cast(Text)
-    files = (await s.execute(select(func.bit_xor(func.hashtextextended(binding, 0))))).scalar_one()
-    subjects = (await s.execute(select(func.max(FavoriteSubject.id), func.count()))).one()
-    stars = None if starred is None else sorted((str(x.get("id")), str(x.get("starred"))) for x in starred if x.get("id"))
-    said = repr((tuple(likes), imported, tuple(tracks), files, tuple(subjects), stars))
-    return hashlib.sha256(said.encode()).hexdigest()
-
-
 def parse_time(value: Any) -> datetime | None:
     try:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         return dt.astimezone(UTC).replace(tzinfo=None) if dt.tzinfo else dt
     except (ValueError, TypeError):
         return None
-
-
-async def confirmed_unstars(nd, missing: Iterable[tuple[str, str]]) -> set[tuple[str, str]]:
-    """Only a successful lookup of the very same object can confirm an unstar."""
-    return {target for target, starred in (await _checked_stars(nd, missing)).items() if not starred}
-
-
-async def _checked_stars(nd, targets: Iterable[tuple[str, str]]) -> dict[tuple[str, str], bool]:
-    """Return no state for timed-out, missing, or malformed individual lookups."""
-
-    methods = {"track": nd.get_song, "album": nd.get_album, "artist": nd.get_artist}
-    limit = asyncio.Semaphore(8)
-    observed: dict[tuple[str, str], bool] = {}
-
-    async def check(typ: str, nd_id: str) -> None:
-        async with limit:
-            try:
-                obj = await methods[typ](nd_id)
-            except (httpx.HTTPError, SubsonicError, ValueError, TypeError):
-                return
-        if isinstance(obj, dict) and obj.get("id") == nd_id:
-            star = obj.get("starred")
-            if star is None or isinstance(star, str):
-                observed[(typ, nd_id)] = bool(star)
-
-    try:
-        async with asyncio.timeout(8):
-            await asyncio.gather(*(check(typ, nd_id) for typ, nd_id in set(targets)))
-    except TimeoutError:
-        pass  # pending lookups have supplied no evidence
-    return observed
-
-
-async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | None = None, nd=None) -> int:
-    """Read a successful getStarred2 snapshot and confirm missing likes separately."""
-    now = now or utcnow()
-    if not isinstance(body, dict) or any(k in body and not isinstance(body[k], list) for k in ND_LISTS.values()):
-        raise ValueError("incomplete starred2 snapshot")
-    if any(not isinstance(obj, dict) or not obj.get("id") for name in ND_LISTS.values() for obj in body.get(name, [])):
-        raise ValueError("incomplete starred2 object")
-    events = await _favorite_events(s, user.id, now)
-    provenance = await imported_targets(s, user.id)
-    # Old imports did not persist verified ND album/artist ids. Unknown objects of such
-    # a type are quarantined until verified enrichment or a real own decision, never guessed.
-    subjects = await subjects_of(s, events, songs=[str(x["id"]) for x in body.get("song", [])])
-    # The journal and Navidrome must share the same identity map, including names from older events.
-    before, index = _fold(events, subjects, now)
-    verified_refs = {(x.target_type, f"ref:{x.ref}") for x in subjects if x.ref and x.nd_id}
-    legacy_types = {typ for typ, key in provenance if typ != "track" and key.startswith("ref:") and
-                    not any(index.root((typ, key)) == index.root(verified) for verified in verified_refs)}
-    imported = {index.root(k) for k in provenance}
-    have: dict[tuple[str, str], FavoriteTarget] = {}
-    dates = {}
-    for typ, list_name in ND_LISTS.items():
-        for obj in body.get(list_name, []):
-            target = FavoriteTarget(target_type=typ, **{ND_FIELDS[typ]: str(obj["id"])},
-                                    target_data={k: obj[k] for k in ("name", "artist", "title", "duration") if k in obj})
-            key = index.key(target)
-            have[key], dates[key] = target, parse_time(obj.get("starred"))
-            if typ != "track":  # a track's names are the library's: nothing of it is kept (`remember`)
-                await remember(s, target)
-
-    dropped = [(key, st) for key, st in before.items() if st.liked and st.nd_id and key not in have
-               and not st.event.mirror_pending and now - st.received_at >= GRACE]
-    confirmed: set[tuple[str, str]] = set()
-    if dropped and nd is not None:
-        file_targets: dict[tuple[str, str], set[str]] = {}
-        for subject in subjects:
-            if subject.target_type == "track":
-                key = index.root(("track", subject.canonical_key))
-                file_targets.setdefault(key, set()).update(a[3:] for a in subject.aliases if a.startswith("nd:"))
-        moving = {index.root(("track", f"t:{track_id}")) for track_id in (
-            await s.scalars(select(TrackFileEvent.track_id).where(TrackFileEvent.star_from.is_not(None)).distinct())
-        )}
-        candidates = {key: {(st.target_type, nd_id) for nd_id in file_targets.get(key) or {st.nd_id}}
-                      for key, st in dropped if key not in moving and (key not in file_targets or file_targets[key])}
-        off = await presence.away(s, (nd_id for targets in candidates.values()
-                                      for typ, nd_id in targets if typ == "track"))
-        candidates = {key: targets for key, targets in candidates.items() if
-                      not any(typ == "track" and nd_id in off for typ, nd_id in targets)}
-        liked = sum(1 for st in before.values() if st.liked)
-        if presence.mass(len(candidates), liked):
-            log.warning("favorites of %s: %s of %s likes gone from Navidrome at once: none unliked",
-                        user.id, len(candidates), liked)
-        elif candidates:
-            unstarred = await confirmed_unstars(nd, set().union(*candidates.values()))
-            confirmed = {key for key, targets in candidates.items() if targets <= unstarred}
-    changed = 0
-    for key in sorted(before.keys() | have.keys()):
-        state, target = before.get(key), have.get(key)
-        if state and state.liked and target is None and not state.event.mirror_pending and key not in confirmed:
-            continue
-        if state and state.event.mirror_pending:
-            # A failed own delivery is retried, never interpreted as an outside unstar.
-            if nd is not None and state.nd_id:
-                typ, nd_id = state.target_type, state.nd_id
-                if not (state.liked and target and getattr(target, ND_FIELDS[typ]) == nd_id):
-                    await (nd.star if state.liked else nd.unstar)(**{ND_LISTS[typ] + "_ids": [nd_id]})
-                    observed = await _checked_stars(nd, [(typ, nd_id)])
-                    if observed.get((typ, nd_id)) is not state.liked:
-                        continue
-                state.event.mirror_pending = False
-            continue
-        if state and now - state.received_at < GRACE:
-            continue
-        if target and state is None and (key in imported or key[0] in legacy_types):
-            continue
-        if state is None and target:
-            at = min(dates.get(key) or now, now)
-            await record(s, user.id, target, True, ts=at, normalize=False,
-                         operation=f"ndbaseline:{key}", client="navidrome", context="favorite:bootstrap")
-            changed += 1
-        elif state and bool(target) != state.liked and state.nd_id:
-            # A known unstar is not overwritten by the same stale baseline on restart.
-            at = dates.get(key) if target else now
-            if target and (at is None or at <= state.event.ts):
-                continue  # A pre-existing ND star cannot resurrect a known own unlike.
-            at = at if at and state.event.ts < at <= now else now
-            await record(s, user.id, target or target_of(state), bool(target), ts=at, normalize=False,
-                         operation=f"ndsync:{state.event.event_id}:{int(bool(target))}", client="navidrome",
-                         context="favorite:reconcile")
-            changed += 1
-    sync = await s.get(NavidromeSync, user.id)
-    if sync is None:
-        sync = NavidromeSync(user_id=user.id, last_scrobble_id=0)
-        s.add(sync)
-    sync.favorites_synced_at = now
-    sync.favorites_bootstrapped_at = sync.favorites_bootstrapped_at or now
-    return changed
-
-
-async def deliver_pending(s: AsyncSession) -> None:
-    """Tracks liked when the library had no file of them, that have one now: their songs get the ♥ in Navidrome,
-    for the apps that talk to it. Called when a library scan has found new files."""
-    from app.auth import user_navidrome
-
-    users = (await s.execute(select(PlayEvent.user_id).where(
-        PlayEvent.kind == "like", PlayEvent.mirror_pending.is_(True)).distinct())).scalars().all()
-    for user_id in users:
-        ready = [st for st in (await snapshot(s, user_id)).values()
-                 if st.target_type == "track" and st.liked and st.event.mirror_pending and st.nd_id]
-        user = await s.get(User, user_id) if ready else None
-        if user is None:
-            continue
-        nd = user_navidrome(user)
-        try:
-            ids = list(dict.fromkeys(st.nd_id for st in ready))
-            for k in range(0, len(ids), 200):
-                await nd.star(song_ids=ids[k:k + 200])
-            listed = {str(row["id"]) for row in (await nd.get_starred2()).get("song", []) if row.get("id")}
-            omitted = set(ids) - listed
-            if omitted:
-                checked = await _checked_stars(nd, (("track", nd_id) for nd_id in omitted))
-                listed.update(nd_id for (_, nd_id), starred in checked.items() if starred)
-        except Exception as e:  # the next scan, or the next look at Navidrome's stars, delivers them
-            log.warning("♥ of user %s not delivered to Navidrome: %r", user_id, e)
-            continue
-        finally:
-            await nd.aclose()
-        delivered = [st for st in ready if st.nd_id in listed]
-        for st in delivered:
-            st.event.mirror_pending = False
-        if delivered:
-            bus.publish(user_id, "library", {"kind": "starred", "song_ids": [st.nd_id for st in delivered]})
-    await s.flush()
-
-
-async def sync_user(user: User) -> int:
-    from app.auth import user_navidrome
-
-    nd = user_navidrome(user)
-    try:
-        body = await nd.get_starred2()
-        async with session_scope() as s:
-            await enrich_pending_subjects(s, nd)
-            await recover_import_subjects(s, user.id, body, nd)
-            return await reconcile(s, user, body, nd=nd)
-    finally:
-        await nd.aclose()
-
-
-async def enrich_pending_subjects(s: AsyncSession, nd) -> None:
-    """Verified late binding of catalog album/artist decisions when their library objects arrive."""
-
-    rows = list((await s.execute(select(FavoriteSubject).where(FavoriteSubject.nd_id.is_(None),
-                    FavoriteSubject.target_type.in_(("album", "artist"))))).scalars())
-    for row in rows:
-        try:
-            nd_id = None
-            if row.target_type == "album" and row.ref:
-                src, id_ = split_ref(row.ref)
-                if src != "dz":
-                    continue
-                song = (await s.execute(select(Track.nd_song_id).join(Album, Album.id == Track.album_id).where(
-                    Album.deezer_album_id == id_, Track.nd_song_id.is_not(None)).limit(1))).scalar_one_or_none()
-                if song:
-                    nd_id = (await nd.get_song(song)).get("albumId")
-            elif name := (row.data or {}).get("name"):
-                nd_id = await nd_artist_id(s, nd, name, row.ref)
-            if nd_id:
-                await remember(s, FavoriteTarget(target_type=row.target_type, ref=row.ref,
-                    **{ND_FIELDS[row.target_type]: nd_id}, target_data=row.data))
-        except Exception as exc:
-            log.info("favorite subject %s/%s deferred: %r", row.target_type, row.ref, exc)
-
-
-async def recover_import_subjects(s: AsyncSession, user_id: int, body: dict, nd) -> None:
-    """Recover legacy import provenance through verified ND responses, never a guessed song-derived id."""
-
-    rows = (await s.execute(select(Import, ImportItem, ImportCollection.kind).join(
-        ImportItem, ImportItem.import_id == Import.id).join(ImportCollection,
-        ImportCollection.id == ImportItem.collection_id).where(Import.user_id == user_id,
-        ImportCollection.selected.is_(True), ImportCollection.kind.in_(("albums", "artists")),
-        ImportItem.ref.is_not(None)))).all()
-    subjects = list((await s.execute(select(FavoriteSubject))).scalars())
-    verified = {(x.target_type, x.ref) for x in subjects if x.ref and x.nd_id}
-    for imp, item, kind in rows:
-        typ = "album" if kind == "albums" else "artist"
-        if (typ, item.ref) in verified:
-            continue
-        nd_id = None
-        try:
-            if typ == "album":
-                src, catalog_id = split_ref(item.ref)
-                if src != "dz":
-                    continue
-                song = (await s.execute(select(Track.nd_song_id).join(Album, Album.id == Track.album_id).where(
-                    Album.deezer_album_id == catalog_id, Track.nd_song_id.is_not(None)).limit(1))).scalar_one_or_none()
-                if song:
-                    nd_id = (await nd.get_song(song)).get("albumId")
-            else:
-                name = (item.raw_json or {}).get("name")
-                if not name:
-                    continue
-                nd_id = await nd_artist_id(s, nd, name, item.ref)
-            if not nd_id:
-                continue
-            await remember(s, FavoriteTarget(target_type=typ, ref=item.ref, **{ND_FIELDS[typ]: nd_id},
-                                              target_data=item.raw_json))
-            verified.add((typ, item.ref))
-            # A verified relationship is metadata even when the imported star has already been removed.
-            if any(obj.get("id") == nd_id for obj in body.get(ND_LISTS[typ], [])):
-                opt = "liked_album_ids" if typ == "album" else "liked_artist_ids"
-                opts = imp.options_json or {}
-                imp.options_json = {**opts, opt: list(dict.fromkeys([*(opts.get(opt) or []), nd_id]))}
-        except Exception as exc:
-            log.info("favorite import metadata %s/%s deferred: %r", typ, item.ref, exc)

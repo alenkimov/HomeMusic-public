@@ -38,7 +38,7 @@ async def test_a_transfer_row_whose_track_has_its_file_is_done_not_downloaded(en
     """Spotify spells «Edita Piekha», the library «Эдита Пьеха»: the row is the library's track (`track_of`), which
     has its file — nothing is downloaded, the row is done."""
     from app.db import session_scope
-    from app.imports import apply
+    from app.imports import apply, row_tracks
     from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
 
     track_id = await add_track("Эдита Пьеха", "Я шагаю по Москве", "nd-moscow-2")
@@ -46,8 +46,8 @@ async def test_a_transfer_row_whose_track_has_its_file_is_done_not_downloaded(en
     async def the_track(s, it, user_id):
         return await s.get(Track, track_id)
 
-    monkeypatch.setattr(apply, "track_of", the_track)
-    monkeypatch.setattr(apply, "_import_catalog", lambda it: _none())
+    monkeypatch.setattr(row_tracks, "track_of", the_track)
+    monkeypatch.setattr(row_tracks, "catalog_of", lambda it: _none())
     async with session_scope() as s:
         user = (await s.execute(select(User).limit(1))).scalar_one()
         imp = Import(user_id=user.id, source="spotify", method="profile", status="running", mode="full")

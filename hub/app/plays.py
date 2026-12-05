@@ -25,118 +25,35 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playback_queue
+from app import favorites_navidrome, playback_queue
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.db import session_scope
+from app.favorites import clear_pending, remember, snapshot
 from app.library import artists, catalog_tracks
 from app.library import tracks as registry
 from app.library.navidrome import NavidromeHistory
 from app.models import (
     CatalogCache,
     Dislike,
-    DownloadItem,
-    ImportItem,
     NavidromeSync,
     PlayEvent,
     Track,
     User,
     utcnow,
 )
-from app.play_events import FavoriteTarget, PlayEventIn
+from app.play_events import FavoriteTarget, PlayEventIn, event_time
 from app.security import decrypt
+from app.song_ids import Ids
 
 log = logging.getLogger(__name__)
 
 PLAY_KINDS = ("start", "skip", "finish")
 DEDUP_WINDOW = timedelta(minutes=5)
-MAX_FUTURE = timedelta(hours=1)  # a client clock this far ahead is wrong: the event gets the time it came in
 SYNC_EVERY_S = 3600
 FIRST_SYNC_DELAY_S = 120
 
 
 # --- ids -----------------------------------------------------------------------------------------------------
-
-
-async def _song_of_ref(s: AsyncSession, ref: str) -> str | None:
-    """The Navidrome song of a catalog track the library has."""
-    nd = (await s.execute(select(Track.nd_song_id).where(Track.ref == ref))).scalar_one_or_none()
-    if nd:
-        return nd
-    # the download (any ref: hitmoz, a provider's file) or the import row that brought the file in
-    by_download = (select(Track.nd_song_id).join(DownloadItem, DownloadItem.track_id == Track.id)
-                   .where(DownloadItem.query_json["meta"]["track_ref"].as_string() == ref,
-                          Track.nd_song_id.is_not(None)).order_by(DownloadItem.id.desc()).limit(1))
-    nd = (await s.execute(by_download)).scalar_one_or_none()
-    if nd:
-        return nd
-    by_import = (select(Track.nd_song_id).join(ImportItem, ImportItem.track_id == Track.id)
-                 .where(ImportItem.ref == ref, Track.nd_song_id.is_not(None)).order_by(ImportItem.id.desc()).limit(1))
-    return (await s.execute(by_import)).scalar_one_or_none()
-
-
-async def _ref_of_song(s: AsyncSession, nd_song_id: str) -> str | None:
-    """The catalog track of a library song."""
-    t = (await s.execute(select(Track).where(Track.nd_song_id == nd_song_id).order_by(Track.id.desc()).limit(1))
-         ).scalar_one_or_none()
-    if t is None:
-        return None
-    if t.ref:
-        return t.ref
-    ref = (await s.execute(
-        select(DownloadItem.query_json["meta"]["track_ref"].as_string())
-        .where(DownloadItem.track_id == t.id,
-               DownloadItem.query_json["meta"]["track_ref"].as_string().is_not(None))
-        .order_by(DownloadItem.id.desc()).limit(1))).scalar_one_or_none()
-    if ref:
-        return str(ref)
-    return (await s.execute(select(ImportItem.ref).where(ImportItem.track_id == t.id, ImportItem.ref.is_not(None))
-                            .order_by(ImportItem.id.desc()).limit(1))).scalar_one_or_none()
-
-
-@dataclass
-class Ids:
-    """Fills in `ref` ↔ `nd_song_id` (cached for one batch)."""
-
-    s: AsyncSession
-    _songs: dict[str, str | None] = field(default_factory=dict)
-    _refs: dict[str, str | None] = field(default_factory=dict)
-
-    async def prime(self, pairs: Iterable[tuple[str | None, str | None]]) -> None:
-        """Complete old partial events in batches, never one SQL query per historical event."""
-        pairs = list(pairs)
-        refs = {r for r, nd in pairs if r and not nd}
-        songs = {nd for r, nd in pairs if nd and not r}
-        self._songs.update({r: None for r in refs})
-        self._refs.update({nd: None for nd in songs})
-        # Prefer the newest local row, just like the single-target path.
-        for tr in (await self.s.execute(select(Track).where(
-            or_(Track.nd_song_id.in_(songs), Track.ref.in_(refs))).order_by(Track.id.desc()))).scalars():
-            ref = tr.ref
-            if ref in refs and tr.nd_song_id and not self._songs[ref]:
-                self._songs[ref] = tr.nd_song_id
-            if tr.nd_song_id in songs and ref and not self._refs[tr.nd_song_id]:
-                self._refs[tr.nd_song_id] = ref
-        for model, column in ((DownloadItem, DownloadItem.query_json["meta"]["track_ref"].as_string()),
-                              (ImportItem, ImportItem.ref)):
-            rows = (await self.s.execute(select(column, Track.nd_song_id).join(Track, model.track_id == Track.id)
-                .where(or_(column.in_(refs), Track.nd_song_id.in_(songs)), Track.nd_song_id.is_not(None))
-                .order_by(model.id.desc()))).all()
-            for ref, nd in rows:
-                if ref in refs and not self._songs[ref]:
-                    self._songs[ref] = nd
-                if nd in songs and ref and not self._refs[nd]:
-                    self._refs[nd] = ref
-
-    async def complete(self, ref: str | None, nd_song_id: str | None) -> tuple[str | None, str | None]:
-        if ref and not nd_song_id:
-            if ref not in self._songs:
-                self._songs[ref] = await _song_of_ref(self.s, ref)
-            nd_song_id = self._songs[ref]
-        elif nd_song_id and not ref:
-            if nd_song_id not in self._refs:
-                self._refs[nd_song_id] = await _ref_of_song(self.s, nd_song_id)
-            ref = self._refs[nd_song_id]
-        return ref, nd_song_id
 
 
 # --- events --------------------------------------------------------------------------------------------------
@@ -161,18 +78,6 @@ async def attach_tracks(s: AsyncSession, user_id: int | None = None) -> int:
 
     sql = ATTACH_TRACKS + (" AND user_id = :user_id" if user_id is not None else "")
     return (await s.execute(text(sql), {"user_id": user_id} if user_id is not None else {})).rowcount or 0
-
-
-def event_time(ts: datetime, now: datetime | None = None) -> datetime:
-    """UTC without tzinfo; an obviously wrong clock is corrected, with a three-calendar-year intake window."""
-    now = now or utcnow()
-    if ts.tzinfo is not None:
-        ts = ts.astimezone(UTC).replace(tzinfo=None)
-    try:
-        cutoff = now.replace(year=now.year - 3)
-    except ValueError:  # February 29 in a non-leap target year
-        cutoff = now.replace(year=now.year - 3, day=28)
-    return now if ts > now + MAX_FUTURE or ts < cutoff else ts
 
 
 def dislike_source(client: str) -> str:
@@ -287,7 +192,6 @@ async def record_events(s: AsyncSession, user_id: int, raw: Iterable[Any], now: 
         causal_batch = (await s.execute(select(PlayEvent.id).where(
             PlayEvent.user_id == user_id, PlayEvent.reverts_event_id.in_(ids)).limit(1))).first() is not None
     if causal_batch:
-        from app.favorites import snapshot
         before_favorites = await snapshot(s, user_id, now)
     fill = Ids(s)
     # an event that names its track by the Hub's id: what else the track is called is read from the library
@@ -322,8 +226,6 @@ async def record_events(s: AsyncSession, user_id: int, raw: Iterable[Any], now: 
             finished = await playback_queue.finish(s, user_id, e.queue_entry_id, e.queue_claim)
             out.queue_changed = out.queue_changed or finished
         if e.kind in ("like", "unlike") and e.target_type != "track":
-            from app.favorites import remember
-
             await remember(s, FavoriteTarget(target_type=e.target_type, ref=ref, nd_song_id=nd,
                                              nd_album_id=e.nd_album_id, nd_artist_id=e.nd_artist_id,
                                              target_data=e.target_data))
@@ -348,11 +250,9 @@ async def record_events(s: AsyncSession, user_id: int, raw: Iterable[Any], now: 
             if previous is None or previous.liked != state.liked:
                 state.event.mirror_pending = True
                 if state.target_type == "track" and state.ref and not state.liked:
-                    from app.favorites import clear_pending
                     await clear_pending(s, user_id, state.ref)
         for key, previous in before_favorites.items():
             if key not in after_favorites and previous.liked and previous.target_type == "track" and previous.ref:
-                from app.favorites import clear_pending
                 await clear_pending(s, user_id, previous.ref)
     return out
 
@@ -521,8 +421,7 @@ async def sync_navidrome() -> int:
         except Exception as e:
             log.warning("navidrome scrobbles of user %s: %r", u.id, e)
         try:
-            from app.favorites import sync_user
-            await sync_user(u)
+            await favorites_navidrome.sync_user(u)
         except Exception as e:
             log.warning("navidrome favorites of user %s: %r", u.id, e)
     if total:

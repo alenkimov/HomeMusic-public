@@ -6,7 +6,7 @@ import pytest
 from app import db
 from app.catalog.models import CatalogTrack
 from app.catalog.track_records import remember_track
-from app.imports import apply
+from app.imports import apply, row_tracks
 from app.jobs.downloads import complete_meta
 from app.library import artists, catalog_tracks
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
@@ -91,7 +91,7 @@ async def test_the_track_of_a_row_is_named_by_the_catalog(env):
     user_id, _, item_id = env
     await remember_track(CATALOG)
     async with db.session_scope() as s:
-        track = await apply.track_of(s, await s.get(ImportItem, item_id), user_id)
+        track = await row_tracks.track_of(s, await s.get(ImportItem, item_id), user_id)
         assert (track.artist, track.title) == ("LSP", "Песня")
         assert artists.refs_of(track.catalog) == {artists.key("LSP"): "dz:900", artists.key("Гость"): "dz:901"}
 
@@ -99,7 +99,7 @@ async def test_the_track_of_a_row_is_named_by_the_catalog(env):
 async def test_the_services_words_are_not_kept_as_the_catalogs(env):
     user_id, _, item_id = env
     async with db.session_scope() as s:
-        track = await apply.track_of(s, await s.get(ImportItem, item_id), user_id)
+        track = await row_tracks.track_of(s, await s.get(ImportItem, item_id), user_id)
         assert track.title == "Песня (как в сервисе)" and track.catalog is None
         track_id = track.id
     async with db.session_scope() as s:  # the catalog is asked later: the track keeps its word

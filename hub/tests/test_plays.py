@@ -353,10 +353,10 @@ async def test_scrobble_dedup_preserves_synthetic_likes_and_bounds_future(env):
 async def test_favorites_sync_still_runs_when_scrobble_import_fails(env, monkeypatch):
     from unittest.mock import AsyncMock
 
-    from app import favorites, plays
+    from app import favorites_navidrome, plays
     monkeypatch.setattr(plays, "import_scrobbles", AsyncMock(side_effect=TimeoutError()))
     sync = AsyncMock(return_value=0)
-    monkeypatch.setattr(favorites, "sync_user", sync)
+    monkeypatch.setattr(favorites_navidrome, "sync_user", sync)
     assert await plays.sync_navidrome() == 0
     sync.assert_awaited_once()
 

@@ -26,12 +26,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog import track_records
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.config import get_settings
+from app.favorites import snapshot
+from app.favorites_navidrome import reconcile
 from app.library import artists as artist_names
 from app.library.owned import quiet
 from app.matching.normalize import fingerprint, normalize_artist
 from app.mixes.embedder import song_key
 from app.models import Dislike, DownloadItem, MixSettings, Track, User, utcnow
-from app.plays import Ids, user_events
+from app.plays import user_events
+from app.song_ids import Ids
 
 log = logging.getLogger(__name__)
 
@@ -215,7 +218,6 @@ async def build_profile(s: AsyncSession, user: User, now: datetime | None = None
         raise ValueError("online taste model must be v1 or v2")
     p = Profile(user_id=user.id, now=now)
     b = _Builder(s, p)
-    from app.favorites import reconcile, snapshot
 
     # An explicitly supplied successful snapshot is useful for isolated callers/tests.
     # Ordinary profile reads use the local ledger and never reinterpret network errors as unstars.

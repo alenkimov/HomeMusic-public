@@ -1,13 +1,13 @@
 """What a matched import row does in HomeMusic: a track of the Hub, its place in the playlists, its ♥, its download.
 
-- A row is a track of the Hub at once (`track_of`): a matched one is named as the catalog names it — whether the
+- A row is a track of the Hub at once (`row_tracks.track_of`): a matched one is named as the catalog names it — whether the
   library has its file yet or not; one the catalog does not know is a track known by its name alone
   (`tracks.by_name`) — there is nothing of it to play until the user gives it a file (`pick`), yet it is liked, put
   into playlists and tagged like any other.
 - Playlists: a playlist of the service is a playlist of the Hub (`sync_playlists`), whole: every track in the
   service's order and with the date it was added there; it is settled at most every `core.PLAYLISTS_DELAY_S` while
   downloads come in — never on every track.
-- ♥: the liked tracks are in «Любимое» in the service's order (`favorites.project_liked`); in Navidrome the Hub stars
+- ♥: the liked tracks are in «Любимое» in the service's order (`favorites_liked.project_liked`); in Navidrome the Hub stars
   the liked songs itself, in that order (`sync_likes`): one by one from the oldest like, and a song downloaded later
   gets its place by starring the likes newer than it again. Likes are downloaded oldest first, so a new song mostly
   lands on top and costs one star.
@@ -23,15 +23,16 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
-from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack, numeric_id, split_ref
-from app.catalog.track_records import remembered_track
+from app.catalog import registry
+from app.catalog.models import CatalogNotFound, numeric_id, split_ref
 from app.events import bus
-from app.favorites import confirmed_unstars, parse_time
+from app.favorites import parse_time
+from app.favorites_navidrome import confirmed_unstars
+from app.imports import row_tracks
 from app.imports.resolve import Resolution, owned_track, track_query
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, enqueue
 from app.library import catalog_tracks
@@ -55,7 +56,6 @@ from app.playlists_mirror import enqueue_mirror
 from app.tidy.recheck import request as check_recordings
 
 log = logging.getLogger(__name__)
-
 
 
 def _nd(user: User):
@@ -97,7 +97,7 @@ async def decide(s: AsyncSession, imp: Import, it: ImportItem, kind: str, r: Res
         return
     if it.match == "owned":
         it.status = "done"
-        if r is not None and r.track is not None and it.ref == r.track.ref and (cat := await _import_catalog(it)):
+        if r is not None and r.track is not None and it.ref == r.track.ref and (cat := await row_tracks.catalog_of(it)):
             await catalog_tracks.of_catalog(s, cat, user_id=imp.user_id)
     elif it.match == "not_found":
         it.status = "not_found"
@@ -132,7 +132,7 @@ async def pick(s: AsyncSession, imp: Import, it: ImportItem) -> DownloadItem:
             return previous
 
     meta: dict[str, Any] = {}
-    if it.match == "not_found" and (track := await track_of(s, it, imp.user_id)) is not None:
+    if it.match == "not_found" and (track := await row_tracks.track_of(s, it, imp.user_id)) is not None:
         it.track_id = track.id
         meta["track_id"] = track.id
     qj = {"query": track_query(it.raw_json or {}).model_dump(), "meta": meta, "import": {"id": imp.id, "item": it.id},
@@ -167,7 +167,7 @@ async def queue_track(s: AsyncSession, imp: Import, it: ImportItem, kind: str, *
 
     raw = it.raw_json or {}
     src, id_ = split_ref(it.ref)
-    cat = await _import_catalog(it)
+    cat = await row_tracks.catalog_of(it)
     if cat is not None:
         # the download is of the catalog's track the row was matched with — its names, its artists with their
         # records — as one asked for from the search is: what the service called the song found it, no more
@@ -179,7 +179,7 @@ async def queue_track(s: AsyncSession, imp: Import, it: ImportItem, kind: str, *
             meta["deezer_track_id"] = id_  # who it is by, the catalog says when the download asks it (`complete_meta`)
         elif raw.get("artists"):
             meta["artists"] = raw["artists"]  # no catalog keeps a record of it: the service's names are all there is
-    if (track := await track_of(s, it, imp.user_id)) is not None:
+    if (track := await row_tracks.track_of(s, it, imp.user_id)) is not None:
         it.track_id = track.id
         meta["track_id"] = track.id
 
@@ -290,55 +290,10 @@ def like_order(items: list[ImportItem], songs: dict[int, str]) -> list[str]:
     return list(out)
 
 
-async def _import_catalog(it: ImportItem) -> CatalogTrack | None:
-    if not it.ref or it.ref.partition(":")[0] not in ("dz", "ym", "sp"):
-        return None
-    record = (it.raw_json or {}).get("catalog")
-    if isinstance(record, dict) and record.get("ref") == it.ref:
-        try:
-            return CatalogTrack.model_validate(record)
-        except ValidationError:
-            log.warning("import item %s has invalid catalog metadata for %s", it.id, it.ref)
-    return await remembered_track(it.ref)
-
-
-async def track_of(s: AsyncSession, it: ImportItem, user_id: int) -> Track | None:
-    """The Hub's track of an import's row: the track of the catalog track the row was matched with, made if the Hub
-    has none. It is named as the catalog names it, by the record kept when the row was matched. Where no record was
-    kept (a match of older days), the track is named as the service called the song until the catalog is asked
-    (`fill_catalog`): the service's words are not the catalog's and are not kept as such. The catalog is not asked
-    here — rows are gone through by the hundred, inside a transaction. A row the catalog does not know is the track
-    known by its name alone (`tracks.by_name`). None: a row not matched yet, or one that says nothing of its song."""
-    from app.library import tracks as registry
-
-    if it.track_id and (track := await s.get(Track, it.track_id)) is not None:
-        return track
-    src, _, ident = (it.ref or "").partition(":")
-    if src not in CATALOGS or not ident:
-        raw = it.raw_json or {}
-        if it.match != "not_found" or not raw.get("title"):
-            return None
-        q = track_query(raw)
-        return await registry.by_name(s, artist=q.artist, title=q.title, album=q.album, duration_s=q.duration_s,
-                                      isrc=q.isrc, user_id=user_id, credited=raw.get("artists"))
-    if (cat := await _import_catalog(it)) is not None:
-        return await catalog_tracks.of_catalog(s, cat, user_id=user_id)
-    if (track := await registry.by_ref(s, it.ref)) is not None:
-        return track
-    raw = it.raw_json or {}
-    if not raw.get("title"):
-        return None
-    said = CatalogTrack(ref=it.ref, source=src, id=ident, title=raw["title"], artist=raw.get("artist") or "",
-                        artists=raw.get("artists") or [], album_title=raw.get("album"),
-                        duration_s=raw.get("duration_s"), isrc=raw.get("isrc"), cover_url=raw.get("cover_url"),
-                        cover_small_url=raw.get("cover_url"))
-    return await catalog_tracks.of_catalog(s, said, user_id=user_id, word=src != "dz")
-
-
 async def sync_playlists(s: AsyncSession, imp: Import) -> None:
     """The playlists of the service become playlists of the Hub: every row is its track, in its place, in the
     service's order and with the date it was added there — whether the library has its file yet or not, and whether
-    the catalog knows the song or not (`track_of`). A row not matched yet waits; one the user left out is not
+    the catalog knows the song or not (`row_tracks.track_of`). A row not matched yet waits; one the user left out is not
     there."""
 
     colls = (await s.execute(select(ImportCollection).where(
@@ -355,7 +310,7 @@ async def sync_playlists(s: AsyncSession, imp: Import) -> None:
         for it in items:
             if it.status in ("skipped", "pending"):
                 continue
-            if it.track_id is None and (track := await track_of(s, it, imp.user_id)) is not None:
+            if it.track_id is None and (track := await row_tracks.track_of(s, it, imp.user_id)) is not None:
                 it.track_id = track.id
                 track_ids.add(track.id)
             if it.track_id is None or it.track_id in dates:
@@ -492,7 +447,7 @@ async def apply_extras(s: AsyncSession, imp: Import) -> None:
         if not (place_now or tag_now):
             continue
         if item.track_id is None:
-            track = await track_of(s, item, imp.user_id)
+            track = await row_tracks.track_of(s, item, imp.user_id)
             if track is None:
                 continue
             item.track_id = track.id
@@ -543,8 +498,6 @@ async def album_owned(s: AsyncSession, ref: str | None) -> bool:
 
 
 async def _library_album_id(s: AsyncSession, ref: str | None) -> int | None:
-    from app.catalog import registry
-
     if not ref:
         return None
     record = await registry.by_address(s, ref)
@@ -620,20 +573,3 @@ async def cancel_downloads(s: AsyncSession, imp: Import) -> int:
 # --- ♥ of tracks the library does not have yet -----------------------------------------------------------------
 
 
-def _user_likes(user_id: int):
-    return (select(ImportItem).join(ImportCollection, ImportCollection.id == ImportItem.collection_id)
-            .join(Import, Import.id == ImportItem.import_id)
-            .where(Import.user_id == user_id, ImportCollection.kind == "likes", ImportCollection.selected.is_(True),
-                   Import.status.in_(("running", "paused", "done")), ImportItem.ref.is_not(None)))
-
-
-async def unlike_refs(s: AsyncSession, user_id: int, refs: list[str]) -> None:
-    """♥ taken off a track liked in another service: it is no longer liked nor downloaded for that."""
-    for it in (await s.execute(_user_likes(user_id).where(ImportItem.ref.in_(refs),
-                                                          ImportItem.status.in_(("waiting", "queued"))))).scalars():
-        if it.download_item_id:
-            dl = await s.get(DownloadItem, it.download_item_id)
-            if dl is not None and dl.status == "queued" and not (dl.query_json or {}).get("requested"):
-                dl.status = "cancelled"
-        it.status = "skipped"
-    await s.flush()

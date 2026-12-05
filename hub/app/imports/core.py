@@ -33,6 +33,7 @@ from app.catalog.lookup import CatalogUnavailable
 from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
+from app.favorites_liked import project_liked
 from app.imports import apply
 from app.imports.resolve import Resolution, owned_track, resolve_album, resolve_artist, resolve_track
 from app.imports.schemas import (
@@ -857,7 +858,6 @@ async def reconcile_filed(s: AsyncSession, *, track_id: int | None = None,
 
 async def remove(s: AsyncSession, imp: Import) -> None:
     """The import and its rows go; the music, the ♥ and the playlists stay. Its queued downloads are cancelled."""
-    from app.favorites import project_liked
 
     has_likes = await s.scalar(select(ImportCollection.id).where(
         ImportCollection.import_id == imp.id, ImportCollection.kind == "likes",

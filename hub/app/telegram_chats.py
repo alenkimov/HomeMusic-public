@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app import favorites, playback_queue, telegram
+from app import favorites, favorites_liked, playback_queue, telegram
 from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
@@ -250,7 +250,7 @@ async def _track_action(s: AsyncSession, shared: telegram.SharedBot, query: Call
         return None, "Уже в Любимом"
     await favorites.command(s, user, [FavoriteTarget(track_id=track.id)], liked=True,
                             operation=f"tg:{query.id}", client="telegram")
-    await favorites.project_liked(s, user.id)
+    await favorites_liked.project_liked(s, user.id)
     return user.id, "Добавлено в Любимое"
 
 

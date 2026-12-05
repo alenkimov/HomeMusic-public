@@ -1,13 +1,17 @@
-"""What the player tells the Hub: an event of listening (`PlayEventIn`) and what a ♥ is put on
-(`FavoriteTarget`) — read by `app.plays`, `app.favorites` and the transfers."""
+"""What the player tells the Hub: an event of listening (`PlayEventIn`), when it was (`event_time`: a client's clock
+is not trusted blindly) and what a ♥ is put on (`FavoriteTarget`) — read by `app.plays`, `app.favorites` and the
+transfers."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.models import (
+    utcnow,
+)
 from app.schema import Schema
 
 
@@ -108,3 +112,18 @@ class PlayEventIn(FavoriteTarget):
         if self.reverts_event_id and (self.kind not in ("like", "unlike") or self.reverts_event_id == self.event_id):
             raise ValueError("only another favorite decision can be reverted")
         return self
+
+
+MAX_FUTURE = timedelta(hours=1)  # a client clock this far ahead is wrong: the event gets the time it came in
+
+
+def event_time(ts: datetime, now: datetime | None = None) -> datetime:
+    """UTC without tzinfo; an obviously wrong clock is corrected, with a three-calendar-year intake window."""
+    now = now or utcnow()
+    if ts.tzinfo is not None:
+        ts = ts.astimezone(UTC).replace(tzinfo=None)
+    try:
+        cutoff = now.replace(year=now.year - 3)
+    except ValueError:  # February 29 in a non-leap target year
+        cutoff = now.replace(year=now.year - 3, day=28)
+    return now if ts > now + MAX_FUTURE or ts < cutoff else ts

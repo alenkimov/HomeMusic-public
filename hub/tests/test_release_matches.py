@@ -57,26 +57,26 @@ async def test_catalog_credit_with_a_comma_is_one_artist(db):
 
 
 async def test_import_keeps_catalog_credit_refs_when_the_names_are_identical(db, monkeypatch):
-    from app.imports import apply
+    from app.imports import row_tracks
     from app.models import ImportItem
 
     async def no_cached_result(ref):
         pytest.fail(f"The import row already has the Spotify record for {ref}")
 
-    monkeypatch.setattr(apply, "remembered_track", no_cached_result)
+    monkeypatch.setattr(row_tracks, "remembered_track", no_cached_result)
     catalog_track = CatalogTrack(source="sp", ref="sp:song", id="song", title="Duet", artist="Bones",
                                  artist_ref="sp:bones-a", artists=["Bones", "Bones"],
                                  artist_refs=["sp:bones-a", "sp:bones-b"])
     item = ImportItem(ref=catalog_track.ref, raw_json={"catalog": catalog_track.model_dump(mode="json")})
     async with session_scope() as s:
-        local = await apply.track_of(s, item, None)
+        local = await row_tracks.track_of(s, item, None)
         first = await artists.by_ref(s, "sp:bones-a")
         second = await artists.by_ref(s, "sp:bones-b")
         assert first.id != second.id
         assert [a.id for a in (await artists.track_credits(s, [local.id]))[local.id]] == [first.id, second.id]
         # A transfer matching an existing track can restore its identified guest too.
         await artists.credit_track(s, local, [first])
-        assert (await apply.track_of(s, item, None)).id == local.id
+        assert (await row_tracks.track_of(s, item, None)).id == local.id
         assert [a.id for a in (await artists.track_credits(s, [local.id]))[local.id]] == [first.id, second.id]
 
 

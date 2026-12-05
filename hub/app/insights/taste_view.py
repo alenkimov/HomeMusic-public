@@ -10,7 +10,7 @@ from typing import Any, Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.insights import launches, names
+from app.insights import launches, names, projection
 from app.mixes import embedder
 from app.mixes.build import FAVORITE_REST_DAYS, GENERATOR_TITLES, RECENT_DAYS, STASH_REST_DAYS
 from app.mixes.taste import Profile, TasteTrack, artist_key
@@ -262,7 +262,6 @@ async def track(s: AsyncSession, user: User, *, key: str, model: str | None, now
     seeds = seed_pool(p)
     c = counters(contribs)
     found, _ = await facets(p)
-    from app.insights import projection
 
     cos = await projection.track_facet_cos(p, t.key)
     return {**track_row(p, t, trace, name, facet_index(found), seeds), **c, "model": model_of(model), "now": now,

@@ -31,6 +31,7 @@ from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import session_scope
 from app.events import bus
+from app.favorites_navidrome import deliver_pending
 from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_failure, on_retry
 from app.jobs.schemas import DownloadItemOut
 from app.library import catalog_tracks, editor, files, probe, upgrade
@@ -960,7 +961,6 @@ async def handle_scan(job: Job) -> None:
                 item.status = "done"
                 done_items.append(item)
         await s.flush()
-        from app.favorites import deliver_pending
         from app.imports.core import reconcile_filed
         from app.plays import attach_tracks
 

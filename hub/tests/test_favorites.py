@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import select
 
-from app.favorites import command, fold, reconcile, record, snapshot
+from app.favorites import command, fold, record, snapshot
+from app.favorites_navidrome import reconcile
 from app.models import FavoriteSubject, Import, NavidromeSync, PlayEvent, User
 from app.play_events import FavoriteTarget, PlayEventIn
 from tests.support import filed_track
@@ -75,7 +76,7 @@ def test_future_events_do_not_change_current_state():
 
 
 def test_event_intake_uses_three_calendar_years_including_leap_day():
-    from app.plays import event_time
+    from app.play_events import event_time
     now = datetime(2024, 2, 29, 12)
     assert event_time(datetime(2021, 2, 28, 12), now) == datetime(2021, 2, 28, 12)
     assert event_time(datetime(2021, 2, 28, 11), now) == now
@@ -136,7 +137,7 @@ async def test_reconcile_bootstrap_import_provenance_restart_empty_and_grace(led
 async def test_linking_a_mirrored_star_keeps_the_imported_like_date(ledger):
     from app import playlists
     from app.db import session_scope
-    from app.favorites import project_liked
+    from app.favorites_liked import project_liked
     from app.library.files import main_of
     from app.models import ImportCollection, ImportItem, PlaylistItem
 
@@ -176,7 +177,7 @@ async def test_linking_a_mirrored_star_keeps_the_imported_like_date(ledger):
 async def test_liked_rebuilds_when_navidrome_changes_a_link_without_changing_file_count(ledger):
     from app import playlists
     from app.db import session_scope
-    from app.favorites import project_liked
+    from app.favorites_liked import project_liked
     from app.library.files import main_of
     from app.models import PlaylistItem
 
@@ -271,7 +272,7 @@ async def test_failed_mirror_retries_instead_of_synthesizing_unlike(ledger):
 
 async def test_scan_acknowledges_only_stars_that_reached_navidrome(ledger, monkeypatch):
     from app.db import session_scope
-    from app.favorites import deliver_pending
+    from app.favorites_navidrome import deliver_pending
 
     user, _ = ledger
     nd = AsyncMock()
@@ -355,7 +356,7 @@ async def test_v1_profile_counts_one_server_and_legacy_like_and_neutral_unlike(l
 async def test_sync_timeout_preserves_state(ledger, monkeypatch):
     from app import auth
     from app.db import session_scope
-    from app.favorites import sync_user
+    from app.favorites_navidrome import sync_user
     user, _ = ledger
     nd = AsyncMock()
     nd.get_starred2.side_effect = TimeoutError("offline")
@@ -398,7 +399,7 @@ async def test_pending_album_is_delivered_after_verified_library_binding(ledger)
 
 async def test_legacy_import_album_artist_provenance_is_recovered_without_restarring(ledger):
     from app.db import session_scope
-    from app.favorites import recover_import_subjects
+    from app.favorites_navidrome import recover_import_subjects
     from app.models import Album, ImportCollection, ImportItem
     user, _ = ledger
     async with session_scope() as s:

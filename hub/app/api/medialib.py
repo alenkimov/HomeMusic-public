@@ -21,7 +21,8 @@ from app.api.schemas import LikedArtistOut, NdAlbumOut, NdArtistOut, NdArtistPag
 from app.auth import current_user, user_navidrome
 from app.catalog import registry as releases
 from app.db import get_session, session_scope
-from app.favorites import parse_time, project_liked, snapshot
+from app.favorites import parse_time, snapshot
+from app.favorites_liked import project_liked
 from app.library import artists as artist_names
 from app.library import cards, catalog_tracks
 from app.library import songs as library_songs
@@ -257,7 +258,7 @@ async def songs_by_ids(body: SongIdsIn, user: User = Depends(current_user),
 @router.get("/liked", response_model=NdLikedOut)
 async def liked(request: Request, user: User = Depends(current_user),
                 s: AsyncSession = Depends(get_session, scope="function")):
-    """«Любимое»: the tracks are the Hub's playlist of them (`favorites.project_liked`) — the newest like on top,
+    """«Любимое»: the tracks are the Hub's playlist of them (`favorites_liked.project_liked`) — the newest like on top,
     one the library has no file of among the rest — given as the database makes them of their kept cards
     (`cards.list_json`). The albums and artists are Navidrome's stars."""
     from sqlalchemy import text

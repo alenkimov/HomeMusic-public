@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from app.favorites import AliasIndex, State, fold
+from app.favorites import AliasIndex, State, effective_decisions, fold
 from app.mixes.embedder import GeometryProfile
 from app.mixes.taste import Profile, TasteTrack, artist_key, skip_weight
 from app.mixes.taste_snapshot import Subject, TasteEvent, TasteSnapshot, calendar_cutoff, utc
@@ -173,7 +173,6 @@ def _heard(e: TasteEvent, duration: float | None) -> bool:
 
 def _real_actions(events, subjects, index):
     # Reuse B's causal resolution; activity must never implement a second rollback engine.
-    from app.favorites import effective_decisions
 
     decisions = list(effective_decisions(events, subjects))
     decisions.extend(e for e in events if e.kind in ("dislike", "undislike") and not e.reverts_event_id)

@@ -29,7 +29,8 @@ from app.config import get_settings
 from app.covers import fetch_cover, kept_path
 from app.db import get_session
 from app.events import bus
-from app.favorites import command, project_liked
+from app.favorites import command
+from app.favorites_liked import project_liked
 from app.identity.recordings import SAME_AUDIO
 from app.jobs.downloads import _parse_date, enqueue_scan, into_playlists, owe_cover
 from app.jobs.queue import notify

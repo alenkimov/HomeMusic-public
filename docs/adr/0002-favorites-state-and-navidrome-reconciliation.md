@@ -18,4 +18,4 @@ Reconcile external stars with the journal before treating a disappearance as an 
 
 Likes can exist for tracks whose files have yet to arrive. A scan can refresh available files and remove duplicate representations while preserving membership and dates. An unavailable Navidrome snapshot delays reconciliation and lets the Hub continue showing its known state.
 
-[Journal and projection](../../hub/app/favorites.py) · [Favorites endpoint](../../hub/app/api/medialib.py)
+[Journal](../../hub/app/favorites.py) · [«Любимое»](../../hub/app/favorites_liked.py) · [Reconciliation with Navidrome](../../hub/app/favorites_navidrome.py) · [Favorites endpoint](../../hub/app/api/medialib.py)

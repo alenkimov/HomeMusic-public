@@ -60,7 +60,8 @@ from app.catalog.schemas import FileOut
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
-from app.favorites import ND_FIELDS, AliasIndex, command, imported_targets, project_liked, snapshot, subjects_of
+from app.favorites import ND_FIELDS, AliasIndex, command, imported_targets, snapshot, subjects_of
+from app.favorites_liked import project_liked
 from app.imports import apply
 from app.imports.review import unfound
 from app.jobs.downloads import enqueue_scan
