@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy import text as sql
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -123,8 +123,8 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
             drop += [(track_id, tid) for tid, auto in mine.items() if auto and tid not in want[track_id]]
         for j in range(0, len(add), 300):
             await s.execute(insert(TrackTag).values(add[j:j + 300]).on_conflict_do_nothing())
-        for track_id, tid in drop:
-            await s.execute(delete(TrackTag).where(TrackTag.track_id == track_id, TrackTag.tag_id == tid))
+        if drop:
+            await s.execute(delete(TrackTag).where(tuple_(TrackTag.track_id, TrackTag.tag_id).in_(drop)))
 
 
 async def catalog(s: AsyncSession, user_id: int) -> dict[str, Any]:
