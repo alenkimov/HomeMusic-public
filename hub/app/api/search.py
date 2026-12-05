@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from typing import Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from mutagen import MutagenError
 from PIL import Image
 from sqlalchemy import delete, func, select
@@ -504,13 +504,21 @@ async def search_tracks(q: str = Query(min_length=1), offset: int = Query(0, ge=
 
 
 @router.get("/providers", response_model=ProviderSearchOut)
-async def search_providers(q: str = Query(min_length=1), provider: str | None = None,
+async def search_providers(request: Request, q: str = Query(min_length=1), provider: str | None = None,
                            group: Literal["sources", "reuploads"] | None = None,
                            user: User = Depends(current_user)):
     """Raw downloadable files. "Artist - Title" is split for ranking; otherwise results keep provider order.
     `group`: only the regular sources, or only re-uploads by small channels (slower: SoundCloud takes seconds).
-    Each file can then be listened to and downloaded by its ref "file:<provider>:<provider_id>" (`app.listen`)."""
-    return await _file_search(q, [provider] if provider else _provider_names(group))
+    Each file can then be listened to and downloaded by its ref "file:<provider>:<provider_id>" (`app.listen`).
+    NDJSON clients get each service's state as it answers, and the files found so far (`progress_stream`)."""
+    names = [provider] if provider else _provider_names(group)
+    if "application/x-ndjson" not in request.headers.get("accept", ""):
+        return await _file_search(q, names)
+
+    async def run(emit: EmitProgress) -> ProviderSearchOut:
+        return await _file_search(q, names, emit)
+
+    return progress_stream(run, "Не удалось завершить поиск файлов")
 
 
 def _provider_names(group: Literal["sources", "reuploads"] | None) -> list[str]:

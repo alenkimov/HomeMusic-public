@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api, isAbort, withQuery } from '../api/client';
-import type { Candidate, FileComparisonOut, PickOut } from '../api/types';
+import type { Candidate, FileComparisonOut, PickOut, SourceStatus } from '../api/types';
 import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
 import { closeFindFile, filePickerTarget, openFindFile, useFindFile, type FileSought } from '../lib/findFile';
@@ -15,10 +15,12 @@ import { fileRef } from './candidate';
 import { FileInfo, fileWords } from './FileInfo';
 import { Icon } from './Icon';
 import { AudioServiceList, ServiceBadge } from './ServiceBadge';
+import { SourceStatuses } from './SourceStatuses';
 import { TrackTitle } from './TrackTitle';
 import { Button, Cover, ErrorState, IconButton, ProgressBar, Sheet, Spinner, cx } from './ui';
 
 const CURRENT = 'current';
+type Group = 'sources' | 'reuploads';
 const clock = (seconds: number) => fmtDuration(Math.floor(seconds)) || '0:00';
 type Interval = [number, number];
 
@@ -192,8 +194,19 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   const mine = useAsync((signal) => api.trackFile(id, signal), [id]);
   const sought = track.doubt ?? track;
   const query = [(sought.artist.split(',')[0] || sought.artist).trim(), sought.title].filter(Boolean).join(' - ');
-  const sources = useAsync((signal) => api.searchProviders(query, signal, 'sources'), [query]);
-  const reuploads = useAsync((signal) => api.searchProviders(query, signal, 'reuploads'), [query]);
+  // the services asked, each as it answers (shown on top, always in sight), and the files found so far
+  const [asked, setAsked] = useState<Record<Group, SourceStatus[]>>({ sources: [], reuploads: [] });
+  const [found, setFound] = useState<Record<Group, Candidate[]>>({ sources: [], reuploads: [] });
+  const search = (group: Group) => (signal: AbortSignal) => {
+    setAsked((was) => ({ ...was, [group]: [] }));
+    setFound((was) => ({ ...was, [group]: [] }));
+    return api.searchProvidersLive(query, group, signal,
+      (states) => { if (!signal.aborted) setAsked((was) => ({ ...was, [group]: states })); },
+      (partial) => { if (!signal.aborted) setFound((was) => ({ ...was, [group]: partial.candidates })); });
+  };
+  const sources = useAsync(search('sources'), [query]);
+  const reuploads = useAsync(search('reuploads'), [query]);
+  const statuses = [...asked.sources, ...asked.reuploads];
   const [prepared, setPrepared] = useState<Record<string, PickOut>>({});
   const [extra, setExtra] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -215,7 +228,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   for (const ref of extra) {
     if (prepared[ref]) rows.set(ref, preparedRow(prepared[ref]));
   }
-  for (const c of [...(sources.data?.candidates ?? []), ...(reuploads.data?.candidates ?? [])]) {
+  for (const c of [...(sources.data?.candidates ?? found.sources), ...(reuploads.data?.candidates ?? found.reuploads)]) {
     const row = candidateRow(c);
     if (!rows.has(row.ref)) rows.set(row.ref, prepared[row.ref] ? { ...row, ...preparedRow(prepared[row.ref]) } : row);
   }
@@ -429,7 +442,9 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="flex flex-wrap gap-1 border-b border-line px-3 py-1 lg:justify-end">
+          <div className="flex flex-wrap items-center gap-1 border-b border-line px-3 py-1">
+            {statuses.length > 0 && <SourceStatuses sources={statuses} label="Источники поиска файла" />}
+            <span className="flex-1" />
             <Button variant="ghost" small icon="link" aria-expanded={showLink} onClick={() => setShowLink(!showLink)}>Скачать по ссылке</Button>
             <Button variant="ghost" small icon="upload" disabled={pending.length > 0} onClick={() => input.current?.click()}>Загрузить файл</Button>
             <input ref={input} type="file" accept="audio/*,.flac,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.aiff,.aif" hidden
@@ -510,9 +525,6 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
               );
             })}
           </ul>
-          {searching && (
-            <div role="status" aria-label="Поиск файлов" className="flex justify-center py-3"><Spinner size={18} /></div>
-          )}
           {!searching && rows.size === (current ? 1 : 0) && (
             <p className="px-4 py-4 text-sm text-muted">Варианты не найдены.</p>
           )}

@@ -518,6 +518,12 @@ export const api = {
   /** `group`: only the regular sources, or only re-uploads by small channels (slower). */
   searchProviders: (q: string, signal?: AbortSignal, group?: 'sources' | 'reuploads') =>
     cachedGet<ProviderSearchOut>(withQuery('/api/search/providers', { q, group }), signal),
+  /** The same, told as it goes: each service's state as it answers (`onSources`), the files found so far (`onPartial`). */
+  searchProvidersLive: (q: string, group: 'sources' | 'reuploads', signal: AbortSignal,
+    onSources: (sources: SourceStatus[]) => void, onPartial: (found: ProviderSearchOut) => void) =>
+    progressRequest<ProviderSearchOut>(withQuery('/api/search/providers', { q, group }), signal, {
+      onSources, onPartial, unavailable: 'Поиск файлов недоступен', interrupted: 'Поиск файлов прервался',
+    }),
   searchCovers: (q: string, album: boolean, signal?: AbortSignal) =>
     request<CoverSearchOut>('GET', withQuery('/api/search/covers', { q, album }), { signal }),
   coverImage: async (key: string, signal?: AbortSignal): Promise<{ file: File; info: CoverInfo }> => {
