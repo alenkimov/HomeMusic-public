@@ -17,13 +17,15 @@ from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.registry import lock_editions
 from app.jobs.queue import enqueue
-from app.library import access, acoustic, artists, track_joins, trash, versions
+from app.library import access, acoustic, artists, edits, track_joins, trash, versions
 from app.library.files import mains
 from app.library.layout import lock_library
 from app.library.recording_checks import confirmed_duplicate, duplicate_evidence
 from app.library.versions import label_of, manually_separated
 from app.lyrics import archive, parse
+from app.lyrics.service import _retag
 from app.models import (
     Album,
     AlbumArtist,
@@ -48,7 +50,7 @@ from app.models import (
     utcnow,
 )
 from app.playlists_mirror import enqueue_mirror
-from app.tidy import editions, rules
+from app.tidy import editions, rules, twins
 
 SECTIONS = ("names", "twins", "versions", "artists", "albums", "lyrics", "imports")
 TITLES = {"names": "Названия", "twins": "Двойники", "versions": "Версии и дубли", "artists": "Исполнители", "albums": "Альбомы",
@@ -172,7 +174,6 @@ async def _rename(s: AsyncSession, user: User, subject_type: str, obj: Any, name
     A name another artist holds is theirs — unless they are only a catalog's record of no music of their own here
     («Игорь Скляр» of Deezer beside «Igor Sklyar» of Spotify, both one person, the look-through never comparing a
     record with no music): such a record joins this artist (`joined` is told what a take-back parts)."""
-    from app.library import artists, edits
 
     if subject_type == "track":
         await edits.update_track(s, user, obj, title=name)
@@ -297,8 +298,6 @@ async def _version_revert(s: AsyncSession, user: User, p: TidyProposal, after: A
 
 
 async def _version_duplicate(s: AsyncSession, user: User, p: TidyProposal, after: After) -> dict[str, Any]:
-    from app.tidy import twins
-
     ids = [p.subject_id, p.to_json["of"]]
     tracks = [await s.get(Track, track_id) for track_id in ids]
     files = await mains(s, ids)
@@ -496,14 +495,11 @@ async def _profile_revert(s: AsyncSession, user: User, p: TidyProposal, after: A
 
 
 async def _twin_steps(s: AsyncSession, p: TidyProposal) -> dict[str, Any]:
-    from app.tidy import twins
-
     return await twins.plan(s, p.subject_id, p.to_json["into"], await acoustic.main_file_pairs())
 
 
 async def _twin_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     """The case joined (`twins.apply`), what the listener did not leave out: the artist, the albums, the tracks."""
-    from app.tidy import twins
 
     other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
     steps = await _twin_steps(s, p)
@@ -518,8 +514,6 @@ async def _twin_apply(s: AsyncSession, user: User, p: TidyProposal, after: After
 
 
 async def _twin_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from app.tidy import twins
-
     other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
     undo = p.undo_json or {}
     if other is None or into is None:
@@ -597,7 +591,6 @@ def _unmasked(line: dict[str, Any], words: list[str]) -> dict[str, Any]:
 async def _lyrics_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     """Drop the lines that are not the song (`drop`), put the words a censored line hides back (`replace`: the
     line's place -> its words in order)."""
-    from app.lyrics.service import _retag
 
     row = await s.get_one(Lyrics, p.subject_id, with_for_update=True, populate_existing=True)
     if not await holds(s, p):
@@ -629,8 +622,6 @@ async def _lyrics_apply(s: AsyncSession, user: User, p: TidyProposal, after: Aft
 
 
 async def _lyrics_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from app.lyrics.service import _retag
-
     row = await s.get(Lyrics, p.subject_id, with_for_update=True, populate_existing=True)
     undo = p.undo_json or {}
     if row is None or text_hash(row) != undo.get("after"):
@@ -757,8 +748,6 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
     if p.subject_type == "track" and p.kind in (*RECORDING_KINDS, "title", "cyrillic", "lyrics", "uncensor"):
         await _lock_current_comparison(s, p)
     if p.kind == "album_edition":
-        from app.catalog.registry import lock_editions
-
         await lock_library(s)
         await lock_editions(s)
         if not await s.get(TidyProposal, p.id, with_for_update=True, populate_existing=True) or p.state != "open":

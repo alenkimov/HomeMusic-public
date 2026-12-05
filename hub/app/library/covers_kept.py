@@ -22,6 +22,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
+from app.catalog import release_matches
 from app.catalog.models import CatalogAlbum
 from app.catalog.release_matches import pixels, same_picture
 from app.config import get_settings
@@ -124,7 +125,6 @@ async def _fetch(url: str | None) -> bytes | None:
 async def gather_album(s: AsyncSession, album: Album, current: bytes | None) -> None:
     """The album's pictures: the one it shows (kept as the main one when nothing is kept yet) and every catalog's
     of its release."""
-    from app.catalog import release_matches
 
     if current and not await listed(s, "album", album.id):
         await add(s, "album", album.id, current, {"source": "file"}, main=True)

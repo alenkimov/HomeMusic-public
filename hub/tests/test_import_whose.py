@@ -5,10 +5,10 @@ import pytest
 
 from app import db
 from app.catalog.models import CatalogTrack
+from app.catalog.track_records import remember_track
 from app.imports import apply
 from app.jobs.downloads import complete_meta
 from app.library import artists, catalog_tracks
-from app.mixes.resolve import remember_track
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
 from app.security import encrypt
 from app.services import svc

@@ -18,6 +18,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import tags
+from app.catalog import registry, release_links, release_matches
 from app.config import get_settings
 from app.library import acoustic, album_names, files, tagger, titles
 from app.library.album_names import catalog_uid
@@ -150,8 +152,6 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
 
 
 async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
-    from app.catalog import registry, release_links, release_matches
-
     if spec.album_id:
         a = await s.get(Album, spec.album_id)
         if a is None:
@@ -265,8 +265,6 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
                       fallback_cover: bytes | None = None) -> Track:
     """Tag `src` (a file in staging/), move it into the library and make its track and file rows (caller
     commits). `fallback_cover` is a prepared JPEG used when the track and album have no saved cover."""
-    from app import tags
-    from app.catalog import release_matches
     from app.library import artists, edits, titles
 
     # the name is the name: a guest written into it is one of the artists, the producer has a field of their own

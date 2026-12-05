@@ -28,7 +28,7 @@ from app.library import album_names, artists
 from app.library.tracks import bind_refs, tracks_by_refs
 from app.matching import versions
 from app.matching.normalize import normalize_title
-from app.models import Album, CatalogRelease, CatalogReleaseMatch, CatalogReleaseRef
+from app.models import Album, CatalogReleaseMatch, CatalogReleaseRef
 
 log = logging.getLogger(__name__)
 _ORDER = {"sp": 0, "dz": 1, "ym": 2}
@@ -45,11 +45,11 @@ def _upc(a: CatalogAlbum) -> str | None:
     return (value.lstrip("0") or None) if value.isascii() and value.isdecimal() else None
 
 
-def _kind(a: CatalogAlbum) -> str:
+def release_kind(a: CatalogAlbum) -> str:
     return "single" if a.record_type == "ep" else a.record_type
 
 
-def _count(a: CatalogAlbum) -> int | None:
+def track_count(a: CatalogAlbum) -> int | None:
     return a.nb_tracks or (len(a.tracks) if a.tracks else None)
 
 
@@ -77,9 +77,9 @@ def _veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None
     def no(rule: str, why: str) -> Verdict:
         return Verdict(False, rule, why)
 
-    if _kind(a) != _kind(b):
+    if release_kind(a) != release_kind(b):
         return no("kind", "Разный вид релиза")
-    if _count(a) and _count(b) and _count(a) != _count(b):
+    if track_count(a) and track_count(b) and track_count(a) != track_count(b):
         return no("count", "Разное число треков")
     if _upc(a) and _upc(b) and _upc(a) != _upc(b):
         return no("upc", "Разные штрихкоды")
@@ -94,7 +94,7 @@ def _veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None
     if (versions.edition_marks(a.title) != versions.edition_marks(b.title)
             or names.version(versions.release_title(a.title)) != names.version(versions.release_title(b.title))):
         return no("edition", "Разные издания")
-    if a.tracks and b.tracks and len(a.tracks) == _count(a) and len(b.tracks) == _count(b):
+    if a.tracks and b.tracks and len(a.tracks) == track_count(a) and len(b.tracks) == track_count(b):
         return _tracklist_veto(a, b, people)
     return None
 
@@ -103,7 +103,7 @@ def _tracklist_veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | N
     """The two tracklists, both whole: every track paired with one of the other in order — by its recording code,
     else by its length (`identity.tracklists`) — or what parts them."""
     left, right = _ordered(a), _ordered(b)
-    if (not left or len(left) != _count(a) or len(right) != _count(b)
+    if (not left or len(left) != track_count(a) or len(right) != track_count(b)
             or len({t.ref for t in left}) != len(left) or len({t.ref for t in right}) != len(right)):
         return Verdict(False, "tracks", "Трек-лист неполный")
     if len(left) != len(right):
@@ -175,7 +175,7 @@ def same_picture(left: bytes | None, right: bytes | None) -> bool:
 COVER_TTL_S = 180 * 86400  # a catalog's picture at one address does not change
 
 
-async def _cover(album: CatalogAlbum) -> bytes | None:
+async def cover_of(album: CatalogAlbum) -> bytes | None:
     """The release's cover as covers are compared (`pixels`), kept by its address: a pair of releases is compared at
     every look at an artist's page, the picture is fetched once."""
 
@@ -193,7 +193,7 @@ async def _cover(album: CatalogAlbum) -> bytes | None:
     return small
 
 
-async def _kept_cover(album: CatalogAlbum) -> bytes | None:
+async def kept_cover(album: CatalogAlbum) -> bytes | None:
     for url in dict.fromkeys((album.cover_small_url, album.cover_url)):
         if not url or not allowed(url):
             continue
@@ -225,7 +225,7 @@ def _same_content(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | Non
     (Original)», 2011 on Spotify and 2021 on Deezer) holds the release's own recordings: the dates are not
     believed then."""
     pairs = list(zip(_ordered(a), _ordered(b), strict=False))
-    if not pairs or len(pairs) != _count(a) or _count(a) != _count(b):
+    if not pairs or len(pairs) != track_count(a) or track_count(a) != track_count(b):
         return False
     if all(x.isrc and y.isrc and x.isrc.upper() == y.isrc.upper() for x, y in pairs):
         return True
@@ -276,113 +276,6 @@ async def same_release(
 
 
 TRACKLIST_FETCHES = 12  # tracklists asked of the catalogs in one look at an artist's copies, at most
-
-
-async def _with_tracklists(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlbum]]
-                           ) -> list[tuple[CatalogAlbum, CatalogAlbum]]:
-    """The pairs, each copy with its tracklist whole: one given without it is asked of its catalog (a few at a time,
-    a few in all) and kept with the copy (`CatalogReleaseRef.album_json`), so it is asked once. A copy whose
-    tracklist cannot be had is left out — its pairs wait for another look."""
-    from app.catalog.discographies import _snapshot
-    from app.catalog.release_records import get_album
-
-    whole = lambda a: bool(a.tracks) and len(a.tracks) == _count(a)  # noqa: E731
-    wanted = list(dict.fromkeys(a.ref for pair in pairs for a in pair if not whole(a)))[:TRACKLIST_FETCHES]
-    if not wanted:
-        return [(a, b) for a, b in pairs if whole(a) and whole(b)]
-    gate = asyncio.Semaphore(4)
-
-    async def fetch(ref: str) -> CatalogAlbum | None:
-        try:
-            async with gate, asyncio.timeout(8):
-                return await get_album(ref)
-        except Exception as e:  # the catalog is away, or knows it no more: another look will ask
-            log.info("release %s: no tracklist for comparison: %r", ref, e)
-            return None
-
-    got = {ref: album for ref, album in zip(wanted, await asyncio.gather(*(fetch(r) for r in wanted)), strict=True)
-           if album is not None and whole(album)}
-    if got:
-        rows = (await s.execute(select(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(got)))).scalars().all()
-        for row in rows:
-            row.album_json = _snapshot(got[row.ref], row.album_json)
-        await s.flush()
-
-    def filled(a: CatalogAlbum) -> CatalogAlbum | None:
-        if whole(a):
-            return a
-        full = got.get(a.ref)
-        return a.model_copy(update={"tracks": full.tracks, "nb_tracks": full.nb_tracks}) if full else None
-
-    out = []
-    for a, b in pairs:
-        left, right = filled(a), filled(b)
-        if left and right:
-            out.append((left, right))
-    return out
-
-
-async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False,
-                              affected: set[int] | None = None) -> list[tuple[CatalogAlbum, CatalogAlbum]]:
-    buckets: dict[tuple[str, str, int], list[tuple[int, CatalogAlbum]]] = defaultdict(list)
-    for ident, copies in releases.items():
-        for album in copies:
-            # a copy whose catalog gave no tracklist with its artist's page (Yandex) is in its bucket too, by the
-            # number of tracks it says it has: its tracklist is asked for when it has a pair to be compared with
-            if _count(album):
-                key = artists.fold(versions.release_title(album.title)), _kind(album), _count(album)
-                buckets[key].append((ident, album))
-    pairs = [(a, b) for bucket in buckets.values() if affected is None or any(i in affected for i, _ in bucket)
-             for (left, a), (right, b) in combinations(bucket, 2) if left != right]
-    if not pairs:
-        return []
-    pairs = await _with_tracklists(s, pairs)
-    refs = {a.ref for pair in pairs for a in pair}
-    saved = await groups_for(s, refs)
-    people = await artists.reader_of(s, [a for pair in pairs for a in pair])
-    owners = dict((await s.execute(
-        select(CatalogReleaseRef.ref, CatalogRelease.album_id).join(CatalogRelease)
-        .where(CatalogReleaseRef.ref.in_(refs))
-    )).all())
-    pictures: dict[str, asyncio.Task[bytes | None]] = {}
-    cover_gate = asyncio.Semaphore(4)
-
-    async def load(album: CatalogAlbum) -> bytes | None:
-        async with cover_gate:
-            try:
-                async with asyncio.timeout(4):
-                    return await _kept_cover(album) or (await _cover(album) if fetch_covers else None)
-            except (OSError, ValueError, TimeoutError):
-                return None
-
-    async def cover(album: CatalogAlbum) -> bytes | None:
-        if album.ref not in pictures:
-            pictures[album.ref] = asyncio.create_task(load(album))
-        return await pictures[album.ref]
-
-    async def check(a: CatalogAlbum, b: CatalogAlbum) -> tuple[CatalogAlbum, CatalogAlbum] | None:
-        if any(other.ref == b.ref for other in saved.get(a.ref, [])):
-            return None
-        if owners.get(a.ref) and owners.get(b.ref) and owners[a.ref] != owners[b.ref]:
-            return None
-        verdict = await same_release(a, b, cover, people)
-        if verdict.one:
-            log.info("releases %s and %s are one: %s", a.ref, b.ref, verdict.why)
-            return a, b
-        return None
-
-    checked = await asyncio.gather(*(check(a, b) for a, b in pairs))
-    return [pair for pair in checked if pair]
-
-
-async def consolidate(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False,
-                      affected: set[int] | None = None) -> bool:
-    """Reconcile complete saved copies of a named edition, including duplicate provider IDs."""
-    matches = await consolidation_pairs(s, releases, fetch_covers=fetch_covers, affected=affected)
-    if not matches:
-        return False
-    await _save(s, matches)
-    return True
 
 
 async def groups_for(s: AsyncSession, refs: Iterable[str]) -> dict[str, list[CatalogAlbum]]:
@@ -445,7 +338,7 @@ async def _copy_names(s: AsyncSession, group: list[CatalogAlbum]) -> None:
                 await artists.add_title(s, track, item.title, "catalog")
 
 
-async def _save(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlbum]]) -> None:
+async def save_pairs(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlbum]]) -> None:
     if not pairs:
         return
     async with registry.write_lock:
@@ -525,7 +418,7 @@ async def discover(
     async def cover(a: CatalogAlbum) -> bytes | None:
         try:
             async with gate:
-                return await _cover(a)
+                return await cover_of(a)
         except (OSError, ValueError) as error:
             log.info("Release %s cover unavailable for comparison: %r", a.ref, error)
             return None
@@ -569,7 +462,7 @@ async def discover(
     for a, b in matches:
         alternatives[a.ref, b.source].append(b.ref)
         alternatives[b.ref, a.source].append(a.ref)
-    await _save(s, [(a, b) for a, b in matches
+    await save_pairs(s, [(a, b) for a, b in matches
                     if len(alternatives[a.ref, b.source]) == len(alternatives[b.ref, a.source]) == 1])
     return await groups_for(s, (a.ref for a in albums))
 

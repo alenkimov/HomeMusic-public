@@ -39,7 +39,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import listen
-from app.catalog import lookup
+from app.catalog import lookup, track_records
 from app.catalog.models import CatalogTrack, numeric_id, split_ref
 from app.catalog.registry import library_track as registered_track
 from app.config import get_settings
@@ -52,7 +52,7 @@ from app.library.tracks import by_ref
 from app.matching.normalize import fingerprint
 from app.mixes import build, embedder, sources
 from app.mixes.core import settings_of
-from app.mixes.resolve import catalog_track, library_track
+from app.mixes.resolve import library_track
 from app.mixes.taste import EARLY_SKIP_S, Profile, TasteTrack, artist_key, build_profile, skip_weight
 from app.mixes.taste_math import V2Profile, saturation
 from app.mixes.taste_select import geometry_scores, prepare
@@ -901,7 +901,7 @@ async def _catalog_artist(name: str, songs: list[CatalogTrack]) -> str | None:
 
     key = artist_key(name)
     for t in songs:
-        if (lookup.source_available(t.ref) and (full := await catalog_track(t.ref)) is not None
+        if (lookup.source_available(t.ref) and (full := await track_records.catalog_track(t.ref)) is not None
                 and full.artist_ref and artist_key(full.artist) == key):
             return full.artist_ref
     try:
@@ -930,7 +930,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             if artist_id:
                 return await _seed({"nd_artist_id": artist_id}, user)
         elif ref.startswith(("dz:", "sp:", "ym:")):
-            track = await catalog_track(ref)
+            track = await track_records.catalog_track(ref)
             if track and track.artist_ref:
                 return await _seed({"artist_ref": track.artist_ref}, user)
         elif ref.startswith("lib:"):
@@ -947,7 +947,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             lt = library_track(t) if t is not None else None
         if lt is None:
             raise WaveError(404, "Песни нет в библиотеке")
-        if lt.source == "dz" and (full := await catalog_track(lt.ref)) is not None:
+        if lt.source == "dz" and (full := await track_records.catalog_track(lt.ref)) is not None:
             lt = full  # the artist's ref for its radio
         return lt, None
     if ref := seed.get("ref"):
@@ -964,7 +964,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             async with session_scope() as s:
                 if track := await by_ref(s, ref):
                     return registered_track(track), None
-        if not ref.startswith(("dz:", "sp:", "ym:")) or (t := await catalog_track(ref)) is None:
+        if not ref.startswith(("dz:", "sp:", "ym:")) or (t := await track_records.catalog_track(ref)) is None:
             raise WaveError(404, "Трек не найден в каталоге")
         return t, None
     if ref := seed.get("artist_ref"):

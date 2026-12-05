@@ -143,10 +143,10 @@ async def suggestions(s: AsyncSession, user: User, track: Track, query: str | No
         if picture:
             async with permits:
                 try:
-                    small = await release_matches._kept_cover(album)
+                    small = await release_matches.kept_cover(album)
                     if not small and fetch:
                         async with asyncio.timeout(4):
-                            small = await release_matches._cover(album)
+                            small = await release_matches.cover_of(album)
                 except (OSError, ValueError, TimeoutError):
                     pass
         return {"release_id": ident, "title": album.title, "artist": album.artist, "year": album.year,

@@ -117,7 +117,7 @@ async def test_releases_keep_addresses_after_confirmation_and_catalog_shutdown(e
     client = env["client"]
     monkeypatch.setattr(release_records, "get_album", provider_album)
     monkeypatch.setattr(release_records, "album_links", no_links)
-    monkeypatch.setattr(release_matches, "_cover", cover)
+    monkeypatch.setattr(release_matches, "cover_of", cover)
     monkeypatch.setattr(svc, "yandex", object())
     async with session_scope() as s:
         _, out, _ = await search._catalog_matches(s, [SearchResults(albums=[dz])], 1, dz.title, complete=True)

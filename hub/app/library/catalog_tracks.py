@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import merged_records, release_matches, track_records
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.library import artists, titles
 from app.library.tracks import bind_refs, by_ref, has_file, tracks_by_refs, unnamed_match
@@ -37,7 +38,6 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
     takes the name instead of a second track being made. `word` False: `c` is what somebody else called the song
     (a music service's row matched with the catalog's track), not the catalog's record of it — the track is named
     by it, and the catalog's own word is asked for later (`fill_catalog`)."""
-    from app.catalog import merged_records, release_matches
 
     ref = c.ref if c.source != "nd" else None
     variants = []
@@ -95,8 +95,6 @@ async def fill_catalog(s: AsyncSession, tracks: Iterable[Track] | None = None, l
     say whose record the artist is. Keep identified guest credits even when the track already has a file.
     `tracks`: these ones (an artist's page needs its few at once);
     none: any that lack it, `limit` at a time. Returns how many were filled."""
-    from app.mixes.resolve import catalog_track
-
     def lacks(t: Track) -> bool:
         return bool(t.ref and t.ref.partition(":")[0] in CATALOGS) and not (t.catalog or {}).get("artist_ref")
 
@@ -107,7 +105,7 @@ async def fill_catalog(s: AsyncSession, tracks: Iterable[Track] | None = None, l
             .order_by(Track.id.desc()).limit(limit))).scalars())
     filled: list[Track] = []
     for t in rows[:limit]:
-        c = await catalog_track(t.ref)
+        c = await track_records.catalog_track(t.ref)
         if c is not None and c.artist_ref:
             t.catalog = c.model_dump(mode="json")
             filled.append(t)

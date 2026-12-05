@@ -18,10 +18,10 @@ def picture() -> bytes:
 async def test_a_catalog_song_is_renamed_for_everyone_and_goes_back(env, monkeypatch):
     from sqlalchemy import select
 
+    from app.catalog import track_records
     from app.catalog.models import CatalogTrack
     from app.db import session_scope
     from app.library.owned import annotate_tracks
-    from app.mixes import resolve
     from app.models import Edit, Track
 
     c = env["client"]
@@ -31,7 +31,7 @@ async def test_a_catalog_song_is_renamed_for_everyone_and_goes_back(env, monkeyp
     async def catalog_track(ref):
         return cat if ref == "dz:55" else None
 
-    monkeypatch.setattr(resolve, "catalog_track", catalog_track)
+    monkeypatch.setattr(track_records, "catalog_track", catalog_track)
 
     # the window opens on a song the Hub has not met: it becomes a track
     info = (await c.get("/api/library/track-edit", params={"ref": "dz:55"})).json()

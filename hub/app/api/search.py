@@ -44,6 +44,7 @@ from app.catalog.models import CATALOG_SERVICES, CatalogAlbum, CatalogArtist, Ca
 from app.catalog.release_editions import collapse_editions
 from app.catalog.schemas import AlbumOut
 from app.catalog.spotify import ID as SPOTIFY_ID
+from app.catalog.track_records import remember_track
 from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import get_session, session_scope
@@ -58,7 +59,6 @@ from app.library.owned import annotate_albums, annotate_tracks
 from app.library.tracks import tracks_by_refs
 from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title
 from app.matching.select import rank_candidates
-from app.mixes.resolve import remember_track
 from app.models import Album, Playlist, PlaylistItem, SearchHistory, Track, User, utcnow
 from app.providers.base import TrackQuery
 from app.releases import followed

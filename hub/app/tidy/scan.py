@@ -31,6 +31,7 @@ from app.library.artwork import album_cover_url, track_cover_url
 from app.library.layout import lock_library
 from app.library.versions import manually_separated
 from app.lyrics import parse
+from app.lyrics import service as lyrics_
 from app.lyrics.providers import TITLES as SOURCES
 from app.matching.normalize import has_cyrillic
 from app.models import (
@@ -940,7 +941,6 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int]
     alone took sung lines for adverts nearly every time. A text whose
     sources are not looked at yet waits for them: the look-through of the whole library queues it to be read in the
     background (`lyric_sources`); looked at once, until it changes. One proposal of a text: all its lines."""
-    from app.lyrics import service as lyrics_
 
     busy = await _busy(s, "lyrics", track_ids)
     waiting = await kinds.lyrics_waiting(s, track_ids)
@@ -1060,7 +1060,6 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None, track_ids: set[in
 
     The library's old texts that need their sources wait for them (`lyric_sources`, «Ждём данных»): a text the
     mask tells whole is put right at once. Sources are looked at once a week while the text stays as it is."""
-    from app.lyrics import service as lyrics_
 
     busy = await _busy(s, "lyrics", track_ids)
     waiting = await kinds.lyrics_waiting(s, track_ids)

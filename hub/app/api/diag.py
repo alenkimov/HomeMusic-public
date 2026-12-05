@@ -268,14 +268,14 @@ async def releases_compare(a: str = Query(min_length=3), b: str = Query(min_leng
 
     left, right = await asyncio.gather(get_album(a), get_album(b))
     people = await artists.reader_of(s, [left, right])
-    covers = await asyncio.gather(rm._cover(left), rm._cover(right))
+    covers = await asyncio.gather(rm.cover_of(left), rm.cover_of(right))
 
     async def cover(album):
         return covers[0] if album is left else covers[1]
 
     def side(x) -> dict[str, Any]:
         return {"ref": x.ref, "title": x.title, "artist": x.artist, "artists": x.artists, "artist_refs": x.artist_refs,
-                "type": x.record_type, "date": str(x.release_date), "explicit": x.explicit, "count": rm._count(x),
+                "type": x.record_type, "date": str(x.release_date), "explicit": x.explicit, "count": rm.track_count(x),
                 "tracks": len(x.tracks or []), "upc": x.upc}
 
     pairs = []

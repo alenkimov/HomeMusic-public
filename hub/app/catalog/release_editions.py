@@ -16,8 +16,9 @@ from app.catalog.models import (
     CATALOG_SERVICES,
     CatalogAlbum,
 )
+from app.catalog.release_links import Match, bound_tracks, separated
 from app.catalog.schemas import AlbumOut, ServiceLinkOut
-from app.library import access, editor
+from app.library import access, catalog_tracks, editor, tracks
 from app.library.importer import ImportSpec, find_album, get_or_create_album
 from app.library.layout import lock_library
 from app.library.owned import annotate_albums
@@ -129,7 +130,7 @@ async def merge_release_editions(s: AsyncSession, user: User, target_id: int, so
                 await access.need_own_album(s, user, row.album_id)
         for row, matches in zip(children, pairs, strict=True):
             try:
-                await release_links.store(s, row.id, matches)
+                await store(s, row.id, matches)
             except ValueError as error:
                 raise HTTPException(422, str(error)) from error
         for row in children:
@@ -207,3 +208,21 @@ def release_spec(release: CatalogAlbum, user: User) -> ImportSpec:
         release_type={"compile": "compilation"}.get(release.record_type, release.record_type),
         genre=release.genre, upc=release.upc, added_by=user.id,
     )
+
+
+async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
+    bound = await bound_tracks(s, pairs)
+    for pair in pairs:
+        original, version = bound.get(pair.album_track.ref), bound.get(pair.track.ref)
+        if pair.label:
+            original = original or await catalog_tracks.of_catalog(s, pair.album_track)
+            version = version or await catalog_tracks.of_catalog(s, pair.track, exclude_id=original.id)
+            if original.id == version.id:
+                raise ValueError("У этих версий в Хабе один трек. Сначала проверьте его записи")
+            await tracks.bind_refs(s, original, [pair.album_track.ref])
+            await tracks.bind_refs(s, version, [pair.track.ref])
+        if await separated(s, original, version):
+            raise ValueError("Эти записи уже определены как отдельные песни")
+        s.add(CatalogReleaseTrackLink(release_id=release_id, track_ref=pair.track.ref, album_track_ref=pair.album_track.ref,
+                                      relation="version" if pair.label else "same", label=pair.label))
+    await s.flush()

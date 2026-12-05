@@ -24,6 +24,7 @@ from app.api.quality import _cover
 from app.api.schemas import OkOut
 from app.auth import current_user
 from app.catalog.models import CatalogNotFound
+from app.catalog.track_records import remembered_track
 from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import get_session
@@ -39,7 +40,6 @@ from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, staging_dir_for
 from app.library.layout import library_abs
 from app.library.tracks import by_ref
-from app.mixes.resolve import remembered_track
 from app.models import Track, User
 from app.providers.base import Candidate, TrackQuery, file_ref
 from app.schema import Schema

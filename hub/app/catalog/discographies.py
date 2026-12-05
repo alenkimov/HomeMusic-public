@@ -29,6 +29,7 @@ from app.catalog.models import (
     CatalogArtist,
     numeric_id,
 )
+from app.catalog.registry import kept_snapshot
 from app.catalog.schemas import DiscographyOut
 from app.db import session_scope
 from app.events import bus
@@ -98,23 +99,6 @@ async def observations(s: AsyncSession, artist_id: int) -> tuple[datetime | None
     return max((seen for _, seen, _ in rows), default=None), {ref for ref, _, listed in rows if not listed}
 
 
-def _snapshot(album: CatalogAlbum, previous: dict | None) -> dict:
-    record = album.model_dump(mode="json")
-    tracks = record["tracks"]
-    expected = album.nb_tracks
-    if previous and previous.get("tracks") and (not tracks or (expected and len(tracks) < expected)):
-        record["tracks"] = previous["tracks"]
-        record["nb_tracks"] = expected or previous.get("nb_tracks")
-    for key in ("artist_ref", "cover_url", "cover_small_url", "release_date", "release_month", "original_release",
-                "source_year", "year", "upc", "explicit", "genre", "nb_tracks"):
-        if previous and record[key] is None:
-            record[key] = previous.get(key)
-    for key in ("artists", "artist_refs", "alternate_titles"):
-        if previous and not record[key]:
-            record[key] = previous.get(key, [])
-    return record
-
-
 def _matching_snapshot(snapshot: dict) -> dict:
     return {**{k: v for k, v in snapshot.items() if k not in {"tracks", "genre", "corrections"}},
             "tracks": [{k: v for k, v in track.items() if k not in {
@@ -131,13 +115,13 @@ async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict
         select(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(albums))
     )}
     previous = {ref: row.album_json for ref, row in entries.items() if row.album_json is not None}
-    new = {ref: CatalogRelease(album_json=_snapshot(album, None))
+    new = {ref: CatalogRelease(album_json=kept_snapshot(album, None))
            for ref, album in albums.items() if ref not in entries}
     s.add_all(new.values())
     await s.flush()
     for ref, album in albums.items():
         if entry := entries.get(ref):
-            entry.album_json = _snapshot(album, entry.album_json)
+            entry.album_json = kept_snapshot(album, entry.album_json)
         else:
             release = new[ref]
             entry = entries[ref] = CatalogReleaseRef(ref=ref, release_id=release.id, album_json=release.album_json)
@@ -152,7 +136,7 @@ async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict
     for entry in entries.values():
         root = by_id[entry.release_id]
         if root.album_json is None or (root.id not in aliases and root.album_json.get("ref") == entry.ref):
-            root.album_json = _snapshot(albums[entry.ref], root.album_json)
+            root.album_json = kept_snapshot(albums[entry.ref], root.album_json)
     await s.flush()
 
     profiles = dict((await s.execute(select(ArtistRef.ref, ArtistRef.artist_id).where(ArtistRef.ref.in_(by_profile)))).all())

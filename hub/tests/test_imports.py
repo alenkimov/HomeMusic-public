@@ -821,9 +821,9 @@ async def test_isrc_of_another_edit_or_recording_is_not_a_match(env):
 
 async def test_import_checks_title_evidence_before_reusing_a_match(env, monkeypatch):
     from app.catalog.models import CatalogTrack
+    from app.catalog.track_records import remember_track
     from app.db import session_scope
     from app.imports.resolve import resolve_track
-    from app.mixes.resolve import remember_track
     from app.models import SourceMap
     from app.services import svc
 

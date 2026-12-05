@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog import lookup
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogTrack
+from app.catalog.track_records import remember_track, remembered_track
 from app.config import get_settings
 from app.db import session_scope
 from app.library.owned import find_owned
@@ -90,8 +91,6 @@ async def catalog_track(raw: dict[str, Any]) -> Resolution:
 
 
 async def resolve_track(source: str, external_id: str, raw: dict[str, Any]) -> Resolution:
-    from app.mixes.resolve import remember_track, remembered_track
-
     record = raw.get("catalog") if source == "spotify" else None
     async with session_scope() as s:
         known = await _remembered(s, source, "track", external_id)

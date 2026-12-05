@@ -174,7 +174,7 @@ async def test_localized_release_and_track_names_survive_catalog_results(db, mon
     async def unexpected_details(ref):
         pytest.fail(f"Already have details of {ref}")
 
-    monkeypatch.setattr(release_matches, "_cover", cover)
+    monkeypatch.setattr(release_matches, "cover_of", cover)
     monkeypatch.setattr(release_records, "get_album", unexpected_details)
 
     async with session_scope() as s:
@@ -252,7 +252,7 @@ async def test_distinct_editions_and_conflicting_recording_codes(db, monkeypatch
     async def unexpected_cover(album):
         pytest.fail(f"Known distinct release needs no cover check: {album.ref}")
 
-    monkeypatch.setattr(release_matches, "_cover", unexpected_cover)
+    monkeypatch.setattr(release_matches, "cover_of", unexpected_cover)
     async with session_scope() as s:
         for other in others:
             groups = await release_matches.discover(s, [original, other], unexpected_cover)

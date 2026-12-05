@@ -10,7 +10,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
-from app.catalog import identity, release_links, release_matches
+from app.catalog import identity, release_consolidation, release_links, release_matches
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
 from app.identity.tracklists import pair_positions
@@ -203,7 +203,7 @@ async def library_report(artist_id: int, release_titles: list[str] | None = None
                             if any(title.casefold() in album.title.casefold() for title in release_titles):
                                 changes.include(album)
                     affected = await editions.affected_ids(s, changes)
-                    pairs = await release_matches.consolidation_pairs(s, all_editions, affected=affected)
+                    pairs = await release_consolidation.consolidation_pairs(s, all_editions, affected=affected)
                     subjects, proposals = await editions.plan(s, records, affected=affected, changes=changes)
                     return {"artist_id": artist_id, "matched_releases": sorted(changes.refs),
                             "complete_roots": len(records), "checked_roots": [

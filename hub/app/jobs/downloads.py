@@ -24,6 +24,8 @@ from app.catalog.asking import SourceState
 from app.catalog.identity import edition_version
 from app.catalog.merged_records import combined_track
 from app.catalog.models import CATALOGS, CatalogAlbum, CatalogNotFound, CatalogTrack, split_ref
+from app.catalog.release_records import release_record
+from app.catalog.track_records import remembered_track
 from app.catalog.yandex import russian_original
 from app.config import get_settings
 from app.covers import fetch_cover
@@ -31,7 +33,7 @@ from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_failure, on_retry
 from app.jobs.schemas import DownloadItemOut
-from app.library import files, probe, upgrade
+from app.library import catalog_tracks, editor, files, probe, upgrade
 from app.library import songs as library_songs
 from app.library import tracks as registry
 from app.library.files import main_of
@@ -40,6 +42,7 @@ from app.library.layout import library_abs, lock_library, same_file
 from app.library.navidrome import admin_client
 from app.library.owned import find_owned, origin, quiet
 from app.library.tracks import has_file
+from app.lyrics.service import enqueue_scan_once
 from app.matching.select import (
     classify,
     needs_uncensored,
@@ -64,6 +67,7 @@ from app.net import in_background
 from app.playlists_mirror import enqueue_mirror, enqueue_stale
 from app.providers.base import Candidate, Provider, ProviderError, TrackQuery, file_ref
 from app.services import svc
+from app.tags import RELEASE_GENRE_SOURCES
 
 log = logging.getLogger(__name__)
 
@@ -205,8 +209,6 @@ async def update_item(item_id: int, **fields: Any) -> DownloadItem | None:
 
 
 def meta_from_catalog(t: CatalogTrack, album: CatalogAlbum | None = None) -> dict[str, Any]:
-    from app.tags import RELEASE_GENRE_SOURCES
-
     m: dict[str, Any] = {
         "track_ref": t.ref,
         "album_ref": album.ref if album is not None else t.album_ref,
@@ -261,7 +263,6 @@ async def complete_meta(meta: dict[str, Any]) -> dict[str, Any]:
         hit = next((x for x in album.tracks if x.id == t.id), None)
         if hit:
             t = t.model_copy(update={"track_no": hit.track_no or t.track_no, "disc_no": hit.disc_no or t.disc_no})
-    from app.mixes.resolve import remembered_track
 
     if saved := await remembered_track(t.ref):
         t = combined_track([t, saved])
@@ -326,8 +327,6 @@ async def owe_missing_covers() -> int:
 
 @handler("album_cover")
 async def handle_album_cover(job: Job) -> None:
-    from app.library import editor
-
     url = str(job.payload_json["url"])
     cover = await fetch_cover(url)
     if cover is None:
@@ -945,7 +944,6 @@ async def handle_scan(job: Job) -> None:
         await enqueue_stale(s)  # playlists whose tracks have got a file: their mirrors follow
     async with session_scope() as s:
         # new music: its lyrics are looked for in the background, so the player has them at once
-        from app.lyrics.service import enqueue_scan_once
 
         await enqueue_scan_once(s, delay_s=20)
         # items whose track is now visible in Navidrome are done
@@ -1105,7 +1103,6 @@ async def known_track(s: AsyncSession, q: TrackQuery, meta: dict[str, Any], user
     catalog track it was asked for by — a track of the Hub from now on (ARCHITECTURE.md), so it has its place in a
     playlist at once and the file, when it comes, is that track's. None: a provider's file asked for under no
     catalog name — it is a track once imported."""
-    from app.library import catalog_tracks
 
     have = await find_owned(s, artist=q.artist, title=q.title, duration_s=q.duration_s, isrc=q.isrc,
                                catalog_ref=meta.get("track_ref"))
@@ -1174,7 +1171,6 @@ def query_from_track(t: CatalogTrack) -> TrackQuery:
 async def get_catalog_album(ref: str) -> CatalogAlbum:
     from fastapi import HTTPException
 
-    from app.catalog.release_records import release_record
 
     try:
         async with session_scope() as s:
@@ -1222,7 +1218,6 @@ async def handle_expand_batch(job: Job) -> None:
         except CatalogNotFound as e:
             log.warning("expand_batch %s: skip track %s: %r", p["batch_id"], ref, e)
             continue
-        from app.mixes.resolve import remembered_track
 
         if saved := await remembered_track(ref):
             t = combined_track([t, saved])

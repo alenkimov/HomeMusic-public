@@ -33,6 +33,7 @@ from app.ai import llm
 from app.catalog import lookup
 from app.catalog.cache import cached
 from app.catalog.models import CATALOGS, CatalogTrack, split_ref
+from app.catalog.registry import library_track
 from app.config import get_settings
 from app.db import session_scope
 from app.library import versions
@@ -347,7 +348,6 @@ async def cold_seeds(p: Profile, n: int) -> list[TasteTrack]:
     """A new user: the top tracks of the artists picked on «Что вы слушаете?»."""
     if not p.picked_artists:
         return []
-    from app.catalog.registry import library_track
     from app.library import artists
 
     refs = [a["ref"] for a in p.picked_artists if a.get("ref")]

@@ -779,4 +779,4 @@ async def test_copies_of_one_release_join_by_one_proved_pair_whatever_language_o
 async def release_matches_save(s, pairs):
     from app.catalog import release_matches
 
-    await release_matches._save(s, pairs)
+    await release_matches.save_pairs(s, pairs)

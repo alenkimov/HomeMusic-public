@@ -21,7 +21,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.library import album_names, artists, editor, tagger
+from app.library import album_names, artists, covers_kept, editor, tagger
 from app.library.artwork import album_cover_url, track_cover_url
 from app.library.credits import line_of, main_count
 from app.library.files import main_of
@@ -83,7 +83,6 @@ async def set_album_cover(s: AsyncSession, user: User, album: Album, image: byte
                           source: dict[str, Any] | None = None) -> Album:
     """The album's cover, for everyone and in its files — kept among its pictures as the main one (`covers_kept`;
     `source`: where it came from, none: one of them chosen again)."""
-    from app.library import covers_kept
 
     await editor.set_album_cover(s, album, image)
     await covers_kept.add(s, "album", album.id, image, source, main=True, user_id=user.id)
@@ -98,8 +97,6 @@ async def track_cover(s: AsyncSession, track_id: int) -> bytes | None:
 
 async def keep_track_cover(s: AsyncSession, track: Track, image: bytes | None, prepared: bytes | None,
                            source: dict[str, Any] | None, user_id: int | None) -> None:
-    from app.library import covers_kept
-
     if image is not None:
         await covers_kept.add(s, "track", track.id, image, source, main=True, user_id=user_id)
     else:

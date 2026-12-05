@@ -664,16 +664,16 @@ async def test_a_model_that_miscounts_is_asked_for_the_lines_in_halves(monkeypat
 async def test_a_track_that_only_plays_has_its_text_too(env, monkeypatch):
     """A song of the catalog nobody downloaded (a wave, a friend's pick): asking for its text makes the track of the
     catalog's record, and the text is found and kept as for a downloaded one."""
+    from app.catalog import track_records
     from app.catalog.models import CatalogTrack
     from app.lyrics.providers import Found
-    from app.mixes import resolve
 
     c, calls, answers = env["client"], env["calls"], env["answers"]
 
     async def catalog_track(ref):
         return CatalogTrack(ref=ref, source="dz", id=ref[3:], title="Usseewa", artist="Ado", duration_s=205) if ref == "dz:55" else None
 
-    monkeypatch.setattr(resolve, "catalog_track", catalog_track)
+    monkeypatch.setattr(track_records, "catalog_track", catalog_track)
     answers["lrclib"] = Found(source="lrclib", plain="первая строка\nвторая строка")
     r = (await c.get("/api/lyrics", params={"ref": "dz:55"})).json()
     assert r["track_id"] is not None and r["kind"] == "plain" and "вторая строка" in r["plain"]

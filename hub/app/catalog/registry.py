@@ -16,7 +16,12 @@ from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
 from app.catalog.release_links import edition_snapshot
 from app.library.artists import reader_of
 from app.library.artwork import album_cover_url
-from app.models import Album, CatalogRelease, CatalogReleaseRef, Track
+from app.models import (
+    Album,
+    CatalogRelease,
+    CatalogReleaseRef,
+    Track,
+)
 
 write_lock = asyncio.Lock()
 
@@ -293,3 +298,20 @@ def library_track(track: Track) -> CatalogTrack:
         "album_ref": f"lib:{track.album_id}" if track.album_id else saved.get("album_ref"),
         "duration_s": track.duration_s, "track_no": track.track_no, "disc_no": track.disc_no, "isrc": track.isrc,
     })
+
+
+def kept_snapshot(album: CatalogAlbum, previous: dict | None) -> dict:
+    record = album.model_dump(mode="json")
+    tracks = record["tracks"]
+    expected = album.nb_tracks
+    if previous and previous.get("tracks") and (not tracks or (expected and len(tracks) < expected)):
+        record["tracks"] = previous["tracks"]
+        record["nb_tracks"] = expected or previous.get("nb_tracks")
+    for key in ("artist_ref", "cover_url", "cover_small_url", "release_date", "release_month", "original_release",
+                "source_year", "year", "upc", "explicit", "genre", "nb_tracks"):
+        if previous and record[key] is None:
+            record[key] = previous.get(key)
+    for key in ("artists", "artist_refs", "alternate_titles"):
+        if previous and not record[key]:
+            record[key] = previous.get(key, [])
+    return record

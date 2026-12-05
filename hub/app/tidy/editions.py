@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import corrections, namesakes, registry, release_links, release_matches
+from app.catalog import corrections, namesakes, registry, release_consolidation, release_links, release_matches
 from app.catalog.identity import edition_pairs, edition_version, edition_weight
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.db import session_scope
@@ -409,7 +409,7 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
 async def offer_for_artist(s: AsyncSession, artist_id: int, *, changes: ReleaseChanges | None = None) -> int:
     affected = await affected_ids(s, changes) if changes is not None else None
     copies = await _records(s, artist_id, include_attached=changes is not None)
-    consolidated = await release_matches.consolidate(s, copies, fetch_covers=changes is not None, affected=affected)
+    consolidated = await release_consolidation.consolidate(s, copies, fetch_covers=changes is not None, affected=affected)
     if changes is not None or consolidated:
         records = await _records(s, artist_id)
     else:

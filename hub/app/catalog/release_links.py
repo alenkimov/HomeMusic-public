@@ -245,7 +245,7 @@ async def recording_aliases(s: AsyncSession, refs: Set[str]) -> dict[str, list[s
     return result
 
 
-async def _bound_tracks(s: AsyncSession, pairs: Sequence[Match]) -> dict[str, Track]:
+async def bound_tracks(s: AsyncSession, pairs: Sequence[Match]) -> dict[str, Track]:
     from app.library import tracks
 
     bound = await tracks.tracks_by_refs(s, [ref for p in pairs for ref in (p.track.ref, p.album_track.ref)])
@@ -255,7 +255,7 @@ async def _bound_tracks(s: AsyncSession, pairs: Sequence[Match]) -> dict[str, Tr
     return bound
 
 
-async def _separated(s: AsyncSession, original: Track | None, version: Track | None) -> bool:
+async def separated(s: AsyncSession, original: Track | None, version: Track | None) -> bool:
     if original is None or version is None or original.id == version.id:
         return False
     lo, hi = sorted((original.id, version.id))
@@ -293,31 +293,11 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
     if missing:
         return AttachmentEvidence(missing_spotify_refs=frozenset(missing))
     pairs = [pair for group in [*groups, *alternative_groups] for pair in group]
-    bound = await _bound_tracks(s, pairs)
+    bound = await bound_tracks(s, pairs)
     for pair in pairs:  # a listener said two recordings: not the album's one (a version is another anyway)
-        if pair.label is None and await _separated(s, bound.get(pair.album_track.ref), bound.get(pair.track.ref)):
+        if pair.label is None and await separated(s, bound.get(pair.album_track.ref), bound.get(pair.track.ref)):
             return AttachmentEvidence()
     return AttachmentEvidence(confirmed=True)
-
-
-async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
-    from app.library import catalog_tracks, tracks
-
-    bound = await _bound_tracks(s, pairs)
-    for pair in pairs:
-        original, version = bound.get(pair.album_track.ref), bound.get(pair.track.ref)
-        if pair.label:
-            original = original or await catalog_tracks.of_catalog(s, pair.album_track)
-            version = version or await catalog_tracks.of_catalog(s, pair.track, exclude_id=original.id)
-            if original.id == version.id:
-                raise ValueError("У этих версий в Хабе один трек. Сначала проверьте его записи")
-            await tracks.bind_refs(s, original, [pair.album_track.ref])
-            await tracks.bind_refs(s, version, [pair.track.ref])
-        if await _separated(s, original, version):
-            raise ValueError("Эти записи уже определены как отдельные песни")
-        s.add(CatalogReleaseTrackLink(release_id=release_id, track_ref=pair.track.ref, album_track_ref=pair.album_track.ref,
-                                      relation="version" if pair.label else "same", label=pair.label))
-    await s.flush()
 
 
 def edition_snapshot(row: CatalogRelease) -> CatalogAlbum:

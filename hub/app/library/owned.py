@@ -12,8 +12,10 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import corrections, merged_records, registry, release_links, release_matches
 from app.catalog.identity import recording_evidence, same_recording
 from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
+from app.catalog.release_links import recording_aliases
 from app.catalog.schemas import AlbumOut, FileOut, TrackOut
 from app.library import album_names, artists, titles, versions
 from app.library.artists import key
@@ -77,8 +79,6 @@ async def with_files(s: AsyncSession, tracks: list[Any]) -> None:
 
 
 async def _track_variants(s: AsyncSession, tracks: Iterable[CatalogTrack]) -> dict[str, list[str]]:
-    from app.catalog import release_links, release_matches
-
     tracks = list(tracks)
     groups = await release_matches.groups_for(s, (t.album_ref for t in tracks if t.album_ref))
     aliases = await release_links.recording_aliases(s, {t.ref for t in tracks})
@@ -155,8 +155,6 @@ async def find_owned(
         return not recording_evidence(wanted, track, credited=credited).conflicts
 
     if catalog_ref:
-        from app.catalog.release_links import recording_aliases
-
         if (track := await track_by_ref(s, catalog_ref)) is not None and track.path and compatible(track):
             return track
         aliases = (await recording_aliases(s, {catalog_ref})).get(catalog_ref, ())
@@ -210,7 +208,6 @@ async def annotate_tracks(
     tracks = list(tracks)
     if not tracks:
         return []
-    from app.catalog import corrections, registry
 
     tracks = await corrections.tracks(s, tracks)
 
@@ -359,7 +356,6 @@ async def annotate_albums(
         else:
             unnamed.setdefault(k, local)
 
-    from app.catalog import corrections, merged_records, registry, release_matches
 
     confirmed = await release_matches.groups_for(s, (a.ref for a in albums))
     peers = {a.ref: a for group in confirmed.values() for a in group}

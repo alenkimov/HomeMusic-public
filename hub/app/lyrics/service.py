@@ -23,10 +23,12 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import checks
+from app.catalog import track_records
 from app.catalog.models import split_ref
 from app.config import get_settings
 from app.db import session_scope
 from app.jobs.queue import RetryLater, enqueue, handler
+from app.library import catalog_tracks
 from app.library.files import main_of
 from app.library.tracks import dz_id
 from app.library.versions import label_of
@@ -116,13 +118,10 @@ async def track_for(s: AsyncSession, *, nd_song_id: str | None = None, ref: str 
                     user_id: int | None = None) -> Track | None:
     """The track whose text a page asks for: the one the Hub knows, or — for a song of the catalog it has not met
     yet — the track made of the catalog's record now. None: nothing says what the song is."""
-    from app.library import catalog_tracks
-    from app.mixes.resolve import catalog_track
-
     track = await track_of(s, nd_song_id=nd_song_id, ref=ref)
     if track is not None or not ref:
         return track
-    c = await catalog_track(ref)
+    c = await track_records.catalog_track(ref)
     return await catalog_tracks.of_catalog(s, c, user_id=user_id) if c is not None else None
 
 

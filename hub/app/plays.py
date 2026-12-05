@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import playback_queue
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.db import session_scope
-from app.library import artists
+from app.library import artists, catalog_tracks
 from app.library import tracks as registry
 from app.library.navidrome import NavidromeHistory
 from app.models import (
@@ -364,7 +364,6 @@ async def _meet_listened(s: AsyncSession, user_id: int, events: list[Any]) -> No
     """A catalog track listened to for a counted listen becomes a track of the Hub (ARCHITECTURE.md): from then on
     it is in the statistics as a track, can be tagged, and its lyrics are kept — whether or not it is ever
     downloaded. The names come from what the event itself says of the track."""
-    from app.library import catalog_tracks
 
     met: set[str] = set()
     for e in events:

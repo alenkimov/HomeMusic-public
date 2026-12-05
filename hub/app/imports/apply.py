@@ -29,14 +29,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
 from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack, numeric_id, split_ref
+from app.catalog.track_records import remembered_track
 from app.events import bus
 from app.favorites import confirmed_unstars, parse_time
 from app.imports.resolve import Resolution, owned_track, track_query
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, enqueue
+from app.library import catalog_tracks
 from app.library.album_names import catalog_uid
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.library.tracks import has_file
-from app.mixes.resolve import remembered_track
+from app.lyrics.service import enqueue_scan_once
 from app.models import (
     Album,
     DownloadBatch,
@@ -96,8 +98,6 @@ async def decide(s: AsyncSession, imp: Import, it: ImportItem, kind: str, r: Res
     if it.match == "owned":
         it.status = "done"
         if r is not None and r.track is not None and it.ref == r.track.ref and (cat := await _import_catalog(it)):
-            from app.library import catalog_tracks
-
             await catalog_tracks.of_catalog(s, cat, user_id=imp.user_id)
     elif it.match == "not_found":
         it.status = "not_found"
@@ -309,7 +309,6 @@ async def track_of(s: AsyncSession, it: ImportItem, user_id: int) -> Track | Non
     (`fill_catalog`): the service's words are not the catalog's and are not kept as such. The catalog is not asked
     here — rows are gone through by the hundred, inside a transaction. A row the catalog does not know is the track
     known by its name alone (`tracks.by_name`). None: a row not matched yet, or one that says nothing of its song."""
-    from app.library import catalog_tracks
     from app.library import tracks as registry
 
     if it.track_id and (track := await s.get(Track, it.track_id)) is not None:
@@ -389,8 +388,6 @@ async def sync_playlists(s: AsyncSession, imp: Import) -> None:
         await enqueue_mirror(s, p.id)
     await check_recordings(s, track_ids)
     if colls:
-        from app.lyrics.service import enqueue_scan_once
-
         await enqueue_scan_once(s, delay_s=30)
     await s.flush()
 

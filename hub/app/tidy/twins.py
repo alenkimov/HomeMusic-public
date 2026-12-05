@@ -30,12 +30,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import recording
+from app.catalog.release_matches import pixels, same_picture
 from app.identity import names
 from app.identity.clues import Bands, Clue, judge
 from app.identity.recordings import SAME_AUDIO, compare
 from app.identity.tracklists import Item, align
 from app.library import artists as artists_
+from app.library import editor, track_joins
 from app.library import files as library_files
+from app.library.importer import album_reldir
 from app.library.layout import library_abs
 from app.library.quality import rank
 from app.matching.normalize import has_cyrillic
@@ -113,8 +116,6 @@ async def _cover(album: Album) -> bytes | None:
     """The album's cover as covers are compared (`release_matches.pixels`); None: it has none."""
     import asyncio
 
-    from app.catalog.release_matches import pixels
-    from app.library.importer import album_reldir
 
     p = library_abs(album_reldir(album)) / "cover.jpg"
     if not await asyncio.to_thread(p.is_file):
@@ -146,7 +147,6 @@ async def same_albums(s: AsyncSession, goes: list[Album], stays: list[Album]) ->
     """Each album of `goes` and the album of `stays` it is — `(goes, stays, how)`, `how` one of `ALBUM_WEIGHT`: by
     its name (of several, the one with more tracks; «title+cover» where the covers are one too), else by its tracks
     under the same cover («tracks+cover»)."""
-    from app.catalog.release_matches import same_picture
 
     ids = [a.id for a in (*goes, *stays)]
     lists = await _tracklists(s, ids) if ids else {}
@@ -269,7 +269,6 @@ async def apply(s: AsyncSession, user_id: int, other: Artist, into: Artist, step
                 skip: set[str]) -> dict[str, Any]:
     """Join the case, all of it but the `skip`ped steps («artist», «album:<id>», «track:<id>»), in order: the
     artist, the albums, the tracks. Returns what `revert` takes back."""
-    from app.library import editor, track_joins
 
     undo: dict[str, Any] = {"artist": None, "albums": [], "tracks": []}
     if "artist" not in skip:
@@ -292,7 +291,6 @@ async def apply(s: AsyncSession, user_id: int, other: Artist, into: Artist, step
 async def revert(s: AsyncSession, user_id: int, other: Artist, into: Artist, undo: dict[str, Any]) -> set[int]:
     """`apply` taken back, the other way round: the tracks parted, the albums made again, the artists apart.
     `tracks.Parted` / ValueError: a step can no longer be taken back as it was. Returns the playlists changed."""
-    from app.library import editor, track_joins
 
     playlists: set[int] = set()
     for step in reversed(undo.get("tracks") or []):

@@ -23,6 +23,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import track_records
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.config import get_settings
 from app.library import artists as artist_names
@@ -188,15 +189,13 @@ class _Builder:
 
 async def _catalog_info(refs: list[str]) -> dict[str, CatalogTrack]:
     """Catalog records the profile knows only by their external references."""
-    from app.mixes.resolve import catalog_track
-
     sem = asyncio.Semaphore(4)
 
     async def one(ref: str) -> tuple[str, CatalogTrack | None]:
         if ref.partition(":")[0] not in CATALOGS:
             return ref, None
         async with sem:
-            return ref, await catalog_track(ref)
+            return ref, await track_records.catalog_track(ref)
 
     return {r: t for r, t in await asyncio.gather(*(one(r) for r in refs)) if t is not None}
 

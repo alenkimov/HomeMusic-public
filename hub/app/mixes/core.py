@@ -29,6 +29,7 @@ from app.catalog.models import CATALOGS, CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
 from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler, notify
+from app.library import editor
 from app.library.owned import ACTIVE_STATUSES, quiet
 from app.mixes import build as builder
 from app.mixes.taste import build_profile
@@ -429,7 +430,6 @@ async def remove_unheard(mix_ids: list[int]) -> int:
     download, and that no active mix or import holds: to the trash (as the assistant deletes). Each song is decided
     once (`features_json.cleanup`: "trashed" or why it stays); one still downloading waits. Returns how many went."""
     from app.jobs.downloads import enqueue_scan
-    from app.library import editor
 
     if not mix_ids:
         return 0

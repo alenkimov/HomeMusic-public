@@ -36,7 +36,7 @@ async def test_the_diag_endpoint_tells_why(hub_env, monkeypatch):
         return COPIES[ref]
 
     monkeypatch.setattr(release_records, "get_album", album)
-    monkeypatch.setattr(rm, "_cover", no_cover)
+    monkeypatch.setattr(rm, "cover_of", no_cover)
     db.init_engine()
     try:
         async with db.session_scope() as s:
@@ -78,8 +78,7 @@ async def test_a_copy_given_without_its_tracklist_is_compared_with_the_one_it_as
     """Yandex lists «Sensitive» on its artist's page without its tracks: the nightly look asks for them once a copy
     of the same name waits to be compared with it, keeps them, and the two are one."""
     from app import db
-    from app.catalog import release_matches as rm
-    from app.catalog import release_records
+    from app.catalog import release_consolidation, release_records
 
     spotify = _single("sp", "1vdX", "Sensitive", ["Sensitive"])
     listed = _single("ym", "45355897", "Sensitive", ["Sensitive"], tracks=False)
@@ -93,7 +92,7 @@ async def test_a_copy_given_without_its_tracklist_is_compared_with_the_one_it_as
     db.init_engine()
     try:
         async with db.session_scope() as s:
-            pairs = await rm.consolidation_pairs(s, {1: [spotify], 2: [listed]})
+            pairs = await release_consolidation.consolidation_pairs(s, {1: [spotify], 2: [listed]})
     finally:
         await db.dispose()
     assert asked == ["ym:45355897"]
