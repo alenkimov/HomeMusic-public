@@ -211,6 +211,12 @@ export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: Depen
   return { data, error, loading, reload, setData: set };
 }
 
+/** True once `on` has held for `ms` (and false as soon as it does not): a wait shown only when it is one a person
+ * notices — a track from the device opens in a fraction of a second, and a ring flashing up for it said «loading». */
+export function useLasting(on: boolean, ms = 400): boolean {
+  return useDebounced(on, ms) && on;
+}
+
 export function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
   useEffect(() => {

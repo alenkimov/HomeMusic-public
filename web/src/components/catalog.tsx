@@ -9,6 +9,7 @@ import { filePickerTarget, needsTrackFile, openFindFile } from '../lib/findFile'
 import type { AlbumOut, CatalogArtist, TrackOut } from '../api/types';
 import { fmtAdded, fmtCompactCount, fmtDuration, fmtNum, parseTime } from '../lib/format';
 import { useDesktop } from '../lib/desktop';
+import { useLasting } from '../lib/hooks';
 import { downloadRef, listen, listenAll, touchTrack, useListen, useTrackListenPhase, watchOnScreen, type ListenTrack } from '../lib/listen';
 import { addToQueue } from '../lib/manualQueue';
 import { Link, albumPath, artistPath, enc } from '../lib/router';
@@ -213,6 +214,7 @@ export function TrackRow({
   const phase = useTrackListenPhase(track.ref);
   const current = useListen((s) => s.track?.ref === track.ref);
   const waiting = phase === 'resolving' || phase === 'loading';
+  const shownWaiting = useLasting(waiting); // the ring over the cover / the number: only a wait one notices
   const playing = phase === 'playing' || waiting;
   const rowRef = useRef<HTMLDivElement>(null);
   const desktop = useDesktop();
@@ -359,7 +361,7 @@ export function TrackRow({
         {searchOnCover ? missingCover(40) : (
           <span className="relative flex h-10 w-10 shrink-0 items-center justify-center">
             <Cover src={track.cover_small_url || track.cover_url} size={40} alt="" />
-            <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !waiting && !(releaseFeed && current) && 'opacity-0', hover && action && 'group-hover/track:opacity-100', releaseFeed && action && 'group-focus-within/track:opacity-100')}>
+            <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !shownWaiting && !(releaseFeed && current) && 'opacity-0', hover && action && 'group-hover/track:opacity-100', releaseFeed && action && 'group-focus-within/track:opacity-100')}>
               {playMark}
             </span>
           </span>
@@ -367,8 +369,8 @@ export function TrackRow({
       </>
     ) : number !== undefined ? (
       <span className="relative flex h-10 w-8 shrink-0 items-center justify-center text-sm tabular-nums text-dim">
-        <span className={cx(hover && action && 'group-hover/track:opacity-0', waiting && 'opacity-0')}>{number}</span>
-        <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center', waiting ? 'text-accent' : 'text-fg opacity-0', hover && action && 'group-hover/track:opacity-100')}>
+        <span className={cx(hover && action && 'group-hover/track:opacity-0', shownWaiting && 'opacity-0')}>{number}</span>
+        <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center', shownWaiting ? 'text-accent' : 'text-fg opacity-0', hover && action && 'group-hover/track:opacity-100')}>
           {playMark}
         </span>
       </span>
@@ -484,7 +486,7 @@ export function TrackRow({
                 className="relative h-10 w-10 shrink-0 cursor-pointer"
               >
                 <Cover src={track.cover_small_url || track.cover_url} size={40} alt="" />
-                <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !waiting && 'opacity-0 group-hover/track:opacity-100 group-focus-within/track:opacity-100')}>
+                <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !shownWaiting && 'opacity-0 group-hover/track:opacity-100 group-focus-within/track:opacity-100')}>
                   {playMark}
                 </span>
               </button>

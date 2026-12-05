@@ -39,8 +39,10 @@ export function FileInfo({ info, className }: { info: FileOut | null | undefined
  * that is (once it opens the track plays, the rest comes as it plays); a bar would be an ornament. Not playing: the
  * source and what went wrong, in red («YouTube · не отдал файл»), the whole of it under the mouse. The line of the
  * artists above it stays the artists'. */
-export function PlayLine({ phase, info, error, file, steady, className }: {
+export function PlayLine({ phase, info, error, file, steady, local, className }: {
   phase: string; info: ListenOut | null | undefined; error?: string | null;
+  /** the sound comes from this device: it is being read, not loaded — the file is said, not «загрузка…» */
+  local?: boolean;
   /** the track's own file as its list knows it: shown until the Hub says what plays */
   file?: FileOut | null;
   /** the file's own line (a player's third line), not a status beside the artists: an own file — opened in a moment —
@@ -60,7 +62,8 @@ export function PlayLine({ phase, info, error, file, steady, className }: {
   }
   const own = info?.source ? (info.kind === 'library' ? info : null) : file?.source ? file : null;
   if (phase === 'resolving' || phase === 'loading') {
-    if (steady && own) return <FileInfo info={own} className={className} />;
+    if ((steady || local) && own) return <FileInfo info={own} className={className} />;
+    if (local && info?.source) return <FileInfo info={info} className={className} />;
     // no source is picked yet: it is being looked for. One is: its file is being opened — «YouTube · загрузка…»
     if (!info?.source) return <Looking className={className} />;
     return (

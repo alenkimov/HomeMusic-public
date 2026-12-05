@@ -6,6 +6,7 @@ import { tagKey } from '../lib/tags';
 import { PlayLine } from './FileInfo';
 import { ChoosePlaybackFile } from './FindFile';
 import { useLayoutEffect, useRef, type TouchEvent } from 'react';
+import { useLasting } from '../lib/hooks';
 import { isUpload, stopListening, toggle, useListen } from '../lib/listen';
 import { Link } from '../lib/router';
 import { Icon } from './Icon';
@@ -21,6 +22,7 @@ export function MiniPlayer() {
   const manualCount = useListen((s) => s.manualQueue.length);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
+  const local = useListen((s) => s.local);
   const error = useListen((s) => s.error);
   const position = useListen((s) => s.position);
   const duration = useListen((s) => s.duration);
@@ -49,6 +51,7 @@ export function MiniPlayer() {
     };
   }, [shown]);
 
+  const shownWaiting = useLasting(phase === 'resolving' || phase === 'loading'); // a wait one notices
   const bar = 'fixed inset-x-0 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] z-40 mx-auto max-w-(--app-w) px-2 pb-1';
   if (!track) return manualCount > 0 ? (
     <div ref={box} className={bar}>
@@ -72,7 +75,7 @@ export function MiniPlayer() {
           <PlayLine phase={phase} info={info} error={error} className="block truncate text-[13px] leading-tight" />
         ) : (
           <div className="flex items-center gap-1.5 text-[13px] leading-tight text-muted">
-            {waiting && <PlayLine phase={phase} info={info} className="shrink-0" />}
+            {shownWaiting && <PlayLine phase={phase} info={info} local={local} className="shrink-0" />}
             <PlayingMarks track={track} onWave={onWave} />
             <span className="truncate"><PlayingArtists track={track} link={false} /></span>
           </div>

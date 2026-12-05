@@ -17,7 +17,7 @@ import { ArtistRow } from '../components/Artist';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from '../components/NowPlaying';
 import { Cover, Empty, IconButton, Sheet, Spinner, cx } from '../components/ui';
 import { fmtDuration, fmtNum } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useAsync, useLasting } from '../lib/hooks';
 import { lyricsAsked, queueAsked } from '../lib/playerQueue';
 import { useSeek } from '../lib/seek';
 import { SeekLine } from '../components/SeekLine';
@@ -109,6 +109,7 @@ export function PlayerPage() {
   const track = useListen((s) => s.track);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
+  const local = useListen((s) => s.local);
   const error = useListen((s) => s.error);
   const position = useListen((s) => s.position);
   const duration = useListen((s) => s.duration);
@@ -180,6 +181,7 @@ export function PlayerPage() {
     }
   };
 
+  const shownWaiting = useLasting(phase === 'resolving' || phase === 'loading'); // a wait one notices
   const cover = track?.cover_small_url || track?.cover_url;
 
   if (!track)
@@ -294,7 +296,7 @@ export function PlayerPage() {
         <div className="flex justify-between pt-1 text-xs tabular-nums text-muted">
           <span>{fmtDuration(shownPos) || '0:00'}</span>
           <span className="min-w-0 truncate px-2">
-            {(phase === 'error' || waiting) && <PlayLine phase={phase} info={info} error={error} className="max-w-full truncate" />}
+            {(phase === 'error' || shownWaiting) && <PlayLine phase={phase} info={info} error={error} local={local} className="max-w-full truncate" />}
           </span>
           <span>{fmtDuration(duration) || '–:––'}</span>
         </div>

@@ -111,6 +111,9 @@ export interface ListenState {
   page: string;
   phase: ListenPhase;
   info: ListenOut | null;
+  /** the sound comes from this device (a track kept for offline, one heard lately, a wave's reserve): opening it is
+   * reading it, not loading it */
+  local: boolean;
   error: string | null;
   position: number;
   duration: number;
@@ -165,6 +168,7 @@ let state: ListenState = {
   context: 'other',
   page: '',
   phase: 'paused',
+  local: false,
   info: null,
   error: null,
   position: 0,
@@ -505,7 +509,15 @@ function makeAudio(): HTMLAudioElement {
   return a;
 }
 
+const SLOW_OPEN_MS = 700;
 function nowPlaying() {
+  // a track that took long to be heard is told to the Hub, with where its sound came from: whether the device's
+  // own copies open at once on a phone is seen from there
+  if (state.phase === 'resolving' && played && !played.started && performance.now() - srcSetAt >= SLOW_OPEN_MS) {
+    const src = audio ? new URL(audio.src, window.location.href) : null;
+    notePlayer({ why: 'slow-open', ms: Math.round(performance.now() - srcSetAt), local: state.local, ref: played.ref,
+      src: src ? src.pathname + src.search : null });
+  }
   if (fadeInOnPlaying) {
     fadeInOnPlaying = false;
     fade(1, FADE_IN_MS);
@@ -855,6 +867,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   pendingSeek = prepared ? 0 : typeof position === 'function' ? position() : position;
   set({ track, pending: null, queue, index, context: listContext, page: listPage,
     phase: autoplay ? 'resolving' : 'paused', info: source.info ?? said.get(source.ref) ?? source.kept ?? null, ...(list ? { smart: false } : {}),
+    local: !!(source.reserve || source.kept || source.info),
     error: null, position: prepared?.currentTime ?? pendingSeek,
     duration: prepared && Number.isFinite(prepared.duration) ? prepared.duration : track.duration_s || 0,
     ...(claim ? { manualQueue: state.manualQueue.filter((entry) => entry.key !== claim.key) } : {}) });
