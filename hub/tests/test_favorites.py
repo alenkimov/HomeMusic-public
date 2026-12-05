@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import select
 
-from app.api.schemas import FavoriteTarget, PlayEventIn
 from app.favorites import command, fold, reconcile, record, snapshot
 from app.models import FavoriteSubject, Import, NavidromeSync, PlayEvent, User
+from app.play_events import FavoriteTarget, PlayEventIn
 from tests.support import filed_track
 
 NOW = datetime(2026, 10, 26, 12)

@@ -14,10 +14,6 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import (
-    ArtistPageOut,
-    ArtistSourceOut,
-)
 from app.catalog import (
     banners,
     discographies,
@@ -38,6 +34,7 @@ from app.catalog.models import (
     CatalogArtist,
     CatalogTrack,
 )
+from app.catalog.schemas import ArtistPageOut, ArtistSourceOut
 from app.catalog.yandex import split_suffix
 from app.errors import http_error
 from app.jobs.queue import notify

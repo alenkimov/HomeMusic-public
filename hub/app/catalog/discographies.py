@@ -13,9 +13,6 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
-from app.api.schemas import (
-    DiscographyOut,
-)
 from app.catalog import (
     artist_page,
     corrections,
@@ -31,6 +28,7 @@ from app.catalog.models import (
     CatalogAlbum,
     CatalogArtist,
 )
+from app.catalog.schemas import DiscographyOut
 from app.db import session_scope
 from app.jobs.queue import enqueue, handler, notify
 from app.library import artists

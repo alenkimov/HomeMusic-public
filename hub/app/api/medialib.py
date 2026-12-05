@@ -16,7 +16,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import LikedArtistOut, NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut, NdLikedOut, NdSongOut
+from app.api.schemas import LikedArtistOut, NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut, NdLikedOut
 from app.auth import current_user, user_navidrome
 from app.catalog import registry as releases
 from app.db import get_session
@@ -28,6 +28,7 @@ from app.library.cards import cover_url, with_artist_links
 from app.library.credits import split_artists
 from app.library.navidrome import NavidromeClient, SubsonicError
 from app.library.owned import HAS_FILE, put_right, with_cover_fallbacks, with_files
+from app.library.schemas import NdSongOut
 from app.models import Album, Playlist, Track, User
 from app.schema import Schema
 

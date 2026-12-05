@@ -19,7 +19,6 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import FavoriteTarget
 from app.catalog.models import CATALOGS
 from app.models import (
     Album,
@@ -33,6 +32,7 @@ from app.models import (
     User,
     utcnow,
 )
+from app.play_events import FavoriteTarget
 
 log = logging.getLogger(__name__)
 ND_FIELDS = {"track": "nd_song_id", "album": "nd_album_id", "artist": "nd_artist_id"}

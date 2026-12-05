@@ -29,11 +29,9 @@ from app.api.schemas import (
     ArtistShownOut,
     DownloadStepsOut,
     FileEventOut,
-    FileOut,
     FileRowOut,
     LibAlbumOut,
     LibTrackOut,
-    NdSongOut,
     OkOut,
     StarIn,
     StarredOut,
@@ -56,6 +54,7 @@ from app.api.schemas import (
 )
 from app.auth import current_user, user_navidrome
 from app.catalog.models import CatalogAlbum, split_ref
+from app.catalog.schemas import FileOut
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
@@ -66,6 +65,7 @@ from app.library.artwork import album_cover_url
 from app.library.files import main_of, mains
 from app.library.importer import album_reldir, get_or_create_album, library_abs, lock_library
 from app.library.owned import file_out
+from app.library.schemas import NdSongOut
 from app.matching.normalize import normalize_title
 from app.models import Album, CatalogRelease, DownloadItem, Track, TrackFile, TrackFileEvent, User
 from app.schema import Schema
@@ -1220,8 +1220,8 @@ async def delete_track(track_id: int, user: User = Depends(current_user), s: Asy
 @router.get("/api/starred", response_model=StarredOut)
 async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     from app import playlists
-    from app.api.schemas import FavoriteTarget
     from app.favorites import ND_FIELDS, AliasIndex, imported_targets, project_liked, snapshot, subjects_of
+    from app.play_events import FavoriteTarget
 
     # what the buttons of tracks go by is the Hub's own list; Navidrome is asked only about albums and artists
     nd = user_navidrome(user)
@@ -1269,8 +1269,8 @@ class StarOut(Schema):
 
 @router.post("/api/star")
 async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> StarOut:
-    from app.api.schemas import FavoriteTarget
     from app.favorites import command
+    from app.play_events import FavoriteTarget
 
     targets = list(body.targets)
     targets += [FavoriteTarget(nd_song_id=x) for x in body.song_ids]

@@ -12,7 +12,6 @@ from app import favorites
 from app.api.schemas import (
     ArtistMapOut,
     ArtistNearOut,
-    FavoriteTarget,
     MixOut,
     MixRebuildIn,
     MixSettingsIn,
@@ -34,6 +33,7 @@ from app.library.owned import annotate_tracks
 from app.mixes import core
 from app.mixes.build import GENERATOR_TITLES, MODE_TITLES
 from app.models import Job, Mix, MixItem, PlayEvent, TrackArtist, User
+from app.play_events import FavoriteTarget
 from app.services import svc
 
 router = APIRouter(tags=["mixes"])

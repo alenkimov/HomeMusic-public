@@ -17,7 +17,6 @@ from app.api.schemas import (
     DownloadGroupOut,
     DownloadIdsIn,
     DownloadIn,
-    DownloadItemOut,
     DownloadLinkIn,
     DownloadsOverviewOut,
     DownloadTrackIn,
@@ -32,6 +31,7 @@ from app.db import get_session
 from app.events import bus
 from app.jobs.downloads import create_items, item_links, item_out, item_ref
 from app.jobs.queue import enqueue, notify
+from app.jobs.schemas import DownloadItemOut
 from app.library.files import main_of
 from app.library.importer import cleanup_dir
 from app.library.owned import ACTIVE_STATUSES, ORIGINS, find_owned, quiet

@@ -20,9 +20,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import timings
-from app.api.schemas import TrackOut
 from app.catalog import lookup, registry, release_matches
 from app.catalog.models import CatalogAlbum, CatalogTrack, split_ref
+from app.catalog.schemas import TrackOut
 from app.db import session_scope
 from app.events import bus
 from app.made import Made

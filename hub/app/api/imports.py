@@ -13,7 +13,6 @@ from app.api.schemas import (
     ImportDownloadActivityOut,
     ImportIn,
     ImportItemsOut,
-    ImportOut,
     ImportPickOut,
     ImportStartIn,
     OkOut,
@@ -22,6 +21,7 @@ from app.auth import current_user
 from app.db import get_session
 from app.events import bus
 from app.imports import apply, core
+from app.imports.schemas import ImportOut
 from app.imports.sources.base import SourceError
 from app.jobs.downloads import IN_WORK
 from app.jobs.queue import PermanentError, enqueue, notify

@@ -262,8 +262,8 @@ async def test_a_track_without_a_file_found_in_the_library_becomes_that_track(en
 async def test_a_track_whose_album_has_no_picture_shows_the_catalogs(env):
     """Navidrome names a picture of every file, there or not: a track whose album has no picture of its own (its
     download did not get it) shows the catalog's, as the window that changes it does — not Navidrome's empty one."""
-    from app.api.schemas import NdSongOut
     from app.library.owned import with_cover_fallbacks
+    from app.library.schemas import NdSongOut
 
     async with db.session_scope() as s:
         t = Track(artist="курящих нет", title="Утро", ref="ym:1", fingerprint="курящих нет|утро",

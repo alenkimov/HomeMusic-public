@@ -516,8 +516,8 @@ async def apply_extras(s: AsyncSession, imp: Import) -> None:
 
             await into_playlists(s, imp.user_id, playlist_ids, track_ids)
         if star and track_ids:
-            from app.api.schemas import FavoriteTarget
             from app.favorites import command
+            from app.play_events import FavoriteTarget
 
             # through the favorites journal, as a ♥ set by hand: «Любимое» and mixes see it the same way. The like is
             # the track's own: Navidrome gets the ♥ once its scan has found the file (`deliver_pending`)
@@ -588,8 +588,8 @@ async def star_albums_artists(s: AsyncSession, imp: Import) -> None:
                     Track.album_id == album_id, Track.nd_song_id.is_not(None)).limit(1))
                 if song and (nd_album := (await nd.get_song(song)).get("albumId")):
                     album_ids.append(nd_album)
-                    from app.api.schemas import FavoriteTarget
                     from app.favorites import remember
+                    from app.play_events import FavoriteTarget
                     await remember(s, FavoriteTarget(target_type="album", ref=it.ref, nd_album_id=nd_album,
                                                       target_data=it.raw_json))
             elif kind == "artists":
@@ -598,8 +598,8 @@ async def star_albums_artists(s: AsyncSession, imp: Import) -> None:
 
                 if hit := await nd_artist_id(s, nd, name, it.ref):
                     artist_ids.append(hit)
-                    from app.api.schemas import FavoriteTarget
                     from app.favorites import remember
+                    from app.play_events import FavoriteTarget
                     await remember(s, FavoriteTarget(target_type="artist", ref=it.ref, nd_artist_id=hit,
                                                       target_data={"name": name}))
         if album_ids or artist_ids:

@@ -26,7 +26,6 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playback_queue
-from app.api.schemas import PlayEventIn
 from app.catalog.models import CATALOGS
 from app.db import session_scope
 from app.models import (
@@ -40,6 +39,7 @@ from app.models import (
     User,
     utcnow,
 )
+from app.play_events import PlayEventIn
 
 log = logging.getLogger(__name__)
 
@@ -318,8 +318,8 @@ async def record_events(s: AsyncSession, user_id: int, raw: Iterable[Any], now: 
             finished = await playback_queue.finish(s, user_id, e.queue_entry_id, e.queue_claim)
             out.queue_changed = out.queue_changed or finished
         if e.kind in ("like", "unlike") and e.target_type != "track":
-            from app.api.schemas import FavoriteTarget
             from app.favorites import remember
+            from app.play_events import FavoriteTarget
 
             await remember(s, FavoriteTarget(target_type=e.target_type, ref=ref, nd_song_id=nd,
                                              nd_album_id=e.nd_album_id, nd_artist_id=e.nd_artist_id,

@@ -21,7 +21,6 @@ from app import listen
 from app.api.library import track_out
 from app.api.progress import progress_stream
 from app.api.schemas import (
-    AlbumOut,
     CatalogPlaylistOut,
     CoverOptionOut,
     CoverSearchOut,
@@ -42,6 +41,7 @@ from app.catalog.asking import EmitProgress
 from app.catalog.cache import cache_get, cache_set_many
 from app.catalog.identity import same_recording
 from app.catalog.models import CATALOG_SERVICES, CatalogAlbum, CatalogArtist, CatalogTrack, SearchResults
+from app.catalog.schemas import AlbumOut
 from app.catalog.spotify import ID as SPOTIFY_ID
 from app.config import get_settings
 from app.covers import fetch_cover

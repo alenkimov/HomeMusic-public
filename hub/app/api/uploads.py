@@ -479,8 +479,8 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
             playlist_ids.append(str((await playlists.named(s, user.id, body.keep_in)).id))
         await into_playlists(s, user.id, playlist_ids, track_ids)
     if body.star and track_ids:
-        from app.api.schemas import FavoriteTarget
         from app.favorites import command, project_liked
+        from app.play_events import FavoriteTarget
 
         # the like is the track's own: Navidrome gets the ♥ when its scan has found the file (`deliver_pending`)
         await command(s, user, [FavoriteTarget(track_id=t) for t in track_ids], liked=True, client="hub",

@@ -15,9 +15,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import ServiceLinkOut
 from app.auth import admin_user, current_user
 from app.catalog.models import CatalogCorrectionOut, Source
+from app.catalog.schemas import ServiceLinkOut
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus

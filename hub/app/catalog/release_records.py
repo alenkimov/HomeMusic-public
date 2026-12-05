@@ -10,9 +10,6 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import (
-    ServiceLinkOut,
-)
 from app.catalog import (
     lookup,
     registry,
@@ -26,6 +23,7 @@ from app.catalog.models import (
     CatalogTrack,
     SearchResults,
 )
+from app.catalog.schemas import ServiceLinkOut
 from app.catalog.yandex import split_suffix
 from app.errors import http_error
 from app.models import (

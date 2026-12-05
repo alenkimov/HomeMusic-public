@@ -7,7 +7,7 @@ from sqlalchemy import func, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import TrackOut
+from app.catalog.schemas import TrackOut
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, TrackApart, utcnow
 
 _REVIEWABLE = ("done", "waiting", "failed")

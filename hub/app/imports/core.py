@@ -29,7 +29,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app import integrations, links
-from app.api.schemas import (
+from app.catalog.lookup import CatalogUnavailable
+from app.config import get_settings
+from app.db import session_scope
+from app.events import bus
+from app.imports import apply
+from app.imports.resolve import Resolution, owned_track, resolve_album, resolve_artist, resolve_track
+from app.imports.schemas import (
     ImportAuthOut,
     ImportCollectionOut,
     ImportDestinationOut,
@@ -38,12 +44,6 @@ from app.api.schemas import (
     ImportOut,
     ImportStatsOut,
 )
-from app.catalog.lookup import CatalogUnavailable
-from app.config import get_settings
-from app.db import session_scope
-from app.events import bus
-from app.imports import apply
-from app.imports.resolve import Resolution, owned_track, resolve_album, resolve_artist, resolve_track
 from app.imports.sources import spotify, vk, yandex
 from app.imports.sources.base import ITEM_KIND, AuthPending, Snapshot, SourceError
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, RetryLater, enqueue, handler, notify, on_final_failure

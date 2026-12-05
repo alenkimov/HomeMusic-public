@@ -19,8 +19,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import stats
-from app.api.schemas import NdSongOut
 from app.config import get_settings
+from app.library.schemas import NdSongOut
 from app.models import ListenHistory, PlayEvent, Playlist, TagSelection, Track
 from app.schema import Schema
 

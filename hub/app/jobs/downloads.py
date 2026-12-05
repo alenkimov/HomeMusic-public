@@ -19,7 +19,6 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import DownloadItemOut
 from app.catalog.asking import SourceState
 from app.catalog.identity import edition_version
 from app.catalog.models import CATALOGS, CatalogAlbum, CatalogNotFound, CatalogTrack, split_ref
@@ -29,6 +28,7 @@ from app.covers import fetch_cover
 from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_failure, on_retry
+from app.jobs.schemas import DownloadItemOut
 from app.library import files, probe, upgrade
 from app.library.files import main_of
 from app.library.importer import ImportSpec, cleanup_dir, import_file, library_abs, lock_library, staging_dir_for

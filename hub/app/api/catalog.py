@@ -15,17 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import covers
 from app.api.library import _after_edit, read_cover_upload, save_album_cover
 from app.api.progress import progress_stream
-from app.api.schemas import (
-    AlbumEditionIn,
-    AlbumEditionOut,
-    AlbumOut,
-    ArtistPageOut,
-    DiscographyOut,
-    LibAlbumOut,
-    NamesakeIn,
-    NamesakeOut,
-    ServiceLinkOut,
-)
+from app.api.schemas import AlbumEditionIn, AlbumEditionOut, LibAlbumOut, NamesakeIn, NamesakeOut
 from app.auth import current_user
 from app.catalog import (
     artist_page,
@@ -45,6 +35,7 @@ from app.catalog.models import (
     CATALOG_SERVICES,
     split_ref,
 )
+from app.catalog.schemas import AlbumOut, ArtistPageOut, DiscographyOut, ServiceLinkOut
 from app.db import get_session, session_scope
 from app.errors import http_error
 from app.library import tagger

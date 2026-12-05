@@ -12,11 +12,11 @@ from pydantic import Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import ArtistSourceOut
 from app.auth import current_user
 from app.catalog import release_matches
 from app.catalog.artist_page import artist_profile_url
 from app.catalog.models import CATALOG_SERVICES, CatalogArtist
+from app.catalog.schemas import ArtistSourceOut
 from app.db import get_session
 from app.events import bus
 from app.jobs.queue import enqueue, notify

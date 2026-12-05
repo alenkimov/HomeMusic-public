@@ -21,11 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app import favorites, playback_queue, telegram
-from app.api.schemas import FavoriteTarget
 from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
 from app.models import Playlist, PlaylistItem, TelegramAccount, TelegramGroup, Track, User, utcnow
+from app.play_events import FavoriteTarget
 
 log = logging.getLogger(__name__)
 GROUP_KINDS = ("group", "supergroup", "channel")

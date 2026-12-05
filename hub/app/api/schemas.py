@@ -1,14 +1,18 @@
-"""Request/response models of the Hub HTTP API (the contract of the web app)."""
+"""Models of the Hub's HTTP API that only the routers use; the domain keeps its own shapes in its packages."""
 
 from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, SerializeAsAny, StringConstraints, model_validator
+from pydantic import Field, SerializeAsAny, StringConstraints, model_validator
 
-from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogPlaylist, CatalogTrack
+from app.catalog.models import CatalogArtist, CatalogPlaylist
+from app.catalog.schemas import AlbumOut, DownloadStepOut, FileOut, ServiceLinkOut, TrackOut
+from app.imports.schemas import ImportItemOut, ImportMode, ImportSource
+from app.library.schemas import NdSongOut
 from app.models import FileEventKind, RecentKind
+from app.play_events import ORIGIN_PATTERN, FavoriteTarget
 from app.providers.base import Candidate
 from app.schema import Schema
 
@@ -34,9 +38,6 @@ class QueuedOut(Schema):
 
 
 # --- auth ------------------------------------------------------------------------------
-
-
-ImportSource = Literal["yandex", "spotify", "vk"]  # a service music is transferred from
 
 
 class SearchRecentIn(Schema):
@@ -479,31 +480,6 @@ class TrackPatchIn(Schema):
     explicit: bool | None = None
 
 
-class FavoriteTarget(Schema):
-    target_type: Literal["track", "album", "artist"] = "track"
-    # a track: the Hub's id of it, if the Hub knows it — then nothing else need be said; else its catalog ref.
-    # `nd_song_id` is how an app that talks to Navidrome names it
-    track_id: int | None = Field(default=None, ge=1)
-    ref: str | None = Field(default=None, min_length=1, max_length=64)
-    nd_song_id: str | None = Field(default=None, min_length=1, max_length=64)
-    nd_album_id: str | None = Field(default=None, min_length=1, max_length=64)
-    nd_artist_id: str | None = Field(default=None, min_length=1, max_length=64)
-    target_data: dict[str, Any] | None = None
-
-    @model_validator(mode="after")
-    def _names_target(self):
-        import json
-
-        ids = {"track": self.nd_song_id, "album": self.nd_album_id, "artist": self.nd_artist_id}
-        named = self.ref or ids[self.target_type] or (self.target_type == "track" and self.track_id)
-        if not named or any(v for k, v in ids.items() if k != self.target_type) or \
-                (self.track_id and self.target_type != "track"):
-            raise ValueError("track_id, ref or matching nd_song_id/nd_album_id/nd_artist_id is required; identifiers must name exactly one target type")
-        if self.target_data is not None and len(json.dumps(self.target_data, ensure_ascii=False)) > 8192:
-            raise ValueError("target_data exceeds 8192 characters")
-        return self
-
-
 class StarIn(Schema):
     song_ids: list[str] = []
     album_ids: list[str] = []
@@ -549,20 +525,6 @@ class StarredOut(Schema):
 
 # --- catalog (with library ownership) ---------------------------------------------------
 
-OwnedStatus = Literal["full", "partial", "none"]
-
-
-class FileOut(Schema):
-    """The file a track of the library plays from, as a list and the player say it: where it came from (a provider;
-    "upload"), what it is (mp3, flac, opus…), its bitrate, and what it sounds like when that is less than it says
-    (`library.probe.sounds_like`)."""
-
-    source: str | None = None
-    codec: str | None = None
-    bitrate_kbps: int | None = None
-    sounds_like_kbps: int | None = None
-    uid: str | None = None  # which file it is: a file put in its place (another one picked, an upgrade) has another
-
 
 class TrackFileOut(FileOut):
     """A file of a track in the library (`library.files`): the main one plays, the others are kept beside it."""
@@ -602,99 +564,11 @@ class TrackFilesOut(Schema):
     trash_days: int
 
 
-class StepCandidateOut(Schema):
-    """The file a line of a download's journal is about."""
-
-    artist: str
-    title: str
-    provider: str
-    bitrate_kbps: int | None = None
-    duration_s: int | None = None
-    page_url: str
-
-
-class DownloadStepOut(Schema):
-    """A line of a download's journal (`jobs.downloads.step`): what happened, and the file it is about."""
-
-    t: str  # ISO time, as written
-    kind: Literal["info", "ok", "warn", "bad"]
-    text: str
-    failed_provider: str | None = None
-    cand: StepCandidateOut | None = None
-
-
 class DownloadStepsOut(Schema):
     """How a file came: the journal of the download that brought it."""
 
     steps: list[DownloadStepOut] = []
     download_id: int | None = None  # the download itself, when it is the asker's own (its page has more: the files found)
-
-
-class TrackOut(CatalogTrack):
-    owned: bool = False
-    versions: int = 0  # how many recordings the song it is has here, itself among them (0: it is nobody's version)
-    file: FileOut | None = None  # an owned track: its file
-    library_track_id: int | None = None
-    release_id: int | None = None
-    hub_artist_id: int | None = None
-    hub_artist_ids: list[int | None] = []
-    nd_song_id: str | None = None
-    downloading: bool = False  # a download of it is under way (not counting the Hub's own quiet ones)
-    # known by its name alone: no file and no record of the catalog — nothing to play until it is given a file
-    unknown: bool = False
-    unavailable: bool = False  # a catalog track whose latest completed search yielded no playable recording
-    # in a list: when the track was added to it (a playlist, the likes); else when it came into the library
-    added_at: datetime | None = None
-
-
-class ServiceLinkOut(Schema):
-    """A page of a music service: the release there."""
-
-    service: str  # deezer / yandex
-    url: str
-
-
-class AlbumOut(CatalogAlbum):
-    catalog_unlisted: bool = False
-    edition_count: int = 1
-    owned_status: OwnedStatus = "none"
-    library_album_id: int | None = None
-    release_id: int | None = None
-    hub_artist_id: int | None = None
-    hub_artist_ids: list[int | None] = []
-    owned_count: int = 0
-    tracks: list[TrackOut] | None = None  # type: ignore[assignment]
-    # where the release can be opened: its own catalog, and another that has the same release (its own page only)
-    links: list[ServiceLinkOut] = []
-    found_in: list[str] = []  # catalogs whose records were combined into this search or discography result
-
-
-class ArtistSourceOut(Schema):
-    """A place an artist is known in, as that place shows them: a record of a catalog (one artist may have several)."""
-
-    service: str  # deezer / catalog
-    ref: str | None = None  # the catalog's record
-    name: str  # what they are called there
-    picture_url: str | None = None
-    followers: int | None = None
-    listeners: int | None = None
-    monthly_listeners: int | None = None
-    releases: int | None = None
-    url: str | None = None  # their page there
-
-
-class ArtistPageOut(Schema):
-    artist: CatalogArtist
-    top_tracks: list[TrackOut] = []
-    albums: list[AlbumOut] = []
-    singles: list[AlbumOut] = []
-    compilations: list[AlbumOut] = []
-    excluded: int = 0  # releases said to be a namesake's: not among these
-    banner_url: str | None = None  # the wide picture over the page (None: there is none — the round photo then)
-    top_track_sources: list[str] = []  # the ranking source for each displayed track, in list order
-    # the catalog's records the page is drawn of — one artist may have several
-    profiles: list[str] = []
-    sources: list[ArtistSourceOut] = []  # each of them, and Last.fm, as they show the artist
 
 
 class NamesakeIn(Schema):
@@ -713,20 +587,6 @@ class NamesakeOut(Schema):
     record_type: str | None = None
     year: int | None = None
     cover_url: str | None = None
-
-
-class DiscographyOut(Schema):
-    """Everything an artist released, newest first, each release with its tracks: the page shows it by releases and
-    searches all of it at once."""
-
-    artist: CatalogArtist
-    albums: list[AlbumOut] = []
-    excluded: int = 0  # releases said to be a namesake's: not among `albums`
-    profiles: list[str] = []  # as `ArtistPageOut.profiles`
-    spotify_partial: bool = False
-    spotify_pending: bool = False
-    refreshing: bool = False
-    observed_at: datetime | None = None
 
 
 class SearchArtistOut(CatalogArtist):
@@ -856,40 +716,6 @@ class DownloadBatchOut(Schema):
     already_owned: int
     playlist_id: str | None = None
     expanding: bool = False  # catalog refs are turned into items by a background job; `queued` doesn't count them
-
-
-class DownloadItemOut(Schema):
-    id: int
-    batch_id: int
-    status: str
-    progress: float
-    artist: str
-    title: str
-    album: str | None = None
-    duration_s: int | None = None
-    provider: str | None = None
-    error: str | None = None
-    # what the error is, for the page to tell by: not_found / no_catalog_record / rejected / none_fit; none — other
-    error_kind: Literal["not_found", "no_catalog_record", "rejected", "none_fit"] | None = None
-    warnings: list[str] = []
-    track_id: int | None = None
-    attach_to_track_id: int | None = None  # a manually selected file goes into this existing recording
-    nd_song_id: str | None = None  # Navidrome song once imported and scanned
-    playlist_id: str | None = None  # target Navidrome playlist of the batch
-    track_ref: str | None = None  # catalog track the item was made from (dz:…)
-    # queued by an import, a mix or the wave, nobody asked to download it: not shown as a download; false once the
-    # track is downloaded explicitly too
-    quiet: bool = False
-    import_id: int | None = None  # queued by this import (`/api/imports`)
-    origin: str | None = None  # who queued a quiet one: import / mix / wave / upgrade (`owned.origin`)
-    candidates: list[Candidate] | None = None  # only in detail view
-    # the journal, only in detail view: the steps in order — {t, kind: info/ok/warn/bad, text, failed_provider?, cand?: the file
-    # the step is about ({artist, title, provider, bitrate_kbps, duration_s, page_url})}
-    log: list[DownloadStepOut] | None = None
-    chosen: Candidate | None = None
-    hidden: bool = False  # taken off the list by the user (comes with an event: other open pages drop it too)
-    created_at: datetime
-    updated_at: datetime
 
 
 class DownloadGroupOut(Schema):
@@ -1151,15 +977,6 @@ class PlaylistRemoveIn(Schema):
 # --- the Navidrome library as the player sees it (the PWA in a browser, app/api/medialib.py) ----------------------
 
 
-class NdSongOut(TrackOut):
-    """A Navidrome song as a catalog-like track: `ref` "dz:…" when the Hub knows its Deezer record, else
-    "nd:<song>". In /nd/liked, catalog-only favorites may be unowned without an ND id."""
-
-    nd_album_id: str | None = None
-    nd_artist_id: str | None = None
-    nd_artist_ids: list[str | None] = []  # the library artists of `artists`, in their order (None: unknown)
-
-
 class FileRowOut(NdSongOut):
     """A track of «Все файлы»: the track as any list shows it (`added_at` — when its file came), and what the page
     sorts it out by."""
@@ -1237,7 +1054,6 @@ class PlaylistAddIn(Schema):
 # --- imports from music services ----------------------------------------------------------
 
 ImportMethod = Literal["device", "token", "profile", "password", "link", "saved"]
-ImportMode = Literal["economy", "full"]
 
 
 class ImportIn(Schema):
@@ -1258,51 +1074,6 @@ class ImportAuthIn(Schema):
     captcha: str | None = None
 
 
-class ImportAuthOut(Schema):
-    """Sign-in in progress. `device` (Yandex): the user enters `user_code` at `verification_url`. `code` (VK): the
-    service sent the user a code, they type it here (`hint`: where it was sent; `wrong`: the last one did not fit).
-    `captcha` (VK): the page at `verification_url` has to be passed, what it answers with is given here."""
-
-    kind: Literal["device", "code", "captcha"] = "device"
-    user_code: str = ""
-    verification_url: str = ""
-    hint: str | None = None
-    wrong: bool = False
-    expires_at: datetime
-
-
-class ImportStatsOut(Schema):
-    tracks: int = 0  # distinct tracks in the selected collections (likes, playlists)
-    owned: int = 0  # of them in the library already
-    to_download: int = 0  # the rest (an estimate before matching)
-    est_bytes: int = 0  # disk space `to_download` takes (320 kbps)
-    free_bytes: int | None = None  # free space on the music disk
-    pending: int = 0  # rows not matched yet
-    exact: int = 0
-    probable: int = 0
-    not_found: int = 0
-    waiting: int = 0  # economy: matched, downloaded once listened to
-    downloading: int = 0  # downloads of the import under way
-    done: int = 0
-    failed: int = 0
-
-
-class ImportCollectionOut(Schema):
-    id: int
-    kind: Literal["likes", "playlist", "albums", "artists", "dislikes"]
-    title: str
-    selected: bool
-    count: int
-    owned: int = 0
-    cover_url: str | None = None
-    playlist_id: str | None = None  # the Hub's playlist made of the collection
-
-
-class ImportDestinationOut(Schema):
-    playlist_id: str | None = None  # None for «Любимое»
-    name: str
-
-
 class ImportDownloadActivityOut(Schema):
     id: int
     title: str
@@ -1320,41 +1091,6 @@ class ImportActivityOut(Schema):
     more: int = 0
 
 
-class ImportFetchOut(Schema):
-    """How the reading of the collection goes (`status` «fetching»): `queued` — waiting for a free hand, `running` —
-    being read now (since `since`), `retrying` — an attempt failed (`last_error`), the next is at `next_at`."""
-
-    state: Literal["queued", "running", "retrying"]
-    attempt: int
-    max_attempts: int
-    since: datetime
-    last_error: str | None = None
-    next_at: datetime | None = None
-
-
-class ImportOut(Schema):
-    id: int
-    source: ImportSource
-    title: str | None = None
-    # auth (waiting for the code) / fetching / preview (choose what to move) / running / done / failed / cancelled
-    status: str
-    mode: ImportMode
-    account: str | None = None
-    has_token: bool = False
-    keep_token: bool = False
-    can_sync: bool = False
-    download_albums: bool = False
-    auth: ImportAuthOut | None = None
-    fetch: ImportFetchOut | None = None
-    error: str | None = None
-    stats: ImportStatsOut = Field(default_factory=ImportStatsOut)
-    collections: list[ImportCollectionOut] = []
-    destinations: list[ImportDestinationOut] = []
-    created_at: datetime
-    started_at: datetime | None = None
-    finished_at: datetime | None = None
-
-
 class ImportStartIn(Schema):
     collection_ids: list[int]  # what to move; the rest is left out
     mode: ImportMode = "economy"
@@ -1365,28 +1101,6 @@ class ImportStartIn(Schema):
     star: bool = False  # … a ♥
     playlist_ids: list[str] = Field(default_factory=list, max_length=50)  # … a place in these playlists
     tag_ids: list[int] = Field(default_factory=list, max_length=50)  # … these tags
-
-
-class ImportItemOut(Schema):
-    id: int
-    collection_id: int
-    position: int
-    kind: Literal["track", "album", "artist"]
-    artist: str = ""
-    title: str = ""
-    album: str | None = None
-    duration_s: int | None = None
-    cover_url: str | None = None
-    ref: str | None = None  # catalog track / album / artist
-    match: str | None = None  # owned/exact/probable/not_found
-    score: float | None = None
-    # pending/waiting/queued/done/failed/not_found/skipped
-    status: str
-    nd_song_id: str | None = None  # in the library: plays from Navidrome
-    track_id: int | None = None  # the Hub's track the item turned out to be
-    download_item_id: int | None = None
-    download_status: str | None = None
-    error: str | None = None
 
 
 class ImportItemsOut(Schema):
@@ -1432,77 +1146,6 @@ class HealthOut(Schema):
 
 
 # --- listening data -------------------------------------------------------------------------------
-
-PlayKind = Literal["start", "progress", "interrupted", "error", "skip", "finish", "like", "unlike", "dislike", "undislike"]
-# where in the interface a wave or a list was launched: a code, unknown ones are kept as sent
-ORIGIN_PATTERN = r"^[a-z][a-z0-9_]*$"
-
-
-class ListeningArtist(BaseModel):
-    name: str = Field(min_length=1, max_length=512)
-    ref: str | None = Field(default=None, max_length=64)
-    nd_artist_id: str | None = Field(default=None, max_length=64)
-
-
-class ListeningMetadata(BaseModel):
-    title: str | None = Field(default=None, max_length=512)
-    album: str | None = Field(default=None, max_length=512)
-    artist_credit: str | None = Field(default=None, max_length=512)
-    primary_nd_artist_id: str | None = Field(default=None, max_length=64)
-    artists: list[ListeningArtist] | None = Field(default=None, max_length=30)
-    duration_s: float | None = Field(default=None, ge=0, le=86400)
-    isrc: str | None = Field(default=None, max_length=16)
-    year: int | None = Field(default=None, ge=1000, le=9999)
-    genre: str | None = Field(default=None, max_length=128)
-
-
-class PlayEventIn(FavoriteTarget):
-    """One event of a player. `finish`: the track played to its end, or the user left it after ≥ 90 % of it; `skip`:
-    left earlier (next, another track); pause and seeking are no events. `position_s`/`duration_s`: where the player
-    was (for `skip`/`finish`). Favorite actions can also name an album or artist through FavoriteTarget."""
-
-    event_id: str = Field(min_length=1, max_length=64)
-    ts: datetime
-    kind: PlayKind
-    ref: str | None = Field(default=None, max_length=64)
-    nd_song_id: str | None = Field(default=None, max_length=64)
-    playback_id: str | None = Field(default=None, min_length=1, max_length=64)
-    device_id: str | None = Field(default=None, min_length=1, max_length=64)
-    queue_entry_id: int | None = Field(default=None, ge=1, le=2**53 - 1)
-    queue_claim: str | None = Field(default=None, min_length=1, max_length=64)
-    listened_ms: int | None = Field(default=None, ge=0, le=604800000)
-    track_metadata: ListeningMetadata | None = None
-    position_s: float | None = Field(default=None, ge=0, le=86400)
-    duration_s: float | None = Field(default=None, ge=0, le=86400)
-    context: str | None = Field(default=None, max_length=128)
-    page: str | None = Field(default=None, max_length=128)  # the page the list was started on ("/playlist/12")
-    client: str = Field(min_length=1, max_length=32)
-    reverts_event_id: str | None = Field(default=None, min_length=1, max_length=64)
-    # analytics only (the taste profile never reads them): one id for every event of a launched list ("wave:<sid>"
-    # for a wave) and where it was launched (`mix_page`, `album`...)
-    launch_id: str | None = Field(default=None, min_length=1, max_length=64)
-    launch_origin: str | None = Field(default=None, max_length=32, pattern=ORIGIN_PATTERN)
-
-    @model_validator(mode="after")
-    def _names_a_track(self) -> PlayEventIn:
-        playback_kinds = ("start", "progress", "interrupted", "error", "skip", "finish")
-        if self.target_type != "track" and self.kind in playback_kinds:
-            raise ValueError("playback events require a track")
-        if (self.playback_id is None) != (self.device_id is None):
-            raise ValueError("playback_id and device_id must be provided together")
-        if (self.queue_entry_id is None) != (self.queue_claim is None) or (self.queue_claim and self.kind != "start"):
-            raise ValueError("a manual queue claim requires a playback start and its entry ID")
-        if self.kind in ("progress", "interrupted", "error") and (not self.playback_id or self.listened_ms is None):
-            raise ValueError("checkpoint requires playback_id, device_id and listened_ms")
-        if self.listened_ms is not None and (self.kind not in playback_kinds or not self.playback_id):
-            raise ValueError("listened_ms requires a playback attempt")
-        if self.track_metadata is not None and (self.target_type != "track" or self.kind not in playback_kinds):
-            raise ValueError("track_metadata requires a playback event")
-        if self.target_type == "album" and self.kind in ("dislike", "undislike"):
-            raise ValueError("dislikes support tracks and artists")
-        if self.reverts_event_id and (self.kind not in ("like", "unlike") or self.reverts_event_id == self.event_id):
-            raise ValueError("only another favorite decision can be reverted")
-        return self
 
 
 class PlayEventsIn(Schema):
@@ -1847,7 +1490,7 @@ class SmartAddOut(Schema):
     playlist_id: str | None = None
 
 
-# --- admin insights (read-only, admin only). Aggregate blocks stay dicts: their keys are in API.md.
+# --- admin insights (read-only, admin only) ---------------------------------------------------------------------
 
 
 class InsightsNamed(Schema):

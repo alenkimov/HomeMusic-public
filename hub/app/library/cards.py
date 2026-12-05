@@ -24,13 +24,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
-from app.api.schemas import (
-    NdSongOut,
-)
 from app.catalog.models import CATALOGS
 from app.events import bus
 from app.library import artists as artist_names
 from app.library.owned import put_right, with_cover_fallbacks, with_files
+from app.library.schemas import NdSongOut
 from app.models import Track, User
 
 log = logging.getLogger(__name__)
@@ -66,7 +64,7 @@ async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     Lists of Navidrome songs normally read persisted cards through `of_songs`."""
     from datetime import datetime
 
-    from app.api.schemas import NdSongOut
+    from app.library.schemas import NdSongOut
     from app.mixes.resolve import library_track
     from app.models import Track, TrackFile
 
@@ -120,7 +118,7 @@ async def of_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     order: the kept card of the Hub's track of each, drawn here only where the Hub has no track of the song (a file
     put into the library by hand) or its card is of another file of the track."""
 
-    from app.api.schemas import NdSongOut
+    from app.library.schemas import NdSongOut
     from app.models import TrackFile
 
     ids = [x["id"] for x in songs if x.get("id")]

@@ -12,9 +12,9 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import AlbumOut, FileOut, TrackOut
 from app.catalog.identity import recording_evidence, same_recording
 from app.catalog.models import CatalogAlbum, CatalogTrack
+from app.catalog.schemas import AlbumOut, FileOut, TrackOut
 from app.library.artwork import album_cover_url
 from app.library.tracks import by_ref as track_by_ref
 from app.library.tracks import tracks_by_refs
