@@ -11,17 +11,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import timings
 from app.catalog import lookup, registry, release_matches
 from app.catalog.models import CatalogAlbum, CatalogTrack, split_ref
 from app.db import session_scope
 from app.events import bus
+from app.made import Made
 from app.models import ArtistRelease, ArtistReleaseCheck, User, utcnow
 from app.services import svc
 
@@ -84,7 +87,30 @@ class Follow:
     since: datetime | None
 
 
+# the follows of each user, by what they are made of (`_follows_version`): made of the likes of artists and the
+# catalogs' records of them, asked by every opening of «Подписки» and its counter
+_follows: Made[list[Follow]] = Made(keep_s=600)
+
+
+async def _follows_version(s: AsyncSession, user_id: int) -> str:
+    from app.models import ArtistRef, PlayEvent
+
+    likes = (await s.execute(select(func.count(), func.max(PlayEvent.id)).where(
+        PlayEvent.user_id == user_id, PlayEvent.target_type == "artist",
+        PlayEvent.kind.in_(("like", "unlike"))))).one()
+    records = (await s.execute(select(func.count(), func.max(ArtistRef.tied_at)))).one()
+    return f"{likes[0]}:{likes[1]}/{records[0]}:{records[1]}"
+
+
 async def follows(s: AsyncSession, user_id: int) -> list[Follow]:
+    """The artists the user follows, the latest followed first (kept made while what they are made of is the same)."""
+    async def make() -> list[Follow]:
+        return await _make_follows(s, user_id)
+
+    return await _follows.get(user_id, await _follows_version(s, user_id), make)
+
+
+async def _make_follows(s: AsyncSession, user_id: int) -> list[Follow]:
     """The artists the user follows, the latest followed first. One followed in the library (no catalog ref) is
     looked up in the catalog by its name."""
     from app.favorites import snapshot
@@ -116,14 +142,21 @@ async def follows(s: AsyncSession, user_id: int) -> list[Follow]:
 
 async def _records(s: AsyncSession, whom: list[Follow]) -> dict[str, Follow]:
     """Every record the catalog keeps of the followed artists -> the follow it belongs to (one artist may have
-    several, and a new release may come out under any — app/library/artists.py)."""
-    from app.library import artists
+    several, and a new release may come out under any — app/library/artists.py). Read at once for all of them."""
+    from app.models import ArtistRef
 
     out: dict[str, Follow] = {}
     for f in whom:
         out.setdefault(f.ref, f)
-        who = await artists.by_ref(s, f.ref)
-        for ref in await artists.profiles(s, who.id) if who is not None else []:
+    holders = dict((await s.execute(select(ArtistRef.ref, ArtistRef.artist_id)
+                                    .where(ArtistRef.ref.in_([f.ref for f in whom])))).all()) if whom else {}
+    profiles: dict[int, list[str]] = defaultdict(list)
+    if holders:
+        for artist_id, ref in (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).where(
+                ArtistRef.artist_id.in_(set(holders.values()))).order_by(ArtistRef.tied_at, ArtistRef.ref))).all():
+            profiles[artist_id].append(ref)
+    for f in whom:
+        for ref in profiles.get(holders.get(f.ref, -1), []):
             out.setdefault(ref, f)
     return out
 
@@ -289,12 +322,14 @@ async def feed(s: AsyncSession, user_id: int) -> dict[str, Any]:
     they released in the window, newest first, each release with its tracks as the user has them."""
     from app.library.owned import annotate_tracks
 
-    whom = await follows(s, user_id)
-    artists = await _records(s, whom)  # every record of theirs: a release is the artist's under whichever it came out
-    rows = list((await s.execute(
-        select(ArtistRelease).where(ArtistRelease.user_id == user_id, ArtistRelease.artist_ref.in_(artists))
-        .order_by(ArtistRelease.release_date.desc(), ArtistRelease.id.desc()).limit(FEED_LIMIT))).scalars()) if artists else []
-    addresses, _ = await registry.addresses(s, (r.album_ref for r in rows))
+    with timings.phase("follows"):
+        whom = await follows(s, user_id)
+        artists = await _records(s, whom)  # every record of theirs: a release is the artist's under whichever it came out
+    with timings.phase("releases"):
+        rows = list((await s.execute(
+            select(ArtistRelease).where(ArtistRelease.user_id == user_id, ArtistRelease.artist_ref.in_(artists))
+            .order_by(ArtistRelease.release_date.desc(), ArtistRelease.id.desc()).limit(FEED_LIMIT))).scalars()) if artists else []
+        addresses, _ = await registry.addresses(s, (r.album_ref for r in rows))
     by_release: dict[int | str, ArtistRelease] = {}
     for row in rows:
         by_release.setdefault(addresses.get(row.album_ref, row.album_ref), row)
@@ -308,7 +343,8 @@ async def feed(s: AsyncSession, user_id: int) -> dict[str, Any]:
         if c is not None and (f.ref not in checks or (c.last_release_date or date.min) > (checks[f.ref].last_release_date or date.min)):
             checks[f.ref] = c
     kept = [[CatalogTrack.model_validate(t) for t in (r.tracks_json or [])] for r in rows]
-    told = iter(await annotate_tracks(s, [t for ts in kept for t in ts], user_id))
+    with timings.phase("tracks"):
+        told = iter(await annotate_tracks(s, [t for ts in kept for t in ts], user_id))
     fresh: dict[str, int] = {}
     for r in rows:
         if r.seen_at is None:

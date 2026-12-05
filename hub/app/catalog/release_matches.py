@@ -308,18 +308,68 @@ async def same_release(
     return Verdict(False, "none", "Ни одно правило не подошло")
 
 
+TRACKLIST_FETCHES = 12  # tracklists asked of the catalogs in one look at an artist's copies, at most
+
+
+async def _with_tracklists(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlbum]]
+                           ) -> list[tuple[CatalogAlbum, CatalogAlbum]]:
+    """The pairs, each copy with its tracklist whole: one given without it is asked of its catalog (a few at a time,
+    a few in all) and kept with the copy (`CatalogReleaseRef.album_json`), so it is asked once. A copy whose
+    tracklist cannot be had is left out — its pairs wait for another look."""
+    from app.api.catalog import get_album
+    from app.catalog.discographies import _snapshot
+
+    whole = lambda a: bool(a.tracks) and len(a.tracks) == _count(a)  # noqa: E731
+    wanted = list(dict.fromkeys(a.ref for pair in pairs for a in pair if not whole(a)))[:TRACKLIST_FETCHES]
+    if not wanted:
+        return [(a, b) for a, b in pairs if whole(a) and whole(b)]
+    gate = asyncio.Semaphore(4)
+
+    async def fetch(ref: str) -> CatalogAlbum | None:
+        try:
+            async with gate, asyncio.timeout(8):
+                return await get_album(ref)
+        except Exception as e:  # the catalog is away, or knows it no more: another look will ask
+            log.info("release %s: no tracklist for comparison: %r", ref, e)
+            return None
+
+    got = {ref: album for ref, album in zip(wanted, await asyncio.gather(*(fetch(r) for r in wanted)), strict=True)
+           if album is not None and whole(album)}
+    if got:
+        rows = (await s.execute(select(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(got)))).scalars().all()
+        for row in rows:
+            row.album_json = _snapshot(got[row.ref], row.album_json)
+        await s.flush()
+
+    def filled(a: CatalogAlbum) -> CatalogAlbum | None:
+        if whole(a):
+            return a
+        full = got.get(a.ref)
+        return a.model_copy(update={"tracks": full.tracks, "nb_tracks": full.nb_tracks}) if full else None
+
+    out = []
+    for a, b in pairs:
+        left, right = filled(a), filled(b)
+        if left and right:
+            out.append((left, right))
+    return out
+
+
 async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False,
                               affected: set[int] | None = None) -> list[tuple[CatalogAlbum, CatalogAlbum]]:
     buckets: dict[tuple[str, str, int], list[tuple[int, CatalogAlbum]]] = defaultdict(list)
     for ident, copies in releases.items():
         for album in copies:
-            if album.tracks and len(album.tracks) == _count(album):
-                key = artists.fold(versions.release_title(album.title)), _kind(album), len(album.tracks)
+            # a copy whose catalog gave no tracklist with its artist's page (Yandex) is in its bucket too, by the
+            # number of tracks it says it has: its tracklist is asked for when it has a pair to be compared with
+            if _count(album):
+                key = artists.fold(versions.release_title(album.title)), _kind(album), _count(album)
                 buckets[key].append((ident, album))
     pairs = [(a, b) for bucket in buckets.values() if affected is None or any(i in affected for i, _ in bucket)
              for (left, a), (right, b) in combinations(bucket, 2) if left != right]
     if not pairs:
         return []
+    pairs = await _with_tracklists(s, pairs)
     refs = {a.ref for pair in pairs for a in pair}
     saved = await groups_for(s, refs)
     people = await artists.reader_of(s, [a for pair in pairs for a in pair])

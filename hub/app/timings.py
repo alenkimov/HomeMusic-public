@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import time
 from collections import deque
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
@@ -33,6 +34,7 @@ class _Kind:
     db_s: float = 0.0
     nd_s: float = 0.0
     worst_sql: tuple[float, str] = (0.0, "")
+    phases: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -41,9 +43,27 @@ class _Spent:
     db_s: float = 0.0
     nd_s: float = 0.0
     worst_sql: tuple[float, str] = (0.0, "")
+    phases: dict[str, float] = field(default_factory=dict)
 
 
 _spent: ContextVar[_Spent | None] = ContextVar("timings_spent", default=None)
+
+
+@contextmanager
+def phase(name: str):
+    """A step of making an answer, timed as its own (`report`: the steps of each kind of answer, all told)."""
+    spent = _spent.get()
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        if spent is not None:
+            spent.phases[name] = spent.phases.get(name, 0.0) + time.monotonic() - started
+
+
+def detach() -> None:
+    """A task started by an answer and going on after it (its context a copy of the answer's): its time is its own."""
+    _spent.set(None)
 
 
 def spend(where: str, seconds: float, statement: str | None = None) -> None:
@@ -79,6 +99,8 @@ def note(kind: str, took_s: float, size: int, spent: _Spent | None = None) -> No
         k.nd_s += spent.nd_s
         if spent.worst_sql[0] > k.worst_sql[0]:
             k.worst_sql = spent.worst_sql
+        for name, seconds in spent.phases.items():
+            k.phases[name] = k.phases.get(name, 0.0) + seconds
 
 
 def report(limit: int = 40) -> dict[str, Any]:
@@ -92,7 +114,8 @@ def report(limit: int = 40) -> dict[str, Any]:
                      "median_ms": round(at(latest, 0.5) * 1000), "p95_ms": round(at(latest, 0.95) * 1000),
                      "max_ms": round(k.max_s * 1000), "avg_kb": round(k.bytes / k.count / 1024, 1),
                      "db_s": round(k.db_s, 2), "nd_s": round(k.nd_s, 2),
-                     "worst_sql_ms": round(k.worst_sql[0] * 1000), "worst_sql": k.worst_sql[1]})
+                     "worst_sql_ms": round(k.worst_sql[0] * 1000), "worst_sql": k.worst_sql[1],
+                     "phases": {n: round(sec, 2) for n, sec in sorted(k.phases.items(), key=lambda x: -x[1])}})
     rows.sort(key=lambda r: -r["total_s"])
     return {"since": since.isoformat(), "rows": rows[:limit]}
 

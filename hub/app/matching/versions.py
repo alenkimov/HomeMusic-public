@@ -69,7 +69,9 @@ _EXPANDED = re.compile(
     rf"|\s+[-–—]\s+{_MORE}\s+(?:edition|version)\s*$", re.I)
 # what only one catalog writes of a release
 _RELEASE_LABEL = re.compile(
-    r"\s*[(\[]\s*(?:single version|album version|original version|original|explicit|explicit version)\s*[)\]]\s*$", re.I)
+    r"\s*[(\[]\s*(?:single version|album version|original version|original|explicit|explicit version"
+    # a soundtrack said so by one catalog of the release named for its film or series («… Opening Theme (Soundtrack)»)
+    r"|(?:original\s+)?(?:motion\s+picture\s+|television\s+|tv\s+|game\s+)?soundtrack|ost)\s*[)\]]\s*$", re.I)
 _TAIL = re.compile(r"\s*[(\[]\s*([^()\[\]]+?)\s*[)\]]\s*$")
 # the guests a catalog writes in a release's name («Wah Wah World (feat. Hatsune Miku & Kagamine Rin)» of Yandex,
 # «Wah Wah World» of Deezer): credits, not the name

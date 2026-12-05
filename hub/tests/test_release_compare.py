@@ -45,3 +45,55 @@ async def test_the_diag_endpoint_tells_why(hub_env, monkeypatch):
     assert out["verdict"] == {"one": True, "rule": "tracklist", "why": "Те же названия и длины треков, близкие даты"}
     assert out["veto"] is None
     assert len(out["track_pairs"]) == 10 and out["a"]["explicit"] is True
+
+
+def _single(source, id_, title, songs, *, tracks=True, upc=None):
+    from datetime import date
+
+    from app.catalog.models import CatalogTrack
+
+    ref = f"{source}:{id_}"
+    listed = [CatalogTrack(source=source, id=f"{id_}-{i}", ref=f"{ref}-{i}", title=song, artist="Ayatsuno Yuni",
+                           album_ref=ref, duration_s=80, track_no=i) for i, song in enumerate(songs, 1)]
+    return CatalogAlbum(source=source, id=id_, ref=ref, title=title, artist="Ayatsuno Yuni", artist_ref=f"{source}:a",
+                        record_type="single", release_date=date(2026, 11, 20), nb_tracks=len(songs),
+                        tracks=listed if tracks else [], upc=upc)
+
+
+SONGS = ["A Tiny Miracle (Tiger Coming In Season 2 Opening Theme)",
+         "A Tiny Miracle (Tiger Coming In Season 2 Opening Theme) (Inst.)"]
+
+
+async def test_a_catalog_s_soundtrack_mark_is_no_other_edition():
+    from app.catalog import release_matches as rm
+
+    deezer = _single("dz", "1148919601", "Animation 'Tiger Coming In Season 2' Opening Theme", SONGS, upc="8800431001162")
+    spotify = _single("sp", "3mtnkZYu", "Animation 'Tiger Coming In Season 2' Opening Theme (Soundtrack)", SONGS)
+    verdict = await rm.same_release(deezer, spotify, no_cover)
+    assert verdict.one, verdict
+
+
+async def test_a_copy_given_without_its_tracklist_is_compared_with_the_one_it_asks_for(hub_env, monkeypatch):
+    """Yandex lists «Sensitive» on its artist's page without its tracks: the nightly look asks for them once a copy
+    of the same name waits to be compared with it, keeps them, and the two are one."""
+    from app import db
+    from app.api import catalog
+    from app.catalog import release_matches as rm
+
+    spotify = _single("sp", "1vdX", "Sensitive", ["Sensitive"])
+    listed = _single("ym", "45355897", "Sensitive", ["Sensitive"], tracks=False)
+    asked = []
+
+    async def album(ref, **kw):
+        asked.append(ref)
+        return _single("ym", "45355897", "Sensitive", ["Sensitive"])
+
+    monkeypatch.setattr(catalog, "get_album", album)
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            pairs = await rm.consolidation_pairs(s, {1: [spotify], 2: [listed]})
+    finally:
+        await db.dispose()
+    assert asked == ["ym:45355897"]
+    assert [(a.ref, b.ref) for a, b in pairs] == [("sp:1vdX", "ym:45355897")]

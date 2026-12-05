@@ -115,6 +115,8 @@ def main() -> None:
         cols = ["what", "count", "total_s", "db_s", "nd_s", "median_ms", "p95_ms", "max_ms", "avg_kb"]
         print(_table(cols, [[r.get(c) for c in cols] for r in got["rows"]]))
         for r in got["rows"]:
+            if r.get("phases"):
+                print(f"\n{r['what']}: steps, all told: " + ", ".join(f"{n} {s} s" for n, s in r["phases"].items()))
             if r.get("worst_sql_ms", 0) >= 300:
                 print(f"\n{r['what']}: the slowest statement {r['worst_sql_ms']} ms\n  {r['worst_sql']}")
     elif a.cmd == "releases-compare":

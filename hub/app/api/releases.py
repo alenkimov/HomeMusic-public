@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import releases
+from app import releases, timings
 from app.auth import current_user
 from app.db import get_session
 from app.events import bus
@@ -38,6 +38,7 @@ _tasks: set[asyncio.Task] = set()
 
 
 async def _look(user_id: int) -> None:
+    timings.detach()  # its time is not the answer's that started it
     try:
         await releases.refresh(user_id, only_new=True)  # tells the page itself when it adds a release
         if await releases.fill_tracks(user_id, releases.FILL_AT_ONCE):
@@ -50,8 +51,11 @@ async def _look(user_id: int) -> None:
 
 @router.get("/count")
 async def count(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, int]:
-    artists = await releases.followed(s, user.id)
-    return {"unseen": await releases.unseen(s, user.id, artists), "artists": len(artists)}
+    with timings.phase("follows"):
+        artists = await releases.followed(s, user.id)
+    with timings.phase("unseen"):
+        unseen = await releases.unseen(s, user.id, artists)
+    return {"unseen": unseen, "artists": len(artists)}
 
 
 @router.post("/seen")
