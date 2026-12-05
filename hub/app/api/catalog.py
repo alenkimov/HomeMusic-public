@@ -13,7 +13,8 @@ from pydantic import Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import artist_pages, covers
-from app.api.library import _after_edit, read_cover_upload, save_album_cover
+from app.api.library import _after_edit
+from app.api.library_covers import read_cover_upload, save_album_cover
 from app.api.medialib import _in_catalog
 from app.api.progress import progress_stream
 from app.api.schemas.catalog import NamesakeIn, NamesakeOut

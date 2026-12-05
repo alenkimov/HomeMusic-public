@@ -2466,61 +2466,6 @@
     }
    }
   },
-  "/api/library/files": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "List Files",
-    "description": "«Все файлы» / «Мои файлы»: every track with a file that the asker looks after, the newest file first.",
-    "operationId": "list_files_api_library_files_get",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "items": {
-          "$ref": "#/components/schemas/FileRowOut"
-         },
-         "type": "array",
-         "title": "Response List Files Api Library Files Get"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/files/doubles": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "File Doubles",
-    "description": "The tracks that are one recording twice (told by the sound): groups of track ids, of the asker's files.",
-    "operationId": "file_doubles_api_library_files_doubles_get",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "items": {
-          "items": {
-           "type": "integer"
-          },
-          "type": "array"
-         },
-         "type": "array",
-         "title": "Response File Doubles Api Library Files Doubles Get"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
   "/api/library/albums/split": {
    "get": {
     "tags": [
@@ -2614,48 +2559,6 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/OkOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/track-source": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Track Source",
-    "operationId": "track_source_api_library_track_source_get",
-    "parameters": [
-     {
-      "name": "nd_song_id",
-      "in": "query",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "title": "Nd Song Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TrackSourceOut"
         }
        }
       }
@@ -3228,6 +3131,47 @@
     }
    }
   },
+  "/api/library/albums/merge": {
+   "post": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Merge",
+    "operationId": "merge_api_library_albums_merge_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AlbumMergeIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LibAlbumOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/library/tracks/{track_id}/artists": {
    "get": {
     "tags": [
@@ -3304,168 +3248,6 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/TrackArtistsOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/albums/{album_id}/cover": {
-   "put": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Put Cover",
-    "description": "The album's cover: uploaded (`source` «upload») or found by the search («search»).",
-    "operationId": "put_cover_api_library_albums__album_id__cover_put",
-    "parameters": [
-     {
-      "name": "album_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Album Id"
-      }
-     }
-    ],
-    "requestBody": {
-     "required": true,
-     "content": {
-      "multipart/form-data": {
-       "schema": {
-        "$ref": "#/components/schemas/Body_put_cover_api_library_albums__album_id__cover_put"
-       }
-      }
-     }
-    },
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/LibAlbumOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   },
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Get Cover",
-    "description": "The album's picture (`size`: a copy for a list, made once and kept). Its address names its version (`v`, the\nalbum's last change): such an address is the same picture for good, and a browser keeps it so.",
-    "operationId": "get_cover_api_library_albums__album_id__cover_get",
-    "parameters": [
-     {
-      "name": "album_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Album Id"
-      }
-     },
-     {
-      "name": "size",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "integer",
-         "maximum": 1000,
-         "minimum": 32
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Size"
-      }
-     },
-     {
-      "name": "v",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "V"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response"
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/albums/merge": {
-   "post": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Merge",
-    "operationId": "merge_api_library_albums_merge_post",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/AlbumMergeIn"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/LibAlbumOut"
         }
        }
       }
@@ -3853,398 +3635,6 @@
     }
    }
   },
-  "/api/library/tracks/{track_id}/cover": {
-   "put": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Put Track Cover",
-    "description": "The track's own cover, for everyone: where the album's picture is not its.",
-    "operationId": "put_track_cover_api_library_tracks__track_id__cover_put",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     }
-    ],
-    "requestBody": {
-     "required": true,
-     "content": {
-      "multipart/form-data": {
-       "schema": {
-        "$ref": "#/components/schemas/Body_put_track_cover_api_library_tracks__track_id__cover_put"
-       }
-      }
-     }
-    },
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TrackEditOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   },
-   "delete": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Delete Track Cover",
-    "description": "No cover of its own any more: the album's again.",
-    "operationId": "delete_track_cover_api_library_tracks__track_id__cover_delete",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TrackEditOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   },
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Get Track Cover",
-    "operationId": "get_track_cover_api_library_tracks__track_id__cover_get",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     },
-     {
-      "name": "size",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "integer",
-         "maximum": 1000,
-         "minimum": 32
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Size"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response"
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/covers": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Covers Of",
-    "description": "The pictures an album or a track has been met with — looked for in its catalogs' releases now (each picture\ngot once, kept on the Hub's disk), the same picture of two places kept once, the better of them.",
-    "operationId": "covers_of_api_library_covers_get",
-    "parameters": [
-     {
-      "name": "album_id",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Album Id"
-      }
-     },
-     {
-      "name": "track_id",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Track Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CoversOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/covers/{variant_id}/main": {
-   "post": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Cover Main",
-    "description": "★: this picture is the album's cover (in its files too), or the track's own.",
-    "operationId": "cover_main_api_library_covers__variant_id__main_post",
-    "parameters": [
-     {
-      "name": "variant_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Variant Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CoversOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/covers/follow": {
-   "post": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Cover Follows Album",
-    "description": "«Как у альбома»: the track shows its album's picture again; its own ones stay to choose from.",
-    "operationId": "cover_follows_album_api_library_covers_follow_post",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "query",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CoversOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/covers/{variant_id}": {
-   "delete": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Cover Drop",
-    "operationId": "cover_drop_api_library_covers__variant_id__delete",
-    "parameters": [
-     {
-      "name": "variant_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Variant Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CoversOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/covers/{variant_id}/image": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Cover Image",
-    "operationId": "cover_image_api_library_covers__variant_id__image_get",
-    "parameters": [
-     {
-      "name": "variant_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Variant Id"
-      }
-     },
-     {
-      "name": "size",
-      "in": "query",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "integer",
-         "maximum": 1000,
-         "minimum": 32
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Size"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response"
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
   "/api/library/tracks/{track_id}/edits": {
    "get": {
     "tags": [
@@ -4292,411 +3682,6 @@
     }
    }
   },
-  "/api/library/trash": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Trash List",
-    "description": "«Корзина»: the tracks deleted lately, whose files are still kept — anybody may bring one back.",
-    "operationId": "trash_list_api_library_trash_get",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "items": {
-          "$ref": "#/components/schemas/TrashedOut"
-         },
-         "type": "array",
-         "title": "Response Trash List Api Library Trash Get"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/trash/{trashed_id}/restore": {
-   "post": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Trash Restore",
-    "operationId": "trash_restore_api_library_trash__trashed_id__restore_post",
-    "parameters": [
-     {
-      "name": "trashed_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Trashed Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TrashRestoredOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/tracks/{track_id}/find-file": {
-   "post": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Find File",
-    "description": "A track there is nothing to play of — known by its name alone, no file: a visible download by its names. The\nuser picks the file on its page (`/api/downloads/{id}`), and the file is this track's: it stays where it stands\nand plays from then on.",
-    "operationId": "find_file_api_library_tracks__track_id__find_file_post",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/FindFileOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/tracks/{track_id}/keeping": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Track Keeping",
-    "description": "Whether the asker may delete the track's file (library/access.py): nobody else keeps it — and what keeps it\non their own side, to take it out of there instead.",
-    "operationId": "track_keeping_api_library_tracks__track_id__keeping_get",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/KeepingOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/tracks/{track_id}/files": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Track Files",
-    "description": "The track's files and their journal (`library.files`). The library is everybody's: anybody may read it.",
-    "operationId": "track_files_api_library_tracks__track_id__files_get",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TrackFilesOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/tracks/{track_id}/files/{file_id}/steps": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "File Steps",
-    "description": "How a file of the track came: the journal of the download that brought it.",
-    "operationId": "file_steps_api_library_tracks__track_id__files__file_id__steps_get",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     },
-     {
-      "name": "file_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "File Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/DownloadStepsOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/tracks/{track_id}/files/{file_id}/main": {
-   "post": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Make File Main",
-    "description": "This file of the track plays from now on; the one that did stays beside it.",
-    "operationId": "make_file_main_api_library_tracks__track_id__files__file_id__main_post",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     },
-     {
-      "name": "file_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "File Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TrackFilesOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/tracks/{track_id}/files/{file_id}/trash": {
-   "post": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Trash File",
-    "description": "A file kept beside the main one goes to the trash folder (it is brought back from the journal while it is\nkept there). The main one is not: another is made the main one first, or the track is deleted.",
-    "operationId": "trash_file_api_library_tracks__track_id__files__file_id__trash_post",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     },
-     {
-      "name": "file_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "File Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TrackFilesOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/library/tracks/{track_id}/files/restore/{event_id}": {
-   "post": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Restore File",
-    "description": "A file of the track that went to the trash folder comes back as its main file.",
-    "operationId": "restore_file_api_library_tracks__track_id__files_restore__event_id__post",
-    "parameters": [
-     {
-      "name": "track_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Track Id"
-      }
-     },
-     {
-      "name": "event_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Event Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TrackFilesOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
   "/api/library/tracks/delete": {
    "post": {
     "tags": [
@@ -4722,68 +3707,6 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/TracksDeleteOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/starred": {
-   "get": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Starred",
-    "operationId": "starred_api_starred_get",
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/StarredOut"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/star": {
-   "post": {
-    "tags": [
-     "library"
-    ],
-    "summary": "Star",
-    "operationId": "star_api_star_post",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/StarIn"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/StarOut"
         }
        }
       }
@@ -5230,6 +4153,565 @@
     }
    }
   },
+  "/api/tracks/cards": {
+   "post": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Track Cards",
+    "description": "The cards of these tracks as a list shows them (`app.library.cards`), with what the user's transfers say of\neach — what a page takes in place of the rows it shows when the Hub says their cards changed (event `cards`),\ninstead of reading its whole list again. A track the Hub has no more is left out.",
+    "operationId": "track_cards_api_tracks_cards_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CardsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/NdSongOut"
+         },
+         "type": "array",
+         "title": "Response Track Cards Api Tracks Cards Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/albums/{album_id}/cover": {
+   "put": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Put Cover",
+    "description": "The album's cover: uploaded (`source` «upload») or found by the search («search»).",
+    "operationId": "put_cover_api_library_albums__album_id__cover_put",
+    "parameters": [
+     {
+      "name": "album_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Album Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_put_cover_api_library_albums__album_id__cover_put"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LibAlbumOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Get Cover",
+    "description": "The album's picture (`size`: a copy for a list, made once and kept). Its address names its version (`v`, the\nalbum's last change): such an address is the same picture for good, and a browser keeps it so.",
+    "operationId": "get_cover_api_library_albums__album_id__cover_get",
+    "parameters": [
+     {
+      "name": "album_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Album Id"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "maximum": 1000,
+         "minimum": 32
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Size"
+      }
+     },
+     {
+      "name": "v",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "V"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/tracks/{track_id}/cover": {
+   "put": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Put Track Cover",
+    "description": "The track's own cover, for everyone: where the album's picture is not its.",
+    "operationId": "put_track_cover_api_library_tracks__track_id__cover_put",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_put_track_cover_api_library_tracks__track_id__cover_put"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TrackEditOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Delete Track Cover",
+    "description": "No cover of its own any more: the album's again.",
+    "operationId": "delete_track_cover_api_library_tracks__track_id__cover_delete",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TrackEditOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Get Track Cover",
+    "operationId": "get_track_cover_api_library_tracks__track_id__cover_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "maximum": 1000,
+         "minimum": 32
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Size"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/covers": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Covers Of",
+    "description": "The pictures an album or a track has been met with — looked for in its catalogs' releases now (each picture\ngot once, kept on the Hub's disk), the same picture of two places kept once, the better of them.",
+    "operationId": "covers_of_api_library_covers_get",
+    "parameters": [
+     {
+      "name": "album_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Album Id"
+      }
+     },
+     {
+      "name": "track_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CoversOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/covers/{variant_id}/main": {
+   "post": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Cover Main",
+    "description": "★: this picture is the album's cover (in its files too), or the track's own.",
+    "operationId": "cover_main_api_library_covers__variant_id__main_post",
+    "parameters": [
+     {
+      "name": "variant_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Variant Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CoversOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/covers/follow": {
+   "post": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Cover Follows Album",
+    "description": "«Как у альбома»: the track shows its album's picture again; its own ones stay to choose from.",
+    "operationId": "cover_follows_album_api_library_covers_follow_post",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CoversOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/covers/{variant_id}": {
+   "delete": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Cover Drop",
+    "operationId": "cover_drop_api_library_covers__variant_id__delete",
+    "parameters": [
+     {
+      "name": "variant_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Variant Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CoversOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/covers/{variant_id}/image": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Cover Image",
+    "operationId": "cover_image_api_library_covers__variant_id__image_get",
+    "parameters": [
+     {
+      "name": "variant_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Variant Id"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "maximum": 1000,
+         "minimum": 32
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Size"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/covers": {
    "get": {
     "tags": [
@@ -5266,19 +4748,541 @@
     }
    }
   },
-  "/api/tracks/cards": {
+  "/api/library/files": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "List Files",
+    "description": "«Все файлы» / «Мои файлы»: every track with a file that the asker looks after, the newest file first.",
+    "operationId": "list_files_api_library_files_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/FileRowOut"
+         },
+         "type": "array",
+         "title": "Response List Files Api Library Files Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/files/doubles": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "File Doubles",
+    "description": "The tracks that are one recording twice (told by the sound): groups of track ids, of the asker's files.",
+    "operationId": "file_doubles_api_library_files_doubles_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         },
+         "type": "array",
+         "title": "Response File Doubles Api Library Files Doubles Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/track-source": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Track Source",
+    "operationId": "track_source_api_library_track_source_get",
+    "parameters": [
+     {
+      "name": "nd_song_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Nd Song Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TrackSourceOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/trash": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Trash List",
+    "description": "«Корзина»: the tracks deleted lately, whose files are still kept — anybody may bring one back.",
+    "operationId": "trash_list_api_library_trash_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TrashedOut"
+         },
+         "type": "array",
+         "title": "Response Trash List Api Library Trash Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/trash/{trashed_id}/restore": {
    "post": {
     "tags": [
      "library"
     ],
-    "summary": "Track Cards",
-    "description": "The cards of these tracks as a list shows them (`app.library.cards`), with what the user's transfers say of\neach — what a page takes in place of the rows it shows when the Hub says their cards changed (event `cards`),\ninstead of reading its whole list again. A track the Hub has no more is left out.",
-    "operationId": "track_cards_api_tracks_cards_post",
+    "summary": "Trash Restore",
+    "operationId": "trash_restore_api_library_trash__trashed_id__restore_post",
+    "parameters": [
+     {
+      "name": "trashed_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Trashed Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TrashRestoredOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/tracks/{track_id}/find-file": {
+   "post": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Find File",
+    "description": "A track there is nothing to play of — known by its name alone, no file: a visible download by its names. The\nuser picks the file on its page (`/api/downloads/{id}`), and the file is this track's: it stays where it stands\nand plays from then on.",
+    "operationId": "find_file_api_library_tracks__track_id__find_file_post",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FindFileOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/tracks/{track_id}/keeping": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Track Keeping",
+    "description": "Whether the asker may delete the track's file (library/access.py): nobody else keeps it — and what keeps it\non their own side, to take it out of there instead.",
+    "operationId": "track_keeping_api_library_tracks__track_id__keeping_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KeepingOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/tracks/{track_id}/files": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Track Files",
+    "description": "The track's files and their journal (`library.files`). The library is everybody's: anybody may read it.",
+    "operationId": "track_files_api_library_tracks__track_id__files_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TrackFilesOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/tracks/{track_id}/files/{file_id}/steps": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "File Steps",
+    "description": "How a file of the track came: the journal of the download that brought it.",
+    "operationId": "file_steps_api_library_tracks__track_id__files__file_id__steps_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "File Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DownloadStepsOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/tracks/{track_id}/files/{file_id}/main": {
+   "post": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Make File Main",
+    "description": "This file of the track plays from now on; the one that did stays beside it.",
+    "operationId": "make_file_main_api_library_tracks__track_id__files__file_id__main_post",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "File Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TrackFilesOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/tracks/{track_id}/files/{file_id}/trash": {
+   "post": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Trash File",
+    "description": "A file kept beside the main one goes to the trash folder (it is brought back from the journal while it is\nkept there). The main one is not: another is made the main one first, or the track is deleted.",
+    "operationId": "trash_file_api_library_tracks__track_id__files__file_id__trash_post",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "file_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "File Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TrackFilesOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/library/tracks/{track_id}/files/restore/{event_id}": {
+   "post": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Restore File",
+    "description": "A file of the track that went to the trash folder comes back as its main file.",
+    "operationId": "restore_file_api_library_tracks__track_id__files_restore__event_id__post",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "event_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Event Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TrackFilesOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/starred": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Starred",
+    "operationId": "starred_api_starred_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StarredOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/star": {
+   "post": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Star",
+    "operationId": "star_api_star_post",
     "requestBody": {
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/CardsIn"
+        "$ref": "#/components/schemas/StarIn"
        }
       }
      },
@@ -5290,11 +5294,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "items": {
-          "$ref": "#/components/schemas/NdSongOut"
-         },
-         "type": "array",
-         "title": "Response Track Cards Api Tracks Cards Post"
+         "$ref": "#/components/schemas/StarOut"
         }
        }
       }
