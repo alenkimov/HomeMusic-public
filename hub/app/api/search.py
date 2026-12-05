@@ -48,8 +48,8 @@ from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import get_session, session_scope
 from app.events import bus
+from app.library import artist_cards, edits, song_search, tagger, versions
 from app.library import artists as artist_names
-from app.library import edits, tagger, versions
 from app.library.artwork import cover_info
 from app.library.cards import tracks_out
 from app.library.files import mains
@@ -133,7 +133,7 @@ async def search_library(s: AsyncSession, q: str, limit: int = 20) -> list[Track
     """The library's own songs that match: tracks that have a file (one the Hub only knows of — in a playlist,
     liked, not downloaded — is found in the catalog, like any track not owned). By a track's other names and its
     artists' other spellings too, Cyrillic and Latin read as one (app/library/artists.py `found`)."""
-    return [t for t, _ in await artist_names.found(s, q, limit)]
+    return [t for t, _ in await song_search.found(s, q, limit)]
 
 
 @router.get("", response_model=SearchOut)
@@ -144,7 +144,7 @@ async def search(q: str = Query(min_length=1), user: User = Depends(current_user
 
 async def _library_results(q: str, user: User) -> SearchOut:
     async with session_scope() as s:
-        owned = await artist_names.found(s, q)
+        owned = await song_search.found(s, q)
         files = await mains(s, [t.id for t, _ in owned])
         owned = await versions.once(s, owned, lambda x: x[0].id)
         many = await versions.counts(s, [t.id for t, _ in owned])
@@ -415,8 +415,8 @@ async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_
     for album, group in zip(released, albums, strict=True):
         album.found_in = _services(group)
     return (
-        [*await _ranked(s, await artist_names.shown(s, cards, exact=True), query, user_id),
-         *await artist_names.shown(s, apart, exact=True)],
+        [*await _ranked(s, await artist_cards.shown(s, cards, exact=True), query, user_id),
+         *await artist_cards.shown(s, apart, exact=True)],
         await collapse_editions(s, released, user_id),
         await _search_track_rows(s, tracks, user_id),
     )
@@ -470,7 +470,7 @@ async def search_mine(q: str = Query(min_length=1), user: User = Depends(current
     kept = (await s.execute(
         select(PlaylistItem.track_id).join(Playlist, Playlist.id == PlaylistItem.playlist_id)
         .where(Playlist.user_id == user.id, Playlist.kind.in_((playlists.USER, playlists.LIKED))).distinct())).scalars().all()
-    tracks = await tracks_out(s, user, [t for t, _ in await artist_names.found(s, q, MINE_LIMIT, among=kept)])
+    tracks = await tracks_out(s, user, [t for t, _ in await song_search.found(s, q, MINE_LIMIT, among=kept)])
     follows = [f for f in await releases.follows(s, user.id) if all(w in artist_names.fold(f.name) for w in words)][:20]
 
     async def shown(ref: str, name: str) -> CatalogArtist:
@@ -481,7 +481,7 @@ async def search_mine(q: str = Query(min_length=1), user: User = Depends(current
             log.info("search of the library: artist %s not read: %r", ref, e)
             return CatalogArtist(ref=ref, source=src, id=id_, name=name)  # type: ignore[arg-type]
 
-    artists = await artist_names.shown(s, list(await asyncio.gather(*(shown(f.ref, f.name) for f in follows))))
+    artists = await artist_cards.shown(s, list(await asyncio.gather(*(shown(f.ref, f.name) for f in follows))))
     return SearchMineOut(artists=artists, tracks=tracks)
 
 

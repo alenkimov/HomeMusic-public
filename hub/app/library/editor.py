@@ -13,18 +13,23 @@ import os
 import shutil
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import registry
 from app.config import get_settings
 from app.library import tagger
+from app.library.artists import credit_line, holder, key, track_credits, trusted_track_credits
+from app.library.credits import split_artists
 from app.library.files import main_of, of_track
 from app.library.importer import (
     _move,
     _write_cover_file,
     album_reldir,
+    find_album,
     library_abs,
     lock_library,
     tagdata_for,
@@ -32,7 +37,19 @@ from app.library.importer import (
 )
 from app.library.layout import same_file, unique_path
 from app.matching.normalize import fingerprint
-from app.models import Album, AlbumArtist, AlbumName, CatalogRelease, Track, TrackCover, TrackFile, utcnow
+from app.models import (
+    Album,
+    AlbumArtist,
+    AlbumName,
+    Artist,
+    CatalogRelease,
+    Edit,
+    Track,
+    TrackArtist,
+    TrackCover,
+    TrackFile,
+    utcnow,
+)
 
 log = logging.getLogger(__name__)
 
@@ -76,8 +93,6 @@ async def relocate_track(s: AsyncSession, track: Track, album: Album | None, *, 
     else:
         track.track_no = track.disc_no = None
     track.fingerprint = fingerprint(track.artist, track.title)
-    from app.library.artists import track_credits, trusted_track_credits
-
     own = await _own_cover(s, track) if retag else None
     credits = trusted_track_credits(track, (await track_credits(s, [track.id])).get(track.id, [])) if retag else []
     new_dir_rel = track_reldir(track, album)
@@ -209,9 +224,6 @@ async def part_albums(s: AsyncSession, target: Album, record: dict) -> Album:
     credits, names and cover, and its tracks that are still in `target` go back into it."""
     import base64
 
-    from sqlalchemy import delete
-    from sqlalchemy.dialects.postgresql import insert
-
     from app.library import album_names, trash
 
     await lock_library(s)
@@ -331,3 +343,48 @@ def file_size(path: Path) -> int:
         return os.path.getsize(path)
     except OSError:
         return 0
+
+
+async def _names_of(s: AsyncSession, table: Any, column: Any, owner_id: int) -> list[Artist]:
+    return list((await s.execute(select(Artist).join(table, table.artist_id == Artist.id).where(column == owner_id).order_by(table.position))).scalars())
+
+
+async def rewrite(s: AsyncSession, artist: Artist, user_id: int | None = None) -> int:
+    """Write the artist's music in their name: the lines of the tracks and albums credited to them — the rows and
+    the files' tags. An album that becomes the same as one the artist has is joined with it. Returns how many
+    tracks and albums changed. It may be run again: what is already right is left."""
+
+    changed = 0
+    albums = (await s.execute(select(Album).join(AlbumArtist, AlbumArtist.album_id == Album.id).where(AlbumArtist.artist_id == artist.id))).scalars().all()
+    for album in albums:
+        parts = split_artists(album.album_artist)
+        theirs = await _names_of(s, AlbumArtist, AlbumArtist.album_id, album.id)
+        if len(theirs) != len(parts):
+            continue
+        new = credit_line(album.album_artist, parts, theirs)
+        if new == album.album_artist:
+            continue
+        same = await find_album(s, title=album.title, album_artist=new, deezer_album_id=album.deezer_album_id)
+        s.add(Edit(target_type="album", target_id=album.id, user_id=user_id, changes_json={"album_artist": [album.album_artist, new]}))
+        if same is not None and same.id != album.id:
+            await merge_albums(s, [album.id], same)
+        else:
+            await update_album(s, album, album_artist=new)
+        changed += 1
+    tracks = (await s.execute(select(Track).join(TrackArtist, TrackArtist.track_id == Track.id).where(TrackArtist.artist_id == artist.id))).scalars().all()
+    for track in tracks:
+        parts = split_artists(track.artist)
+        theirs = await _names_of(s, TrackArtist, TrackArtist.track_id, track.id)
+        if len(theirs) == len(parts):
+            new = credit_line(track.artist, parts, theirs)
+            if new != track.artist:
+                s.add(Edit(target_type="track", target_id=track.id, user_id=user_id, changes_json={"artist": [track.artist, new]}))
+                await update_track(s, track, artist=new)
+                track.fingerprint = fingerprint(track.artist, track.title)
+                changed += 1
+        if track.album_id is None and track.album_artist and key(track.album_artist) != key(artist.name):
+            own = await holder(s, track.album_artist)
+            if own is not None and own.id == artist.id:
+                track.album_artist = artist.name
+    await s.flush()
+    return changed

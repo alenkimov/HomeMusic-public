@@ -211,10 +211,10 @@ async def test_two_artists_are_joined_and_one_may_be_set_apart(env):
     # a catalog's own card of the artist is shown under the name here
     from app.catalog.models import CatalogArtist
     from app.db import session_scope
-    from app.library import artists
+    from app.library import artist_cards
 
     async with session_scope() as s:
-        got = await artists.shown(s, [CatalogArtist(ref="dz:artist:7", source="dz", id="7", name="LSP"),
+        got = await artist_cards.shown(s, [CatalogArtist(ref="dz:artist:7", source="dz", id="7", name="LSP"),
                                       CatalogArtist(ref="dz:artist:8", source="dz", id="8", name="Lsp"),
                                       CatalogArtist(ref="dz:artist:9", source="dz", id="9", name="Кино")])
         # …and another record under their spelling is not theirs by the name alone: a namesake, perhaps
@@ -283,7 +283,7 @@ async def test_a_catalog_keeps_several_records_of_one_artist_and_a_namesake_is_s
     from app.catalog import artist_page
     from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack
     from app.db import session_scope
-    from app.library import artists
+    from app.library import artist_cards, artists
     from app.library.owned import annotate_tracks
 
     def page(id_, name, fans, albums, top=()):
@@ -330,7 +330,7 @@ async def test_a_catalog_keeps_several_records_of_one_artist_and_a_namesake_is_s
     async with session_scope() as s:
         told = await annotate_tracks(s, [pages["dz:2"].top_tracks[0], pages["dz:3"].top_tracks[0]])
         assert [t.artist for t in told] == ["ЛСП", "LSP"]  # the artist's own record, and the namesake's
-        cards = await artists.shown(s, [pages[r].artist for r in ("dz:2", "dz:1", "dz:3")])
+        cards = await artist_cards.shown(s, [pages[r].artist for r in ("dz:2", "dz:1", "dz:3")])
         assert [(x.ref, x.name) for x in cards] == [("dz:1", "ЛСП"), ("dz:3", "LSP")]  # one card an artist
         # music that says only the name is the artist's whose spelling it is; the catalog's record says otherwise
         assert (await artists.credits(s, "LSP"))[0] == "ЛСП"

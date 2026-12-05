@@ -392,11 +392,11 @@ async def label(s: AsyncSession, user_id: int | None, track: Track, text: str | 
 
 async def candidates(s: AsyncSession, track: Track, q: str, limit: int = 12) -> list[dict[str, Any]]:
     """Tracks of the library that may be joined to the song as its versions: found by the words, not its versions yet."""
-    from app.library import artists
+    from app.library import song_search
 
     groups, _ = await _groups(s, {track.id})
     group = groups.get(track.id)
     taken = group.members | {track.id} if group else {track.id}
-    found = [t for t, _ in await artists.found(s, q, limit + len(taken)) if t.id not in taken][:limit]
+    found = [t for t, _ in await song_search.found(s, q, limit + len(taken)) if t.id not in taken][:limit]
     files = await mains(s, [t.id for t in found])
     return [await _out(s, t, None, False, files.get(t.id)) for t in found]

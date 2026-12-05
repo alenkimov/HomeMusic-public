@@ -708,7 +708,7 @@ async def test_an_artist_of_several_catalog_records_is_one(env) -> None:
     from app import favorites, releases
     from app.catalog.models import CatalogArtist
     from app.db import session_scope
-    from app.library import artists
+    from app.library import artist_cards
     from app.models import Artist, ArtistRef, PlayEvent
 
     client = env["client"]
@@ -727,7 +727,7 @@ async def test_an_artist_of_several_catalog_records_is_one(env) -> None:
         assert [f.ref for f in await releases.follows(s, env["admin"])] == ["dz:1"]
         assert await releases.followed(s, env["admin"]) == {"dz:1": "Кино", "dz:7": "Кино"}
         # shown at the address, whichever record the catalog gave
-        card = (await artists.shown(s, [CatalogArtist(ref="dz:7", source="dz", id="7", name="Кино")]))[0]
+        card = (await artist_cards.shown(s, [CatalogArtist(ref="dz:7", source="dz", id="7", name="Кино")]))[0]
         assert (card.ref, card.id, card.name) == ("dz:1", "1", "КИНО")
     # picked by the first: followed already, nothing new
     r = await client.post("/api/taste/artists", json={"artist_refs": ["dz:1"]})

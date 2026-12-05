@@ -4,7 +4,7 @@ called.
 An artist (`Artist`) is somebody the Hub knows, with one name everyone sees. Who a track or an album is by is said
 by links to artists (`TrackArtist`, `AlbumArtist`), in the order of the credits; the lines written in the rows and
 in the files' tags («ЛСП, Pharaoh») are those artists' names, so a new name, or two artists found to be one,
-rewrites the lines of exactly their music (`rewrite`, a job) — nobody else's, whatever they are called.
+rewrites the lines of exactly their music (`editor.rewrite`, a job) — nobody else's, whatever they are called.
 
 An artist is told in two ways, and they are kept apart:
 
@@ -21,7 +21,7 @@ A side project is not a spelling: «M00NCHILD» has releases of its own and stay
 only linked (`ArtistLink`), and the projects of one person are one group.
 
 A track, too, has one name and others it is known by (`TrackName`): the name it had before it was put right, what
-its file called it, one a listener adds («Марафоны» for «Спорт»). The search reads them all (`found`).
+its file called it, one a listener adds («Марафоны» for «Спорт»). The search reads them all (`song_search.found`).
 """
 
 from __future__ import annotations
@@ -36,23 +36,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.credits import contains_multiple_credits
 from app.catalog.models import numeric_id
 from app.library.credits import composite, split_artists
-from app.matching.normalize import _clean, _prep, fingerprint, normalize_title, to_latin
+from app.matching.normalize import _clean, _prep, normalize_title, to_latin
 from app.models import (
     Album,
     AlbumArtist,
     Artist,
     ArtistApart,
     ArtistLink,
-    ArtistLook,
     ArtistName,
     ArtistRef,
     Edit,
-    TidyProposal,
     Track,
     TrackArtist,
     TrackCard,
     TrackCatalogRef,
-    TrackFile,
     TrackName,
     utcnow,
 )
@@ -365,42 +362,6 @@ def put_right(o: Any, r: Reader) -> None:
         o.artists = [r.name(n, ref) if isinstance(n, str) else n for n, ref in zip(names_, refs, strict=False)]
 
 
-async def shown(s: AsyncSession, found_: list[Any], *, exact: bool = False) -> list[Any]:
-    """A catalog's artists (each with a `ref` and a `name`) as they are here: under their names, and once each —
-    the several records a catalog keeps of one artist are one card, that of the record with the most followers,
-    at the artist's one address (`addresses`): the same artist is the same `ref` wherever they are shown."""
-    if not found_:
-        return found_
-    at_ = await addresses(s, [a.ref for a in found_])
-    r = await reader(s, [a.name for a in found_], [a.ref for a in found_])
-    from app.library import looks
-
-    hits = [r.tied.get(a.ref) if exact else r.artist(a.name, a.ref) for a in found_]
-    # only a photo someone chose is shown here, and only an artist with a look has one: both read at once
-    looked = {x.artist_id: x for x in await s.scalars(select(ArtistLook).where(
-        ArtistLook.artist_id.in_({hit[0] for hit in hits if hit is not None}), ArtistLook.photo_choice.is_not(None)))}
-    photos: dict[int, tuple[str, str] | None] = {
-        who_.id: await looks.photo(s, who_, looked[who_.id], chosen_only=True)
-        for who_ in await s.scalars(select(Artist).where(Artist.id.in_(looked)))}
-    out: list[Any] = []
-    at: dict[int, int] = {}
-    for a, hit in zip(found_, hits, strict=True):
-        if hit is None:
-            out.append(a)
-            continue
-        card_ = a.model_copy(update={"name": hit[1], "hub_artist_id": hit[0]})
-        if (addr := at_.get(a.ref, a.ref)) != a.ref:
-            card_ = card_.model_copy(update={"ref": addr, **({"id": addr.partition(":")[2]} if hasattr(a, "id") else {})})
-        if photo_ := photos.get(hit[0]):
-            card_ = card_.model_copy(update={"picture_url": photo_[0], "picture_small_url": photo_[1]})
-        if hit[0] not in at:
-            at[hit[0]] = len(out)
-            out.append(card_)
-        elif (getattr(a, "nb_fans", None) or 0) > (getattr(out[at[hit[0]]], "nb_fans", None) or 0):
-            out[at[hit[0]]] = card_
-    return out
-
-
 # ---------------------------------------------------------------- who the music is by
 
 
@@ -421,7 +382,7 @@ def refs_of(catalog: dict[str, Any] | None) -> dict[str, str]:
     return out
 
 
-def _line(text: str | None, parts: list[str], theirs: list[Artist]) -> str:
+def credit_line(text: str | None, parts: list[str], theirs: list[Artist]) -> str:
     """A line of credits in the artists' names; one that names them rightly already stays as it was written."""
     if all(a.name == p for a, p in zip(theirs, parts)):
         return (text or "").strip()
@@ -454,7 +415,7 @@ async def credits(s: AsyncSession, text: str | None, refs: dict[str, str] | None
     theirs = [a for a in [await who(s, p, ref, source) for p, ref in zip(parts, addresses, strict=True)] if a is not None]
     if len(theirs) != len(parts) or not parts:
         return (text or "").strip(), theirs
-    return _line(text, parts, theirs), theirs
+    return credit_line(text, parts, theirs), theirs
 
 
 async def _set(s: AsyncSession, table: Any, column: Any, owner_id: int, theirs: list[Artist]) -> None:
@@ -585,7 +546,7 @@ async def seed(s: AsyncSession) -> int:
 # ---------------------------------------------------------------- an artist's card
 
 
-async def _linked(s: AsyncSession, artist_id: int) -> set[int]:
+async def linked_ids(s: AsyncSession, artist_id: int) -> set[int]:
     """The other projects of who the artist is: everyone linked to them, straight or through another project —
     the projects of one person are one group, whichever two of them were named together."""
     near: dict[int, set[int]] = {}
@@ -612,75 +573,9 @@ async def suggestions(s: AsyncSession, artist: Artist) -> list[Artist]:
     rows = [*(await s.execute(select(ArtistName.artist_id, ArtistName.name))).all(),
             *(await s.execute(select(Artist.id, Artist.name).where(Artist.merged_into_id.is_(None)))).all()]
     mine = {fold(n) for i, n in rows if i == artist.id} - {""}
-    skip = {artist.id} | await _linked(s, artist.id) | await _apart(s, artist.id)
+    skip = {artist.id} | await linked_ids(s, artist.id) | await _apart(s, artist.id)
     ids = {i for i, n in rows if i not in skip and fold(n) in mine}
     return list((await s.execute(select(Artist).where(Artist.id.in_(ids)).order_by(Artist.name))).scalars()) if ids else []
-
-
-async def _catalog(ref: str | None) -> Any | None:
-    """The catalog's own card of a record (kept by the catalog's client); None: no such record, or the catalog is away."""
-    from app.library.looks import profile_card
-
-    return await profile_card(ref)
-
-
-async def _picture(s: AsyncSession, artist: Artist, ref: str | None) -> str | None:
-    """A small picture of the artist: the one chosen for them (app/library/looks.py), else the catalog's, else the
-    cover of an album of theirs here."""
-    from app.library import looks
-
-    chosen = await looks.photo(s, artist, chosen_only=True)
-    if chosen:
-        return chosen[1]
-    a = await _catalog(ref)
-    if a is not None and (a.picture_small_url or a.picture_url):
-        return a.picture_small_url or a.picture_url
-    result = await looks.photo(s, artist)
-    return result[1] if result else None
-
-
-async def _brief(s: AsyncSession, a: Artist) -> dict[str, Any]:
-    refs = await profiles(s, a.id)
-    cat = await _catalog(refs[0]) if refs else None
-    return {"id": a.id, "name": a.name, "ref": refs[0] if refs else None, "nb_fans": getattr(cat, "nb_fans", None),
-            "picture_url": await _picture(s, a, refs[0] if refs else None)}
-
-
-async def card(s: AsyncSession, artist: Artist) -> dict[str, Any]:
-    """What an artist's page says of who they are: the name and the spellings, the catalog's records, the other
-    projects, and who looks like the same artist."""
-    rows = (await s.execute(select(ArtistName).where(ArtistName.artist_id == artist.id).order_by(ArtistName.id))).scalars().all()
-    main = key(artist.name)
-    names_ = [{"id": r.id, "name": r.name, "source": r.source, "main": r.key == main} for r in sorted(rows, key=lambda r: r.key != main)]
-    held_by = None
-    if not any(n["main"] for n in names_):  # a namesake of whoever holds the spelling: the name is theirs all the same
-        other = await holder(s, artist.name)
-        held_by = other.name if other is not None else None
-        names_.insert(0, {"id": None, "name": artist.name, "source": "catalog", "main": True})
-    projects = list((await s.execute(select(Artist).where(Artist.id.in_(await _linked(s, artist.id))).order_by(Artist.name))).scalars())
-    also: dict[int, list[str]] = {}
-    for artist_id, name in await s.execute(select(ArtistName.artist_id, ArtistName.name)
-                                           .where(ArtistName.artist_id.in_([p.id for p in projects])).order_by(ArtistName.id)):
-        also.setdefault(artist_id, []).append(name)
-    out_projects = [{**await _brief(s, p), "also": [n for n in also.get(p.id, []) if key(n) != key(p.name)]} for p in projects]
-    return {
-        "id": artist.id, "name": artist.name, "names": names_, "held_by": held_by,
-        "profiles": await profiles(s, artist.id), "projects": out_projects,
-        "suggestions": [await _brief(s, a) for a in await suggestions(s, artist)],
-        "proposed_name": await proposed_name(s, artist.id),
-    }
-
-
-async def proposed_name(s: AsyncSession, artist_id: int) -> dict[str, Any] | None:
-    """The name «Наведение порядка» proposes for the artist and nobody has answered yet («PERMSKY KRAY» →
-    «ПЕРМСКИЙ КРАЙ»): the page shows it where the names are, to be taken or turned down there."""
-
-    p = (await s.execute(select(TidyProposal).where(
-        TidyProposal.kind == "cyrillic", TidyProposal.subject_type == "artist", TidyProposal.subject_id == artist_id,
-        TidyProposal.state == "open", TidyProposal.user_id.is_(None)).order_by(TidyProposal.id.desc()).limit(1))).scalar_one_or_none()
-    if p is None or not (name := str(p.to_json.get("name") or "")):
-        return None
-    return {"proposal_id": p.id, "name": name, "why": p.why or "", "by": p.by}
 
 
 async def find(s: AsyncSession, q: str, limit: int = 12) -> list[dict[str, Any]]:
@@ -791,8 +686,8 @@ async def merge(s: AsyncSession, user_id: int | None, into: Artist, other: Artis
     await s.execute(update(ArtistRef).where(ArtistRef.artist_id == other.id).values(artist_id=into.id))
     await _hand_over(s, TrackArtist, TrackArtist.track_id, into.id, other.id)
     await _hand_over(s, AlbumArtist, AlbumArtist.album_id, into.id, other.id)
-    theirs = (await _linked(s, other.id)) - {into.id}
-    mine = await _linked(s, into.id)
+    theirs = (await linked_ids(s, other.id)) - {into.id}
+    mine = await linked_ids(s, into.id)
     await s.execute(delete(ArtistLink).where(touching))
     await s.execute(delete(ArtistApart).where(apart_))
     for i in theirs - mine:
@@ -846,7 +741,7 @@ async def link(s: AsyncSession, user_id: int | None, a: Artist, b: Artist, on: b
     the group, and the others stay each other's."""
     if a.id == b.id:
         raise ValueError("Это тот же исполнитель")
-    group = await _linked(s, a.id)
+    group = await linked_ids(s, a.id)
     if on and b.id not in group:
         low, high = _pair(a.id, b.id)
         s.add(ArtistLink(low_id=low, high_id=high))
@@ -855,7 +750,7 @@ async def link(s: AsyncSession, user_id: int | None, a: Artist, b: Artist, on: b
         await s.execute(delete(ArtistLink).where(or_(ArtistLink.low_id == b.id, ArtistLink.high_id == b.id)))
         await s.flush()
         rest = sorted(group - {b.id})  # they were perhaps linked only through the one that left
-        still = await _linked(s, a.id)
+        still = await linked_ids(s, a.id)
         for i in rest:
             if i not in still:
                 low, high = _pair(a.id, i)
@@ -886,53 +781,6 @@ async def detach_profile(s: AsyncSession, user_id: int, artist: Artist, ref: str
     await apart(s, artist, detached)
     _journal(s, user_id, artist.id, {"profile": [ref, None], "detached_artist": [None, detached.id]})
     return True
-
-
-async def _names_of(s: AsyncSession, table: Any, column: Any, owner_id: int) -> list[Artist]:
-    return list((await s.execute(select(Artist).join(table, table.artist_id == Artist.id).where(column == owner_id).order_by(table.position))).scalars())
-
-
-async def rewrite(s: AsyncSession, artist: Artist, user_id: int | None = None) -> int:
-    """Write the artist's music in their name: the lines of the tracks and albums credited to them — the rows and
-    the files' tags. An album that becomes the same as one the artist has is joined with it. Returns how many
-    tracks and albums changed. It may be run again: what is already right is left."""
-    from app.library import editor
-    from app.library.importer import find_album
-
-    changed = 0
-    albums = (await s.execute(select(Album).join(AlbumArtist, AlbumArtist.album_id == Album.id).where(AlbumArtist.artist_id == artist.id))).scalars().all()
-    for album in albums:
-        parts = split_artists(album.album_artist)
-        theirs = await _names_of(s, AlbumArtist, AlbumArtist.album_id, album.id)
-        if len(theirs) != len(parts):
-            continue
-        new = _line(album.album_artist, parts, theirs)
-        if new == album.album_artist:
-            continue
-        same = await find_album(s, title=album.title, album_artist=new, deezer_album_id=album.deezer_album_id)
-        s.add(Edit(target_type="album", target_id=album.id, user_id=user_id, changes_json={"album_artist": [album.album_artist, new]}))
-        if same is not None and same.id != album.id:
-            await editor.merge_albums(s, [album.id], same)
-        else:
-            await editor.update_album(s, album, album_artist=new)
-        changed += 1
-    tracks = (await s.execute(select(Track).join(TrackArtist, TrackArtist.track_id == Track.id).where(TrackArtist.artist_id == artist.id))).scalars().all()
-    for track in tracks:
-        parts = split_artists(track.artist)
-        theirs = await _names_of(s, TrackArtist, TrackArtist.track_id, track.id)
-        if len(theirs) == len(parts):
-            new = _line(track.artist, parts, theirs)
-            if new != track.artist:
-                s.add(Edit(target_type="track", target_id=track.id, user_id=user_id, changes_json={"artist": [track.artist, new]}))
-                await editor.update_track(s, track, artist=new)
-                track.fingerprint = fingerprint(track.artist, track.title)
-                changed += 1
-        if track.album_id is None and track.album_artist and key(track.album_artist) != key(artist.name):
-            own = await holder(s, track.album_artist)
-            if own is not None and own.id == artist.id:
-                track.album_artist = artist.name
-    await s.flush()
-    return changed
 
 
 # ---------------------------------------------------------------- what else a track is called
@@ -972,48 +820,3 @@ async def renamed(s: AsyncSession, track: Track, was: str | None) -> None:
 # ---------------------------------------------------------------- the library's search
 
 
-async def found(s: AsyncSession, q: str, limit: int = 20, *, among: Iterable[int] | None = None) -> list[tuple[Track, list[str]]]:
-    """The library's songs a query finds — tracks that have a file — by a track's name and its other names, its
-    artists in every spelling, its album; Cyrillic and Latin read as one. With each: the other names and spellings
-    it was found by (none: by what the row shows). `among`: these tracks are looked through instead, with a file
-    or without one (what a listener keeps in their playlists)."""
-    words = fold(q).split()
-    if not words:
-        return []
-    other: dict[int, list[str]] = {}
-    for tid, n in (await s.execute(select(TrackName.track_id, TrackName.name))).all():
-        other.setdefault(tid, []).append(n)
-    from app.library import album_names
-
-    album_titles = await album_names.listed(s)
-    spelt: dict[int, list[str]] = {}  # an artist -> every spelling of theirs
-    for aid, n in (await s.execute(select(ArtistName.artist_id, ArtistName.name))).all():
-        spelt.setdefault(aid, []).append(n)
-    by: dict[int, list[int]] = {}  # a track -> who it is by
-    for tid, aid in (await s.execute(select(TrackArtist.track_id, TrackArtist.artist_id).order_by(TrackArtist.position))).all():
-        by.setdefault(tid, []).append(aid)
-    has_file = select(TrackFile.id).where(TrackFile.track_id == Track.id).exists()
-    hits: list[tuple[int, Track, list[str]]] = []
-    ids = None if among is None else list(dict.fromkeys(among))
-    rows: list[Track] = []
-    if ids is None:
-        rows = list((await s.execute(select(Track).where(has_file))).scalars())
-    for k in range(0, len(ids or []), 500):
-        rows += list((await s.execute(select(Track).where(Track.id.in_(ids[k:k + 500])))).scalars())  # type: ignore[index]
-    for t in rows:
-        shown_ = fold(f"{t.artist} {t.title} {t.album or ''}")
-        also = [*other.get(t.id, []), *([(t.catalog or {}).get("title")] if (t.catalog or {}).get("title") else [])]
-        also.extend(row.name for row in album_titles.get(t.album_id, []))
-        for aid in by.get(t.id, []):
-            also += spelt.get(aid, [])
-        folded = [(n, fold(n)) for n in also]
-        if not all(w in shown_ or any(w in f for _, f in folded) for w in words):
-            continue
-        told = []
-        for n, f in folded:
-            if any(w in f and w not in shown_ for w in words) and n not in told:
-                told.append(n)
-        # a name that begins with the query before one that only has it inside; what the row shows before the rest
-        hits.append((int(bool(told)) * 2 + int(not fold(t.title).startswith(words[0])), t, told))
-    hits.sort(key=lambda h: h[0])
-    return [(t, told) for _, t, told in hits[:limit]]

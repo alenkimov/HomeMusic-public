@@ -20,7 +20,7 @@ from app.catalog.schemas import ArtistSourceOut
 from app.db import get_session
 from app.events import bus
 from app.jobs.queue import enqueue, notify
-from app.library import artists, looks
+from app.library import artist_cards, artists, looks
 from app.library.looks import profile_card
 from app.models import Artist, ArtistLook, ArtistRef, CatalogCache, TrackArtist, User
 from app.schema import Schema
@@ -127,7 +127,7 @@ async def _other(s: AsyncSession, body: ArtistOtherIn) -> Artist:
 async def _done(s: AsyncSession, user: User, a: Artist, *, rewrite: bool = False) -> dict[str, Any]:
     if rewrite:
         await enqueue(s, "artist_rewrite", {"artist_id": a.id, "user_id": user.id})
-    out = await artists.card(s, a)
+    out = await artist_cards.card(s, a)
     await s.commit()
     if rewrite:
         notify()
@@ -142,7 +142,7 @@ async def of(name: str | None = None, ref: str | None = None, user: User = Depen
     a = await artists.who(s, name, ref, "catalog")
     if a is None:
         return None
-    out = await artists.card(s, a)
+    out = await artist_cards.card(s, a)
     await s.commit()
     return out
 

@@ -28,7 +28,7 @@ from app.catalog.models import CatalogArtist, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import get_session
 from app.jobs.queue import notify
-from app.library import artists
+from app.library import artist_cards, artists
 from app.library.owned import annotate_tracks
 from app.mixes import core, sources
 from app.mixes.build import GENERATOR_TITLES, MODE_TITLES
@@ -140,7 +140,7 @@ async def server_artists(s: AsyncSession, limit: int = 30) -> list[CatalogArtist
     if not place:
         return []
     cards = [card for id_ in list(place)[:limit] if (card := await _artist(s, f"artist:{id_}"))]
-    return await artists.shown(s, cards)
+    return await artist_cards.shown(s, cards)
 
 
 def _interleave(lists: list[list]) -> list:
@@ -168,14 +168,14 @@ async def onboarding(q: str | None = Query(None, max_length=100), user: User = D
         try:
             source = "search"
             found = await lookup.search(q.strip(), kinds=("artist",), limit=20)
-            suggestions = (await artists.shown(s, found.artists))[:20]
+            suggestions = (await artist_cards.shown(s, found.artists))[:20]
         except lookup.CatalogUnavailable as e:
             raise HTTPException(502, f"Каталог не ответил: {e}") from e
     else:
         suggestions = await server_artists(s)
         if not suggestions and svc.deezer is not None:
             try:
-                suggestions = await artists.shown(s, await svc.deezer.chart_artists(30))
+                suggestions = await artist_cards.shown(s, await svc.deezer.chart_artists(30))
                 source = "chart"
             except Exception:
                 pass
@@ -205,7 +205,7 @@ async def similar(ref: str = Query(max_length=64), user: User = Depends(current_
     found = _interleave([x for x in lists if not isinstance(x, BaseException)])
     seen: set[str] = set()  # whom several of the records are like, once — by the name: two catalogs, one artist
     found = [a for a in found if not (artists.key(a.name) in seen or seen.add(artists.key(a.name)))]
-    return [a for a in await artists.shown(s, found) if a.ref not in theirs]
+    return [a for a in await artist_cards.shown(s, found) if a.ref not in theirs]
 
 
 MAP_ASKED = 60  # of Last.fm's nearest asked for: some the catalog does not know
@@ -229,7 +229,7 @@ async def artist_map(ref: str = Query(max_length=64), n: int = Query(15, ge=1, l
     if center is None:
         raise HTTPException(404, f"Исполнитель не найден: {ref}")
     # Last.fm is asked by the name the artist has here (the catalog's record may spell it another way)
-    known = (await artists.shown(s, [center]))[0]
+    known = (await artist_cards.shown(s, [center]))[0]
     try:
         near = await sources.lastfm_near_artists(known.name or center.name, MAP_ASKED)
     except sources.SourceDown as e:
@@ -254,7 +254,7 @@ async def artist_map(ref: str = Query(max_length=64), n: int = Query(15, ge=1, l
         if a is not None:
             match.setdefault(at[a.ref], m)  # nearest first: an artist's nearest record says how near they are
     # as they are here: under their own names, each once — and the artist in the middle is not around themselves
-    here = await artists.shown(s, [center, *(a for a in cards if a is not None)])
+    here = await artist_cards.shown(s, [center, *(a for a in cards if a is not None)])
     around = [ArtistNearOut(artist=a, match=match[a.ref]) for a in here[1:] if a.ref in match and a.ref != here[0].ref]
     return ArtistMapOut(center=here[0], around=around[:n], more=more)
 
@@ -273,7 +273,7 @@ async def pick_artists(body: TasteArtistsIn, user: User = Depends(current_user),
             raise HTTPException(404, f"Исполнитель не найден: {ref}")
         picked.append(a)
     # the artists as they are here: each once, at their one address, under their name
-    picked = [{"ref": a.ref, "name": a.name} for a in await artists.shown(s, picked)]
+    picked = [{"ref": a.ref, "name": a.name} for a in await artist_cards.shown(s, picked)]
     st = await core.settings_of(s, user.id)
     first = not st.artists_json and await core.current_mix(s, user.id) is None
     st.artists_json = picked

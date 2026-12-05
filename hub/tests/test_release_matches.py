@@ -6,7 +6,7 @@ from app.api import search
 from app.catalog import artist_page, release_matches, release_records
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.db import dispose, session_scope
-from app.library import album_names, artists
+from app.library import album_names, artists, song_search
 from app.library.tracks import of_catalog
 from app.matching import versions
 from app.models import Album
@@ -194,7 +194,7 @@ async def test_localized_release_and_track_names_survive_catalog_results(db, mon
     async with session_scope() as s:
         assert (await of_catalog(s, deezer.tracks[0])).id == local_id
         assert [row.name for row in (await album_names.listed(s, [album_id]))[album_id]] == [deezer.title]
-        hits = await artists.found(s, deezer.tracks[0].title, among=[local_id])
+        hits = await song_search.found(s, deezer.tracks[0].title, among=[local_id])
         assert [row.id for row, _ in hits] == [local_id]
         for title in (deezer.title, spotify.title):
             _, albums, tracks = await search._catalog_matches(s, [], 1, title, complete=True)

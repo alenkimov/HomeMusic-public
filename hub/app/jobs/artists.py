@@ -10,7 +10,7 @@ from app.db import session_scope
 from app.events import bus
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import handler, notify
-from app.library import artists, titles
+from app.library import editor, titles
 from app.library.editor import relocate_track
 from app.models import Album, Artist, Job, Track
 
@@ -24,7 +24,7 @@ async def handle_artist_rewrite(job: Job) -> None:
         artist = await s.get(Artist, int(job.payload_json["artist_id"]))
         if artist is None:  # joined with another since: that one's own job writes the library
             return
-        n = await artists.rewrite(s, artist, user_id)
+        n = await editor.rewrite(s, artist, user_id)
         if n:
             await enqueue_scan(s)
         log.info("artist %s (%s): %s rows rewritten", artist.id, artist.name, n)
