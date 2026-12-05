@@ -5,7 +5,7 @@
   "py.broad_except": 292,
   "py.silent_except": 59,
   "py.sql_text": 45,
-  "py.local_imports": 968,
+  "py.local_imports": 967,
   "py.cycle_modules": 80,
   "py.domain_imports_api": 0,
   "big.excess_lines": 8960,

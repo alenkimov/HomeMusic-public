@@ -27,6 +27,7 @@ from app.catalog.models import (
     ArtistPage,
     CatalogAlbum,
     CatalogArtist,
+    numeric_id,
 )
 from app.catalog.schemas import DiscographyOut
 from app.db import session_scope
@@ -53,7 +54,7 @@ RETRY = timedelta(minutes=15)
 
 
 async def artist_for(s: AsyncSession, ref: str) -> Artist | None:
-    ident = registry.numeric_id(ref)
+    ident = numeric_id(ref)
     return await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
 
 

@@ -33,6 +33,7 @@ from app.catalog.cache import cache_get, cache_set
 from app.catalog.identity import edition_pairs, matched_track
 from app.catalog.models import (
     CATALOG_SERVICES,
+    numeric_id,
     split_ref,
 )
 from app.catalog.schemas import AlbumOut, ArtistPageOut, DiscographyOut, ServiceLinkOut
@@ -110,7 +111,7 @@ async def _artist_response(s: AsyncSession, ref: str, user_id: int,
     from app import artist_pages
     from app.library import artists
 
-    ident = registry.numeric_id(ref)
+    ident = numeric_id(ref)
     who = await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
     if who is not None and (kept := await artist_pages.read(who.id)) is not None:
         try:
@@ -164,7 +165,7 @@ async def artist_photo(ref: str, user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")) -> PictureOut:
     from app.library import artists, looks
 
-    ident = registry.numeric_id(ref)
+    ident = numeric_id(ref)
     who = await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
     name = who.name if who else None
     if who is not None and (pic := await looks.photo(s, who)):
@@ -308,7 +309,7 @@ async def album_artwork(ref: str, user: User = Depends(current_user),
         row = await registry.primary(s, row)
     local_id = row.album_id if row else None
     if local_id is None and ref.startswith("lib:"):
-        local_id = registry.numeric_id(ref[4:])
+        local_id = numeric_id(ref[4:])
     local = await s.get(Album, local_id) if local_id is not None else None
     saved = (row.album_json or {}) if row else {}
     name = local.title if local else saved.get("title")

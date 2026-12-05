@@ -33,6 +33,7 @@ from app.catalog.models import (
     CatalogAlbum,
     CatalogArtist,
     CatalogTrack,
+    numeric_id,
 )
 from app.catalog.schemas import ArtistPageOut, ArtistSourceOut
 from app.catalog.yandex import split_suffix
@@ -174,7 +175,7 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
     for that search — the warming (`app.artist_pages`) does it right after."""
     from app.library import artists
 
-    ident = registry.numeric_id(ref)
+    ident = numeric_id(ref)
     who = await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
     live: dict[str, ArtistPage] = {}
 

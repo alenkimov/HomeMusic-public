@@ -145,3 +145,8 @@ class SearchResults(BaseModel):
     albums: list[CatalogAlbum] = []
     tracks: list[CatalogTrack] = []
     playlists: list[CatalogPlaylist] = []
+
+
+def numeric_id(address: str) -> int | None:
+    """The Hub's own id written as an address («123»), not a catalog's record."""
+    return int(address) if address.isascii() and address.isdecimal() and len(address) <= 18 else None

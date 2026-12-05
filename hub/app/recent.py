@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import stats
 from app.catalog import lookup, registry
-from app.catalog.models import CatalogAlbum
+from app.catalog.models import CatalogAlbum, numeric_id
 from app.models import PlayEvent, Playlist, PlaylistCover, TagSelection, Track
 from app.schema import Schema
 from app.services import svc
@@ -146,7 +146,7 @@ async def _place(s: AsyncSession, user_id: int, path: str, track: Track | None) 
     if head == "artist":
         from app.library import artists
 
-        holder = await artists.by_id(s, int(tail)) if registry.numeric_id(tail) is not None else await artists.by_ref(s, tail)
+        holder = await artists.by_id(s, int(tail)) if numeric_id(tail) is not None else await artists.by_ref(s, tail)
         refs = await artists.profiles(s, holder.id) if holder else [tail]
         page = await lookup.artist_page(refs)
         if holder is None and page is None:

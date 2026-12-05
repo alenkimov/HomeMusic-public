@@ -27,7 +27,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog.models import CATALOGS, CatalogTrack, split_ref
+from app.catalog.models import CATALOGS, CatalogTrack, numeric_id, split_ref
 from app.favorites import confirmed_unstars, parse_time
 from app.imports.resolve import Resolution, owned_track, track_query
 from app.jobs.queue import PRIORITY_IMPORT, enqueue
@@ -560,7 +560,7 @@ async def _library_album_id(s: AsyncSession, ref: str | None) -> int | None:
         record = await registry.primary(s, record)
     if record and record.album_id is not None:
         return record.album_id
-    if registry.numeric_id(ref) is not None:
+    if numeric_id(ref) is not None:
         return None
     source, ident = split_ref(ref)
     clauses = [Album.uid == catalog_uid(ref)]

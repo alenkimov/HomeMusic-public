@@ -206,7 +206,7 @@ async def by_ref(s: AsyncSession, ref: str | None) -> Track | None:
     """Resolve a Hub track address or its known catalog reference."""
     if not ref:
         return None
-    from app.catalog.registry import numeric_id
+    from app.catalog.models import numeric_id
 
     if ref.startswith("lib:") and (ident := numeric_id(ref[4:])) is not None:
         return await s.get(Track, ident)

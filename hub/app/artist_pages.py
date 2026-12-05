@@ -33,6 +33,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 
 from app import activity, relay
+from app.catalog.models import numeric_id
 from app.db import session_scope
 from app.models import CatalogCache, utcnow
 
@@ -148,11 +149,10 @@ async def refresh(ref: str) -> set[str]:
 
 async def _wanted(ref: str, fresh_s: float) -> bool:
     """The page of `ref` is to be put together: none kept, an incomplete one, or one older than `fresh_s`."""
-    from app.catalog import registry
     from app.library import artists
 
     async with session_scope() as s:
-        ident = registry.numeric_id(ref)
+        ident = numeric_id(ref)
         who = await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
     if who is None:
         return ident is None  # a catalog's record the Hub does not know yet: its first page

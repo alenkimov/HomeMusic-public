@@ -11,14 +11,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import edition_pairs
-from app.catalog.models import CatalogAlbum, CatalogTrack
+from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
 from app.models import Album, CatalogRelease, CatalogReleaseRef, Track
 
 write_lock = asyncio.Lock()
-
-
-def numeric_id(address: str) -> int | None:
-    return int(address) if address.isascii() and address.isdecimal() and len(address) <= 18 else None
 
 
 async def by_address(s: AsyncSession, address: str) -> CatalogRelease | None:

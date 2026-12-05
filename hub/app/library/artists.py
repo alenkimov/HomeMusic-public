@@ -92,7 +92,7 @@ async def holder(s: AsyncSession, name: str | None) -> Artist | None:
 async def by_ref(s: AsyncSession, ref: str | None) -> Artist | None:
     if not ref:
         return None
-    from app.catalog.registry import numeric_id
+    from app.catalog.models import numeric_id
 
     if ref.startswith("artist:") and (ident := numeric_id(ref[7:])) is not None:
         return await by_id(s, ident)

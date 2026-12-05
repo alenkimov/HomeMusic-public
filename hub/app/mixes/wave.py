@@ -933,7 +933,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             if track and track.artist_ref:
                 return await _seed({"artist_ref": track.artist_ref}, user)
         elif ref.startswith("lib:"):
-            from app.catalog.registry import numeric_id
+            from app.catalog.models import numeric_id
             from app.models import TrackArtist
 
             async with session_scope() as s:

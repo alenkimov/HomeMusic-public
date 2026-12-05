@@ -13,7 +13,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import recording_evidence, same_recording
-from app.catalog.models import CatalogAlbum, CatalogTrack
+from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
 from app.catalog.schemas import AlbumOut, FileOut, TrackOut
 from app.library.artwork import album_cover_url
 from app.library.tracks import by_ref as track_by_ref
@@ -215,7 +215,7 @@ async def annotate_tracks(
     tracks = await corrections.tracks(s, tracks)
 
     internal = {t.ref: ident for t in tracks if t.ref.startswith("lib:")
-                and (ident := registry.numeric_id(t.ref[4:])) is not None}
+                and (ident := numeric_id(t.ref[4:])) is not None}
     variants = await _track_variants(s, tracks)
     isrcs = {t.isrc.upper() for t in tracks if t.isrc}
     refs = {t.ref for t in tracks if t.source in ("dz", "sp", "ym")}
@@ -404,7 +404,7 @@ async def annotate_albums(
         if not o.corrections:
             o.corrections = next((x.corrections for x in related if x.corrections and x.release_date == a.release_date), [])
         local = by_deezer.get(a.id) if a.source == "dz" else None
-        if a.ref.startswith("lib:") and (aid := registry.numeric_id(a.ref[4:])) in by_id:
+        if a.ref.startswith("lib:") and (aid := numeric_id(a.ref[4:])) in by_id:
             local = by_id[aid][0]
         local = local or next((by_uid[uid] for item in group
                                if (uid := album_names.catalog_uid(item.ref)) in by_uid), None)

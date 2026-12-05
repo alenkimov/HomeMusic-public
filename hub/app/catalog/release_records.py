@@ -22,6 +22,7 @@ from app.catalog.models import (
     CatalogAlbum,
     CatalogTrack,
     SearchResults,
+    numeric_id,
 )
 from app.catalog.schemas import ServiceLinkOut
 from app.catalog.yandex import split_suffix
@@ -113,8 +114,8 @@ async def get_album(ref: str, *, credited: bool = False) -> CatalogAlbum:
 async def release_record(
     s: AsyncSession, ref: str, *, credited: bool = True, progress: SourceProgress | None = None,
 ) -> tuple[CatalogAlbum, list[CatalogAlbum], CatalogRelease | None, list[str]]:
-    ident = registry.numeric_id(ref)
-    local_id = registry.numeric_id(ref[4:]) if ref.startswith("lib:") else None
+    ident = numeric_id(ref)
+    local_id = numeric_id(ref[4:]) if ref.startswith("lib:") else None
     if local_id is not None:
         _, local = await registry.addresses(s, (), [local_id])
         row = await registry.by_address(s, str(local[local_id]) if local_id in local else ref)
