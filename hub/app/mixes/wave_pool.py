@@ -1,0 +1,157 @@
+"""«Моя волна»: the pool of candidates — filled from the sources, refilled when it runs low."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+
+from app.config import get_settings
+from app.mixes import build, candidates, embedder
+from app.mixes.taste import Profile
+from app.mixes.taste_math import V2Profile
+from app.mixes.taste_select import enrich_selected
+from app.mixes.wave_sources import refill_generators
+from app.mixes.wave_state import EMBED_NEW, REFILL_SEEDS, SESSION_WEIGHTS, Runtime, _recording_keys, _save, fp_of
+
+log = logging.getLogger(__name__)
+
+
+def weights() -> dict[str, float]:
+    return {**get_settings().cfg.mixes.weights, **SESSION_WEIGHTS}
+
+
+async def absorb(rt: Runtime, results: list[build.GenResult]) -> int:
+    """New candidates into the pool: one per song (a song already there adds the generator), library songs marked,
+    the mix's filters, its score with the closeness to the taste by sound. Returns how many were added."""
+    p = rt.profile
+    assert p is not None
+    st = rt.state
+    for r in results:
+        g = st.gens.setdefault(r.name, {"tracks": 0, "seconds": 0.0})
+        g["tracks"] += len(r.tracks)
+        g["seconds"] = round(g["seconds"] + r.seconds, 2)
+        if r.error:
+            g["error"], g["off"] = r.error, r.off
+    merged = build.merge(results)
+    by_fp = {fp_of(c): c for c in st.pool.values()}
+    known = st.known_fps()
+    fresh: dict[str, candidates.Cand] = {}
+    for c in merged.values():
+        fp = fp_of(c)
+        if (have := by_fp.get(fp)) is not None:
+            for g, pos in c.gens.items():
+                have.gens[g] = min(have.gens.get(g, pos), pos)
+            have.score = build.score(have, weights(), p)
+        elif fp not in known and f"name:{fp}" not in st.offered:
+            fresh[c.track.ref] = c
+    if not fresh:
+        return 0
+    await build.link_library(fresh)
+    cfg = get_settings().cfg.mixes
+    kept = [c for c in fresh.values() if st.offered.isdisjoint(_recording_keys(c))
+            and not (rt.blocked and rt.blocked(c)) and build.keep(c, p, cfg)]
+    if not isinstance(p, V2Profile):
+        await _sound(p, kept)
+    for c in kept:
+        c.score = build.score(c, weights(), p)
+        st.pool[c.track.ref] = c
+    return len(kept)
+
+
+async def _sound(p: Profile, cands: list[candidates.Cand]) -> None:
+    """`sim` of new candidates (the embedder); the previews of the best ones without a vector are embedded for the
+    picks to come (nothing waits for them). The service down — no audio term."""
+    if not cands or not embedder.configured():
+        return
+    try:
+        async with embedder.EmbedderClient() as e:
+            sim = await e.similarity([c.key for c in cands], p.vector_profile())
+            for c in cands:
+                c.sim = sim.scores.get(c.key)
+            todo = sorted((c for c in cands if c.key in sim.missing and c.track.source == "dz"),
+                          key=lambda c: -build.score(c, weights(), p))[:EMBED_NEW]
+            urls = await asyncio.gather(*(build._preview(c.track) for c in todo))
+            items = [{"key": c.key, "url": u} for c, u in zip(todo, urls, strict=True) if u]
+            if items:
+                await e.embed(items)
+    except embedder.EmbedderDown as e:
+        log.info("wave: embedder unavailable: %s", e)
+
+
+async def gather(sid: str, rt: Runtime, gens: list[tuple[str, build.Gen]], enough: Callable[[], bool]) -> None:
+    """Runs the generators (a name may repeat: the session's radios); waits for them `wave_wait_s` (or until
+    `enough`), absorbing each as it answers. Those still running then join the pool in the background. The caller
+    holds the session's lock."""
+    if not gens:
+        return
+    tasks = {asyncio.create_task(build.run_generators({n: f})) for n, f in gens}
+    deadline = time.monotonic() + get_settings().wave_wait_s
+    pending = tasks
+    while pending:
+        done, pending = await asyncio.wait(pending, timeout=max(0.0, deadline - time.monotonic()),
+                                           return_when=asyncio.FIRST_COMPLETED)
+        if not done:
+            break
+        await absorb(rt, [r for t in done for r in t.result()])
+        if enough():
+            break
+    for t in pending:
+        late = asyncio.create_task(_late(sid, rt, t))
+        rt.tasks.add(late)
+        late.add_done_callback(rt.tasks.discard)
+
+
+async def _late(sid: str, rt: Runtime, task: asyncio.Task) -> None:
+    try:
+        results = await task
+        async with rt.lock:
+            added = await absorb(rt, results)
+            await (rt.save or _save)(sid, rt)
+        log.info("wave %s: %s joined later (+%s)", sid, [r.name for r in results], added)
+    except asyncio.CancelledError:
+        task.cancel()
+        raise
+    except Exception:
+        log.exception("wave %s: a late source failed", sid)
+
+
+def _refill(sid: str, rt: Runtime) -> None:
+    """The pool runs low: the radios of the next seeds, in the background."""
+    if rt.refilling or rt.profile is None:
+        return
+    v2 = isinstance(rt.profile, V2Profile)
+    profile = rt.profile
+    chosen = []
+    if v2:
+        pool = [t for t in profile.seeds(get_settings().cfg.mixes.seeds * 4) if t.key not in rt.state.seeds_used]
+        if not pool:
+            rt.state.seeds_used.clear()
+            pool = profile.seeds(get_settings().cfg.mixes.seeds * 4)
+        chosen = pool[:REFILL_SEEDS]
+        rt.state.seeds_used.extend(t.key for t in chosen)
+    gens = {} if v2 else refill_generators(rt.profile, rt.state)
+    if not gens and not v2:
+        return
+    rt.refilling = True
+
+    async def run() -> None:
+        try:
+            current = gens
+            if v2:
+                enriched = await enrich_selected(profile, chosen)
+                all_gens = build.generators(profile, enriched) if enriched else {}
+                current = {k: all_gens[k] for k in ("ytm_radio", "lastfm_similar") if k in all_gens}
+            results = await build.run_generators(current)
+            async with rt.lock:
+                await absorb(rt, results)
+                await (rt.save or _save)(sid, rt)
+        except Exception:
+            log.exception("wave %s: refill failed", sid)
+        finally:
+            rt.refilling = False
+
+    t = asyncio.create_task(run())
+    rt.tasks.add(t)
+    t.add_done_callback(rt.tasks.discard)

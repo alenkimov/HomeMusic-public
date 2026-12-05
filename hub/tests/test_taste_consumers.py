@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.config import get_settings
-from app.mixes import build, embedder, taste_select, wave
+from app.mixes import build, embedder, taste_select, wave_events, wave_picking, wave_state
 from app.mixes.taste import Profile, TasteTrack, artist_key
 from app.mixes.taste_math import V2Profile, saturation
 from app.models.plays import PlayEvent
@@ -189,7 +189,7 @@ async def test_wave_rebuilds_session_coordinates_and_drops_cached_raw_vectors(mo
     monkeypatch.setenv("EMBEDDER_URL", "http://embedder.test")
     get_settings.cache_clear()
     p, candidate = vp(seed_track(1)), cand(2)
-    rt = wave.Runtime(1, "normal", wave.State(taste_model="v2", pos=["dz:1"], positive_weights={"dz:1": 2}),
+    rt = wave_state.Runtime(1, "normal", wave_state.State(taste_model="v2", pos=["dz:1"], positive_weights={"dz:1": 2}),
                       profile=p, vectors={"old-only": [1, 0], candidate.key: [1, 0]})
     rt.state.pool[candidate.track.ref] = candidate
     respx_mock.post("http://embedder.test/v2/profile").respond(json={**profile_body(), "space_id": "changed"})
@@ -198,36 +198,36 @@ async def test_wave_rebuilds_session_coordinates_and_drops_cached_raw_vectors(mo
         "diagnostics": DIAGNOSTICS})
     respx_mock.post("http://embedder.test/v2/vectors").respond(json={**SPACE, "space_id": "changed",
         "vectors": {candidate.key: [0, 1], "dz:1": [0, 1]}, "missing": [], "diagnostics": DIAGNOSTICS})
-    vectors = await wave._vectors(rt)
+    vectors = await wave_picking._vectors(rt)
     assert "old-only" not in vectors and vectors[candidate.key] == [0, 1]
     assert rt.state.space == {"model": "fake", "space_id": "changed", "dim": 2}
-    assert wave._weighted_center(rt.state.positive_weights, vectors) == [0, 1]
+    assert wave_picking._weighted_center(rt.state.positive_weights, vectors) == [0, 1]
 
 
 async def test_v2_session_weights_like_unlike_late_skip_and_restart_idempotence(monkeypatch):
     async def no_io(*a, **kw):
         return None
-    monkeypatch.setattr(wave, "_download", no_io)
-    monkeypatch.setattr(wave, "_gather", no_io)
-    rt = wave.Runtime(1, "normal", wave.State(taste_model="v2"), profile=vp())
+    monkeypatch.setattr("app.mixes.wave_picking.download_played", no_io)
+    monkeypatch.setattr("app.mixes.wave_pool.gather", no_io)
+    rt = wave_state.Runtime(1, "normal", wave_state.State(taste_model="v2"), profile=vp())
     rt.state.out["dz:1"] = cand(1)
     rows = [signal("finish", "finish"), signal("like", "like"), signal("like-again", "like")]
     # Stable distinct timestamps model actual ordering, independent of DB ids.
     for i, e in enumerate(rows):
         e.ts = NOW + timedelta(seconds=i)
-    await wave.learn("s", rt, rows)
+    await wave_events.learn("s", rt, rows)
     assert rt.state.positive_weights["dz:1"] == pytest.approx(saturation(3))
-    rt.state = wave.State.load(rt.state.dump())
+    rt.state = wave_state.State.load(rt.state.dump())
     before = rt.state.dump()
-    await wave.learn("s", rt, rows)
+    await wave_events.learn("s", rt, rows)
     assert rt.state.dump() == before
     unlike = signal("unlike", "unlike")
     unlike.ts = NOW + timedelta(seconds=3)
-    await wave.learn("s", rt, [unlike])
+    await wave_events.learn("s", rt, [unlike])
     assert rt.state.positive_weights == {"dz:1": 2}
     late = signal("late", "skip", position=115)
     late.ts = NOW + timedelta(seconds=4)
-    await wave.learn("s", rt, [late])
+    await wave_events.learn("s", rt, [late])
     assert rt.state.positive_weights["dz:1"] == pytest.approx(saturation(2.4))
     assert not rt.state.neg and not rt.state.skips
 
@@ -235,16 +235,16 @@ async def test_v2_session_weights_like_unlike_late_skip_and_restart_idempotence(
 async def test_v2_compensation_chains_and_other_users_do_not_add_session_weight(monkeypatch):
     async def no_io(*a, **kw):
         return None
-    monkeypatch.setattr(wave, "_gather", no_io)
-    rt = wave.Runtime(1, "normal", wave.State(taste_model="v2"), profile=vp())
+    monkeypatch.setattr("app.mixes.wave_pool.gather", no_io)
+    rt = wave_state.Runtime(1, "normal", wave_state.State(taste_model="v2"), profile=vp())
     rt.state.out["dz:1"] = cand(1)
     original = signal("A", "like")
     cancel = signal("C", "unlike", reverts_event_id="A")
     restore = signal("R", "like", reverts_event_id="C")
     original.ts, cancel.ts, restore.ts = (NOW + timedelta(seconds=i) for i in range(3))
-    await wave.learn("s", rt, [cancel, original, signal("other", "like", user_id=2)])
+    await wave_events.learn("s", rt, [cancel, original, signal("other", "like", user_id=2)])
     assert not rt.state.positive_weights
-    await wave.learn("s", rt, [restore])
+    await wave_events.learn("s", rt, [restore])
     assert rt.state.positive_weights == {"dz:1": 1} and "other" not in rt.state.seen
 
 
@@ -253,13 +253,13 @@ async def test_external_unlike_removes_session_like_only_preserving_finish(monke
 
     async def no_io(*a, **kw):
         return None
-    monkeypatch.setattr(wave, "_download", no_io)
-    monkeypatch.setattr(wave, "_gather", no_io)
+    monkeypatch.setattr("app.mixes.wave_picking.download_played", no_io)
+    monkeypatch.setattr("app.mixes.wave_pool.gather", no_io)
     p = vp(seed_track(1))
     p.favorite_states = fold([signal("external-unlike", "unlike")])
-    rt = wave.Runtime(1, "normal", wave.State(taste_model="v2"), profile=p)
+    rt = wave_state.Runtime(1, "normal", wave_state.State(taste_model="v2"), profile=p)
     rt.state.out["dz:1"] = cand(1)
-    await wave.learn("s", rt, [signal("finish", "finish"), signal("like", "like")])
+    await wave_events.learn("s", rt, [signal("finish", "finish"), signal("like", "like")])
     assert rt.state.positive_weights == {"dz:1": 2} and not rt.state.neg
 
 
@@ -267,33 +267,33 @@ async def test_future_session_signal_is_not_consumed_before_its_time(monkeypatch
     async def no_io(*a, **kw):
         return None
     now = [NOW]
-    monkeypatch.setattr(wave, "utcnow", lambda: now[0])
-    monkeypatch.setattr(wave, "_download", no_io)
-    monkeypatch.setattr(wave, "_gather", no_io)
-    rt = wave.Runtime(1, "normal", wave.State(taste_model="v2"), profile=vp())
+    monkeypatch.setattr("app.mixes.wave_picking.utcnow", lambda: now[0])
+    monkeypatch.setattr("app.mixes.wave_picking.download_played", no_io)
+    monkeypatch.setattr("app.mixes.wave_pool.gather", no_io)
+    rt = wave_state.Runtime(1, "normal", wave_state.State(taste_model="v2"), profile=vp())
     rt.state.out["dz:1"] = cand(1)
     e = signal("future", "finish")
     e.ts = NOW + timedelta(minutes=30)
-    await wave.learn("s", rt, [e])
+    await wave_events.learn("s", rt, [e])
     assert not rt.state.seen and not rt.state.positive_weights
     now[0] += timedelta(minutes=30)
-    await wave.learn("s", rt, [e])
+    await wave_events.learn("s", rt, [e])
     assert rt.state.positive_weights == {"dz:1": 2} and "future" in rt.state.seen
 
 
 def test_nearest_session_negative_preserves_unrelated_cluster_and_m4_weighted_center():
-    st = wave.State(taste_model="v2", neg=["n1", "n2"], positive_weights={"p1": 2, "p2": 1})
+    st = wave_state.State(taste_model="v2", neg=["n1", "n2"], positive_weights={"p1": 2, "p2": 1})
     vectors = {"n1": [1, 0], "n2": [-1, 0], "p1": [0, 1], "p2": [1, 0]}
     c = cand(1)
     vectors[c.key] = [1, 0]
-    assert wave.value(c, st, vectors, None, None) == pytest.approx(c.score - .5)
+    assert wave_picking.value(c, st, vectors, None, None) == pytest.approx(c.score - .5)
     vectors[c.key] = [0, -1]
-    assert wave.value(c, st, vectors, None, None) == c.score
-    assert wave._weighted_center(st.positive_weights, vectors) == pytest.approx([1 / 5 ** .5, 2 / 5 ** .5])
+    assert wave_picking.value(c, st, vectors, None, None) == c.score
+    assert wave_picking._weighted_center(st.positive_weights, vectors) == pytest.approx([1 / 5 ** .5, 2 / 5 ** .5])
 
 
 def test_unversioned_session_is_always_v1_even_after_config_change():
-    st = wave.State.load({"pos": ["old-raw"], "taste_model": "v2"})
+    st = wave_state.State.load({"pos": ["old-raw"], "taste_model": "v2"})
     assert st.taste_model == "v1" and st.version == 1 and st.pos == ["old-raw"]
 
 

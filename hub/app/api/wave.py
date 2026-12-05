@@ -10,7 +10,7 @@ from app.api.schemas.wave import WaveNextIn, WaveOut, WaveReserveIn, WaveStartIn
 from app.auth import current_user
 from app.db import get_session
 from app.library.owned import annotate_tracks
-from app.mixes import wave
+from app.mixes import wave, wave_picking, wave_state
 from app.models.accounts import User
 
 router = APIRouter(prefix="/api/wave", tags=["wave"])
@@ -51,7 +51,7 @@ async def start(body: WaveStartIn | None = None, user: User = Depends(current_us
         b = await wave.start(user, body.seed.model_dump(exclude_none=True) if body.seed else None, body.mode,
                              origin=body.origin, client=body.client, restart_of=body.restart_of,
                              request=body.model_dump(mode="json", exclude_none=True))
-    except wave.WaveError as e:
+    except wave_state.WaveError as e:
         raise HTTPException(e.status, str(e)) from e
     return await wave_out(s, b, user.id)
 
@@ -62,7 +62,7 @@ async def next_(session_id: str, body: WaveNextIn, user: User = Depends(current_
     """The events since the last call; the next 5 tracks, picked again with them (they replace `queued`)."""
     try:
         b = await wave.next_batch(user, session_id, body.played, body.queued)
-    except wave.WaveError as e:
+    except wave_state.WaveError as e:
         raise HTTPException(e.status, str(e)) from e
     return await wave_out(s, b, user.id)
 
@@ -70,5 +70,5 @@ async def next_(session_id: str, body: WaveNextIn, user: User = Depends(current_
 @router.post("/reserve", response_model=list[WaveTrackOut])
 async def reserve(body: WaveReserveIn, user: User = Depends(current_user),
                   s: AsyncSession = Depends(get_session, scope="function")):
-    cands = await wave.reserve(s, user, body.limit, set(body.exclude), body.session_id)
+    cands = await wave_picking.reserve(s, user, body.limit, set(body.exclude), body.session_id)
     return await track_outs(s, cands, user.id)

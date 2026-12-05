@@ -18,7 +18,7 @@ import respx
 from sqlalchemy import select
 
 from app.catalog.models import CatalogTrack
-from app.mixes import build, candidates, wave
+from app.mixes import build, candidates, wave, wave_events, wave_picking, wave_sources, wave_state
 from app.mixes.taste import Profile, artist_key
 from tests.support import FakeDeezer, app_client
 from tests.test_mixes import ND, add_user, history, user_id
@@ -36,12 +36,12 @@ def cand(n: int, artist: str | None = None, *, score: float = 1.0, familiar: boo
     return candidates.Cand(track=tr(n, artist), gens={"ytm_radio": 0}, familiar=familiar, score=score)
 
 
-def state(*cands: candidates.Cand, played: list[str] = ()) -> wave.State:
-    st = wave.State()
+def state(*cands: candidates.Cand, played: list[str] = ()) -> wave_state.State:
+    st = wave_state.State()
     st.pool = {c.track.ref: c for c in cands}
     for i, a in enumerate(played):
         c = cand(90_000 + i, a)
-        st.played.append(wave._as_played(c))
+        st.played.append(wave_picking._as_played(c))
     return st
 
 
@@ -57,7 +57,7 @@ def test_an_artist_plays_at_most_once_in_eight_tracks() -> None:
     cands = [cand(i * 10 + k, f"Арт {chr(65 + i)}", score=10 - k - i / 10) for i in range(8) for k in range(3)]
     st = state(*cands, played=["Арт A", "Арт B"])
 
-    got = wave.pick(st, profile(), "discover", {}, n=5)
+    got = wave_picking.pick(st, profile(), "discover", {}, n=5)
 
     seq = ["Арт A", "Арт B", *(c.track.artist for c in got)]
     assert len(got) == 5
@@ -68,7 +68,7 @@ def test_the_gap_gives_way_when_nothing_else_is_left() -> None:
     st = state(*(cand(i, "Арт A", score=5 - i / 10) for i in range(3)), *(cand(10 + i, "Арт B") for i in range(3)),
                played=["Арт A"])
 
-    got = [c.track.artist for c in wave.pick(st, profile(), "discover", {}, n=5)]
+    got = [c.track.artist for c in wave_picking.pick(st, profile(), "discover", {}, n=5)]
 
     assert got == ["Арт B", "Арт A", "Арт B", "Арт A", "Арт B"]  # never the same artist twice in a row
 
@@ -77,7 +77,7 @@ def test_the_gap_gives_way_when_nothing_else_is_left() -> None:
 def test_the_mode_keeps_the_familiar_share(mode: str, familiar: int) -> None:
     st = state(*(cand(i, score=5, familiar=True) for i in range(10)), *(cand(100 + i, score=5) for i in range(10)))
 
-    got = wave.pick(st, profile(), mode, {}, n=5)
+    got = wave_picking.pick(st, profile(), mode, {}, n=5)
 
     assert sum(c.familiar for c in got) == familiar
 
@@ -87,7 +87,7 @@ def test_the_artist_of_a_wave_by_an_artist_plays_once_in_three() -> None:
     st = state(*cands)
     st.seed_artist = artist_key("Кино")
 
-    got = [c.track.artist for c in wave.pick(st, profile(), "discover", {}, n=9)]
+    got = [c.track.artist for c in wave_picking.pick(st, profile(), "discover", {}, n=9)]
 
     assert [i for i, a in enumerate(got) if a == "Кино"] == [0, 3, 6]
 
@@ -96,7 +96,7 @@ def test_early_skips_lower_the_artist() -> None:
     st = state(cand(1, "Скучный", score=2.0), cand(2, "Другой", score=1.6))
     st.skips[artist_key("Скучный")] = 1
 
-    assert [c.track.ref for c in wave.pick(st, profile(), "discover", {}, n=2)] == ["dz:2", "dz:1"]
+    assert [c.track.ref for c in wave_picking.pick(st, profile(), "discover", {}, n=2)] == ["dz:2", "dz:1"]
 
 
 def test_sound_like_the_skipped_goes_down_like_the_liked_goes_up() -> None:
@@ -104,7 +104,7 @@ def test_sound_like_the_skipped_goes_down_like_the_liked_goes_up() -> None:
     st.neg, st.pos = ["dz:skipped"], ["dz:liked"]
     vectors = {"dz:skipped": [1.0, 0.0], "dz:liked": [0.0, 1.0], "dz:1": [1.0, 0.0], "dz:2": [0.0, 1.0]}
 
-    got = [c.track.ref for c in wave.pick(st, profile(), "discover", vectors, n=3)]
+    got = [c.track.ref for c in wave_picking.pick(st, profile(), "discover", vectors, n=3)]
 
     assert got == ["dz:2", "dz:3", "dz:1"]  # dz:3 has no vector: its score only
 
@@ -115,13 +115,13 @@ def test_disliked_since_it_came_in_is_not_picked() -> None:
     p.disliked_artists.add(artist_key("Нелюбимый"))
     st = state(cand(1, score=9), cand(2, "Нелюбимый", score=8), cand(3, score=1))
 
-    assert [c.track.ref for c in wave.pick(st, p, "discover", {}, n=3)] == ["dz:3"]
+    assert [c.track.ref for c in wave_picking.pick(st, p, "discover", {}, n=3)] == ["dz:3"]
 
 
 def test_a_queued_track_is_not_swapped_for_a_hair_better_one() -> None:
     st = state(cand(1, score=1.0), cand(2, score=1.1))
 
-    assert [c.track.ref for c in wave.pick(st, profile(), "discover", {}, n=1, queued={"dz:1"})] == ["dz:1"]
+    assert [c.track.ref for c in wave_picking.pick(st, profile(), "discover", {}, n=1, queued={"dz:1"})] == ["dz:1"]
 
 
 def test_state_survives_its_json() -> None:
@@ -129,7 +129,7 @@ def test_state_survives_its_json() -> None:
     st.out["dz:2"] = cand(2)
     st.skips, st.pos, st.heard = {"x": 1}, ["dz:1"], {"fp"}
 
-    back = wave.State.load(st.dump())
+    back = wave_state.State.load(st.dump())
 
     assert back.dump() == st.dump() and back.pool["dz:1"].track == st.pool["dz:1"].track
 
@@ -141,15 +141,15 @@ def test_the_pool_comes_from_the_seed_or_the_mix_generators(monkeypatch) -> None
     p = profile()
     seed = tr(1)
 
-    assert set(wave.generators(p, seed, None, [])) == {"ytm_radio", "lastfm_similar", "yandex_similar", "deezer_radio"}
-    assert set(wave.generators(p, None, {"ref": "dz:1", "name": "Кино"}, [])) == {"deezer_radio", "favorites",
+    assert set(wave_sources.generators(p, seed, None, [])) == {"ytm_radio", "lastfm_similar", "yandex_similar", "deezer_radio"}
+    assert set(wave_sources.generators(p, None, {"ref": "dz:1", "name": "Кино"}, [])) == {"deezer_radio", "favorites",
                                                                                    "ytm_radio"}
     songs = [tr(5, "Кино")]
-    assert set(wave.generators(p, None, {"ref": "dz:1", "name": "Кино", "songs": songs}, [])) == {
+    assert set(wave_sources.generators(p, None, {"ref": "dz:1", "name": "Кино", "songs": songs}, [])) == {
         "deezer_radio", "favorites", "artist_songs", "ytm_radio"}
-    assert set(wave.generators(p, None, {"ref": None, "name": "Кино", "songs": songs}, [])) == {
+    assert set(wave_sources.generators(p, None, {"ref": None, "name": "Кино", "songs": songs}, [])) == {
         "artist_songs", "ytm_radio"}  # no Deezer artist: the library songs and their radios
-    own = wave.generators(p, None, None, [])
+    own = wave_sources.generators(p, None, None, [])
     assert own.keys() == build.generators(p, []).keys() and "yandex_wave" in own  # the user's own: as a mix
 
 
@@ -161,9 +161,9 @@ def test_a_refill_takes_the_next_seeds_round_and_round() -> None:
         t = TasteTrack(key=f"dz:{i}", ref=f"dz:{i}", artist=f"Арт {i}", title=f"Песня {i}", score=5 - i,
                        last_event=NOW)
         p.tracks[t.key] = t
-    st = wave.State(seeds_used=["dz:0"])
+    st = wave_state.State(seeds_used=["dz:0"])
 
-    rounds = [(wave.refill_generators(p, st), list(st.seeds_used)) for _ in range(3)]
+    rounds = [(wave_sources.refill_generators(p, st), list(st.seeds_used)) for _ in range(3)]
 
     assert set(rounds[0][0]) == {"ytm_radio", "lastfm_similar"}
     assert [r[1] for r in rounds] == [["dz:0", "dz:1", "dz:2", "dz:3"], ["dz:0", "dz:1", "dz:2", "dz:3", "dz:4"],
@@ -180,13 +180,13 @@ def event(kind: str, ref: str, position: float | None = None):
 
 
 async def test_typed_subject_and_compensation_do_not_alias_a_track_in_v1_session():
-    rt = wave.Runtime(user_id=1, mode="normal", state=state(), profile=profile())
+    rt = wave_state.Runtime(user_id=1, mode="normal", state=state(), profile=profile())
     rt.state.out["dz:1"] = cand(1)
     album = event("like", "dz:1")
     album.target_type = "album"
     rollback = event("like", "dz:1")
     rollback.reverts_event_id = "failed-unlike"
-    await wave.learn("s", rt, [album, rollback])
+    await wave_events.learn("s", rt, [album, rollback])
     assert not rt.state.pos and not rt.state.radios and not rt.state.played
 
 
@@ -197,13 +197,13 @@ async def test_events_start_tracks_and_early_skips_count(monkeypatch: pytest.Mon
         radios.append(t.ref)
         return []
 
-    monkeypatch.setattr(wave, "radio_of", radio_of)
-    rt = wave.Runtime(user_id=1, mode="normal", state=state(), profile=profile())
+    monkeypatch.setattr("app.mixes.wave_sources.radio_of", radio_of)
+    rt = wave_state.Runtime(user_id=1, mode="normal", state=state(), profile=profile())
     st = rt.state
     for n, a in ((1, "Арт A"), (2, "Арт B"), (3, "Арт C")):
         st.out[f"dz:{n}"] = cand(n, a)
 
-    await wave.learn("s", rt, [event("start", "dz:1"), event("skip", "dz:1", 12), event("start", "dz:2"),
+    await wave_events.learn("s", rt, [event("start", "dz:1"), event("skip", "dz:1", 12), event("start", "dz:2"),
                                event("skip", "dz:2", 95), event("like", "dz:3")])
 
     assert [x.ref for x in st.played] == ["dz:1", "dz:2"] and st.played[0].kind == "skip"
@@ -253,9 +253,9 @@ def fake_sources(monkeypatch: pytest.MonkeyPatch, tracks: list[CatalogTrack],
         seen["radio"].append(t.ref)
         return list(radio)
 
-    monkeypatch.setattr(wave, "generators", gens)
-    monkeypatch.setattr(wave, "radio_of", radio_of)
-    monkeypatch.setattr(wave, "refill_generators", lambda p, st: {})
+    monkeypatch.setattr("app.mixes.wave_sources.generators", gens)
+    monkeypatch.setattr("app.mixes.wave_sources.radio_of", radio_of)
+    monkeypatch.setattr("app.mixes.wave_pool.refill_generators", lambda p, st: {})
     return seen
 
 
@@ -301,7 +301,7 @@ async def test_offline_reserve_reads_the_personal_wave_without_consuming_it(env,
     other_id = await add_user("other")
     async with session_scope() as s:
         other = await s.get(User, other_id)
-        assert await wave.reserve(s, other, 10, set(), sid) == []
+        assert await wave_picking.reserve(s, other, 10, set(), sid) == []
 
 
 async def test_a_wave_hands_out_five_and_learns_from_what_was_played(env, monkeypatch) -> None:
@@ -388,11 +388,11 @@ def test_an_offered_track_is_not_repeated_under_a_different_catalog_name() -> No
     alias.library_track_id = 100
     other = cand(3)
     st = state(original, alias, other)
-    assert wave.pick(st, profile(), "normal", {}) == [original, other]
+    assert wave_picking.pick(st, profile(), "normal", {}) == [original, other]
     st.out[original.track.ref] = st.pool.pop(original.track.ref)
-    st.offered.update(wave._recording_keys(original))
-    restored = wave.State.load(st.dump())
-    assert [c.track.ref for c in wave.pick(restored, profile(), "normal", {})] == [other.track.ref]
+    st.offered.update(wave_state._recording_keys(original))
+    restored = wave_state.State.load(st.dump())
+    assert [c.track.ref for c in wave_picking.pick(restored, profile(), "normal", {})] == [other.track.ref]
 
 
 async def test_dislikes_during_the_wave_keep_tracks_and_artists_out(env, monkeypatch) -> None:
@@ -489,8 +489,8 @@ async def test_a_wave_by_a_navidrome_artist_takes_its_songs_and_its_deezer_artis
     monkeypatch.setattr(svc.deezer, "search", search)
     got: list[dict[str, Any]] = []
     fake_sources(monkeypatch, [tr(5000 + i) for i in range(10)])
-    fake = wave.generators
-    monkeypatch.setattr(wave, "generators", lambda p, seed, artist, seeds: got.append(artist) or fake(
+    fake = wave_sources.generators
+    monkeypatch.setattr("app.mixes.wave_sources.generators", lambda p, seed, artist, seeds: got.append(artist) or fake(
         p, seed, artist, seeds))
 
     r = await c.post("/api/wave/start", json={"seed": {"nd_artist_id": "ar1"}, "mode": "discover"})
@@ -501,7 +501,7 @@ async def test_a_wave_by_a_navidrome_artist_takes_its_songs_and_its_deezer_artis
                                                          "ref": None, "nd_song_id": None, "title": None}
     assert got[0]["ref"] == "dz:1"  # the exact name among Deezer's artists
     assert {t.ref for t in got[0]["songs"]} == {"dz:100", "nd:s2", "nd:s4"}  # not the compilation's other artist
-    st = wave._rt[w["session_id"]].state
+    st = wave_state._rt[w["session_id"]].state
     assert st.seed_artist == artist_key("Кино")
     assert (await c.post("/api/wave/start", json={"seed": {"nd_artist_id": "nope"}})).status_code == 404
 
@@ -543,7 +543,7 @@ async def test_a_session_outlives_a_restart_but_not_another_user(env, monkeypatc
     async with session_scope() as s:
         other = await s.get(User, await add_user("other"))
     for _ in range(2):  # from memory and from the row
-        with pytest.raises(wave.WaveError):
+        with pytest.raises(wave_state.WaveError):
             await wave.next_batch(other, sid, [], [])
         await wave.reset()
 
@@ -581,7 +581,7 @@ async def test_settle_clears_finished_tasks_before_their_callbacks_run(monkeypat
     task.set_result(None)
     tasks = GuardedTasks([task])
     task.add_done_callback(tasks.discard)
-    monkeypatch.setitem(wave._rt, "finished-task-test", SimpleNamespace(tasks=tasks))
+    monkeypatch.setitem(wave_state._rt, "finished-task-test", SimpleNamespace(tasks=tasks))
 
     await wave.settle("finished-task-test")
 
@@ -609,14 +609,14 @@ async def test_v2_wave_refreshes_profile_pins_model_and_does_not_relearn_after_r
     async with session_scope() as s:
         saved = (await s.get(WaveSession, sid)).state_json
     assert saved["taste_model"] == "v2" and saved["positive_weights"] == {first: 2}
-    old_profile = wave._rt[sid].profile
+    old_profile = wave_state._rt[sid].profile
     # A separate menu action, not submitted through wave.next, must affect its old queued pool.
     bad = result.json()["tracks"][0]["ref"]
     assert (await c.post("/api/dislikes", json={"ref": bad})).status_code == 200
     changed = await c.post(f"/api/wave/{sid}/next", json={})
     assert changed.status_code == 200, changed.text
     assert bad not in [t["ref"] for t in changed.json()["tracks"]]
-    assert wave._rt[sid].profile is not old_profile
+    assert wave_state._rt[sid].profile is not old_profile
     monkeypatch.setattr(cfg, "taste_model", "v1")
     await wave.reset()
     replay = await c.post(f"/api/wave/{sid}/next", json={"played": [outcome]})
@@ -640,7 +640,7 @@ async def test_event_id_cannot_be_moved_between_wave_sessions(env, monkeypatch):
     e = ev("skip", first["tracks"][0]["ref"], 10)
     assert (await c.post(f"/api/wave/{first['session_id']}/next", json={"played": [e]})).status_code == 200
     assert (await c.post(f"/api/wave/{second['session_id']}/next", json={"played": [e]})).status_code == 200
-    assert not wave._rt[second["session_id"]].state.skips
+    assert not wave_state._rt[second["session_id"]].state.skips
     async with session_scope() as s:
         row = (await s.execute(select(PlayEvent).where(PlayEvent.event_id == e["event_id"]))).scalar_one()
     assert row.context == f"wave:{first['session_id']}"
@@ -658,14 +658,14 @@ async def test_legacy_state_bootstraps_seen_journal_without_replaying_old_skip(e
     e = ev("skip", first["tracks"][0]["ref"], 10)
     assert (await c.post(f"/api/wave/{sid}/next", json={"played": [e]})).status_code == 200
     await wave.settle(sid)
-    before = dict(wave._rt[sid].state.skips)
+    before = dict(wave_state._rt[sid].state.skips)
     async with session_scope() as s:
         row = await s.get(WaveSession, sid)
         row.state_json = {k: v for k, v in row.state_json.items() if k not in ("seen", "version", "taste_model")}
     await wave.reset()
     again = await c.post(f"/api/wave/{sid}/next", json={"played": [e]})
     assert again.status_code == 200, again.text
-    assert wave._rt[sid].state.skips == before and wave._rt[sid].state.taste_model == "v1"
+    assert wave_state._rt[sid].state.skips == before and wave_state._rt[sid].state.taste_model == "v1"
 
 
 # --- analytics: what is kept of a session, never read by the wave --------------------------
@@ -740,7 +740,7 @@ async def test_an_old_session_is_cleared_to_a_summary_not_deleted(env, monkeypat
     assert (await c.post(f"/api/wave/{old}/next", json={})).status_code == 404
     await wave.reset()
     assert (await c.post(f"/api/wave/{old}/next", json={})).status_code == 404
-    assert wave.State.load(cleared.state_json).started == 3
+    assert wave_state.State.load(cleared.state_json).started == 3
 
 
 async def test_handed_out_tracks_are_recorded_once_and_counted_again(env, monkeypatch) -> None:

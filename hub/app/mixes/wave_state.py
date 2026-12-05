@@ -1,0 +1,256 @@
+"""«Моя волна»: a session's state as it is kept between calls, and the limits a wave keeps to."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import select
+
+from app.catalog.models import CatalogTrack
+from app.db import session_scope
+from app.matching.normalize import fingerprint
+from app.mixes import candidates
+from app.mixes.taste import Profile
+from app.mixes.taste_build import build_profile
+from app.mixes.taste_math import V2Profile
+from app.mixes.taste_select import prepare
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.mixes import WaveSession
+from app.models.plays import PlayEvent
+
+log = logging.getLogger(__name__)
+
+
+PLAY_KINDS = ("start", "skip", "finish")
+
+
+BATCH = 5
+
+
+HISTORY_MAX = 50
+
+
+ARTIST_GAP = 8  # an artist at most once in this many tracks
+
+
+SEED_ARTIST_GAP = 3  # ... the artist a wave started from: at most once in this many
+
+
+POOL_LOW = 25  # fewer candidates left: the pool is refilled in the background
+
+
+SIGNALS_MAX = 10  # the session's latest likes / skips its sound centers are made of
+
+
+SKIP_ARTIST_PENALTY = 0.6  # per early skip of the artist in this session
+
+
+SOUND_WEIGHT = 1.0  # × (closeness to the session's likes − to its skips)
+
+
+QUEUED_BONUS = 0.3  # a track the client has queued already is not swapped for a hair better one
+
+
+SESSION_RADIO = "session_radio"
+
+
+ARTIST_SONGS = "artist_songs"
+
+
+ARTIST_SONGS_MAX = 60  # the seed artist's library songs put in the pool
+
+
+ARTIST_ALBUMS_MAX = 30  # ... read from this many of their albums
+
+
+SESSION_WEIGHTS = {"seed": 10.0, SESSION_RADIO: 1.2, ARTIST_SONGS: 1.2}
+
+
+TITLES = {"seed": "С чего началась волна", SESSION_RADIO: "Похоже на понравившееся",
+          ARTIST_SONGS: "Песни исполнителя"}
+
+
+IDLE = timedelta(hours=24)  # a session not asked for this long is over
+
+
+KEEP = timedelta(days=7)  # ... and this long: its state is cleared to a summary (`CLEARED_KEYS`), the row stays
+
+
+CLEARED_KEYS = ("version", "taste_model", "gens", "started", "started_familiar", "skips", "seeds_used", "downloads")
+
+
+EMBED_NEW = 60  # new candidates without a vector whose previews go to the embedder per refill
+
+
+VECTORS_TOP = 80  # best candidates whose vectors are asked for the session's sound centers
+
+
+ASK_AGAIN_S = 60  # a vector the embedder did not have is asked again after this
+
+
+REFILL_SEEDS = 3
+
+
+class WaveError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def cand_json(c: candidates.Cand) -> dict[str, Any]:
+    return {"track": c.track.model_dump(mode="json"), "gens": c.gens, "familiar": c.familiar,
+            "nd_song_id": c.nd_song_id, "library_track_id": c.library_track_id, "sim": c.sim}
+
+
+def cand_of(d: dict[str, Any]) -> candidates.Cand:
+    return candidates.Cand(track=CatalogTrack.model_validate(d["track"]), gens=dict(d.get("gens") or {}),
+                      familiar=bool(d.get("familiar")), nd_song_id=d.get("nd_song_id"),
+                      library_track_id=d.get("library_track_id"), sim=d.get("sim"))
+
+
+def fp_of(c: candidates.Cand) -> str:
+    return fingerprint(c.track.artist, c.track.title)
+
+
+def _recording_keys(c: candidates.Cand) -> set[str]:
+    keys = {f"name:{fp_of(c)}"}
+    if c.library_track_id is not None:
+        keys.add(f"lib:{c.library_track_id}")
+    if c.nd_song_id:
+        keys.add(f"nd:{c.nd_song_id}")
+    return keys
+
+
+@dataclass
+class Played:
+    """A track of the session that started playing (the latest `HISTORY_MAX`)."""
+
+    ref: str
+    nd_song_id: str | None
+    key: str  # the vector key
+    artist: str  # artist key
+    familiar: bool
+    kind: str = "start"  # start/skip/finish (how it ended), like on top
+    position_s: float | None = None
+    track: dict[str, Any] | None = None  # the catalog track (the radio of a liked one, the download)
+
+
+@dataclass
+class State:
+    version: int = 2
+    taste_model: str = "v1"  # Old JSON without a version always stays v1, regardless of current config.
+    seen: set[str] = field(default_factory=set)
+    signals: dict[str, dict[str, Any]] = field(default_factory=dict)
+    positive_weights: dict[str, float] = field(default_factory=dict)
+    space: dict[str, Any] | None = None
+    pool: dict[str, candidates.Cand] = field(default_factory=dict)  # by ref: not handed out
+    out: dict[str, candidates.Cand] = field(default_factory=dict)  # recent offers kept to attribute delayed play events
+    offered: set[str] = field(default_factory=set)  # tracks already offered in this session
+    played: list[Played] = field(default_factory=list)
+    heard: set[str] = field(default_factory=set)  # fingerprints of every track started: never again
+    skips: dict[str, int] = field(default_factory=dict)  # artist key -> early skips in the session
+    pos: list[str] = field(default_factory=list)  # vector keys of the session's likes and finished tracks
+    neg: list[str] = field(default_factory=list)  # ... of its early skips and dislikes
+    radios: list[str] = field(default_factory=list)  # refs whose session radio was asked
+    seeds_used: list[str] = field(default_factory=list)  # taste keys the refill took radios of
+    started: int = 0
+    started_familiar: int = 0
+    downloads: list[str] = field(default_factory=list)  # refs downloaded for the session
+    gens: dict[str, Any] = field(default_factory=dict)  # generator -> {tracks, seconds, error?, off?}
+    seed_artist: str | None = None  # artist key of a wave by an artist: it plays more often (`SEED_ARTIST_GAP`)
+
+    def dump(self) -> dict[str, Any]:
+        return {"version": self.version, "taste_model": self.taste_model, "seen": sorted(self.seen),
+                "signals": self.signals, "positive_weights": self.positive_weights, "space": self.space,
+                "pool": [cand_json(c) for c in self.pool.values()], "out": [cand_json(c) for c in self.out.values()],
+                "offered": sorted(self.offered), "played": [p.__dict__ for p in self.played],
+                "heard": sorted(self.heard), "skips": self.skips,
+                "pos": self.pos, "neg": self.neg, "radios": self.radios, "seeds_used": self.seeds_used,
+                "started": self.started, "started_familiar": self.started_familiar, "downloads": self.downloads,
+                "gens": self.gens, "seed_artist": self.seed_artist}
+
+    @classmethod
+    def load(cls, d: dict[str, Any]) -> State:
+        st = cls(version=int(d.get("version") or 1), taste_model="v2" if d.get("version") and
+                 d.get("taste_model") == "v2" else "v1", seen=set(d.get("seen") or []),
+                 signals=dict(d.get("signals") or {}), positive_weights=dict(d.get("positive_weights") or {}),
+                 space=d.get("space"), skips=dict(d.get("skips") or {}),
+                 pos=list(d.get("pos") or []), neg=list(d.get("neg") or []),
+                 radios=list(d.get("radios") or []), seeds_used=list(d.get("seeds_used") or []),
+                 started=int(d.get("started") or 0), started_familiar=int(d.get("started_familiar") or 0),
+                 downloads=list(d.get("downloads") or []), gens=dict(d.get("gens") or {}),
+                 heard=set(d.get("heard") or []), seed_artist=d.get("seed_artist"))
+        st.pool = {c.track.ref: c for c in map(cand_of, d.get("pool") or [])}
+        st.out = {c.track.ref: c for c in map(cand_of, d.get("out") or [])}
+        st.offered = set(d["offered"]) if "offered" in d else {
+            key for c in st.out.values() for key in _recording_keys(c)
+        }
+        st.played = [Played(**p) for p in d.get("played") or []]
+        return st
+
+    def known_fps(self) -> set[str]:
+        return self.heard | {fp_of(c) for c in [*self.pool.values(), *self.out.values()]}
+
+
+@dataclass
+class Runtime:
+    """What a session keeps in memory besides its row: the profile, the vectors asked, the lock, its tasks."""
+
+    user_id: int
+    mode: str
+    state: State
+    profile: Profile | None = None
+    vectors: dict[str, list[float]] = field(default_factory=dict)
+    asked: dict[str, float] = field(default_factory=dict)  # key -> when it was asked (monotonic)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    tasks: set[asyncio.Task] = field(default_factory=set)
+    refilling: bool = False
+    # a session of another kind (the smart shuffle, app.mixes.smart) keeps its state in its own row, and a track
+    # played to its end is not downloaded for it
+    save: Callable[[str, Runtime], Awaitable[None]] | None = None
+    download_finished: bool = True
+    blocked: Callable[[candidates.Cand], bool] | None = None  # candidates the session never takes (its own songs...)
+
+
+_rt: dict[str, Runtime] = {}
+
+
+async def _save(sid: str, rt: Runtime) -> None:
+    async with session_scope() as s:
+        row = await s.get(WaveSession, sid)
+        if row is not None:
+            row.state_json, row.updated_at = rt.state.dump(), utcnow()
+
+
+async def _runtime(sid: str, user: User) -> Runtime:
+    rt = _rt.get(sid)
+    if rt is None:
+        async with session_scope() as s:
+            row = await s.get(WaveSession, sid)
+            if row is None or row.user_id != user.id or row.updated_at < utcnow() - IDLE:
+                raise WaveError(404, "Волна закончилась: запустите новую")
+            rt = Runtime(user_id=user.id, mode=row.mode, state=State.load(row.state_json or {}))
+            if "seen" not in (row.state_json or {}):
+                # Legacy state has no event ledger. Preserve its already-saved learning
+                # rather than applying the old journal again when an offline client retries.
+                rt.state.seen.update((await s.execute(select(PlayEvent.event_id).where(
+                    PlayEvent.user_id == user.id, PlayEvent.context == f"wave:{sid}",
+                    PlayEvent.received_at <= row.updated_at))).scalars())
+        rt = _rt.setdefault(sid, rt)
+    elif rt.user_id != user.id:
+        raise WaveError(404, "Волна закончилась: запустите новую")
+    return rt
+
+
+async def _profile(rt: Runtime, user: User) -> Profile:
+    async with session_scope() as s:
+        rt.profile = await build_profile(s, user, model=rt.state.taste_model)
+    if isinstance(rt.profile, V2Profile):
+        await prepare(rt.profile)
+    return rt.profile
