@@ -1079,7 +1079,7 @@ async def test_saving_reuses_the_player_copy(env, monkeypatch, tmp_path, save):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.jobs import downloads
+    from app.jobs import downloads, nd_scan
     from app.library.probe import PostcheckResult
     from app.listen import copies, state
     from app.models.system import Job
@@ -1118,7 +1118,7 @@ async def test_saving_reuses_the_player_copy(env, monkeypatch, tmp_path, save):
     if response.json()["expanding"]:
         async with session_scope() as s:
             expansion = (await s.execute(select(Job).where(Job.kind == "expand_batch"))).scalar_one()
-        await downloads.handle_expand_batch(expansion)
+        await nd_scan.handle_expand_batch(expansion)
     async with session_scope() as s:
         job = (await s.execute(select(Job).where(Job.kind == "download_item"))).scalar_one()
 

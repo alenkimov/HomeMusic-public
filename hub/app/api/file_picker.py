@@ -32,7 +32,7 @@ from app.events import bus
 from app.identity.recordings import SAME_AUDIO
 from app.imports import review
 from app.imports.core import reconcile_filed
-from app.jobs.downloads import item_links, item_out
+from app.jobs.download_items import item_links, item_out
 from app.jobs.queue import notify
 from app.jobs.scan_schedule import enqueue_scan
 from app.library import acoustic, probe, tagger, upgrade

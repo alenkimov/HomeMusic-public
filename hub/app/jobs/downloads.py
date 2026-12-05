@@ -3,7 +3,7 @@
 Job kinds:
 - `expand_batch`  — album/artist/track refs → download items
 - `download_item` — one track end to end, ends in `importing` (or `done` if already owned)
-- `nd_scan`       — coalesced Navidrome scan, links nd_song_id, completes items, fills playlists
+- `nd_scan`       — coalesced Navidrome scan, links nd_song_id, completes items, fills playlists (`app.jobs.nd_scan`)
 """
 
 from __future__ import annotations
@@ -11,51 +11,50 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
-import unicodedata
-from datetime import date
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import artist_page, corrections
+from app.catalog import corrections
 from app.catalog.asking import SourceState
-from app.catalog.identity import edition_version
-from app.catalog.merged_records import combined_track
-from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack
-from app.catalog.track_records import remembered_track
 from app.catalog.yandex import russian_original
 from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import session_scope
 from app.events import bus
-from app.favorites_navidrome import deliver_pending
-from app.imports.core import downloads_done, reconcile_filed
+from app.jobs.download_covers import owe_cover
+from app.jobs.download_items import (
+    IN_WORK,
+    MAX_SHOWN,
+    MAX_SHOWN_REUPLOADS,
+    MAYBE_CENSORED,
+    ORIGINS,
+    _mmss,
+    files_word,
+    step,
+    update_item,
+)
 from app.jobs.download_meta import (
     complete_meta,
-    get_catalog_album,
     meta_from_catalog,
     parse_date,
     query_from_track,
     resolve_catalog_meta,
     resolve_catalog_track,
 )
-from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_failure, on_retry
+from app.jobs.nd_scan import imports_done
+from app.jobs.queue import enqueue, handler, notify, on_final_failure, on_retry
 from app.jobs.scan_schedule import enqueue_scan
-from app.jobs.schemas import DownloadItemOut
 from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
-from app.library import catalog_tracks, editor, files, probe, upgrade
-from app.library import songs as library_songs
+from app.library import probe, upgrade
 from app.library import tracks as registry
 from app.library.files import main_of
 from app.library.importer import ImportSpec, cleanup_dir, import_file, staging_dir_for
-from app.library.layout import library_abs, lock_library, same_file
-from app.library.navidrome import admin_client
-from app.library.owned import find_owned, origin, quiet
+from app.library.owned import find_owned
 from app.library.tracks import has_file
 from app.listen import copies, forget, listened_candidate, state
-from app.lyrics.service import enqueue_scan_once
 from app.matching.select import (
     classify,
     needs_uncensored,
@@ -63,201 +62,16 @@ from app.matching.select import (
     same_recording,
     trusted_original,
 )
-from app.mixes.core import downloads_changed
-from app.models.base import utcnow
 from app.models.downloads import DownloadBatch, DownloadItem
 from app.models.imports import ImportItem
-from app.models.library import Album, Track, TrackFile
+from app.models.library import Album, Track
 from app.models.playlists import Playlist
-from app.models.plays import PlayEvent
 from app.models.system import Job
-from app.playlists_mirror import enqueue_mirror, enqueue_stale, into_playlists
-from app.plays import attach_tracks
-from app.providers.base import Candidate, Provider, TrackQuery, file_ref
+from app.playlists_mirror import enqueue_mirror
+from app.providers.base import Candidate, Provider, TrackQuery
 from app.services import svc
 
 log = logging.getLogger(__name__)
-
-TERMINAL = ("done", "failed", "cancelled", "needs_review")
-IN_WORK = ("searching", "downloading", "tagging", "importing")  # a step of a download under way
-FAILED = ("failed", "needs_review")
-USER_FLAGS = ("requested", "playlists")  # what a request that joins a download under way may set on it
-MAX_SHOWN = 15  # candidates kept on the item for the user to pick from
-MAX_SHOWN_REUPLOADS = 5
-SCAN_PASSES = 3  # more Navidrome scans after one that left tracks unlinked
-MAYBE_CENSORED = "Возможна цензура: копий без цензуры не нашлось"
-
-
-# --- item state + events ------------------------------------------------------------------
-
-
-async def item_links(s: AsyncSession, items: list[DownloadItem]) -> dict[int, tuple[str | None, str | None]]:
-    """item id -> (Navidrome song id, batch target playlist id) for `item_out`."""
-    track_ids = {i.track_id for i in items if i.track_id}
-    batch_ids = {i.batch_id for i in items}
-    songs = dict((await s.execute(select(Track.id, Track.nd_song_id).where(Track.id.in_(track_ids)))).all())         if track_ids else {}
-    playlists = dict((await s.execute(
-        select(DownloadBatch.id, DownloadBatch.target_playlist_id).where(DownloadBatch.id.in_(batch_ids)))).all())         if batch_ids else {}
-    return {i.id: (songs.get(i.track_id), playlists.get(i.batch_id)) for i in items}
-
-
-def item_out(item: DownloadItem, *, detail: bool = False,
-             links: tuple[str | None, str | None] = (None, None)) -> DownloadItemOut:
-    q = (item.query_json or {}).get("query", {})
-    meta = (item.query_json or {}).get("meta") or {}
-    return DownloadItemOut(
-        id=item.id,
-        batch_id=item.batch_id,
-        status=item.status,
-        progress=item.progress or 0,
-        artist=q.get("artist", ""),
-        title=q.get("title", ""),
-        album=meta.get("album") or q.get("album"),
-        duration_s=q.get("duration_s"),
-        provider=item.provider,
-        error=item.error, error_kind=item.error_kind,
-        warnings=item.warnings or [],
-        track_id=item.track_id,
-        attach_to_track_id=meta.get("track_id"),
-        nd_song_id=links[0],
-        playlist_id=links[1],
-        track_ref=item_ref(item),
-        quiet=quiet(item.query_json),
-        origin=origin(item.query_json),
-        import_id=item.import_id,
-        candidates=[Candidate(**c) for c in item.candidates_json or []] if detail else None,
-        log=list(item.log_json or []) if detail else None,
-        chosen=Candidate(**item.chosen_candidate_json) if item.chosen_candidate_json else None,
-        hidden=bool(item.hidden),
-        created_at=item.created_at,
-        updated_at=item.updated_at,
-    )
-
-
-def item_ref(item: DownloadItem) -> str | None:
-    """The catalog track the item was made from, or the provider's file it downloads (a `file_ref`)."""
-    if ref := ((item.query_json or {}).get("meta") or {}).get("track_ref"):
-        return ref
-    c = item.chosen_candidate_json
-    return file_ref(c["provider"], c["provider_id"]) if c else None
-
-
-LOG_MAX = 120  # steps a download keeps (a retried one starts no new journal: the old steps say why)
-ORIGINS = {"import": " из импорта", "mix": " из микса", "wave": " из волны", "assistant": " от ассистента",
-           "upgrade": " — поиск лучшего файла"}
-
-
-async def step(item_id: int, kind: str, text: str, cand: Candidate | None = None, *,
-               failed_provider: str | None = None) -> None:
-    """One more line of the download's journal. `kind`: info, ok, warn or bad; `cand`: the file the line is about."""
-    line: dict[str, Any] = {"t": utcnow().isoformat(), "kind": kind, "text": text}
-    if failed_provider is not None:
-        line["failed_provider"] = failed_provider
-    if cand is not None:
-        line["cand"] = {"artist": cand.artist, "title": cand.title, "provider": cand.provider,
-                        "bitrate_kbps": cand.bitrate_kbps, "duration_s": cand.duration_s, "page_url": cand.page_url}
-    async with session_scope() as s:
-        item = await s.get(DownloadItem, item_id)
-        if item is not None:
-            item.log_json = [*(item.log_json or []), line][-LOG_MAX:]
-
-
-def files_word(n: int) -> str:
-    form = "файл" if n % 10 == 1 and n % 100 != 11 else "файла" if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else "файлов"
-    return f"{n} {form}" if n else "ничего"
-
-
-def _mmss(seconds: int | None) -> str:
-    return f", {seconds // 60}:{seconds % 60:02d}" if seconds else ""
-
-
-async def update_item(item_id: int, **fields: Any) -> DownloadItem | None:
-    resolved = []
-    async with session_scope() as s:
-        item = await s.get(DownloadItem, item_id)
-        if item is None:
-            return None
-        if "query_json" in fields:
-            # an explicit download may have joined this item meanwhile (`api.downloads.join_active`): the job's
-            # copy of query_json predates it
-            cur = item.query_json or {}
-            fields["query_json"] = {**fields["query_json"], **{k: cur[k] for k in USER_FLAGS if k in cur}}
-        for k, v in fields.items():
-            setattr(item, k, v)
-        if fields.get("track_id") and (ref := item_ref(item)):
-            # what was listened to or liked under the name the download was asked by — a catalog track the library
-            # had under another name, a provider's file — is this track's from now on
-            await s.execute(update(PlayEvent).where(
-                PlayEvent.track_id.is_(None), PlayEvent.target_type == "track", PlayEvent.ref == ref)
-                .values(track_id=item.track_id))
-        if fields.get("track_id") and (item.query_json or {}).get("playlists"):
-            # a provider's file asked for with playlists: it is a track now, and goes into them
-            await into_playlists(s, item.user_id, item.query_json["playlists"], [item.track_id])
-        await s.flush()
-        await s.refresh(item)
-        if "status" in fields and item.import_id is not None and item.status in ("failed", "needs_review"):
-            resolved = await reconcile_filed(s, download_id=item.id)
-        if "status" in fields and item.status in TERMINAL:
-            await mixes_done(s, [item])
-        links = (await item_links(s, [item]))[item.id]
-    if resolved:
-        notify()
-    bus.publish(item.user_id, "download", item_out(item, links=links).model_dump(mode="json"))
-    return item
-
-
-# --- catalog meta ----------------------------------------------------------------------------
-
-
-# --- candidates ------------------------------------------------------------------------------
-
-
-async def owe_cover(s: AsyncSession, album_id: int, url: str) -> None:
-    """The album is to have the catalog's picture `url`, and the catalog did not give it just now: it is asked for
-    again later, and put on the album when it comes (`handle_album_cover`)."""
-    await enqueue(s, "album_cover", {"album_id": album_id, "url": url}, max_attempts=12)
-
-
-async def owe_missing_covers() -> int:
-    """The albums of the library with no picture though a track of theirs has the catalog's (its download did not
-    get it then, and nothing asked again): the picture is asked for again (`owe_cover`). At the worker's start; an
-    album already owed one is left to it."""
-    from sqlalchemy import text
-
-    async with session_scope() as s:
-        rows = (await s.execute(text("""
-            SELECT DISTINCT ON (a.id) a.id, coalesce(t.catalog->>'cover_url', t.catalog->>'cover_small_url')
-            FROM albums a JOIN tracks t ON t.album_id = a.id
-            WHERE a.cover_path IS NULL AND t.cover_key IS NULL
-              AND coalesce(t.catalog->>'cover_url', t.catalog->>'cover_small_url') IS NOT NULL
-              AND EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = t.id)
-              AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'album_cover' AND j.status IN ('queued', 'running')
-                              AND (j.payload_json->>'album_id')::int = a.id)
-            ORDER BY a.id, t.id LIMIT 500"""))).all()
-        for album_id, url in rows:
-            await owe_cover(s, album_id, url)
-        await s.commit()
-    if rows:
-        notify()
-    return len(rows)
-
-
-@handler("album_cover")
-async def handle_album_cover(job: Job) -> None:
-    url = str(job.payload_json["url"])
-    cover = await fetch_cover(url)
-    if cover is None:
-        raise RuntimeError("каталог пока не отдаёт обложку")
-    async with session_scope() as s:
-        album = await s.get(Album, int(job.payload_json["album_id"]))
-        if album is None:
-            return
-        await editor.set_album_cover(s, album, cover)
-        await enqueue_scan(s)
-    notify()
-
-
-# --- handlers ----------------------------------------------------------------------------------
 
 
 async def filed(s: AsyncSession, item: DownloadItem) -> bool:
@@ -773,266 +587,3 @@ async def _download_failed(job: Job, exc: Exception) -> None:
     await upgrade.mark(meta, state="none", note=f"поиск не удался: {exc}"[:300])
     await update_item(int(job.payload_json["item_id"]), status="failed", error=f"{exc}"[:500])
     await step(int(job.payload_json["item_id"]), "bad", f"Итог: загрузка не удалась — {exc}"[:500])
-
-
-# --- scan + link + playlists ---------------------------------------------------------------------
-
-
-@handler("nd_scan")
-async def handle_scan(job: Job) -> None:
-    nd = admin_client()
-    try:
-        await nd.scan_and_wait(poll_s=get_settings().nd_scan_poll_s)
-        linked = await link_unlinked(nd)
-    finally:
-        await nd.aclose()
-    log.info("navidrome scan done, linked %s tracks", linked)
-
-    library_songs.forget()  # Navidrome has new songs: lists are drawn from a fresh look at it
-    async with session_scope() as s:
-        await enqueue_stale(s)  # playlists whose tracks have got a file: their mirrors follow
-    async with session_scope() as s:
-        # new music: its lyrics are looked for in the background, so the player has them at once
-
-        await enqueue_scan_once(s, delay_s=20)
-        # items whose track is now visible in Navidrome are done
-        rows = (
-            await s.execute(
-                select(DownloadItem, Track.nd_song_id)
-                .join(Track, Track.id == DownloadItem.track_id)
-                .where(DownloadItem.status == "importing")
-            )
-        ).all()
-        done_items = []
-        for item, nd_id in rows:
-            if nd_id:
-                item.status = "done"
-                done_items.append(item)
-        await s.flush()
-
-        await attach_tracks(s)  # what was listened to from the catalog is this track's history now
-        await deliver_pending(s)
-        await files.move_stars(s)  # a track whose main file changed: the ♥ on it moves to the new file's song
-        await imports_done(s, done_items)
-        await mixes_done(s, done_items)
-        resolved = await reconcile_filed(s)
-        done_items.extend(resolved)
-        links = await item_links(s, done_items)
-        still = (
-            await s.execute(select(func.count()).select_from(TrackFile).where(TrackFile.nd_song_id.is_(None)))
-        ).scalar_one()
-    for item in done_items:
-        bus.publish(item.user_id, "download", item_out(item, links=links[item.id]).model_dump(mode="json"))
-    if resolved:
-        notify()
-    if not still:
-        return
-    # Navidrome may need another pass (file just landed while the scan was running) — a few, not forever: each pass is
-    # a new job (its `attempts` start at 0), so the passes are counted in the payload. A file landing later enqueues
-    # a scan of its own.
-    passes = int((job.payload_json or {}).get("pass") or 0)
-    if passes < SCAN_PASSES:
-        async with session_scope() as s:
-            await enqueue_scan(s, retry_pass=passes + 1, retry_priority=job.priority)
-        notify()
-    else:
-        log.warning("navidrome scan: %s tracks still not found in Navidrome", still)
-
-
-def _same_path(nd_path: str | None, rel: str) -> bool:
-    """Compare the complete library-relative paths under the Navidrome and Hub mounts."""
-    if not nd_path:
-        return False
-    reported, stored = PurePosixPath(nd_path), PurePosixPath(rel)
-    if stored.is_absolute() or not stored.parts or ".." in reported.parts or ".." in stored.parts:
-        return False
-    if reported.is_absolute():
-        try:
-            reported = reported.relative_to(get_settings().navidrome_music_root)
-        except ValueError:
-            return False
-    if reported == stored:
-        return True
-    # Different spellings can be distinct files on case-sensitive filesystems.
-    return (_nfc(reported.as_posix()).casefold() == _nfc(stored.as_posix()).casefold()
-            and same_file(library_abs(reported), library_abs(stored)))
-
-
-async def link_unlinked(nd) -> int:
-    """Resolve unlinked files by their full path after a scan."""
-    async with session_scope() as s:
-        rows = (await s.execute(
-            select(TrackFile.id, TrackFile.path, Track.id, Track.title, Track.album, Track.artist)
-            .join(Track, Track.id == TrackFile.track_id)
-            .where(TrackFile.nd_song_id.is_(None)).limit(500)
-        )).all()
-
-    n = 0
-    for file_id, path, track_id, title, album, artist in rows:
-        # Navidrome may miss a decomposed title (e.g. «и» + U+0306), so normalize each query to NFC.
-        for q in dict.fromkeys(_nfc(x) for x in (title, album, artist) if x and x.strip()):
-            try:
-                res = await nd.search3(q, song_count=100)
-            except Exception as e:
-                log.warning("search3 failed for track %s: %r", track_id, e)
-                continue
-            hit = next((song for song in res.get("song", []) if song.get("id") and _same_path(song.get("path"), path)), None)
-            if hit:
-                n += await _link_navidrome_file(nd, file_id, path, hit["id"], hit["path"])
-                break
-    return n
-
-
-async def _link_navidrome_file(nd, file_id: int, path: str, song_id: str, reported_path: str) -> bool:
-    async with session_scope() as s:
-        known_owner = (await s.execute(
-            select(TrackFile.id, TrackFile.path).where(TrackFile.nd_song_id == song_id)
-        )).one_or_none()
-    if known_owner is not None:
-        if known_owner.id == file_id or _same_path(reported_path, known_owner.path):
-            return False
-        # search3 may have returned an obsolete path. Verify the song directly before transferring its binding.
-        try:
-            reported_path = (await nd.get_song(song_id)).get("path")
-        except Exception as e:
-            log.warning("getSong failed for %s: %r", song_id, e)
-            return False
-        if not _same_path(reported_path, path):
-            return False
-
-    async with session_scope() as s:
-        await lock_library(s)
-        file = await s.get(TrackFile, file_id)
-        if file is None or file.nd_song_id is not None or file.path != path or not _same_path(reported_path, file.path):
-            return False
-        owner = await s.scalar(select(TrackFile).where(TrackFile.nd_song_id == song_id))
-        if owner is not None:
-            if known_owner != (owner.id, owner.path):
-                return False
-            owner.nd_song_id = None
-            await s.flush()
-        file.nd_song_id = song_id
-        return True
-
-
-def _nfc(text: str | None) -> str:
-    return unicodedata.normalize("NFC", text or "")
-
-
-async def imports_done(s: AsyncSession, items: list[DownloadItem]) -> None:
-    if any((i.query_json or {}).get("import") for i in items):
-        await downloads_done(s, items)
-
-
-async def mixes_done(s: AsyncSession, items: list[DownloadItem]) -> None:
-    if any((i.query_json or {}).get("mix") for i in items):
-        await downloads_changed(s, items)
-
-
-async def known_track(s: AsyncSession, q: TrackQuery, meta: dict[str, Any], user_id: int) -> Track | None:
-    """The track a download is of, known before there is any file: the library's own if it has the song, else the
-    catalog track it was asked for by — a track of the Hub from now on (ARCHITECTURE.md), so it has its place in a
-    playlist at once and the file, when it comes, is that track's. None: a provider's file asked for under no
-    catalog name — it is a track once imported."""
-
-    have = await find_owned(s, artist=q.artist, title=q.title, duration_s=q.duration_s, isrc=q.isrc,
-                               catalog_ref=meta.get("track_ref"))
-    if have is not None:
-        return have
-    ref = str(meta.get("track_ref") or "")
-    src, _, ident = ref.partition(":")
-    if src not in CATALOGS or not ident:
-        return None
-    album = meta.get("deezer_album_id")
-    names, refs = meta.get("artists") or [], meta.get("artist_refs") or []
-    refs = refs if len(refs) == len(names) else []
-    return await catalog_tracks.of_catalog(s, CatalogTrack(
-        ref=ref, source=src, id=ident, title=q.title, artist=q.artist, artists=names, artist_refs=refs,
-        artist_ref=refs[0] if refs else None,
-        album_title=meta.get("album") or q.album, album_artist=meta.get("album_artist"), track_no=meta.get("track_no"),
-        disc_no=meta.get("disc_no"), isrc=q.isrc or meta.get("isrc"), explicit=q.explicit,
-        release_date=meta.get("release_date"), duration_s=q.duration_s or meta.get("duration_s"),
-        album_ref=meta.get("album_ref") or (f"dz:{album}" if album else None), cover_url=meta.get("cover_url"),
-        cover_small_url=meta.get("cover_url")), user_id=user_id)
-
-
-async def create_items(
-    s: AsyncSession,
-    batch: DownloadBatch,
-    entries: list[tuple[TrackQuery, dict[str, Any], Candidate | None]],
-    *,
-    force: bool = False,
-    also_playlists: list[str] | None = None,
-) -> int:
-    """`also_playlists`: playlists besides the batch's own that get the tracks as well. A track known already
-    (`known_track`) goes into the playlists now, in the order asked for; a file that is no track yet, when it is
-    imported."""
-    playlist_ids = list(dict.fromkeys(x for x in (batch.target_playlist_id, *(also_playlists or [])) if x))
-    known: list[int] = []
-    for q, meta, cand in entries:
-        query_json: dict[str, Any] = {"query": q.model_dump(), "meta": meta}
-        if cand is not None:
-            query_json["selected_file"] = True
-        track = await known_track(s, q, meta, batch.user_id)
-        if track is not None:
-            known.append(track.id)
-        elif playlist_ids:
-            query_json["playlists"] = playlist_ids
-        item = DownloadItem(
-            batch_id=batch.id,
-            user_id=batch.user_id,
-            query_json=query_json,
-            chosen_candidate_json=cand.model_dump(mode="json") if cand else None,
-            force=force,
-        )
-        s.add(item)
-        await s.flush()
-        await enqueue(s, "download_item", {"item_id": item.id})
-    if playlist_ids and known:
-        await into_playlists(s, batch.user_id, playlist_ids, known)
-    return len(entries)
-
-
-@handler("expand_batch")
-async def handle_expand_batch(job: Job) -> None:
-    p = job.payload_json
-    album_refs: list[str] = list(p.get("album_refs") or [])
-    if p.get("artist_ref"):
-        types = set(p.get("record_types") or ["album", "single", "ep"])
-        async with session_scope() as s:
-            _, _, _, pages = await artist_page.whole_artist(s, p["artist_ref"], include_sources=False)
-        # oldest first, so singles that are later included in an album don't win the album slot
-        album_refs += [a.ref for a in sorted((a for page in pages for a in page.albums),
-                                            key=lambda a: a.release_date or date.min)
-                       if a.record_type in types]
-    entries: list[tuple[TrackQuery, dict[str, Any], Candidate | None]] = []
-    seen: set[tuple[str, str | None]] = set()
-    for ref in album_refs:
-        try:
-            album = await get_catalog_album(ref)
-        except (CatalogNotFound, PermanentError) as e:  # one dead ref must not sink the whole batch
-            log.warning("expand_batch %s: skip album %s: %r", p["batch_id"], ref, e)
-            continue
-        for t in album.tracks or []:
-            key = (t.isrc or f"{t.artist}|{t.title}".casefold(), edition_version(t))
-            if key in seen:
-                continue
-            seen.add(key)
-            entries.append((query_from_track(t), meta_from_catalog(t, album), None))
-    for ref in p.get("track_refs") or []:
-        try:
-            t = await svc.track(ref)
-        except CatalogNotFound as e:
-            log.warning("expand_batch %s: skip track %s: %r", p["batch_id"], ref, e)
-            continue
-
-        if saved := await remembered_track(ref):
-            t = combined_track([t, saved])
-        entries.append((query_from_track(t), meta_from_catalog(t), None))
-    async with session_scope() as s:
-        batch = await s.get(DownloadBatch, int(p["batch_id"]))
-        if batch is None:
-            return
-        await create_items(s, batch, entries, force=bool(p.get("force")), also_playlists=p.get("also_playlists"))
-    notify()
-    bus.publish(batch.user_id, "batch", {"batch_id": batch.id, "queued": len(entries)})

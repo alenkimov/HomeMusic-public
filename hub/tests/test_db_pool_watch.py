@@ -3,7 +3,7 @@
 import logging
 
 from app import db
-from app.jobs.downloads import update_item
+from app.jobs.download_items import update_item
 
 
 async def test_the_log_names_the_code_that_holds_a_connection(hub_env, monkeypatch, caplog):
@@ -17,4 +17,4 @@ async def test_the_log_names_the_code_that_holds_a_connection(hub_env, monkeypat
     finally:
         await db.dispose()
     report = next(r.getMessage() for r in caplog.records if "pool running low" in r.getMessage())
-    assert "downloads:" in report and "update_item" in report
+    assert "download_items:" in report and "update_item" in report

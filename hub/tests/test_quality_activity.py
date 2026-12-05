@@ -2,7 +2,8 @@ import asyncio
 from types import SimpleNamespace
 
 from app.db import session_scope
-from app.jobs.downloads import search_download_sources, update_item
+from app.jobs.download_items import update_item
+from app.jobs.downloads import search_download_sources
 from app.models.downloads import DownloadBatch, DownloadItem, Upgrade
 from app.models.library import Track
 from app.providers.base import TrackQuery

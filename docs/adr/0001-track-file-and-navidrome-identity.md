@@ -18,4 +18,4 @@ Keep the existing path and binding when a library edit resolves to the same file
 
 File moves can temporarily leave a Navidrome binding pending. The Hub can still play the local file by its track ID. Case-sensitive installations can retain distinct filenames. The binding follows verified scan results because Navidrome's Subsonic song response currently exposes the path and song ID.
 
-[File model](../../hub/app/models/library.py) · [Relocation](../../hub/app/library/editor.py) · [Scan and link](../../hub/app/jobs/downloads.py)
+[File model](../../hub/app/models/library.py) · [Relocation](../../hub/app/library/editor.py) · [Scan and link](../../hub/app/jobs/nd_scan.py)

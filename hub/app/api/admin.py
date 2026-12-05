@@ -26,7 +26,7 @@ from app.api.schemas.admin import (
 from app.api.schemas.common import OkOut
 from app.auth import admin_user, user_navidrome
 from app.db import get_session
-from app.jobs.downloads import item_ref
+from app.jobs.download_items import item_ref
 from app.library.navidrome import NavidromeAdmin
 from app.models.accounts import AiUsage, Invite, User
 from app.models.base import utcnow

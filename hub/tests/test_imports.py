@@ -231,7 +231,7 @@ async def test_preview_counts_what_the_library_has(env):
 
 async def test_economy_import_likes_and_playlists_in_order(env):
     from app.db import session_scope
-    from app.jobs.downloads import imports_done
+    from app.jobs.nd_scan import imports_done
     from app.models.downloads import DownloadItem
     from app.models.imports import Import
 
@@ -313,7 +313,7 @@ async def test_economy_import_likes_and_playlists_in_order(env):
 
 async def test_what_waits_shows_in_its_playlist_and_extras_follow_the_tracks(env):
     from app.db import session_scope
-    from app.jobs.downloads import imports_done
+    from app.jobs.nd_scan import imports_done
     from app.models.downloads import DownloadItem
 
     c, state = env["client"], env["state"]
@@ -436,7 +436,7 @@ async def test_second_import_reuses_the_matches(env):  # two whole imports: ~2x 
 async def test_not_found_track_is_picked_by_hand(env, tmp_path):
     from app.db import session_scope
     from app.imports.apply import refresh_items
-    from app.jobs.downloads import imports_done
+    from app.jobs.nd_scan import imports_done
     from app.jobs.queue import run_job
     from app.models.downloads import DownloadItem
     from app.models.imports import Import

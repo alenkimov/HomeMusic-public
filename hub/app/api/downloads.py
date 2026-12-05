@@ -29,7 +29,8 @@ from app.config import get_settings
 from app.db import get_session
 from app.events import bus
 from app.imports.core import display_title, reconcile_filed
-from app.jobs.downloads import create_items, item_links, item_out, item_ref
+from app.jobs.download_items import item_links, item_out, item_ref
+from app.jobs.nd_scan import create_items
 from app.jobs.queue import enqueue, notify
 from app.jobs.schemas import DownloadItemOut
 from app.library import tracks as registry

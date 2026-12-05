@@ -34,8 +34,8 @@ from app.events import bus
 from app.favorites import command
 from app.favorites_liked import project_liked
 from app.identity.recordings import SAME_AUDIO
+from app.jobs.download_covers import owe_cover
 from app.jobs.download_meta import parse_date
-from app.jobs.downloads import owe_cover
 from app.jobs.queue import notify
 from app.jobs.scan_schedule import enqueue_scan
 from app.library import acoustic, artists, probe, quality, recognize, tagger, titles, upgrade, uploads, versions

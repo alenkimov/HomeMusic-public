@@ -30,8 +30,9 @@ from app.housekeeping import scheduler_loop
 from app.imports import core as imports_core
 from app.imports.core import recovery_loop, resume_orphaned
 from app.jobs import artists as artist_jobs
-from app.jobs import downloads
-from app.jobs.downloads import owe_missing_covers, recover_interrupted
+from app.jobs import download_covers, downloads, nd_scan
+from app.jobs.download_covers import owe_missing_covers
+from app.jobs.downloads import recover_interrupted
 from app.jobs.queue import WorkerPool, recover_stale
 from app.library import artists as artist_names
 from app.library.acoustic import loop as doubles_loop
@@ -57,7 +58,7 @@ log = logging.getLogger("app")
 
 # the modules whose jobs the workers do: importing one registers its handlers (`app.jobs.queue.handler`)
 JOB_MODULES = (backup_restore, backup_service, discography_pages, probes, imports_core, artist_jobs, downloads,
-               mixes_core, discover, playlists_mirror, lyric_sources, recordings, spotify_isrc)
+               download_covers, nd_scan, mixes_core, discover, playlists_mirror, lyric_sources, recordings, spotify_isrc)
 
 
 @asynccontextmanager

@@ -367,7 +367,7 @@ async def test_resume_rechecks_automatic_choice_and_verifies_the_downloaded_file
 
 
 async def test_explicit_russian_track_without_reuploads_takes_the_new_copy_with_a_warning(env):
-    from app.jobs.downloads import MAYBE_CENSORED
+    from app.jobs.download_items import MAYBE_CENSORED
 
     reups = explicit_catalog_with_reuploads(env, hitmoz_uploaded=date(2026, 5, 1), reuploaded=False)
     item = await download_one(env["client"], {"artist": "Кино", "title": "Группа крови"})
@@ -381,7 +381,7 @@ async def test_explicit_russian_track_without_reuploads_takes_the_new_copy_with_
 
 async def test_reuploads_in_the_russian_source_order_are_not_searched_twice(env):
     from app.config import SourcesCfg, get_settings
-    from app.jobs.downloads import MAYBE_CENSORED
+    from app.jobs.download_items import MAYBE_CENSORED
 
     reups = explicit_catalog_with_reuploads(env, hitmoz_uploaded=date(2026, 5, 1), reuploaded=False)
     get_settings().cfg.sources.ru = SourcesCfg().ru  # YouTube re-uploads are a regular source of Russian tracks
@@ -804,7 +804,7 @@ async def add_unlinked(path: str, title: str, album: str = "Альбом", artis
 async def test_a_decomposed_title_is_linked_by_its_album(env):
     """Navidrome finds nothing by «и» + U+0306 (a «й» some sources send decomposed); the album finds the song."""
     from app.db import session_scope
-    from app.jobs.downloads import link_unlinked
+    from app.jobs.nd_scan import link_unlinked
     from app.models.library import Track
 
     title = "Мой путь".replace("й", "й")
@@ -828,7 +828,7 @@ async def test_a_song_of_the_same_title_album_and_length_is_not_another_files(en
     """Two artists' «Run Rabbit», singles both, of one length: Navidrome has scanned one of them only. The other
     file is not given that one's song — it waits for its own; a song is one file, whose path it is."""
     from app.db import session_scope
-    from app.jobs.downloads import link_unlinked
+    from app.jobs.nd_scan import link_unlinked
     from app.models.library import Track
 
     mollie = "Mollie Elizabeth/Run Rabbit/1-01 - Run Rabbit.mp3"
@@ -857,7 +857,7 @@ async def test_a_song_of_the_same_title_album_and_length_is_not_another_files(en
 ])
 async def test_navidrome_rejects_same_path_suffix_in_another_folder(env, reported):
     from app.db import session_scope
-    from app.jobs.downloads import link_unlinked
+    from app.jobs.nd_scan import link_unlinked
     from app.models.library import Track
 
     rel = "Kizaru/Album/Song.mp3"
@@ -875,7 +875,7 @@ async def test_navidrome_rejects_same_path_suffix_in_another_folder(env, reporte
 
 async def test_navidrome_links_another_path_spelling_only_for_the_same_file(env):
     from app.db import session_scope
-    from app.jobs.downloads import link_unlinked
+    from app.jobs.nd_scan import link_unlinked
     from app.library.layout import library_abs
     from app.models.library import Track
 
@@ -899,7 +899,7 @@ async def test_navidrome_links_another_path_spelling_only_for_the_same_file(env)
 
 
 async def test_navidrome_does_not_link_two_distinct_files_with_case_variant_paths(env):
-    from app.jobs.downloads import link_unlinked
+    from app.jobs.nd_scan import link_unlinked
     from app.library.layout import library_abs
 
     rel = "Kizaru/Album/Song.mp3"
@@ -924,7 +924,7 @@ async def test_navidrome_does_not_bind_a_path_that_changed_during_search(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.jobs.downloads import link_unlinked
+    from app.jobs.nd_scan import link_unlinked
     from app.library.layout import lock_library
     from app.models.library import TrackFile
 
@@ -951,7 +951,7 @@ async def test_navidrome_checks_the_owner_before_transferring_a_binding(env, con
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.jobs.downloads import link_unlinked
+    from app.jobs.nd_scan import link_unlinked
     from app.library.layout import lock_library
     from app.models.library import TrackFile
 
@@ -986,7 +986,7 @@ async def test_a_track_navidrome_never_finds_stops_the_scans_after_a_few_passes(
     from sqlalchemy import func, select
 
     from app.db import session_scope
-    from app.jobs.downloads import SCAN_PASSES
+    from app.jobs.download_items import SCAN_PASSES
     from app.jobs.scan_schedule import enqueue_scan
     from app.models.system import Job
 

@@ -385,7 +385,7 @@ async def test_build_queues_quiet_downloads_and_writes_the_playlist(env, monkeyp
 
 async def test_a_song_that_did_not_download_gives_its_place_to_the_reserve(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.jobs.downloads import update_item
+    from app.jobs.download_items import update_item
     from app.mixes import core
     from app.models.downloads import DownloadItem
     from app.models.mixes import MixSettings
