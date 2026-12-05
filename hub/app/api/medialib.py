@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
-from app.api.schemas import LikedArtistOut, NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut, NdLikedOut
+from app.api.schemas.medialib import LikedArtistOut, NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut, NdLikedOut
 from app.auth import current_user, user_navidrome
 from app.catalog import registry as releases
 from app.db import get_session, session_scope

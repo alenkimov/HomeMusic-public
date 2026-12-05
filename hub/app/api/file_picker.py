@@ -21,7 +21,7 @@ from starlette.background import BackgroundTask
 from app import listen
 from app.api.downloads import candidate_from_url
 from app.api.quality import _cover
-from app.api.schemas import OkOut
+from app.api.schemas.common import OkOut
 from app.auth import current_user
 from app.catalog.models import CatalogNotFound
 from app.catalog.track_records import remembered_track

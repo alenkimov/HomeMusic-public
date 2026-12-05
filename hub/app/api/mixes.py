@@ -9,7 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import favorites
-from app.api.schemas import (
+from app.api.schemas.common import QueuedOut
+from app.api.schemas.listening import (
     ArtistMapOut,
     ArtistNearOut,
     MixOut,
@@ -18,7 +19,6 @@ from app.api.schemas import (
     MixSettingsOut,
     MixTodayOut,
     MixTrackOut,
-    QueuedOut,
     TasteArtistsIn,
     TasteOnboardingOut,
 )

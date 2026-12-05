@@ -7,7 +7,8 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import integrations, playlists
-from app.api.schemas import (
+from app.api.schemas.common import OkOut
+from app.api.schemas.imports import (
     ImportActivityOut,
     ImportAuthIn,
     ImportDownloadActivityOut,
@@ -15,7 +16,6 @@ from app.api.schemas import (
     ImportItemsOut,
     ImportPickOut,
     ImportStartIn,
-    OkOut,
 )
 from app.auth import current_user
 from app.db import get_session

@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import db, playlists
 from app.api.downloads import create_batch
-from app.api.schemas import DownloadIn, DownloadTrackIn
+from app.api.schemas.downloads import DownloadIn, DownloadTrackIn
 from app.jobs.downloads import update_item
 from app.matching.normalize import fingerprint
 from app.models import DownloadItem, Playlist, Track, User

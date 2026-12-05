@@ -11,7 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import history, playback_queue, plays, recent
-from app.api.schemas import DislikeIn, DislikeOut, OkOut, PlayEventRejected, PlayEventsIn, PlayEventsOut, RemovedOut
+from app.api.schemas.common import OkOut, RemovedOut
+from app.api.schemas.listening import DislikeIn, DislikeOut, PlayEventRejected, PlayEventsIn, PlayEventsOut
 from app.auth import current_user
 from app.db import get_session
 from app.imports import core

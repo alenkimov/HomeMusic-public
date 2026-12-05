@@ -7,7 +7,7 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playback_queue as queue
-from app.api.schemas import CountOut, OkOut
+from app.api.schemas.common import CountOut, OkOut
 from app.auth import current_user
 from app.db import get_session
 from app.models import User

@@ -6,17 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.downloads import create_batch
-from app.api.schemas import (
-    DownloadIn,
-    OkOut,
-    PlayEventsOut,
-    SmartAddOut,
-    SmartNextIn,
-    SmartOut,
-    SmartRecOut,
-    SmartStartIn,
-    SmartTrackIn,
-)
+from app.api.schemas.common import OkOut
+from app.api.schemas.downloads import DownloadIn
+from app.api.schemas.listening import PlayEventsOut
+from app.api.schemas.smart_shuffle import SmartAddOut, SmartNextIn, SmartOut, SmartRecOut, SmartStartIn, SmartTrackIn
 from app.api.wave import track_outs
 from app.auth import current_user, user_navidrome
 from app.db import get_session

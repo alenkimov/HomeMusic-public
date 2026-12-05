@@ -16,7 +16,8 @@ from app import artist_pages, covers
 from app.api.library import _after_edit, read_cover_upload, save_album_cover
 from app.api.medialib import _in_catalog
 from app.api.progress import progress_stream
-from app.api.schemas import AlbumEditionIn, AlbumEditionOut, AlbumEditionTrackOut, LibAlbumOut, NamesakeIn, NamesakeOut
+from app.api.schemas.catalog import NamesakeIn, NamesakeOut
+from app.api.schemas.library import AlbumEditionIn, AlbumEditionOut, AlbumEditionTrackOut, LibAlbumOut
 from app.auth import current_user
 from app.catalog import (
     artist_page,

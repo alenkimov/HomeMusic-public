@@ -11,7 +11,8 @@ from sqlalchemy import and_, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import listen, playlists
-from app.api.schemas import (
+from app.api.schemas.common import QueuedOut, RemovedOut
+from app.api.schemas.downloads import (
     DownloadBatchOut,
     DownloadGroupIn,
     DownloadGroupOut,
@@ -20,8 +21,6 @@ from app.api.schemas import (
     DownloadLinkIn,
     DownloadsOverviewOut,
     DownloadTrackIn,
-    QueuedOut,
-    RemovedOut,
     RetryIn,
 )
 from app.auth import current_user

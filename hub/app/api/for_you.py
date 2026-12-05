@@ -15,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import for_you, stats
 from app.api.mixes import _building, mix_out, settings_out
-from app.api.schemas import ForYouItem, ForYouMixOut, ForYouOut, ForYouWeeklyOut, OkOut, WeeklyIssueOut
+from app.api.schemas.common import OkOut
+from app.api.schemas.listening import ForYouItem, ForYouMixOut, ForYouOut, ForYouWeeklyOut, WeeklyIssueOut
 from app.auth import current_user
 from app.db import get_session
 from app.library.cards import tracks_out

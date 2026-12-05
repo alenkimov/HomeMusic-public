@@ -40,7 +40,7 @@ from starlette.background import BackgroundTask
 
 from app import guard, listen, playlists
 from app.api.downloads import create_batch
-from app.api.schemas import DownloadIn
+from app.api.schemas.downloads import DownloadIn
 from app.catalog import artist_page, lookup, release_records
 from app.catalog.identity import same_recording
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack, split_ref

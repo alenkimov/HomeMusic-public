@@ -13,7 +13,8 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import HealthOut, HealthProvidersOut, HitmozHealthOut, OkOut
+from app.api.schemas.common import OkOut
+from app.api.schemas.health import HealthOut, HealthProvidersOut, HitmozHealthOut
 from app.auth import COOKIE, admin_user, current_user
 from app.config import get_settings
 from app.db import get_session

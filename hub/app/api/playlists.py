@@ -12,9 +12,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
-from app.api.schemas import (
-    OkOut,
-    PlaylistAddIn,
+from app.api.schemas.common import OkOut
+from app.api.schemas.medialib import PlaylistAddIn, PlaylistPageOut
+from app.api.schemas.playlists import (
     PlaylistCreateIn,
     PlaylistMembershipIn,
     PlaylistMembershipManyIn,
@@ -22,7 +22,6 @@ from app.api.schemas import (
     PlaylistOfSongsOut,
     PlaylistOut,
     PlaylistOwnerOut,
-    PlaylistPageOut,
     PlaylistRemoveIn,
     PlaylistRenameIn,
     PlaylistSongsIn,

@@ -2,16 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import accounts, auth, guard, mailer
-from app.api.schemas import (
-    AuthOptionsOut,
-    EmailCodeIn,
-    EmailCodeOut,
-    EmailRegisterIn,
-    LoginIn,
-    MeOut,
-    OkOut,
-    RegisterIn,
-)
+from app.api.schemas.auth import AuthOptionsOut, EmailCodeIn, EmailCodeOut, EmailRegisterIn, LoginIn, MeOut, RegisterIn
+from app.api.schemas.common import OkOut
 from app.config import get_settings
 from app.db import get_session
 from app.mixes.sources import lastfm_configured

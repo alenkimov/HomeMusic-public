@@ -20,21 +20,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import listen, playlists, releases
 from app.api.library import track_out
 from app.api.progress import progress_stream
-from app.api.schemas import (
+from app.api.schemas.auth import SearchHistoryOut, SearchRecentIn, SearchRecentOut
+from app.api.schemas.catalog import (
     CatalogPlaylistOut,
     CoverOptionOut,
     CoverSearchOut,
-    OkOut,
     ProviderSearchOut,
     SearchArtistOut,
-    SearchHistoryOut,
     SearchMineOut,
     SearchOut,
-    SearchRecentIn,
-    SearchRecentOut,
     SearchTrackOut,
     SearchTracksOut,
 )
+from app.api.schemas.common import OkOut
 from app.auth import current_user
 from app.catalog import lookup, merged_records, profiles, release_matches, release_records
 from app.catalog.asking import EmitProgress

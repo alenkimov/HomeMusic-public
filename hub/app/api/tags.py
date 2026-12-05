@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import tags
-from app.api.schemas import OkOut
+from app.api.schemas.common import OkOut
 from app.auth import current_user
 from app.db import get_session
 from app.made import Made

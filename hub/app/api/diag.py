@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import timings as t
 from app import version
 from app.ai import llm
-from app.api.schemas import QueuedOut
+from app.api.schemas.common import QueuedOut
 from app.catalog import release_matches as rm
 from app.catalog import release_records
 from app.catalog.identity import recording_evidence

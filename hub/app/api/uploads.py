@@ -15,9 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
 from app import tags as track_tags
-from app.api.schemas import (
+from app.api.schemas.common import OkOut
+from app.api.schemas.uploads import (
     CoverInfoOut,
-    OkOut,
     UploadCommitIn,
     UploadCommitOut,
     UploadMatch,

@@ -17,7 +17,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers, playlists
-from app.api.schemas import (
+from app.api.schemas.catalog import DownloadStepsOut, FileEventOut, TrackFileOut, TrackFilesOut
+from app.api.schemas.common import OkOut
+from app.api.schemas.library import (
     AlbumArtistsIn,
     AlbumArtistsOut,
     AlbumCreateIn,
@@ -27,12 +29,8 @@ from app.api.schemas import (
     AlbumPatchIn,
     AlbumRenameIn,
     ArtistShownOut,
-    DownloadStepsOut,
-    FileEventOut,
-    FileRowOut,
     LibAlbumOut,
     LibTrackOut,
-    OkOut,
     StarIn,
     StarredOut,
     TrackAlbumChoice,
@@ -41,8 +39,6 @@ from app.api.schemas import (
     TrackArtistsIn,
     TrackArtistsOut,
     TrackEditOut,
-    TrackFileOut,
-    TrackFilesOut,
     TrackPatchIn,
     TracksDeleteIn,
     TracksDeleteOut,
@@ -52,6 +48,7 @@ from app.api.schemas import (
     VersionOut,
     VersionsOut,
 )
+from app.api.schemas.medialib import FileRowOut
 from app.auth import current_user, user_navidrome
 from app.catalog import registry, release_links
 from app.catalog.models import CatalogAlbum, split_ref

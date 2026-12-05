@@ -13,7 +13,7 @@ from sqlalchemy import select
 from starlette.background import BackgroundTask
 
 from app import activity, listen
-from app.api.schemas import ListenOut, ListenPrefetchIn, ListenPrefetchOut
+from app.api.schemas.downloads import ListenOut, ListenPrefetchIn, ListenPrefetchOut
 from app.auth import current_user
 from app.config import get_settings
 from app.db import session_scope

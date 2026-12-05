@@ -5,7 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import PlayEventsOut, WaveNextIn, WaveOut, WaveReserveIn, WaveStartIn, WaveTrackOut
+from app.api.schemas.listening import PlayEventsOut
+from app.api.schemas.wave import WaveNextIn, WaveOut, WaveReserveIn, WaveStartIn, WaveTrackOut
 from app.auth import current_user
 from app.db import get_session
 from app.library.owned import annotate_tracks

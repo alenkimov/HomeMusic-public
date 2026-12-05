@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import releases, timings
-from app.api.schemas import OkOut
+from app.api.schemas.common import OkOut
 from app.auth import current_user
 from app.db import get_session
 from app.events import bus

@@ -12,7 +12,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import OkOut, QueuedOut
+from app.api.schemas.common import OkOut, QueuedOut
 from app.auth import current_user
 from app.catalog.asking import SourceState
 from app.catalog.models import CATALOGS

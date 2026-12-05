@@ -16,7 +16,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import integrations, security
-from app.api.schemas import OkOut
+from app.api.schemas.common import OkOut
 from app.auth import admin_user, current_user
 from app.catalog import spotify_session
 from app.catalog.spotify import resource

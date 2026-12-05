@@ -13,7 +13,7 @@ from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import accounts
-from app.api.schemas import (
+from app.api.schemas.admin import (
     AdminDownloadOut,
     AdminUserDetailOut,
     AdminUserOut,
@@ -22,8 +22,8 @@ from app.api.schemas import (
     AiUsageOut,
     InviteIn,
     InviteOut,
-    OkOut,
 )
+from app.api.schemas.common import OkOut
 from app.auth import admin_user, user_navidrome
 from app.db import get_session
 from app.jobs.downloads import item_ref

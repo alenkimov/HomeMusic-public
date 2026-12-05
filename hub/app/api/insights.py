@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import (
+from app.api.schemas.insights import (
     InsightsListeningOut,
     InsightsMapOut,
     InsightsMatrixOut,
