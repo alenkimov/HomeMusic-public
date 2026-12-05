@@ -851,7 +851,7 @@ async def test_import_checks_title_evidence_before_reusing_a_match(env, monkeypa
 
 async def test_import_preview_does_not_reuse_local_file_with_another_isrc(env):
     from app.db import session_scope
-    from app.imports.core import store_snapshot
+    from app.imports.import_fetch import store_snapshot
     from app.imports.resolve import resolve_track
     from app.imports.sources.base import SnapCollection, SnapItem, Snapshot
     from app.models.imports import Import, ImportItem

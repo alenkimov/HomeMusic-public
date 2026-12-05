@@ -28,7 +28,8 @@ from app.catalog.models import split_ref
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
-from app.imports.core import display_title, reconcile_filed
+from app.imports.core import reconcile_filed
+from app.imports.import_state import display_title
 from app.jobs.download_items import item_links, item_out, item_ref
 from app.jobs.nd_scan import create_items
 from app.jobs.queue import enqueue, notify

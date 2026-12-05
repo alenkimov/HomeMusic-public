@@ -7,7 +7,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 
 from app.db import session_scope
-from app.imports import core
+from app.imports import import_state
 from app.models.base import utcnow
 from app.models.imports import Import
 from app.models.system import Job
@@ -38,8 +38,8 @@ async def test_a_reading_past_its_limit_fails(env, monkeypatch):
     async def slow(imp):
         await asyncio.sleep(5)
 
-    monkeypatch.setattr(core, "fetch_snapshot", slow)
-    monkeypatch.setattr(core, "FETCH_LIMIT_S", 0.05)
+    monkeypatch.setattr("app.imports.import_fetch.fetch_snapshot", slow)
+    monkeypatch.setattr("app.imports.import_fetch.FETCH_LIMIT_S", 0.05)
     c = env["client"]
     imp = (await c.post("/api/imports", json={"method": "profile", "url": "https://music.yandex.ru/users/ivan/playlists/3"})).json()
     await run_imports()
@@ -57,7 +57,7 @@ async def test_what_failed_before_it_began_leaves(env):
         ids = (old.id, fresh.id, began.id)
         await s.execute(update(Import).where(Import.id.in_((old.id, began.id))).values(
             updated_at=utcnow() - timedelta(hours=1)))
-    assert await core.drop_failed_attempts() == 1
+    assert await import_state.drop_failed_attempts() == 1
     async with session_scope() as s:
         left = set(await s.scalars(select(Import.id).where(Import.id.in_(ids))))
     assert left == {ids[1], ids[2]}  # a fresh one is still shown; one that began keeps what it did

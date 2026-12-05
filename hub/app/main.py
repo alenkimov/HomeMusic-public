@@ -28,7 +28,8 @@ from app.for_you import loop as for_you_loop
 from app.genres import loop as genres_loop
 from app.housekeeping import scheduler_loop
 from app.imports import core as imports_core
-from app.imports.core import recovery_loop, resume_orphaned
+from app.imports import import_create, import_fetch
+from app.imports.import_state import recovery_loop, resume_orphaned
 from app.jobs import artists as artist_jobs
 from app.jobs import download_covers, downloads, nd_scan
 from app.jobs.download_covers import owe_missing_covers
@@ -57,8 +58,9 @@ from app.watchdog import watchdog
 log = logging.getLogger("app")
 
 # the modules whose jobs the workers do: importing one registers its handlers (`app.jobs.queue.handler`)
-JOB_MODULES = (backup_restore, backup_service, discography_pages, probes, imports_core, artist_jobs, downloads,
-               download_covers, nd_scan, mixes_core, discover, playlists_mirror, lyric_sources, recordings, spotify_isrc)
+JOB_MODULES = (backup_restore, backup_service, discography_pages, probes, imports_core, import_create, import_fetch,
+               artist_jobs, downloads, download_covers, nd_scan, mixes_core, discover, playlists_mirror, lyric_sources,
+               recordings, spotify_isrc)
 
 
 @asynccontextmanager

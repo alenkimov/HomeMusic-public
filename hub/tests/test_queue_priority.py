@@ -46,7 +46,7 @@ async def test_user_work_goes_before_older_background_work(db):
 
 
 async def test_a_transfers_likes_go_before_its_queued_downloads(db):
-    from app.imports.core import enqueue_once
+    from app.imports.import_state import enqueue_once
 
     for _ in range(2):
         await _add("download_item", queue.PRIORITY_IMPORT)
@@ -215,7 +215,7 @@ async def test_worker_keeps_going_when_it_cannot_save_a_result(db, monkeypatch):
 
 
 async def test_only_transfers_with_a_broken_job_chain_are_resumed(db):
-    from app.imports.core import resume_orphaned
+    from app.imports.import_state import resume_orphaned
     from app.models.accounts import User
     from app.models.imports import Import
 

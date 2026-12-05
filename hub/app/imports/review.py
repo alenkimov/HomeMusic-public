@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import playlists
 from app.catalog.models import CatalogTrack
 from app.favorites_liked import project_liked
-from app.imports.core import PLAYLIST_UPDATE_LOCK, enqueue_once
+from app.imports.import_state import PLAYLIST_UPDATE_LOCK, enqueue_once
 from app.imports.resolve import Resolution, _remember, track_query
 from app.imports.row_tracks import user_rows
 from app.library import catalog_tracks, tracks

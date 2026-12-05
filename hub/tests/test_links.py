@@ -40,7 +40,7 @@ async def test_ids_come_from_imports_and_the_source_map_and_stay(client):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.imports import core
+    from app.imports import import_state
     from app.models.accounts import User
     from app.models.imports import Import, ImportCollection, ImportItem, SourceMap
     from app.models.library import TrackLink
@@ -88,7 +88,7 @@ async def test_ids_come_from_imports_and_the_source_map_and_stay(client):
     # the import goes, the ids stay
     async with session_scope() as s:
         await s.execute(TrackLink.__table__.delete())
-        await core.remove(s, await s.get(Import, import_id))
+        await import_state.remove(s, await s.get(Import, import_id))
     r = (await client.get("/api/links", params={"nd_song_id": "a"})).json()
     assert [x["service"] for x in r["links"]][:2] == ["spotify", "yandex"]
 

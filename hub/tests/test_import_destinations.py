@@ -49,7 +49,7 @@ async def test_pause_holds_matching_and_preserves_the_download_queue(env, monkey
     from sqlalchemy import update
 
     from app.db import session_scope
-    from app.imports import core
+    from app.imports import core, import_state
     from app.jobs import queue
     from app.models.base import utcnow
     from app.models.downloads import DownloadItem
@@ -80,7 +80,7 @@ async def test_pause_holds_matching_and_preserves_the_download_queue(env, monkey
     assert not await jobs("download_item")
     assert await queue._claim("matching", imports=True) is None
     assert await queue._next_wakeup_in(imports=True) == 30.0
-    assert await core.resume_orphaned() == 0
+    assert await import_state.resume_orphaned() == 0
     assert (await client.get(url)).json()["has_token"]
     assert (await client.post(f"{url}/sync")).status_code == 409
 

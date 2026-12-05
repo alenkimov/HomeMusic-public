@@ -20,7 +20,7 @@ from app.api.schemas.imports import (
 from app.auth import current_user
 from app.db import get_session
 from app.events import bus
-from app.imports import apply, core
+from app.imports import apply, core, import_create, import_state
 from app.imports.schemas import ImportOut
 from app.imports.sources.base import SourceError
 from app.jobs.download_items import IN_WORK
@@ -48,7 +48,7 @@ async def _own(s: AsyncSession, user: User, import_id: int, *, lock: bool = Fals
 @router.get("", response_model=list[ImportOut])
 async def list_imports(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     rows = (await s.execute(select(Import).where(Import.user_id == user.id).order_by(Import.id.desc()))).scalars()
-    return [await core.import_out(s, imp) for imp in rows]
+    return [await import_state.import_out(s, imp) for imp in rows]
 
 
 class ImportAccountOut(Schema):
@@ -80,12 +80,12 @@ async def disconnect_vk(connection_id: int, user: User = Depends(current_user),
 async def create(body: ImportIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
     try:
-        imp = await core.create(s, user.id, source=body.source, method=body.method, token=body.token, url=body.url,
+        imp = await import_create.create(s, user.id, source=body.source, method=body.method, token=body.token, url=body.url,
                                 login=body.login, password=body.password, connection_id=body.connection_id)
     except SourceError as e:
         raise HTTPException(400, str(e)) from e
     await s.flush()
-    out = await core.import_out(s, imp)
+    out = await import_state.import_out(s, imp)
     await s.commit()
     notify()
     return out
@@ -94,7 +94,7 @@ async def create(body: ImportIn, user: User = Depends(current_user),
 @router.get("/{import_id}", response_model=ImportOut)
 async def get(import_id: int, user: User = Depends(current_user),
               s: AsyncSession = Depends(get_session, scope="function")):
-    return await core.import_out(s, await _own(s, user, import_id))
+    return await import_state.import_out(s, await _own(s, user, import_id))
 
 
 @router.get("/{import_id}/activity", response_model=ImportActivityOut)
@@ -132,14 +132,14 @@ async def answer_auth(import_id: int, body: ImportAuthIn, user: User = Depends(c
     """The code VK sent, or what its captcha answered: the sign-in goes on with it."""
     imp = await _own(s, user, import_id)
     try:
-        await core.answer_auth(s, imp, code=body.code, captcha=body.captcha)
+        await import_create.answer_auth(s, imp, code=body.code, captcha=body.captcha)
     except SourceError as e:
         raise HTTPException(409, str(e)) from e
     await s.flush()
-    out = await core.import_out(s, imp)
+    out = await import_state.import_out(s, imp)
     await s.commit()
     notify()
-    core.publish(imp)
+    import_state.publish(imp)
     return out
 
 
@@ -168,7 +168,7 @@ async def items(import_id: int, collection_id: int | None = None, status: str | 
     dls = {d.id: d for d in (await s.execute(select(DownloadItem).where(DownloadItem.id.in_(dl_ids)))).scalars()} \
         if dl_ids else {}
     return ImportItemsOut(total=total, items=[
-        core.item_out(it, kind, songs.get(it.track_id), dls.get(it.download_item_id)) for it, kind in rows])
+        import_state.item_out(it, kind, songs.get(it.track_id), dls.get(it.download_item_id)) for it, kind in rows])
 
 
 @router.post("/{import_id}/start", response_model=ImportOut)
@@ -183,10 +183,10 @@ async def start(import_id: int, body: ImportStartIn, user: User = Depends(curren
     except PermanentError as e:
         raise HTTPException(409, str(e)) from e
     await s.flush()
-    out = await core.import_out(s, imp)
+    out = await import_state.import_out(s, imp)
     await s.commit()
     notify()
-    core.publish(imp)
+    import_state.publish(imp)
     return out
 
 
@@ -199,7 +199,7 @@ async def download_all(import_id: int, user: User = Depends(current_user),
         raise HTTPException(409, "Импорт ещё не запущен")
     await core.download_all(s, imp)
     await s.flush()
-    out = await core.import_out(s, imp)
+    out = await import_state.import_out(s, imp)
     await s.commit()
     notify()
     return out
@@ -212,16 +212,16 @@ async def sync(import_id: int, user: User = Depends(current_user),
     imp = await _own(s, user, import_id, lock=True)
     if imp.status == "paused":
         raise HTTPException(409, "Сначала продолжите перенос")
-    if imp.status in core.ACTIVE:
+    if imp.status in import_state.ACTIVE:
         raise HTTPException(409, "Импорт ещё идёт")
     if imp.started_at is None:
         raise HTTPException(409, "Импорт ещё не запущен")
     if imp.method not in ("profile", "link") and not await integrations.import_connection(s, imp):
         raise HTTPException(409, "Вход в сервис удалён — начните новый перенос")
     imp.status = "fetching"
-    await enqueue(s, "import_fetch", {"import_id": imp.id}, priority=core.PRIORITY_ASKED)
+    await enqueue(s, "import_fetch", {"import_id": imp.id}, priority=import_state.PRIORITY_ASKED)
     await s.flush()
-    out = await core.import_out(s, imp)
+    out = await import_state.import_out(s, imp)
     await s.commit()
     notify()
     return out
@@ -233,14 +233,14 @@ async def set_paused(import_id: int, paused: bool = Body(embed=True), user: User
     """Hold or release queued transfer work. Claimed downloads can finish."""
     imp = await _own(s, user, import_id, lock=True)
     try:
-        await core.set_paused(s, imp, paused)
+        await import_state.set_paused(s, imp, paused)
     except PermanentError as e:
         raise HTTPException(409, str(e)) from e
     await s.flush()
-    out = await core.import_out(s, imp)
+    out = await import_state.import_out(s, imp)
     await s.commit()
     notify()
-    core.publish(imp)
+    import_state.publish(imp)
     return out
 
 
@@ -248,7 +248,7 @@ async def set_paused(import_id: int, paused: bool = Body(embed=True), user: User
 async def remove(import_id: int, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Forget the import (and its sign-in). The music, the ♥ and the playlists it made stay."""
-    await core.remove(s, await _own(s, user, import_id, lock=True))
+    await import_state.remove(s, await _own(s, user, import_id, lock=True))
     await s.commit()
     bus.publish(user.id, "library", {"kind": "changed", "album_id": None})
     return OkOut()
