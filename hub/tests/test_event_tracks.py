@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app import db, stats
 from app.catalog.models import CatalogTrack
-from app.library import tracks as registry
+from app.library import catalog_tracks
 from app.models import PlayEvent, TrackFile, User, utcnow
 from app.plays import attach_tracks
 from app.security import encrypt
@@ -56,7 +56,7 @@ async def test_a_catalog_listen_becomes_the_tracks_history_once_the_hub_keeps_th
         s.add(listen(user_id, 1, ref="dz:7"))
         await s.flush()
         assert await attach_tracks(s, user_id) == 0  # a catalog track the Hub has not kept: no track to name
-        track = await registry.of_catalog(s, CatalogTrack(ref="dz:7", source="dz", id="7", title="Песня",
+        track = await catalog_tracks.of_catalog(s, CatalogTrack(ref="dz:7", source="dz", id="7", title="Песня",
                                                           artist="Кто-то"), user_id=user_id)
         assert await attach_tracks(s) == 1
         assert (await s.execute(select(PlayEvent.track_id))).scalars().all() == [track.id]

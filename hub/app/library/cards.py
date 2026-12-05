@@ -29,6 +29,7 @@ from app.db import session_scope
 from app.events import bus
 from app.library import artists as artist_names
 from app.library import songs as library_songs
+from app.library import versions
 from app.library.owned import put_right, with_cover_fallbacks, with_files
 from app.library.schemas import NdSongOut
 from app.models import CatalogCache, ImportItem, Track, TrackCard, TrackFile, User, utcnow
@@ -107,7 +108,6 @@ async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     await with_artist_links(s, [(song, rows.get(song.nd_song_id)) for song in out])
     await with_files(s, out)
     await with_cover_fallbacks(s, [(o, rows[o.nd_song_id]) for o in out if o.nd_song_id in rows])
-    from app.library import versions
 
     await versions.mark(s, out)  # how many recordings the song of each has
     return out

@@ -10,7 +10,7 @@ from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.yandex_catalog import album_of
 from app.db import session_scope
 from app.jobs.downloads import query_from_track
-from app.library import tracks, versions
+from app.library import catalog_tracks, versions
 from app.models import CatalogCorrection
 from app.providers.base import Candidate, TrackQuery
 from tests.test_flow import env as env
@@ -68,9 +68,9 @@ async def test_external_tracklist_patches_only_the_remix_slot_and_pins_the_recor
         saved = await s.scalar(select(CatalogCorrection))
         assert saved.before == "Wanderlust"
 
-        original = await tracks.of_catalog(s, spotify.tracks[1])
-        remix = await tracks.of_catalog(s, spotify.tracks[3])
-        confirmed_source = await tracks.of_catalog(s, yandex.tracks[3])
+        original = await catalog_tracks.of_catalog(s, spotify.tracks[1])
+        remix = await catalog_tracks.of_catalog(s, spotify.tracks[3])
+        confirmed_source = await catalog_tracks.of_catalog(s, yandex.tracks[3])
         await versions.link(s, None, original, remix)
         assert await versions.counts(s, [confirmed_source.id]) == {confirmed_source.id: 2}
         assert await versions.card(s, confirmed_source) == await versions.card(s, remix)

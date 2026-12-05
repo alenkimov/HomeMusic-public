@@ -24,6 +24,7 @@ from app.catalog.models import CATALOGS, CatalogTrack, split_ref
 from app.db import session_scope
 from app.events import bus
 from app.library import artists, presence
+from app.library import tracks as registry
 from app.library.navidrome import SubsonicError
 from app.models import (
     Album,
@@ -347,7 +348,6 @@ async def name_track(s: AsyncSession, target: FavoriteTarget) -> None:
     song it has; given those — the Hub's id, if the Hub knows the track."""
     from fastapi import HTTPException
 
-    from app.library import tracks as registry
 
     if target.track_id:
         names = await registry.names_of(s, target.track_id)
@@ -537,7 +537,7 @@ async def _liked_track(s: AsyncSession, user_id: int, ref: str | None, nd_id: st
                        data: dict[str, Any] | None) -> int | None:
     """The track a like names: by the Navidrome song of its file, else by its catalog ref — made of what the like
     itself says of the song if the Hub has not met it (a like of a catalog track is a track with no file yet)."""
-    from app.library import tracks as registry
+    from app.library import catalog_tracks
 
     if nd_id:
         track_id = (await s.execute(select(TrackFile.track_id).where(TrackFile.nd_song_id == nd_id).limit(1))
@@ -559,7 +559,7 @@ async def _liked_track(s: AsyncSession, user_id: int, ref: str | None, nd_id: st
     duration = data.get("duration_s") or data.get("duration")
     # a like that says nothing of the song (an old one) is still a like: the track is named by its ref until the
     # catalog is asked
-    return (await registry.of_catalog(s, CatalogTrack(
+    return (await catalog_tracks.of_catalog(s, CatalogTrack(
         ref=ref, source=src, id=ident, title=str(data.get("title") or ref), artist=str(data.get("artist") or ""),
         album_title=data.get("album_title"), duration_s=int(duration) if isinstance(duration, (int, float)) else None,
         artist_ref=data.get("artist_ref"), album_ref=data.get("album_ref"), cover_url=data.get("cover_url"),

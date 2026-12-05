@@ -22,7 +22,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library import album_names, artists, editor, tagger
-from app.library.artwork import album_cover_url
+from app.library.artwork import album_cover_url, track_cover_url
 from app.library.credits import line_of, main_count
 from app.library.files import main_of
 from app.library.layout import library_abs
@@ -148,10 +148,6 @@ async def history(s: AsyncSession, track_id: int, limit: int = 30) -> list[EditO
     return [EditOut(id=e.id, by=who, at=e.created_at, changes=e.changes_json) for e, who in rows]
 
 
-def cover_url(track: Track) -> str | None:
-    return f"/api/library/tracks/{track.id}/cover?v={track.cover_key}" if track.cover_key else None
-
-
 ARTIST_FIXED = ("Исполнитель из каталога — здесь его не переименовать. Чтобы он назывался иначе, переименуйте "
                 "самого исполнителя на его странице")
 
@@ -182,7 +178,7 @@ async def info(s: AsyncSession, track: Track) -> dict[str, Any]:
         "from_catalog": from_catalog(track),
         "last_by": last[1] if last else None, "last_at": last[0].created_at if last else None,
         "own_cover": track.cover_key is not None,
-        "cover_url": cover_url(track) or (album_cover_url(album) if album else None)
+        "cover_url": track_cover_url(track) or (album_cover_url(album) if album else None)
                      or cat.get("cover_url") or cat.get("cover_small_url"),
         "album_id": album.id if album is not None else None, "album_title": album.title if album is not None else None,
         "has_file": await main_of(s, track.id) is not None,

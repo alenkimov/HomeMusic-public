@@ -32,16 +32,16 @@ def cat(n: int, artist: str = "Кино", title: str = "", **kw) -> CatalogTrack
 
 
 async def test_a_catalog_track_becomes_a_track_once(s):
-    from app.library import tracks
+    from app.library import catalog_tracks, tracks
 
-    a = await tracks.of_catalog(s, cat(1), user_id=1)
-    again = await tracks.of_catalog(s, cat(1))
+    a = await catalog_tracks.of_catalog(s, cat(1), user_id=1)
+    again = await catalog_tracks.of_catalog(s, cat(1))
     assert a.id == again.id and a.ref == "dz:1" and a.catalog["cover_url"] == "https://cover/1.jpg"
     assert not await tracks.has_file(s, a.id) and a.nd_song_id is None
 
 
 async def test_an_uploaded_file_of_the_same_song_takes_the_catalog_name(s):
-    from app.library import tracks
+    from app.library import catalog_tracks, tracks
     from app.matching.normalize import fingerprint
 
     own = filed_track(path="a.mp3", nd_song_id="nd1", artist="Кино", title="Группа крови", duration_s=201,
@@ -51,18 +51,18 @@ async def test_an_uploaded_file_of_the_same_song_takes_the_catalog_name(s):
     s.add_all([own, other])
     await s.flush()
 
-    t = await tracks.of_catalog(s, cat(7, title="Группа крови"))
+    t = await catalog_tracks.of_catalog(s, cat(7, title="Группа крови"))
     assert t.id == own.id and t.ref == "dz:7" and await tracks.has_file(s, t.id)
 
 
 async def test_a_playlist_keeps_order_dates_and_tracks_without_files(s):
     from app import playlists
-    from app.library import tracks
+    from app.library import catalog_tracks
 
     filed = filed_track(path="x.mp3", nd_song_id="ndX", artist="Свой", title="Файл", duration_s=100, fingerprint="свой|файл")
     s.add(filed)
     await s.flush()
-    a, b, c = [(await tracks.of_catalog(s, cat(n))).id for n in (1, 2, 3)]
+    a, b, c = [(await catalog_tracks.of_catalog(s, cat(n))).id for n in (1, 2, 3)]
 
     p = await playlists.create(s, 1, "  Вечер  ")
     assert p.name == "Вечер"
@@ -82,9 +82,9 @@ async def test_a_playlist_keeps_order_dates_and_tracks_without_files(s):
 
 async def test_liked_is_a_playlist_and_a_like_goes_on_top(s):
     from app import playlists
-    from app.library import tracks
+    from app.library import catalog_tracks
 
-    a, b, c = [(await tracks.of_catalog(s, cat(n))).id for n in (1, 2, 3)]
+    a, b, c = [(await catalog_tracks.of_catalog(s, cat(n))).id for n in (1, 2, 3)]
     liked = await playlists.liked(s, 1)
     assert (await playlists.liked(s, 1)).id == liked.id and liked.kind == "liked"
     await playlists.add(s, liked, [a], first=True)

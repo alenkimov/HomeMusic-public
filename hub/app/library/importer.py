@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.library import acoustic, files, tagger
+from app.library import acoustic, album_names, files, tagger, titles
 from app.library.album_names import catalog_uid
 from app.library.files import kept, main_of, trash
 from app.library.layout import (
@@ -151,7 +151,6 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
 
 async def get_or_create_album(s: AsyncSession, spec: ImportSpec) -> Album:
     from app.catalog import registry, release_links, release_matches
-    from app.library import album_names, titles
 
     if spec.album_id:
         a = await s.get(Album, spec.album_id)

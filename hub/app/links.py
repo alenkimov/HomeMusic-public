@@ -23,6 +23,7 @@ from app.catalog.identity import matched_track
 from app.config import get_settings
 from app.library import files
 from app.library.tracks import dz_id
+from app.library.versions import label_of
 from app.matching.normalize import fingerprint
 from app.models import Track, TrackIsrc, TrackLink, utcnow
 from app.services import svc
@@ -88,8 +89,6 @@ def of_ids(ids: dict[str, str], urls: dict[str, str] | None = None, homemusic: s
 
 
 async def of_track(s: AsyncSession, track: Track) -> dict[str, Any]:
-    from app.library.versions import label_of
-
     spotify = await spotify_id(s, track=track)
     await collect(s, track.id)
     ids = dict((await s.execute(select(TrackLink.service, TrackLink.external_id)

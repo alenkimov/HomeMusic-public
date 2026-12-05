@@ -35,6 +35,7 @@ from app.catalog.cache import cached
 from app.catalog.models import CATALOGS, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
+from app.library import versions
 from app.matching.normalize import fingerprint, split_version, version_kind
 from app.mixes import embedder, sources
 from app.mixes.resolve import resolve_hits
@@ -406,7 +407,6 @@ async def link_library(cands: dict[str, Cand]) -> None:
                 nd[song].nd_song_id, nd[song].library_track_id = song, tid
         # a song goes into what plays by itself once: of its versions (app/library/versions.py) the preferred one
         # where it is among the candidates, else the first of them
-        from app.library import versions
 
         keys = list(cands)
         kept = {id(c) for c in await versions.once(s, [cands[k] for k in keys])}

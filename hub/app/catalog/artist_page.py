@@ -39,7 +39,7 @@ from app.catalog.schemas import ArtistPageOut, ArtistSourceOut
 from app.catalog.yandex import split_suffix
 from app.errors import http_error
 from app.jobs.queue import notify
-from app.library import artists, looks
+from app.library import artists, looks, versions
 from app.library.artists import fold
 from app.library.owned import annotate_albums, annotate_tracks
 from app.models import (
@@ -408,7 +408,6 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
 async def present_artist(s: AsyncSession, who: Any, page: ArtistAssembly, user_id: int) -> ArtistPageOut:
     """`page` as this listener sees it: ♥ and the library's copies, the library's own releases, the photo and the
     wide picture the listeners chose. Only the database is asked."""
-    from app.library import looks, versions
 
     profile = page.artist
     _, _, saved = await discographies.stored(s, who, with_tracks=False)

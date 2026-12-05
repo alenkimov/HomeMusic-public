@@ -86,10 +86,10 @@ async def run_daily() -> None:
 
         async with session_scope() as s:  # what was written down of the tracks stirred out with those files
             await trash.purge(s, cfg.library.trash_days)
-        from app.library import tracks as registry
+        from app.library import catalog_tracks
 
         async with session_scope() as s:  # tracks made before a track kept the catalog's record of it
-            await registry.fill_catalog(s, limit=200)
+            await catalog_tracks.fill_catalog(s, limit=200)
         from app.library import acoustic
 
         async with session_scope() as s:  # files that were there before a file kept the picture of its sound

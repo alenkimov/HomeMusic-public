@@ -10,7 +10,7 @@ stays. Only `feat.`, `ft.`, `featuring` and `prod.`, `prod. by`, `produced by`, 
 often a word of the name itself.
 
 A name a listener wrote by hand is never cleaned: it is what they meant. The tracks the library had before this are
-gone through once (`pending`, `apply` — a job), the files' tags with them.
+gone through once (`name_cleanup.pending`, `name_cleanup.apply` — a job), the files' tags with them.
 """
 
 from __future__ import annotations
@@ -18,12 +18,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.library.credits import split_artists
-from app.matching.normalize import fingerprint
-from app.models import Album, Edit, Track
 
 _GUEST = r"(?:feat\.?|ft\.?|featuring)"
 _PROD = r"(?:prod\.?(?:\s+by)?|produced\s+by|прод\.?)"
@@ -139,84 +134,3 @@ def put_right(o: Any) -> None:
             o.artist_refs = [*refs, *([None] * (len(o.artists) - len(refs)))]
 
 
-_AUDIO = re.compile(r"\.(?:mp3|m4a|flac|opus|ogg|wav|aac)$", re.IGNORECASE)
-
-
-def _of_file(title: str, artist: str) -> tuple[str, str]:
-    """A name that is a file's name — «Vaundy - 踊り子 Odoriko Dancer.mp3»: (the name, the artist) out of it."""
-    if not _AUDIO.search(title):
-        return title, artist
-    stem = _AUDIO.sub("", title).strip()
-    head, sep, rest = stem.partition(" - ")
-    if sep and not artist.strip() and head.strip() and rest.strip():
-        return rest.strip(), head.strip()
-    return stem, artist
-
-
-async def pending(s: AsyncSession) -> list[dict[str, Any]]:
-    """The library's tracks whose names carry a credit (or are a file's name): what each would be called, who would
-    be added to its artists, who made its beat. The names a listener put right by hand are not among them."""
-    out: list[dict[str, Any]] = []
-    for t in (await s.execute(select(Track).where(Track.renamed_at.is_(None)).order_by(Track.id))).scalars():
-        title, artist = _of_file(t.title, t.artist or "")
-        name, guests, producers = clean(title)
-        if name == t.title and artist == (t.artist or ""):
-            continue
-        line, _ = with_guests(artist, None, guests)
-        out.append({"track_id": t.id, "was": t.title, "title": name, "artist_was": t.artist, "artist": line,
-                    "producer": ", ".join(producers) or None})
-    return out
-
-
-async def pending_albums(s: AsyncSession) -> list[tuple[int, str, str]]:
-    """The library's albums whose names carry a credit («Superlove (feat. Oh Wonder)» of a single): (the album, its
-    name, the name it would have). Not one a listener named by hand."""
-
-    by_hand = set((await s.execute(select(Edit.target_id).where(
-        Edit.target_type == "album", Edit.user_id.is_not(None), Edit.changes_json.has_key("title")))).scalars())
-    out = []
-    for a in (await s.execute(select(Album).order_by(Album.id))).scalars():
-        name, _, _ = clean(a.title)
-        if name != a.title and a.id not in by_hand:
-            out.append((a.id, a.title, name))
-    return out
-
-
-async def apply(s: AsyncSession, user_id: int | None = None) -> int:
-    """Clean the names of the library's tracks (`pending`) and albums (`pending_albums`): the rows and the files'
-    tags, each change written down; the name each had stays one of its names (it is found by it). Returns how many
-    changed. It may be run again: what is clean already is left."""
-    from app.library import album_names, artists, editor
-
-    n = 0
-    for row in await pending(s):
-        t = await s.get(Track, row["track_id"])
-        if t is None:
-            continue
-        changes: dict[str, list[Any]] = {}
-        fields: dict[str, Any] = {}
-        if row["title"] != t.title:
-            changes["title"], fields["title"] = [t.title, row["title"]], row["title"]
-        if row["artist"] != t.artist:
-            changes["artist"], fields["artist"] = [t.artist, row["artist"]], row["artist"]
-        if row["producer"] and not t.producer:  # into the row and the file's tag with the names
-            changes["producer"] = [None, row["producer"]]
-            fields["producer"] = row["producer"]
-        if not fields:
-            continue
-        await editor.update_track(s, t, **fields)
-        t.fingerprint = fingerprint(t.artist, t.title)
-        if "artist" in fields:
-            await artists.credit_track(s, t)
-        if "title" in fields:
-            await artists.add_title(s, t, row["was"], "renamed")
-        s.add(Edit(target_type="track", target_id=t.id, user_id=user_id, changes_json=changes))
-        n += 1
-    for album_id, was, name in await pending_albums(s):
-        a = await s.get(Album, album_id)
-        await editor.update_album(s, a, title=name)
-        await album_names.renamed(s, a, was)
-        s.add(Edit(target_type="album", target_id=a.id, user_id=user_id, changes_json={"title": [was, name]}))
-        n += 1
-    await s.flush()
-    return n

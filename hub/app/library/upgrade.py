@@ -43,11 +43,12 @@ from app.covers import fetch_cover
 from app.db import session_scope
 from app.identity.recordings import SAME_AUDIO, Recording, compare
 from app.jobs.queue import enqueue as enqueue_job
-from app.library import acoustic, files, importer, quality, tagger
+from app.library import acoustic, files, importer, quality, tagger, versions
 from app.library.credits import split_artists
 from app.library.files import mains
 from app.library.importer import ImportSpec, import_file
 from app.library.layout import library_abs, lock_library, move_file
+from app.library.tracks import bind_refs, by_ref
 from app.models import DownloadBatch, DownloadItem, Track, TrackCover, TrackFile, TrackFileEvent, Upgrade, utcnow
 from app.providers.base import TrackQuery
 from app.tidy.recheck import request
@@ -263,7 +264,6 @@ async def adopt(s: AsyncSession, track: Track, meta: dict[str, Any]) -> None:
     from app.jobs.downloads import _parse_date
     from app.library import editor
     from app.library.importer import _write_cover_file, album_reldir, get_or_create_album
-    from app.library.tracks import bind_refs, by_ref
 
     released = _parse_date(meta.get("release_date"))
     single = meta.get("record_type") == "single"
@@ -416,7 +416,6 @@ async def other_version(s: AsyncSession, user_id: int, row: Upgrade) -> None:
     """Neither «it is that record» nor «another song»: the track is another recording of the song the catalog's
     record is. The track keeps its file and its names, and the two are versions of one song from now on
     (app/library/versions.py) — the catalog's record the preferred one, as the one the other was joined to."""
-    from app.library import versions
     from app.lyrics.service import track_for
 
     if row.kind != "identify":

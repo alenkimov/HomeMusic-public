@@ -59,7 +59,7 @@ async def test_the_library_is_gone_through_once(env):
 
     from app.db import session_scope
     from app.jobs.queue import enqueue
-    from app.library import tagger, titles
+    from app.library import name_cleanup, tagger
     from app.library.layout import library_abs
     from app.models import Track, TrackFile
 
@@ -70,7 +70,7 @@ async def test_the_library_is_gone_through_once(env):
         t.title = "Группа крови (feat. Гость) [prod. by Битмейкер]"  # as it came from somewhere, before this
         tid = t.id
     async with session_scope() as s:
-        (row,) = await titles.pending(s)
+        (row,) = await name_cleanup.pending(s)
         assert (row["was"], row["title"], row["artist"], row["producer"]) == ("Группа крови (feat. Гость) [prod. by Битмейкер]", "Группа крови", "Кино, Гость", "Битмейкер")
         await enqueue(s, "titles_clean", {"user_id": None})
     await drain_jobs()
@@ -80,7 +80,7 @@ async def test_the_library_is_gone_through_once(env):
         assert (t.title, t.artist, t.producer) == ("Группа крови", "Кино, Гость", "Битмейкер")
         tags = tagger.read_tag_fields(library_abs(f.path))
         assert (tags["title"], tags["artist"], tags.get("producer")) == ("Группа крови", "Кино, Гость", "Битмейкер"), tags
-        assert await titles.pending(s) == []
+        assert await name_cleanup.pending(s) == []
     hist = (await c.get(f"/api/library/tracks/{tid}/edits")).json()
     assert any(h["changes"].get("title") == ["Группа крови (feat. Гость) [prod. by Битмейкер]", "Группа крови"] for h in hist), hist
     info = (await c.get("/api/library/track-edit", params={"track_id": tid})).json()
@@ -92,7 +92,7 @@ async def test_the_library_is_gone_through_once(env):
     r = await c.patch(f"/api/library/tracks/{tid}", json={"title": "Группа крови (feat. Гость)"})
     assert r.status_code == 200, r.text
     async with session_scope() as s:
-        assert await titles.pending(s) == []
+        assert await name_cleanup.pending(s) == []
 
 
 
@@ -102,7 +102,7 @@ async def test_an_album_s_name_is_cleaned_too_and_a_file_s_name_is_read(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.library import album_names, titles
+    from app.library import album_names, name_cleanup
     from app.models import Album, Track, TrackFile
 
     c = env["client"]
@@ -114,9 +114,9 @@ async def test_an_album_s_name_is_cleaned_too_and_a_file_s_name_is_read(env):
         t.title, t.artist = "Vaundy - 踊り子 Odoriko Dancer.mp3", ""
         tid, aid = t.id, a.id
     async with session_scope() as s:
-        await titles.apply(s)
+        await name_cleanup.apply(s)
     async with session_scope() as s:
         a, t = await s.get(Album, aid), await s.get(Track, tid)
         assert (a.title, t.title, t.artist) == ("Superlove", "踊り子 Odoriko Dancer", "Vaundy")
         assert "Superlove (feat. Oh Wonder)" in [n.name for n in (await album_names.listed(s, [aid]))[aid]]
-        assert await titles.pending_albums(s) == []
+        assert await name_cleanup.pending_albums(s) == []

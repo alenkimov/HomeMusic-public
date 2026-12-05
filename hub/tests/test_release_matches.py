@@ -7,7 +7,7 @@ from app.catalog import artist_page, merged_records, release_matches, release_re
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.db import dispose, session_scope
 from app.library import album_names, artists, song_search
-from app.library.tracks import of_catalog
+from app.library.catalog_tracks import of_catalog
 from app.matching import versions
 from app.models import Album
 from tests.test_flow import env as env

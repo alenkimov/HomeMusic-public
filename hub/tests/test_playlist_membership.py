@@ -68,10 +68,10 @@ async def new_playlist(c, name: str) -> str:
 async def catalog_track(n: int, title: str) -> int:
     """A track the Hub knows from the catalog and has no file of."""
     from app.db import session_scope
-    from app.library import tracks
+    from app.library import catalog_tracks
 
     async with session_scope() as s:
-        return (await tracks.of_catalog(s, CatalogTrack(
+        return (await catalog_tracks.of_catalog(s, CatalogTrack(
             ref=f"dz:{n}", source="dz", id=str(n), title=title, artist="Ноунейм", duration_s=180,
             cover_url=f"https://cover/{n}.jpg", album_title="Альбом"))).id
 

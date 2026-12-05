@@ -27,8 +27,9 @@ from app.jobs.queue import enqueue, handler
 from app.library import acoustic, recording_checks, version_tail
 from app.library import artists as artists_
 from app.library import files as library_files
-from app.library.artwork import album_cover_url
+from app.library.artwork import album_cover_url, track_cover_url
 from app.library.layout import lock_library
+from app.library.versions import manually_separated
 from app.lyrics import parse
 from app.lyrics.providers import TITLES as SOURCES
 from app.matching.normalize import has_cyrillic
@@ -71,11 +72,10 @@ PRIORITY = -5  # the Hub's own work: never in the way of a listener's
 
 
 def _track_cover(t: Track, albums: dict[int, Album]) -> str | None:
-    from app.library.edits import cover_url
 
     album = albums.get(t.album_id or 0)
     cat = t.catalog or {}
-    return cover_url(t) or (album_cover_url(album) if album else None) or cat.get("cover_small_url") or cat.get("cover_url")
+    return track_cover_url(t) or (album_cover_url(album) if album else None) or cat.get("cover_small_url") or cat.get("cover_url")
 
 
 def _track_show(t: Track, albums: dict[int, Album], **more: Any) -> dict[str, Any]:
@@ -438,7 +438,6 @@ def _version_show(t: Track, of: Track, label: str, albums: dict[int, Album]) -> 
 async def _versions(s: AsyncSession, budget: ai.Budget | None, track_id: int | None = None) -> int:
     """Tracks of one artist whose names are one song's: what the name says is the version (by rule); a name that
     is the other's with words a rule does not know (the AI, where it may ask)."""
-    from app.library.versions import manually_separated
 
     if track_id is None:
         first = await _first_artist(s)

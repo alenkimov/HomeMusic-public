@@ -10,7 +10,7 @@ from app.db import session_scope
 from app.events import bus
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import handler, notify
-from app.library import editor, titles
+from app.library import editor, name_cleanup
 from app.library.editor import relocate_track
 from app.models import Album, Artist, Job, Track
 
@@ -40,7 +40,7 @@ async def handle_titles_clean(job: Job) -> None:
 
     user_id = job.payload_json.get("user_id")
     async with session_scope() as s:
-        n = await titles.apply(s, user_id)
+        n = await name_cleanup.apply(s, user_id)
         if n:
             await enqueue_scan(s)
         log.info("titles: %s tracks cleaned", n)

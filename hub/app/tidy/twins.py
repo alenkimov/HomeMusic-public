@@ -269,8 +269,7 @@ async def apply(s: AsyncSession, user_id: int, other: Artist, into: Artist, step
                 skip: set[str]) -> dict[str, Any]:
     """Join the case, all of it but the `skip`ped steps («artist», «album:<id>», «track:<id>»), in order: the
     artist, the albums, the tracks. Returns what `revert` takes back."""
-    from app.library import editor
-    from app.library import tracks as registry
+    from app.library import editor, track_joins
 
     undo: dict[str, Any] = {"artist": None, "albums": [], "tracks": []}
     if "artist" not in skip:
@@ -286,22 +285,21 @@ async def apply(s: AsyncSession, user_id: int, other: Artist, into: Artist, step
             continue
         gone, keep = await s.get(Track, step["gone"]), await s.get(Track, step["keep"])
         if gone is not None and keep is not None:
-            undo["tracks"].append({"keep": keep.id, "joined": await registry.join(s, gone, keep, user_id=user_id)})
+            undo["tracks"].append({"keep": keep.id, "joined": await track_joins.join(s, gone, keep, user_id=user_id)})
     return undo
 
 
 async def revert(s: AsyncSession, user_id: int, other: Artist, into: Artist, undo: dict[str, Any]) -> set[int]:
     """`apply` taken back, the other way round: the tracks parted, the albums made again, the artists apart.
     `tracks.Parted` / ValueError: a step can no longer be taken back as it was. Returns the playlists changed."""
-    from app.library import editor
-    from app.library import tracks as registry
+    from app.library import editor, track_joins
 
     playlists: set[int] = set()
     for step in reversed(undo.get("tracks") or []):
         keep = await s.get(Track, step["keep"])
         if keep is None:
-            raise registry.Parted("Трека, с которым объединили копию, уже нет")
-        _back, changed = await registry.part(s, keep, step["joined"], user_id=user_id)
+            raise track_joins.Parted("Трека, с которым объединили копию, уже нет")
+        _back, changed = await track_joins.part(s, keep, step["joined"], user_id=user_id)
         playlists |= changed
     for step in reversed(undo.get("albums") or []):
         target = await s.get(Album, step["target"])

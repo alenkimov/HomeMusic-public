@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import registry
 from app.config import get_settings
-from app.library import tagger
+from app.library import album_names, tagger, trash
 from app.library.artists import credit_line, holder, key, track_credits, trusted_track_credits
 from app.library.credits import split_artists
 from app.library.files import main_of, of_track
@@ -168,7 +168,6 @@ async def join_albums(s: AsyncSession, source: Album, target: Album) -> dict:
     Returns what `part_albums` needs to make it again as it was — its row, credits, names, cover and tracks."""
     import base64
 
-    from app.library import album_names, trash
 
     await lock_library(s)
     cover = await _album_cover(source)
@@ -204,7 +203,6 @@ async def part_albums(s: AsyncSession, target: Album, record: dict) -> Album:
     credits, names and cover, and its tracks that are still in `target` go back into it."""
     import base64
 
-    from app.library import album_names, trash
 
     await lock_library(s)
     cols = trash.back_of(Album, record["album"])
@@ -277,7 +275,6 @@ async def trash_track(s: AsyncSession, track: Track, user_id: int | None = None,
     """Move the track's files to MUSIC_ROOT/.trash/<date>/<path> (purged after N days) and delete the track. What it
     was is written down first, so that it can be brought back while its files are kept (library/trash.py) — unless
     `kept` is False: what the Hub clears by itself (a mix's tracks nobody took) is nobody's to bring back."""
-    from app.library import trash
 
     await lock_library(s)
     moved: dict[int, str] = {}

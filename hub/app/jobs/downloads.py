@@ -33,6 +33,7 @@ from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_fa
 from app.jobs.schemas import DownloadItemOut
 from app.library import files, probe, upgrade
 from app.library import songs as library_songs
+from app.library import tracks as registry
 from app.library.files import main_of
 from app.library.importer import ImportSpec, cleanup_dir, import_file, staging_dir_for
 from app.library.layout import library_abs, lock_library, same_file
@@ -611,7 +612,6 @@ async def _fold_into(track_id: int, ref: str | None, user_id: int) -> None:
     """The song asked for by `ref` is the library's track `track_id`: the record is the track's from now on, and a
     track without a file made of it before (a like, a transfer's row — «Любимое» showed it apart, without its file,
     named as the catalog spells it) becomes the track (`tracks.fold`)."""
-    from app.library import tracks as registry
 
     if not ref:
         return
@@ -1105,7 +1105,7 @@ async def known_track(s: AsyncSession, q: TrackQuery, meta: dict[str, Any], user
     catalog track it was asked for by — a track of the Hub from now on (ARCHITECTURE.md), so it has its place in a
     playlist at once and the file, when it comes, is that track's. None: a provider's file asked for under no
     catalog name — it is a track once imported."""
-    from app.library import tracks as registry
+    from app.library import catalog_tracks
 
     have = await find_owned(s, artist=q.artist, title=q.title, duration_s=q.duration_s, isrc=q.isrc,
                                catalog_ref=meta.get("track_ref"))
@@ -1118,7 +1118,7 @@ async def known_track(s: AsyncSession, q: TrackQuery, meta: dict[str, Any], user
     album = meta.get("deezer_album_id")
     names, refs = meta.get("artists") or [], meta.get("artist_refs") or []
     refs = refs if len(refs) == len(names) else []
-    return await registry.of_catalog(s, CatalogTrack(
+    return await catalog_tracks.of_catalog(s, CatalogTrack(
         ref=ref, source=src, id=ident, title=q.title, artist=q.artist, artists=names, artist_refs=refs,
         artist_ref=refs[0] if refs else None,
         album_title=meta.get("album") or q.album, album_artist=meta.get("album_artist"), track_no=meta.get("track_no"),

@@ -74,7 +74,7 @@ async def separate(s: AsyncSession, user_id: int, item_id: int, old_id: int) -> 
     from app.favorites import project_liked
     from app.imports.core import PLAYLIST_UPDATE_LOCK, enqueue_once
     from app.imports.resolve import Resolution, _remember, track_query
-    from app.library import tracks
+    from app.library import catalog_tracks, tracks
     from app.library.owned import ACTIVE_STATUSES
 
     query = _items(user_id).where(ImportItem.match == "probable", ImportItem.track_id == old_id,
@@ -111,7 +111,7 @@ async def separate(s: AsyncSession, user_id: int, item_id: int, old_id: int) -> 
         cat = CatalogTrack.model_validate(record)
         hit = await tracks.by_ref(s, cat.ref)
         if hit is None or hit.id != old_id:
-            target = await tracks.of_catalog(s, cat, user_id=user_id, exclude_id=old_id)
+            target = await catalog_tracks.of_catalog(s, cat, user_id=user_id, exclude_id=old_id)
     if target is None:
         target = await tracks.by_name(s, artist=raw.get("artist") or q.artist, title=q.title, album=q.album,
                                       duration_s=q.duration_s, isrc=q.isrc, user_id=user_id, exclude_id=old_id)

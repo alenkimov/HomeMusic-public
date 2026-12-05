@@ -564,7 +564,7 @@ async def test_download_after_listening_takes_the_heard_file(env, by_hub_id):
     ref = "dz:100"
     if by_hub_id:
         from app.db import session_scope
-        from app.library.tracks import of_catalog
+        from app.library.catalog_tracks import of_catalog
         from app.services import svc
 
         async with session_scope() as s:

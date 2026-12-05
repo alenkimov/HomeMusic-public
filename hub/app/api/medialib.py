@@ -23,9 +23,8 @@ from app.catalog import registry as releases
 from app.db import get_session, session_scope
 from app.favorites import parse_time, project_liked, snapshot
 from app.library import artists as artist_names
-from app.library import cards
+from app.library import cards, catalog_tracks
 from app.library import songs as library_songs
-from app.library import tracks as registry
 from app.library.artists import key
 from app.library.artwork import album_cover_url
 from app.library.cards import cover_url, track_with_file, with_artist_links
@@ -181,7 +180,7 @@ async def artist(artist_id: str, user: User = Depends(current_user),
     if local is None:
         # Ask the catalog about a few of the artist's own tracks before looking up a name alone.
         first = [t for t in theirs if (_credited(t) or [""])[0] == artist_names.key(name)][:3]
-        if await registry.fill_catalog(s, first):
+        if await catalog_tracks.fill_catalog(s, first):
             await s.commit()
         refs = _catalog_refs_of(theirs, name)
         out.catalog_ref = next(iter(refs)) if len(refs) == 1 else None

@@ -24,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.catalog import corrections
-from app.library import edits, song_search
+from app.library import song_search
+from app.library.artwork import track_cover_url
 from app.library.files import mains
 from app.matching.normalize import split_version
 from app.models import (
@@ -255,7 +256,7 @@ def _guess(title: str) -> str | None:
 
 
 async def _cover(s: AsyncSession, t: Track) -> str | None:
-    own = edits.cover_url(t)
+    own = track_cover_url(t)
     if own:
         return own
     if t.album_id:

@@ -1,7 +1,7 @@
 """The registry of tracks (ARCHITECTURE.md): the songs the Hub knows and the files that play them.
 
 A catalog track becomes a track here the moment it matters to someone — it is put into a playlist, tagged,
-downloaded, listened to. `of_catalog` is that moment: it gives the track of a catalog track, making it if the Hub
+downloaded, listened to. `catalog_tracks.of_catalog` is that moment: it gives the track of a catalog track, making it if the Hub
 has not met the song yet. The track has no file then; a download adds one later (`library.importer`).
 """
 
@@ -10,19 +10,17 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import recording_evidence
-from app.catalog.models import CATALOGS, CatalogTrack, numeric_id
+from app.catalog.models import CATALOGS, numeric_id
 from app.db import session_scope
 from app.library import artists
-from app.library.layout import lock_library
 from app.lyrics import archive
-from app.matching.normalize import fingerprint, isrc_conflicts
+from app.matching.normalize import fingerprint
 from app.models import (
-    Album,
     DownloadItem,
     ImportItem,
     PlayEvent,
@@ -30,10 +28,7 @@ from app.models import (
     PlaylistItem,
     Track,
     TrackCatalogRef,
-    TrackCover,
     TrackFile,
-    TrackFileEvent,
-    TrackIsrc,
     TrackTag,
 )
 from app.playlists_mirror import enqueue_mirror
@@ -59,21 +54,7 @@ async def id_of(s: AsyncSession, ref: str | None, nd_song_id: str | None) -> int
     return track.id if track is not None else None
 
 
-def _names(c: CatalogTrack) -> dict:
-    """What a track says of its song, as the catalog tells it — the name without the credits written into it
-    (app/library/titles.py): the catalog's own word is kept whole in `Track.catalog`."""
-    from app.library import titles
-
-    title, _, producers = titles.clean(c.title)
-    return dict(
-        producer=", ".join(producers) or None,
-        artist=c.artist, title=title, album=c.album_title, album_artist=c.album_artist,
-        track_no=c.track_no, disc_no=c.disc_no, year=c.release_date.year if c.release_date else None,
-        duration_s=c.duration_s, isrc=c.isrc.upper() if c.isrc else None, explicit=c.explicit,
-        fingerprint=fingerprint(c.artist, title))
-
-
-async def _unnamed(s: AsyncSession, *, artist: str, title: str, duration_s: int | None, isrc: str | None,
+async def unnamed_match(s: AsyncSession, *, artist: str, title: str, duration_s: int | None, isrc: str | None,
                    exclude_id: int | None = None) -> Track | None:
     """A track the Hub has under no catalog name that is this very song: the same ISRC, or the same names and
     length."""
@@ -100,7 +81,7 @@ async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None
     It plays once it is given a file (`ImportSpec.track_id`), and takes the catalog's name once it is matched with
     the catalog (`of_catalog`)."""
 
-    track = await _unnamed(s, artist=artist, title=title, duration_s=duration_s, isrc=isrc, exclude_id=exclude_id)
+    track = await unnamed_match(s, artist=artist, title=title, duration_s=duration_s, isrc=isrc, exclude_id=exclude_id)
     if track is not None:
         return track
     track = Track(artist=artist, title=title, album=album, duration_s=duration_s, isrc=isrc.upper() if isrc else None,
@@ -110,98 +91,6 @@ async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None
     await s.refresh(track)
     await artists.credit_track(s, track, credited=credited)
     return track
-
-
-async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = None, word: bool = True,
-                     exclude_id: int | None = None) -> Track:
-    """The track of this catalog track; made if the Hub does not know the song. A track the Hub has under no
-    catalog name yet (an uploaded file, say) that is this very song — the same ISRC, or the same names and length —
-    takes the name instead of a second track being made. `word` False: `c` is what somebody else called the song
-    (a music service's row matched with the catalog's track), not the catalog's record of it — the track is named
-    by it, and the catalog's own word is asked for later (`fill_catalog`)."""
-    from app.catalog import merged_records, release_matches
-
-    ref = c.ref if c.source != "nd" else None
-    variants = []
-    if c.album_ref and ref and exclude_id is None:
-        group = (await release_matches.groups_for(s, [c.album_ref])).get(c.album_ref)
-        if group:
-            variants = release_matches.track_versions(group, ref)
-    track = await by_ref(s, ref)
-    if track is None and variants:
-        known = await tracks_by_refs(s, [t.ref for t in variants])
-        track = min(known.values(), key=lambda t: (t.path is None, t.id), default=None)
-        if track is None:
-            c = merged_records.combined_track(variants)
-            ref = c.ref
-    said = c.model_dump(mode="json") if word else None
-    if track is not None:
-        await bind_refs(s, track, [ref, *(t.ref for t in variants)])
-        if (track.title == ref or not track.artist) and track.ref == ref:
-            # met by its ref alone (a like that said nothing of the song): now it is known what the song is
-            for k, v in _names(c).items():
-                setattr(track, k, v)
-            track.catalog = said or track.catalog
-            await artists.credit_track(s, track, credited=c.artists)
-        elif said and track.ref == ref and track.renamed_at is None and not isrc_conflicts(c.isrc, track.isrc):
-            kept = track.catalog or {}
-            if not kept or sum(bool(r) for r in kept.get("artist_refs") or []) < sum(bool(r) for r in c.artist_refs):
-                track.catalog = said
-            await artists.complete_track_credits(s, track)
-        for other in variants:
-            await artists.add_title(s, track, other.title, "catalog")
-        return track
-    track = await _unnamed(s, artist=c.artist, title=c.title, duration_s=c.duration_s, isrc=c.isrc, exclude_id=exclude_id)
-    if track is not None:
-        if ref:
-            track.ref = ref
-        track.catalog = track.catalog or said
-        await bind_refs(s, track, [ref, *(t.ref for t in variants)])
-        await artists.complete_track_credits(s, track)
-        return track
-    track = Track(ref=ref, **_names(c), catalog=said, created_by=user_id)
-    s.add(track)
-    await s.flush()
-    await s.refresh(track)  # what is read with a track (its song, its path) is there to be read: none, for now
-    await bind_refs(s, track, [ref, *(t.ref for t in variants)])
-    await artists.credit_track(s, track, credited=c.artists)
-    for other in variants:
-        await artists.add_title(s, track, other.title, "catalog")
-    return track
-
-
-async def fill_catalog(s: AsyncSession, tracks: Iterable[Track] | None = None, limit: int = 60) -> int:
-    """Tracks the catalog knows (`ref`) that do not keep what the catalog says of them get it now: who their artists
-    are there, their album, their cover. Such are the tracks made before a track kept it, and the ones made of what
-    somebody else called the song — a music service's row, a like that knew only the name: what they keep does not
-    say whose record the artist is. Keep identified guest credits even when the track already has a file.
-    `tracks`: these ones (an artist's page needs its few at once);
-    none: any that lack it, `limit` at a time. Returns how many were filled."""
-    from app.mixes.resolve import catalog_track
-
-    def lacks(t: Track) -> bool:
-        return bool(t.ref and t.ref.partition(":")[0] in CATALOGS) and not (t.catalog or {}).get("artist_ref")
-
-    rows = [t for t in tracks if lacks(t)] if tracks is not None else list(
-        (await s.execute(select(Track).where(
-            or_(*(Track.ref.like(f"{source}:%") for source in CATALOGS)),
-            or_(Track.catalog.is_(None), Track.catalog["artist_ref"].as_string().is_(None)))
-            .order_by(Track.id.desc()).limit(limit))).scalars())
-    filled: list[Track] = []
-    for t in rows[:limit]:
-        c = await catalog_track(t.ref)
-        if c is not None and c.artist_ref:
-            t.catalog = c.model_dump(mode="json")
-            filled.append(t)
-    for t in filled:
-        if t.renamed_at is None:
-            if await has_file(s, t.id):
-                await artists.complete_track_credits(s, t)
-            else:
-                await artists.credit_track(s, t)
-    if filled:
-        await s.flush()
-    return len(filled)
 
 
 async def has_file(s: AsyncSession, track_id: int) -> bool:
@@ -340,93 +229,6 @@ async def unmerge(s: AsyncSession, back: Track, keep: Track, record: dict[str, A
     await bind_refs(s, back, [r for r in record.get("refs") or [] if r != back.ref])
     await s.flush()
     return set(record.get("playlists") or [])
-
-
-class Parted(ValueError):
-    """A join of two tracks that can no longer be taken back as it was: what it says."""
-
-
-async def join(s: AsyncSession, gone: Track, keep: Track, *, user_id: int | None) -> dict[str, Any]:
-    """Two tracks that are one recording (a copy told by the sound) become one: `keep`. Nothing of the listener's is
-    deleted — all of `gone` that is theirs is `keep`'s (`merge_into`: the ♥, the places in playlists, tags, listens);
-    its files are `keep`'s and go to the trash folder at once, as files of `keep` (the journal of `keep`'s files says
-    so and brings one back from there, `app.library.files`); the journal of its files is `keep`'s; its own picture is
-    `keep`'s where `keep` has none. Then the row of `gone` is no more — its album with it, when it was the album's
-    last track. Returns what `part` takes back."""
-    from sqlalchemy import func, update
-
-    from app.library import files, trash
-
-    merged = await merge_into(s, gone, keep)
-    record: dict[str, Any] = {"merged": merged, "track": trash.row_of(gone), "album": None, "cover": False}
-    record["journal"] = list((await s.execute(update(TrackFileEvent).where(TrackFileEvent.track_id == gone.id)
-                                              .values(track_id=keep.id).returning(TrackFileEvent.id))).scalars())
-    trashed = []
-    for f in await files.of_track(s, gone.id):
-        f.track_id, f.main = keep.id, False
-        await s.flush()
-        trashed.append((await files.trash(s, f, why="double", user_id=user_id, promote=False)).id)
-    record["files"] = trashed
-    if gone.cover_key and not keep.cover_key:
-        await s.execute(update(TrackCover).where(TrackCover.track_id == gone.id).values(track_id=keep.id))
-        keep.cover_key, record["cover"] = gone.cover_key, True
-    # what stays on it after `merge_into` (its places where `keep` stands too, its tags) goes with its row: written down
-    record["hung"] = await trash.hung_on(s, gone.id)
-    # the recording codes it was known by are `keep`'s: one recording, all its codes
-    record["codes"] = list((await s.execute(update(TrackIsrc).where(TrackIsrc.track_id == gone.id)
-                                            .values(track_id=keep.id).returning(TrackIsrc.isrc))).scalars())
-    own = (gone.isrc or "").upper()
-    record["code_added"] = None
-    if own and own != (keep.isrc or "").upper() and await s.get(TrackIsrc, own) is None:
-        s.add(TrackIsrc(isrc=own, track_id=keep.id))
-        record["code_added"] = own
-    album = None
-    if gone.album_id is not None and not (await s.execute(select(func.count(Track.id)).where(
-            Track.album_id == gone.album_id, Track.id != gone.id))).scalar_one():
-        album = await s.get(Album, gone.album_id)
-        record["album"] = trash.row_of(album) if album is not None else None
-    await s.delete(gone)
-    await s.flush()
-    if album is not None:  # its last track is gone: the album goes with it
-        await s.delete(album)
-        await s.flush()
-    await bind_merged(s, keep, merged)  # what it bound is in `merged`: taken back with it
-    return record
-
-
-async def part(s: AsyncSession, keep: Track, record: dict[str, Any], *, user_id: int | None) -> tuple[Track, set[int]]:
-    """`join` taken back: the track that went is again, its files back from the trash folder, its journal and all
-    that was its own its again (`unmerge`). `Parted`: a file of it is not in the trash folder any more (brought back
-    to `keep` from its journal, or stirred out). Returns the track and the playlists that changed."""
-    from sqlalchemy import delete, update
-
-    from app.library import files, trash
-
-    events = [await s.get(TrackFileEvent, i) for i in record["files"]]
-    if any(e is None or e.track_id != keep.id or files.kept(e) is None for e in events):
-        raise Parted("Файла копии уже нет в корзине: его вернули к этому треку или он стёрт")
-
-    await lock_library(s)
-    back = await trash.revive(s, record["track"], record.get("album"))
-    await s.execute(update(TrackFileEvent).where(TrackFileEvent.id.in_(record.get("journal") or []),
-                                                 TrackFileEvent.track_id == keep.id).values(track_id=back.id))
-    for e in events:
-        e.track_id = back.id
-        await s.flush()
-        await files.restore(s, e, why="revert", user_id=user_id)
-    if record.get("cover"):
-        await s.execute(update(TrackCover).where(TrackCover.track_id == keep.id).values(track_id=back.id))
-        keep.cover_key = None
-    elif back.cover_key:
-        back.cover_key = None  # its picture was not kept: `keep` had one of its own
-    await trash.hang_back(s, back, record.get("hung") or {})
-    if record.get("codes"):
-        await s.execute(update(TrackIsrc).where(TrackIsrc.isrc.in_(record["codes"]), TrackIsrc.track_id == keep.id)
-                        .values(track_id=back.id))
-    if record.get("code_added"):
-        await s.execute(delete(TrackIsrc).where(TrackIsrc.isrc == record["code_added"], TrackIsrc.track_id == keep.id))
-    playlists = await unmerge(s, back, keep, record["merged"])
-    return back, playlists
 
 
 async def fold(s: AsyncSession, stub: Track, into: Track) -> set[int]:

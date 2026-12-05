@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.identity import recording_evidence, same_recording
 from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
 from app.catalog.schemas import AlbumOut, FileOut, TrackOut
-from app.library import album_names, artists
+from app.library import album_names, artists, titles, versions
 from app.library.artists import key
 from app.library.artwork import album_cover_url
 from app.library.credits import split_artists
@@ -259,7 +259,6 @@ async def annotate_tracks(
         if q.get("query"):
             downloading_fps.add(fingerprint(q["query"]["artist"], q["query"]["title"]))
 
-    from app.library import artists, titles
 
     spelt = await artists.reader(s, [n for t in tracks for n in (t.artist, t.album_artist, *(t.artists or []))],
                                  [r for t in tracks for r in (t.artist_ref, *(t.artist_refs or []))])
@@ -308,7 +307,6 @@ async def annotate_tracks(
     await with_cover_fallbacks(s, cover_pairs)
     await with_files(s, out)
     await with_recording_availability(s, out, availability_refs)
-    from app.library import versions
 
     # the song a track is may have other recordings (app/library/versions.py): a list says how many
     await versions.mark(s, out)

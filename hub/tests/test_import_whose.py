@@ -7,8 +7,7 @@ from app import db
 from app.catalog.models import CatalogTrack
 from app.imports import apply
 from app.jobs.downloads import complete_meta
-from app.library import artists
-from app.library import tracks as registry
+from app.library import artists, catalog_tracks
 from app.mixes.resolve import remember_track
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
 from app.security import encrypt
@@ -104,8 +103,8 @@ async def test_the_services_words_are_not_kept_as_the_catalogs(env):
         assert track.title == "Песня (как в сервисе)" and track.catalog is None
         track_id = track.id
     async with db.session_scope() as s:  # the catalog is asked later: the track keeps its word
-        assert await registry.fill_catalog(s) == 1
+        assert await catalog_tracks.fill_catalog(s) == 1
     async with db.session_scope() as s:
         track = await s.get(Track, track_id)
         assert artists.refs_of(track.catalog)[artists.key("LSP")] == "dz:900"
-        assert await registry.fill_catalog(s) == 0
+        assert await catalog_tracks.fill_catalog(s) == 0

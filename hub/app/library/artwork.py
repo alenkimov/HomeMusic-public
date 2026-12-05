@@ -5,7 +5,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from app.models import Album
+from app.models import Album, Track
 
 
 def cover_info(image: bytes | None) -> dict | None:
@@ -25,3 +25,7 @@ def album_cover_url(album: Album) -> str | None:
     if not album.cover_path:
         return None
     return f"/api/library/albums/{album.id}/cover?v={album.updated_at:%Y%m%d%H%M%S%f}"
+
+
+def track_cover_url(track: Track) -> str | None:
+    return f"/api/library/tracks/{track.id}/cover?v={track.cover_key}" if track.cover_key else None

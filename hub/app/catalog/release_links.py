@@ -301,14 +301,14 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
 
 
 async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
-    from app.library import tracks
+    from app.library import catalog_tracks, tracks
 
     bound = await _bound_tracks(s, pairs)
     for pair in pairs:
         original, version = bound.get(pair.album_track.ref), bound.get(pair.track.ref)
         if pair.label:
-            original = original or await tracks.of_catalog(s, pair.album_track)
-            version = version or await tracks.of_catalog(s, pair.track, exclude_id=original.id)
+            original = original or await catalog_tracks.of_catalog(s, pair.album_track)
+            version = version or await catalog_tracks.of_catalog(s, pair.track, exclude_id=original.id)
             if original.id == version.id:
                 raise ValueError("У этих версий в Хабе один трек. Сначала проверьте его записи")
             await tracks.bind_refs(s, original, [pair.album_track.ref])

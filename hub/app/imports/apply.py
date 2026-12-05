@@ -35,6 +35,7 @@ from app.imports.resolve import Resolution, owned_track, track_query
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, enqueue
 from app.library.album_names import catalog_uid
 from app.library.owned import ACTIVE_STATUSES, find_owned
+from app.library.tracks import has_file
 from app.mixes.resolve import remembered_track
 from app.models import (
     Album,
@@ -95,9 +96,9 @@ async def decide(s: AsyncSession, imp: Import, it: ImportItem, kind: str, r: Res
     if it.match == "owned":
         it.status = "done"
         if r is not None and r.track is not None and it.ref == r.track.ref and (cat := await _import_catalog(it)):
-            from app.library import tracks as registry
+            from app.library import catalog_tracks
 
-            await registry.of_catalog(s, cat, user_id=imp.user_id)
+            await catalog_tracks.of_catalog(s, cat, user_id=imp.user_id)
     elif it.match == "not_found":
         it.status = "not_found"
     elif imp.mode == "full":
@@ -181,7 +182,6 @@ async def queue_track(s: AsyncSession, imp: Import, it: ImportItem, kind: str, *
     if (track := await track_of(s, it, imp.user_id)) is not None:
         it.track_id = track.id
         meta["track_id"] = track.id
-        from app.library.tracks import has_file
 
         if await has_file(s, track.id):
             # the row's track has its file already (downloaded by hand, under names another catalog spells
@@ -236,7 +236,6 @@ async def refresh_items(s: AsyncSession, imp: Import) -> None:
     rows = (await s.execute(
         select(ImportItem, DownloadItem).join(DownloadItem, DownloadItem.id == ImportItem.download_item_id)
         .where(ImportItem.import_id == imp.id, ImportItem.status.in_(("queued", "failed"))))).all()
-    from app.library.tracks import has_file
 
     for it, dl in rows:
         if dl.status == "done":
@@ -310,6 +309,7 @@ async def track_of(s: AsyncSession, it: ImportItem, user_id: int) -> Track | Non
     (`fill_catalog`): the service's words are not the catalog's and are not kept as such. The catalog is not asked
     here — rows are gone through by the hundred, inside a transaction. A row the catalog does not know is the track
     known by its name alone (`tracks.by_name`). None: a row not matched yet, or one that says nothing of its song."""
+    from app.library import catalog_tracks
     from app.library import tracks as registry
 
     if it.track_id and (track := await s.get(Track, it.track_id)) is not None:
@@ -323,7 +323,7 @@ async def track_of(s: AsyncSession, it: ImportItem, user_id: int) -> Track | Non
         return await registry.by_name(s, artist=q.artist, title=q.title, album=q.album, duration_s=q.duration_s,
                                       isrc=q.isrc, user_id=user_id, credited=raw.get("artists"))
     if (cat := await _import_catalog(it)) is not None:
-        return await registry.of_catalog(s, cat, user_id=user_id)
+        return await catalog_tracks.of_catalog(s, cat, user_id=user_id)
     if (track := await registry.by_ref(s, it.ref)) is not None:
         return track
     raw = it.raw_json or {}
@@ -333,7 +333,7 @@ async def track_of(s: AsyncSession, it: ImportItem, user_id: int) -> Track | Non
                         artists=raw.get("artists") or [], album_title=raw.get("album"),
                         duration_s=raw.get("duration_s"), isrc=raw.get("isrc"), cover_url=raw.get("cover_url"),
                         cover_small_url=raw.get("cover_url"))
-    return await registry.of_catalog(s, said, user_id=user_id, word=src != "dz")
+    return await catalog_tracks.of_catalog(s, said, user_id=user_id, word=src != "dz")
 
 
 async def sync_playlists(s: AsyncSession, imp: Import) -> None:

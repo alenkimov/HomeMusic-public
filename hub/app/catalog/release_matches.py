@@ -25,6 +25,7 @@ from app.identity import names
 from app.identity.recordings import ROUNDING_S
 from app.identity.tracklists import TOLERANCE
 from app.library import album_names, artists
+from app.library.tracks import bind_refs, tracks_by_refs
 from app.matching import versions
 from app.matching.normalize import normalize_title
 from app.models import Album, CatalogRelease, CatalogReleaseMatch, CatalogReleaseRef
@@ -426,8 +427,6 @@ def _album_snapshot(album: CatalogAlbum) -> dict:
 
 
 async def _copy_names(s: AsyncSession, group: list[CatalogAlbum]) -> None:
-    from app.library.tracks import bind_refs, tracks_by_refs
-
     variants = track_groups(group)
     refs = {a.ref for a in group}
     known = await tracks_by_refs(s, (t.ref for rows in variants for t in rows))

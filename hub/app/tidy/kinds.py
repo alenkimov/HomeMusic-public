@@ -18,10 +18,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.jobs.queue import enqueue
-from app.library import access, acoustic, artists
+from app.library import access, acoustic, artists, track_joins, trash, versions
 from app.library.files import mains
 from app.library.layout import lock_library
 from app.library.recording_checks import confirmed_duplicate, duplicate_evidence
+from app.library.versions import label_of, manually_separated
 from app.lyrics import archive, parse
 from app.models import (
     Album,
@@ -267,8 +268,6 @@ def _version_names(track: Track, base: Track) -> dict[str, str]:
 
 
 async def _version_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
-    from app.library.versions import manually_separated
-
     track = await s.get(Track, p.subject_id)
     base = await s.get(Track, p.to_json["of"])
     if track is None or base is None:
@@ -283,8 +282,6 @@ async def _version_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | Non
 
 
 async def _version_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
-    from app.library import versions
-
     track, of = await s.get(Track, p.subject_id), await s.get(Track, p.to_json["of"])
     await versions.link(s, user.id, of, track)
     if p.to_json.get("label"):
@@ -293,8 +290,6 @@ async def _version_apply(s: AsyncSession, user: User, p: TidyProposal, after: Af
 
 
 async def _version_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from app.library import versions
-
     track = await s.get(Track, p.subject_id)
     if track is None or not await _together(s, p.to_json["of"], p.subject_id):
         raise Changed("Версии с тех пор разъединили")
@@ -302,7 +297,6 @@ async def _version_revert(s: AsyncSession, user: User, p: TidyProposal, after: A
 
 
 async def _version_duplicate(s: AsyncSession, user: User, p: TidyProposal, after: After) -> dict[str, Any]:
-    from app.library import trash
     from app.tidy import twins
 
     ids = [p.subject_id, p.to_json["of"]]
@@ -331,8 +325,6 @@ async def _version_duplicate(s: AsyncSession, user: User, p: TidyProposal, after
 
 
 async def _version_duplicate_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from app.library import trash
-
     await lock_library(s)
     keep_id = p.undo_json["duplicate_keep"]
     moved = p.undo_json.get("version_moved")
@@ -395,12 +387,10 @@ async def _double_apply(s: AsyncSession, user: User, p: TidyProposal, after: Aft
 
 
 async def _join_duplicate(s: AsyncSession, user: User, gone: Track, keep: Track, after: After) -> dict[str, Any]:
-    from app.library import tracks as registry
-
     may, _others, _mine = await access.keeping(s, user, gone.id)
     if not may:
         raise PermissionError("Этот файл хранит кто-то ещё: объединить может только администратор")
-    joined = await registry.join(s, gone, keep, user_id=user.id)
+    joined = await track_joins.join(s, gone, keep, user_id=user.id)
     after.scan, after.playlists = True, set(joined["merged"]["playlists"])
     return joined
 
@@ -410,8 +400,6 @@ async def _double_revert(s: AsyncSession, user: User, p: TidyProposal, after: Af
 
 
 async def _restore_duplicate(s: AsyncSession, user: User, p: TidyProposal, after: After, keep_id: int) -> Track:
-    from app.library import tracks as registry
-
     joined = (p.undo_json or {}).get("joined")
     if joined is None:  # joined by the Hub before tracks were joined so: the copy is in «Корзина», brought back there
         raise Changed("Копия удалена прежней версией Хаба: верните её из «Корзины»")
@@ -419,8 +407,8 @@ async def _restore_duplicate(s: AsyncSession, user: User, p: TidyProposal, after
     if keep is None:
         raise Changed("Оставленного трека уже нет")
     try:
-        back, playlists = await registry.part(s, keep, joined, user_id=user.id)
-    except registry.Parted as e:
+        back, playlists = await track_joins.part(s, keep, joined, user_id=user.id)
+    except track_joins.Parted as e:
         raise Changed(str(e)) from e
     after.scan, after.playlists = True, playlists
     return back
@@ -530,7 +518,6 @@ async def _twin_apply(s: AsyncSession, user: User, p: TidyProposal, after: After
 
 
 async def _twin_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from app.library import tracks as registry
     from app.tidy import twins
 
     other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
@@ -545,7 +532,7 @@ async def _twin_revert(s: AsyncSession, user: User, p: TidyProposal, after: Afte
         raise Changed("Исполнителей с тех пор разъединили или объединили с другими")
     try:
         after.playlists = await twins.revert(s, user.id, other, into, undo)
-    except (registry.Parted, ValueError) as e:
+    except (track_joins.Parted, ValueError) as e:
         raise Changed(str(e)) from e
     after.rewrite |= {into.id, other.id}
     after.scan = bool(undo.get("albums") or undo.get("tracks"))
@@ -555,8 +542,6 @@ async def _twin_revert(s: AsyncSession, user: User, p: TidyProposal, after: Afte
 
 
 async def lyrics_state(s: AsyncSession, track: Track, row: Lyrics, file: TrackFile | None) -> dict[str, Any]:
-    from app.library.versions import label_of
-
     return {"text": text_hash(row), "variant_id": row.variant_id, "recording": {
         "ref": track.ref, "isrc": track.isrc, "artist": track.artist, "title": track.title,
         "version": await label_of(s, track.id) or track.version, "explicit": track.explicit, "duration": track.duration_s,
@@ -868,8 +853,6 @@ async def reopen(s: AsyncSession, p: TidyProposal) -> None:
     if p.state != "rejected":
         raise Changed("Это предложение не отклонено")
     if p.kind == "version" and not await holds(s, p):
-        from app.library.versions import manually_separated
-
         track = await s.get(Track, p.subject_id)
         base = await s.get(Track, p.to_json["of"])
         if track is None or base is None or await _together(s, base.id, track.id):
