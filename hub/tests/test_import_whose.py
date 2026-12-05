@@ -7,7 +7,7 @@ from app import db
 from app.catalog.models import CatalogTrack
 from app.catalog.track_records import remember_track
 from app.imports import apply, row_tracks
-from app.jobs.downloads import complete_meta
+from app.jobs.download_meta import complete_meta
 from app.library import artists, catalog_tracks
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
 from app.security import encrypt

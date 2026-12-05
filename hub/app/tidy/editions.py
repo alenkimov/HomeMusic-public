@@ -7,48 +7,39 @@ from collections import defaultdict
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import listen
 from app.catalog import corrections, namesakes, registry, release_consolidation, release_links, release_matches
 from app.catalog.identity import edition_pairs, edition_version, edition_weight
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.release_editions import merge_release_editions, part_release_editions
 from app.db import session_scope
 from app.events import bus
-from app.jobs.queue import enqueue, handler
+from app.jobs.queue import handler
 from app.library import artists
 from app.library.artists import Reader, reader_of
 from app.matching import versions
 from app.matching.normalize import normalize_title
 from app.models import ArtistCatalogRelease, ArtistRef, CatalogRelease, CatalogReleaseRef, Job, TidyProposal, User
 from app.tidy import progress
+from app.tidy.edition_recheck import (
+    JOB,
+    ReleaseChanges,
+    check_payload,
+    edition_key,
+    lock_check_queue,
+    queued_check,
+    speed_version,
+    whole_tracklist,
+)
 
 if TYPE_CHECKING:
     from app.tidy.kinds import After
 
 EDITION_SUFFIX = re.compile(r"\s+\([^()]+\)$")
 SAME_RECORDING_WEIGHT = 8  # `edition_weight` of one recording by its code (8) or reference (12); below: by name
-JOB = "tidy_discography"
-
-
-class ReleaseChanges(BaseModel):
-    refs: set[str] = Field(default_factory=set)
-    edition_keys: set[tuple[str, str]] = Field(default_factory=set)
-    album_recordings: set[str] = Field(default_factory=set)
-
-    def include(self, album: CatalogAlbum) -> None:
-        self.refs.add(album.ref)
-        if key := _edition_key(album):
-            self.edition_keys.add(key)
-        if album.record_type == "album":
-            self.album_recordings.update(release_links.recording_keys(album))
-
-    def extend(self, other: ReleaseChanges) -> None:
-        self.refs.update(other.refs)
-        self.edition_keys.update(other.edition_keys)
-        self.album_recordings.update(other.album_recordings)
 
 
 async def affected_ids(s: AsyncSession, changes: ReleaseChanges) -> set[int]:
@@ -59,45 +50,20 @@ async def affected_ids(s: AsyncSession, changes: ReleaseChanges) -> set[int]:
     return ids
 
 
-def _queued(artist_id: int):
-    return select(Job).where(Job.kind == JOB, Job.status == "queued",
-                             Job.payload_json["artist_id"].as_integer() == artist_id).order_by(Job.id).with_for_update()
-
-
-async def _lock_queue(s: AsyncSession, artist_id: int) -> None:
-    await s.execute(select(func.pg_advisory_xact_lock(7013438, artist_id)))
-
-
-def _payload(artist_id: int, changes: ReleaseChanges) -> dict:
-    return {"artist_id": artist_id, "changes": changes.model_dump(mode="json")}
-
-
-async def request(s: AsyncSession, artist_id: int, changes: ReleaseChanges) -> None:
-    await _lock_queue(s, artist_id)
-    job = await s.scalar(_queued(artist_id).limit(1))
-    if job is None:
-        await enqueue(s, JOB, _payload(artist_id, changes), priority=-4, delay_s=2)
-    else:
-        combined = ReleaseChanges.model_validate(job.payload_json["changes"])
-        combined.extend(changes)
-        job.payload_json = _payload(artist_id, combined)
-
-
 @handler(JOB)
 async def check_refresh(job: Job) -> None:
-    from app import listen
     from app.tidy import areas, autopilot, spotify_isrc
 
     artist_id = job.payload_json["artist_id"]
     async with session_scope() as s:
-        await _lock_queue(s, artist_id)
+        await lock_check_queue(s, artist_id)
         current = await s.get_one(Job, job.id)
         changes = ReleaseChanges.model_validate(current.payload_json["changes"])
         # A retry or restart can leave behind a queued batch in addition to the one just claimed.
-        for pending in await s.scalars(_queued(artist_id)):
+        for pending in await s.scalars(queued_check(artist_id)):
             changes.extend(ReleaseChanges.model_validate(pending.payload_json["changes"]))
             pending.status = "done"
-        current.payload_json = _payload(artist_id, changes)
+        current.payload_json = check_payload(artist_id, changes)
 
     async with session_scope() as s:
         raw = await _records(s, artist_id, raw=True, include_attached=True)
@@ -125,19 +91,10 @@ async def check_refresh(job: Job) -> None:
     bus.broadcast("tidy", {"kind": "checked"})
 
 
-def _tracklist(album: CatalogAlbum) -> list[CatalogTrack]:
-    tracks = album.tracks or []
-    return tracks if tracks and (album.nb_tracks is None or album.nb_tracks == len(tracks)) else []
-
-
-def _version(title: str) -> tuple[str, str | None]:
-    return versions.speed(title)
-
-
 def evidence(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None) -> str | None:
     if target.ref == source.ref:
         return None
-    left, right = _tracklist(target), _tracklist(source)
+    left, right = whole_tracklist(target), whole_tracklist(source)
     if target.record_type == source.record_type == "album":
         if versions.expanded(target.title) or not versions.expanded(source.title):
             return None
@@ -150,10 +107,10 @@ def evidence(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None =
             return f"Издание Deluxe · основных треков совпало {len(left)} · дополнительных треков {extra}"
         return None
     if target.record_type == source.record_type == "single" and len(left) == len(right) == 1:
-        target_name, target_kind = _version(left[0].title)
-        source_name, source_kind = _version(right[0].title)
-        target_kind = target_kind or _version(target.title)[1]
-        source_kind = source_kind or _version(source.title)[1]
+        target_name, target_kind = speed_version(left[0].title)
+        source_name, source_kind = speed_version(right[0].title)
+        target_kind = target_kind or speed_version(target.title)[1]
+        source_kind = source_kind or speed_version(source.title)[1]
         if (target_name and target_name == source_name and target_kind is None and source_kind in {"sped up", "slowed"}
                 and not (left[0].explicit is not None and right[0].explicit is not None
                          and left[0].explicit != right[0].explicit)):
@@ -169,7 +126,7 @@ def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader 
     under one name is a person's to look at. The Deluxe's other tracks are its bonus tracks: the edition keeps them."""
     if not evidence(target, source, people) or not versions.expanded(source.title):
         return False
-    left, right = _tracklist(target), _tracklist(source)
+    left, right = whole_tracklist(target), whole_tracklist(source)
     pairs = edition_pairs(left, right, people)
     if len(pairs) != len(left):
         return False
@@ -197,7 +154,7 @@ def speed_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader |
     one track the same song of the same artists, and nothing but the speed tells them apart (`evidence`) — the
     track's own name says so: one named as the original («Song» in «Song Sped Up») may be the original itself."""
     return bool((why := evidence(target, source, people)) and why.startswith("Синглы с одной песней")
-                and _version(_tracklist(source)[0].title)[1] in {"sped up", "slowed"})
+                and speed_version(whole_tracklist(source)[0].title)[1] in {"sped up", "slowed"})
 
 
 def _sure(show: dict) -> bool:
@@ -206,7 +163,7 @@ def _sure(show: dict) -> bool:
 
 def _part(album: CatalogAlbum, ident: int) -> dict:
     return {"id": ident, "title": album.title, "artist": album.artist, "source": album.source,
-            "cover": album.cover_small_url or album.cover_url, "tracks": len(_tracklist(album)),
+            "cover": album.cover_small_url or album.cover_url, "tracks": len(whole_tracklist(album)),
             "date": album.release_date.isoformat() if album.release_date else None}
 
 
@@ -231,7 +188,7 @@ async def _records(s: AsyncSession, artist_id: int, ids: set[int] | None = None,
         # the artist's: theirs first, or one of the artists of the whole release (a joint single a catalog files
         # under the other one) — as their discography shows it; not a compilation with one track of theirs
         if (album.ref not in seen and ({album.artist_ref, *(album.artist_refs or [])} & profiles)
-                and album.ref not in namesakes.of(profile) and _tracklist(album)):
+                and album.ref not in namesakes.of(profile) and whole_tracklist(album)):
             albums.setdefault(ident, []).append(album)
             seen.add(album.ref)
     if raw:
@@ -249,15 +206,15 @@ def _warning(album: CatalogAlbum, siblings: list[CatalogAlbum], target: CatalogA
         theirs = normalize_title(other.title)
         if (other.ref in (album.ref, target.ref) or name.text != theirs.text
                 or (name.version or "").casefold() != (theirs.version or "").casefold()
-                or len(_tracklist(album)) != len(_tracklist(other))):
+                or len(whole_tracklist(album)) != len(whole_tracklist(other))):
             continue
-        for track, peer in zip(_tracklist(album), _tracklist(other), strict=True):
+        for track, peer in zip(whole_tracklist(album), whole_tracklist(other), strict=True):
             if (edition_version(track) and edition_version(track) != edition_version(peer)
                     and normalize_title(track.title).text == normalize_title(peer.title).text):
                 return f"В похожем издании иначе подписана версия трека «{track.title}»"
         year_a = album.release_date.year if album.release_date else album.year
         year_b = other.release_date.year if other.release_date else other.year
-        if year_a and year_b and year_a < year_b and len(edition_pairs(_tracklist(album), _tracklist(other), people)) == len(_tracklist(album)):
+        if year_a and year_b and year_a < year_b and len(edition_pairs(whole_tracklist(album), whole_tracklist(other), people)) == len(whole_tracklist(album)):
             return f"Каталоги указывают разные годы выпуска · {year_a} и {year_b}"
     return None
 
@@ -357,7 +314,7 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
         related = current.album_recordings | {key for ident, album in albums.items() if album.record_type == "album"
                                               and keys[ident] & current.album_recordings for key in keys[ident]}
         subjects = affected | {ident for ident, album in albums.items()
-                               if _edition_key(album) in current.edition_keys or (
+                               if edition_key(album) in current.edition_keys or (
                                    album.record_type in release_links.SHORT_RELEASES and keys[ident] & related)}
     candidates = [(ident, album) for ident, album in albums.items() if subjects is None or ident in subjects]
     wanted = {key for ident, album in candidates if album.record_type in release_links.SHORT_RELEASES for key in keys[ident]}
@@ -369,15 +326,15 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
     originals: dict[tuple[str, str], list[tuple[int, CatalogAlbum]]] = {}
     editions: dict[tuple[str, str], list[CatalogAlbum]] = {}
     for ident, album in albums.items():
-        key = _edition_key(album)
+        key = edition_key(album)
         if not key:
             continue
         editions.setdefault(key, []).append(album)
-        if not (versions.expanded(album.title) or _version(album.title)[1]):
+        if not (versions.expanded(album.title) or speed_version(album.title)[1]):
             originals.setdefault(key, []).append((ident, album))
     proposals = []
     for ident, album in candidates:
-        key = _edition_key(album)
+        key = edition_key(album)
         proof = release_links.AttachmentEvidence()
         attached = (_attachment(album, {i: target for i, target in targets.items() if target_keys[i] & keys[ident]}, grouped, people)
                     if album.record_type in release_links.SHORT_RELEASES else None)
@@ -454,14 +411,6 @@ async def _offer(s: AsyncSession, artist_id: int, records: dict[int, list[Catalo
     for proposal in opened.values():
         await s.delete(proposal)
     return count
-
-
-def _edition_key(album: CatalogAlbum) -> tuple[str, str] | None:
-    if album.record_type == "album":
-        return "album", normalize_title(versions.without_expanded(album.title)).text
-    if album.record_type == "single" and len(tracks := _tracklist(album)) == 1:
-        return "single", _version(tracks[0].title)[0]
-    return None
 
 
 async def scan(s: AsyncSession, artist_ids: Iterable[int] | None = None) -> int:

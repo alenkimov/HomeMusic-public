@@ -32,7 +32,7 @@ from app.backup import drive, service
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import get_database_url, session_scope
-from app.jobs.downloads import meta_from_catalog
+from app.jobs.download_meta import meta_from_catalog
 from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler
 from app.library import files as library_files
 from app.library.importer import album_reldir

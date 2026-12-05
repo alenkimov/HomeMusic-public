@@ -17,7 +17,9 @@ from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import artist_pages
 from app.catalog.registry import lock_editions
+from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import enqueue
 from app.library import access, acoustic, artists, edits, track_joins, trash, versions
 from app.library.files import mains
@@ -121,8 +123,6 @@ class After:
     playlists: set[int] | None = None
 
     async def queue(self, s: AsyncSession, user: User | None) -> None:
-        from app.jobs.downloads import enqueue_scan
-
         for artist_id in sorted(self.rewrite):
             await enqueue(s, "artist_rewrite", {"artist_id": artist_id, "user_id": user.id if user else None})
         for playlist_id in sorted(self.playlists or ()):
@@ -465,7 +465,6 @@ async def _profile_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | Non
 
 async def _profile_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     """Untie the empty page: it is no longer the artist's, nor asked for with their page."""
-    from app import artist_pages
 
     row = await s.get(ArtistRef, p.was_json["tied"])
     was = {"artist_id": row.artist_id, "tied_at": row.tied_at.isoformat(), "page": row.page_json}
@@ -478,7 +477,6 @@ async def _profile_apply(s: AsyncSession, user: User, p: TidyProposal, after: Af
 async def _profile_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
     from datetime import datetime
 
-    from app import artist_pages
 
     ref, undo = p.was_json["tied"], p.undo_json or {}
     if await s.get(ArtistRef, ref) is not None:

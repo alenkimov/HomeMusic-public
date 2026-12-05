@@ -53,7 +53,7 @@ from app.models import (
 )
 from app.playlists import LIKED
 from app.schema import Schema
-from app.tidy import ai, areas, autopilot, kinds, lyric_sources, recheck, scan, twins
+from app.tidy import ai, areas, autopilot, edition_recheck, kinds, lyric_sources, recheck, scan, twins
 from app.tidy.recheck import request
 from app.words import plural
 
@@ -596,7 +596,6 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
                   s: AsyncSession = Depends(get_session, scope="function")):
     from datetime import timedelta
 
-    from app.tidy import editions
 
     snapshot = CatalogReleaseRef.album_json
     track_count = case((func.jsonb_typeof(snapshot["tracks"]) == "array", func.jsonb_array_length(snapshot["tracks"])), else_=0)
@@ -619,7 +618,7 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
         return list(pending.values())
 
     queued = (await s.execute(select(Job.kind, Job.status, Job.payload_json).where(
-        Job.status.in_(("queued", "running")), Job.kind.in_((discographies.JOB, editions.JOB, recheck.JOB)),
+        Job.status.in_(("queued", "running")), Job.kind.in_((discographies.JOB, edition_recheck.JOB, recheck.JOB)),
     ).order_by((Job.status == "running").desc(), Job.id).limit(60))).all()
     artists = {a.id: a.name for a in await s.scalars(select(Artist).where(Artist.id.in_(
         {payload["artist_id"] for kind, _, payload in queued if kind != recheck.JOB})))}

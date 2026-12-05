@@ -6,7 +6,15 @@ from alembic import command
 from sqlalchemy import create_engine, select, text
 
 from app import integrations
-from app.catalog import artist_page, discographies, profiles, registry, release_links, release_records
+from app.catalog import (
+    artist_page,
+    discographies,
+    discography_pages,
+    profiles,
+    registry,
+    release_links,
+    release_records,
+)
 from app.catalog.cache import cache_delete, cache_set
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack
 from app.db import get_database_url, migration_config, run_migrations, session_scope
@@ -26,7 +34,7 @@ from app.models import (
     utcnow,
 )
 from app.services import svc
-from app.tidy import areas, autopilot, editions, scan, spotify_isrc
+from app.tidy import areas, autopilot, edition_recheck, editions, scan, spotify_isrc
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 
@@ -109,7 +117,7 @@ async def test_discography_survives_cache_cleanup_and_provider_outage(env, monke
         raise OSError("no album details")
 
     monkeypatch.setattr(release_records, "get_album", album_unavailable)
-    await discographies.refresh(job)
+    await discography_pages.refresh(job)
     async with session_scope() as s:
         row = await s.get(CatalogReleaseRef, deluxe.ref)
         assert row and [t["title"] for t in row.album_json["tracks"]] == ["One", "Two", "Bonus"]
@@ -143,14 +151,14 @@ async def test_discography_changes_coalesce_and_only_recheck_related_releases(en
             await discographies.save(s, albums, {PROFILE.ref: {a.ref for a in albums}}, set())
 
     async def queued(s):
-        return list(await s.scalars(select(Job).where(Job.kind == editions.JOB, Job.status == "queued")))
+        return list(await s.scalars(select(Job).where(Job.kind == edition_recheck.JOB, Job.status == "queued")))
 
     async def claim():
         async with session_scope() as s:
             for pending in await queued(s):
                 pending.run_after = utcnow()
         job = await queue._claim("test-discography")
-        assert job is not None and job.kind == editions.JOB
+        assert job is not None and job.kind == edition_recheck.JOB
         return job
 
     async with session_scope() as s:
@@ -180,7 +188,7 @@ async def test_discography_changes_coalesce_and_only_recheck_related_releases(en
     await asyncio.gather(save(updated), save(corrected))
     async with session_scope() as s:
         [job] = await queued(s)
-        changes = editions.ReleaseChanges.model_validate(job.payload_json["changes"])
+        changes = edition_recheck.ReleaseChanges.model_validate(job.payload_json["changes"])
         assert changes.refs == {original.ref, deluxe.ref}
         assert ("album", "kiss land") in changes.edition_keys
 
@@ -379,7 +387,7 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
     async with session_scope() as s:
         who = await artists.who(s, PROFILE.name, PROFILE.ref)
         await discographies.save(s, [album, single], {PROFILE.ref: {album.ref, single.ref}}, set())
-        pending = await s.scalar(select(Job).where(Job.kind == editions.JOB))
+        pending = await s.scalar(select(Job).where(Job.kind == edition_recheck.JOB))
         pending.status = "running"
         await autopilot.set_trust(s, autopilot.Trust(levels={areas.ALBUM_ATTACHMENTS: "ask"}))
 
@@ -400,7 +408,7 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
         assert p.state == "open" and not p.sure
         assert (await registry.by_address(s, single.ref)).edition_of_id is None
         await discographies.save(s, [single], {PROFILE.ref: {single.ref}}, set())
-        pending = await s.scalar(select(Job).where(Job.kind == editions.JOB, Job.status == "queued"))
+        pending = await s.scalar(select(Job).where(Job.kind == edition_recheck.JOB, Job.status == "queued"))
         pending.status = "running"
 
     await editions.check_refresh(pending)
@@ -515,7 +523,7 @@ async def test_kiss_land_track_alignment_keeps_the_unmarked_bonus_recording(env,
     late_copy = deluxe.model_copy(update={"id": "kiss-copy", "ref": "sp:kiss-copy"})
     async with session_scope() as s:
         await discographies.save(s, [late_copy], {PROFILE.ref: {late_copy.ref}}, set())
-        changed = editions.ReleaseChanges()
+        changed = edition_recheck.ReleaseChanges()
         changed.include(late_copy)
         assert await editions.offer_for_artist(s, who.id, changes=changed) == 0
         assert (await registry.by_address(s, late_copy.ref)).id == other

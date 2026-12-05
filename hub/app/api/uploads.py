@@ -32,7 +32,8 @@ from app.events import bus
 from app.favorites import command
 from app.favorites_liked import project_liked
 from app.identity.recordings import SAME_AUDIO
-from app.jobs.downloads import _parse_date, enqueue_scan, into_playlists, owe_cover
+from app.jobs.download_meta import parse_date
+from app.jobs.downloads import enqueue_scan, into_playlists, owe_cover
 from app.jobs.queue import notify
 from app.library import acoustic, artists, probe, quality, recognize, tagger, titles, upgrade, uploads, versions
 from app.library.artwork import cover_info
@@ -321,7 +322,7 @@ def _own_spec(u: Upload, tr, tags: dict) -> ImportSpec:
 async def _catalog_spec(meta: dict, *, with_cover: bool = True) -> ImportSpec:
     """The file as the song of the catalog it is: what a download of that song would be filed as."""
 
-    released = _parse_date(meta.get("release_date"))
+    released = parse_date(meta.get("release_date"))
     single = meta.get("record_type") == "single"
     ref = str(meta.get("track_ref") or "")
     return ImportSpec(
@@ -410,7 +411,7 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
             if mine.casefold() == spec.title.casefold():
                 spec.title = mine
         if album is not None:  # the album is said once, for all its files
-            released = _parse_date(rel.get("release_date"))
+            released = parse_date(rel.get("release_date"))
             spec.album, spec.album_artist, spec.year = album.title.strip(), album.album_artist.strip(), album.year
             spec.album_confirmed = True
             spec.catalog_album_ref = rel.get("album_ref") or spec.catalog_album_ref

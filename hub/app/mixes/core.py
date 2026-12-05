@@ -25,9 +25,11 @@ from sqlalchemy import JSON, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import listen
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
+from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler, notify
 from app.library import editor
 from app.library.owned import ACTIVE_STATUSES, quiet
@@ -231,7 +233,6 @@ async def queue_download(s: AsyncSession, mix: Mix, it: MixItem) -> None:
         it.downloaded_for_mix = bool((active.query_json or {}).get("mix")) and quiet(active.query_json)
         return
     t = CatalogTrack.model_validate((it.features_json or {}).get("track") or {})
-    from app.jobs.downloads import meta_from_catalog, query_from_track
 
     item = DownloadItem(batch_id=mix.batch_id, user_id=mix.user_id, query_json={
         "query": query_from_track(t).model_dump(), "meta": meta_from_catalog(t),
@@ -300,7 +301,6 @@ async def sync(mix_id: int) -> None:
                 await follow_mix(s, mix.user_id, pid, PLAYLIST_NAME)
                 mix.stats_json = {**(mix.stats_json or {}), "playlist_songs": songs}
     # the light copies for a metered network (app.light), made now so a tap finds them ready
-    from app import listen
 
     listen.warm_light([f"nd:{song}" for song in songs])
     notify()

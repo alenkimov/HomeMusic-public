@@ -34,6 +34,7 @@ from app.favorites import parse_time
 from app.favorites_navidrome import confirmed_unstars
 from app.imports import row_tracks
 from app.imports.resolve import Resolution, owned_track, track_query
+from app.jobs.download_meta import get_catalog_album, meta_from_catalog, query_from_track
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, enqueue
 from app.library import catalog_tracks
 from app.library.album_names import catalog_uid
@@ -162,7 +163,6 @@ async def queue_track(s: AsyncSession, imp: Import, it: ImportItem, kind: str, *
     if twin is not None:
         it.download_item_id, it.status = twin, "queued"
         return True
-    from app.jobs.downloads import meta_from_catalog, query_from_track
 
     raw = it.raw_json or {}
     src, id_ = split_ref(it.ref)
@@ -195,7 +195,6 @@ async def queue_track(s: AsyncSession, imp: Import, it: ImportItem, kind: str, *
 
 async def queue_album(s: AsyncSession, imp: Import, it: ImportItem) -> int:
     """A liked album, downloaded whole (its downloads point back to the row: `import.album`)."""
-    from app.jobs.downloads import get_catalog_album, meta_from_catalog, query_from_track
 
     try:
         album = await get_catalog_album(it.ref or "")

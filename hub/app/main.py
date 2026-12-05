@@ -53,6 +53,7 @@ def _import_handlers() -> None:
     # registering job handlers is a side effect of importing these modules
     import app.backup.restore
     import app.backup.service
+    import app.catalog.discography_pages
     import app.checks.probes  # noqa: F401  (its job)
     import app.imports.core
     import app.jobs.artists

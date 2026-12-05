@@ -68,15 +68,11 @@ from app.catalog.yandex import russian_original
 from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
-from app.jobs.downloads import (
-    MAX_TRIES_PER_PROVIDER,
-    complete_meta,
-    meta_from_catalog,
-    query_from_track,
-    search_provider,
-)
+from app.jobs.download_meta import complete_meta, meta_from_catalog, query_from_track
+from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
 from app.library.owned import find_owned
 from app.library.probe import ProbeError, remux_webm
+from app.library.recognize import names_of
 from app.library.tracks import by_ref
 from app.listen_picks import MISSING_RECORDING, pick_key
 from app.matching.normalize import explicit_marker, is_russian_query
@@ -853,7 +849,6 @@ UPLOAD_REF = "up"  # "up:<upload>": a file brought to the Hub that is not in the
 
 async def _resolve_upload(ref: str) -> Choice:
     """An uploaded file waiting to be brought in: it plays as it lies in staging."""
-    from app.library.recognize import names_of
 
     ident = ref.split(":", 1)[1]
     async with session_scope() as s:

@@ -45,7 +45,7 @@ from app.catalog.registry import library_track as registered_track
 from app.config import get_settings
 from app.db import session_scope
 from app.favorites import fold
-from app.jobs.downloads import meta_from_catalog, query_from_track
+from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import enqueue, notify
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.library.tracks import by_ref

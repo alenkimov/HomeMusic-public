@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import playlists
 from app.catalog.models import CatalogTrack
 from app.favorites_liked import project_liked
+from app.imports.core import PLAYLIST_UPDATE_LOCK, enqueue_once
 from app.imports.resolve import Resolution, _remember, track_query
 from app.imports.row_tracks import user_rows
 from app.library import catalog_tracks, tracks
@@ -50,7 +51,6 @@ async def unacknowledge(s: AsyncSession, item_ids: list[int]) -> None:
 
 async def separate(s: AsyncSession, user_id: int, item_id: int, old_id: int) -> int | None:
     """Keep the original import entry and the mistaken library track as separate recordings."""
-    from app.imports.core import PLAYLIST_UPDATE_LOCK, enqueue_once
 
     query = user_rows(user_id).where(ImportItem.match == "probable", ImportItem.track_id == old_id,
                                  ImportItem.status.in_(_REVIEWABLE),

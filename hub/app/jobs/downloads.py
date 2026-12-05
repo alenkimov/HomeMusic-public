@@ -19,12 +19,11 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import corrections, lookup
+from app.catalog import corrections
 from app.catalog.asking import SourceState
 from app.catalog.identity import edition_version
 from app.catalog.merged_records import combined_track
-from app.catalog.models import CATALOGS, CatalogAlbum, CatalogNotFound, CatalogTrack, split_ref
-from app.catalog.release_records import release_record
+from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack
 from app.catalog.track_records import remembered_track
 from app.catalog.yandex import russian_original
 from app.config import get_settings
@@ -32,8 +31,18 @@ from app.covers import fetch_cover
 from app.db import session_scope
 from app.events import bus
 from app.favorites_navidrome import deliver_pending
+from app.jobs.download_meta import (
+    complete_meta,
+    get_catalog_album,
+    meta_from_catalog,
+    parse_date,
+    query_from_track,
+    resolve_catalog_meta,
+    resolve_catalog_track,
+)
 from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_failure, on_retry
 from app.jobs.schemas import DownloadItemOut
+from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
 from app.library import catalog_tracks, editor, files, probe, upgrade
 from app.library import songs as library_songs
 from app.library import tracks as registry
@@ -43,6 +52,7 @@ from app.library.layout import library_abs, lock_library, same_file
 from app.library.navidrome import admin_client
 from app.library.owned import find_owned, origin, quiet
 from app.library.tracks import has_file
+from app.listen import forget
 from app.lyrics.service import enqueue_scan_once
 from app.matching.select import (
     classify,
@@ -50,7 +60,6 @@ from app.matching.select import (
     rank_candidates,
     same_recording,
     trusted_original,
-    uploaded_in_time,
 )
 from app.models import (
     Album,
@@ -67,9 +76,8 @@ from app.models import (
 from app.net import in_background
 from app.playlists_mirror import enqueue_mirror, enqueue_stale
 from app.plays import attach_tracks
-from app.providers.base import Candidate, Provider, ProviderError, TrackQuery, file_ref
+from app.providers.base import Candidate, Provider, TrackQuery, file_ref
 from app.services import svc
-from app.tags import RELEASE_GENRE_SOURCES
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +85,6 @@ TERMINAL = ("done", "failed", "cancelled", "needs_review")
 IN_WORK = ("searching", "downloading", "tagging", "importing")  # a step of a download under way
 FAILED = ("failed", "needs_review")
 USER_FLAGS = ("requested", "playlists")  # what a request that joins a download under way may set on it
-MAX_TRIES_PER_PROVIDER = 3
 MAX_SHOWN = 15  # candidates kept on the item for the user to pick from
 MAX_SHOWN_REUPLOADS = 5
 SCAN_PASSES = 3  # more Navidrome scans after one that left tracks unlinked
@@ -210,90 +217,6 @@ async def update_item(item_id: int, **fields: Any) -> DownloadItem | None:
 # --- catalog meta ----------------------------------------------------------------------------
 
 
-def meta_from_catalog(t: CatalogTrack, album: CatalogAlbum | None = None) -> dict[str, Any]:
-    m: dict[str, Any] = {
-        "track_ref": t.ref,
-        "album_ref": album.ref if album is not None else t.album_ref,
-        "artists": t.artists or [t.artist],
-        "artist_refs": (t.artist_refs if t.artists else [t.artist_ref]) or [],
-        "album": t.album_title,
-        "album_artist": t.album_artist,
-        "track_no": t.track_no,
-        "disc_no": t.disc_no,
-        "isrc": t.isrc,
-        "explicit": t.explicit,
-        "release_date": t.release_date.isoformat() if t.release_date else None,
-        "cover_url": t.cover_url,
-        "duration_s": t.duration_s,
-        "spotify_id": t.spotify_id,
-        "spotify_plays": t.spotify_plays,
-    }
-    if t.source == "dz":
-        m["deezer_track_id"] = t.id
-        if t.album_ref:
-            m["deezer_album_id"] = split_ref(t.album_ref)[1]
-    if album is not None:
-        m.update(
-            album=album.title,
-            album_artist=album.artist,
-            album_artists=album.artists or None,
-            record_type=album.record_type,
-            release_date=album.release_date.isoformat() if album.release_date else m.get("release_date"),
-            year=album.year,
-            cover_url=album.cover_url or m.get("cover_url"),
-            genre=album.genre,
-            genre_source=RELEASE_GENRE_SOURCES.get(album.source) if album.genre else None,
-            upc=album.upc,
-            track_total=album.nb_tracks or (len(album.tracks) if album.tracks else None),
-        )
-        if album.source == "dz":
-            m["deezer_album_id"] = album.id
-    return {k: v for k, v in m.items() if v is not None}
-
-
-async def complete_meta(meta: dict[str, Any]) -> dict[str, Any]:
-    """Fill album details (track number, cover, release type...) for a Deezer track known only by id."""
-    if not meta.get("deezer_track_id") or (meta.get("track_no") and meta.get("record_type")) or svc.deezer is None:
-        return meta
-    try:
-        t = await svc.deezer.get_track(meta["deezer_track_id"])
-        album = await svc.deezer.get_album(split_ref(t.album_ref)[1]) if t.album_ref else None
-    except Exception as e:
-        log.warning("deezer meta for %s failed: %r", meta.get("deezer_track_id"), e)
-        return meta
-    if album and album.tracks:
-        hit = next((x for x in album.tracks if x.id == t.id), None)
-        if hit:
-            t = t.model_copy(update={"track_no": hit.track_no or t.track_no, "disc_no": hit.disc_no or t.disc_no})
-
-    if saved := await remembered_track(t.ref):
-        t = combined_track([t, saved])
-    merged = meta_from_catalog(t, album)
-    # who the track is by is the catalog's word of this very track — the names and, beside each, its record: the
-    # caller's own list of names (a service's, a search's with the first artist only) would stand beside the records
-    # of others
-    merged.update({k: v for k, v in meta.items()
-                   if v is not None and k not in ("track_no", "disc_no", "artists", "artist_refs")})
-    for k in ("track_no", "disc_no"):
-        merged[k] = merged.get(k) or meta.get(k)
-    return merged
-
-
-async def resolve_catalog_meta(q: TrackQuery) -> dict[str, Any] | None:
-    """Find a confident catalog match for the downloaded file's metadata."""
-    t = await resolve_catalog_track(q)
-    return meta_from_catalog(t) if t else None
-
-
-async def resolve_catalog_track(q: TrackQuery) -> CatalogTrack | None:
-    try:
-        match = await lookup.match_track(q)
-    except lookup.CatalogUnavailable:
-        log.info("no catalog available to identify %r", q.title)
-        return None
-    return match.track if match is not None and match.verdict == "auto" else None
-
-
 # --- candidates ------------------------------------------------------------------------------
 
 
@@ -340,17 +263,6 @@ async def handle_album_cover(job: Job) -> None:
         await editor.set_album_cover(s, album, cover)
         await enqueue_scan(s)
     notify()
-
-
-def _parse_date(v: Any) -> date | None:
-    if not v:
-        return None
-    if isinstance(v, date):
-        return v
-    try:
-        return date.fromisoformat(str(v)[:10])
-    except ValueError:
-        return None
 
 
 # --- handlers ----------------------------------------------------------------------------------
@@ -633,37 +545,6 @@ async def _fold_into(track_id: int, ref: str | None, user_id: int) -> None:
         bus.publish(user_id, "library", {"kind": "changed", "album_id": None})
 
 
-# a source of files as a service of `app.errors` (whose words say who failed)
-PROVIDER_SERVICES = {"ytdlp": "youtube", "yt_reupload": "youtube", "hitmos_fm": "hitmos_fm"}
-
-
-async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
-                          enrich_top_n: int | None = None) -> tuple[list[Candidate], str | None]:
-    """Search one provider, rank its results and enrich the top ones (hitmoz: Explicit, real bitrate).
-    Listening asks for fewer results and enrichments (`limit`, `enrich_top_n`): it has to start fast.
-    Files uploaded after the source's cutoff (`sources.uploaded_before`) are dropped."""
-    cfg = get_settings().cfg.matching
-    cutoffs = get_settings().cfg.sources.uploaded_before
-    n_enrich = cfg.enrich_top_n if enrich_top_n is None else enrich_top_n
-    try:
-        raw = await p.search(q, limit=limit)
-    except ProviderError as e:
-        return [], f"{p.name}: {e}"
-    except Exception as e:
-        from app.errors import explain
-
-        log.warning("provider %s search failed: %r", p.name, e, extra={"item_id": item_id})
-        return [], str(explain(e, PROVIDER_SERVICES.get(p.name, p.name)))
-    ranked = rank_candidates(q, [c for c in raw if uploaded_in_time(c, cutoffs)], cfg)
-    if ranked and n_enrich:
-        top = ranked[:n_enrich]
-        enriched = await asyncio.gather(*(p.enrich(c) for c in top), return_exceptions=True)
-        top = [e if isinstance(e, Candidate) else c for c, e in zip(top, enriched, strict=True)]
-        # the track page may tell the upload date the search didn't
-        ranked = rank_candidates(q, [c for c in top if uploaded_in_time(c, cutoffs)] + ranked[n_enrich:], cfg)
-    return ranked, None
-
-
 async def search_download_sources(providers: list[Provider], q: TrackQuery, item_id: int,
                                   states: dict[str, SourceState]) -> list[tuple[list[Candidate], str | None]]:
     if not providers:
@@ -826,7 +707,7 @@ async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dic
                             path: Path, check: Any, force: bool, *, warning: str | None = None) -> None:
     await update_item(item_id, status="tagging", progress=1)
     cover = await fetch_cover(meta.get("cover_url") or cand.cover_url)
-    release_date = _parse_date(meta.get("release_date"))
+    release_date = parse_date(meta.get("release_date"))
     single = meta.get("record_type") == "single"
     spec = ImportSpec(
         artist=q.artist,
@@ -881,8 +762,6 @@ async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dic
                + (f". Замечания: {'; '.join(str(w) for w in spec.warnings)}" if spec.warnings else ""))
     bus.publish(user_id, "library", {"kind": "imported", "track_id": track_id})
     if meta.get("track_ref"):
-        from app.listen import forget
-
         await forget(meta["track_ref"])  # from now on listening plays the library file
     await after_import(user_id, linked=False)
 
@@ -1160,28 +1039,6 @@ async def create_items(
     if playlist_ids and known:
         await into_playlists(s, batch.user_id, playlist_ids, known)
     return len(entries)
-
-
-def query_from_track(t: CatalogTrack) -> TrackQuery:
-    audio_ref = t.verified_audio_ref or t.ref
-    return TrackQuery(artist=t.artist, title=t.title, album=t.album_title, duration_s=t.duration_s, isrc=t.isrc,
-                      explicit=t.explicit, yandex_id=audio_ref[3:] if audio_ref.startswith("ym:") else None)
-
-
-async def get_catalog_album(ref: str) -> CatalogAlbum:
-    from fastapi import HTTPException
-
-
-    try:
-        async with session_scope() as s:
-            album, _, _, _ = await release_record(s, ref, credited=False)
-            return (await corrections.albums(s, [album]))[0]
-    except HTTPException as error:
-        if error.status_code == 404:
-            raise CatalogNotFound(ref) from error
-        if error.status_code == 400:
-            raise PermanentError(str(error.detail)) from error
-        raise
 
 
 @handler("expand_batch")

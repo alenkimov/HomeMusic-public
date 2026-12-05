@@ -475,7 +475,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
 
     from sqlalchemy import select
 
-    from app.catalog import discographies, profiles
+    from app.catalog import discographies, discography_pages, profiles
     from app.db import session_scope
     from app.library import artists
     from app.models import Job
@@ -500,7 +500,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
     assert saved.status_code == 200 and saved.json()["refreshing"]
     async with session_scope() as s:
         job = (await s.scalars(select(Job).where(Job.kind == discographies.JOB))).one()
-    await discographies.refresh(job)
+    await discography_pages.refresh(job)
     result = await env["client"].get(path)
     assert result.status_code == 200
     found_in["Движение"] = ["deezer", "spotify"]

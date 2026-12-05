@@ -9,7 +9,7 @@ from app.catalog.cache import cache_set
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.yandex_catalog import album_of
 from app.db import session_scope
-from app.jobs.downloads import query_from_track
+from app.jobs.download_meta import query_from_track
 from app.library import catalog_tracks, versions
 from app.models import CatalogCorrection
 from app.providers.base import Candidate, TrackQuery

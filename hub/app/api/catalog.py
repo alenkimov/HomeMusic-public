@@ -22,7 +22,7 @@ from app.catalog import (
     artist_page,
     banners,
     corrections,
-    discographies,
+    discography_pages,
     namesakes,
     profiles,
     registry,
@@ -275,11 +275,11 @@ async def discography(ref: str, request: Request, user: User = Depends(current_u
                       s: AsyncSession = Depends(get_session, scope="function")):
     """Every release of the artist with its tracks. NDJSON clients also receive live catalog statuses."""
     if "application/x-ndjson" not in request.headers.get("accept", ""):
-        return await discographies.discography_page(s, ref, user.id)
+        return await discography_pages.discography_page(s, ref, user.id)
 
     async def run(emit: EmitProgress) -> DiscographyOut:
         async with session_scope() as session:
-            return await discographies.discography_page(session, ref, user.id, SourceProgress(emit))
+            return await discography_pages.discography_page(session, ref, user.id, SourceProgress(emit))
 
     return progress_stream(run, "Не удалось получить дискографию")
 

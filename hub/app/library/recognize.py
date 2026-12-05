@@ -25,6 +25,7 @@ from app.catalog import lookup
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack
 from app.config import get_settings
 from app.identity.recordings import SAME_RECORDING_S
+from app.jobs.download_meta import complete_meta, meta_from_catalog
 from app.library.credits import main_artist
 from app.matching.normalize import has_cyrillic, normalize_artist, split_version, to_latin, version_kind
 from app.matching.score import artist_sim
@@ -248,7 +249,7 @@ def _mmss(s: int | float | None) -> str:
 
 async def of_file(tags: dict[str, Any], file_name: str, duration_s: float | None) -> dict[str, Any]:
     """{state: "found" | "doubt" | "none", why, meta}: `meta` — the record as a download carries it
-    (`jobs.downloads.meta_from_catalog`), with its title and artist line."""
+    (`jobs.download_meta.meta_from_catalog`), with its title and artist line."""
     artist, raw_title = names_of(tags, file_name)
     if not artist or not raw_title:
         return {"state": "none", "why": None, "meta": None}
@@ -348,8 +349,6 @@ async def of_ref(ref: str) -> dict[str, Any]:
 
 
 async def meta_of(t: Any) -> dict[str, Any]:
-    from app.jobs.downloads import complete_meta, meta_from_catalog
-
     album = None
     if t.source == "dz":
         # The Deezer tracklist may only credit the main artist.

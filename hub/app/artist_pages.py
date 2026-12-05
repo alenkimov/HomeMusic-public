@@ -33,6 +33,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 
 from app import activity, relay
+from app.catalog.artist_page import assemble_artist
 from app.catalog.asking import SourceTimer
 from app.catalog.models import numeric_id
 from app.db import session_scope
@@ -138,7 +139,6 @@ def _relayed(msg: dict[str, Any]) -> None:
 async def refresh(ref: str) -> set[str]:
     """Puts the page of `ref` together (the search of the artist's records included), keeps it and tells the apps.
     Returns the catalogs that failed."""
-    from app.catalog.artist_page import assemble_artist
 
     timer = SourceTimer()
     async with session_scope() as s:
