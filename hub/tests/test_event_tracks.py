@@ -8,7 +8,10 @@ from sqlalchemy import select
 from app import db, stats
 from app.catalog.models import CatalogTrack
 from app.library import catalog_tracks
-from app.models import PlayEvent, TrackFile, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.library import TrackFile
+from app.models.plays import PlayEvent
 from app.plays import attach_tracks
 from app.security import encrypt
 from tests.support import filed_track

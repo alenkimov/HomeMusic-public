@@ -26,7 +26,12 @@ from app.imports.sources.base import SourceError
 from app.jobs.downloads import IN_WORK
 from app.jobs.queue import PermanentError, enqueue, notify
 from app.library.tracks import has_file
-from app.models import DownloadItem, Import, ImportCollection, ImportItem, IntegrationConnection, Job, Track, User
+from app.models.accounts import User
+from app.models.downloads import DownloadItem
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.integrations import IntegrationConnection
+from app.models.library import Track
+from app.models.system import Job
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/imports", tags=["imports"])

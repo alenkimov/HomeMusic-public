@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import get_session
 from app.library.navidrome import AuthError, NavidromeClient
-from app.models import ND_USERNAME_KEY, Session, User, utcnow
+from app.models.accounts import ND_USERNAME_KEY, Session, User
+from app.models.base import utcnow
 from app.security import decrypt, encrypt, hash_token, new_token
 
 COOKIE = "hm_session"

@@ -15,13 +15,9 @@ from app.catalog.track_records import remembered_track
 from app.imports.resolve import track_query
 from app.library import catalog_tracks
 from app.library import tracks as registry
-from app.models import (
-    DownloadItem,
-    Import,
-    ImportCollection,
-    ImportItem,
-    Track,
-)
+from app.models.downloads import DownloadItem
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.library import Track
 
 log = logging.getLogger(__name__)
 

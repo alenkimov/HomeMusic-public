@@ -14,7 +14,7 @@ async def _own_album() -> tuple[int, list[int]]:
     from app.db import session_scope
     from app.library import album_names, artists
     from app.matching.normalize import fingerprint
-    from app.models import Album
+    from app.models.library import Album
 
     async with session_scope() as s:
         a = Album(uid="own-demo", title="Демки 2019", album_artist="Кирилл")

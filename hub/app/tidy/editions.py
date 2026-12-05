@@ -14,7 +14,10 @@ from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import handler
 from app.library import artists
-from app.models import ArtistCatalogRelease, ArtistRef, CatalogRelease, CatalogReleaseRef, Job, TidyProposal
+from app.models.artists import ArtistRef
+from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
+from app.models.system import Job
+from app.models.tidy import TidyProposal
 from app.tidy import areas, autopilot, isrc_requests, kinds, progress
 from app.tidy.edition_recheck import (
     JOB,

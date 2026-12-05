@@ -14,7 +14,8 @@ from sqlalchemy.dialects.postgresql import insert
 from app import checks
 from app.catalog.models import CatalogNotFound
 from app.db import session_scope
-from app.models import CatalogCache, utcnow
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache
 
 
 async def cache_get(key: str, *, allow_expired: bool = False) -> Any | None:

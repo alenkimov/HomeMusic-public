@@ -27,7 +27,8 @@ from app.catalog.models import CatalogArtist
 from app.db import session_scope
 from app.matching.normalize import normalize_title
 from app.mixes.sources import YTM_API_URL, _runs_text, _ytm_headers, ytm_client_version
-from app.models import ArtistBanner, utcnow
+from app.models.artists import ArtistBanner
+from app.models.base import utcnow
 from app.net import make_client
 
 log = logging.getLogger(__name__)

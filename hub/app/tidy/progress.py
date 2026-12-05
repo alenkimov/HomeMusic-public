@@ -17,7 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
 from app.events import bus
-from app.models import AppSetting, utcnow
+from app.models.base import utcnow
+from app.models.system import AppSetting
 from app.tidy.areas import AREAS
 
 KEY = "tidy_progress"

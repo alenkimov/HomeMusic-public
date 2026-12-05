@@ -11,12 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.library import looks
 from app.library.artists import addresses, holder, key, linked_ids, profiles, reader, suggestions
 from app.library.looks import profile_card
-from app.models import (
-    Artist,
-    ArtistLook,
-    ArtistName,
-    TidyProposal,
-)
+from app.models.artists import Artist, ArtistLook, ArtistName
+from app.models.tidy import TidyProposal
 
 
 async def shown(s: AsyncSession, found_: list[Any], *, exact: bool = False) -> list[Any]:

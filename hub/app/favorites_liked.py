@@ -15,19 +15,12 @@ from app.favorites import parse_time, record, snapshot
 from app.imports import row_tracks
 from app.library import catalog_tracks
 from app.library import tracks as registry
-from app.models import (
-    CatalogCache,
-    FavoriteSubject,
-    Import,
-    ImportCollection,
-    ImportItem,
-    PlayEvent,
-    PlaylistItem,
-    Track,
-    TrackFile,
-    naive,
-    utcnow,
-)
+from app.models.base import naive, utcnow
+from app.models.catalog import CatalogCache
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.library import Track, TrackFile
+from app.models.playlists import PlaylistItem
+from app.models.plays import FavoriteSubject, PlayEvent
 from app.play_events import FavoriteTarget
 
 

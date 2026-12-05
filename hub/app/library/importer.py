@@ -37,7 +37,9 @@ from app.library.layout import (
 )
 from app.library.tracks import bind_refs, by_ref, catalog_bound, dz_id, dz_ref
 from app.matching.normalize import fingerprint, normalize_title
-from app.models import Album, AlbumName, CatalogRelease, CatalogReleaseRef, Track, TrackFile, TrackFileEvent, utcnow
+from app.models.base import utcnow
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
+from app.models.library import Album, AlbumName, Track, TrackFile, TrackFileEvent
 
 log = logging.getLogger(__name__)
 

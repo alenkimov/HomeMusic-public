@@ -19,7 +19,10 @@ from app import stats
 from app.catalog import lookup, registry
 from app.catalog.models import CatalogAlbum, numeric_id
 from app.library import artists
-from app.models import PlayEvent, Playlist, PlaylistCover, TagSelection, Track
+from app.models.library import Track
+from app.models.playlists import Playlist, PlaylistCover
+from app.models.plays import PlayEvent
+from app.models.tags import TagSelection
 from app.schema import Schema
 from app.services import svc
 

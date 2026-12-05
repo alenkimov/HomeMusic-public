@@ -94,7 +94,7 @@ async def _read_lyric_sources() -> None:
 
     from app.db import session_scope
     from app.jobs import queue
-    from app.models import Job
+    from app.models.system import Job
     from app.tidy import lyric_requests, lyric_sources
 
     pause, lyric_sources.PAUSE_S = lyric_sources.PAUSE_S, 0
@@ -122,7 +122,7 @@ async def _open(c, section: str) -> list[dict]:
 
 async def test_a_name_is_put_right_written_down_and_taken_back(env):
     from app.db import session_scope
-    from app.models import Edit, Track
+    from app.models.library import Edit, Track
 
     c = env["client"]
     tid = await _add(artist="Jin", title="Kagerou Days (Official Video)")
@@ -155,7 +155,7 @@ async def test_a_name_is_put_right_written_down_and_taken_back(env):
 
 async def test_a_proposal_of_a_name_changed_since_is_gone(env):
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     c = env["client"]
     tid = await _add(artist="X", title="Song (HD)")
@@ -182,7 +182,7 @@ async def test_rejecting_and_taking_the_rejection_back(env):
 
 async def test_a_decision_is_put_back_for_review(env):
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     c = env["client"]
     tid = await _add(artist="X", title="Song (HD)")
@@ -211,7 +211,8 @@ async def test_artists_that_read_the_same_are_joined_and_parted_again(env):
 
     from app.db import session_scope
     from app.library import artists
-    from app.models import Artist, Track, TrackArtist
+    from app.models.artists import Artist, TrackArtist
+    from app.models.library import Track
 
     c = env["client"]
     async with session_scope() as s:  # two records of one artist, as two catalogs would have them
@@ -250,7 +251,7 @@ async def test_artists_that_read_the_same_are_joined_and_parted_again(env):
 async def test_a_version_is_joined_to_its_song_and_parted_again(env):
     from app.db import session_scope
     from app.library import versions
-    from app.models import Track
+    from app.models.library import Track
 
     c = env["client"]
     plain = await _add(artist="SHAED", title="Trampoline")
@@ -274,7 +275,7 @@ async def test_version_answer_can_merge_as_duplicate_and_be_reopened(env, copy_h
     from app.library import artists, versions
     from app.library.files import mains
     from app.library.layout import library_abs
-    from app.models import Song, SongTrack, Track
+    from app.models.library import Song, SongTrack, Track
 
     c = env["client"]
     original = await _add(artist="X", title="Song", path="orig.mp3", codec="mp3", bitrate_kbps=128)
@@ -328,7 +329,7 @@ async def test_version_answer_can_merge_as_duplicate_and_be_reopened(env, copy_h
 
 async def test_different_songs_answer_is_remembered_across_version_offers(env):
     from app.db import session_scope
-    from app.models import Track, TrackApart
+    from app.models.library import Track, TrackApart
     from app.tidy import scan_versions
 
     c = env["client"]
@@ -362,7 +363,10 @@ async def test_two_copies_become_one_track_and_part_again(env):
     from app import playlists
     from app.db import session_scope
     from app.library.layout import library_abs
-    from app.models import PlaylistItem, Track, User, utcnow
+    from app.models.accounts import User
+    from app.models.base import utcnow
+    from app.models.library import Track
+    from app.models.playlists import PlaylistItem
 
     c = env["client"]
     good = await _add(artist="X", title="Song", path="x/good.flac", codec="flac", bitrate_kbps=900)
@@ -372,14 +376,15 @@ async def test_two_copies_become_one_track_and_part_again(env):
         library_abs(p).write_bytes(b"sound")
 
     from app.library.files import mains
-    from app.models import RecordingLikeness
+    from app.models.library import RecordingLikeness
 
     async with session_scope() as s:
         files = await mains(s, {good, bad})
         a, b = sorted((files[good].id, files[bad].id))
         s.add(RecordingLikeness(file_a=a, file_b=b, likeness=0.99))
     from app.library import tracks
-    from app.models import PlayEvent, TrackCatalogRef
+    from app.models.library import TrackCatalogRef
+    from app.models.plays import PlayEvent
 
     other = await _add(artist="Y", title="Другая")
     async with session_scope() as s:
@@ -439,7 +444,7 @@ async def test_two_copies_become_one_track_and_part_again(env):
 
 async def test_the_lines_of_a_text_that_are_not_the_song_are_dropped_and_come_back(env):
     from app.db import session_scope
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
 
     c = env["client"]
     tid = await _add(artist="Hayd", title="Superhero")
@@ -466,7 +471,8 @@ async def test_the_ai_names_a_russian_artist_in_cyrillic_once_and_is_paid_out_of
 
     from app.ai.llm import LLMClient, LLMUsage
     from app.db import session_scope
-    from app.models import AiUsage, Artist, ArtistName
+    from app.models.accounts import AiUsage
+    from app.models.artists import Artist, ArtistName
     from app.tidy import ai
 
     c = env["client"]
@@ -542,7 +548,7 @@ async def test_a_name_put_right_here_may_be_put_right_further(env, monkeypatch):
 async def test_no_ai_past_the_months_allowance(env, monkeypatch):
     from app.ai.llm import LLMClient
     from app.db import session_scope
-    from app.models import AiUsage
+    from app.models.accounts import AiUsage
     from app.tidy import ai
 
     await _add(artist="Mikhail Krug", title="Vladimirskiy central")
@@ -561,7 +567,7 @@ async def test_no_ai_past_the_months_allowance(env, monkeypatch):
 
 async def test_only_an_admin_starts_a_look_through(env):
     from app.db import session_scope
-    from app.models import Job
+    from app.models.system import Job
 
     c = env["client"]
     r = await c.post("/api/tidy/scan")
@@ -614,7 +620,7 @@ def test_a_mask_one_censored_word_alone_fits_tells_it():
 
 async def _censored(tid: int, timed: bool) -> str:
     from app.db import session_scope
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
 
     lines = ["Я б***ь не знаю", "что делать"]
     async with session_scope() as s:
@@ -633,7 +639,7 @@ async def test_a_censored_word_comes_back_from_another_source_with_its_timing(en
     from app.db import session_scope
     from app.lyrics import service as lyrics_
     from app.lyrics.providers import Found
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
 
     c = env["client"]
     tid = await _add(artist="Кто-то", title="Песня")
@@ -702,7 +708,7 @@ async def test_an_ai_guess_outside_the_censored_words_is_never_sure(env, monkeyp
     from app.ai.llm import LLMClient, LLMUsage
     from app.db import session_scope
     from app.lyrics import service as lyrics_
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
     from app.tidy import ai
 
     c = env["client"]
@@ -730,7 +736,7 @@ async def test_an_ai_guess_outside_the_censored_words_is_never_sure(env, monkeyp
 async def test_a_word_the_mask_tells_is_put_back_at_once_with_no_source_asked(env, monkeypatch):
     from app.db import session_scope
     from app.lyrics import service as lyrics_
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
 
     c = env["client"]
     tid = await _add(artist="Кто-то", title="Song")
@@ -755,7 +761,7 @@ async def test_a_censored_word_a_source_puts_in_a_bare_mask_is_sure_another_word
     from app.db import session_scope
     from app.lyrics import service as lyrics_
     from app.lyrics.providers import Found
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
 
     c = env["client"]
     a, b = await _add(artist="X", title="One"), await _add(artist="X", title="Two")
@@ -807,7 +813,8 @@ async def test_a_proposal_of_something_gone_since_is_no_question(env):
 
     from app.db import session_scope
     from app.library.files import mains
-    from app.models import TidyProposal, Track, TrackApart, TrackFile
+    from app.models.library import Track, TrackApart, TrackFile
+    from app.models.tidy import TidyProposal
     from app.tidy import kinds
 
     c = env["client"]
@@ -849,7 +856,7 @@ async def test_a_proposal_of_something_gone_since_is_no_question(env):
 
 async def _three_pairs():
     from app.db import session_scope
-    from app.models import Artist
+    from app.models.artists import Artist
     from app.tidy import kinds
 
     async with session_scope() as s:
@@ -867,7 +874,7 @@ async def test_the_window_of_an_artist_answers_the_question_of_tidy(env):
     """«Привязать», «Это его проект», «Это другой» in the artist's window and in «Наведение порядка» are one answer
     to one question: given in the window, the proposal is answered — in the journal, to be taken back there."""
     from app.db import session_scope
-    from app.models import Artist, ArtistApart, ArtistLink
+    from app.models.artists import Artist, ArtistApart, ArtistLink
     from app.tidy import kinds
 
     c = env["client"]
@@ -890,7 +897,7 @@ async def test_the_window_of_an_artist_answers_the_question_of_tidy(env):
 async def test_tidy_answers_two_artists_as_their_window_does(env):
     """The card of two artists has the window's three answers; each is taken back in the journal."""
     from app.db import session_scope
-    from app.models import ArtistApart, ArtistLink
+    from app.models.artists import ArtistApart, ArtistLink
     from app.tidy import kinds
 
     c = env["client"]
@@ -1023,7 +1030,7 @@ async def test_a_track_s_name_a_catalog_writes_in_cyrillic_is_put_so_with_no_ai(
     A catalog's name of another reading is no proposal (a film's name in brackets after an English one)."""
     from app.catalog.cache import cache_set
     from app.db import session_scope
-    from app.models import TrackCatalogRef
+    from app.models.library import TrackCatalogRef
 
     c = env["client"]
     lullaby = await _add(artist="Смешарики", title="Novogodnyaya kolybelnaya")
@@ -1044,7 +1051,7 @@ async def test_the_ai_is_shown_what_a_track_is_sung_in(env, monkeypatch):
 
     from app.ai.llm import LLMClient, LLMUsage
     from app.db import session_scope
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
     from app.tidy import ai
 
     tid = await _add(artist="Кто-то", title="Pomnish")
@@ -1094,7 +1101,7 @@ async def test_an_open_name_proposal_another_artist_s_name_since_is_asked_again_
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Artist
+    from app.models.artists import Artist
     from app.tidy import kinds
 
     c = env["client"]
@@ -1115,7 +1122,7 @@ async def test_an_artist_s_page_shows_the_name_proposed_for_them_until_it_is_ans
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Artist
+    from app.models.artists import Artist
     from app.tidy import kinds
 
     c = env["client"]

@@ -13,9 +13,7 @@ from app.catalog.models import CATALOGS, CatalogTrack
 from app.library import artists, titles
 from app.library.tracks import bind_refs, by_ref, has_file, tracks_by_refs, unnamed_match
 from app.matching.normalize import fingerprint, isrc_conflicts
-from app.models import (
-    Track,
-)
+from app.models.library import Track
 
 
 def _names(c: CatalogTrack) -> dict:

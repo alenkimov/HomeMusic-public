@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library.artists import key
-from app.models import Album, AlbumName
+from app.models.library import Album, AlbumName
 
 
 def catalog_uid(ref: str) -> str:

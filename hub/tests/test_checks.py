@@ -45,7 +45,7 @@ def test_a_checks_state_by_its_latest_results():
 
 def test_a_field_no_answer_has_had_for_a_while_is_gone():
     from app.api.checks import missing_of
-    from app.models import ServiceShape
+    from app.models.outbound import ServiceShape
 
     now = datetime(2026, 11, 27, 12)
     old, recent = (now - timedelta(days=2)).isoformat(), (now - timedelta(hours=1)).isoformat()
@@ -82,7 +82,7 @@ async def _rows():
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import ServiceCheck
+    from app.models.outbound import ServiceCheck
 
     async with session_scope() as s:
         return list((await s.execute(select(ServiceCheck).order_by(ServiceCheck.id))).scalars())
@@ -159,7 +159,7 @@ async def test_a_catalogs_answer_read_anew_is_its_check_with_its_fields(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import ServiceShape
+    from app.models.outbound import ServiceShape
 
     async with session_scope() as s:
         shape = (await s.execute(select(ServiceShape))).scalar_one()

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.models import DownloadItem
+from app.models.downloads import DownloadItem
 
 
 def test_other_words_of_an_error_are_another_error():

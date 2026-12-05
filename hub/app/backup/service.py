@@ -21,7 +21,9 @@ from app.db import get_database_url, session_scope
 from app.jobs.queue import PermanentError, enqueue, handler
 from app.library.importer import album_reldir
 from app.library.layout import library_abs
-from app.models import Album, AppSetting, BackupFile, Edit, Job, TrackFile, utcnow
+from app.models.base import utcnow
+from app.models.library import Album, Edit, TrackFile
+from app.models.system import AppSetting, BackupFile, Job
 from app.security import decrypt, encrypt
 
 log = logging.getLogger(__name__)

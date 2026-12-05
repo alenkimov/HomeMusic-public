@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.models import LyricsKind
+from app.models.lyrics import LyricsKind
 
 Line = dict[str, Any]
 

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.library import album_names, artists, editor
 from app.library.titles import clean, with_guests
 from app.matching.normalize import fingerprint
-from app.models import Album, Edit, Track
+from app.models.library import Album, Edit, Track
 
 
 async def pending(s: AsyncSession) -> list[dict[str, Any]]:

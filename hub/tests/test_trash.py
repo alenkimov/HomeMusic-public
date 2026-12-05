@@ -15,7 +15,9 @@ async def test_a_deleted_track_comes_back_with_its_places(env):
     from app import playlists as lists
     from app.db import session_scope
     from app.library.layout import library_abs
-    from app.models import Album, PlaylistItem, Track, TrackFile, TrashedTrack, User
+    from app.models.accounts import User
+    from app.models.library import Album, Track, TrackFile, TrashedTrack
+    from app.models.playlists import PlaylistItem
 
     c = env["client"]
     async with session_scope() as s:
@@ -74,7 +76,8 @@ async def test_renaming_a_track_leaves_its_file_where_it_is(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Album, TrackFile, User
+    from app.models.accounts import User
+    from app.models.library import Album, TrackFile
 
     c = env["client"]
     async with session_scope() as s:
@@ -101,7 +104,8 @@ async def test_a_list_for_you_is_new_until_it_is_opened(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import DiscoveryIssue, User
+    from app.models.accounts import User
+    from app.models.mixes import DiscoveryIssue
 
     c = env["client"]
 

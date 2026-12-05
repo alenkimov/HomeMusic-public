@@ -9,10 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.jobs.queue import enqueue
-from app.models import (
-    Job,
-    utcnow,
-)
+from app.models.base import utcnow
+from app.models.system import Job
 from app.net import in_background
 
 BACKGROUND_SCAN_DELAY_S = 30

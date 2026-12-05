@@ -10,7 +10,10 @@ from app.imports import apply
 from app.library import tracks as registry
 from app.library.cards import track_without_file
 from app.matching.normalize import fingerprint
-from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
+from app.models.accounts import User
+from app.models.downloads import DownloadItem
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.library import Track
 from app.security import encrypt
 from tests.support import filed_track
 

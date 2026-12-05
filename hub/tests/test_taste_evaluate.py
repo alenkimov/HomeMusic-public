@@ -141,7 +141,9 @@ async def test_online_v2_adapter_loads_batches_without_network_or_writes(db_url,
 
     from app.db import dispose, init_engine, session_scope
     from app.mixes.taste_build import build_profile
-    from app.models import Album, PlayEvent, User
+    from app.models.accounts import User
+    from app.models.library import Album
+    from app.models.plays import PlayEvent
 
     engine = init_engine(db_url)
     try:

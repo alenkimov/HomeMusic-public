@@ -17,15 +17,9 @@ from app.library import tracks
 from app.library.artists import NOBODY_KNOWN, reader_of
 from app.matching import versions
 from app.matching.normalize import clean_isrc, same_version, version_kind
-from app.models import (
-    CatalogCache,
-    CatalogRelease,
-    CatalogReleaseRef,
-    CatalogReleaseTrackLink,
-    Track,
-    TrackApart,
-    utcnow,
-)
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache, CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink
+from app.models.library import Track, TrackApart
 
 if TYPE_CHECKING:
     from app.library.artists import Reader

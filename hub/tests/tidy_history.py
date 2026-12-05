@@ -11,7 +11,10 @@ from app.db import engine
 from app.imports.resolve import track_query
 from app.library import version_tail
 from app.matching.normalize import clean_isrc, normalize_title, same_version
-from app.models import ImportItem, Lyrics, LyricsVariant, TidyProposal, Track
+from app.models.imports import ImportItem
+from app.models.library import Track
+from app.models.lyrics import Lyrics, LyricsVariant
+from app.models.tidy import TidyProposal
 from app.tidy import kinds
 from tests.tidy_text_replay import mask_evidence, removal_evidence
 

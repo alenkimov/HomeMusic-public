@@ -9,7 +9,8 @@ from sqlalchemy import select
 from app import integrations, security
 from app.api import integrations as integration_api
 from app.db import session_scope
-from app.models import IntegrationAuthAttempt, IntegrationCredential, User
+from app.models.accounts import User
+from app.models.integrations import IntegrationAuthAttempt, IntegrationCredential
 from tests.support import app_client
 
 BASE = "/api/integrations"

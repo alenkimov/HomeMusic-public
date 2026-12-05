@@ -9,11 +9,9 @@ from dataclasses import dataclass, field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import (
-    DownloadItem,
-    ImportItem,
-    Track,
-)
+from app.models.downloads import DownloadItem
+from app.models.imports import ImportItem
+from app.models.library import Track
 
 
 async def _song_of_ref(s: AsyncSession, ref: str) -> str | None:

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 from app import updates, version
 from app.auth import admin_user, current_user
 from app.config import get_settings
-from app.models import User
+from app.models.accounts import User
 from app.schema import Schema
 
 router = APIRouter(tags=["version"])

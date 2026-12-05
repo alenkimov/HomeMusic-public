@@ -61,7 +61,7 @@ async def test_the_library_is_gone_through_once(env):
     from app.jobs.queue import enqueue
     from app.library import name_cleanup, tagger
     from app.library.layout import library_abs
-    from app.models import Track, TrackFile
+    from app.models.library import Track, TrackFile
 
     c = env["client"]
     await download_one(c, {"artist": "Кино", "title": "Группа крови"})
@@ -103,7 +103,7 @@ async def test_an_album_s_name_is_cleaned_too_and_a_file_s_name_is_read(env):
 
     from app.db import session_scope
     from app.library import album_names, name_cleanup
-    from app.models import Album, Track, TrackFile
+    from app.models.library import Album, Track, TrackFile
 
     c = env["client"]
     await download_one(c, {"artist": "Кино", "title": "Группа крови"})

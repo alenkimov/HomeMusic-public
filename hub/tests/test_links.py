@@ -41,7 +41,9 @@ async def test_ids_come_from_imports_and_the_source_map_and_stay(client):
 
     from app.db import session_scope
     from app.imports import core
-    from app.models import Import, ImportCollection, ImportItem, SourceMap, TrackLink, User
+    from app.models.accounts import User
+    from app.models.imports import Import, ImportCollection, ImportItem, SourceMap
+    from app.models.library import TrackLink
 
     a = await add_track("a", ref="dz:111", source_url="https://www.youtube.com/watch?v=D3gOdoFWCdY")
     b = await add_track("b", source_url="https://soundcloud.com/x/y")
@@ -95,7 +97,7 @@ async def test_a_homemusic_link_names_the_track_and_is_found_in_another_library(
     from urllib.parse import parse_qs, urlsplit
 
     from app.db import session_scope
-    from app.models import TrackLink
+    from app.models.library import TrackLink
 
     tid = await add_track("Группа крови", ref="dz:100", isrc="RUA1D8700001", album="Группа крови")
     plain = await add_track("Своё")  # an uploaded file: nothing but its names
@@ -149,7 +151,7 @@ async def test_a_homemusic_link_names_the_track_and_is_found_in_another_library(
 async def test_track_audience_uses_linked_spotify_recording(client, monkeypatch):
     from app.catalog.models import CatalogTrack
     from app.db import session_scope
-    from app.models import TrackLink
+    from app.models.library import TrackLink
     from app.services import svc
 
     spotify_id = "4OJV0JNPCQ6M1n6JCtiZ9T"

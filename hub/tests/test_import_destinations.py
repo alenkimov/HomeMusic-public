@@ -51,7 +51,9 @@ async def test_pause_holds_matching_and_preserves_the_download_queue(env, monkey
     from app.db import session_scope
     from app.imports import core
     from app.jobs import queue
-    from app.models import DownloadItem, Job, utcnow
+    from app.models.base import utcnow
+    from app.models.downloads import DownloadItem
+    from app.models.system import Job
 
     client = env["client"]
     imp = await prepared(client)
@@ -115,7 +117,11 @@ async def test_activity_shows_current_downloads_and_indexing_for_this_transfer(e
 
     from app.api.imports import ACTIVITY_LIMIT
     from app.db import session_scope
-    from app.models import DownloadBatch, DownloadItem, Import, Job, Track, User
+    from app.models.accounts import User
+    from app.models.downloads import DownloadBatch, DownloadItem
+    from app.models.imports import Import
+    from app.models.library import Track
+    from app.models.system import Job
 
     client = env["client"]
     import_id = (await prepared(client))["id"]
@@ -175,7 +181,8 @@ async def test_downloads_overview_groups_a_transfer_and_retries_it_whole(env):
     """«Загрузки» by group: a transfer's downloads are one group, a mix's show only while under way, the user's own
     (an asked-for one of a transfer too) are «own»; a group's list goes by pages and «Повторить все» retries it."""
     from app.db import session_scope
-    from app.models import DownloadBatch, DownloadItem, Import
+    from app.models.downloads import DownloadBatch, DownloadItem
+    from app.models.imports import Import
 
     client = env["client"]
     import_id = (await prepared(client))["id"]

@@ -12,7 +12,8 @@ from tests.test_plays import env as env  # the fixture
 async def test_an_artist_with_nothing_of_theirs_is_forgotten_and_the_rest_stay(env):
     from app.db import session_scope
     from app.library import artists
-    from app.models import Artist, ArtistRef, utcnow
+    from app.models.artists import Artist, ArtistRef
+    from app.models.base import utcnow
 
     old = utcnow() - timedelta(days=3)
     async with session_scope() as s:
@@ -44,7 +45,9 @@ async def test_a_catalog_page_of_an_artist_with_a_guest_is_the_two_of_them(env):
     Pavilion's with Kata Kozma as the guest — the page is nobody here. One made before is put right."""
     from app.db import session_scope
     from app.library import artists
-    from app.models import Artist, ArtistRef, Track, TrackArtist, utcnow
+    from app.models.artists import Artist, ArtistRef, TrackArtist
+    from app.models.base import utcnow
+    from app.models.library import Track
 
     async with session_scope() as s:
         flux = await artists.who(s, "Flux Pavilion", "ym:111")

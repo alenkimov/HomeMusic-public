@@ -22,7 +22,8 @@ from app.imports import core
 from app.library.files import main_of
 from app.library.owned import file_out
 from app.library.tracks import by_ref
-from app.models import TrackFile, User
+from app.models.accounts import User
+from app.models.library import TrackFile
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/listen", tags=["listen"])

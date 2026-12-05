@@ -46,7 +46,8 @@ from app.mixes.taste import Profile, TasteTrack, artist_key
 from app.mixes.taste_math import V2Profile, facet_names
 from app.mixes.taste_select import cold_seeds, geometry_scores, prepare
 from app.mixes.taste_select import seeds as select_seeds
-from app.models import Track, utcnow
+from app.models.base import utcnow
+from app.models.library import Track
 from app.services import svc
 
 log = logging.getLogger(__name__)

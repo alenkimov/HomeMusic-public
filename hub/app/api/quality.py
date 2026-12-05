@@ -24,7 +24,9 @@ from app.jobs.scan_schedule import enqueue_scan
 from app.library import access, acoustic, files, quality, upgrade
 from app.library.files import main_of, mains
 from app.library.layout import library_abs
-from app.models import DownloadItem, Track, TrackFile, Upgrade, User
+from app.models.accounts import User
+from app.models.downloads import DownloadItem, Upgrade
+from app.models.library import Track, TrackFile
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/quality", tags=["quality"])

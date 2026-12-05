@@ -26,7 +26,7 @@ async def _album(title: str, artist: str, songs: list[str], lengths: list[int] |
     from app.library import artists
     from app.library.importer import album_reldir
     from app.library.layout import library_abs
-    from app.models import Album, Track, TrackFile
+    from app.models.library import Album, Track, TrackFile
 
     async with session_scope() as s:
         album = Album(uid=str(uuid.uuid4()), title=title, album_artist=artist)
@@ -59,7 +59,8 @@ async def _library(monkeypatch) -> dict[str, int]:
 
     from app.db import session_scope
     from app.library import acoustic
-    from app.models import Artist, Track
+    from app.models.artists import Artist
+    from app.models.library import Track
 
     orl, steamer, other = await _album("Орландина", "Хвост, Аукцыон", ["Орландина", "Пароход", "Ночь"])
     orl2, fish = await _album("Орландина", "Алексей Хвостенко (Хвост), Аукцыон", ["Орландина", "Рыба"])
@@ -78,7 +79,8 @@ async def _library(monkeypatch) -> dict[str, int]:
 async def test_a_twin_is_found_joined_with_its_music_and_parted_again(env, monkeypatch):
     from app.db import session_scope
     from app.library.layout import library_abs
-    from app.models import Album, Artist, Track
+    from app.models.artists import Artist
+    from app.models.library import Album, Track
 
     c = env["client"]
     x = await _library(monkeypatch)
@@ -124,7 +126,8 @@ async def _file_of(track_id: int) -> str:
 async def test_a_step_left_out_stays_as_it_is(env, monkeypatch):
     """The listener unticks the recording: the artists and albums are one, the two tracks stay two."""
     from app.db import session_scope
-    from app.models import Album, Artist, Track
+    from app.models.artists import Artist
+    from app.models.library import Album, Track
 
     c = env["client"]
     x = await _library(monkeypatch)
@@ -141,7 +144,7 @@ async def test_a_step_left_out_stays_as_it_is(env, monkeypatch):
 
 async def test_two_people_are_not_asked_about_again(env, monkeypatch):
     from app.db import session_scope
-    from app.models import ArtistApart
+    from app.models.artists import ArtistApart
 
     c = env["client"]
     x = await _library(monkeypatch)
@@ -221,7 +224,7 @@ def _the_ai(monkeypatch, answer):
 
 async def test_a_case_the_rule_doubts_and_the_ai_is_sure_of_is_done_by_itself(env, monkeypatch):
     from app.db import session_scope
-    from app.models import Artist
+    from app.models.artists import Artist
     from tests.test_autopilot import _trust
 
     asked = []

@@ -8,7 +8,10 @@ from typing import Any
 from app.favorites import AliasIndex, aliases, subjects_of
 from app.library import artists
 from app.library.owned import quiet
-from app.models import Album, Dislike, DownloadItem, MixSettings, PlayEvent, Track
+from app.models.downloads import DownloadItem
+from app.models.library import Album, Track
+from app.models.mixes import MixSettings
+from app.models.plays import Dislike, PlayEvent
 from app.song_ids import Ids
 
 

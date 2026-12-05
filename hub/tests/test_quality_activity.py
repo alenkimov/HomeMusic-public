@@ -3,7 +3,8 @@ from types import SimpleNamespace
 
 from app.db import session_scope
 from app.jobs.downloads import search_download_sources, update_item
-from app.models import DownloadBatch, DownloadItem, Track, Upgrade
+from app.models.downloads import DownloadBatch, DownloadItem, Upgrade
+from app.models.library import Track
 from app.providers.base import TrackQuery
 from tests.test_plays import env as env
 

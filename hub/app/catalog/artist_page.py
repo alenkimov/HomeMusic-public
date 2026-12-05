@@ -42,12 +42,8 @@ from app.jobs.queue import notify
 from app.library import artists, looks, versions
 from app.library.artists import fold
 from app.library.owned import annotate_albums, annotate_tracks
-from app.models import (
-    AlbumArtist,
-    ArtistRef,
-    Track,
-    TrackArtist,
-)
+from app.models.artists import AlbumArtist, ArtistRef, TrackArtist
+from app.models.library import Track
 from app.services import svc
 
 log = logging.getLogger(__name__)

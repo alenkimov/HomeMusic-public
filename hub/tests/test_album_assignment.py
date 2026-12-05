@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.db import session_scope
 from app.library import tagger
 from app.library.tracks import bind_refs
-from app.models import Track, TrackFileEvent
+from app.models.library import Track, TrackFileEvent
 from tests.test_flow import env as env
 from tests.test_flow import make_mp3
 from tests.test_flow import pytestmark as pytestmark

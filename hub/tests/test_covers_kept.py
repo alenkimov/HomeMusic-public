@@ -25,7 +25,7 @@ async def test_an_album_keeps_one_picture_once_the_better_and_another_beside(env
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     c = env["client"]
     await download_one(c, {"artist": "Кино", "title": "Группа крови"})

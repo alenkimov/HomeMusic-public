@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library.layout import library_abs
-from app.models import TrackFile
+from app.models.library import TrackFile
 
 log = logging.getLogger(__name__)
 

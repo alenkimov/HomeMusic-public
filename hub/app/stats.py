@@ -32,7 +32,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.listening_summary import listened_threshold_ms
 from app.made import Made
 from app.matching.normalize import fingerprint
-from app.models import ListenHistory, PlayEvent, Tag, Track, TrackLink, TrackTag, utcnow
+from app.models.base import utcnow
+from app.models.library import Track, TrackLink
+from app.models.plays import ListenHistory, PlayEvent
+from app.models.tags import Tag, TrackTag
 from app.schema import Schema
 
 StatsPeriod = Literal["week", "month", "halfyear", "year", "all"]

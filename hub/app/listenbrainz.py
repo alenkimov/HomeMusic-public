@@ -25,7 +25,8 @@ from sqlalchemy import select
 from app import checks, integrations, stats
 from app.db import session_scope
 from app.mixes.sources import Hit
-from app.models import IntegrationConnection, ListenBrainzSync, utcnow
+from app.models.base import utcnow
+from app.models.integrations import IntegrationConnection, ListenBrainzSync
 from app.net import make_client
 
 log = logging.getLogger(__name__)

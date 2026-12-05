@@ -75,7 +75,7 @@ async def test_an_empty_profile_is_looked_at_again_ever_later(env, monkeypatch):
     """Empty once: again after 30 days; empty again: after 90, then 180, then a year. One with music: after 30."""
     from sqlalchemy import select
 
-    from app.models import ArtistProfileCheck
+    from app.models.artists import ArtistProfileCheck
 
     async with session_scope() as s:
         for streak in (1, 2, 3, 4, 9):

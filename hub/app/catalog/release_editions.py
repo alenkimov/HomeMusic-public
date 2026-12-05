@@ -22,12 +22,9 @@ from app.library import access, catalog_tracks, editor, tracks
 from app.library.importer import ImportSpec, find_album, get_or_create_album
 from app.library.layout import lock_library
 from app.library.owned import annotate_albums
-from app.models import (
-    Album,
-    CatalogRelease,
-    CatalogReleaseTrackLink,
-    User,
-)
+from app.models.accounts import User
+from app.models.catalog import CatalogRelease, CatalogReleaseTrackLink
+from app.models.library import Album
 
 
 def edition_links(refs: list[str]) -> list[ServiceLinkOut]:

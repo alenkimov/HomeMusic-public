@@ -28,19 +28,10 @@ from app.library.files import main_of, of_track
 from app.library.importer import _write_cover_file, album_reldir, find_album, tagdata_for, track_reldir
 from app.library.layout import library_abs, lock_library, move_file, remove_empty_dirs, same_file, unique_path
 from app.matching.normalize import fingerprint
-from app.models import (
-    Album,
-    AlbumArtist,
-    AlbumName,
-    Artist,
-    CatalogRelease,
-    Edit,
-    Track,
-    TrackArtist,
-    TrackCover,
-    TrackFile,
-    utcnow,
-)
+from app.models.artists import AlbumArtist, Artist, TrackArtist
+from app.models.base import utcnow
+from app.models.catalog import CatalogRelease
+from app.models.library import Album, AlbumName, Edit, Track, TrackCover, TrackFile
 
 log = logging.getLogger(__name__)
 

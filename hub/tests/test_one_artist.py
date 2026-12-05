@@ -14,7 +14,7 @@ async def _library_album() -> int:
     from app.catalog import profiles
     from app.db import session_scope
     from app.library import artists
-    from app.models import Album
+    from app.models.library import Album
 
     async with session_scope() as s:
         band = await artists.who(s, "Аукцыон")

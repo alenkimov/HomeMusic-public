@@ -174,7 +174,7 @@ def test_a_refill_takes_the_next_seeds_round_and_round() -> None:
 
 
 def event(kind: str, ref: str, position: float | None = None):
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     return PlayEvent(kind=kind, ref=ref, position_s=position)
 
@@ -272,7 +272,8 @@ async def test_nothing_to_start_from(env) -> None:
 
 async def test_offline_reserve_reads_the_personal_wave_without_consuming_it(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import User, WaveSession
+    from app.models.accounts import User
+    from app.models.mixes import WaveSession
 
     c, me = env["client"], env["admin"]
     assert (await c.post("/api/wave/reserve", json={"limit": 10})).json() == []
@@ -306,7 +307,8 @@ async def test_offline_reserve_reads_the_personal_wave_without_consuming_it(env,
 async def test_a_wave_hands_out_five_and_learns_from_what_was_played(env, monkeypatch) -> None:
     from app.db import session_scope
     from app.library.owned import quiet
-    from app.models import DownloadItem, PlayEvent
+    from app.models.downloads import DownloadItem
+    from app.models.plays import PlayEvent
 
     c, me = env["client"], env["admin"]
     await history(me)
@@ -344,7 +346,7 @@ async def test_a_wave_hands_out_five_and_learns_from_what_was_played(env, monkey
 
 async def test_an_event_sent_through_plays_first_gets_the_wave_context(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     c = env["client"]
     await history(env["admin"])
@@ -536,7 +538,7 @@ async def test_a_session_outlives_a_restart_but_not_another_user(env, monkeypatc
     assert len(r.json()["tracks"]) == 5 and first not in [t["ref"] for t in r.json()["tracks"]]
     assert (await c.post("/api/wave/nope/next", json={})).status_code == 404
     from app.db import session_scope
-    from app.models import User
+    from app.models.accounts import User
 
     async with session_scope() as s:
         other = await s.get(User, await add_user("other"))
@@ -548,7 +550,7 @@ async def test_a_session_outlives_a_restart_but_not_another_user(env, monkeypatc
 
 async def test_an_idle_session_is_over(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import WaveSession
+    from app.models.mixes import WaveSession
 
     c = env["client"]
     await history(env["admin"])
@@ -589,7 +591,7 @@ async def test_settle_clears_finished_tasks_before_their_callbacks_run(monkeypat
 async def test_v2_wave_refreshes_profile_pins_model_and_does_not_relearn_after_restart(env, monkeypatch):
     from app.config import get_settings
     from app.db import session_scope
-    from app.models import WaveSession
+    from app.models.mixes import WaveSession
 
     cfg = get_settings().cfg.mixes
     monkeypatch.setattr(cfg, "taste_model", "v2")
@@ -628,7 +630,7 @@ async def test_v2_wave_refreshes_profile_pins_model_and_does_not_relearn_after_r
 
 async def test_event_id_cannot_be_moved_between_wave_sessions(env, monkeypatch):
     from app.db import session_scope
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     c = env["client"]
     await history(env["admin"])
@@ -646,7 +648,7 @@ async def test_event_id_cannot_be_moved_between_wave_sessions(env, monkeypatch):
 
 async def test_legacy_state_bootstraps_seen_journal_without_replaying_old_skip(env, monkeypatch):
     from app.db import session_scope
-    from app.models import WaveSession
+    from app.models.mixes import WaveSession
 
     c = env["client"]
     await history(env["admin"])
@@ -671,7 +673,7 @@ async def test_legacy_state_bootstraps_seen_journal_without_replaying_old_skip(e
 
 async def wave_row(sid: str):
     from app.db import session_scope
-    from app.models import WaveSession
+    from app.models.mixes import WaveSession
 
     async with session_scope() as s:
         return await s.get(WaveSession, sid)
@@ -679,7 +681,7 @@ async def wave_row(sid: str):
 
 async def wave_items(sid: str) -> list:
     from app.db import session_scope
-    from app.models import WaveItem
+    from app.models.mixes import WaveItem
 
     async with session_scope() as s:
         return list((await s.execute(select(WaveItem).where(WaveItem.session_id == sid)
@@ -714,7 +716,7 @@ async def test_a_bad_origin_is_refused(env, origin: str) -> None:
 
 async def test_an_old_session_is_cleared_to_a_summary_not_deleted(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import WaveSession
+    from app.models.mixes import WaveSession
 
     c = env["client"]
     await history(env["admin"])
@@ -788,7 +790,7 @@ async def test_a_failing_analytics_write_does_not_break_the_wave(env, monkeypatc
 
 async def test_launch_fields_of_the_wave_events_are_stored(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     c = env["client"]
     await history(env["admin"])

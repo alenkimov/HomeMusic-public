@@ -28,11 +28,9 @@ from app.events import bus
 from app.jobs.queue import handler, notify
 from app.library import artists
 from app.library.owned import annotate_albums, annotate_tracks
-from app.models import (
-    Artist,
-    Job,
-    utcnow,
-)
+from app.models.artists import Artist
+from app.models.base import utcnow
+from app.models.system import Job
 from app.services import svc
 
 log = logging.getLogger(__name__)

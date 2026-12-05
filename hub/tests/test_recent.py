@@ -12,7 +12,8 @@ async def test_the_lists_last_played_from(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Playlist, User
+    from app.models.accounts import User
+    from app.models.playlists import Playlist
 
     c = env["client"]
     async with session_scope() as s:

@@ -78,7 +78,8 @@ from app.library.tracks import by_ref
 from app.listen_picks import MISSING_RECORDING, pick_key
 from app.matching.normalize import explicit_marker, is_russian_query
 from app.matching.select import needs_uncensored, same_recording, trusted_original
-from app.models import Track, Upload
+from app.models.downloads import Upload
+from app.models.library import Track
 from app.net import Priority, in_background, make_client, priority_context
 from app.providers.base import FILE_REF, Candidate, StreamSource, TrackQuery, file_ref
 from app.services import svc

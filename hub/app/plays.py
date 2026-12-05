@@ -32,15 +32,11 @@ from app.favorites import clear_pending, remember, snapshot
 from app.library import artists, catalog_tracks
 from app.library import tracks as registry
 from app.library.navidrome import NavidromeHistory
-from app.models import (
-    CatalogCache,
-    Dislike,
-    NavidromeSync,
-    PlayEvent,
-    Track,
-    User,
-    utcnow,
-)
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache
+from app.models.library import Track
+from app.models.plays import Dislike, NavidromeSync, PlayEvent
 from app.play_events import FavoriteTarget, PlayEventIn, event_time
 from app.security import decrypt
 from app.song_ids import Ids

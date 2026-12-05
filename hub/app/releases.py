@@ -31,7 +31,11 @@ from app.library import artists as artist_names
 from app.library.owned import annotate_tracks
 from app.made import Made
 from app.mixes import build
-from app.models import ArtistRef, ArtistRelease, ArtistReleaseCheck, PlayEvent, User, utcnow
+from app.models.accounts import User
+from app.models.artists import ArtistRef
+from app.models.base import utcnow
+from app.models.plays import PlayEvent
+from app.models.releases import ArtistRelease, ArtistReleaseCheck
 from app.schema import Schema
 from app.services import svc
 

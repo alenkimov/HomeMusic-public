@@ -8,7 +8,9 @@ from app import db
 from app.jobs.downloads import filed, recover_interrupted
 from app.jobs.queue import _Result, _save_result
 from app.matching.normalize import fingerprint
-from app.models import DownloadBatch, DownloadItem, Job, User
+from app.models.accounts import User
+from app.models.downloads import DownloadBatch, DownloadItem
+from app.models.system import Job
 from app.security import encrypt
 from tests.support import filed_track
 

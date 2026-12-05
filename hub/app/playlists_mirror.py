@@ -27,7 +27,10 @@ from app.events import bus
 from app.jobs.queue import enqueue, handler, notify
 from app.library import presence
 from app.library.navidrome import SubsonicError
-from app.models import Job, Playlist, PlaylistItem, Track, TrackFile, User
+from app.models.accounts import User
+from app.models.library import Track, TrackFile
+from app.models.playlists import Playlist, PlaylistItem
+from app.models.system import Job
 
 log = logging.getLogger(__name__)
 

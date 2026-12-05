@@ -35,7 +35,11 @@ from app.library.owned import _track_variants, put_right, with_cover_fallbacks, 
 from app.library.schemas import NdSongOut
 from app.listen_picks import pick_key as check_key
 from app.mixes.resolve import library_track
-from app.models import CatalogCache, ImportItem, Track, TrackCard, TrackFile, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache
+from app.models.imports import ImportItem
+from app.models.library import Track, TrackCard, TrackFile
 
 log = logging.getLogger(__name__)
 

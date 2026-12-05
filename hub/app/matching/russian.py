@@ -18,7 +18,8 @@ from sqlalchemy import select
 from app.db import session_scope
 from app.library import artists
 from app.matching.normalize import has_cyrillic
-from app.models import ArtistRef, Track, TrackArtist
+from app.models.artists import ArtistRef, TrackArtist
+from app.models.library import Track
 
 log = logging.getLogger(__name__)
 

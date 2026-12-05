@@ -24,7 +24,11 @@ from app import favorites, favorites_liked, playback_queue, telegram
 from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
-from app.models import Playlist, PlaylistItem, TelegramAccount, TelegramGroup, Track, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.integrations import TelegramAccount, TelegramGroup
+from app.models.library import Track
+from app.models.playlists import Playlist, PlaylistItem
 from app.play_events import FavoriteTarget
 
 log = logging.getLogger(__name__)

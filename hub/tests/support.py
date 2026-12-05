@@ -205,7 +205,7 @@ def filed_track(**fields):
     `source`…) go to its `TrackFile`, the rest to the `Track`."""
     import uuid
 
-    from app.models import Track, TrackFile
+    from app.models.library import Track, TrackFile
 
     file = {k: fields.pop(k) for k in FILE_FIELDS if k in fields}
     file.setdefault("uid", str(uuid.uuid4()))
@@ -220,7 +220,7 @@ async def tids(*songs: str) -> list[int]:
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import TrackFile
+    from app.models.library import TrackFile
 
     async with session_scope() as s:
         by_song = dict((await s.execute(select(TrackFile.nd_song_id, TrackFile.track_id))).all())
@@ -232,7 +232,7 @@ async def by_songs(tag_map: dict) -> dict[str, list[int]]:
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import TrackFile
+    from app.models.library import TrackFile
 
     async with session_scope() as s:
         songs = dict((await s.execute(select(TrackFile.track_id, TrackFile.nd_song_id))).all())

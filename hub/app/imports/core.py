@@ -48,17 +48,13 @@ from app.imports.schemas import (
 from app.imports.sources import spotify, vk, yandex
 from app.imports.sources.base import ITEM_KIND, AuthPending, Snapshot, SourceError
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, RetryLater, enqueue, handler, notify, on_final_failure
-from app.models import (
-    DownloadItem,
-    Import,
-    ImportCollection,
-    ImportItem,
-    IntegrationConnection,
-    Job,
-    Playlist,
-    TrackFile,
-    utcnow,
-)
+from app.models.base import utcnow
+from app.models.downloads import DownloadItem
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.integrations import IntegrationConnection
+from app.models.library import TrackFile
+from app.models.playlists import Playlist
+from app.models.system import Job
 from app.security import decrypt, encrypt
 from app.tidy.recheck import request as check_recordings
 

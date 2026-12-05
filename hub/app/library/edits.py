@@ -26,7 +26,10 @@ from app.library.covers_kept import keep_track_cover
 from app.library.credits import line_of, main_count
 from app.library.files import main_of
 from app.library.layout import library_abs
-from app.models import Album, AlbumArtist, Artist, Edit, Track, TrackArtist, User, utcnow
+from app.models.accounts import User
+from app.models.artists import AlbumArtist, Artist, TrackArtist
+from app.models.base import utcnow
+from app.models.library import Album, Edit, Track
 from app.schema import Schema
 
 NAMES = ("title", "artist")

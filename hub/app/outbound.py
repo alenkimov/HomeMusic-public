@@ -38,7 +38,9 @@ import httpx
 from app import relay
 from app.config import get_settings
 from app.db import session_scope
-from app.models import IntegrationConnection, OutboundRequest, Proxy, ServiceProxy, utcnow
+from app.models.base import utcnow
+from app.models.integrations import IntegrationConnection
+from app.models.outbound import OutboundRequest, Proxy, ServiceProxy
 from app.relay import role
 from app.security import decrypt
 

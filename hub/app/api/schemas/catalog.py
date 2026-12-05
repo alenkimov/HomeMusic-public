@@ -10,7 +10,7 @@ from pydantic import Field
 from app.api.schemas.library import LibTrackOut
 from app.catalog.models import CatalogArtist, CatalogPlaylist
 from app.catalog.schemas import AlbumOut, DownloadStepOut, FileOut, TrackOut
-from app.models import FileEventKind
+from app.models.library import FileEventKind
 from app.providers.base import Candidate
 from app.schema import Schema
 

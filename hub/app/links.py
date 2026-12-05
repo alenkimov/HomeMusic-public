@@ -25,7 +25,8 @@ from app.library import files
 from app.library.tracks import dz_id
 from app.library.versions import label_of
 from app.matching.normalize import fingerprint
-from app.models import Track, TrackIsrc, TrackLink, utcnow
+from app.models.base import utcnow
+from app.models.library import Track, TrackIsrc, TrackLink
 from app.services import svc
 
 log = logging.getLogger(__name__)

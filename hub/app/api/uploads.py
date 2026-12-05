@@ -46,7 +46,9 @@ from app.library.importer import ImportSpec, copy_limited, import_file
 from app.library.owned import find_owned
 from app.library.tracks import by_ref
 from app.lyrics.service import track_for
-from app.models import Track, Upload, User
+from app.models.accounts import User
+from app.models.downloads import Upload
+from app.models.library import Track
 from app.play_events import FavoriteTarget
 from app.playlists_mirror import into_playlists
 from app.schema import Schema

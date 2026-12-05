@@ -24,7 +24,7 @@ async def _staged(tmp_path, name: str, seconds: int = 2):
 async def _beside(s, track_id: int, tmp_path, name: str):
     """One more file of the track (a version picked next to the old one): it comes as the main one."""
     from app.library.importer import ImportSpec, import_file
-    from app.models import Track
+    from app.models.library import Track
 
     track = await s.get(Track, track_id)
     spec = ImportSpec(artist=track.artist, title=track.title, album=track.album, album_id=track.album_id,
@@ -94,7 +94,7 @@ async def test_the_listener_makes_another_file_main_and_brings_one_back(env, tmp
     assert not next(e for e in got["events"] if e["id"] == trashed["id"])["can_restore"]  # brought back: not there any more
     assert (await c.post(f"/api/library/tracks/{track_id}/files/restore/{trashed['id']}")).status_code == 410
     async with session_scope() as s:
-        from app.models import Track
+        from app.models.library import Track
 
         t = await s.get(Track, track_id)
         assert t.path == (await files.main_of(s, track_id)).path
@@ -107,7 +107,8 @@ async def test_a_deleted_track_comes_back_with_its_journal(env, tmp_path):
     from app.db import session_scope
     from app.library import files, trash
     from app.lyrics import archive, translations
-    from app.models import Lyrics, LyricsTranslation, TrashedTrack
+    from app.models.library import TrashedTrack
+    from app.models.lyrics import Lyrics, LyricsTranslation
 
     c = env["client"]
     track_id = await _track(c)
@@ -142,7 +143,7 @@ async def test_the_like_moves_to_the_new_main_file_once_navidrome_has_it(env, tm
     from app import playlists
     from app.db import session_scope
     from app.library import files
-    from app.models import User
+    from app.models.accounts import User
 
     moved: list[tuple[str, list[str]]] = []
 

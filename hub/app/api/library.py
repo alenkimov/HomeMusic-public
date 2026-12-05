@@ -90,24 +90,21 @@ from app.library.tracks import has_file
 from app.listen import forget
 from app.lyrics.service import track_for
 from app.matching.normalize import normalize_title
-from app.models import (
+from app.models.accounts import User
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
+from app.models.downloads import DownloadBatch, DownloadItem
+from app.models.imports import Import, ImportItem
+from app.models.library import (
     Album,
     AlbumName,
     AlbumSplitDismissal,
-    CatalogRelease,
-    CatalogReleaseRef,
     CoverVariant,
-    DownloadBatch,
-    DownloadItem,
-    Import,
-    ImportItem,
-    PlayEvent,
     Track,
     TrackFile,
     TrackFileEvent,
     TrashedTrack,
-    User,
 )
+from app.models.plays import PlayEvent
 from app.play_events import FavoriteTarget
 from app.providers.base import TrackQuery
 from app.schema import Schema

@@ -163,7 +163,8 @@ async def test_link_send_and_disconnect(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Lyrics, Track
+    from app.models.library import Track
+    from app.models.lyrics import Lyrics
 
     async with session_scope() as s:
         track = (await s.execute(select(Track))).scalar_one()
@@ -277,7 +278,8 @@ async def test_link_is_private_expiring_and_single_use(env):
     from sqlalchemy import update
 
     from app.db import session_scope
-    from app.models import TelegramAccount, utcnow
+    from app.models.base import utcnow
+    from app.models.integrations import TelegramAccount
 
     c, state = env["client"], env["state"]
     code = await code_for(c)

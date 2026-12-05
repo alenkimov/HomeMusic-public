@@ -12,7 +12,9 @@ from app.jobs.queue import handler, notify
 from app.jobs.scan_schedule import enqueue_scan
 from app.library import editor, name_cleanup
 from app.library.editor import relocate_track
-from app.models import Album, Artist, Job, Track
+from app.models.artists import Artist
+from app.models.library import Album, Track
+from app.models.system import Job
 
 log = logging.getLogger(__name__)
 

@@ -17,7 +17,8 @@ from app.catalog.spotify import ID
 from app.db import session_scope
 from app.events import bus
 from app.mixes.sources import lastfm_configured, lastfm_track_tags
-from app.models import Album, Track, TrackLink, utcnow
+from app.models.base import utcnow
+from app.models.library import Album, Track, TrackLink
 from app.services import svc
 
 log = logging.getLogger(__name__)

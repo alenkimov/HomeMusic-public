@@ -29,11 +29,8 @@ from app.catalog.schemas import ServiceLinkOut
 from app.catalog.yandex import split_suffix
 from app.errors import http_error
 from app.library import artists
-from app.models import (
-    CatalogRelease,
-    CatalogReleaseRef,
-    Track,
-)
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
+from app.models.library import Track
 from app.services import svc
 
 

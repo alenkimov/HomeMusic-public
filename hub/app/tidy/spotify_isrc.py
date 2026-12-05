@@ -17,7 +17,12 @@ from app.events import bus
 from app.integrations import shared_search_credential
 from app.jobs.queue import handler
 from app.matching.normalize import clean_isrc
-from app.models import CatalogCache, CatalogCorrection, Import, ImportItem, Job, TidyProposal, Track, utcnow
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache, CatalogCorrection
+from app.models.imports import Import, ImportItem
+from app.models.library import Track
+from app.models.system import Job
+from app.models.tidy import TidyProposal
 from app.tidy import areas, autopilot, editions
 from app.tidy.isrc_requests import JOB, pending_codes, request
 

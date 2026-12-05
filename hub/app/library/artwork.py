@@ -5,7 +5,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from app.models import Album, Track
+from app.models.library import Album, Track
 
 
 def cover_info(image: bytes | None) -> dict | None:

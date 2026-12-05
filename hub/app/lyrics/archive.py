@@ -12,12 +12,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.lyrics import parse
-from app.models import (
-    Lyrics,
-    LyricsTranslation,
-    LyricsVariant,
-    utcnow,
-)
+from app.models.base import utcnow
+from app.models.lyrics import Lyrics, LyricsTranslation, LyricsVariant
 
 HUB_SOURCE = "hub"
 

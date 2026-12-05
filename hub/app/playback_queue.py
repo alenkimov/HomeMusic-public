@@ -12,7 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.events import bus
 from app.library.cards import track_with_file
-from app.models import PlaybackQueueItem, Track, utcnow
+from app.models.base import utcnow
+from app.models.library import Track
+from app.models.playlists import PlaybackQueueItem
 from app.schema import Schema
 
 QueueId = Annotated[int, Field(ge=1, le=2**53 - 1)]

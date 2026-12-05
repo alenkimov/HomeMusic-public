@@ -30,27 +30,15 @@ from app.library import acoustic, looks
 from app.library.artwork import album_cover_url
 from app.library.files import mains
 from app.made import Made
-from app.models import (
-    Album,
-    Artist,
-    ArtistCatalogRelease,
-    CatalogRelease,
-    CatalogReleaseRef,
-    Job,
-    PlayEvent,
-    Playlist,
-    PlaylistItem,
-    TidyKind,
-    TidyProposal,
-    TidyRun,
-    TidySection,
-    TidyState,
-    TidySubjectType,
-    Track,
-    TrackFile,
-    User,
-    utcnow,
-)
+from app.models.accounts import User
+from app.models.artists import Artist
+from app.models.base import utcnow
+from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
+from app.models.library import Album, Track, TrackFile
+from app.models.playlists import Playlist, PlaylistItem
+from app.models.plays import PlayEvent
+from app.models.system import Job
+from app.models.tidy import TidyKind, TidyProposal, TidyRun, TidySection, TidyState, TidySubjectType
 from app.playlists import LIKED
 from app.schema import Schema
 from app.tidy import (

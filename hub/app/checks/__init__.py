@@ -35,7 +35,8 @@ from datetime import timedelta
 from typing import Any
 
 from app.db import session_scope
-from app.models import ServiceCheck, ServiceShape, utcnow
+from app.models.base import utcnow
+from app.models.outbound import ServiceCheck, ServiceShape
 
 log = logging.getLogger(__name__)
 

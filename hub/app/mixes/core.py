@@ -38,19 +38,14 @@ from app.library.owned import ACTIVE_STATUSES, quiet
 from app.mixes import build as builder
 from app.mixes import shadow, taste_snapshot
 from app.mixes.taste_build import build_profile
-from app.models import (
-    DownloadBatch,
-    DownloadItem,
-    ImportItem,
-    Job,
-    Mix,
-    MixItem,
-    MixSettings,
-    PlayEvent,
-    Track,
-    User,
-    utcnow,
-)
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.downloads import DownloadBatch, DownloadItem
+from app.models.imports import ImportItem
+from app.models.library import Track
+from app.models.mixes import Mix, MixItem, MixSettings
+from app.models.plays import PlayEvent
+from app.models.system import Job
 from app.playlists_mirror import follow_mix
 
 log = logging.getLogger(__name__)

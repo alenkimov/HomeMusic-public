@@ -25,7 +25,9 @@ from app.library.owned import find_owned
 from app.library.tracks import by_ref
 from app.matching.score import score
 from app.matching.select import classify_scores
-from app.models import SourceMap, Track, utcnow
+from app.models.base import utcnow
+from app.models.imports import SourceMap
+from app.models.library import Track
 from app.providers.base import TrackQuery
 
 VERDICT = {"auto": "exact", "confirm": "probable", "not_found": "not_found"}

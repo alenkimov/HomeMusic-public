@@ -59,7 +59,13 @@ from app.mixes.taste_math import V2Profile, saturation
 from app.mixes.taste_select import enrich_selected, geometry_scores, prepare
 from app.mixes.taste_select import seeds as select_seeds
 from app.mixes.taste_snapshot import Subject, TasteEvent
-from app.models import DownloadBatch, DownloadItem, PlayEvent, Track, TrackArtist, User, WaveItem, WaveSession, utcnow
+from app.models.accounts import User
+from app.models.artists import TrackArtist
+from app.models.base import utcnow
+from app.models.downloads import DownloadBatch, DownloadItem
+from app.models.library import Track
+from app.models.mixes import WaveItem, WaveSession
+from app.models.plays import PlayEvent
 from app.plays import record_events
 from app.services import svc
 

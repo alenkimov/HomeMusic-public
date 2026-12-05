@@ -9,7 +9,9 @@ from app.catalog import artist_page, profiles, registry, release_editions, relea
 from app.catalog.models import ArtistPage, CatalogArtist, SearchResults
 from app.db import session_scope
 from app.library import artists
-from app.models import Album, Artist, CatalogRelease, Track
+from app.models.artists import Artist
+from app.models.catalog import CatalogRelease
+from app.models.library import Album, Track
 from app.services import svc
 from tests.test_flow import download_one
 from tests.test_flow import env as env
@@ -194,7 +196,7 @@ async def test_manual_catalog_editions_keep_sources_and_distinct_recordings(env,
         assert [(a.release_id, a.title) for a in cards] == [(primary_id, head.title)]
         from app.library.importer import get_or_create_album
         from app.library.layout import lock_library
-        from app.models import User
+        from app.models.accounts import User
 
         await lock_library(s)
         user = await s.scalar(select(User).where(User.is_admin.is_(True)).limit(1))
@@ -231,7 +233,7 @@ async def test_library_merge_is_visible_in_the_same_editions_panel(env):
 
 
 async def test_artist_progress_reports_each_catalog(env, monkeypatch):
-    from app.models import ArtistRef
+    from app.models.artists import ArtistRef
 
     class Spotify:
         async def artist_page(self, id_):

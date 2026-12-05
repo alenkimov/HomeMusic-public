@@ -3,7 +3,7 @@
 async def test_a_tag_of_the_same_name_in_cyrillic_is_one_tag(hub_env):
     """«Пляжный» made twice in different case is one tag."""
     from app import db, tags
-    from app.models import User
+    from app.models.accounts import User
     from app.security import encrypt
 
     db.init_engine()

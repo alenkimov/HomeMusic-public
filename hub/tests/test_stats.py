@@ -21,7 +21,7 @@ from tests.test_plays import env as env  # the fixture
 async def c(env):
     from app import tags
     from app.db import session_scope
-    from app.models import Track, TrackLink
+    from app.models.library import Track, TrackLink
 
     async with session_scope() as s:
         t = (await s.execute(select(Track).where(Track.nd_song_id == "ndK"))).scalar_one()
@@ -132,7 +132,9 @@ async def test_the_history_of_spotify(c):
 
 async def test_a_navidrome_scrobble_is_a_listen(c):
     from app.db import session_scope
-    from app.models import PlayEvent, User, utcnow
+    from app.models.accounts import User
+    from app.models.base import utcnow
+    from app.models.plays import PlayEvent
 
     async with session_scope() as s:
         user = (await s.execute(select(User))).scalars().first()
@@ -149,7 +151,7 @@ async def test_a_catalog_track_listened_to_becomes_a_track_and_counts_as_one(c):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     at = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
     meta = {"title": "Новая песня", "artist_credit": "Ноунейм", "album": "Альбом", "duration_s": 200}
@@ -175,7 +177,8 @@ async def test_lists_of_a_rule_are_playlists_of_navidrome(c, monkeypatch):
     rewritten only when the songs change."""
     from app import for_you
     from app.db import session_scope
-    from app.models import ForYouList, User
+    from app.models.accounts import User
+    from app.models.mixes import ForYouList
 
     now = datetime.now(UTC)
     await post(c, *listen("ndK", 100_000, now - timedelta(days=2), "a"), *listen("ndK", 100_000, now - timedelta(days=1), "b"))
@@ -211,7 +214,10 @@ async def test_an_issue_of_discoveries_is_a_mix_of_the_week(c, monkeypatch):
     from app.db import session_scope
     from app.library.owned import quiet
     from app.mixes import core
-    from app.models import DownloadItem, Mix, Track, User
+    from app.models.accounts import User
+    from app.models.downloads import DownloadItem
+    from app.models.library import Track
+    from app.models.mixes import Mix
 
     put: list[tuple] = []
 
@@ -277,7 +283,8 @@ async def test_the_history_is_the_listens_one_after_another(c):
     """«История»: the newest first, each with where it was played from; a listen of a few seconds is not shown; one
     can be taken out, and leaves the statistics too."""
     from app.db import session_scope
-    from app.models import Playlist, User
+    from app.models.accounts import User
+    from app.models.playlists import Playlist
 
     async with session_scope() as s:
         user_id = (await s.execute(select(User.id))).scalars().first()

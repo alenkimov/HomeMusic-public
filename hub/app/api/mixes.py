@@ -34,7 +34,11 @@ from app.library.owned import annotate_tracks
 from app.mixes import build, core, sources
 from app.mixes.build import GENERATOR_TITLES, MODE_TITLES
 from app.mixes.sources import interleave
-from app.models import Job, Mix, MixItem, PlayEvent, TrackArtist, User
+from app.models.accounts import User
+from app.models.artists import TrackArtist
+from app.models.mixes import Mix, MixItem
+from app.models.plays import PlayEvent
+from app.models.system import Job
 from app.play_events import FavoriteTarget
 from app.services import svc
 

@@ -13,7 +13,7 @@ from app.api.schemas.common import OkOut
 from app.auth import current_user
 from app.db import get_session
 from app.events import bus
-from app.models import User
+from app.models.accounts import User
 from app.schema import Schema
 
 log = logging.getLogger(__name__)

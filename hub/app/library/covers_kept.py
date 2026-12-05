@@ -28,16 +28,9 @@ from app.catalog.models import CatalogAlbum
 from app.catalog.release_matches import pixels, same_picture
 from app.config import get_settings
 from app.library.artwork import cover_info
-from app.models import (
-    Album,
-    CatalogRelease,
-    CatalogReleaseRef,
-    CoverVariant,
-    Track,
-    TrackCatalogRef,
-    TrackCover,
-    utcnow,
-)
+from app.models.base import utcnow
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
+from app.models.library import Album, CoverVariant, Track, TrackCatalogRef, TrackCover
 from app.services import svc
 
 log = logging.getLogger(__name__)

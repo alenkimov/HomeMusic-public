@@ -22,7 +22,9 @@ from app.events import bus
 from app.jobs.queue import enqueue, notify
 from app.library import artist_cards, artists, looks
 from app.library.looks import profile_card
-from app.models import Artist, ArtistLook, ArtistRef, CatalogCache, TrackArtist, User
+from app.models.accounts import User
+from app.models.artists import Artist, ArtistLook, ArtistRef, TrackArtist
+from app.models.catalog import CatalogCache
 from app.schema import Schema
 from app.services import svc
 from app.tidy import kinds, outcome

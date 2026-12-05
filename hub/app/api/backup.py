@@ -11,7 +11,7 @@ from app.auth import admin_user
 from app.backup import drive, service
 from app.db import get_session
 from app.jobs.queue import notify
-from app.models import User
+from app.models.accounts import User
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/backup", tags=["backup"])

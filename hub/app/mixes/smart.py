@@ -42,7 +42,12 @@ from app.mixes.taste import TasteTrack, artist_key
 from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
-from app.models import CatalogCache, PlayEvent, SmartHidden, SmartItem, SmartSession, Track, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache
+from app.models.library import Track
+from app.models.mixes import SmartHidden, SmartItem, SmartSession
+from app.models.plays import PlayEvent
 from app.plays import record_events
 from app.services import svc
 

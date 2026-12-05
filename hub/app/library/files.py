@@ -34,7 +34,10 @@ from app import auth, playlists
 from app.config import get_settings
 from app.events import bus
 from app.library.layout import library_abs, lock_library, move_file, remove_empty_dirs, unique_path
-from app.models import Playlist, PlaylistItem, Track, TrackFile, TrackFileEvent, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.library import Track, TrackFile, TrackFileEvent
+from app.models.playlists import Playlist, PlaylistItem
 from app.tidy.recheck import request
 
 log = logging.getLogger(__name__)

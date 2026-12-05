@@ -16,7 +16,9 @@ from app.jobs.queue import notify
 from app.lyrics import archive, reading, service, translate, translations
 from app.lyrics.providers import TITLES
 from app.lyrics.reading import Reading
-from app.models import Lyrics, LyricsKind, LyricsVariant, Track, User
+from app.models.accounts import User
+from app.models.library import Track
+from app.models.lyrics import Lyrics, LyricsKind, LyricsVariant
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/lyrics", tags=["lyrics"])

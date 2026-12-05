@@ -10,7 +10,8 @@ from tests.test_plays import env as env  # the fixture
 
 async def test_a_retry_of_a_track_filed_meanwhile_is_done_not_queued(env):
     from app.db import session_scope
-    from app.models import DownloadBatch, DownloadItem, User
+    from app.models.accounts import User
+    from app.models.downloads import DownloadBatch, DownloadItem
 
     track_id = await add_track("Эдита Пьеха", "Я шагаю по Москве", "nd-moscow")
     async with session_scope() as s:
@@ -39,7 +40,10 @@ async def test_a_transfer_row_whose_track_has_its_file_is_done_not_downloaded(en
     has its file — nothing is downloaded, the row is done."""
     from app.db import session_scope
     from app.imports import apply, row_tracks
-    from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
+    from app.models.accounts import User
+    from app.models.downloads import DownloadItem
+    from app.models.imports import Import, ImportCollection, ImportItem
+    from app.models.library import Track
 
     track_id = await add_track("Эдита Пьеха", "Я шагаю по Москве", "nd-moscow-2")
 

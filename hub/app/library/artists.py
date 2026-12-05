@@ -37,22 +37,9 @@ from app.catalog.credits import contains_multiple_credits
 from app.catalog.models import numeric_id
 from app.library.credits import composite, split_artists
 from app.matching.normalize import _clean, _prep, normalize_title, to_latin
-from app.models import (
-    Album,
-    AlbumArtist,
-    Artist,
-    ArtistApart,
-    ArtistLink,
-    ArtistName,
-    ArtistRef,
-    Edit,
-    Track,
-    TrackArtist,
-    TrackCard,
-    TrackCatalogRef,
-    TrackName,
-    utcnow,
-)
+from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, ArtistRef, TrackArtist
+from app.models.base import utcnow
+from app.models.library import Album, Edit, Track, TrackCard, TrackCatalogRef, TrackName
 
 
 class Taken(Exception):

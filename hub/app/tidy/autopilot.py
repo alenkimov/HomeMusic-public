@@ -18,7 +18,9 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
-from app.models import AppSetting, TidyProposal, User
+from app.models.accounts import User
+from app.models.system import AppSetting
+from app.models.tidy import TidyProposal
 from app.tidy import kinds, outcome, progress
 from app.tidy.areas import ALBUM_ATTACHMENTS, AREA_OF, AREAS
 

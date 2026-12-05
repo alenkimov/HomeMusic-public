@@ -24,7 +24,7 @@ from app.catalog.release_matches import (
 )
 from app.library import artists
 from app.matching import versions
-from app.models import CatalogRelease, CatalogReleaseRef
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
 
 log = logging.getLogger(__name__)
 

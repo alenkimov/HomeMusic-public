@@ -31,7 +31,7 @@ from app.db import session_scope
 from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
 from app.library.layout import library_abs
 from app.library.probe import yielding
-from app.models import RecordingLikeness, Track, TrackFile
+from app.models.library import RecordingLikeness, Track, TrackFile
 from app.schema import Schema
 from app.tidy.recheck import request
 

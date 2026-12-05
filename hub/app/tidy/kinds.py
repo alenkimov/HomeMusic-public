@@ -28,29 +28,14 @@ from app.library.recording_checks import confirmed_duplicate, duplicate_evidence
 from app.library.versions import label_of, manually_separated
 from app.lyrics import archive, parse
 from app.lyrics.service import _retag
-from app.models import (
-    Album,
-    AlbumArtist,
-    Artist,
-    ArtistApart,
-    ArtistLink,
-    ArtistName,
-    ArtistRef,
-    CatalogRelease,
-    Import,
-    ImportItem,
-    Lyrics,
-    LyricsVariant,
-    Song,
-    SongTrack,
-    TidyProposal,
-    Track,
-    TrackApart,
-    TrackArtist,
-    TrackFile,
-    User,
-    utcnow,
-)
+from app.models.accounts import User
+from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, ArtistRef, TrackArtist
+from app.models.base import utcnow
+from app.models.catalog import CatalogRelease
+from app.models.imports import Import, ImportItem
+from app.models.library import Album, Song, SongTrack, Track, TrackApart, TrackFile
+from app.models.lyrics import Lyrics, LyricsVariant
+from app.models.tidy import TidyProposal
 from app.tidy import edition_ties, rules, twins
 from app.tidy.outcome import After, Changed, NeedsReview
 

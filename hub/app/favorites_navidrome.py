@@ -33,19 +33,11 @@ from app.favorites import (
 )
 from app.library import presence
 from app.library.navidrome import SubsonicError
-from app.models import (
-    Album,
-    FavoriteSubject,
-    Import,
-    ImportCollection,
-    ImportItem,
-    NavidromeSync,
-    PlayEvent,
-    Track,
-    TrackFileEvent,
-    User,
-    utcnow,
-)
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.library import Album, Track, TrackFileEvent
+from app.models.plays import FavoriteSubject, NavidromeSync, PlayEvent
 from app.play_events import FavoriteTarget
 
 log = logging.getLogger(__name__)

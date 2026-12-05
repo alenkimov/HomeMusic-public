@@ -17,7 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.listening_summary import listened_threshold_ms
 from app.mixes.taste_math import _heard
-from app.models import Mix, MixItem, PlayEvent, WaveItem, WaveSession
+from app.models.mixes import Mix, MixItem, WaveItem, WaveSession
+from app.models.plays import PlayEvent
 
 PLAY_KINDS = ("start", "progress", "interrupted", "error", "skip", "finish")
 MARK_KINDS = ("like", "unlike", "dislike", "undislike")

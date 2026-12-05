@@ -5,7 +5,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
-from app.models import Import, IntegrationConnection, IntegrationCredential, utcnow
+from app.models.base import utcnow
+from app.models.imports import Import
+from app.models.integrations import IntegrationConnection, IntegrationCredential
 from app.outbound import use_account
 from app.security import decrypt, encrypt
 

@@ -13,8 +13,7 @@ from app.catalog.profiles import apart_in_a_catalog
 from app.library import acoustic
 from app.library import artists as artists_
 from app.matching.normalize import has_cyrillic
-from app.models import (
-    Album,
+from app.models.artists import (
     AlbumArtist,
     Artist,
     ArtistApart,
@@ -22,10 +21,10 @@ from app.models import (
     ArtistName,
     ArtistProfileCheck,
     ArtistRef,
-    TidyProposal,
-    Track,
     TrackArtist,
 )
+from app.models.library import Album, Track
+from app.models.tidy import TidyProposal
 from app.tidy import ai, kinds, twins
 from app.tidy.scan_subjects import (
     music_counts,

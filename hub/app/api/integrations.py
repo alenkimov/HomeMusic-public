@@ -26,7 +26,9 @@ from app.db import get_session
 from app.imports.sources import yandex
 from app.imports.sources.base import AuthPending, SourceError
 from app.mixes.sources import SourceDown, _lastfm
-from app.models import AuthStage, IntegrationAuthAttempt, IntegrationConnection, IntegrationProvider, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.integrations import AuthStage, IntegrationAuthAttempt, IntegrationConnection, IntegrationProvider
 from app.schema import Schema
 from app.services import svc
 from app.tidy import isrc_requests

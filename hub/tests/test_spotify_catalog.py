@@ -8,7 +8,7 @@ import pytest
 
 from app import db
 from app.catalog.spotify import SpotifyCatalog
-from app.models import CatalogCache
+from app.models.catalog import CatalogCache
 
 
 @pytest.fixture

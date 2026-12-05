@@ -39,7 +39,10 @@ from app.library import files as library_files
 from app.library.importer import album_reldir
 from app.library.layout import library_abs
 from app.library.navidrome import NavidromeAdmin, NavidromeUserExists
-from app.models import Album, BackupFile, DownloadBatch, DownloadItem, Job, Track, TrackFile, User
+from app.models.accounts import User
+from app.models.downloads import DownloadBatch, DownloadItem
+from app.models.library import Album, Track, TrackFile
+from app.models.system import BackupFile, Job
 from app.providers.base import TrackQuery
 from app.security import decrypt, encrypt
 

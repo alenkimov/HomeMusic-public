@@ -9,9 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.jobs.queue import enqueue
 from app.jobs.scan_schedule import enqueue_scan
-from app.models import (
-    User,
-)
+from app.models.accounts import User
 from app.playlists_mirror import enqueue_mirror
 
 

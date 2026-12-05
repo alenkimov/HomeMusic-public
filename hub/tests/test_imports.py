@@ -112,7 +112,7 @@ async def add_library_track(raw: dict, nd_song_id: str) -> int:
 
     from app.db import session_scope
     from app.matching.normalize import fingerprint
-    from app.models import Track, TrackFile
+    from app.models.library import Track, TrackFile
 
     async with session_scope() as s:
         # as the importer does: a file of a song the Hub knows already (it waits in a playlist) joins that track
@@ -142,7 +142,7 @@ async def run_imports(max_jobs: int = 50) -> None:
     """Runs the queued import jobs (not downloads), delays ignored; a job put back to wait (`RetryLater`) stops it."""
     from app.db import session_scope
     from app.jobs.queue import run_job
-    from app.models import Job
+    from app.models.system import Job
 
     seen: set[int] = set()
     for _ in range(max_jobs):
@@ -158,7 +158,7 @@ async def run_imports(max_jobs: int = 50) -> None:
 
 async def jobs(kind: str) -> list:
     from app.db import session_scope
-    from app.models import Job
+    from app.models.system import Job
 
     async with session_scope() as s:
         return list((await s.execute(select(Job).where(Job.kind == kind, Job.status == "queued"))).scalars())
@@ -176,7 +176,7 @@ async def prepared(c: httpx.AsyncClient) -> dict:
 async def test_concurrent_import_matches_share_the_source_mapping(env, monkeypatch):
     from app.db import session_scope
     from app.imports.resolve import resolve_track
-    from app.models import SourceMap
+    from app.models.imports import SourceMap
     from app.services import svc
 
     # Both collections miss the cache before the catalog answers; no timing sleeps.
@@ -232,7 +232,8 @@ async def test_preview_counts_what_the_library_has(env):
 async def test_economy_import_likes_and_playlists_in_order(env):
     from app.db import session_scope
     from app.jobs.downloads import imports_done
-    from app.models import DownloadItem, Import
+    from app.models.downloads import DownloadItem
+    from app.models.imports import Import
 
     c, state = env["client"], env["state"]
     imp = await prepared(c)
@@ -290,7 +291,7 @@ async def test_economy_import_likes_and_playlists_in_order(env):
     # the user takes the ♥ off Город золотой in the app: the import leaves it alone from then on
     from app.imports.apply import sync_likes
     from app.library.layout import library_abs
-    from app.models import TrackFile
+    from app.models.library import TrackFile
 
     # its file is gone from the disk (a drive away): Navidrome does not list it — no unlike of the listener's
     async with session_scope() as s:
@@ -313,7 +314,7 @@ async def test_economy_import_likes_and_playlists_in_order(env):
 async def test_what_waits_shows_in_its_playlist_and_extras_follow_the_tracks(env):
     from app.db import session_scope
     from app.jobs.downloads import imports_done
-    from app.models import DownloadItem
+    from app.models.downloads import DownloadItem
 
     c, state = env["client"], env["state"]
     imp = await prepared(c)
@@ -378,7 +379,7 @@ async def test_likes_are_downloaded_from_the_oldest(env):
 
 async def test_full_import_downloads_in_the_background(env):
     from app.db import session_scope
-    from app.models import DownloadItem
+    from app.models.downloads import DownloadItem
 
     c = env["client"]
     imp = await prepared(c)
@@ -437,7 +438,8 @@ async def test_not_found_track_is_picked_by_hand(env, tmp_path):
     from app.imports.apply import refresh_items
     from app.jobs.downloads import imports_done
     from app.jobs.queue import run_job
-    from app.models import DownloadItem, Import
+    from app.models.downloads import DownloadItem
+    from app.models.imports import Import
     from app.services import svc
 
     c = env["client"]
@@ -490,7 +492,7 @@ async def test_not_found_track_is_picked_by_hand(env, tmp_path):
 async def test_import_sync_does_not_restore_a_track_removed_by_the_listener(env):
     from app.db import session_scope
     from app.imports.apply import sync_playlists
-    from app.models import Import, ImportItem
+    from app.models.imports import Import, ImportItem
 
     c = env["client"]
     imp = await prepared(c)
@@ -512,7 +514,7 @@ async def test_import_sync_does_not_restore_a_track_removed_by_the_listener(env)
 
 async def test_review_from_playlists_and_liked_survives_reload(env):
     from app.db import session_scope
-    from app.models import ImportItem
+    from app.models.imports import ImportItem
 
     c = env["client"]
     extra = (await c.post("/api/playlists", json={"name": "Ещё один"})).json()
@@ -655,7 +657,9 @@ async def test_import_does_not_take_the_original_file_for_a_remix(env):
 async def test_import_download_does_not_take_a_different_named_remix(env):
     from app.db import session_scope
     from app.jobs.downloads import handle_download_item
-    from app.models import DownloadBatch, DownloadItem, Import, Job
+    from app.models.downloads import DownloadBatch, DownloadItem
+    from app.models.imports import Import
+    from app.models.system import Job
     from app.services import svc
 
     candidate = cand("other", "https://hitmoz.test/other.mp3", title="Группа крови - Other Remix")
@@ -695,7 +699,7 @@ def test_restar_plan(starred, want, again):
 
 def test_like_order():
     from app.imports.apply import like_order
-    from app.models import ImportItem
+    from app.models.imports import ImportItem
 
     rows = [ImportItem(id=i, position=pos, status=st) for i, pos, st in
             [(1, 2, "done"), (2, 0, "done"), (3, 1, "waiting"), (4, 3, "done"), (5, 4, "skipped")]]
@@ -824,7 +828,7 @@ async def test_import_checks_title_evidence_before_reusing_a_match(env, monkeypa
     from app.catalog.track_records import remember_track
     from app.db import session_scope
     from app.imports.resolve import resolve_track
-    from app.models import SourceMap
+    from app.models.imports import SourceMap
     from app.services import svc
 
     other = CatalogTrack(ref="dz:999", source="dz", id="999", title="EYE", artist="Kanaria", duration_s=134)
@@ -850,7 +854,8 @@ async def test_import_preview_does_not_reuse_local_file_with_another_isrc(env):
     from app.imports.core import store_snapshot
     from app.imports.resolve import resolve_track
     from app.imports.sources.base import SnapCollection, SnapItem, Snapshot
-    from app.models import Import, ImportItem, Track
+    from app.models.imports import Import, ImportItem
+    from app.models.library import Track
 
     raw = {**GOROD, "isrc": "RUA1D8800002"}
     record = {**raw, "ref": "sp:track", "source": "sp", "id": "track"}
@@ -892,7 +897,7 @@ async def test_vk_sign_in_waits_for_the_code_typed_in_the_hub(env, monkeypatch):
     from app.db import session_scope
     from app.imports.sources import vk
     from app.imports.sources.base import SnapCollection, SnapItem, Snapshot
-    from app.models import Import
+    from app.models.imports import Import
 
     c = env["client"]
     asked: list[dict] = []
@@ -971,7 +976,7 @@ async def test_a_playlist_of_an_import_deleted_by_the_user_is_not_made_again(env
     gone, and lets the collection go."""
     from app.db import session_scope
     from app.imports import apply
-    from app.models import Import, ImportCollection
+    from app.models.imports import Import, ImportCollection
 
     c = env["client"]
     imp = await prepared(c)
@@ -994,7 +999,7 @@ async def test_a_transfers_doubt_is_a_question_of_tidy(env):
     """A probable match of a transfer is the listener's question in «Наведение порядка» («Импорт»): «Совпадает» is
     its answer, written in the journal and taken back there; another listener does not see it."""
     from app.db import session_scope
-    from app.models import ImportItem
+    from app.models.imports import ImportItem
 
     c = env["client"]
     imp = await prepared(c)
@@ -1030,7 +1035,7 @@ async def test_a_transfers_doubt_is_a_question_of_tidy(env):
         assert not any((x.raw_json or {}).get("match_reviewed") for x in got)
     # answered elsewhere (a file picked for it, which confirms the match): no question any more
     from app.imports import review
-    from app.models import Import
+    from app.models.imports import Import
 
     async with session_scope() as s:
         owner = (await s.get(Import, imp["id"])).user_id
@@ -1041,7 +1046,8 @@ async def test_a_transfers_doubt_is_a_question_of_tidy(env):
 async def test_rejecting_a_transfer_match_separates_its_recording(env):
     from app.db import session_scope
     from app.imports.resolve import resolve_track
-    from app.models import ImportItem, TrackApart, TrackFile
+    from app.models.imports import ImportItem
+    from app.models.library import TrackApart, TrackFile
 
     client = env["client"]
     old = await add_library_track(KROVI, "ndWrong")
@@ -1077,7 +1083,7 @@ async def test_a_song_navidrome_hides_is_not_taken_out_of_the_playlist(env):
     because its file is not there (a drive away for a while): that one stays, and goes back to Navidrome."""
     from app.db import session_scope
     from app.library.layout import library_abs
-    from app.models import TrackFile
+    from app.models.library import TrackFile
     from app.playlists_mirror import mirror
 
     c, state = env["client"], env["state"]

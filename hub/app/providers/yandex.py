@@ -28,7 +28,7 @@ from app import integrations
 from app.catalog import yandex
 from app.catalog.ym import YandexError
 from app.db import session_scope
-from app.models import IntegrationConnection as C
+from app.models.integrations import IntegrationConnection as C
 from app.net import RateLimiter, make_client
 from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery
 

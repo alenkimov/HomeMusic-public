@@ -26,7 +26,8 @@ async def test_a_namesakes_release_leaves_the_artist_and_comes_back(env):
 
     from app.catalog import namesakes
     from app.db import session_scope
-    from app.models import ArtistRelease, User
+    from app.models.accounts import User
+    from app.models.releases import ArtistRelease
 
     c = env["client"]
     own, others = album("71", "numb numb"), album("72", "Smoke and Beers")

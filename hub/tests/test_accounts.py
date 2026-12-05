@@ -153,7 +153,8 @@ def recent(r) -> list[str]:
 
 async def test_search_history_keeps_thirty_recent_queries_and_moves_repeats_to_top(env):
     from app.db import session_scope
-    from app.models import SearchHistory, utcnow
+    from app.models.accounts import SearchHistory
+    from app.models.base import utcnow
 
     admin = env["admin"]
     user_id = (await admin.get("/api/auth/me")).json()["id"]
@@ -263,7 +264,8 @@ async def test_expired_and_deleted_invites(env):
     from sqlalchemy import update
 
     from app.db import session_scope
-    from app.models import Invite, utcnow
+    from app.models.accounts import Invite
+    from app.models.base import utcnow
 
     old = await make_invite(env["admin"], "старое")
     gone = await make_invite(env["admin"], "отозванное")
@@ -376,7 +378,8 @@ async def test_email_codes_are_limited(env, letters, monkeypatch):
 
     from app import config
     from app.db import session_scope
-    from app.models import EmailCode, utcnow
+    from app.models.accounts import EmailCode
+    from app.models.base import utcnow
 
     async def age(minutes: int) -> None:
         async with session_scope() as s:
@@ -445,7 +448,7 @@ async def test_old_email_codes_are_purged(env, letters):
 
     from app.accounts import purge_email_codes
     from app.db import session_scope
-    from app.models import EmailCode
+    from app.models.accounts import EmailCode
 
     async with env["client"]() as c:
         for e in ("a@mail.test", "b@mail.test"):
@@ -460,7 +463,9 @@ async def test_old_email_codes_are_purged(env, letters):
 
 async def test_admin_user_list_with_spending_and_songs(env):
     from app.db import session_scope
-    from app.models import AiUsage, DownloadBatch, DownloadItem, User, utcnow
+    from app.models.accounts import AiUsage, User
+    from app.models.base import utcnow
+    from app.models.downloads import DownloadBatch, DownloadItem
 
     inv = await make_invite(env["admin"], "Анна")
     async with env["client"]() as c:
@@ -529,7 +534,8 @@ async def test_files_are_looked_after_by_who_brought_them(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Album, User
+    from app.models.accounts import User
+    from app.models.library import Album
 
     inv = await make_invite(env["admin"], "Анна")
     async with env["client"]() as anna:

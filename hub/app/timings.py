@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.models import utcnow
+from app.models.base import utcnow
 
 KEEP = 300  # the latest answers of a kind whose times the median and the slowest in twenty are told by
 _SKIP = ("/api/events", "/api/listen", "/api/diag/")

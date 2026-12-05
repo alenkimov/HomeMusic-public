@@ -116,7 +116,7 @@ async def test_liked_lists_the_newest_like_first(env):
 async def test_artist_liked_count_and_list_use_saved_credits(env):
     from app.db import session_scope
     from app.library import artists
-    from app.models import Track
+    from app.models.library import Track
     from tests.support import tids
 
     c = env["client"]
@@ -165,7 +165,8 @@ async def test_catalog_like_is_listed_before_download_and_unlike_removes_it(env)
 
     from app.db import session_scope
     from app.events import bus
-    from app.models import DownloadItem, User
+    from app.models.accounts import User
+    from app.models.downloads import DownloadItem
 
     c = env["client"]
     async with session_scope() as s:
@@ -217,7 +218,8 @@ async def test_pending_import_likes_are_visible_only_to_their_user_and_own_unlik
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Import, ImportCollection, ImportItem, User
+    from app.models.accounts import User
+    from app.models.imports import Import, ImportCollection, ImportItem
 
     async with session_scope() as s:
         uid = (await s.execute(select(User.id).where(User.nd_username == "admin"))).scalar_one()
@@ -277,7 +279,7 @@ async def test_library_artist_links_follow_credits_and_existing_hub_artist(env):
     from app.db import session_scope
     from app.library import artists
     from app.library.cards import draw_songs as songs_out
-    from app.models import Track
+    from app.models.library import Track
 
     async with session_scope() as s:
         main = await artists.who(s, "Кино", "dz:12")

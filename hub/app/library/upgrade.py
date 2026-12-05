@@ -51,7 +51,9 @@ from app.library.importer import ImportSpec, _write_cover_file, album_reldir, ge
 from app.library.layout import library_abs, lock_library, move_file
 from app.library.tracks import bind_refs, by_ref
 from app.lyrics.service import track_for
-from app.models import DownloadBatch, DownloadItem, Track, TrackCover, TrackFile, TrackFileEvent, Upgrade, utcnow
+from app.models.base import utcnow
+from app.models.downloads import DownloadBatch, DownloadItem, Upgrade
+from app.models.library import Track, TrackCover, TrackFile, TrackFileEvent
 from app.providers.base import TrackQuery
 from app.tidy.recheck import request
 

@@ -17,7 +17,7 @@ import logging
 from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import handler
-from app.models import Job
+from app.models.system import Job
 from app.tidy import ai, autopilot, kinds, scan_lyrics
 from app.tidy.lyric_requests import JOB, request
 

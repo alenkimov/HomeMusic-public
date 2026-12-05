@@ -17,7 +17,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.lyrics import archive, translate
-from app.models import Lyrics, Tag, TagRemoved, TagSelection, Track, TrackTag
+from app.models.library import Track
+from app.models.lyrics import Lyrics
+from app.models.tags import Tag, TagRemoved, TagSelection, TrackTag
 
 GROUPS = {"lang": "Язык", "genre": "Жанр", "own": "Теги"}
 LANG_NAMES = {"ja": "японский", "en": "английский", "ru": "русский", "uk": "украинский", "ko": "корейский",

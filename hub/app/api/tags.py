@@ -15,7 +15,8 @@ from app.api.schemas.common import OkOut
 from app.auth import current_user
 from app.db import get_session
 from app.made import Made
-from app.models import TagGroup, TagMark, TagSelection, User
+from app.models.accounts import User
+from app.models.tags import TagGroup, TagMark, TagSelection
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])

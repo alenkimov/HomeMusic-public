@@ -20,7 +20,9 @@ from app.catalog import itunes
 from app.catalog.models import CatalogAlbum, CatalogCorrectionOut, CatalogTrack, ReleaseDate
 from app.library.artists import reader_of
 from app.matching.normalize import clean_isrc, normalize_title, version_kind
-from app.models import CatalogCorrection, TrackCatalogRef, utcnow
+from app.models.base import utcnow
+from app.models.catalog import CatalogCorrection
+from app.models.library import TrackCatalogRef
 from app.providers.base import TrackQuery
 from app.services import svc
 from app.tidy import ai

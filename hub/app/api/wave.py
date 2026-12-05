@@ -11,7 +11,7 @@ from app.auth import current_user
 from app.db import get_session
 from app.library.owned import annotate_tracks
 from app.mixes import wave
-from app.models import User
+from app.models.accounts import User
 
 router = APIRouter(prefix="/api/wave", tags=["wave"])
 

@@ -28,7 +28,8 @@ from app.library import album_names, artists
 from app.library.tracks import bind_refs, tracks_by_refs
 from app.matching import versions
 from app.matching.normalize import normalize_title
-from app.models import Album, CatalogReleaseMatch, CatalogReleaseRef
+from app.models.catalog import CatalogReleaseMatch, CatalogReleaseRef
+from app.models.library import Album
 
 log = logging.getLogger(__name__)
 _ORDER = {"sp": 0, "dz": 1, "ym": 2}

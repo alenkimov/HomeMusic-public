@@ -14,20 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library import artists as artists_
 from app.matching.normalize import has_cyrillic
-from app.models import (
-    AlbumArtist,
-    Artist,
-    ArtistName,
-    ArtistRef,
-    CatalogCache,
-    CatalogRelease,
-    CatalogReleaseRef,
-    Lyrics,
-    TidyProposal,
-    Track,
-    TrackArtist,
-    TrackCatalogRef,
-)
+from app.models.artists import AlbumArtist, Artist, ArtistName, ArtistRef, TrackArtist
+from app.models.catalog import CatalogCache, CatalogRelease, CatalogReleaseRef
+from app.models.library import Track, TrackCatalogRef
+from app.models.lyrics import Lyrics
+from app.models.tidy import TidyProposal
 from app.tidy import ai, kinds, rules
 from app.tidy.scan_subjects import (
     album_show,

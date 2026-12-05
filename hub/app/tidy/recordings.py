@@ -10,7 +10,8 @@ from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import handler
 from app.library import acoustic
-from app.models import Job, Track
+from app.models.library import Track
+from app.models.system import Job
 from app.tidy import ai, autopilot, kinds, progress, scan_artists, scan_lyrics, scan_names, scan_versions
 from app.tidy.recheck import JOB, lock_check_queue, queued_check
 

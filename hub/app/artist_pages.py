@@ -39,7 +39,8 @@ from app.catalog.models import numeric_id
 from app.db import session_scope
 from app.events import bus
 from app.library import artists
-from app.models import CatalogCache, utcnow
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache
 
 log = logging.getLogger(__name__)
 

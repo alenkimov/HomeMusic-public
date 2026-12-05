@@ -28,7 +28,10 @@ from app.auth import admin_user, user_navidrome
 from app.db import get_session
 from app.jobs.downloads import item_ref
 from app.library.navidrome import NavidromeAdmin
-from app.models import AiUsage, DownloadItem, Invite, Track, TrackFile, Upload, User, utcnow
+from app.models.accounts import AiUsage, Invite, User
+from app.models.base import utcnow
+from app.models.downloads import DownloadItem, Upload
+from app.models.library import Track, TrackFile
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])

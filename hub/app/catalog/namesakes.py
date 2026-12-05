@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.db import session_scope
-from app.models import ArtistRelease, ArtistReleaseExclusion
+from app.models.releases import ArtistRelease, ArtistReleaseExclusion
 
 _by_artist: dict[str, set[str]] = {}
 

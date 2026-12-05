@@ -13,7 +13,7 @@ from tests.support import filed_track
 @pytest.fixture
 async def s(hub_env):
     from app import db
-    from app.models import User
+    from app.models.accounts import User
     from app.security import encrypt
 
     db.init_engine()
@@ -104,7 +104,7 @@ async def test_there_is_one_liked_playlist_however_it_is_asked_for(s):
     from sqlalchemy.exc import IntegrityError
 
     from app import playlists
-    from app.models import Playlist
+    from app.models.playlists import Playlist
 
     first = await playlists.liked(s, 1)
     assert (await playlists.liked(s, 1)).id == first.id

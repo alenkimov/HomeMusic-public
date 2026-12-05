@@ -41,18 +41,11 @@ from app.library.album_names import catalog_uid
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.library.tracks import has_file
 from app.lyrics.service import enqueue_scan_once
-from app.models import (
-    Album,
-    DownloadBatch,
-    DownloadItem,
-    Import,
-    ImportCollection,
-    ImportItem,
-    Track,
-    User,
-    naive,
-    utcnow,
-)
+from app.models.accounts import User
+from app.models.base import naive, utcnow
+from app.models.downloads import DownloadBatch, DownloadItem
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.library import Album, Track
 from app.play_events import FavoriteTarget
 from app.playlists_mirror import enqueue_mirror, into_playlists
 from app.plays import add_dislike

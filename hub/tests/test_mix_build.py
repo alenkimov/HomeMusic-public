@@ -291,7 +291,7 @@ async def test_name_by_ai(db, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.ai.llm import LLMClient, LLMUsage
     from app.config import get_settings
     from app.db import session_scope
-    from app.models import AiUsage, User
+    from app.models.accounts import AiUsage, User
 
     monkeypatch.setenv("LLM_API_KEY", "k")
     get_settings.cache_clear()

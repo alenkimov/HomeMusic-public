@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app import version
 from app.db import session_scope
-from app.models import User
+from app.models.accounts import User
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 

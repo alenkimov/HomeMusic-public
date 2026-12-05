@@ -21,18 +21,13 @@ from app.db import get_database_url, migration_config, run_migrations, session_s
 from app.jobs import queue
 from app.library import artists
 from app.library.artists import NOBODY_KNOWN, Reader
-from app.models import (
-    Album,
-    ArtistCatalogRelease,
-    CatalogReleaseRef,
-    Import,
-    ImportCollection,
-    ImportItem,
-    Job,
-    TidyProposal,
-    User,
-    utcnow,
-)
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.catalog import ArtistCatalogRelease, CatalogReleaseRef
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.library import Album
+from app.models.system import Job
+from app.models.tidy import TidyProposal
 from app.services import svc
 from app.tidy import areas, autopilot, edition_recheck, edition_ties, editions, isrc_requests, scan, spotify_isrc
 from tests.test_flow import env as env

@@ -37,7 +37,11 @@ from app.library.files import main_of
 from app.library.importer import cleanup_dir
 from app.library.owned import ACTIVE_STATUSES, ORIGINS, find_owned, quiet
 from app.library.tracks import has_file
-from app.models import DownloadBatch, DownloadItem, Import, ImportCollection, Job, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.downloads import DownloadBatch, DownloadItem
+from app.models.imports import Import, ImportCollection
+from app.models.system import Job
 from app.playlists_mirror import into_playlists
 from app.providers.base import Candidate, TrackQuery, file_ref
 from app.services import svc

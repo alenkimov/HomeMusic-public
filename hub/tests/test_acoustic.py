@@ -50,7 +50,8 @@ async def test_an_upload_the_library_has(env):
     from app.api.uploads import _better, _twin
     from app.db import session_scope
     from app.library import acoustic
-    from app.models import Upload, User
+    from app.models.accounts import User
+    from app.models.downloads import Upload
 
     rnd = random.Random(3)
     sound = [rnd.getrandbits(32) for _ in range(600)]
@@ -88,7 +89,8 @@ async def test_albums_in_pieces_are_listed(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Album, User
+    from app.models.accounts import User
+    from app.models.library import Album
 
     c = env["client"]
     async with session_scope() as s:
@@ -134,7 +136,7 @@ async def test_the_files_as_a_list_and_the_doubles(env):
 
     from app.db import session_scope
     from app.library import acoustic
-    from app.models import User
+    from app.models.accounts import User
 
     rnd = random.Random(11)
     sound = [rnd.getrandbits(32) for _ in range(600)]
@@ -180,7 +182,9 @@ async def test_a_better_file_takes_the_place_of_a_weak_one(env, tmp_path):
     from app.db import session_scope
     from app.library import acoustic, upgrade
     from app.library.owned import quiet
-    from app.models import DownloadItem, Track, Upgrade, User
+    from app.models.accounts import User
+    from app.models.downloads import DownloadItem, Upgrade
+    from app.models.library import Track
 
     rnd = random.Random(5)
     sound = [rnd.getrandbits(32) for _ in range(600)]
@@ -240,7 +244,7 @@ async def test_doubles_compares_each_new_file_once_and_keeps_what_it_found(hub_e
     many new files to the worker's pass."""
     from app.db import session_scope
     from app.library import acoustic
-    from app.models import Track, TrackFile
+    from app.models.library import Track, TrackFile
 
     picture = acoustic.pack([0x5A5A5A5A ^ (i * 2654435761 & 0xFFFFFFFF) for i in range(400)])
     async with session_scope() as s:
@@ -281,7 +285,7 @@ async def test_files_alike_but_not_surely_the_same_are_for_a_person_to_listen_to
 
     from app.db import session_scope
     from app.library import acoustic
-    from app.models import RecordingLikeness, Track, TrackFile
+    from app.models.library import RecordingLikeness, Track, TrackFile
 
     rnd = random.Random(7)
     one = [rnd.getrandbits(32) for _ in range(400)]

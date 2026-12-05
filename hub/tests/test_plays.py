@@ -76,7 +76,7 @@ async def add_track(artist: str, title: str, nd_song_id: str, duration_s: int = 
 
 async def stored() -> list:
     from app.db import session_scope
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     async with session_scope() as s:
         return list((await s.execute(select(PlayEvent).order_by(PlayEvent.ts, PlayEvent.id))).scalars())
@@ -166,7 +166,7 @@ async def test_manual_queue_sync_skips_tracks_played_offline_and_survives_retrie
 
 async def test_listening_metadata_survives_library_deletion(env):
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     c = env["client"]
     event = ev("start", nd_song_id="ndK", playback_id="play", device_id="device", listened_ms=0,
@@ -184,7 +184,8 @@ async def test_listening_metadata_survives_library_deletion(env):
 
 async def test_catalog_artists_are_snapshotted_before_cache_removal(env):
     from app.db import session_scope
-    from app.models import CatalogCache, utcnow
+    from app.models.base import utcnow
+    from app.models.catalog import CatalogCache
 
     async with session_scope() as s:
         s.add(CatalogCache(key="dz:track:100", payload_json={"ref": "dz:100", "artist": "A",
@@ -236,7 +237,7 @@ async def test_summary_excludes_future_checkpoints(env):
 
 async def test_summary_unifies_verified_aliases_after_library_deletion(env):
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     c = env["client"]
     now = datetime.now(UTC) - timedelta(seconds=10)
@@ -293,7 +294,7 @@ async def test_expected_account_rejects_cross_account_delivery(env):
 async def test_typed_favorites_and_old_star_payload_share_one_state(env):
     from app.db import session_scope
     from app.favorites import snapshot
-    from app.models import User
+    from app.models.accounts import User
 
     c = env["client"]
     r = await c.post("/api/star", json={"song_ids": ["ndK"], "event_id": "decision"})
@@ -335,7 +336,9 @@ async def test_catalog_unlike_mirrors_to_navidrome_when_telemetry_arrived_first(
 
 async def test_scrobble_dedup_preserves_synthetic_likes_and_bounds_future(env):
     from app.db import session_scope
-    from app.models import PlayEvent, User, utcnow
+    from app.models.accounts import User
+    from app.models.base import utcnow
+    from app.models.plays import PlayEvent
     from app.plays import user_events
 
     now = utcnow()
@@ -481,7 +484,8 @@ async def test_navidrome_scrobbles_become_finishes_without_doubles(env):
 
 async def test_user_events_by_age_and_kind(env):
     from app.db import session_scope
-    from app.models import Import, User
+    from app.models.accounts import User
+    from app.models.imports import Import
     from app.plays import user_events
 
     c = env["client"]
@@ -532,7 +536,8 @@ async def test_launch_fields_are_stored_and_never_change_the_taste(env):
     from app.mixes import build, candidates
     from app.mixes.taste_math import calculate_profile
     from app.mixes.taste_snapshot import load_snapshot
-    from app.models import PlayEvent, User
+    from app.models.accounts import User
+    from app.models.plays import PlayEvent
 
     c = env["client"]
     at = datetime.now(UTC) - timedelta(days=2)

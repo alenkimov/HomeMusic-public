@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import PlayEvent, utcnow
+from app.models.base import utcnow
+from app.models.plays import PlayEvent
 from app.schema import Schema
 
 

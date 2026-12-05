@@ -7,7 +7,9 @@ from sqlalchemy import select
 
 from app.favorites import command, fold, record, snapshot
 from app.favorites_navidrome import reconcile
-from app.models import FavoriteSubject, Import, NavidromeSync, PlayEvent, User
+from app.models.accounts import User
+from app.models.imports import Import
+from app.models.plays import FavoriteSubject, NavidromeSync, PlayEvent
 from app.play_events import FavoriteTarget, PlayEventIn
 from tests.support import filed_track
 
@@ -139,7 +141,8 @@ async def test_linking_a_mirrored_star_keeps_the_imported_like_date(ledger):
     from app.db import session_scope
     from app.favorites_liked import project_liked
     from app.library.files import main_of
-    from app.models import ImportCollection, ImportItem, PlaylistItem
+    from app.models.imports import ImportCollection, ImportItem
+    from app.models.playlists import PlaylistItem
 
     user, _ = ledger
     imported_at, mirrored_at, liked_again_at = (NOW - timedelta(days=n) for n in (900, 10, 1))
@@ -179,7 +182,7 @@ async def test_liked_rebuilds_when_navidrome_changes_a_link_without_changing_fil
     from app.db import session_scope
     from app.favorites_liked import project_liked
     from app.library.files import main_of
-    from app.models import PlaylistItem
+    from app.models.playlists import PlaylistItem
 
     user, _ = ledger
     async with session_scope() as s:
@@ -333,7 +336,7 @@ async def test_incomplete_snapshot_does_not_remove_state(ledger):
 async def test_v1_profile_counts_one_server_and_legacy_like_and_neutral_unlike(ledger):
     from app.db import session_scope
     from app.mixes.taste_build import build_profile
-    from app.models import utcnow
+    from app.models.base import utcnow
     from app.plays import record_events
 
     user, _ = ledger
@@ -383,7 +386,7 @@ async def test_missing_starred2_envelope_is_not_an_empty_snapshot():
 async def test_pending_album_is_delivered_after_verified_library_binding(ledger):
     from app.db import session_scope
     from app.favorites import remember
-    from app.models import utcnow
+    from app.models.base import utcnow
     user, _ = ledger
     async with session_scope() as s:
         nd = AsyncMock()
@@ -400,7 +403,8 @@ async def test_pending_album_is_delivered_after_verified_library_binding(ledger)
 async def test_legacy_import_album_artist_provenance_is_recovered_without_restarring(ledger):
     from app.db import session_scope
     from app.favorites_navidrome import recover_import_subjects
-    from app.models import Album, ImportCollection, ImportItem
+    from app.models.imports import ImportCollection, ImportItem
+    from app.models.library import Album
     user, _ = ledger
     async with session_scope() as s:
         album = Album(uid="a9", title="Album", album_artist="A", deezer_album_id="9")

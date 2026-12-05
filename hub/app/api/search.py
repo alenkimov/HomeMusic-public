@@ -57,7 +57,10 @@ from app.library.owned import annotate_albums, annotate_tracks
 from app.library.tracks import tracks_by_refs
 from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title
 from app.matching.select import rank_candidates
-from app.models import Album, Playlist, PlaylistItem, SearchHistory, Track, User, utcnow
+from app.models.accounts import SearchHistory, User
+from app.models.base import utcnow
+from app.models.library import Album, Track
+from app.models.playlists import Playlist, PlaylistItem
 from app.providers.base import TrackQuery
 from app.releases import followed
 from app.services import svc

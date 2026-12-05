@@ -9,9 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.models import (
-    utcnow,
-)
+from app.models.base import utcnow
 from app.schema import Schema
 
 

@@ -8,7 +8,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CatalogCache, utcnow
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache
 
 MISSING_RECORDING = "unavailable"
 

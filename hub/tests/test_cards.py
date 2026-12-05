@@ -6,7 +6,10 @@ from sqlalchemy import select, text, update
 
 from app import db
 from app.library import cards
-from app.models import Artist, ArtistName, CatalogCache, Song, SongTrack, Track, TrackCard, TrackFile, utcnow
+from app.models.artists import Artist, ArtistName
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache
+from app.models.library import Song, SongTrack, Track, TrackCard, TrackFile
 from tests.support import filed_track
 
 
@@ -232,7 +235,8 @@ async def test_a_track_without_a_file_found_in_the_library_becomes_that_track(en
     names that track from now on."""
     from app import playlists
     from app.library import tracks
-    from app.models import PlaylistItem, User
+    from app.models.accounts import User
+    from app.models.playlists import PlaylistItem
 
     owned, _ = env
     async with db.session_scope() as s:

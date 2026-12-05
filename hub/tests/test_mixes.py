@@ -100,7 +100,7 @@ async def env(hub_env, tmp_path: Path):
 
 async def user_id(name: str) -> int:
     from app.db import session_scope
-    from app.models import User
+    from app.models.accounts import User
 
     async with session_scope() as s:
         return (await s.execute(select(User.id).where(User.nd_username == name))).scalar_one()
@@ -108,7 +108,7 @@ async def user_id(name: str) -> int:
 
 async def add_user(name: str) -> int:
     from app.db import session_scope
-    from app.models import User
+    from app.models.accounts import User
     from app.security import encrypt
 
     async with session_scope() as s:
@@ -140,7 +140,7 @@ async def add_track(n: int, *, music: Path | None = None, deezer: bool = True) -
 async def add_event(user: int, kind: str, *, nd: str | None = None, ref: str | None = None, at: datetime | None = None,
                     position: float | None = None) -> None:
     from app.db import session_scope
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     async with session_scope() as s:
         s.add(PlayEvent(user_id=user, event_id=uuid.uuid4().hex, ts=at or NOW, kind=kind, ref=ref, nd_song_id=nd,
@@ -182,7 +182,10 @@ async def test_profile_weights_and_decay(env) -> None:
     «Не нравится» −5, an own download 0; half the weight in 30 days; a ♥ that an import set is not the user's."""
     from app.db import session_scope
     from app.mixes.taste_build import build_profile
-    from app.models import Dislike, DownloadBatch, DownloadItem, Import, User
+    from app.models.accounts import User
+    from app.models.downloads import DownloadBatch, DownloadItem
+    from app.models.imports import Import
+    from app.models.plays import Dislike
 
     me = env["admin"]
     for n in range(1, 10):
@@ -233,7 +236,8 @@ async def test_own_download_alone_weighs_nothing_but_stays_in_the_profile(env) -
     from app.db import session_scope
     from app.mixes.build import favorites, stash
     from app.mixes.taste_build import build_profile
-    from app.models import DownloadBatch, DownloadItem, User
+    from app.models.accounts import User
+    from app.models.downloads import DownloadBatch, DownloadItem
 
     me = env["admin"]
     await add_track(1)
@@ -266,7 +270,8 @@ def test_skip_weight_rises_slowly_then_steeply() -> None:
 async def test_skip_after_30_s_takes_the_length_of_the_event(env) -> None:
     from app.db import session_scope
     from app.mixes.taste_build import build_profile
-    from app.models import PlayEvent, User
+    from app.models.accounts import User
+    from app.models.plays import PlayEvent
 
     me = env["admin"]
     await add_track(1)  # the file says 200 s, the player said 130 s: the event wins
@@ -283,7 +288,8 @@ async def test_cold_start_seeds_from_picked_artists(env) -> None:
     from app.db import session_scope
     from app.mixes.taste_build import build_profile
     from app.mixes.taste_select import cold_seeds
-    from app.models import MixSettings, User
+    from app.models.accounts import User
+    from app.models.mixes import MixSettings
 
     async with session_scope() as s:
         s.add(MixSettings(user_id=env["admin"], mode="normal", mix_hour=5,
@@ -300,7 +306,7 @@ async def test_cold_start_seeds_from_picked_artists(env) -> None:
 
 async def mix_rows(mix_id: int) -> list:
     from app.db import session_scope
-    from app.models import MixItem
+    from app.models.mixes import MixItem
 
     async with session_scope() as s:
         return list((await s.execute(select(MixItem).where(MixItem.mix_id == mix_id).order_by(MixItem.position)))
@@ -314,7 +320,9 @@ async def test_build_queues_quiet_downloads_and_writes_the_playlist(env, monkeyp
     from app.db import session_scope
     from app.mixes import core, taste_snapshot
     from app.mixes import shadow as shadow_module
-    from app.models import DownloadItem, Job, MixSettings
+    from app.models.downloads import DownloadItem
+    from app.models.mixes import MixSettings
+    from app.models.system import Job
 
     monkeypatch.setattr(get_settings().cfg.mixes, "taste_shadow", shadow != "off")
     if shadow == "error":
@@ -368,7 +376,7 @@ async def test_build_queues_quiet_downloads_and_writes_the_playlist(env, monkeyp
     from sqlalchemy import select as _select
 
     from app.db import session_scope as _scope
-    from app.models import Playlist
+    from app.models.playlists import Playlist
 
     async with _scope() as s:
         row = (await s.execute(_select(Playlist).where(Playlist.kind == "mix"))).scalar_one()
@@ -379,7 +387,9 @@ async def test_a_song_that_did_not_download_gives_its_place_to_the_reserve(env, 
     from app.db import session_scope
     from app.jobs.downloads import update_item
     from app.mixes import core
-    from app.models import DownloadItem, Job, MixSettings
+    from app.models.downloads import DownloadItem
+    from app.models.mixes import MixSettings
+    from app.models.system import Job
 
     me = env["admin"]
     await history(me)
@@ -409,7 +419,7 @@ async def test_a_song_that_did_not_download_gives_its_place_to_the_reserve(env, 
 async def test_next_mix_keeps_the_playlist_and_closes_the_old_one(env, monkeypatch) -> None:
     from app.db import session_scope
     from app.mixes import core
-    from app.models import Mix
+    from app.models.mixes import Mix
 
     me = env["admin"]
     await history(me)
@@ -434,7 +444,7 @@ async def test_no_history_no_mix(env) -> None:
 
 async def old_mix_with(user: int, track_id: int, *, for_mix: bool = True, ref: str = "dz:7") -> int:
     from app.db import session_scope
-    from app.models import Mix, MixItem
+    from app.models.mixes import Mix, MixItem
 
     async with session_scope() as s:
         m = Mix(user_id=user, title="Микс", description="", mode="normal", status="closed")
@@ -447,7 +457,9 @@ async def old_mix_with(user: int, track_id: int, *, for_mix: bool = True, ref: s
 
 async def keep_by(case: str, env, me: int, other: int, track_id: int) -> None:
     from app.db import session_scope
-    from app.models import DownloadBatch, DownloadItem, Import, ImportCollection, ImportItem, Mix, MixItem
+    from app.models.downloads import DownloadBatch, DownloadItem
+    from app.models.imports import Import, ImportCollection, ImportItem
+    from app.models.mixes import Mix, MixItem
 
     if case == "listened":
         await add_event(other, "finish", nd="nd7")
@@ -488,7 +500,7 @@ async def keep_by(case: str, env, me: int, other: int, track_id: int) -> None:
 async def test_a_song_of_the_old_mix_stays(env, case: str) -> None:
     from app.db import session_scope
     from app.mixes import core
-    from app.models import Track
+    from app.models.library import Track
 
     me, other = env["admin"], await add_user("other")
     tid = await add_track(7, music=env["music"])
@@ -504,7 +516,7 @@ async def test_a_song_of_the_old_mix_stays(env, case: str) -> None:
 async def test_a_song_another_mix_holds_goes_when_that_mix_closes(env) -> None:
     from app.db import session_scope
     from app.mixes import core
-    from app.models import Mix
+    from app.models.mixes import Mix
 
     me, other = env["admin"], await add_user("other")
     tid = await add_track(7, music=env["music"])
@@ -523,7 +535,7 @@ async def test_a_song_another_mix_holds_goes_when_that_mix_closes(env) -> None:
 async def test_closing_cancels_queued_downloads_and_waits_for_running_ones(env, monkeypatch) -> None:
     from app.db import session_scope
     from app.mixes import core
-    from app.models import DownloadItem
+    from app.models.downloads import DownloadItem
 
     me = env["admin"]
     await history(me)
@@ -558,7 +570,7 @@ async def test_a_song_that_was_in_the_library_before_stays(env) -> None:
 async def test_an_unheard_song_goes_to_the_trash(env) -> None:
     from app.db import session_scope
     from app.mixes import core
-    from app.models import Track
+    from app.models.library import Track
 
     me, other = env["admin"], await add_user("other")
     tid = await add_track(7, music=env["music"])
@@ -625,7 +637,7 @@ async def test_rebuild_is_for_the_admin_and_mixes_are_private(env, monkeypatch) 
 
 async def test_onboarding_picks_artists_and_starts_a_build(env) -> None:
     from app.db import session_scope
-    from app.models import Job
+    from app.models.system import Job
 
     client = env["client"]
     r = await client.get("/api/taste/onboarding")
@@ -691,7 +703,7 @@ async def test_the_map_is_lastfms_word_of_who_is_near(env, monkeypatch) -> None:
 async def test_a_picked_artist_is_followed_once(env) -> None:
     from app import favorites
     from app.db import session_scope
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     client = env["client"]
     for _ in range(2):  # picked again (the page reopened): no second follow
@@ -709,7 +721,8 @@ async def test_an_artist_of_several_catalog_records_is_one(env) -> None:
     from app.catalog.models import CatalogArtist
     from app.db import session_scope
     from app.library import artist_cards
-    from app.models import Artist, ArtistRef, PlayEvent
+    from app.models.artists import Artist, ArtistRef
+    from app.models.plays import PlayEvent
 
     client = env["client"]
     async with session_scope() as s:
@@ -744,7 +757,7 @@ async def test_an_artist_of_several_catalog_records_is_one(env) -> None:
 async def test_the_picker_offers_whom_this_server_listens_to(env) -> None:
     """The most listened to first, then those the library has most of, including local artists."""
     from app.db import session_scope
-    from app.models import Artist, ArtistRef, TrackArtist
+    from app.models.artists import Artist, ArtistRef, TrackArtist
 
     ids = [await add_track(n) for n in (1, 2, 3)]
     async with session_scope() as s:
@@ -787,7 +800,8 @@ async def test_v2_shadow_does_not_repeat_build_services(env, monkeypatch, shadow
     from app.config import get_settings
     from app.db import session_scope
     from app.mixes import build, core
-    from app.models import DownloadItem, Job
+    from app.models.downloads import DownloadItem
+    from app.models.system import Job
 
     cfg = get_settings().cfg.mixes
     monkeypatch.setattr(cfg, "taste_model", "v2")
@@ -824,7 +838,8 @@ async def test_two_requests_at_once_queue_one_build(env):
 
     from app.db import session_scope as _scope
     from app.mixes.core import enqueue_build
-    from app.models import Job, User
+    from app.models.accounts import User
+    from app.models.system import Job
 
     async with _scope() as s:
         me = (await s.execute(_select(User.id))).scalars().first()

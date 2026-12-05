@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 
 from app.auth import current_user
 from app.events import bus
-from app.models import User
+from app.models.accounts import User
 from app.playback_queue import QueueTrack
 from app.schema import Schema
 

@@ -5,7 +5,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
 from app.db import get_database_url
-from app.models import Base
+from app.models.base import Base
 
 config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):

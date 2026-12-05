@@ -9,13 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library import album_names
 from app.library.artists import fold
-from app.models import (
-    ArtistName,
-    Track,
-    TrackArtist,
-    TrackFile,
-    TrackName,
-)
+from app.models.artists import ArtistName, TrackArtist
+from app.models.library import Track, TrackFile, TrackName
 
 
 async def found(s: AsyncSession, q: str, limit: int = 20, *, among: Iterable[int] | None = None) -> list[tuple[Track, list[str]]]:

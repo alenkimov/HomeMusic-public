@@ -15,7 +15,7 @@ from app.auth import current_user, user_navidrome
 from app.db import get_session
 from app.jobs.queue import notify
 from app.mixes import smart
-from app.models import User
+from app.models.accounts import User
 
 router = APIRouter(prefix="/api/smart-shuffle", tags=["smart-shuffle"])
 

@@ -16,7 +16,8 @@ from app.db import get_session
 from app.library import tagger
 from app.library.versions import label_of
 from app.lyrics import service as lyrics_service
-from app.models import TelegramGroup, User
+from app.models.accounts import User
+from app.models.integrations import TelegramGroup
 from app.schema import Schema
 
 log = logging.getLogger(__name__)

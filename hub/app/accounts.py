@@ -20,7 +20,8 @@ from app import auth, mailer
 from app.config import get_settings
 from app.db import session_scope
 from app.library.navidrome import AuthError, NavidromeAdmin, NavidromeUserExists
-from app.models import ND_USERNAME_KEY, EmailCode, Invite, User, nd_username_key, utcnow
+from app.models.accounts import ND_USERNAME_KEY, EmailCode, Invite, User, nd_username_key
+from app.models.base import utcnow
 
 log = logging.getLogger(__name__)
 

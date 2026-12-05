@@ -6,7 +6,7 @@ from app import artist_pages
 from app.catalog import artist_page, profiles
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist
 from app.db import session_scope
-from app.models import Artist, ArtistRef
+from app.models.artists import Artist, ArtistRef
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 

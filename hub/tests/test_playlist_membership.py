@@ -141,7 +141,7 @@ async def test_a_playlist_is_renamed_given_a_picture_and_deleted(env):
 
     from app.db import session_scope
     from app.events import bus
-    from app.models import User
+    from app.models.accounts import User
 
     c = env["client"]
     async with session_scope() as s:
@@ -204,7 +204,7 @@ async def test_the_mirror_gets_the_songs_and_what_other_apps_did_comes_back(env,
     from sqlalchemy import select
 
     from app.library.layout import library_abs
-    from app.models import TrackFile
+    from app.models.library import TrackFile
 
     async with session_scope() as s:
         path = library_abs((await s.execute(select(TrackFile.path).where(TrackFile.nd_song_id == "ndK"))).scalar_one())
@@ -240,7 +240,7 @@ async def test_a_track_without_a_file_is_tagged_like_any_other(env):
 
     # the file arrives: the tag is on the same track, named as before
     from app.db import session_scope
-    from app.models import TrackFile
+    from app.models.library import TrackFile
 
     async with session_scope() as s:
         s.add(TrackFile(track_id=waiting, uid="u-555", path="a/555.mp3", nd_song_id="nd555", main=True))
@@ -295,7 +295,7 @@ async def test_a_like_an_event_and_a_dislike_name_the_track_by_the_hubs_id(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     c = env["client"]
     waiting = await catalog_track(555, "Ещё не скачан")
@@ -334,7 +334,7 @@ async def test_a_playlist_asked_again_unchanged_is_not_sent_again(env):
     from sqlalchemy import update
 
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     c = env["client"]
     pid = await new_playlist(c, "Дорога")

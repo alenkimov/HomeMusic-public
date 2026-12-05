@@ -30,7 +30,9 @@ from app.jobs.queue import enqueue, handler, notify
 from app.listenbrainz import API
 from app.lyrics import providers, translate
 from app.mixes.sources import lastfm_artist_tags, lastfm_configured
-from app.models import AppSetting, Job, ServiceCheck, utcnow
+from app.models.base import utcnow
+from app.models.outbound import ServiceCheck
+from app.models.system import AppSetting, Job
 from app.net import make_client
 from app.outbound import purpose
 from app.providers import yandex

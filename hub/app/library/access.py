@@ -18,7 +18,9 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Album, Playlist, PlaylistItem, Track, User
+from app.models.accounts import User
+from app.models.library import Album, Track
+from app.models.playlists import Playlist, PlaylistItem
 
 
 def owns_track(user: User, t: Track) -> bool:

@@ -22,17 +22,11 @@ from app import auth
 from app.imports.row_tracks import unlike_refs
 from app.library import artists
 from app.library import tracks as registry
-from app.models import (
-    FavoriteSubject,
-    Import,
-    ImportCollection,
-    ImportItem,
-    PlayEvent,
-    Track,
-    TrackFile,
-    User,
-    utcnow,
-)
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.library import Track, TrackFile
+from app.models.plays import FavoriteSubject, PlayEvent
 from app.play_events import FavoriteTarget, event_time
 from app.song_ids import Ids
 

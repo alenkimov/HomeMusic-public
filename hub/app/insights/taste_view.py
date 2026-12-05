@@ -25,7 +25,7 @@ from app.mixes.taste_math import (
 )
 from app.mixes.taste_select import prepare
 from app.mixes.taste_snapshot import load_snapshot
-from app.models import User
+from app.models.accounts import User
 
 Model = Literal["v1", "v2"]
 FACETS_TIMEOUT_S = 8

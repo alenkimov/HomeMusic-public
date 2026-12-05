@@ -148,7 +148,8 @@ async def drain_jobs(max_rounds: int = 20) -> None:
 
     from app.db import session_scope
     from app.jobs.queue import _claim, run_job
-    from app.models import Job, utcnow
+    from app.models.base import utcnow
+    from app.models.system import Job
 
     for _ in range(max_rounds):
         async with session_scope() as s:
@@ -341,7 +342,7 @@ async def test_automatic_download_collects_a_different_song_for_manual_review(en
 async def test_resume_rechecks_automatic_choice_and_verifies_the_downloaded_file(env, monkeypatch):
     from app.db import session_scope
     from app.library import probe
-    from app.models import DownloadItem
+    from app.models.downloads import DownloadItem
     from app.providers.base import TrackQuery
 
     c, fake = env["client"], env["fake"]
@@ -804,7 +805,7 @@ async def test_a_decomposed_title_is_linked_by_its_album(env):
     """Navidrome finds nothing by «и» + U+0306 (a «й» some sources send decomposed); the album finds the song."""
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked
-    from app.models import Track
+    from app.models.library import Track
 
     title = "Мой путь".replace("й", "й")
     path = "Артист/2020 - Альбом/1-01 - " + title + ".mp3"
@@ -828,7 +829,7 @@ async def test_a_song_of_the_same_title_album_and_length_is_not_another_files(en
     file is not given that one's song — it waits for its own; a song is one file, whose path it is."""
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked
-    from app.models import Track
+    from app.models.library import Track
 
     mollie = "Mollie Elizabeth/Run Rabbit/1-01 - Run Rabbit.mp3"
     alt = "ALT BLK ERA/2025 - Run Rabbit/1-01 - Run Rabbit.mp3"
@@ -857,7 +858,7 @@ async def test_a_song_of_the_same_title_album_and_length_is_not_another_files(en
 async def test_navidrome_rejects_same_path_suffix_in_another_folder(env, reported):
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked
-    from app.models import Track
+    from app.models.library import Track
 
     rel = "Kizaru/Album/Song.mp3"
     tid = await add_unlinked(rel, "Song")
@@ -876,7 +877,7 @@ async def test_navidrome_links_another_path_spelling_only_for_the_same_file(env)
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked
     from app.library.layout import library_abs
-    from app.models import Track
+    from app.models.library import Track
 
     rel = "Kizaru/Album/Song.mp3"
     alternate = "kizaru/Album/Song.mp3"
@@ -925,7 +926,7 @@ async def test_navidrome_does_not_bind_a_path_that_changed_during_search(env):
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked
     from app.library.layout import lock_library
-    from app.models import TrackFile
+    from app.models.library import TrackFile
 
     old_path = "Artist/Old/Song.mp3"
     moved_path = "Artist/New/Song.mp3"
@@ -952,7 +953,7 @@ async def test_navidrome_checks_the_owner_before_transferring_a_binding(env, con
     from app.db import session_scope
     from app.jobs.downloads import link_unlinked
     from app.library.layout import lock_library
-    from app.models import TrackFile
+    from app.models.library import TrackFile
 
     target_path, owner_path = "Artist/Target/Song.mp3", "Artist/Other/Song.mp3"
     target = await add_unlinked(target_path, "Target")
@@ -987,7 +988,7 @@ async def test_a_track_navidrome_never_finds_stops_the_scans_after_a_few_passes(
     from app.db import session_scope
     from app.jobs.downloads import SCAN_PASSES
     from app.jobs.scan_schedule import enqueue_scan
-    from app.models import Job
+    from app.models.system import Job
 
     await add_unlinked("Нет/Такого/файла.mp3", "Призрак")
     async with session_scope() as s:

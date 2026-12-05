@@ -16,7 +16,10 @@ from app.catalog.release_editions import merge_release_editions, part_release_ed
 from app.library.artists import Reader, reader_of
 from app.matching import versions
 from app.matching.normalize import normalize_title
-from app.models import ArtistCatalogRelease, ArtistRef, CatalogRelease, CatalogReleaseRef, TidyProposal, User
+from app.models.accounts import User
+from app.models.artists import ArtistRef
+from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
+from app.models.tidy import TidyProposal
 from app.tidy.edition_recheck import (
     ReleaseChanges,
     edition_key,

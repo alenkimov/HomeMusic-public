@@ -10,7 +10,7 @@ from app.auth import current_user
 from app.db import get_session
 from app.jobs.queue import notify
 from app.mixes import discover
-from app.models import User
+from app.models.accounts import User
 
 router = APIRouter(prefix="/api/discoveries", tags=["discoveries"])
 

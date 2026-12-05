@@ -12,7 +12,7 @@ from app.ai import llm
 from app.db import session_scope
 from app.mixes import sources
 from app.mixes.candidates import Cand
-from app.models import AiUsage
+from app.models.accounts import AiUsage
 
 log = logging.getLogger(__name__)
 

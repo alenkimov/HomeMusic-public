@@ -5,7 +5,9 @@ from app import listen
 from app.catalog.models import CatalogTrack
 from app.db import session_scope
 from app.mixes import build, candidates, core
-from app.models import DownloadItem, Track, User
+from app.models.accounts import User
+from app.models.downloads import DownloadItem
+from app.models.library import Track
 from tests.test_mixes import add_track, mix_rows
 from tests.test_mixes import env as env  # the fixture
 

@@ -9,7 +9,7 @@ import pytest
 
 from app import db
 from app.library import editor
-from app.models import Album
+from app.models.library import Album
 
 
 @pytest.fixture

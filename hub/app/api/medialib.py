@@ -34,7 +34,10 @@ from app.library.looks import spotify_photos
 from app.library.navidrome import NavidromeClient, SubsonicError
 from app.library.owned import HAS_FILE, put_right, with_cover_fallbacks, with_files
 from app.library.schemas import NdSongOut
-from app.models import Album, Playlist, Track, User, naive
+from app.models.accounts import User
+from app.models.base import naive
+from app.models.library import Album, Track
+from app.models.playlists import Playlist
 from app.schema import Schema
 from app.services import svc
 

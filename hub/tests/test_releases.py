@@ -74,7 +74,7 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
     from sqlalchemy import update
 
     from app.db import session_scope
-    from app.models import ArtistRelease
+    from app.models.releases import ArtistRelease
     async with session_scope() as s:
         await s.execute(update(ArtistRelease).where(ArtistRelease.album_ref == "dz:72").values(tracks_json=None))
     r = await feed(c)
@@ -106,7 +106,8 @@ async def test_saved_release_gets_complete_track_credits(env, monkeypatch):
     from app import releases
     from app.catalog.models import CatalogTrack
     from app.db import session_scope
-    from app.models import ArtistRelease, utcnow
+    from app.models.base import utcnow
+    from app.models.releases import ArtistRelease
     from app.services import svc
 
     original = CatalogTrack(ref="dz:1000", id="1000", source="dz", title="БЕССЕРДЕШНЫЙ", artist="OSA", artists=["OSA"])

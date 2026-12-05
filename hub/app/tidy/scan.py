@@ -22,12 +22,9 @@ from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import enqueue, handler
 from app.library import artists as artists_
-from app.models import (
-    AppSetting,
-    Job,
-    TidyRun,
-    utcnow,
-)
+from app.models.base import utcnow
+from app.models.system import AppSetting, Job
+from app.models.tidy import TidyRun
 from app.tidy import areas, autopilot, editions, isrc_requests, kinds, progress, recordings
 
 log = logging.getLogger(__name__)

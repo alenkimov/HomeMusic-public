@@ -22,7 +22,10 @@ from app import stats
 from app.config import get_settings
 from app.library.cards import tracks_out
 from app.library.schemas import NdSongOut
-from app.models import ListenHistory, PlayEvent, Playlist, TagSelection, Track
+from app.models.library import Track
+from app.models.playlists import Playlist
+from app.models.plays import ListenHistory, PlayEvent
+from app.models.tags import TagSelection
 from app.schema import Schema
 
 SHOWN_MS = 5_000

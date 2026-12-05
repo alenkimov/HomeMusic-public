@@ -28,18 +28,8 @@ from app.library import song_search
 from app.library.artwork import track_cover_url
 from app.library.files import mains
 from app.matching.normalize import split_version
-from app.models import (
-    Album,
-    CatalogCorrection,
-    CatalogReleaseTrackLink,
-    Edit,
-    Song,
-    SongTrack,
-    Track,
-    TrackApart,
-    TrackCatalogRef,
-    TrackFile,
-)
+from app.models.catalog import CatalogCorrection, CatalogReleaseTrackLink
+from app.models.library import Album, Edit, Song, SongTrack, Track, TrackApart, TrackCatalogRef, TrackFile
 from app.providers.base import TrackQuery
 
 

@@ -41,7 +41,8 @@ from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, staging_dir_for
 from app.library.layout import library_abs
 from app.library.tracks import by_ref
-from app.models import Track, User
+from app.models.accounts import User
+from app.models.library import Track
 from app.providers.base import Candidate, TrackQuery, file_ref
 from app.schema import Schema
 from app.services import svc

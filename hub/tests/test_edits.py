@@ -22,7 +22,7 @@ async def test_a_catalog_song_is_renamed_for_everyone_and_goes_back(env, monkeyp
     from app.catalog.models import CatalogTrack
     from app.db import session_scope
     from app.library.owned import annotate_tracks
-    from app.models import Edit, Track
+    from app.models.library import Edit, Track
 
     c = env["client"]
     cat = CatalogTrack(ref="dz:55", source="dz", id="55", title="Группа крови (Remastered 2019)", artist="Кино",

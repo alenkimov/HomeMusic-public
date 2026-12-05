@@ -16,7 +16,8 @@ from app.catalog.spotify import ID as SPOTIFY_ID
 from app.catalog.spotify import expand
 from app.db import get_session, session_scope
 from app.lyrics.service import track_of
-from app.models import Track, User
+from app.models.accounts import User
+from app.models.library import Track
 from app.schema import Schema
 from app.services import svc
 

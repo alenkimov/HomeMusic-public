@@ -14,12 +14,9 @@ from app.library import files as library_files
 from app.lyrics import parse
 from app.lyrics import service as lyrics_
 from app.lyrics.providers import TITLES as SOURCES
-from app.models import (
-    Lyrics,
-    Track,
-    TrackFile,
-    utcnow,
-)
+from app.models.base import utcnow
+from app.models.library import Track, TrackFile
+from app.models.lyrics import Lyrics
 from app.tidy import ai, kinds, lyric_requests, profanity, rules
 from app.tidy.scan_subjects import (
     albums_of,

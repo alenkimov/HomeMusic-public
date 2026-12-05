@@ -7,7 +7,9 @@ from sqlalchemy import select
 
 from app import outbound
 from app.db import session_scope
-from app.models import IntegrationConnection, OutboundRequest, User
+from app.models.accounts import User
+from app.models.integrations import IntegrationConnection
+from app.models.outbound import OutboundRequest
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 

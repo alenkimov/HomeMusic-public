@@ -12,7 +12,8 @@ from app import integrations
 from app import listenbrainz as lb
 from app.auth import current_user
 from app.db import get_session
-from app.models import ListenBrainzSync, User
+from app.models.accounts import User
+from app.models.integrations import ListenBrainzSync
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/listenbrainz", tags=["listenbrainz"])

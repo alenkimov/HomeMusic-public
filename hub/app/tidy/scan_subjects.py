@@ -9,13 +9,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library.artwork import album_cover_url, track_cover_url
-from app.models import (
-    Album,
-    AlbumArtist,
-    TidyProposal,
-    Track,
-    TrackArtist,
-)
+from app.models.artists import AlbumArtist, TrackArtist
+from app.models.library import Album, Track
+from app.models.tidy import TidyProposal
 from app.words import count
 
 

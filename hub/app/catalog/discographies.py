@@ -27,15 +27,10 @@ from app.catalog.models import (
 from app.catalog.registry import kept_snapshot
 from app.jobs.queue import enqueue
 from app.library import artists
-from app.models import (
-    Artist,
-    ArtistCatalogRelease,
-    ArtistRef,
-    CatalogRelease,
-    CatalogReleaseRef,
-    Job,
-    utcnow,
-)
+from app.models.artists import Artist, ArtistRef
+from app.models.base import utcnow
+from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
+from app.models.system import Job
 from app.tidy import edition_recheck
 
 log = logging.getLogger(__name__)

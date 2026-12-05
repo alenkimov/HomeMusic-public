@@ -20,17 +20,12 @@ from app.db import session_scope
 from app.library import artists
 from app.lyrics import archive
 from app.matching.normalize import fingerprint
-from app.models import (
-    DownloadItem,
-    ImportItem,
-    PlayEvent,
-    Playlist,
-    PlaylistItem,
-    Track,
-    TrackCatalogRef,
-    TrackFile,
-    TrackTag,
-)
+from app.models.downloads import DownloadItem
+from app.models.imports import ImportItem
+from app.models.library import Track, TrackCatalogRef, TrackFile
+from app.models.playlists import Playlist, PlaylistItem
+from app.models.plays import PlayEvent
+from app.models.tags import TrackTag
 from app.playlists_mirror import enqueue_mirror
 from app.providers.base import TrackQuery
 

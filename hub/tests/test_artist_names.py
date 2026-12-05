@@ -11,7 +11,7 @@ async def _library_track():
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Album, Track, TrackFile
+    from app.models.library import Album, Track, TrackFile
 
     async with session_scope() as s:
         t = (await s.execute(select(Track).join(TrackFile, TrackFile.track_id == Track.id))).scalars().first()
@@ -65,7 +65,8 @@ async def test_detaching_a_profile_keeps_two_namesakes_separate(env, monkeypatch
     from app.catalog import artist_page
     from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist
     from app.db import session_scope
-    from app.models import Artist, Edit
+    from app.models.artists import Artist
+    from app.models.library import Edit
 
     profiles = {
         "dz:50": CatalogArtist(ref="dz:50", source="dz", id="50", name="TAK", nb_fans=5103),
@@ -347,7 +348,7 @@ async def test_a_catalog_keeps_several_records_of_one_artist_and_a_namesake_is_s
     from sqlalchemy import select
 
     from app.mixes.taste_build import build_profile
-    from app.models import User
+    from app.models.accounts import User
 
     async with session_scope() as s:
         user = (await s.execute(select(User).limit(1))).scalars().first()
@@ -478,7 +479,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
     from app.catalog import discographies, discography_pages, profiles
     from app.db import session_scope
     from app.library import artists
-    from app.models import Job
+    from app.models.system import Job
 
     pages["sp:8"] = page("sp", 8, 0, [], [])
     async with session_scope() as s:
@@ -517,7 +518,8 @@ async def test_popular_tracks_fill_missing_covers_from_the_library_and_catalog(e
     from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack
     from app.db import session_scope
     from app.library.artwork import album_cover_url
-    from app.models import Album, Artist
+    from app.models.artists import Artist
+    from app.models.library import Album
     from app.services import svc
     from tests.support import filed_track
 
@@ -585,7 +587,8 @@ async def test_artist_picker_describes_each_namesake_using_its_own_saved_records
     from app import artist_pages
     from app.catalog.models import CatalogArtist
     from app.db import session_scope
-    from app.models import Artist, ArtistLook, ArtistRef, Track, TrackArtist
+    from app.models.artists import Artist, ArtistLook, ArtistRef, TrackArtist
+    from app.models.library import Track
     from app.services import svc
 
     photo = "https://i.scdn.co/image/artists"

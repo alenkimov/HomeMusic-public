@@ -28,7 +28,8 @@ from app import activity, relay
 from app.config import get_settings
 from app.db import session_scope
 from app.errors import ServiceError
-from app.models import Job, utcnow
+from app.models.base import utcnow
+from app.models.system import Job
 from app.net import Priority, _priority
 from app.outbound import set_purpose
 

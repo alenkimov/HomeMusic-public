@@ -17,7 +17,7 @@ from app.mixes.build import GENERATOR_TITLES
 from app.mixes.taste import Profile, TasteTrack
 from app.mixes.taste_math import V2Profile, facet_names
 from app.mixes.taste_select import source_weights
-from app.models import User
+from app.models.accounts import User
 
 DEFAULT_LIMIT = 600
 # «Грани» layout: a point is pulled to the anchor of every facet it is close to. The anchors sit on the unit circle

@@ -19,7 +19,9 @@ from app.imports import core
 from app.library import artists
 from app.library import tracks as registry
 from app.listening_summary import ListeningSummary, summary
-from app.models import Dislike, Track, TrackFile, User
+from app.models.accounts import User
+from app.models.library import Track, TrackFile
+from app.models.plays import Dislike
 
 router = APIRouter(tags=["plays"])
 

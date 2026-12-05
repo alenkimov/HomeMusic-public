@@ -42,19 +42,8 @@ from app.library.importer import album_reldir
 from app.library.layout import library_abs
 from app.library.quality import rank
 from app.matching.normalize import has_cyrillic
-from app.models import (
-    Album,
-    AlbumArtist,
-    Artist,
-    ArtistApart,
-    ArtistLink,
-    ArtistName,
-    SongTrack,
-    Track,
-    TrackApart,
-    TrackArtist,
-    TrackFile,
-)
+from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, TrackArtist
+from app.models.library import Album, SongTrack, Track, TrackApart, TrackFile
 from app.words import count
 
 # «Алексей Хвостенко (Хвост)», «Yegor Letov [Егор Летов]»: a name and, in brackets, another one of the same person

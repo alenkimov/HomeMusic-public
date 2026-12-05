@@ -8,7 +8,9 @@ from sqlalchemy import select, update
 
 from app.db import session_scope
 from app.imports import core
-from app.models import Import, Job, utcnow
+from app.models.base import utcnow
+from app.models.imports import Import
+from app.models.system import Job
 from tests.test_imports import env as env
 from tests.test_imports import run_imports
 

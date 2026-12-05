@@ -18,19 +18,10 @@ from app.library.importer import album_reldir
 from app.library.layout import library_abs, lock_library
 from app.library.tracks import catalog_bound
 from app.matching.normalize import normalize_title
-from app.models import (
-    Album,
-    ArtistCatalogRelease,
-    ArtistRef,
-    CatalogRelease,
-    CatalogReleaseRef,
-    CoverVariant,
-    Edit,
-    Track,
-    TrackArtist,
-    TrackFileEvent,
-    User,
-)
+from app.models.accounts import User
+from app.models.artists import ArtistRef, TrackArtist
+from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
+from app.models.library import Album, CoverVariant, Edit, Track, TrackFileEvent
 
 CATALOG_ALBUM_FIXED = "Альбом каталожного трека определяется каталогом"
 

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.insights import launches, names
 from app.insights.launches import History, Launch
 from app.mixes.wave import generator_title
-from app.models import WaveSession
+from app.models.mixes import WaveSession
 
 NOT_RECORDED = "not_recorded"
 

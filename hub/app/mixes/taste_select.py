@@ -15,7 +15,8 @@ from app.mixes import embedder, taste_build
 from app.mixes.sources import interleave
 from app.mixes.taste import Profile, TasteTrack, artist_key
 from app.mixes.taste_math import V2Profile, select_profile_seeds
-from app.models import Track, TrackArtist
+from app.models.artists import TrackArtist
+from app.models.library import Track
 
 
 def source_weights(p: V2Profile):

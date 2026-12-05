@@ -13,7 +13,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.db import dispose, init_engine, session_scope
 from app.jobs import queue
-from app.models import Job
+from app.models.system import Job
 
 
 @pytest.fixture
@@ -134,7 +134,7 @@ async def test_background_job_runs_with_background_network_priority(db):
 
 async def test_background_scans_share_a_deadline_and_manual_changes_expedite_them(db):
     from app.jobs.scan_schedule import BACKGROUND_SCAN_DELAY_S, BACKGROUND_SCAN_PRIORITY, enqueue_scan
-    from app.models import utcnow
+    from app.models.base import utcnow
     from app.net import Priority, priority_context
 
     async def request():
@@ -216,7 +216,8 @@ async def test_worker_keeps_going_when_it_cannot_save_a_result(db, monkeypatch):
 
 async def test_only_transfers_with_a_broken_job_chain_are_resumed(db):
     from app.imports.core import resume_orphaned
-    from app.models import Import, User
+    from app.models.accounts import User
+    from app.models.imports import Import
 
     async with session_scope() as s:
         user = User(nd_username="test", nd_password_enc="unused")
@@ -273,7 +274,7 @@ async def test_job_from_a_stopped_worker_is_reclaimed_while_other_workers_keep_t
 
 
 async def _download_of(user_id: int, *, running: bool = False) -> int:
-    from app.models import DownloadBatch, DownloadItem
+    from app.models.downloads import DownloadBatch, DownloadItem
 
     async with session_scope() as s:
         batch = DownloadBatch(user_id=user_id, origin="import")
@@ -289,7 +290,7 @@ async def _download_of(user_id: int, *, running: bool = False) -> int:
 
 
 async def test_the_next_download_is_of_whoever_has_fewest_running(db):
-    from app.models import User
+    from app.models.accounts import User
 
     async with session_scope() as s:
         friend, me = User(nd_username="friend", nd_password_enc="unused"), User(nd_username="me", nd_password_enc="unused")

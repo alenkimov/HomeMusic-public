@@ -6,7 +6,7 @@ from sqlalchemy import URL, create_engine
 from sqlalchemy.pool import NullPool
 
 from app.db import get_database_url
-from app.models import Base
+from app.models.base import Base
 
 
 def test_models_match_the_migrated_schema(postgres_template: URL):

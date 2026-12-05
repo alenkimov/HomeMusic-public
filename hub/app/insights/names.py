@@ -8,7 +8,10 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CatalogCache, MixItem, PlayEvent, Track, WaveItem
+from app.models.catalog import CatalogCache
+from app.models.library import Track
+from app.models.mixes import MixItem, WaveItem
+from app.models.plays import PlayEvent
 
 UNKNOWN = "Неизвестный трек"
 CHUNK = 500

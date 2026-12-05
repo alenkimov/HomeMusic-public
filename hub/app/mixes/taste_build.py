@@ -33,7 +33,12 @@ from app.mixes.taste import (
     skip_weight,
 )
 from app.mixes.taste_math import calculate_profile
-from app.models import Dislike, DownloadItem, MixSettings, Track, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.downloads import DownloadItem
+from app.models.library import Track
+from app.models.mixes import MixSettings
+from app.models.plays import Dislike
 from app.plays import user_events
 from app.song_ids import Ids
 

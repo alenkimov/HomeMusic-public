@@ -649,7 +649,7 @@ async def test_unavailable_catalog_track_can_open_the_file_picker(env, monkeypat
     from app import listen
     from app.catalog.cache import cache_delete, cache_set
     from app.db import session_scope
-    from app.models import TrackFile
+    from app.models.library import TrackFile
     from app.services import svc
 
     c = env["client"]
@@ -771,7 +771,8 @@ async def test_file_picker_closes_the_transfers_old_download(env):
     import wave
 
     from app.db import session_scope
-    from app.models import DownloadBatch, DownloadItem, Import, ImportCollection, ImportItem
+    from app.models.downloads import DownloadBatch, DownloadItem
+    from app.models.imports import Import, ImportCollection, ImportItem
 
     client = env["client"]
     track = await client.post("/api/quality/track/resolve", json={"ref": "dz:100"})
@@ -904,7 +905,7 @@ async def test_owned_track_plays_the_library_file(env, monkeypatch):
     async with session_scope() as s:
         from sqlalchemy import update
 
-        from app.models import TrackFile
+        from app.models.library import TrackFile
 
         await s.execute(update(TrackFile).values(nd_song_id="nd7"))
     r = await c.get("/api/listen", params={"ref": "dz:100"})
@@ -1081,7 +1082,7 @@ async def test_saving_reuses_the_player_copy(env, monkeypatch, tmp_path, save):
     from app.db import session_scope
     from app.jobs import downloads
     from app.library.probe import PostcheckResult
-    from app.models import Job
+    from app.models.system import Job
 
     client, provider = env["client"], env["hm"]
     src = tmp_path / "fresh.mp3"
@@ -1161,7 +1162,10 @@ async def test_attachment_requires_and_reuses_the_completed_preview(env, monkeyp
     from app.db import session_scope
     from app.jobs import downloads
     from app.library.probe import PostcheckResult
-    from app.models import DownloadBatch, DownloadItem, Job, Track, User
+    from app.models.accounts import User
+    from app.models.downloads import DownloadBatch, DownloadItem
+    from app.models.library import Track
+    from app.models.system import Job
 
     client, provider = env["client"], env["hm"]
     candidate = cand("1", "https://cdn.test/good.mp3")
@@ -1276,7 +1280,7 @@ async def test_picker_uploads_compares_and_attaches_without_replacing_the_track(
     from app.db import session_scope
     from app.library import probe
     from app.library.files import main_of
-    from app.models import Track
+    from app.models.library import Track
 
     if not shutil.which(probe.ffmpeg_bin()) or not shutil.which(probe.ffprobe_bin()):
         pytest.skip("ffmpeg and ffprobe are needed")

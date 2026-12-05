@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.jobs.queue import enqueue, notify_after_commit
-from app.models import Job
+from app.models.system import Job
 
 JOB = "tidy_lyric_sources"
 

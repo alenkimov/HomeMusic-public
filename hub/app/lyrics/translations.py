@@ -11,7 +11,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.lyrics import archive, service, translate
-from app.models import AppSetting, Lyrics, LyricsTranslation, LyricsVariant, Track, utcnow
+from app.models.base import utcnow
+from app.models.library import Track
+from app.models.lyrics import Lyrics, LyricsTranslation, LyricsVariant
+from app.models.system import AppSetting
 
 SETTINGS_KEY = "lyrics_translate"
 DEFAULT_ORDER = ("llm", "google", "mymemory")

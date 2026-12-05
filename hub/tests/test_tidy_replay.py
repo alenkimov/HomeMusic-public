@@ -6,7 +6,10 @@ import pytest
 from sqlalchemy import select
 
 from app import db
-from app.models import Artist, ArtistRef, Lyrics, RecordingLikeness, TidyProposal, Track, TrackArtist, TrackFile
+from app.models.artists import Artist, ArtistRef, TrackArtist
+from app.models.library import RecordingLikeness, Track, TrackFile
+from app.models.lyrics import Lyrics
+from app.models.tidy import TidyProposal
 from app.tidy import kinds, scan_artists, scan_versions
 from tests.tidy_history import history_report
 from tests.tidy_replay import compare, load_cases

@@ -43,7 +43,12 @@ from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
 from app.mixes.taste_select import seeds as select_seeds
-from app.models import DiscoveryIssue, Job, ListenHistory, Mix, Track, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.library import Track
+from app.models.mixes import DiscoveryIssue, Mix
+from app.models.plays import ListenHistory
+from app.models.system import Job
 from app.services import svc
 
 log = logging.getLogger(__name__)

@@ -22,7 +22,9 @@ from app.db import get_session
 from app.library.cards import tracks_out
 from app.library.owned import annotate_tracks
 from app.mixes import core, discover
-from app.models import DiscoveryIssue, ForYouList, ForYouSeen, Mix, Track, User
+from app.models.accounts import User
+from app.models.library import Track
+from app.models.mixes import DiscoveryIssue, ForYouList, ForYouSeen, Mix
 
 router = APIRouter(prefix="/api/for-you", tags=["for-you"])
 

@@ -5,7 +5,12 @@ from sqlalchemy import select
 from app.db import session_scope
 from app.jobs import queue
 from app.library import acoustic, files, versions
-from app.models import CatalogCorrection, Job, Lyrics, TidyProposal, Track, TrackFile, utcnow
+from app.models.base import utcnow
+from app.models.catalog import CatalogCorrection
+from app.models.library import Track, TrackFile
+from app.models.lyrics import Lyrics
+from app.models.system import Job
+from app.models.tidy import TidyProposal
 from app.tidy import ai, recheck, recordings, scan
 from tests.test_acoustic import db as db
 

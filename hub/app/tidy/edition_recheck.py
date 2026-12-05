@@ -12,7 +12,7 @@ from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.jobs.queue import enqueue
 from app.matching import versions
 from app.matching.normalize import normalize_title
-from app.models import Job
+from app.models.system import Job
 
 JOB = "tidy_discography"
 

@@ -16,7 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import outbound
 from app.auth import admin_user
 from app.db import get_session
-from app.models import IntegrationConnection, OutboundRequest, Proxy, ServiceProxy, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.integrations import IntegrationConnection
+from app.models.outbound import OutboundRequest, Proxy, ServiceProxy
 from app.schema import Schema
 from app.security import decrypt, encrypt
 

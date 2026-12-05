@@ -9,7 +9,10 @@ from app.api.downloads import create_batch
 from app.api.schemas.downloads import DownloadIn, DownloadTrackIn
 from app.jobs.downloads import update_item
 from app.matching.normalize import fingerprint
-from app.models import DownloadItem, Playlist, Track, User
+from app.models.accounts import User
+from app.models.downloads import DownloadItem
+from app.models.library import Track
+from app.models.playlists import Playlist
 from app.security import encrypt
 from tests.support import filed_track
 

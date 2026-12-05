@@ -6,7 +6,7 @@ from typing import Annotated
 
 from pydantic import Field, StringConstraints, model_validator
 
-from app.models import RecentKind
+from app.models.accounts import RecentKind
 from app.schema import Schema
 
 

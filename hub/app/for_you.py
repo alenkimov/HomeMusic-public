@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth, stats
 from app.db import session_scope
-from app.models import ForYouList, User
+from app.models.accounts import User
+from app.models.mixes import ForYouList
 
 log = logging.getLogger(__name__)
 

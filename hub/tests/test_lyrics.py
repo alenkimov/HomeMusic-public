@@ -226,7 +226,7 @@ async def test_settings_order_and_the_background_scan(env):
     from app.db import session_scope
     from app.jobs.queue import run_job
     from app.lyrics.providers import Found
-    from app.models import Job
+    from app.models.system import Job
 
     c, calls, answers = env["client"], env["calls"], env["answers"]
     await add_track("nd1")
@@ -256,7 +256,7 @@ async def test_one_scan_at_a_time_and_after_a_transfer(env):
     from app.db import session_scope
     from app.jobs.queue import PRIORITY_IMPORT, RetryLater
     from app.lyrics import service
-    from app.models import Job
+    from app.models.system import Job
 
     await add_track("nd1")
     async with session_scope() as s:
@@ -372,7 +372,7 @@ def test_a_song_may_be_in_several_languages():
 async def test_genre_sources_share_one_tag_and_respect_removal(env):
     from app import tags
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     track_id = await add_track("nd-genres")
     async with session_scope() as s:
@@ -405,7 +405,7 @@ async def test_tags_languages_genres_and_ones_own(env):
     from app import tags
     from app.db import session_scope
     from app.lyrics.providers import Found
-    from app.models import Track
+    from app.models.library import Track
 
     c, answers = env["client"], env["answers"]
     a = await add_track("nd1")
@@ -457,7 +457,7 @@ async def test_no_words_by_hand_by_a_source_and_what_it_does_to_the_search(env):
     from app import tags
     from app.db import session_scope
     from app.lyrics.providers import Found
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
 
     c, calls, answers = env["client"], env["calls"], env["answers"]
     a = await add_track("nd1")
@@ -690,7 +690,8 @@ async def test_a_track_joined_away_while_its_tags_are_told_is_left_out_not_an_er
 
     from app import tags
     from app.db import session_scope
-    from app.models import Track, TrackTag
+    from app.models.library import Track
+    from app.models.tags import TrackTag
 
     gone, kept = await add_track("nd-gone"), await add_track("nd-kept")
     async with session_scope() as s:
@@ -717,7 +718,7 @@ async def test_the_tags_unchanged_are_not_made_again(env):
     """`/api/tags` asked again with the version it gave: 304; a track's tag changed: another version, the new map."""
     from app import tags
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     track_id = await add_track("nd-tags-version")
     async with session_scope() as s:

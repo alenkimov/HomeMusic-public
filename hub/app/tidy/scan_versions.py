@@ -14,15 +14,9 @@ from app.library import acoustic, recording_checks, version_tail
 from app.library import files as library_files
 from app.library.layout import lock_library
 from app.library.versions import manually_separated
-from app.models import (
-    Album,
-    SongTrack,
-    TidyProposal,
-    Track,
-    TrackApart,
-    TrackArtist,
-    TrackFile,
-)
+from app.models.artists import TrackArtist
+from app.models.library import Album, SongTrack, Track, TrackApart, TrackFile
+from app.models.tidy import TidyProposal
 from app.tidy import ai, kinds, rules, twins
 from app.tidy.scan_subjects import (
     albums_of,

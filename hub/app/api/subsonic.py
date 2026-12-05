@@ -49,7 +49,7 @@ from app.db import session_scope
 from app.imports import core
 from app.jobs.queue import notify
 from app.library.owned import annotate_albums, annotate_tracks
-from app.models import ND_USERNAME_KEY, User, nd_username_key
+from app.models.accounts import ND_USERNAME_KEY, User, nd_username_key
 from app.net import make_client
 from app.security import decrypt
 from app.services import svc

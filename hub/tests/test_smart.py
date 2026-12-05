@@ -67,7 +67,7 @@ def fake_gens(monkeypatch: pytest.MonkeyPatch, tracks: list[CatalogTrack]) -> li
 async def library(n: int, artists: int | None = None) -> list[str]:
     """Library songs 1..n (Navidrome ids nd1…); `artists` — they belong to that many artists."""
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     for i in range(1, n + 1):
         await add_track(i)
@@ -136,7 +136,7 @@ async def test_a_short_playlist_gets_one_after_every_second_and_a_tiny_one_gets_
 
 async def test_the_playlist_songs_and_the_disliked_are_never_recommended(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import Dislike
+    from app.models.plays import Dislike
 
     ids = await library(10)
     me = env["admin"]
@@ -164,7 +164,7 @@ async def test_recently_heard_songs_stand_later_in_the_order(env, monkeypatch) -
         await add_event(me, "finish", nd=f"nd{i}", at=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=i))
     from app.auth import current_user  # noqa: F401  (the user object below is the stored admin)
     from app.db import session_scope
-    from app.models import User
+    from app.models.accounts import User
 
     async with session_scope() as s:
         user = await s.get(User, me)
@@ -240,7 +240,7 @@ async def test_a_session_of_another_user_or_unknown_is_404(env, monkeypatch) -> 
 
 async def test_events_of_a_recommendation_get_the_smart_context_and_teach_the_session(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     ids = await library(30, artists=30)
     fake_gens(monkeypatch, [new(i) for i in range(40)])
@@ -272,7 +272,8 @@ async def test_events_of_a_recommendation_get_the_smart_context_and_teach_the_se
 
 async def test_hide_removes_the_track_from_this_context_for_good(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import Dislike, SmartHidden, SmartItem
+    from app.models.mixes import SmartHidden, SmartItem
+    from app.models.plays import Dislike
 
     ids = await library(20)
     fake_gens(monkeypatch, [new(i) for i in range(30)])
@@ -329,7 +330,8 @@ async def test_add_puts_a_library_recommendation_in_the_playlist(env, monkeypatc
 
 async def test_add_downloads_a_catalog_track_into_the_playlist(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import DownloadBatch, Job
+    from app.models.downloads import DownloadBatch
+    from app.models.system import Job
 
     ids = await library(20)
     fake_gens(monkeypatch, [new(i) for i in range(30)])
@@ -412,7 +414,7 @@ async def test_seeds_are_ten_songs_of_the_playlist(env, monkeypatch) -> None:
 
 async def test_sessions_idle_for_a_week_lose_their_state_but_keep_their_rows(env, monkeypatch) -> None:
     from app.db import session_scope
-    from app.models import SmartItem, SmartSession
+    from app.models.mixes import SmartItem, SmartSession
 
     ids = await library(20)
     fake_gens(monkeypatch, [new(i) for i in range(30)])
@@ -440,7 +442,7 @@ def test_the_smart_context_is_a_recommended_one_for_the_taste_and_a_source_for_t
 async def test_the_v2_taste_model_learns_from_the_session_and_survives_a_restart(env, monkeypatch) -> None:
     from app.config import get_settings
     from app.db import session_scope
-    from app.models import SmartSession
+    from app.models.mixes import SmartSession
 
     monkeypatch.setattr(get_settings().cfg.mixes, "taste_model", "v2")
     ids = await library(30, artists=30)

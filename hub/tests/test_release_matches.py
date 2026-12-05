@@ -9,7 +9,7 @@ from app.db import dispose, session_scope
 from app.library import album_names, artists, song_search
 from app.library.catalog_tracks import of_catalog
 from app.matching import versions
-from app.models import Album
+from app.models.library import Album
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 
@@ -58,7 +58,7 @@ async def test_catalog_credit_with_a_comma_is_one_artist(db):
 
 async def test_import_keeps_catalog_credit_refs_when_the_names_are_identical(db, monkeypatch):
     from app.imports import row_tracks
-    from app.models import ImportItem
+    from app.models.imports import ImportItem
 
     async def no_cached_result(ref):
         pytest.fail(f"The import row already has the Spotify record for {ref}")
@@ -86,7 +86,7 @@ async def test_restore_performer_links_preserves_manual_credits_and_ignores_conf
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    from app.models import utcnow
+    from app.models.base import utcnow
 
     repair = import_module("migrations.versions.30a000000032_restore_track_credits")
     async with session_scope() as s:
@@ -125,7 +125,8 @@ async def test_folding_an_imported_recording_keeps_its_identified_guest(db):
     from alembic.operations import Operations
 
     from app.library.tracks import fold
-    from app.models import Import, ImportCollection, ImportItem, User
+    from app.models.accounts import User
+    from app.models.imports import Import, ImportCollection, ImportItem
 
     catalog = CatalogTrack(source="sp", ref="sp:duet", id="duet", title="Duet", artist="Lead",
                            artist_ref="sp:lead", artists=["Lead", "Guest"],

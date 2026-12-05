@@ -4,7 +4,7 @@ from fastapi import FastAPI, Header
 
 from app.api import playback_devices
 from app.auth import current_user
-from app.models import User
+from app.models.accounts import User
 
 SOURCE = "source-device-01"
 TARGET = "target-device-01"

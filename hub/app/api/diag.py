@@ -34,7 +34,11 @@ from app.identity.tracklists import TOLERANCE
 from app.jobs.queue import notify
 from app.library import artists
 from app.logging_setup import LOG_FILES, log_file
-from app.models import Album, Artist, Job, RecordingLikeness, TidyProposal, TidyRun, Track, TrackFile, User
+from app.models.accounts import User
+from app.models.artists import Artist
+from app.models.library import Album, RecordingLikeness, Track, TrackFile
+from app.models.system import Job
+from app.models.tidy import TidyProposal, TidyRun
 from app.schema import Schema
 from app.tidy import ai as tidy_ai
 from app.tidy import autopilot, kinds, outcome, scan

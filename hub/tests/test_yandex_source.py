@@ -10,7 +10,8 @@ from app.db import session_scope
 from app.library import artists
 from app.matching import russian
 from app.matching.select import needs_uncensored, trusted_original
-from app.models import ArtistRef, Track, TrackArtist
+from app.models.artists import ArtistRef, TrackArtist
+from app.models.library import Track
 from app.providers import yandex
 from app.providers.base import Candidate, TrackQuery
 from app.services import Services

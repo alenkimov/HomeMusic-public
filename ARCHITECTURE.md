@@ -1,7 +1,7 @@
 # How the Hub is put together
 
 A map for whoever changes the code: the ideas the code is built on, the ways the main flows go, and why they go so.
-Not a list of tables or modules — those are in the code (`hub/app/models.py`, the docstrings of each module). A
+Not a list of tables or modules — those are in the code (`hub/app/models/`, the docstrings of each module). A
 change to something described here changes this file in the same commit.
 
 ## The parts

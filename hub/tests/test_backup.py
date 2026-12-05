@@ -177,7 +177,7 @@ async def test_connected_the_database_and_the_own_files_go_to_the_drive_once(gdr
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import BackupFile
+    from app.models.system import BackupFile
 
     c = env["client"]
     _tid, uid = await _uploaded_track()
@@ -231,7 +231,9 @@ async def test_a_restore_puts_the_own_files_back_and_queues_the_downloaded_ones(
     from app.backup import drive, restore
     from app.db import session_scope
     from app.library.layout import library_abs
-    from app.models import DownloadItem, Job, TrackFile
+    from app.models.downloads import DownloadItem
+    from app.models.library import TrackFile
+    from app.models.system import Job
 
     c = env["client"]
     mine, _uid = await _uploaded_track()

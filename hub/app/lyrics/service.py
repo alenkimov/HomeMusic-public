@@ -34,7 +34,10 @@ from app.library.tracks import dz_id
 from app.library.versions import label_of
 from app.lyrics import archive, parse, providers
 from app.lyrics.providers import ORDER, TITLES, Found, Query
-from app.models import AppSetting, Job, Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant, Track, utcnow
+from app.models.base import utcnow
+from app.models.library import Track
+from app.models.lyrics import Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant
+from app.models.system import AppSetting, Job
 from app.tidy.recheck import request as check_recordings
 
 log = logging.getLogger(__name__)

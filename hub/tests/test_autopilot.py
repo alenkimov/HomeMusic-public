@@ -20,7 +20,7 @@ async def _trust(levels: dict[str, str] | None = None) -> None:
 
 async def _titles(*ids: int) -> list[str]:
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     async with session_scope() as s:
         return [(await s.get(Track, i)).title for i in ids]
@@ -86,7 +86,7 @@ async def test_what_was_taken_back_is_not_done_again_and_the_rest_still_is(env):
 
 async def test_a_twin_every_clue_of_which_agrees_is_joined_by_itself(env, monkeypatch):
     from app.db import session_scope
-    from app.models import Artist
+    from app.models.artists import Artist
     from tests.test_twins import _library
 
     x = await _library(monkeypatch)
@@ -101,7 +101,7 @@ async def test_two_recordings_perhaps_one_are_asked_to_be_listened_to(env, monke
     is; «Разные» is not asked again."""
     from app.db import session_scope
     from app.library import acoustic
-    from app.models import Track
+    from app.models.library import Track
 
     c = env["client"]
     a = await _add(artist="Хвост", title="Орландина", path="x/a.mp3", codec="flac", bitrate_kbps=900)
@@ -127,7 +127,7 @@ async def test_one_recording_code_under_two_tracks_is_a_double_without_hearing_t
     compared."""
     from app.db import session_scope
     from app.library import acoustic
-    from app.models import Track
+    from app.models.library import Track
 
     async def nothing():
         return {}
@@ -146,7 +146,7 @@ async def test_the_codes_of_a_copy_are_the_track_s_it_is_joined_with_and_go_back
 
     from app.db import session_scope
     from app.library import acoustic
-    from app.models import Track, TrackIsrc
+    from app.models.library import Track, TrackIsrc
 
     a = await _add(artist="Кино", title="Кукушка", path="x/a.flac", codec="flac", bitrate_kbps=900, isrc="RUA111111111",
                    nd_song_id="nd-a")
@@ -183,7 +183,7 @@ async def test_two_recordings_stay_two_whichever_of_them_would_stay(env):
     """«Разные» of a double is of the two tracks: a better file of the other one does not ask it again."""
     from app.db import session_scope
     from app.library.files import mains
-    from app.models import RecordingLikeness, TrackFile
+    from app.models.library import RecordingLikeness, TrackFile
 
     a = await _add(artist="Кино", title="Кукушка", path="x/a.flac", codec="flac", bitrate_kbps=900)
     b = await _add(artist="Кино", title="Кукушка", path="x/b.mp3", codec="mp3", bitrate_kbps=128)
@@ -227,7 +227,7 @@ async def _profile(artist_name: str, ref: str, catalog_name: str | None) -> None
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Artist, ArtistRef
+    from app.models.artists import Artist, ArtistRef
 
     async with session_scope() as s:
         a = (await s.execute(select(Artist).where(Artist.name == artist_name))).scalar_one()
@@ -285,7 +285,7 @@ async def test_a_proposal_is_taken_back_through_the_diagnostics(env, monkeypatch
 
 async def _lyrics(track_id: int, text: str, source: str = "lrclib") -> None:
     from app.db import session_scope
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
 
     async with session_scope() as s:
         s.add(Lyrics(track_id=track_id, kind="plain", source=source, plain=text, search_text=text.casefold()))
@@ -330,7 +330,8 @@ async def test_lyrics_wait_for_both_sides_of_a_pending_recording_version(env):
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Lyrics, TidyProposal
+    from app.models.lyrics import Lyrics
+    from app.models.tidy import TidyProposal
     from app.tidy import kinds
 
     original = await _add(artist="Example", title="Example song")
@@ -363,7 +364,9 @@ async def test_title_and_recording_are_resolved_before_lyrics(env, nightly):
 
     from app.db import session_scope
     from app.lyrics import service
-    from app.models import Lyrics, SongTrack, TidyProposal, Track
+    from app.models.library import SongTrack, Track
+    from app.models.lyrics import Lyrics
+    from app.models.tidy import TidyProposal
     from app.tidy import recordings
 
     original = await _add(artist="The Weeknd", title="Wanderlust")
@@ -397,7 +400,8 @@ async def test_pending_audio_fingerprint_holds_lyrics_in_both_paths(env, nightly
 
     from app.db import session_scope
     from app.library.files import main_of
-    from app.models import Lyrics, TidyProposal
+    from app.models.lyrics import Lyrics
+    from app.models.tidy import TidyProposal
     from app.tidy import recordings
 
     track = await _add(artist="Kanaria", title="ENVY BABY", path="envy.mp3", chroma=None)
@@ -424,7 +428,7 @@ async def test_pending_audio_fingerprint_holds_lyrics_in_both_paths(env, nightly
 
 async def test_conflicting_lyric_sources_wait_for_a_listener(env, monkeypatch):
     from app.db import session_scope
-    from app.models import Lyrics
+    from app.models.lyrics import Lyrics
 
     track = await _add(artist="Example", title="Example song")
     await _lyrics(track, "У дверей стоял к*т.")
@@ -470,7 +474,7 @@ async def test_one_name_is_one_artist_unless_a_catalog_has_two_profiles(env, mon
     from sqlalchemy import select
 
     from app.db import session_scope
-    from app.models import Artist, ArtistRef, TrackArtist
+    from app.models.artists import Artist, ArtistRef, TrackArtist
 
     for name, ref, title in (("pyrokinesis", "sp:2", "Ода"), ("Mirèle", "sp:3", "Deux")):
         tid = await _add(artist=f"{name} tmp", title=title)
@@ -497,7 +501,7 @@ async def test_an_empty_page_of_a_catalog_is_untied_by_itself_and_never_tied_aga
     from app.catalog import profiles
     from app.db import session_scope
     from app.library import artists
-    from app.models import Artist, ArtistRef
+    from app.models.artists import Artist, ArtistRef
 
     c = env["client"]
     await _add(artist="почтисчастье", title="Песня")
@@ -527,7 +531,7 @@ async def test_a_name_held_by_a_record_of_no_music_takes_that_record_along(env):
 
     from app.db import session_scope
     from app.library import artists
-    from app.models import Artist, ArtistRef
+    from app.models.artists import Artist, ArtistRef
     from app.tidy import kinds
 
     c = env["client"]
@@ -559,7 +563,7 @@ async def test_the_ai_says_a_tail_with_no_word_of_a_version_is_the_version(env, 
         {"id": q["id"], "version": True, "sure": True, "why": "Ночная версия темы"} if q.get("tail") == "Night"
         else {"id": q["id"], "version": False, "sure": False, "why": "часть названия, неясно"} for q in items])
     from app.db import session_scope
-    from app.models import Track
+    from app.models.library import Track
 
     c = env["client"]
     tid = await _add(artist="Xenoblade", title="Valak Mountain (Night)")

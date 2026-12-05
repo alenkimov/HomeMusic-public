@@ -11,13 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.library import files, trash
 from app.library.layout import lock_library
 from app.library.tracks import bind_merged, merge_into, unmerge
-from app.models import (
-    Album,
-    Track,
-    TrackCover,
-    TrackFileEvent,
-    TrackIsrc,
-)
+from app.models.library import Album, Track, TrackCover, TrackFileEvent, TrackIsrc
 
 
 class Parted(ValueError):

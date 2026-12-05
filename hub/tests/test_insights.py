@@ -92,7 +92,7 @@ async def hub(hub_env, db_url, tmp_path, monkeypatch):
     from app.db import dispose, init_engine, session_scope
     from app.main import create_app
     from app.matching.normalize import fingerprint
-    from app.models import Session, User
+    from app.models.accounts import Session, User
     from app.security import new_token
 
     write_config(tmp_path, "mixes:\n  taste_model: v2\nanalytics:\n  exclude_users: [qa]\n")
@@ -125,7 +125,7 @@ async def hub(hub_env, db_url, tmp_path, monkeypatch):
 
 
 def pe(uid, kind, at, ref=None, nd=None, **kw):
-    from app.models import PlayEvent
+    from app.models.plays import PlayEvent
 
     return PlayEvent(user_id=uid, event_id=uuid.uuid4().hex, ts=at, kind=kind, ref=ref, nd_song_id=nd,
                      client=kw.pop("client", "app/1.12.0"), received_at=kw.pop("received_at", at), **kw)
@@ -155,7 +155,7 @@ async def add(*rows) -> None:
 
 
 def mix_row(uid, mix_id, created, *, closed=None, old=False, playlist="pl1"):
-    from app.models import Mix
+    from app.models.mixes import Mix
 
     stats = {"mode": "normal", "taste_model": "v2", "seeds": ["Кино — Группа крови"], "seed_keys": ["nd:ndK"],
              "generators": {"ytm_radio": {"tracks": 40, "used": 2, "seconds": 1.2},
@@ -171,7 +171,7 @@ def mix_row(uid, mix_id, created, *, closed=None, old=False, playlist="pl1"):
 
 def mix_item(mix_id, position, *, ref=None, nd=None, state="active", generator="ytm_radio", familiar=False,
              parts=True, artist="Кино", title="Группа крови"):
-    from app.models import MixItem
+    from app.models.mixes import MixItem
 
     features = {"track": {"ref": ref, "artist": artist, "title": title}, "generators": {generator: 0}, "sim": .5,
                 "rank": 10, "familiar": familiar}
@@ -183,7 +183,7 @@ def mix_item(mix_id, position, *, ref=None, nd=None, state="active", generator="
 
 
 def wave_row(uid, sid, created, *, origin=None, seed=None, request=None, cleared=False, restart_of=None):
-    from app.models import WaveSession
+    from app.models.mixes import WaveSession
 
     state = {"cleared": True, "gens": {"favorites": {"tracks": 3}}, "downloads": ["dz:9"]} if cleared else \
         {"version": 2, "taste_model": "v2", "gens": {"favorites": {"tracks": 3, "seconds": .1}}, "downloads": []}
@@ -194,7 +194,7 @@ def wave_row(uid, sid, created, *, origin=None, seed=None, request=None, cleared
 
 
 def wave_item(uid, sid, position, *, ref, nd=None, generator="favorites", artist="Би-2", title="Полковнику"):
-    from app.models import WaveItem
+    from app.models.mixes import WaveItem
 
     return WaveItem(session_id=sid, user_id=uid, first_handed_at=NOW - timedelta(days=1),
                     last_handed_at=NOW - timedelta(days=1), position=position, ref=ref, nd_song_id=nd,
@@ -294,7 +294,7 @@ async def test_counted_listens_match_the_summary_and_hours_are_local(hub):
     from app.db import session_scope
     from app.insights import analytics
     from app.listening_summary import summary
-    from app.models import User
+    from app.models.accounts import User
 
     m = hub["ids"]["anna"]
     # 21:30 UTC on March 13 is 00:30 on Saturday March 14 in Moscow
@@ -326,7 +326,7 @@ async def test_counted_listens_match_the_summary_and_hours_are_local(hub):
 async def test_listening_counts_mix_and_wave_recommendations_and_adoption(hub):
     from app.db import session_scope
     from app.insights import analytics
-    from app.models import User
+    from app.models.accounts import User
 
     m = hub["ids"]["anna"]
     await listeners(hub["ids"])
@@ -401,7 +401,7 @@ async def test_admin_profile_is_the_mix_build_profile(hub):
     from app.db import session_scope
     from app.insights.taste_view import admin_profile
     from app.mixes.taste_build import build_profile
-    from app.models import User
+    from app.models.accounts import User
 
     await listeners(hub["ids"])
     async with session_scope() as s:

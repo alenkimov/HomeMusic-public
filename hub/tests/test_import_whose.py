@@ -9,7 +9,10 @@ from app.catalog.track_records import remember_track
 from app.imports import apply, row_tracks
 from app.jobs.download_meta import complete_meta
 from app.library import artists, catalog_tracks
-from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
+from app.models.accounts import User
+from app.models.downloads import DownloadItem
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.library import Track
 from app.security import encrypt
 from app.services import svc
 

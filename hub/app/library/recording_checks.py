@@ -15,7 +15,8 @@ from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO, Comparison, Recor
 from app.library import acoustic
 from app.library.files import mains
 from app.matching.normalize import clean_isrc
-from app.models import Artist, RecordingLikeness, SongTrack, Track, TrackArtist, TrackFile, TrackIsrc
+from app.models.artists import Artist, TrackArtist
+from app.models.library import RecordingLikeness, SongTrack, Track, TrackFile, TrackIsrc
 
 
 def confirmed_duplicate(evidence: Comparison) -> bool:

@@ -16,7 +16,10 @@ from app.checks.probes import request
 from app.config import get_settings
 from app.db import get_session
 from app.jobs.queue import notify
-from app.models import AppSetting, ServiceShape, User, utcnow
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.outbound import ServiceShape
+from app.models.system import AppSetting
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/admin/checks", tags=["checks"])

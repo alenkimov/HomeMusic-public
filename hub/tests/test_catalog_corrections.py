@@ -11,7 +11,7 @@ from app.catalog.yandex_catalog import album_of
 from app.db import session_scope
 from app.jobs.download_meta import query_from_track
 from app.library import catalog_tracks, versions
-from app.models import CatalogCorrection
+from app.models.catalog import CatalogCorrection
 from app.providers.base import Candidate, TrackQuery
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3

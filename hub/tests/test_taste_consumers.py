@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.mixes import build, embedder, taste_select, wave
 from app.mixes.taste import Profile, TasteTrack, artist_key
 from app.mixes.taste_math import V2Profile, saturation
-from app.models import PlayEvent
+from app.models.plays import PlayEvent
 from tests.test_embedder_geometry import DIAGNOSTICS, SPACE, profile_body
 from tests.test_mix_build import NOW, cand, profile, tr
 

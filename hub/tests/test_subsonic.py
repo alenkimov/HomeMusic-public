@@ -132,7 +132,9 @@ async def test_search_adds_the_catalog_after_the_library(env):
 async def test_a_catalog_song_shows_plays_and_is_kept(env, monkeypatch):
     from app import listen
     from app.db import session_scope
-    from app.models import DownloadBatch, Job, Playlist
+    from app.models.downloads import DownloadBatch
+    from app.models.playlists import Playlist
+    from app.models.system import Job
 
     c = env["client"]
     r = await c.get("/rest/getSong", params={**AUTH, "f": "json", "id": ext()})
@@ -242,7 +244,7 @@ async def test_a_catalog_album_opens_with_its_tracks_and_is_kept(env):
     from app.api.subsonic import artist
     from app.catalog.models import CatalogArtist
     from app.db import session_scope
-    from app.models import Job
+    from app.models.system import Job
 
     c = env["client"]
     r = await c.get("/rest/getAlbum", params={**AUTH, "f": "json", "id": ext("dz:10", "a")})

@@ -24,20 +24,11 @@ from app.library import files as library_files
 from app.library import versions
 from app.library.layout import library_abs, lock_library, move_file, unique_path
 from app.lyrics import archive
-from app.models import (
-    Album,
-    Playlist,
-    PlaylistItem,
-    Tag,
-    Track,
-    TrackCover,
-    TrackFile,
-    TrackFileEvent,
-    TrackTag,
-    TrashedTrack,
-    User,
-    utcnow,
-)
+from app.models.accounts import User
+from app.models.base import utcnow
+from app.models.library import Album, Track, TrackCover, TrackFile, TrackFileEvent, TrashedTrack
+from app.models.playlists import Playlist, PlaylistItem
+from app.models.tags import Tag, TrackTag
 from app.schema import Schema
 
 

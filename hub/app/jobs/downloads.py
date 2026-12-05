@@ -65,18 +65,13 @@ from app.matching.select import (
     trusted_original,
 )
 from app.mixes.core import downloads_changed
-from app.models import (
-    Album,
-    DownloadBatch,
-    DownloadItem,
-    ImportItem,
-    Job,
-    PlayEvent,
-    Playlist,
-    Track,
-    TrackFile,
-    utcnow,
-)
+from app.models.base import utcnow
+from app.models.downloads import DownloadBatch, DownloadItem
+from app.models.imports import ImportItem
+from app.models.library import Album, Track, TrackFile
+from app.models.playlists import Playlist
+from app.models.plays import PlayEvent
+from app.models.system import Job
 from app.playlists_mirror import enqueue_mirror, enqueue_stale, into_playlists
 from app.plays import attach_tracks
 from app.providers.base import Candidate, Provider, TrackQuery, file_ref

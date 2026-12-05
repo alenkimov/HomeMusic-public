@@ -20,7 +20,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.housekeeping import smoke_test_providers
 from app.library.navidrome import admin_client
-from app.models import User
+from app.models.accounts import User
 from app.schema import Schema
 from app.services import svc
 

@@ -14,7 +14,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Playlist, PlaylistItem, Track, TrackArtist, TrackFile, utcnow
+from app.models.artists import TrackArtist
+from app.models.base import utcnow
+from app.models.library import Track, TrackFile
+from app.models.playlists import Playlist, PlaylistItem
 
 LIKED = "liked"
 USER = "user"

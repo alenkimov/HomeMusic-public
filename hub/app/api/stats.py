@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import stats
 from app.auth import current_user
 from app.db import get_session
-from app.models import User
+from app.models.accounts import User
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])

@@ -32,19 +32,10 @@ from app.catalog.banners import WIDTH
 from app.catalog.models import CatalogArtist, split_ref
 from app.covers import fetch_cover
 from app.library import artists
-from app.models import (
-    Album,
-    AlbumArtist,
-    Artist,
-    ArtistLook,
-    ArtistName,
-    ArtistRef,
-    CatalogCache,
-    Edit,
-    Track,
-    TrackArtist,
-    utcnow,
-)
+from app.models.artists import AlbumArtist, Artist, ArtistLook, ArtistName, ArtistRef, TrackArtist
+from app.models.base import utcnow
+from app.models.catalog import CatalogCache
+from app.models.library import Album, Edit, Track
 from app.services import svc
 
 PHOTO_PX = 640  # a round photo is small wherever it is shown

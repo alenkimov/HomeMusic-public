@@ -30,12 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CatalogAlbum
 from app.db import session_scope
-from app.models import (
-    ArtistProfileCheck,
-    ArtistRef,
-    HiddenArtistProfile,
-    utcnow,
-)
+from app.models.artists import ArtistProfileCheck, ArtistRef, HiddenArtistProfile
+from app.models.base import utcnow
 from app.services import svc
 
 log = logging.getLogger(__name__)

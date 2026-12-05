@@ -18,7 +18,8 @@ from app.mixes.build import GENERATOR_TITLES
 from app.mixes.taste import artist_key
 from app.mixes.taste_math import _heard
 from app.mixes.wave import generator_title
-from app.models import DownloadItem, User
+from app.models.accounts import User
+from app.models.downloads import DownloadItem
 
 MAX_DAYS = 3 * 366
 DEFAULT_DAYS = 30

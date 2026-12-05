@@ -15,7 +15,10 @@ from app.imports.resolve import Resolution, _remember, track_query
 from app.imports.row_tracks import user_rows
 from app.library import catalog_tracks, tracks
 from app.library.owned import ACTIVE_STATUSES
-from app.models import DownloadItem, Import, ImportCollection, ImportItem, TrackApart, utcnow
+from app.models.base import utcnow
+from app.models.downloads import DownloadItem
+from app.models.imports import Import, ImportCollection, ImportItem
+from app.models.library import TrackApart
 from app.playlists_mirror import enqueue_mirror
 from app.tidy.recheck import request as check_recordings
 

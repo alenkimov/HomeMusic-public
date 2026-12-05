@@ -20,7 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.llm import LLMClient, LLMError, LLMUsage, configured
 from app.config import get_settings
-from app.models import AiUsage, TidyAsked, utcnow
+from app.models.accounts import AiUsage
+from app.models.base import utcnow
+from app.models.tidy import TidyAsked
 
 log = logging.getLogger(__name__)
 

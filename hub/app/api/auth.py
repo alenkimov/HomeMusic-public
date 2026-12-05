@@ -7,7 +7,7 @@ from app.api.schemas.common import OkOut
 from app.config import get_settings
 from app.db import get_session
 from app.mixes.sources import lastfm_configured
-from app.models import User
+from app.models.accounts import User
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 

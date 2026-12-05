@@ -1,0 +1,365 @@
+"""The library: albums, tracks, their files and what is known of them (covers, links, names, songs), the journal of edits."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any, Literal
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    select,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
+
+from app.models.base import Base, utcnow
+
+FileEventKind = Literal["added", "main", "trashed", "restored", "lost"]  # a line of a track's files' journal
+
+
+class Album(Base):
+    """Album as the Hub manages it. `uid` is written into files as HOMEMUSIC_ALBUM_ID (Navidrome album PID)."""
+
+    __tablename__ = "albums"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    uid: Mapped[str] = mapped_column(String(36), unique=True)
+    title: Mapped[str] = mapped_column(String(512))
+    album_artist: Mapped[str] = mapped_column(String(512))
+    year: Mapped[int | None] = mapped_column(Integer)
+    release_type: Mapped[str | None] = mapped_column(String(32))  # album/single/ep/compilation
+    deezer_album_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    upc: Mapped[str | None] = mapped_column(String(32))
+    genre: Mapped[str | None] = mapped_column(String(128))
+    cover_path: Mapped[str | None] = mapped_column(String(1024))  # relative to library/, cover.jpg in album dir
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class AlbumName(Base):
+    __tablename__ = "album_names"
+    __table_args__ = (UniqueConstraint("album_id", "key", name="uq_album_names"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    album_id: Mapped[int] = mapped_column(ForeignKey("albums.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(512))
+    key: Mapped[str] = mapped_column(String(512))
+    source: Mapped[str] = mapped_column(String(16), default="manual")
+
+
+class Track(Base):
+    """A song the Hub knows (ARCHITECTURE.md). It can have zero or more `TrackFile` rows. The main file plays."""
+
+    __tablename__ = "tracks"
+    __table_args__ = (Index("ix_tracks_fingerprint", "fingerprint"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    album_id: Mapped[int | None] = mapped_column(ForeignKey("albums.id", ondelete="SET NULL"), index=True)
+    artist: Mapped[str] = mapped_column(String(512))
+    title: Mapped[str] = mapped_column(String(512))
+    album: Mapped[str | None] = mapped_column(String(512))
+    album_artist: Mapped[str | None] = mapped_column(String(512))
+    track_no: Mapped[int | None] = mapped_column(Integer)
+    disc_no: Mapped[int | None] = mapped_column(Integer)
+    year: Mapped[int | None] = mapped_column(Integer)
+    genre: Mapped[str | None] = mapped_column(String(128))
+    duration_s: Mapped[int | None] = mapped_column(Integer)
+    # Source order determines the spelling shown for equivalent genre labels.
+    genre_sources: Mapped[dict[str, list[str]] | None] = mapped_column(JSON)
+    genres_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    isrc: Mapped[str | None] = mapped_column(String(16), index=True)
+    # Source record used for the current metadata snapshot. Confirmed catalog refs are stored separately.
+    ref: Mapped[str | None] = mapped_column(String(64), unique=True)
+    explicit: Mapped[bool | None] = mapped_column(Boolean)
+    # who made the beat, where the track's name said so («(prod. by X)»): not a performer, not part of the name
+    # (app/library/titles.py)
+    producer: Mapped[str | None] = mapped_column(String(300))
+    fingerprint: Mapped[str] = mapped_column(String(1024))  # normalized "artist|title"
+    # what the catalog said of the song when the track was made (a `CatalogTrack`): its cover, its album and
+    # artists there. A track without a file is drawn from this; None — the catalog does not know the song
+    catalog: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    # a listener put its name right (app/library/edits.py): the lists the catalog answers show this name then
+    renamed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # it has a cover of its own (`track_covers`); the key changes with the picture, for the caches of a page
+    cover_key: Mapped[str | None] = mapped_column(String(16))
+    # the last tail of its name that is its version though no word of a version says so («(Night)» of «Valak
+    # Mountain (Night)»), as the AI or a person told (`app/library/version_tail.py`); the rest the rule reads
+    version: Mapped[str | None] = mapped_column(String(200))
+    # its files: given with a new track they are saved with it. Never read through here (a query names them)
+    files: Mapped[list[TrackFile]] = relationship(lazy="raise", passive_deletes=True, cascade="save-update, merge")
+
+
+class AlbumSplitDismissal(Base):
+    """«Это разные альбомы»: albums of one name a listener said are separate releases. `key` — their ids, sorted,
+    joined by commas: a group that gains or loses an album is a new question."""
+
+    __tablename__ = "album_split_dismissals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(1024), unique=True)
+    album_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TrackCard(Base):
+    """A track as every list shows it, kept (`app.library.cards`; migration 30a000000004 says how it is kept fresh)."""
+
+    __tablename__ = "track_cards"
+    __table_args__ = (
+        Index("ix_track_cards_deps", "deps", postgresql_using="gin"),
+        Index("ix_track_cards_dirty", "track_id", postgresql_where=text("dirty")),
+        Index("ix_track_cards_valid_until", "valid_until", postgresql_where=text("valid_until IS NOT NULL")),
+    )
+
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    card: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    deps: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+    nd_digest: Mapped[str | None] = mapped_column(String(32))  # Navidrome's song as the card was drawn from it
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime)  # a search it tells of runs out then
+    dirty: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    gen: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    built_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TrackFile(Base):
+    """A file of the library of a track. `uid` is written into the file as HOMEMUSIC_TRACK_ID (Navidrome's track
+    PID); `nd_song_id` — the song Navidrome made of the file, known after its scan. One file of a track is its main
+    one (`main`): the one that plays, goes to the offline copies and is the track's song in Navidrome; the others
+    are kept beside it (a version without the censor's cuts picked next to the old one). What happens to a track's
+    files is written in their journal (`TrackFileEvent`, `app.library.files`)."""
+
+    __tablename__ = "track_files"
+    __table_args__ = (Index("uq_track_files_main", "track_id", unique=True, postgresql_where=text("main")),
+                      UniqueConstraint("nd_song_id", name="uq_track_files_nd_song_id"))  # a song of Navidrome is one file
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    uid: Mapped[str] = mapped_column(String(36), unique=True)
+    path: Mapped[str] = mapped_column(String(1024), unique=True)  # relative to library/, forward slashes
+    nd_song_id: Mapped[str | None] = mapped_column(String(64))
+    bitrate_kbps: Mapped[int | None] = mapped_column(Integer)
+    codec: Mapped[str | None] = mapped_column(String(16))
+    source: Mapped[str | None] = mapped_column(String(32))  # hitmoz/hitmos_fm/ytdlp/upload/manual
+    source_url: Mapped[str | None] = mapped_column(String(2048))
+    source_upload_date: Mapped[date | None] = mapped_column(Date)
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    warnings: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    # the picture of its sound (app/library/acoustic.py): None — not drawn yet, empty — it could not be
+    chroma: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    compared: Mapped[bool] = mapped_column(Boolean, default=False)  # its sound compared with the files of about its length
+    added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    main: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+class RecordingLikeness(Base):
+    """How alike two files of the library sound (`app.library.acoustic`): 0.93 and over — one recording; between
+    0.87 and that — perhaps one (a remaster, another master: a person listens); from 0.80 — recordings over one
+    music (a version in another language, a cover over the original's backing). Pairs less alike are not kept. Each
+    pair once, the lower file id first; a file gone takes its pairs along."""
+
+    __tablename__ = "recording_likeness"
+    __table_args__ = (CheckConstraint("file_a < file_b", name="ck_recording_likeness_order"),)
+
+    file_a: Mapped[int] = mapped_column(ForeignKey("track_files.id", ondelete="CASCADE"), primary_key=True)
+    file_b: Mapped[int] = mapped_column(ForeignKey("track_files.id", ondelete="CASCADE"), primary_key=True, index=True)
+    likeness: Mapped[float] = mapped_column(Float)
+
+
+class TrackFileEvent(Base):
+    """The journal of a track's files (`app.library.files`): a file came (`added`: downloaded, uploaded, picked,
+    found better), was made the main one (`main`), went to the trash folder (`trashed`: where it lies, while it is
+    kept there) or came back from it (`restored`), or was found gone from the disk (`lost`). `file` is the file as it was then (its row's fields): a file in
+    the trash has no row of its own, and is brought back from this. `why` — what did it: `download`, `upload`,
+    `picked`, `upgrade`, `listener`, `revert`, `missing`."""
+
+    __tablename__ = "track_file_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    kind: Mapped[FileEventKind] = mapped_column(String(12))
+    file_id: Mapped[int | None] = mapped_column(ForeignKey("track_files.id", ondelete="SET NULL"), index=True)
+    file: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    why: Mapped[str] = mapped_column(String(16), default="")
+    trash_path: Mapped[str | None] = mapped_column(String(2048))  # `trashed`: where the file lies (absolute)
+    # the main file before (`added` as the main one, `main`): its song — the ♥ of the track moves to the new one in
+    # Navidrome once it has scanned it (`files.move_stars`); None once moved, or when there was none
+    star_from: Mapped[str | None] = mapped_column(String(64))
+    download_item_id: Mapped[int | None] = mapped_column(ForeignKey("download_items.id", ondelete="SET NULL"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+# What plays a track, read with the track: the Navidrome song and the path of its main file (none: the track has
+# no file, or Navidrome has not scanned it yet). Read-only — a file is changed through `app.library.files`.
+Track.nd_song_id = column_property(
+    select(TrackFile.nd_song_id).where(TrackFile.track_id == Track.id, TrackFile.main)
+    .correlate_except(TrackFile).scalar_subquery())
+
+
+Track.path = column_property(
+    select(TrackFile.path).where(TrackFile.track_id == Track.id, TrackFile.main)
+    .correlate_except(TrackFile).scalar_subquery())
+
+
+class TrackCatalogRef(Base):
+    """A confirmed external catalog record belonging to one Hub track."""
+
+    __tablename__ = "track_catalog_refs"
+
+    ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+
+
+class TrackLink(Base):
+    """A library track's id on a music service (app/links.py): what «Поделиться ссылкой» is made of."""
+
+    __tablename__ = "track_links"
+    __table_args__ = (Index("ix_track_links_external", "service", "external_id"),)
+
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    service: Mapped[str] = mapped_column(String(16), primary_key=True)  # spotify/yandex/ytm
+    external_id: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TrackCover(Base):
+    """A track's own cover (app/library/edits.py): a square JPEG, in its file too."""
+
+    __tablename__ = "track_covers"
+
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    image: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class CoverVariant(Base):
+    """A picture an album or a track has been met with (`app/library/covers_kept.py`): of a catalog's release of it,
+    of its file, found, or uploaded. One picture is one variant however many places gave it — the best of them is
+    kept (`same_picture`); the main one (★) is the album's cover, or the track's own (a track with none shows its
+    album's). The image lies on the Hub's disk (`data/covers/variants/<sha>.jpg`)."""
+
+    __tablename__ = "cover_variants"
+    __table_args__ = (UniqueConstraint("subject_type", "subject_id", "sha", name="uq_cover_variant"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_type: Mapped[str] = mapped_column(String(8))  # album / track
+    subject_id: Mapped[int] = mapped_column(Integer)
+    sha: Mapped[str] = mapped_column(String(64))  # of the image kept
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    size: Mapped[int] = mapped_column(Integer)  # bytes
+    pixels: Mapped[bytes] = mapped_column(LargeBinary)  # 16×16, as pictures are compared
+    # where it was met: [{"source": "spotify", "release": "Hello (Single)"}, …] — the places of one picture
+    sources: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    main: Mapped[bool] = mapped_column(Boolean, default=False)
+    added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Edit(Base):
+    """A change a listener made to a track or an album (app/library/edits.py): who, when, and `changes_json`
+    {field: [what it was, what it is]}. The last one is shown beside the name; any can be read back."""
+
+    __tablename__ = "edits"
+    __table_args__ = (Index("ix_edits_target", "target_type", "target_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    target_type: Mapped[str] = mapped_column(String(8))  # track / album
+    target_id: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    changes_json: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TrashedTrack(Base):
+    """A deleted track, while its file is kept in the trash (app/library/trash.py): what it was — the track, its
+    files and where they went, the places it had in playlists, its tags — to bring it back as it was."""
+
+    __tablename__ = "trashed_tracks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_id: Mapped[int] = mapped_column(Integer)  # the id it had: it gets it back while nothing has taken it
+    title: Mapped[str] = mapped_column(String(512))
+    artist: Mapped[str] = mapped_column(String(512))
+    album: Mapped[str | None] = mapped_column(String(512))
+    data_json: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    cover: Mapped[bytes | None] = mapped_column(LargeBinary)  # its own cover, if it had one
+    deleted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    deleted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TrackApart(Base):
+    """Two tracks a listener said are two recordings, not one («Разные»: of a pair alike by the sound, of a double):
+    not offered to be joined again, whichever of the two would stay."""
+
+    __tablename__ = "track_apart"
+
+    low_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    high_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class TrackIsrc(Base):
+    """Another recording code a track is known by, beside its own (`Track.isrc`, the one its file is tagged with): of
+    a copy joined with it, of a catalog's record of it. A code is one recording's: one code under two tracks makes
+    them a double."""
+
+    __tablename__ = "track_isrcs"
+
+    isrc: Mapped[str] = mapped_column(String(16), primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+
+
+class TrackName(Base):
+    """Another name a track is known by — the search reads them. `source`: renamed (the name it had) / file (what
+    its file called it) / manual."""
+
+    __tablename__ = "track_names"
+    __table_args__ = (UniqueConstraint("track_id", "key", name="uq_track_names"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(512))
+    key: Mapped[str] = mapped_column(String(512))
+    source: Mapped[str] = mapped_column(String(16), default="manual")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Song(Base):
+    """A song that several tracks are recordings of (app/library/versions.py). `preferred_track_id`: the version a
+    list that shows the song once shows — said by hand, for everyone."""
+
+    __tablename__ = "songs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    preferred_track_id: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SongTrack(Base):
+    """A track that is a version of a song, and a word for what it is («старая версия», «Deluxe»). A track is a
+    version of one song at most; one that is nobody's version has no row."""
+
+    __tablename__ = "song_tracks"
+
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    song_id: Mapped[int] = mapped_column(ForeignKey("songs.id", ondelete="CASCADE"), index=True)
+    label: Mapped[str | None] = mapped_column(String(64))
+    joined_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

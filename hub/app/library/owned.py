@@ -30,7 +30,9 @@ from app.matching.normalize import (
     fingerprint,
     normalize_title,
 )
-from app.models import Album, CatalogRelease, CatalogReleaseRef, DownloadItem, Track, TrackFile, TrackLink
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
+from app.models.downloads import DownloadItem
+from app.models.library import Album, Track, TrackFile, TrackLink
 from app.providers.base import TrackQuery
 
 ACTIVE_STATUSES = ("queued", "searching", "downloading", "tagging", "importing")

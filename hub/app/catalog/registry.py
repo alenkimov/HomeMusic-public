@@ -16,12 +16,8 @@ from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
 from app.catalog.release_links import edition_snapshot
 from app.library.artists import reader_of
 from app.library.artwork import album_cover_url
-from app.models import (
-    Album,
-    CatalogRelease,
-    CatalogReleaseRef,
-    Track,
-)
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
+from app.models.library import Album, Track
 
 write_lock = asyncio.Lock()
 

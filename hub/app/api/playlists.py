@@ -31,7 +31,8 @@ from app.db import get_session
 from app.events import bus
 from app.jobs.queue import notify
 from app.library import cards
-from app.models import Playlist, PlaylistCover, User
+from app.models.accounts import User
+from app.models.playlists import Playlist, PlaylistCover
 from app.playlists_mirror import MIX, drop_mirror, enqueue_mirror
 from app.schema import Schema
 from app.tags import known_tracks

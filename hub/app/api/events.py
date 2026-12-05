@@ -8,7 +8,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.auth import current_user
 from app.events import bus
-from app.models import User
+from app.models.accounts import User
 
 router = APIRouter(tags=["events"])
 
