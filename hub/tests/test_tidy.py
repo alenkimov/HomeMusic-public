@@ -113,11 +113,11 @@ async def _read_lyric_sources() -> None:
 
 async def _open(c, section: str) -> list[dict]:
     """The open questions of a section (`TidyProposal.section`: names, versions…), or of a tab of the page."""
-    from app.tidy import kinds
+    from app.tidy import kind_common
 
-    r = await c.get("/api/tidy/proposals", params={"tab": section} if section in kinds.TABS else {})
+    r = await c.get("/api/tidy/proposals", params={"tab": section} if section in kind_common.TABS else {})
     assert r.status_code == 200, r.text
-    return [p for p in r.json() if section in kinds.TABS or p["section"] == section]
+    return [p for p in r.json() if section in kind_common.TABS or p["section"] == section]
 
 
 async def test_a_name_is_put_right_written_down_and_taken_back(env):
@@ -815,7 +815,7 @@ async def test_a_proposal_of_something_gone_since_is_no_question(env):
     from app.library.files import mains
     from app.models.library import Track, TrackApart, TrackFile
     from app.models.tidy import TidyProposal
-    from app.tidy import kinds
+    from app.tidy import kind_versions, kinds
 
     c = env["client"]
     ids = [await _add(artist="Кино", title=f"Группа крови {i}") for i in range(6)]
@@ -823,7 +823,7 @@ async def test_a_proposal_of_something_gone_since_is_no_question(env):
         files = await mains(s, ids)
         for copy, keep in zip(ids[::2], ids[1::2], strict=True):
             await kinds.offer(s, kind="double", subject_type="track", subject_id=copy,
-                              was=kinds.compared_files(files, copy, keep),
+                              was=kind_versions.compared_files(files, copy, keep),
                               to={"keep": keep}, show={"title": "Группа крови"}, by="rule", sure=True,
                               why="Звучат одинаково")
     section = kinds.KINDS["double"].section

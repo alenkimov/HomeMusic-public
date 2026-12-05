@@ -21,7 +21,7 @@ from app.db import session_scope
 from app.models.accounts import User
 from app.models.system import AppSetting
 from app.models.tidy import TidyProposal
-from app.tidy import kinds, outcome, progress
+from app.tidy import kind_lyrics, kinds, outcome, progress
 from app.tidy.areas import ALBUM_ATTACHMENTS, AREA_OF, AREAS
 
 log = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | No
     async with session_scope() as s:
         level = await trust(s)
         actor = await _actor(s)
-        pending = await kinds.lyrics_waiting(s, comparison_only=True) if "versions" in areas else set()
+        pending = await kind_lyrics.lyrics_waiting(s, comparison_only=True) if "versions" in areas else set()
     if actor is None:
         return 0
     done = 0
@@ -85,14 +85,14 @@ async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | No
                     TidyProposal.user_id.is_(None))
                 if track_ids is not None:
                     query = query.where(TidyProposal.subject_type == "track", or_(
-                        TidyProposal.subject_id.in_(track_ids), kinds.recording_peer().in_(track_ids),
+                        TidyProposal.subject_id.in_(track_ids), kind_lyrics.recording_peer().in_(track_ids),
                     ))
                 if artist_id is not None:
                     query = query.where(TidyProposal.was_json["artist_id"].as_integer() == artist_id)
                 if area == "versions" and pending:
                     query = query.where(TidyProposal.subject_id.not_in(pending))
                     if kind == "version":
-                        query = query.where(kinds.recording_peer().not_in(pending))
+                        query = query.where(kind_lyrics.recording_peer().not_in(pending))
                 ids = list((await s.execute(query.order_by(TidyProposal.id))).scalars())
             await progress.more(len(ids))
             for proposal_id in ids:

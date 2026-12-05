@@ -46,6 +46,8 @@ from app.tidy import (
     areas,
     autopilot,
     edition_recheck,
+    kind_common,
+    kind_lyrics,
     kinds,
     lyric_requests,
     outcome,
@@ -510,8 +512,8 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
                 show["answer"] = "different_song"
         was, to = _words(p, show)
         out.append(TidyProposalOut(
-            id=p.id, kind=p.kind, section=p.section, tab=kinds.tab_of(p.kind, p.subject_type),
-            fix=kinds.FIXES.get(p.kind, (p.kind, ""))[0], subject_type=p.subject_type, subject_id=p.subject_id, was=was,
+            id=p.id, kind=p.kind, section=p.section, tab=kind_common.tab_of(p.kind, p.subject_type),
+            fix=kind_common.FIXES.get(p.kind, (p.kind, ""))[0], subject_type=p.subject_type, subject_id=p.subject_id, was=was,
             to=to, show=show, by=p.by, sure=p.sure, why=p.why, state=p.state, decided_at=p.decided_at,
             decided_by=who.get(p.decided_by), auto=p.auto, run_id=p.run_id))
     return out
@@ -550,7 +552,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
     await _ready(s, user)  # a transfer's matches are counted; what is gone since the last look-through is not
     # a card of the albums' is the album the editions go with: its questions one
     question = case((TidyProposal.kind == "album_edition", -TidyProposal.to_json["into"].as_integer()), else_=TidyProposal.id)
-    tab, fix = kinds.tab_column().label("tab"), kinds.fix_column().label("fix")
+    tab, fix = kind_common.tab_column().label("tab"), kind_common.fix_column().label("fix")
     counts: dict[str, dict[str, tuple[int, int]]] = defaultdict(dict)
     for at, what, n, sure in (await s.execute(
             select(tab, fix, func.count(question.distinct()), func.count(TidyProposal.id).filter(TidyProposal.sure))
@@ -558,10 +560,10 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         counts[at][what] = (n, 0 if what == "editions" else sure)  # editions: their cards say what is sure
     albums = await split_waiting(s, user)  # one album in pieces (`AlbumMergeSection`): the albums' too
     sections = []
-    for at in kinds.TABS:
-        fixes = [TidyFixOut(id=what, title=kinds.FIX_TITLES.get(what, what), count=n, sure=sure)
+    for at in kind_common.TABS:
+        fixes = [TidyFixOut(id=what, title=kind_common.FIX_TITLES.get(what, what), count=n, sure=sure)
                  for what, (n, sure) in sorted(counts[at].items(), key=lambda x: -x[1][0])]
-        sections.append(TidySectionOut(id=at, title=kinds.TAB_TITLES[at], count=sum(f.count for f in fixes) + (albums if at == "albums" else 0),
+        sections.append(TidySectionOut(id=at, title=kind_common.TAB_TITLES[at], count=sum(f.count for f in fixes) + (albums if at == "albums" else 0),
                                        sure=sum(f.sure for f in fixes), fixes=fixes))
     from datetime import timedelta
 
@@ -640,7 +642,7 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
     items.update(await _waiting_for_sources(s))
 
     for track in await s.scalars(select(Track).join(TrackFile).where(
-        kinds.waiting_for_fingerprint(), Track.id.not_in(tracks),
+        kind_lyrics.waiting_for_fingerprint(), Track.id.not_in(tracks),
     ).order_by(TrackFile.id.desc()).limit(30)):
         items["track", track.id] = WaitingOut(kind="track", id=track.id, title=track.title, artist=track.artist,
             cover=(track.catalog or {}).get("cover_small_url"), reason="Ждём аудиоотпечаток основного файла")
@@ -731,9 +733,9 @@ async def proposals(tab: Tab | None = None, fix: str | None = None, offset: int 
     card = case((p.kind == "album_edition", -p.to_json["into"].as_integer()), else_=p.id)
     q = select(p.id, p.sure, card.label("card")).where(kinds.visible_open(), _mine(user))
     if tab is not None:
-        q = q.where(kinds.tab_column() == tab)
+        q = q.where(kind_common.tab_column() == tab)
     if fix is not None:
-        q = q.where(kinds.fix_column() == fix)
+        q = q.where(kind_common.fix_column() == fix)
     visible = q.cte("visible_tidy")
     highlighted = func.bool_or(visible.c.id == focus).label("highlighted")
     sure = func.bool_or(visible.c.sure).label("sure")
@@ -778,7 +780,7 @@ async def journal(tab: Tab | None = None, before: int | None = None, limit: int 
     states = ("accepted",) if applied else ("accepted", "rejected", "reverted")
     q = select(TidyProposal).where(TidyProposal.state.in_(states), _mine(user))
     if tab:
-        q = q.where(kinds.tab_column() == tab)
+        q = q.where(kind_common.tab_column() == tab)
     if before and (last := await s.get(TidyProposal, before)) is not None and last.decided_at is not None:
         q = q.where(tuple_(TidyProposal.decided_at, TidyProposal.id) < tuple_(last.decided_at, last.id))
     rows = list((await s.execute(q.order_by(TidyProposal.decided_at.desc(), TidyProposal.id.desc()).limit(limit))).scalars())
@@ -786,7 +788,7 @@ async def journal(tab: Tab | None = None, before: int | None = None, limit: int 
 
 
 def _recordings_changed(p: TidyProposal) -> set[int]:
-    if p.subject_type != "track" or p.kind not in (*kinds.RECORDING_KINDS, "title", "cyrillic"):
+    if p.subject_type != "track" or p.kind not in (*kind_lyrics.RECORDING_KINDS, "title", "cyrillic"):
         return set()
     return {i for i in (p.subject_id, p.to_json.get("of"), p.to_json.get("keep")) if i is not None}
 
@@ -879,9 +881,9 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
     """Accept every sure proposal of the tab (of its fix, if one is told); one that cannot be done (changed since, somebody else's file) is
     left, and the others go on."""
 
-    query = select(TidyProposal.id).where(kinds.tab_column() == body.tab, kinds.visible_open(), TidyProposal.sure, _mine(user))
+    query = select(TidyProposal.id).where(kind_common.tab_column() == body.tab, kinds.visible_open(), TidyProposal.sure, _mine(user))
     if body.fix:
-        query = query.where(kinds.fix_column() == body.fix)
+        query = query.where(kind_common.fix_column() == body.fix)
     ids = list((await s.execute(query.order_by(TidyProposal.id))).scalars())
     accepted = failed = 0
     after = outcome.After(rewrite=set(), playlists=set())

@@ -12,7 +12,7 @@ from app.jobs.queue import handler
 from app.library import acoustic
 from app.models.library import Track
 from app.models.system import Job
-from app.tidy import ai, autopilot, kinds, progress, scan_artists, scan_lyrics, scan_names, scan_versions
+from app.tidy import ai, autopilot, kind_lyrics, kinds, progress, scan_artists, scan_lyrics, scan_names, scan_versions
 from app.tidy.recheck import JOB, lock_check_queue, queued_check
 
 
@@ -47,7 +47,7 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
     async with session_scope() as s:
         trust = await autopilot.trust(s)
         if affected is not None:
-            affected.update(await kinds.lyrics_waiting(s, scope))
+            affected.update(await kind_lyrics.lyrics_waiting(s, scope))
             result.dropped += await kinds.drop_stale(s, track_ids=scope)
         budget = await ai.Budget.of_month(s) if ai.available() else None
     on = {area for area, level in trust.levels.items() if level != "off"}
@@ -100,7 +100,7 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
             for ident in focus:
                 result.found += await scan_versions.find_version_tails(s, budget, ident)
             if affected is not None:
-                affected.update(await kinds.lyrics_waiting(s, set(focus)))
+                affected.update(await kind_lyrics.lyrics_waiting(s, set(focus)))
         await apply("versions", set(focus) if scope is not None else None)
 
     await step("lyrics")

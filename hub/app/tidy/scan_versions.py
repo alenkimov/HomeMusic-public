@@ -17,7 +17,7 @@ from app.library.versions import manually_separated
 from app.models.artists import TrackArtist
 from app.models.library import Album, SongTrack, Track, TrackApart, TrackFile
 from app.models.tidy import TidyProposal
-from app.tidy import ai, kinds, rules, twins
+from app.tidy import ai, kind_lyrics, kind_versions, kinds, rules, twins
 from app.tidy.scan_subjects import (
     albums_of,
     first_artist,
@@ -57,7 +57,7 @@ async def find_versions(s: AsyncSession, budget: ai.Budget | None, track_id: int
         return 0
     scope = set(first) if track_id is not None else None
     busy = await with_open_proposal(s, "versions", scope)
-    pending = await kinds.lyrics_waiting(s, scope, comparison_only=True)
+    pending = await kind_lyrics.lyrics_waiting(s, scope, comparison_only=True)
     song = await _songs(s, set(first))
     different = {
         frozenset((track, other)) for track, other in (await s.execute(select(
@@ -168,7 +168,7 @@ async def find_doubles(s: AsyncSession, track_id: int | None = None, *, related_
     facts = await recording_checks.library_recordings(s, tracks, codes)
     albums = await albums_of(s, tracks.values())
     songs = await _songs(s, ids)
-    busy = await kinds.lyrics_waiting(s, ids if track_id is not None else None, comparison_only=True)
+    busy = await kind_lyrics.lyrics_waiting(s, ids if track_id is not None else None, comparison_only=True)
 
     found = 0
     order = sorted(pairs, key=lambda pair: (sound.get(pair, 0), pair in coded, pair), reverse=True)
@@ -205,7 +205,7 @@ async def find_doubles(s: AsyncSession, track_id: int | None = None, *, related_
         elif not sure:
             why += ", но нужно сверить названия, версию или принадлежность файла"
         if await kinds.offer(s, kind=kind, subject_type="track", subject_id=gone,
-                             was=kinds.compared_files(files, gone, keep), to={"keep": keep}, show=show,
+                             was=kind_versions.compared_files(files, gone, keep), to={"keep": keep}, show=show,
                              by="rule", sure=sure, why=why):
             found += 1
         busy.update((a, b))
@@ -226,7 +226,7 @@ async def find_version_tails(s: AsyncSession, budget: ai.Budget | None, track_id
         return 0
     scope = {track_id} if track_id is not None else None
     busy = await with_open_proposal(s, "versions", scope)
-    pending = await kinds.lyrics_waiting(s, scope, comparison_only=True)
+    pending = await kind_lyrics.lyrics_waiting(s, scope, comparison_only=True)
     tracks = {t.id: (t, said) for t in await named_freely(s, track_id)
               if t.version is None and t.id not in pending and ("track", t.id) not in busy
               and (said := version_tail.asked(t.title))}

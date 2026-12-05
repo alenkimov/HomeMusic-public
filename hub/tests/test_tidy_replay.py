@@ -10,7 +10,7 @@ from app.models.artists import Artist, ArtistRef, TrackArtist
 from app.models.library import RecordingLikeness, Track, TrackFile
 from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
-from app.tidy import kinds, scan_artists, scan_versions
+from app.tidy import kind_common, scan_artists, scan_versions
 from tests.tidy_history import history_report
 from tests.tidy_replay import compare, load_cases
 
@@ -39,7 +39,7 @@ async def test_history_report_verifies_original_lyrics_and_pending_state(replay_
         s.add(track)
         await s.flush()
         original = "A photo on Instagram"
-        original_hash = kinds.text_hash(Lyrics(kind="plain", plain=original))
+        original_hash = kind_common.text_hash(Lyrics(kind="plain", plain=original))
         s.add(Lyrics(track_id=track.id, kind="plain", plain="Changed lyrics"))
         common = dict(
             kind="lyrics", section="lyrics", subject_type="track", subject_id=track.id,

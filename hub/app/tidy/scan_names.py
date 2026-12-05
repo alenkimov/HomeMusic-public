@@ -19,7 +19,7 @@ from app.models.catalog import CatalogCache, CatalogRelease, CatalogReleaseRef
 from app.models.library import Track, TrackCatalogRef
 from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
-from app.tidy import ai, kinds, rules
+from app.tidy import ai, kind_names, kinds, rules
 from app.tidy.scan_subjects import (
     album_show,
     albums_of,
@@ -195,7 +195,7 @@ async def _holder(s: AsyncSession, artist_id: int, name: str) -> Artist | None:
     Kreed» of 2 — one person under two names, not a name to give."""
     holder = await s.scalar(select(Artist).join(ArtistName, ArtistName.artist_id == Artist.id).where(
         ArtistName.key == artists_.key(name), Artist.id != artist_id, Artist.merged_into_id.is_(None)))
-    return holder if holder is not None and await kinds._has_music(s, holder.id) else None
+    return holder if holder is not None and await kind_names.artist_has_music(s, holder.id) else None
 
 
 async def _offer_artist_name(s: AsyncSession, a: Artist, name: str, music: dict[int, int], *, by: str, sure: bool,

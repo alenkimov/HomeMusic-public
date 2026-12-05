@@ -17,7 +17,7 @@ from app.lyrics.providers import TITLES as SOURCES
 from app.models.base import utcnow
 from app.models.library import Track, TrackFile
 from app.models.lyrics import Lyrics
-from app.tidy import ai, kinds, lyric_requests, profanity, rules
+from app.tidy import ai, kind_common, kind_lyrics, kinds, lyric_requests, profanity, rules
 from app.tidy.scan_subjects import (
     albums_of,
     track_show,
@@ -55,9 +55,9 @@ async def find_lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[
     background (`lyric_sources`); looked at once, until it changes. One proposal of a text: all its lines."""
 
     busy = await with_open_proposal(s, "lyrics", track_ids)
-    waiting = await kinds.lyrics_waiting(s, track_ids)
+    waiting = await kind_lyrics.lyrics_waiting(s, track_ids)
     query = select(Lyrics).where(Lyrics.kind != "none", ~select(TrackFile.id).where(
-        TrackFile.track_id == Lyrics.track_id, kinds.waiting_for_fingerprint(),
+        TrackFile.track_id == Lyrics.track_id, kind_lyrics.waiting_for_fingerprint(),
     ).exists())
     if track_ids is not None:
         query = query.where(Lyrics.track_id.in_(track_ids))
@@ -66,7 +66,7 @@ async def find_lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[
     for row in rows:
         if row.track_id in waiting or ("track", row.track_id) in busy:
             continue
-        lines = kinds.text_lines(row)
+        lines = kind_common.text_lines(row)
         if junk := rules.lyric_junk(lines):
             found[row.track_id] = (lines, junk)
     if not found:
@@ -74,7 +74,7 @@ async def find_lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[
     texts = {row.track_id: row for row in rows}
     tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(list(found))))).scalars()}
     files = await library_files.mains(s, found)
-    states = {i: await kinds.lyrics_state(s, t, texts[i], files.get(i)) for i, t in tracks.items()}
+    states = {i: await kind_lyrics.lyrics_state(s, t, texts[i], files.get(i)) for i, t in tracks.items()}
 
     # the suspect lines laid against the other sources of the song
     sung: dict[int, set[int]] = defaultdict(set)  # found in another source: part of the song
@@ -174,9 +174,9 @@ async def find_uncensored(s: AsyncSession, budget: ai.Budget | None, track_ids: 
     mask tells whole is put right at once. Sources are looked at once a week while the text stays as it is."""
 
     busy = await with_open_proposal(s, "lyrics", track_ids)
-    waiting = await kinds.lyrics_waiting(s, track_ids)
+    waiting = await kind_lyrics.lyrics_waiting(s, track_ids)
     query = select(Lyrics).where(Lyrics.kind != "none", ~select(TrackFile.id).where(
-        TrackFile.track_id == Lyrics.track_id, kinds.waiting_for_fingerprint(),
+        TrackFile.track_id == Lyrics.track_id, kind_lyrics.waiting_for_fingerprint(),
     ).exists())
     if track_ids is not None:
         query = query.where(Lyrics.track_id.in_(track_ids))
@@ -184,7 +184,7 @@ async def find_uncensored(s: AsyncSession, budget: ai.Budget | None, track_ids: 
     for row in await s.scalars(query):
         if row.track_id in waiting or ("track", row.track_id) in busy:
             continue
-        lines = kinds.text_lines(row)
+        lines = kind_common.text_lines(row)
         hidden = {i: m for i, line in enumerate(lines) if (m := rules.masks(line))}
         if hidden:
             found[row.track_id] = (row, lines, hidden)
@@ -192,7 +192,7 @@ async def find_uncensored(s: AsyncSession, budget: ai.Budget | None, track_ids: 
         return 0
     tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(found)))}
     files = await library_files.mains(s, found)
-    states = {i: await kinds.lyrics_state(s, t, found[i][0], files.get(i)) for i, t in tracks.items()}
+    states = {i: await kind_lyrics.lyrics_state(s, t, found[i][0], files.get(i)) for i, t in tracks.items()}
 
     # a line → (its words, sure, who told them)
     fixes: dict[int, dict[int, tuple[list[str], bool, str]]] = defaultdict(dict)

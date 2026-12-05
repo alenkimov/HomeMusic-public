@@ -15,7 +15,7 @@ from app.models.imports import ImportItem
 from app.models.library import Track
 from app.models.lyrics import Lyrics, LyricsVariant
 from app.models.tidy import TidyProposal
-from app.tidy import kinds
+from app.tidy import kind_common, kinds
 from tests.tidy_text_replay import mask_evidence, removal_evidence
 
 
@@ -27,8 +27,8 @@ async def _original_text(s: AsyncSession, proposal: TidyProposal) -> list[str] |
         saved = await s.get(LyricsVariant, variant_id)
     else:
         saved = await s.get(Lyrics, proposal.subject_id)
-    if saved is not None and kinds.text_hash(saved) == proposal.was_json.get("text"):
-        return kinds.text_lines(saved)
+    if saved is not None and kind_common.text_hash(saved) == proposal.was_json.get("text"):
+        return kind_common.text_lines(saved)
     return None
 
 
