@@ -24,7 +24,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app import integrations
 from app.catalog.ym import YandexError
+from app.db import session_scope
+from app.models import IntegrationConnection as C
 from app.net import RateLimiter, make_client
 from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery
 
@@ -41,9 +44,6 @@ async def plus_token() -> tuple[int, str] | None:
     """(the account, its token) of a connected Yandex account with Plus: a shared one first, then the newest."""
     from sqlalchemy import select
 
-    from app import integrations
-    from app.db import session_scope
-    from app.models import IntegrationConnection as C
 
     async with session_scope() as s:
         rows = list(await s.scalars(select(C).where(

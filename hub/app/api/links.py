@@ -13,6 +13,7 @@ from app import links
 from app.auth import current_user
 from app.catalog.models import split_ref
 from app.catalog.spotify import ID as SPOTIFY_ID
+from app.catalog.spotify import expand
 from app.db import get_session, session_scope
 from app.lyrics.service import track_of
 from app.models import Track, User
@@ -89,8 +90,6 @@ class SpotifyPlaysOut(Schema):
 @router.get("/spotify-track")
 async def spotify_track(nd_song_id: str | None = None, ref: str | None = None, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")) -> SpotifyPlaysOut:
-    from app.services import svc
-
     track = await track_of(s, nd_song_id=nd_song_id, ref=ref)
     id_ = await links.spotify_id(s, track=track, ref=ref)
     await s.commit()
@@ -138,11 +137,8 @@ async def open_link(dz: str | None = Query(None, pattern=r"^\d{1,20}$"), isrc: s
                     s: AsyncSession = Depends(get_session, scope="function")):
     """A «HomeMusic» link someone shared, opened here: the track in this library, else in the catalog, else the
     words to search by."""
-    from app.services import svc
 
     if url:
-        from app.catalog.spotify import expand
-
         try:
             resource = await expand(url)
         except Exception as error:

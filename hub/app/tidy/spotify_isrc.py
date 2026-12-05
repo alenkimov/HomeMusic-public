@@ -13,6 +13,7 @@ from app.catalog import corrections, release_links, spotify_session
 from app.catalog.cache import cache_set_many
 from app.catalog.spotify import ID
 from app.db import session_scope
+from app.events import bus
 from app.integrations import shared_search_credential
 from app.jobs.queue import enqueue, handler, notify_after_commit
 from app.matching.normalize import clean_isrc
@@ -71,8 +72,6 @@ async def _waiting_refs(s: AsyncSession) -> dict[str, set[tuple[int, int]]]:
 
 
 async def _recheck(affected: dict[int, set[int]]) -> None:
-    from app.events import bus
-
     for artist_id, release_ids in sorted(affected.items()):
         async with session_scope() as s:
             await editions.recheck_attachments(s, artist_id, release_ids)

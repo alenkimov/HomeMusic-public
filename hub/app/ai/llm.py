@@ -21,7 +21,9 @@ import openai
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 
+from app import checks
 from app.config import Settings, get_settings
+from app.outbound import RoutingTransport
 
 log = logging.getLogger(__name__)
 
@@ -139,7 +141,6 @@ class LLMClient:
         self.settings = s = settings or get_settings()
         self.base_url = s.llm_base_url.rstrip("/")
         self.model = s.llm_model
-        from app.outbound import RoutingTransport
 
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(s.llm_timeout_s, connect=15),
@@ -215,7 +216,6 @@ class LLMClient:
     async def _create(self, **kwargs: Any) -> Any:
         """A request to the model, its result noted for «Проверка сервисов» (a mode the server does not take is not
         the server away: not noted)."""
-        from app import checks
 
         t0 = time.monotonic()
         try:

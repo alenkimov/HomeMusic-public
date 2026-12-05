@@ -9,11 +9,12 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import light, telegram, telegram_chats
+from app import light, links, telegram, telegram_chats
 from app.auth import current_user
 from app.config import get_settings
 from app.db import get_session
 from app.library import tagger
+from app.library.versions import label_of
 from app.lyrics import service as lyrics_service
 from app.models import TelegramGroup, User
 from app.schema import Schema
@@ -215,14 +216,11 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", f"{track.artist} - {track.title}").strip()[:120] or "track"
     link = None
     if body.with_link:
-        from app import links
-
         try:
             link = (await links.of_track(s, track)).get("homemusic") or None
             await s.commit()
         except Exception as e:  # the track goes without its button rather than not at all
             log.info("telegram: no link of %s: %r", track.path, e)
-    from app.library.versions import label_of
 
     version_label = await label_of(s, track.id)
     display_title = f"{track.title} ({version_label})" if version_label else track.title

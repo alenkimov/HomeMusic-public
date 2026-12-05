@@ -19,17 +19,26 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog.models import CATALOGS
+from app import playlists
+from app.catalog.models import CATALOGS, CatalogTrack, split_ref
+from app.db import session_scope
+from app.events import bus
+from app.library.navidrome import SubsonicError
 from app.models import (
     Album,
+    CatalogCache,
     FavoriteSubject,
     Import,
     ImportCollection,
     ImportItem,
     NavidromeSync,
     PlayEvent,
+    PlaylistItem,
     Track,
+    TrackFile,
+    TrackFileEvent,
     User,
+    naive,
     utcnow,
 )
 from app.play_events import FavoriteTarget
@@ -291,7 +300,6 @@ async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iter
 async def _track_subjects(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iterable[str] = (),
                           songs: Iterable[str] = ()) -> list[FavoriteSubject]:
     """The names of the tracks these events, `refs` and `songs` speak of (`subjects_of`), read from the library."""
-    from app.models import TrackFile
 
     out: list[FavoriteSubject] = []
     ids: set[int] = set()
@@ -530,9 +538,7 @@ async def _liked_track(s: AsyncSession, user_id: int, ref: str | None, nd_id: st
                        data: dict[str, Any] | None) -> int | None:
     """The track a like names: by the Navidrome song of its file, else by its catalog ref — made of what the like
     itself says of the song if the Hub has not met it (a like of a catalog track is a track with no file yet)."""
-    from app.catalog.models import CatalogTrack
     from app.library import tracks as registry
-    from app.models import TrackFile
 
     if nd_id:
         track_id = (await s.execute(select(TrackFile.track_id).where(TrackFile.nd_song_id == nd_id).limit(1))
@@ -547,7 +553,6 @@ async def _liked_track(s: AsyncSession, user_id: int, ref: str | None, nd_id: st
         return track.id
     data = data or {}
     if not data.get("title"):  # an old like kept only the ref: what the Hub has cached of the catalog names it
-        from app.models import CatalogCache
 
         keys = [f"listen:{ref}", f"mix:track:{ref}", *([f"dz:track:{ident}"] if src == "dz" else [])]
         for row in (await s.execute(select(CatalogCache).where(CatalogCache.key.in_(keys)))).scalars():
@@ -573,9 +578,7 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
     since said otherwise. A liked track the library has no file of is a track like any other: it has its place,
     its date and its tags — one the catalog does not know too (`tracks.by_name`). Navidrome not asked (`starred` None): what the playlist has and nobody unliked stays.
     Returns whether the playlist changed."""
-    from app import playlists
     from app.imports.apply import track_of
-    from app.models import PlaylistItem, TrackFile, naive
 
     p = await playlists.liked(s, user_id)
     inputs = await _liked_inputs(s, user_id, starred)
@@ -691,7 +694,6 @@ async def _liked_inputs(s: AsyncSession, user_id: int, starred: list[dict] | Non
     from sqlalchemy import Text, func, literal_column
     from sqlalchemy.dialects.postgresql import aggregate_order_by
 
-    from app.models import TrackFile
 
     now = utcnow()
     likes = (await s.execute(select(func.max(PlayEvent.id), func.count()).where(
@@ -727,7 +729,6 @@ async def confirmed_unstars(nd, missing: Iterable[tuple[str, str]]) -> set[tuple
 
 async def _checked_stars(nd, targets: Iterable[tuple[str, str]]) -> dict[tuple[str, str], bool]:
     """Return no state for timed-out, missing, or malformed individual lookups."""
-    from app.library.navidrome import SubsonicError
 
     methods = {"track": nd.get_song, "album": nd.get_album, "artist": nd.get_artist}
     limit = asyncio.Semaphore(8)
@@ -781,7 +782,6 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
             if typ != "track":  # a track's names are the library's: nothing of it is kept (`remember`)
                 await remember(s, target)
     from app.library import presence
-    from app.models import TrackFileEvent
 
     dropped = [(key, st) for key, st in before.items() if st.liked and st.nd_id and key not in have
                and not st.event.mirror_pending and now - st.received_at >= GRACE]
@@ -856,7 +856,6 @@ async def deliver_pending(s: AsyncSession) -> None:
     """Tracks liked when the library had no file of them, that have one now: their songs get the ♥ in Navidrome,
     for the apps that talk to it. Called when a library scan has found new files."""
     from app.auth import user_navidrome
-    from app.events import bus
 
     users = (await s.execute(select(PlayEvent.user_id).where(
         PlayEvent.kind == "like", PlayEvent.mirror_pending.is_(True)).distinct())).scalars().all()
@@ -891,7 +890,6 @@ async def deliver_pending(s: AsyncSession) -> None:
 
 async def sync_user(user: User) -> int:
     from app.auth import user_navidrome
-    from app.db import session_scope
 
     nd = user_navidrome(user)
     try:
@@ -906,7 +904,6 @@ async def sync_user(user: User) -> int:
 
 async def enrich_pending_subjects(s: AsyncSession, nd) -> None:
     """Verified late binding of catalog album/artist decisions when their library objects arrive."""
-    from app.catalog.models import split_ref
 
     rows = list((await s.execute(select(FavoriteSubject).where(FavoriteSubject.nd_id.is_(None),
                     FavoriteSubject.target_type.in_(("album", "artist"))))).scalars())
@@ -932,7 +929,6 @@ async def enrich_pending_subjects(s: AsyncSession, nd) -> None:
 
 async def recover_import_subjects(s: AsyncSession, user_id: int, body: dict, nd) -> None:
     """Recover legacy import provenance through verified ND responses, never a guessed song-derived id."""
-    from app.catalog.models import split_ref
 
     rows = (await s.execute(select(Import, ImportItem, ImportCollection.kind).join(
         ImportItem, ImportItem.import_id == Import.id).join(ImportCollection,

@@ -15,9 +15,25 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import recording_evidence
-from app.catalog.models import CATALOGS, CatalogTrack
+from app.catalog.models import CATALOGS, CatalogTrack, numeric_id
+from app.db import session_scope
+from app.lyrics import archive
 from app.matching.normalize import fingerprint, isrc_conflicts
-from app.models import Track, TrackCatalogRef, TrackFile
+from app.models import (
+    Album,
+    DownloadItem,
+    ImportItem,
+    PlayEvent,
+    Playlist,
+    PlaylistItem,
+    Track,
+    TrackCatalogRef,
+    TrackCover,
+    TrackFile,
+    TrackFileEvent,
+    TrackIsrc,
+    TrackTag,
+)
 from app.providers.base import TrackQuery
 
 
@@ -30,7 +46,6 @@ async def names_of(s: AsyncSession, track_id: int) -> tuple[str | None, str | No
 
 async def id_of(s: AsyncSession, ref: str | None, nd_song_id: str | None) -> int | None:
     """The track that has this Navidrome song among its files, else the one of this catalog ref."""
-    from app.models import TrackFile
 
     if nd_song_id:
         found = (await s.execute(select(TrackFile.track_id).where(TrackFile.nd_song_id == nd_song_id)
@@ -206,7 +221,6 @@ async def by_ref(s: AsyncSession, ref: str | None) -> Track | None:
     """Resolve a Hub track address or its known catalog reference."""
     if not ref:
         return None
-    from app.catalog.models import numeric_id
 
     if ref.startswith("lib:") and (ident := numeric_id(ref[4:])) is not None:
         return await s.get(Track, ident)
@@ -257,8 +271,6 @@ async def merge_into(s: AsyncSession, gone: Track, keep: Track) -> dict[str, Any
     The caller then deletes `gone` (or puts it in the trash) and calls `bind_merged`."""
     from sqlalchemy import update
 
-    from app.lyrics import archive
-    from app.models import DownloadItem, ImportItem, PlayEvent, PlaylistItem, TrackTag
 
     record: dict[str, Any] = {"moved": [], "shifted": [], "tags": [], "events": [], "imports": [], "downloads": [],
                               "ref": gone.ref, "refs": [], "playlists": []}
@@ -305,7 +317,6 @@ async def unmerge(s: AsyncSession, back: Track, keep: Track, record: dict[str, A
     playlists (`keep`'s moved back to theirs), tags, listens, rows and catalog records. Returns the playlists."""
     from sqlalchemy import delete, update
 
-    from app.models import DownloadItem, ImportItem, PlayEvent, PlaylistItem, TrackTag
 
     for item in (await s.execute(select(PlaylistItem).where(PlaylistItem.id.in_(record.get("moved") or []),
                                                             PlaylistItem.track_id == keep.id))).scalars():
@@ -345,7 +356,6 @@ async def join(s: AsyncSession, gone: Track, keep: Track, *, user_id: int | None
     from sqlalchemy import func, update
 
     from app.library import files, trash
-    from app.models import Album, TrackCover, TrackFileEvent, TrackIsrc
 
     merged = await merge_into(s, gone, keep)
     record: dict[str, Any] = {"merged": merged, "track": trash.row_of(gone), "album": None, "cover": False}
@@ -391,7 +401,6 @@ async def part(s: AsyncSession, keep: Track, record: dict[str, Any], *, user_id:
     from sqlalchemy import delete, update
 
     from app.library import files, trash
-    from app.models import TrackCover, TrackFileEvent, TrackIsrc
 
     events = [await s.get(TrackFileEvent, i) for i in record["files"]]
     if any(e is None or e.track_id != keep.id or files.kept(e) is None for e in events):
@@ -445,7 +454,6 @@ async def fold_known() -> int:
     worker's start."""
     from sqlalchemy import text
 
-    from app.db import session_scope
 
     async with session_scope() as s:
         pairs = (await s.execute(text("""
@@ -465,7 +473,6 @@ async def fold_known() -> int:
             changed |= await fold(s, stub, into)
             n += 1
         if changed:
-            from app.models import Playlist
             from app.playlists_mirror import enqueue_mirror
 
             for p in (await s.execute(select(Playlist).where(Playlist.id.in_(changed), Playlist.kind == "user"))).scalars():

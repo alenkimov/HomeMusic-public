@@ -8,10 +8,10 @@ import json
 import sys
 from typing import Any
 
+from app.main import create_app
+
 
 def api_spec() -> dict[str, Any]:
-    from app.main import create_app
-
     spec = create_app().openapi()
     spec["info"].pop("version", None)
     return spec

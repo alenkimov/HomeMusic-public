@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 from sqlalchemy import select
 
-from app import integrations, stats
+from app import checks, integrations, stats
 from app.db import session_scope
 from app.mixes.sources import Hit
 from app.models import IntegrationConnection, ListenBrainzSync, utcnow
@@ -44,7 +44,6 @@ class Refused(Exception):
 async def _call(method: str, path: str, token: str | None = None, **kw: Any) -> Any:
     """A request to ListenBrainz, its result noted for «Проверка сервисов» (a token it did not take is the token's
     fault, not the service's: not noted)."""
-    from app import checks
 
     t0 = time.monotonic()
     try:

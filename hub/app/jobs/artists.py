@@ -7,18 +7,18 @@ import logging
 from sqlalchemy import select
 
 from app.db import session_scope
+from app.events import bus
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import handler, notify
-from app.models import Artist, Job
+from app.library import artists, titles
+from app.library.editor import relocate_track
+from app.models import Album, Artist, Job, Track
 
 log = logging.getLogger(__name__)
 
 
 @handler("artist_rewrite")
 async def handle_artist_rewrite(job: Job) -> None:
-    from app.events import bus
-    from app.library import artists
-
     user_id = job.payload_json.get("user_id")
     async with session_scope() as s:
         artist = await s.get(Artist, int(job.payload_json["artist_id"]))
@@ -37,8 +37,6 @@ async def handle_artist_rewrite(job: Job) -> None:
 @handler("titles_clean")
 async def handle_titles_clean(job: Job) -> None:
     """The library's names without the credits written into them (app/library/titles.py `apply`)."""
-    from app.events import bus
-    from app.library import titles
 
     user_id = job.payload_json.get("user_id")
     async with session_scope() as s:
@@ -57,8 +55,6 @@ async def handle_titles_clean(job: Job) -> None:
 async def handle_tracks_retag(job: Job) -> None:
     """The files of these tracks written again from their rows (the names, the album, the cover): after a change made
     to the rows alone — a migration that put names right."""
-    from app.library.editor import relocate_track
-    from app.models import Album, Track
 
     ids = [int(x) for x in job.payload_json.get("track_ids") or []]
     n = 0

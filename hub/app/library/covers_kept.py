@@ -21,10 +21,12 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import covers
+from app.catalog.models import CatalogAlbum
 from app.catalog.release_matches import pixels, same_picture
 from app.config import get_settings
 from app.library.artwork import cover_info
-from app.models import Album, CoverVariant, Track, utcnow
+from app.models import Album, CatalogRelease, CatalogReleaseRef, CoverVariant, Track, TrackCatalogRef, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -109,8 +111,6 @@ async def image(v: CoverVariant) -> bytes | None:
 
 
 async def _fetch(url: str | None) -> bytes | None:
-    from app import covers
-
     if not url:
         return None
     try:
@@ -124,8 +124,6 @@ async def gather_album(s: AsyncSession, album: Album, current: bytes | None) -> 
     """The album's pictures: the one it shows (kept as the main one when nothing is kept yet) and every catalog's
     of its release."""
     from app.catalog import release_matches
-    from app.catalog.models import CatalogAlbum
-    from app.models import CatalogRelease, CatalogReleaseRef
 
     if current and not await listed(s, "album", album.id):
         await add(s, "album", album.id, current, {"source": "file"}, main=True)
@@ -153,7 +151,6 @@ async def gather_album(s: AsyncSession, album: Album, current: bytes | None) -> 
 async def gather_track(s: AsyncSession, track: Track, own: bytes | None) -> None:
     """The track's pictures: its own (kept as the main one when nothing is kept yet) and the picture of every
     release it came out on — a single's, an album's — as the catalogs that know the recording say."""
-    from app.models import TrackCatalogRef
     from app.services import svc
 
     if own and not await listed(s, "track", track.id):

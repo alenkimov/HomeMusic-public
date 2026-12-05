@@ -12,6 +12,7 @@ from app.catalog import registry, release_matches
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum
 from app.library import access, editor, edits, tagger
+from app.library import artists as artists_
 from app.library.artwork import album_cover_url
 from app.library.importer import album_reldir, library_abs, lock_library
 from app.library.tracks import catalog_bound
@@ -92,7 +93,6 @@ async def _pixels(data: bytes | None) -> bytes | None:
 async def suggestions(s: AsyncSession, user: User, track: Track, query: str | None) -> list[dict]:
     picture = await _pixels(await _track_picture(s, track))
     words = normalize_title(query).text.split() if query else []
-    from app.library import artists as artists_
 
     original_album = TrackFileEvent.file["original_album"].as_string()
     hint = normalize_title(await s.scalar(select(original_album).where(

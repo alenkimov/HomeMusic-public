@@ -28,7 +28,10 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
+from app import integrations
+from app.ai import llm
 from app.catalog import lookup
+from app.catalog.cache import cached
 from app.catalog.models import CATALOGS, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
@@ -37,7 +40,7 @@ from app.mixes import embedder, sources
 from app.mixes.resolve import resolve_hits
 from app.mixes.taste import Profile, TasteTrack, artist_key
 from app.mixes.taste_math import V2Profile
-from app.models import Track, utcnow
+from app.models import AiUsage, Track, TrackArtist, utcnow
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -208,7 +211,6 @@ async def artist_ref(p: Profile, key: str) -> str | None:
 async def artist_by_name(name: str) -> str | None:
     if not name:
         return None
-    from app.catalog.cache import cached
 
     async def produce() -> str | None:
         found = await lookup.search(name, kinds=("artist",), limit=5)
@@ -287,7 +289,6 @@ async def new_releases(p: Profile) -> list[CatalogTrack]:
 
 async def yandex_token(user_id: int) -> str | None:
     """Personal recommendations use only the owner's connection."""
-    from app import integrations
 
     async with session_scope() as s:
         row = await integrations.latest_owned(s, user_id, "yandex")
@@ -347,7 +348,6 @@ async def cold_seeds(p: Profile, n: int) -> list[TasteTrack]:
         return []
     from app.catalog.registry import library_track
     from app.library import artists
-    from app.models import TrackArtist
 
     refs = [a["ref"] for a in p.picked_artists if a.get("ref")]
     async with session_scope() as s:
@@ -690,7 +690,6 @@ NAME_BUDGETS = (300, 2048, 4096)  # tokens for the name: enough for a plain mode
 
 async def name_mix(user_id: int, songs: list[Cand], local: datetime, stats: dict[str, Any]) -> tuple[str, str]:
     """A daylist-like name by an LLM from the songs' tags (Last.fm), the weekday and the time; no AI — a template."""
-    from app.ai import llm
 
     title, desc = fallback_name(local, songs)
     if not llm.configured():
@@ -735,7 +734,6 @@ async def name_mix(user_id: int, songs: list[Cand], local: datetime, stats: dict
     except Exception as e:
         log.info("mix name: llm failed: %r", e)
         return title, desc
-    from app.models import AiUsage
 
     async with session_scope() as s:
         s.add(AiUsage(user_id=user_id, kind="mix", tokens_in=usage.tokens_in, tokens_out=usage.tokens_out,

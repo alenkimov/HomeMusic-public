@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library.credits import split_artists
 from app.matching.normalize import fingerprint
-from app.models import Edit, Track
+from app.models import Album, Edit, Track
 
 _GUEST = r"(?:feat\.?|ft\.?|featuring)"
 _PROD = r"(?:prod\.?(?:\s+by)?|produced\s+by|прод\.?)"
@@ -171,7 +171,6 @@ async def pending(s: AsyncSession) -> list[dict[str, Any]]:
 async def pending_albums(s: AsyncSession) -> list[tuple[int, str, str]]:
     """The library's albums whose names carry a credit («Superlove (feat. Oh Wonder)» of a single): (the album, its
     name, the name it would have). Not one a listener named by hand."""
-    from app.models import Album
 
     by_hand = set((await s.execute(select(Edit.target_id).where(
         Edit.target_type == "album", Edit.user_id.is_not(None), Edit.changes_json.has_key("title")))).scalars())
@@ -188,7 +187,6 @@ async def apply(s: AsyncSession, user_id: int | None = None) -> int:
     tags, each change written down; the name each had stays one of its names (it is found by it). Returns how many
     changed. It may be run again: what is clean already is left."""
     from app.library import album_names, artists, editor
-    from app.models import Album
 
     n = 0
     for row in await pending(s):

@@ -33,8 +33,10 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.credits import contains_multiple_credits
+from app.catalog.models import numeric_id
 from app.library.credits import composite, split_artists
-from app.matching.normalize import _clean, _prep, fingerprint, to_latin
+from app.matching.normalize import _clean, _prep, fingerprint, normalize_title, to_latin
 from app.models import (
     Album,
     AlbumArtist,
@@ -45,6 +47,7 @@ from app.models import (
     ArtistName,
     ArtistRef,
     Edit,
+    TidyProposal,
     Track,
     TrackArtist,
     TrackCard,
@@ -92,7 +95,6 @@ async def holder(s: AsyncSession, name: str | None) -> Artist | None:
 async def by_ref(s: AsyncSession, ref: str | None) -> Artist | None:
     if not ref:
         return None
-    from app.catalog.models import numeric_id
 
     if ref.startswith("artist:") and (ident := numeric_id(ref[7:])) is not None:
         return await by_id(s, ident)
@@ -289,7 +291,6 @@ class Reader:
     def credited(self, o: Any) -> set[str]:
         """Everyone a release or a track is credited to: its main artist, the others it names (with their records
         where the catalog gave them), the guests in its title («(feat. X)»)."""
-        from app.matching.normalize import normalize_title
 
         names = list(getattr(o, "artists", None) or [])
         refs = list(getattr(o, "artist_refs", None) or [])
@@ -530,7 +531,6 @@ async def complete_track_credits(s: AsyncSession, track: Track, existing: list[A
 
 def trusted_track_credits(track: Track, credits: list[Artist]) -> list[Artist]:
     """An old punctuation split cannot override a catalog's single identified artist."""
-    from app.catalog.credits import contains_multiple_credits
 
     word = track.catalog or {}
     names = word.get("artists") or []
@@ -674,7 +674,6 @@ async def card(s: AsyncSession, artist: Artist) -> dict[str, Any]:
 async def proposed_name(s: AsyncSession, artist_id: int) -> dict[str, Any] | None:
     """The name «Наведение порядка» proposes for the artist and nobody has answered yet («PERMSKY KRAY» →
     «ПЕРМСКИЙ КРАЙ»): the page shows it where the names are, to be taken or turned down there."""
-    from app.models import TidyProposal
 
     p = (await s.execute(select(TidyProposal).where(
         TidyProposal.kind == "cyrillic", TidyProposal.subject_type == "artist", TidyProposal.subject_id == artist_id,

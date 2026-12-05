@@ -16,6 +16,7 @@ import time
 import unicodedata
 from typing import Any
 
+from app import checks
 from app.net import make_client
 
 log = logging.getLogger(__name__)
@@ -275,7 +276,6 @@ async def translate(lines: list[str], target: str, providers: list[str], *, arti
     unique = list(dict.fromkeys(x.strip() for x in lines if x.strip()))
     if not unique:
         return ["" for _ in lines], providers[0] if providers else "llm"
-    from app import checks
 
     error: TranslateError | None = None
     for provider in providers:

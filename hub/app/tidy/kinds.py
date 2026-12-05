@@ -17,27 +17,34 @@ from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.jobs.queue import enqueue
+from app.library import access
 from app.library.files import mains
+from app.lyrics import archive, parse
 from app.models import (
     Album,
+    AlbumArtist,
     Artist,
     ArtistApart,
     ArtistLink,
     ArtistName,
+    ArtistRef,
     CatalogRelease,
     Import,
     ImportItem,
     Lyrics,
+    LyricsVariant,
     Song,
     SongTrack,
     TidyProposal,
     Track,
     TrackApart,
+    TrackArtist,
     TrackFile,
     User,
     utcnow,
 )
-from app.tidy import editions
+from app.tidy import editions, rules
 
 SECTIONS = ("names", "twins", "versions", "artists", "albums", "lyrics", "imports")
 TITLES = {"names": "Названия", "twins": "Двойники", "versions": "Версии и дубли", "artists": "Исполнители", "albums": "Альбомы",
@@ -109,7 +116,6 @@ class After:
 
     async def queue(self, s: AsyncSession, user: User | None) -> None:
         from app.jobs.downloads import enqueue_scan
-        from app.jobs.queue import enqueue
         from app.playlists_mirror import enqueue_mirror
 
         for artist_id in sorted(self.rewrite):
@@ -196,8 +202,6 @@ async def _rename(s: AsyncSession, user: User, subject_type: str, obj: Any, name
 
 
 async def _has_music(s: AsyncSession, artist_id: int) -> bool:
-    from app.models import AlbumArtist, TrackArtist
-
     return bool(await s.scalar(select(TrackArtist.track_id).where(TrackArtist.artist_id == artist_id).limit(1))
                 or await s.scalar(select(AlbumArtist.album_id).where(AlbumArtist.artist_id == artist_id).limit(1)))
 
@@ -396,7 +400,6 @@ async def _double_apply(s: AsyncSession, user: User, p: TidyProposal, after: Aft
 
 
 async def _join_duplicate(s: AsyncSession, user: User, gone: Track, keep: Track, after: After) -> dict[str, Any]:
-    from app.library import access
     from app.library import tracks as registry
 
     may, _others, _mine = await access.keeping(s, user, gone.id)
@@ -434,7 +437,6 @@ async def _restore_duplicate(s: AsyncSession, user: User, p: TidyProposal, after
 async def _artist_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
     """Two artists still apart — not joined, nor said to be two projects of one person or two people (the window
     of the artist answers the same question: «Это он», «Его проект», «Это другой»)."""
-    from app.models import ArtistApart, ArtistLink
 
     other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
     if other is None or into is None or other.merged_into_id is not None or into.merged_into_id is not None:
@@ -478,7 +480,6 @@ async def _artist_revert(s: AsyncSession, user: User, p: TidyProposal, after: Af
 
 async def _profile_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
     """The record is still the artist's."""
-    from app.models import ArtistRef
 
     row = await s.get(ArtistRef, p.was_json["tied"])
     return {"tied": row.ref} if row is not None and row.artist_id == p.subject_id else None
@@ -487,7 +488,6 @@ async def _profile_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | Non
 async def _profile_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     """Untie the empty page: it is no longer the artist's, nor asked for with their page."""
     from app import artist_pages
-    from app.models import ArtistRef
 
     row = await s.get(ArtistRef, p.was_json["tied"])
     was = {"artist_id": row.artist_id, "tied_at": row.tied_at.isoformat(), "page": row.page_json}
@@ -501,7 +501,6 @@ async def _profile_revert(s: AsyncSession, user: User, p: TidyProposal, after: A
     from datetime import datetime
 
     from app import artist_pages
-    from app.models import ArtistRef
 
     ref, undo = p.was_json["tied"], p.undo_json or {}
     if await s.get(ArtistRef, ref) is not None:
@@ -526,7 +525,6 @@ async def _twin_steps(s: AsyncSession, p: TidyProposal) -> dict[str, Any]:
 
 async def _twin_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     """The case joined (`twins.apply`), what the listener did not leave out: the artist, the albums, the tracks."""
-    from app.library import access
     from app.tidy import twins
 
     other, into = await s.get(Artist, p.subject_id), await s.get(Artist, p.to_json["into"])
@@ -609,7 +607,6 @@ async def _lyrics_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None
 
 def _unmasked(line: dict[str, Any], words: list[str]) -> dict[str, Any]:
     """A timed line with its hidden words put in: the line's text, and the timed words each mask is in."""
-    from app.tidy import rules
 
     out = {**line, "text": rules.put_words(line.get("text", ""), words)}
     if line.get("words"):
@@ -626,9 +623,7 @@ def _unmasked(line: dict[str, Any], words: list[str]) -> dict[str, Any]:
 async def _lyrics_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     """Drop the lines that are not the song (`drop`), put the words a censored line hides back (`replace`: the
     line's place -> its words in order)."""
-    from app.lyrics import archive, parse
     from app.lyrics.service import _retag
-    from app.tidy import rules
 
     row = await s.get_one(Lyrics, p.subject_id, with_for_update=True, populate_existing=True)
     if not await holds(s, p):
@@ -660,9 +655,7 @@ async def _lyrics_apply(s: AsyncSession, user: User, p: TidyProposal, after: Aft
 
 
 async def _lyrics_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from app.lyrics import archive, parse
     from app.lyrics.service import _retag
-    from app.models import LyricsVariant
 
     row = await s.get(Lyrics, p.subject_id, with_for_update=True, populate_existing=True)
     undo = p.undo_json or {}
@@ -874,7 +867,6 @@ async def _unreject(s: AsyncSession, p: TidyProposal) -> None:
     """A rejection of two artists or two tracks taken back: they may be offered to be joined again (`reject`)."""
     from sqlalchemy import delete
 
-    from app.models import ArtistApart
 
     if p.kind == "import_match" and p.show_json.get("separated_track_id"):
         raise Changed("Записи уже разделены")
@@ -892,7 +884,6 @@ async def reopen(s: AsyncSession, p: TidyProposal) -> None:
         raise Changed("Это предложение не отклонено")
     if p.kind == "version" and not await holds(s, p):
         from app.library.versions import manually_separated
-        from app.tidy import rules
 
         track = await s.get(Track, p.subject_id)
         base = await s.get(Track, p.to_json["of"])

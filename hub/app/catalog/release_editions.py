@@ -23,6 +23,7 @@ from app.library.owned import annotate_albums
 from app.models import (
     Album,
     CatalogRelease,
+    CatalogReleaseTrackLink,
     User,
 )
 
@@ -171,8 +172,6 @@ async def part_release_editions(s: AsyncSession, user: User, undo: dict) -> bool
     if undo["source_album_id"] is not None:
         await access.need_own_album(s, user, undo["source_album_id"])
     if undo.get("attached"):
-        from app.models import CatalogReleaseTrackLink
-
         await s.execute(delete(CatalogReleaseTrackLink).where(
             CatalogReleaseTrackLink.release_id.in_([source.id, *undo["children"]]),
         ))

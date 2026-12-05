@@ -62,7 +62,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import light
+from app import light, relay
 from app.catalog.cache import cache_delete, cache_get, cache_set, cache_set_many
 from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack, split_ref
 from app.catalog.yandex import russian_original
@@ -77,10 +77,11 @@ from app.jobs.downloads import (
     search_provider,
 )
 from app.library.owned import find_owned
+from app.library.probe import ProbeError, remux_webm
 from app.library.tracks import by_ref
-from app.matching.normalize import explicit_marker
+from app.matching.normalize import explicit_marker, is_russian_query
 from app.matching.select import needs_uncensored, same_recording, trusted_original
-from app.models import CatalogCache, Track, utcnow
+from app.models import CatalogCache, Track, Upload, utcnow
 from app.net import Priority, in_background, make_client, priority_context
 from app.providers.base import FILE_REF, Candidate, StreamSource, TrackQuery, file_ref
 from app.services import svc
@@ -550,7 +551,6 @@ async def forget(ref: str) -> None:
     for key in await _track_addresses(ref):
         _choices.pop(key, None)
         await cache_delete(_key(key))
-    from app import relay
 
     if relay.role() == "worker":
         relay.send("forget", ref=ref)
@@ -855,7 +855,6 @@ UPLOAD_REF = "up"  # "up:<upload>": a file brought to the Hub that is not in the
 async def _resolve_upload(ref: str) -> Choice:
     """An uploaded file waiting to be brought in: it plays as it lies in staging."""
     from app.library.recognize import names_of
-    from app.models import Upload
 
     ident = ref.split(":", 1)[1]
     async with session_scope() as s:
@@ -934,7 +933,6 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
     steps = {"catalog": time.monotonic() - t0}
     spec: asyncio.Task[list[Candidate]] | None = None
     spec_trouble: list[str] = []
-    from app.matching.normalize import is_russian_query
 
     if is_russian_query(q):
         pq = q
@@ -1322,8 +1320,6 @@ async def stage_playback_file(candidate: Candidate, folder: Path, track_ref: str
 
 
 async def _stage_audio(audio: PreparedAudio, folder: Path) -> Path:
-    from app.library.probe import ProbeError, remux_webm
-
     if audio.suffix == ".webm":  # WebM commonly carries Opus; keep the audio and use a container that supports tags.
         dest = folder / "audio.ogg"
         try:
@@ -1890,8 +1886,6 @@ async def _remembered(ref: str, *, library: bool = True) -> Choice | None:
 
 
 def _register() -> None:
-    from app import relay
-
     relay.on("forget")(_forget_relayed)
 
 

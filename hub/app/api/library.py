@@ -16,7 +16,7 @@ from pydantic import Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import covers
+from app import covers, playlists
 from app.api.schemas import (
     AlbumArtistsIn,
     AlbumArtistsOut,
@@ -53,22 +53,65 @@ from app.api.schemas import (
     VersionsOut,
 )
 from app.auth import current_user, user_navidrome
+from app.catalog import registry
 from app.catalog.models import CatalogAlbum, split_ref
+from app.catalog.release_editions import editable_release, release_spec
 from app.catalog.schemas import FileOut
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
+from app.favorites import ND_FIELDS, AliasIndex, command, imported_targets, project_liked, snapshot, subjects_of
+from app.imports import apply
+from app.imports.review import unfound
 from app.jobs.downloads import enqueue_scan
-from app.jobs.queue import notify
-from app.library import access, album_assignment, album_names, artists, editor, edits, tagger, trash
+from app.jobs.queue import enqueue, notify
+from app.library import (
+    access,
+    acoustic,
+    album_assignment,
+    album_names,
+    artists,
+    cards,
+    covers_kept,
+    editor,
+    edits,
+    tagger,
+    trash,
+    versions,
+)
+from app.library import files as library_files
 from app.library.artwork import album_cover_url
+from app.library.cards import tracks_out
+from app.library.credits import main_artist, split_artists
 from app.library.files import main_of, mains
 from app.library.importer import album_reldir, get_or_create_album, library_abs, lock_library
 from app.library.owned import file_out
 from app.library.schemas import NdSongOut
+from app.listen import forget
+from app.lyrics.service import track_for
 from app.matching.normalize import normalize_title
-from app.models import Album, CatalogRelease, DownloadItem, Track, TrackFile, TrackFileEvent, User
+from app.models import (
+    Album,
+    AlbumName,
+    AlbumSplitDismissal,
+    CatalogRelease,
+    CatalogReleaseRef,
+    CoverVariant,
+    DownloadBatch,
+    DownloadItem,
+    Import,
+    ImportItem,
+    Track,
+    TrackFile,
+    TrackFileEvent,
+    TrashedTrack,
+    User,
+)
+from app.play_events import FavoriteTarget
+from app.providers.base import TrackQuery
 from app.schema import Schema
+from app.tidy.recordings import request
+from app.tidy.recordings import request as check_recordings
 
 router = APIRouter(tags=["library"])
 log = logging.getLogger(__name__)
@@ -154,8 +197,6 @@ async def list_albums(q: str | None = None, offset: int = 0, limit: int = Query(
 @router.get("/api/library/files")
 async def list_files(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[FileRowOut]:
     """«Все файлы» / «Мои файлы»: every track with a file that the asker looks after, the newest file first."""
-    from app import playlists
-    from app.library.cards import tracks_out
 
     rows = (await s.execute(
         select(Track, func.max(TrackFile.acquired_at)).join(TrackFile, TrackFile.track_id == Track.id)
@@ -175,7 +216,6 @@ async def list_files(user: User = Depends(current_user), s: AsyncSession = Depen
 @router.get("/api/library/files/doubles")
 async def file_doubles(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[list[int]]:
     """The tracks that are one recording twice (told by the sound): groups of track ids, of the asker's files."""
-    from app.library import acoustic
 
     groups = await acoustic.doubles(s)
     if user.is_admin:
@@ -190,7 +230,6 @@ def _split_key(ids) -> str:
 
 async def split_groups(s: AsyncSession, user: User) -> list[list[Album]]:
     """The albums in pieces among the files `user` looks after: groups of one name and one main artist."""
-    from app.library.credits import main_artist
 
     rows = (await s.execute(select(Album).where(access.albums_of(user)))).scalars().all()
     groups: dict[tuple[str, str], list[Album]] = {}
@@ -203,7 +242,6 @@ async def split_groups(s: AsyncSession, user: User) -> list[list[Album]]:
 
 async def split_waiting(s: AsyncSession, user: User) -> int:
     """How many of those groups wait for an answer (none called separate releases)."""
-    from app.models import AlbumSplitDismissal
 
     dismissed = set((await s.execute(select(AlbumSplitDismissal.key))).scalars().all())
     return sum(_split_key(a.id for a in g) not in dismissed for g in await split_groups(s, user))
@@ -250,7 +288,6 @@ async def split_albums(user: User = Depends(current_user),
     group with the one to join the rest into (the one with the most tracks), each album with its tracks in order
     (their cards: `POST /api/tracks/cards`). Among the files the asker looks after. A group someone called separate
     releases («Это разные альбомы») is `dismissed`: «Объединение альбомов» shows it apart and does not count it."""
-    from app.models import AlbumSplitDismissal
 
     split = await split_groups(s, user)
     ids = [a.id for albums in split for a in albums]
@@ -262,13 +299,11 @@ async def split_albums(user: User = Depends(current_user),
             tracks.setdefault(album_id, []).append(track_id)
     dismissed = set((await s.execute(select(AlbumSplitDismissal.key))).scalars().all())
     # each credit of a part with its page, as on the album's own page
-    from app.library.credits import split_artists
 
     credits = {a.id: split_artists(a.album_artist) or [a.album_artist] for albums in split for a in albums}
     names = await artists.reader(s, (n for ns in credits.values() for n in ns))
 
     # where each part came from: a transfer of which service, the sources its files were downloaded from, an upload
-    from app.models import Import, ImportItem
 
     came: dict[int, list[SplitSourceOut]] = {}
     if ids:
@@ -310,7 +345,6 @@ class SplitIn(Schema):
 async def dismiss_split(body: SplitIn, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """«Это разные альбомы»: this group is not offered for joining again (until it gains or loses an album)."""
-    from app.models import AlbumSplitDismissal
 
     for album_id in body.album_ids:
         await access.need_album(s, user, album_id)
@@ -327,7 +361,6 @@ async def restore_split(body: SplitIn, user: User = Depends(current_user),
     """The group called separate releases is offered for joining again."""
     from sqlalchemy import delete
 
-    from app.models import AlbumSplitDismissal
 
     for album_id in body.album_ids:
         await access.need_album(s, user, album_id)
@@ -379,7 +412,6 @@ async def _album_edit_target(
         raise HTTPException(422, "Укажи альбом или ссылку на каталог")
     if album_id is not None:
         return await _album(s, album_id), None
-    from app.catalog.release_editions import editable_release
 
     assert ref is not None
     release, local = await editable_release(s, ref)
@@ -409,7 +441,6 @@ async def _of_catalog(s: AsyncSession, local: Album | None, release: CatalogAlbu
     is given as a «release» too when opened by its address (`lib:…`): what it is, its album tells."""
     if (release is not None and not release.ref.startswith("lib:")) or local is None:
         return True
-    from app.models import AlbumName, CatalogRelease, CatalogReleaseRef
 
     # a catalog's id, a catalog's record of the release the registry ties to it (the registry keeps one of an album
     # of one's own too, with no record), or a name a catalog gave it
@@ -423,8 +454,6 @@ async def _ensure_album_edit(
     s: AsyncSession, user: User, local: Album | None, release: CatalogAlbum | None,
 ) -> Album:
     if local is None:
-        from app.catalog.release_editions import release_spec
-
         assert release is not None
         await lock_library(s)
         local = await get_or_create_album(s, release_spec(release, user))
@@ -436,8 +465,6 @@ async def _ensure_album_edit(
 
 async def _keep_catalog_album_names(s: AsyncSession, local: Album, release: CatalogAlbum | None) -> None:
     if release is not None:
-        from app.catalog import registry
-
         for name in [release.title, *release.alternate_titles]:
             await album_names.add(s, local, name, "catalog")
         row = await registry.by_address(s, release.ref)
@@ -575,8 +602,6 @@ async def track_artists(track_id: int, user: User = Depends(current_user),
 @router.put("/api/library/tracks/{track_id}/artists", response_model=TrackArtistsOut)
 async def set_track_artists(track_id: int, body: TrackArtistsIn, user: User = Depends(current_user),
                             s: AsyncSession = Depends(get_session, scope="function")):
-    from app.tidy.recordings import request as check_recordings
-
     t = await _own_track(s, user, track_id)
     try:
         main = await edits.picked(s, [x.model_dump() for x in body.artists])
@@ -733,9 +758,6 @@ async def set_track_album(track_id: int, body: TrackAlbumIn, user: User = Depend
     (track,) = await album_assignment.check_tracks(s, user, [track_id])
     target = None
     if body.release_id:
-        from app.catalog import registry
-        from app.catalog.release_editions import release_spec
-
         if body.album_id:
             raise HTTPException(422, "Выберите один альбом")
         saved = await s.get(CatalogRelease, body.release_id)
@@ -761,8 +783,6 @@ async def set_track_album(track_id: int, body: TrackAlbumIn, user: User = Depend
 @router.patch("/api/library/tracks/{track_id}", response_model=LibTrackOut)
 async def patch_track(track_id: int, body: TrackPatchIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
-    from app.tidy.recordings import request as check_recordings
-
     t = await _track(s, track_id)
     before = (t.artist, t.title)
     if body.artist is not None and edits.from_catalog(t) and artists.key(body.artist) not in {
@@ -784,7 +804,6 @@ async def track_edit(track_id: int | None = None, ref: str | None = None, nd_son
                      user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """A track's names as they are, what the catalog calls it and who changed it last — for the window that changes
     them. A song of the catalog the Hub has not met yet becomes a track here: it can be renamed as any other."""
-    from app.lyrics.service import track_for
 
     t = await s.get(Track, track_id) if track_id else await track_for(s, nd_song_id=nd_song_id, ref=ref, user_id=user.id)
     if t is None:
@@ -849,8 +868,6 @@ def _variant_out(v: Any) -> CoverVariantOut:
 
 
 async def _covers_out(s: AsyncSession, subject_type: str, subject: Any) -> CoversOut:
-    from app.library import covers_kept
-
     rows = await covers_kept.listed(s, subject_type, subject.id)
     out = CoversOut(variants=[_variant_out(v) for v in rows])
     if subject_type == "track":
@@ -872,7 +889,6 @@ async def covers_of(album_id: int | None = None, track_id: int | None = None, us
                     s: AsyncSession = Depends(get_session, scope="function")):
     """The pictures an album or a track has been met with — looked for in its catalogs' releases now (each picture
     got once, kept on the Hub's disk), the same picture of two places kept once, the better of them."""
-    from app.library import covers_kept
 
     kind, subject = await _cover_subject(s, album_id, track_id)
     if kind == "album":
@@ -884,8 +900,6 @@ async def covers_of(album_id: int | None = None, track_id: int | None = None, us
 
 
 async def _variant(s: AsyncSession, variant_id: int) -> Any:
-    from app.models import CoverVariant
-
     v = await s.get(CoverVariant, variant_id)
     if v is None:
         raise HTTPException(404, "Обложка не найдена")
@@ -896,7 +910,6 @@ async def _variant(s: AsyncSession, variant_id: int) -> Any:
 async def cover_main(variant_id: int, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
     """★: this picture is the album's cover (in its files too), or the track's own."""
-    from app.library import covers_kept
 
     v = await _variant(s, variant_id)
     data = await covers_kept.image(v)
@@ -926,8 +939,6 @@ async def cover_follows_album(track_id: int, user: User = Depends(current_user),
 @router.delete("/api/library/covers/{variant_id}", response_model=CoversOut)
 async def cover_drop(variant_id: int, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import covers_kept
-
     v = await _variant(s, variant_id)
     kind, subject_id = v.subject_type, v.subject_id
     try:
@@ -942,8 +953,6 @@ async def cover_drop(variant_id: int, user: User = Depends(current_user),
 @router.get("/api/library/covers/{variant_id}/image", response_class=Response)
 async def cover_image(variant_id: int, size: int | None = Query(None, ge=32, le=1000), user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import covers_kept
-
     v = await _variant(s, variant_id)
 
     async def load() -> bytes | None:
@@ -990,8 +999,6 @@ class TrashRestoredOut(Schema):
 @router.post("/api/library/trash/{trashed_id}/restore")
 async def trash_restore(trashed_id: int, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")) -> TrashRestoredOut:
-    from app.models import TrashedTrack
-
     row = await s.get(TrashedTrack, trashed_id)
     if row is None:
         raise HTTPException(404, "В корзине такого нет")
@@ -1013,11 +1020,7 @@ async def find_file(track_id: int, user: User = Depends(current_user),
     """A track there is nothing to play of — known by its name alone, no file: a visible download by its names. The
     user picks the file on its page (`/api/downloads/{id}`), and the file is this track's: it stays where it stands
     and plays from then on."""
-    from app.imports import apply
-    from app.jobs.queue import enqueue
     from app.library.tracks import has_file
-    from app.models import DownloadBatch, Import, ImportItem
-    from app.providers.base import TrackQuery
 
     track = await s.get(Track, track_id)
     if track is None:
@@ -1076,8 +1079,6 @@ async def track_keeping(track_id: int, user: User = Depends(current_user),
 
 
 async def _files_out(s: AsyncSession, t: Track) -> TrackFilesOut:
-    from app.library import files as library_files
-
     have = await library_files.of_track(s, t.id)
     events = await library_files.history(s, t.id)
     came = {e.file_id: e.download_item_id for e in events if e.kind == "added" and e.file_id and e.download_item_id}
@@ -1126,8 +1127,6 @@ async def file_steps(track_id: int, file_id: int, user: User = Depends(current_u
 
 
 async def _after_files(s: AsyncSession, user: User, t: Track) -> TrackFilesOut:
-    from app.listen import forget
-
     await enqueue_scan(s)
     await s.commit()
     notify()
@@ -1140,7 +1139,6 @@ async def _after_files(s: AsyncSession, user: User, t: Track) -> TrackFilesOut:
 async def make_file_main(track_id: int, file_id: int, user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
     """This file of the track plays from now on; the one that did stays beside it."""
-    from app.library import files as library_files
 
     t = await _track(s, track_id)
     f = await s.get(TrackFile, file_id)
@@ -1155,7 +1153,6 @@ async def trash_file(track_id: int, file_id: int, user: User = Depends(current_u
                      s: AsyncSession = Depends(get_session, scope="function")):
     """A file kept beside the main one goes to the trash folder (it is brought back from the journal while it is
     kept there). The main one is not: another is made the main one first, or the track is deleted."""
-    from app.library import files as library_files
 
     t = await _track(s, track_id)
     f = await s.get(TrackFile, file_id)
@@ -1171,7 +1168,6 @@ async def trash_file(track_id: int, file_id: int, user: User = Depends(current_u
 async def restore_file(track_id: int, event_id: int, user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")):
     """A file of the track that went to the trash folder comes back as its main file."""
-    from app.library import files as library_files
 
     t = await _track(s, track_id)
     event = await s.get(TrackFileEvent, event_id)
@@ -1219,10 +1215,6 @@ async def delete_track(track_id: int, user: User = Depends(current_user), s: Asy
 
 @router.get("/api/starred", response_model=StarredOut)
 async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    from app import playlists
-    from app.favorites import ND_FIELDS, AliasIndex, imported_targets, project_liked, snapshot, subjects_of
-    from app.play_events import FavoriteTarget
-
     # what the buttons of tracks go by is the Hub's own list; Navidrome is asked only about albums and artists
     nd = user_navidrome(user)
     try:
@@ -1269,9 +1261,6 @@ class StarOut(Schema):
 
 @router.post("/api/star")
 async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> StarOut:
-    from app.favorites import command
-    from app.play_events import FavoriteTarget
-
     targets = list(body.targets)
     targets += [FavoriteTarget(nd_song_id=x) for x in body.song_ids]
     targets += [FavoriteTarget(target_type="album", nd_album_id=x) for x in body.album_ids]
@@ -1319,7 +1308,6 @@ async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession
         raise
     finally:
         await nd.aclose()
-    from app.favorites import project_liked
 
     await project_liked(s, user.id)
     await s.commit()
@@ -1383,8 +1371,6 @@ async def _version_track(s: AsyncSession, track_id: int) -> Track:
 
 
 async def _versions(s: AsyncSession, user: User, t: Track) -> dict:
-    from app.library import versions
-
     out = await versions.card(s, t)
     await s.commit()
     bus.publish(user.id, "library", {"kind": "changed", "album_id": t.album_id})
@@ -1394,8 +1380,6 @@ async def _versions(s: AsyncSession, user: User, t: Track) -> dict:
 @router.get("/api/library/version-labels", response_model=list[VersionLabelOut])
 async def version_labels(user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import versions
-
     return await versions.label_index(s)
 
 
@@ -1404,8 +1388,6 @@ async def get_versions(track_id: int | None = None, ref: str | None = None, nd_s
                        user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """The song a track is, with every version of it. The track is named the way a row knows it; a song of the
     catalog the Hub has not met yet becomes a track here."""
-    from app.library import versions
-    from app.lyrics.service import track_for
 
     t = await s.get(Track, track_id) if track_id else await track_for(s, nd_song_id=nd_song_id, ref=ref, user_id=user.id)
     if t is None:
@@ -1418,8 +1400,6 @@ async def get_versions(track_id: int | None = None, ref: str | None = None, nd_s
 @router.get("/api/library/tracks/{track_id}/versions/find", response_model=list[VersionOut])
 async def find_versions(track_id: int, q: str = Query(min_length=1), user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import versions
-
     return await versions.candidates(s, await _version_track(s, track_id), q)
 
 
@@ -1427,10 +1407,6 @@ async def find_versions(track_id: int, q: str = Query(min_length=1), user: User 
 async def add_version(track_id: int, body: VersionIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     """Another track is a recording of the same song."""
-    from app.library import versions
-    from app.library.importer import lock_library
-    from app.lyrics.service import track_for
-    from app.tidy.recordings import request
 
     t = await _version_track(s, track_id)
     other = await _version_track(s, body.track_id) if body.track_id else (await track_for(s, ref=body.ref, user_id=user.id) if body.ref else None)
@@ -1448,9 +1424,6 @@ async def add_version(track_id: int, body: VersionIn, user: User = Depends(curre
 @router.patch("/api/library/tracks/{track_id}/version", response_model=VersionsOut)
 async def patch_version(track_id: int, body: VersionPatchIn, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import versions
-    from app.tidy.recordings import request as check_recordings
-
     t = await _version_track(s, track_id)
     try:
         if body.label is not None:
@@ -1468,9 +1441,6 @@ async def drop_version(track_id: int, of: int | None = None, user: User = Depend
                        s: AsyncSession = Depends(get_session, scope="function")):
     """The track is not a version of that song after all. `of`: the track whose window it was dropped in — the
     answer is that track's song."""
-    from app.library import versions
-    from app.library.importer import lock_library
-    from app.tidy.recordings import request as check_recordings
 
     t = await _version_track(s, track_id)
     await lock_library(s)
@@ -1503,8 +1473,6 @@ async def track_cards(body: CardsIn, user: User = Depends(current_user),
     instead of reading its whole list again. A track the Hub has no more is left out."""
     import json
 
-    from app.imports.review import unfound
-    from app.library import cards
 
     ids = list(dict.fromkeys(body.ids))
     kept = await cards.read(s, ids)

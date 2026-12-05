@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from app import listen
+from app.api.downloads import candidate_from_url
 from app.api.quality import _cover
 from app.api.schemas import OkOut
 from app.auth import current_user
@@ -29,15 +30,18 @@ from app.db import get_session
 from app.events import bus
 from app.identity.recordings import SAME_AUDIO
 from app.imports import review
+from app.imports.core import reconcile_filed
 from app.jobs.downloads import enqueue_scan, item_links, item_out
 from app.jobs.queue import notify
 from app.library import acoustic, probe, tagger, upgrade
 from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, library_abs, staging_dir_for
 from app.library.tracks import by_ref, of_catalog
+from app.mixes.resolve import remembered_track
 from app.models import Track, User
 from app.providers.base import Candidate, TrackQuery, file_ref
 from app.schema import Schema
+from app.services import svc
 
 router = APIRouter(prefix="/api/quality/track", tags=["file picker"])
 _UPLOAD_REF = re.compile(r"upload:([0-9a-f]{32}\.[a-z0-9]+)\Z")
@@ -112,9 +116,6 @@ class TrackIdOut(Schema):
 @router.post("/resolve")
 async def resolve_target(body: TargetIn, user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")) -> TrackIdOut:
-    from app.mixes.resolve import remembered_track
-    from app.services import svc
-
     if (existing := await by_ref(s, body.ref)) is not None and existing.artist:
         return TrackIdOut(track_id=existing.id)
     user_id = user.id
@@ -226,8 +227,6 @@ def _file_out(ref: str, cand: Candidate, info: probe.ProbeInfo) -> PickOut:
 @router.post("/{track_id}/prepare", response_model=PickOut)
 async def prepare(track_id: int, body: PickIn, user: User = Depends(current_user),
                   s: AsyncSession = Depends(get_session, scope="function")):
-    from app.api.downloads import candidate_from_url
-
     track = await _track(s, track_id)
     query = TrackQuery(artist=track.artist, title=track.title)
     await s.commit()
@@ -325,8 +324,6 @@ async def compare(track_id: int, body: CompareIn, user: User = Depends(current_u
 @router.post("/{track_id}/take")
 async def take(track_id: int, body: TakeIn, user: User = Depends(current_user),
                s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
-    from app.imports.core import reconcile_filed
-
     track = await _track(s, track_id)
     user_id = user.id
     audio = _prepared_file(user_id, track_id, body.ref)

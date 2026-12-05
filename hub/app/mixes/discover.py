@@ -34,7 +34,7 @@ from app.matching.normalize import fingerprint
 from app.mixes import build as builder
 from app.mixes.build import Cand
 from app.mixes.taste import Profile, artist_key
-from app.models import DiscoveryIssue, Job, ListenHistory, Track, User, utcnow
+from app.models import DiscoveryIssue, Job, ListenHistory, Mix, Track, User, utcnow
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -291,7 +291,6 @@ async def ensure_playlist(user_id: int) -> bool:
 
     from app.library.owned import annotate_tracks
     from app.mixes.core import WEEKLY, save_weekly
-    from app.models import Mix
 
     async with session_scope() as s:
         issue = (await s.execute(select(DiscoveryIssue).where(DiscoveryIssue.user_id == user_id)

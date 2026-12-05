@@ -14,7 +14,15 @@ from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.identity.recordings import ROUNDING_S
 from app.matching import versions
 from app.matching.normalize import clean_isrc, same_version, version_kind
-from app.models import CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink, Track, TrackApart
+from app.models import (
+    CatalogCache,
+    CatalogRelease,
+    CatalogReleaseRef,
+    CatalogReleaseTrackLink,
+    Track,
+    TrackApart,
+    utcnow,
+)
 
 if TYPE_CHECKING:
     from app.library.artists import Reader
@@ -204,7 +212,6 @@ async def no_code(s: AsyncSession, refs: Set[str]) -> set[str]:
     """Of these Spotify recordings, those Spotify said it has no code of (lately: it is asked again later)."""
     from sqlalchemy import func
 
-    from app.models import CatalogCache, utcnow
 
     if not refs:
         return set()

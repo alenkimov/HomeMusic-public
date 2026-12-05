@@ -16,21 +16,27 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import playlists
 from app.api.schemas import LikedArtistOut, NdAlbumOut, NdArtistOut, NdArtistPageOut, NdHomeOut, NdLikedOut
 from app.auth import current_user, user_navidrome
 from app.catalog import registry as releases
-from app.db import get_session
+from app.db import get_session, session_scope
+from app.favorites import parse_time, project_liked, snapshot
 from app.library import artists as artist_names
 from app.library import cards
+from app.library import songs as library_songs
 from app.library import tracks as registry
+from app.library.artists import key
 from app.library.artwork import album_cover_url
-from app.library.cards import cover_url, with_artist_links
+from app.library.cards import cover_url, track_with_file, with_artist_links
 from app.library.credits import split_artists
+from app.library.looks import spotify_photos
 from app.library.navidrome import NavidromeClient, SubsonicError
 from app.library.owned import HAS_FILE, put_right, with_cover_fallbacks, with_files
 from app.library.schemas import NdSongOut
-from app.models import Album, Playlist, Track, User
+from app.models import Album, Playlist, Track, User, naive
 from app.schema import Schema
+from app.services import svc
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/nd", tags=["medialib"])
@@ -122,9 +128,6 @@ async def album(album_id: str, user: User = Depends(current_user), s: AsyncSessi
 @router.get("/artists", response_model=list[NdArtistOut])
 async def artists(user: User = Depends(current_user)):
     out = [artist_out(a) for a in await nd_call(user, lambda nd: nd.get_artists())]
-    from app.db import session_scope
-    from app.library.artists import key
-    from app.library.looks import spotify_photos
 
     async with session_scope() as s:
         photos = await spotify_photos(s)
@@ -187,7 +190,6 @@ async def artist(artist_id: str, user: User = Depends(current_user),
         if out.catalog_ref and (known := await artist_names.by_ref(s, out.catalog_ref)) is not None:
             out.hub_artist_id = known.id
     if out.catalog_ref is None:  # the page is the library's own: their tracks, as the Hub has them
-        from app.library.cards import track_with_file
 
         shown = theirs[:LIB_ARTIST_TRACKS]
         out.tracks = [track_with_file(t) for t in shown]
@@ -202,7 +204,6 @@ async def artist(artist_id: str, user: User = Depends(current_user),
 
 async def _in_catalog(name: str) -> str | None:
     """An exact spelling with a single matching profile in its catalog."""
-    from app.services import svc
 
     if not name.strip():
         return None
@@ -228,7 +229,6 @@ ALL_SONGS_MAX = 50_000
 @router.get("/songs", response_model=list[NdSongOut])
 async def all_songs(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """Every song of the library (a selection by tags looks through all of it)."""
-    from app.library import songs as library_songs
 
     return await cards.of_songs(s, await nd_call(user, library_songs.load))
 
@@ -243,7 +243,6 @@ async def songs_by_ids(body: SongIdsIn, user: User = Depends(current_user),
     """Some songs of the library by their Navidrome ids, in the order asked, as `all_songs` gives them — for a page
     that needs a few (the tops of the statistics, a shared link), not the whole library. An id the library has not
     is left out. The kept index of songs is read anew once when it has not some of them yet (a song just scanned)."""
-    from app.library import songs as library_songs
 
     ids = list(dict.fromkeys(i for i in body.ids if i))
     try:
@@ -264,10 +263,6 @@ async def liked(request: Request, user: User = Depends(current_user),
     (`cards.list_json`). The albums and artists are Navidrome's stars."""
     from sqlalchemy import text
 
-    from app import playlists
-    from app.favorites import parse_time, project_liked, snapshot
-    from app.library import cards
-    from app.models import naive
 
     try:
         body = await nd_call(user, lambda nd: nd.get_starred2(shared=True))
@@ -316,7 +311,6 @@ async def liked(request: Request, user: User = Depends(current_user),
 async def liked_artist(artist_id: int, summary: bool = False, user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")) -> LikedArtistOut:
     """The user's liked tracks with a saved credit for this Hub artist."""
-    from app import playlists
 
     artist = await artist_names.by_id(s, artist_id)
     if artist is None:

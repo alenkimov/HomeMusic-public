@@ -20,6 +20,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.config import get_settings
+from app.db import get_database_url, session_scope
 
 log = logging.getLogger(__name__)
 
@@ -62,8 +63,6 @@ def send(kind: str, **data: Any) -> None:
 
 
 def _conninfo() -> str:
-    from app.db import get_database_url
-
     return get_database_url().set(drivername="postgresql").render_as_string(hide_password=False)
 
 
@@ -100,7 +99,6 @@ def _handle(msg: dict[str, Any]) -> None:
 async def _read_stored(message_id: int) -> None:
     from sqlalchemy import text
 
-    from app.db import session_scope
 
     try:
         async with session_scope() as s:
@@ -145,7 +143,6 @@ async def _sweep() -> None:
     """Long messages are read at once; an hour later they go."""
     from sqlalchemy import text
 
-    from app.db import session_scope
 
     while True:
         await asyncio.sleep(600)

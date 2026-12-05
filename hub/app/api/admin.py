@@ -26,6 +26,7 @@ from app.api.schemas import (
 )
 from app.auth import admin_user, user_navidrome
 from app.db import get_session
+from app.jobs.downloads import item_ref
 from app.library.navidrome import NavidromeAdmin
 from app.models import AiUsage, DownloadItem, Invite, Track, TrackFile, Upload, User, utcnow
 
@@ -158,7 +159,6 @@ async def user_detail(user_id: int, _: User = Depends(admin_user), s: AsyncSessi
               for r in (await s.execute(select(AiUsage).where(AiUsage.user_id == user.id)
                                         .order_by(AiUsage.id.desc()).limit(20))).scalars()]
     downloads = []
-    from app.jobs.downloads import item_ref
 
     for d in (await s.execute(select(DownloadItem).where(DownloadItem.user_id == user.id)
                               .order_by(DownloadItem.id.desc()).limit(15))).scalars():

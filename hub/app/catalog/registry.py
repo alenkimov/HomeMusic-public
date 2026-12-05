@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import edition_pairs
 from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
+from app.library.artwork import album_cover_url
 from app.models import Album, CatalogRelease, CatalogReleaseRef, Track
 
 write_lock = asyncio.Lock()
@@ -280,7 +281,6 @@ async def library_album(s: AsyncSession, album_id: int, *, with_tracks: bool = T
     album = await s.get(Album, album_id)
     if album is None:
         return None
-    from app.library.artwork import album_cover_url
 
     rows = (await s.scalars(select(Track).where(Track.album_id == album_id)
                             .order_by(Track.disc_no, Track.track_no, Track.id))).all() if with_tracks else []

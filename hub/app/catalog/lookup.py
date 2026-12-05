@@ -7,7 +7,7 @@ import logging
 from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass
 
-from app.catalog.identity import recording_evidence
+from app.catalog.identity import recording_evidence, same_recording
 from app.catalog.models import ArtistPage, CatalogArtist, CatalogTrack, SearchResults
 from app.config import get_settings
 from app.identity.recordings import CANDIDATE_S
@@ -173,7 +173,6 @@ async def match_track(q: TrackQuery, *, credited: list[str] | None = None) -> Tr
     if best is None or best.verdict != "auto":
         return best
 
-    from app.catalog.identity import same_recording
     from app.catalog.release_matches import combined_track
 
     peers = [m.track for m in matches if m is not best and same_recording(best.track, m.track)]

@@ -20,11 +20,15 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
+from app.events import bus
 from app.identity.recordings import SAME_AUDIO, compare
-from app.jobs.queue import handler
+from app.jobs.queue import enqueue, handler
 from app.library import artists as artists_
 from app.library import files as library_files
+from app.library import version_tail
 from app.library.artwork import album_cover_url
+from app.lyrics import parse
+from app.lyrics.providers import TITLES as SOURCES
 from app.matching.normalize import has_cyrillic
 from app.models import (
     Album,
@@ -34,16 +38,24 @@ from app.models import (
     ArtistApart,
     ArtistLink,
     ArtistName,
+    ArtistProfileCheck,
+    ArtistRef,
+    CatalogCache,
+    CatalogRelease,
+    CatalogReleaseRef,
     Job,
     Lyrics,
     SongTrack,
     TidyProposal,
+    TidyRun,
     Track,
+    TrackApart,
     TrackArtist,
+    TrackCatalogRef,
     TrackFile,
     utcnow,
 )
-from app.tidy import ai, kinds, lyric_sources, rules, twins
+from app.tidy import ai, kinds, lyric_sources, profanity, rules, twins
 from app.words import count
 
 log = logging.getLogger(__name__)
@@ -177,7 +189,6 @@ def _cyrillic_answer(item: dict[str, Any], was: str) -> str | None:
 
 async def _catalog_names(s: AsyncSession, artist_ids: Iterable[int]) -> dict[int, list[str]]:
     """How the catalogs tied to each artist write their name (the profiles' pages kept, `ArtistRef.page_json`)."""
-    from app.models import ArtistRef
 
     ids = list(artist_ids)
     out: dict[int, list[str]] = defaultdict(list)
@@ -194,7 +205,6 @@ async def _apart_in_a_catalog(s: AsyncSession, pairs: Iterable[tuple[int, int]])
     """The pairs of artists a catalog has as two profiles: each has a profile of it, none the other's. Catalogs do
     split one artist at times — a sign for a person to weigh, not a proof."""
     from app.catalog import profiles
-    from app.models import ArtistRef
 
     pairs = list(pairs)
     ids = {i for p in pairs for i in p}
@@ -214,7 +224,6 @@ async def _catalog_titles(s: AsyncSession, tracks: dict[int, Track]) -> dict[int
     """How the catalogs write the recordings these tracks are (`TrackCatalogRef`): their records kept from a
     lookup, and the track in the record of its album — no request made. Yandex and Deezer write a Russian name in
     Cyrillic where Spotify, asked from abroad, gives it in Latin letters."""
-    from app.models import CatalogCache, CatalogRelease, CatalogReleaseRef, TrackCatalogRef
 
     out: dict[int, list[str]] = defaultdict(list)
     of_ref = {ref: tid for tid, ref in (await s.execute(select(TrackCatalogRef.track_id, TrackCatalogRef.ref)
@@ -238,7 +247,6 @@ async def _catalog_titles(s: AsyncSession, tracks: dict[int, Track]) -> dict[int
 
 async def _catalog_album_titles(s: AsyncSession, album_ids: Iterable[int]) -> dict[int, list[str]]:
     """How the catalogs write these albums: the records of the releases they are."""
-    from app.models import CatalogRelease, CatalogReleaseRef
 
     out: dict[int, list[str]] = defaultdict(list)
     ids = list(album_ids)
@@ -515,7 +523,6 @@ async def _versions(s: AsyncSession, budget: ai.Budget | None, track_id: int | N
 
 async def _apart(s: AsyncSession, track_id: int | None = None) -> set[tuple[int, int]]:
     """The pairs of tracks said to be two recordings («Разные»): not offered to be joined."""
-    from app.models import TrackApart
 
     query = select(TrackApart.low_id, TrackApart.high_id)
     if track_id is not None:
@@ -854,7 +861,6 @@ async def _version_tails(s: AsyncSession, budget: ai.Budget | None, track_id: in
     """A name that ends in a tail with no word of a version in it («Valak Mountain (Night)», «Sweet Dreams (Are Made
     Of This)», «(из фильма …)»): the AI says whether it is the version of the recording — shown grey after the name
     then, as a tail with such a word is by rule (`version_tail`). A tail that is the name's or a note is left."""
-    from app.library import version_tail
 
     if budget is None:
         return 0
@@ -889,7 +895,6 @@ async def _profiles(s: AsyncSession) -> int:
     """A catalog's record tied to an artist that has no music of its own (as its page last said: `catalog.profiles`)
     — an empty page («Почти счастье» on Spotify beside the real «почтисчастье»): untied, by rule. Nobody is asked
     for it: its page is put together with the artist's anyway, every few days."""
-    from app.models import ArtistProfileCheck, ArtistRef
 
     busy = await _busy(s, "artists")
     rows = (await s.execute(
@@ -939,7 +944,6 @@ async def _lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[int]
     alone took sung lines for adverts nearly every time. A text whose
     sources are not looked at yet waits for them: the look-through of the whole library queues it to be read in the
     background (`lyric_sources`); looked at once, until it changes. One proposal of a text: all its lines."""
-    from app.lyrics import parse
     from app.lyrics import service as lyrics_
 
     busy = await _busy(s, "lyrics", track_ids)
@@ -1060,10 +1064,7 @@ async def _uncensor(s: AsyncSession, budget: ai.Budget | None, track_ids: set[in
 
     The library's old texts that need their sources wait for them (`lyric_sources`, «Ждём данных»): a text the
     mask tells whole is put right at once. Sources are looked at once a week while the text stays as it is."""
-    from app.lyrics import parse
     from app.lyrics import service as lyrics_
-    from app.lyrics.providers import TITLES as SOURCES
-    from app.tidy import profanity
 
     busy = await _busy(s, "lyrics", track_ids)
     waiting = await kinds.lyrics_waiting(s, track_ids)
@@ -1228,7 +1229,6 @@ async def running(s: AsyncSession) -> bool:
 
 async def request(s: AsyncSession) -> bool:
     """Queue a look-through, unless one is queued or going. Returns whether one was queued."""
-    from app.jobs.queue import enqueue
 
     if await running(s):
         return False
@@ -1239,7 +1239,6 @@ async def request(s: AsyncSession) -> bool:
 async def run() -> dict[str, Any]:
     """Look through the library, each step in a transaction of its own; then do by itself what is sure in the
     areas trusted to (`autopilot.apply`). Returns the status written down."""
-    from app.models import TidyRun
     from app.tidy import autopilot, editions, progress, recordings, spotify_isrc
 
     async with session_scope() as s:
@@ -1279,7 +1278,5 @@ async def run() -> dict[str, Any]:
 
 @handler(JOB)
 async def handle_scan(job: Job) -> None:
-    from app.events import bus
-
     await run()
     bus.broadcast("tidy", {"kind": "checked"})

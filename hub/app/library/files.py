@@ -30,7 +30,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import TrackFile, TrackFileEvent, utcnow
+from app import playlists
+from app.config import get_settings
+from app.events import bus
+from app.library.layout import unique_path
+from app.models import Playlist, PlaylistItem, Track, TrackFile, TrackFileEvent, User, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -123,9 +127,6 @@ async def _check_recording(s: AsyncSession, track_id: int) -> None:
 
 
 def _trash_place(rel: str) -> Path:
-    from app.config import get_settings
-    from app.library.layout import unique_path
-
     dest = get_settings().trash_dir / datetime.now().strftime("%Y-%m-%d") / Path(*PurePosixPath(rel).parts)
     return unique_path(dest.parent, dest.name) if dest.exists() else dest
 
@@ -187,8 +188,6 @@ async def restore(s: AsyncSession, event: TrackFileEvent, *, why: str = "listene
     """A file of the trash folder (its «trashed» event) back into the library, beside the track's other files, as
     the main one. `FileGone`: the trash folder keeps it no more."""
     from app.library.importer import _move, library_abs, lock_library
-    from app.library.layout import unique_path
-    from app.models import Track
 
     src = kept(event)
     if src is None:
@@ -274,10 +273,7 @@ async def move_stars(s: AsyncSession) -> int:
     """The main files changed since Navidrome last scanned: a listener's ♥ on the track moves there from the old
     file's song to the new one's, once Navidrome has the new one (a change whose new song it has not got yet waits
     for the next scan). Returns how many changes were carried over."""
-    from app import playlists
     from app.auth import user_navidrome
-    from app.events import bus
-    from app.models import Playlist, PlaylistItem, User
 
     pending = list((await s.execute(select(TrackFileEvent).where(TrackFileEvent.star_from.is_not(None))
                                     .order_by(TrackFileEvent.id))).scalars())

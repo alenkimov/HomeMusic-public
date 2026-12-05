@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import integrations
+from app import integrations, playlists
 from app.api.schemas import (
     ImportActivityOut,
     ImportAuthIn,
@@ -25,6 +25,7 @@ from app.imports.schemas import ImportOut
 from app.imports.sources.base import SourceError
 from app.jobs.downloads import IN_WORK
 from app.jobs.queue import PermanentError, enqueue, notify
+from app.library.tracks import has_file
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, IntegrationConnection, Job, Track, User
 from app.schema import Schema
 
@@ -277,8 +278,6 @@ async def skip(item_id: int, user: User = Depends(current_user),
                s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Leave this row out (it is not moved). A track known by its name alone, which this row brought, leaves the
     playlist the row brought it into: there was nothing of it but its place there."""
-    from app import playlists
-    from app.library.tracks import has_file
 
     it, coll, _ = await _own_item(s, user, item_id)
     it.status = "skipped"

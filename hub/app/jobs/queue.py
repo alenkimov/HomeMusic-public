@@ -24,10 +24,12 @@ from sqlalchemy import event, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import activity, relay
 from app.config import get_settings
 from app.db import session_scope
 from app.models import Job, utcnow
 from app.net import Priority, _priority
+from app.outbound import set_purpose
 
 log = logging.getLogger(__name__)
 
@@ -83,7 +85,6 @@ async def enqueue(
 
 def notify() -> None:
     """Workers look for work now. Queued by the api process: the worker's are told (`app.relay`)."""
-    from app import relay
 
     if relay.role() == "api":
         return relay.send("jobs")
@@ -112,8 +113,6 @@ def _relayed_jobs(_msg: dict[str, Any]) -> None:
 
 
 def _register() -> None:
-    from app import relay
-
     relay.on("jobs")(_relayed_jobs)
 
 
@@ -136,7 +135,6 @@ def background_slots() -> int:
     """Workers background jobs may hold at once: all but one; while somebody listens (`app.activity`), no more than
     `LISTENING_BACKGROUND_SLOTS` — a transfer's downloads (each a source, a file, ffmpeg and fpcalc) then leave the
     home server's network and CPU to the listener. What runs is not stopped: the rest wait for a free one."""
-    from app import activity
 
     slots = max(1, get_settings().cfg.jobs.workers - 1)
     return min(slots, LISTENING_BACKGROUND_SLOTS) if activity.listening() else slots
@@ -263,7 +261,6 @@ async def _execute(job: Job) -> _Result:
     if fn is None:
         return _Result(error=f"no handler for {job.kind}")
     token = _priority.set(Priority(background=True)) if (job.priority or 0) < 0 else None
-    from app.outbound import set_purpose
 
     set_purpose(f"job {job.kind}")  # the journal of outside requests says what they were for
     try:

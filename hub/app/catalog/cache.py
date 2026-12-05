@@ -11,6 +11,8 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 
+from app import checks
+from app.catalog.models import CatalogNotFound
 from app.db import session_scope
 from app.models import CatalogCache, utcnow
 
@@ -81,8 +83,6 @@ async def cached(key: str, ttl_s: int, producer: Callable[[], Awaitable[Any]]) -
 async def produced(key: str, producer: Callable[[], Awaitable[Any]]) -> Any:
     """`producer()`, its result noted as the check of the record's catalog (`app.checks`). A record the catalog has
     not got is no failure of it."""
-    from app import checks
-    from app.catalog.models import CatalogNotFound
 
     check = checks.check_of_cache_key(key)
     if check is None:

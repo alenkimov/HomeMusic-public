@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 
 from app.catalog.yandex import yandex_client, yandex_track_row
 from app.catalog.ym import YandexError, short_id
+from app.errors import explain
 from app.imports.sources.base import AuthPending, SnapCollection, SnapItem, Snapshot, SourceError
 from app.net import make_client
 
@@ -276,8 +277,6 @@ async def fetch_snapshot(client: Any, owner: str | int | None, *, signed_in: boo
 
 
 def _unanswered(e: Any) -> str:
-    from app.errors import explain
-
     return str(explain(e, "yandex"))
 
 

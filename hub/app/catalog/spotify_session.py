@@ -22,7 +22,9 @@ from librespot.proto import Authentication_pb2 as authentication
 from librespot.proto import ExtensionKind_pb2 as extension
 from librespot.proto import Metadata_pb2 as metadata
 
+from app import outbound
 from app.catalog import spotify_collection_pb2
+from app.matching.normalize import clean_isrc
 from app.net import make_client
 
 PORT = 4381
@@ -101,7 +103,6 @@ async def _run(operation: str, payload: dict[str, Any], *, seconds: int = 25) ->
     import os
     import time
 
-    from app import outbound
 
     pid, proxy = outbound.proxy_url("spotify")
     env = {**os.environ, **({"HTTPS_PROXY": proxy, "HTTP_PROXY": proxy} if proxy else {})}
@@ -273,8 +274,6 @@ def _perform(session: Session, operation: str, payload: dict[str, Any]) -> dict[
         return {"credential": json.dumps(session.credentials()), **account}
     api = session.api()
     if operation == "recording_isrcs":
-        from app.matching.normalize import clean_isrc
-
         ids = payload["ids"]
         if not ids or len(ids) > _BATCH or any(not re.fullmatch(_ID, ident) for ident in ids):
             raise SessionError()

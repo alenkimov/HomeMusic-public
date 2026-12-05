@@ -21,6 +21,7 @@ from app.catalog.models import CatalogAlbum, CatalogCorrectionOut, CatalogTrack,
 from app.matching.normalize import clean_isrc, normalize_title, version_kind
 from app.models import CatalogCorrection, TrackCatalogRef, utcnow
 from app.providers.base import TrackQuery
+from app.tidy import ai
 
 log = logging.getLogger(__name__)
 Position = tuple[int, int]
@@ -123,7 +124,6 @@ async def _pick(s: AsyncSession, album: CatalogAlbum, pos: Position, hints: list
     specific = {label for kind, label in claims if label != kind}
     if len(kinds) != 1 or len(specific) != 1 or len({e.source for e, _ in hints} | {t.source for t in tagged}) < 2:
         return None
-    from app.tidy import ai
 
     if not ai.available():
         return None

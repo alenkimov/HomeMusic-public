@@ -21,10 +21,21 @@ from pydantic import Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import timings as t
+from app import version
 from app.api.schemas import QueuedOut
+from app.catalog import release_matches as rm
+from app.catalog.identity import recording_evidence
 from app.config import get_settings
 from app.db import get_session
+from app.identity.tracklists import TOLERANCE
+from app.jobs.queue import notify
+from app.library import artists
+from app.logging_setup import LOG_FILES, log_file
+from app.models import Album, Artist, Job, RecordingLikeness, TidyProposal, TidyRun, Track, TrackFile, User
 from app.schema import Schema
+from app.tidy import ai as tidy_ai
+from app.tidy import autopilot, kinds, scan
 
 log = logging.getLogger(__name__)
 
@@ -67,20 +78,7 @@ def _plain(v: Any) -> Any:
 async def status(s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
     """The Hub as it is: its version, what it is set to (the AI), its library, its queue of jobs and the latest of
     their failures, «Наведение порядка» (the look-throughs, what waits by kind, «Доверие»)."""
-    from app import version
     from app.ai.llm import configured
-    from app.models import (
-        Album,
-        Artist,
-        Job,
-        RecordingLikeness,
-        TidyProposal,
-        TidyRun,
-        Track,
-        TrackFile,
-    )
-    from app.tidy import ai as tidy_ai
-    from app.tidy import autopilot
 
     cfg = get_settings()
     alembic = (await s.execute(text("SELECT version_num FROM alembic_version"))).scalar_one_or_none()
@@ -155,7 +153,6 @@ async def logs(process: Literal["api", "worker", "all", "both"] = "both", lines:
     both, from `level` up, with `contains` in them, of the last `since_minutes` — the newest last."""
     import asyncio
 
-    from app.logging_setup import LOG_FILES, log_file
 
     cfg = get_settings()
     roles = {"both": ("api", "worker", "all"), "api": ("api",), "worker": ("worker",), "all": ("all",)}[process]
@@ -203,7 +200,6 @@ async def logs(process: Literal["api", "worker", "all", "both"] = "both", lines:
 async def timings(reset: bool = False, limit: int = Query(40, ge=1, le=200)) -> dict[str, Any]:
     """How long the Hub takes to answer what the app asks, by kind, the costliest all told first (`app/timings.py`);
     `reset`: told, then counted from now on."""
-    from app import timings as t
 
     out = t.report(limit)
     if reset:
@@ -214,8 +210,6 @@ async def timings(reset: bool = False, limit: int = Query(40, ge=1, le=200)) -> 
 @router.post("/tidy/scan")
 async def tidy_scan(s: AsyncSession = Depends(get_session, scope="function")) -> QueuedOut:
     """A look-through of «Наведение порядка» queued now (as «Проверить сейчас»)."""
-    from app.jobs.queue import notify
-    from app.tidy import scan
 
     queued = await scan.request(s)
     await s.commit()
@@ -224,8 +218,6 @@ async def tidy_scan(s: AsyncSession = Depends(get_session, scope="function")) ->
 
 
 async def _admin(s: AsyncSession):
-    from app.models import User
-
     user = (await s.execute(select(User).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()
     if user is None:
         raise HTTPException(409, "Нет администратора")
@@ -237,9 +229,6 @@ async def tidy_revert(proposal_id: int, reopen: bool = False,
                       s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
     """A proposal of «Наведение порядка» taken back (as «Откатить» in the journal), by the admin's hands; `reopen`:
     and asked again («Вернуть на рассмотрение»)."""
-    from app.jobs.queue import notify
-    from app.models import TidyProposal
-    from app.tidy import kinds
 
     p = await s.get(TidyProposal, proposal_id)
     if p is None:
@@ -259,8 +248,6 @@ async def tidy_revert(proposal_id: int, reopen: bool = False,
 @router.post("/tidy/revert-run/{run_id}")
 async def tidy_revert_run(run_id: int, s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
     """All a look-through did by itself taken back (as «Откатить всю проверку»)."""
-    from app.jobs.queue import notify
-    from app.tidy import autopilot
 
     user = await _admin(s)
     back, failed, after = await autopilot.revert_run(s, user, run_id)
@@ -277,11 +264,7 @@ async def releases_compare(a: str = Query(min_length=3), b: str = Query(min_leng
     (tracks fetched), what they say of themselves, every pair of their tracks, the covers, and each rule's answer."""
     import asyncio
 
-    from app.catalog import release_matches as rm
-    from app.catalog.identity import recording_evidence
     from app.catalog.release_records import get_album
-    from app.identity.tracklists import TOLERANCE
-    from app.library import artists
 
     left, right = await asyncio.gather(get_album(a), get_album(b))
     people = await artists.reader_of(s, [left, right])

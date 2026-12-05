@@ -29,11 +29,17 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.backup import drive, service
+from app.catalog.models import CatalogTrack
 from app.config import get_settings
-from app.db import get_database_url
+from app.db import get_database_url, session_scope
+from app.jobs.downloads import meta_from_catalog
 from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler
+from app.library import files as library_files
+from app.library.importer import album_reldir, library_abs
+from app.library.navidrome import NavidromeAdmin, NavidromeUserExists
 from app.models import Album, BackupFile, DownloadBatch, DownloadItem, Job, Track, TrackFile, User
-from app.security import encrypt
+from app.providers.base import TrackQuery
+from app.security import decrypt, encrypt
 
 log = logging.getLogger(__name__)
 
@@ -106,7 +112,6 @@ def load_dump(path: Path) -> None:
 async def put_back_files(s: AsyncSession, d: drive.Drive) -> tuple[int, int]:
     """The uploaded files and the covers set by hand, from the Drive to where the database says they are.
     Returns (put back, missing on the Drive)."""
-    from app.library.importer import album_reldir, library_abs
 
     done = missing = 0
     for b in (await s.execute(select(BackupFile))).scalars().all():
@@ -133,9 +138,6 @@ async def put_back_files(s: AsyncSession, d: drive.Drive) -> tuple[int, int]:
 async def queue_missing(s: AsyncSession) -> int:
     """The files the database names and the disk has not: their rows go, and the tracks left with no file are
     downloaded again — in the background, each for who brought it (else the first admin). Returns how many."""
-    from app.library import files as library_files
-    from app.library.importer import library_abs
-    from app.providers.base import TrackQuery
 
     admin = await s.scalar(select(User.id).where(User.is_admin).order_by(User.id).limit(1))
     gone: dict[int, int | None] = {}
@@ -169,8 +171,6 @@ async def queue_missing(s: AsyncSession) -> int:
 
 def _meta(t: Track) -> dict[str, Any]:
     """What the catalog said of the track, as a download wants it, and the track the file is for."""
-    from app.catalog.models import CatalogTrack
-    from app.jobs.downloads import meta_from_catalog
 
     meta: dict[str, Any] = {}
     if t.catalog:
@@ -184,9 +184,6 @@ def _meta(t: Track) -> dict[str, Any]:
 @handler(ACCOUNTS_JOB)
 async def handle_accounts(job: Job) -> None:
     """The listeners' Navidrome accounts, made again on a new Navidrome (one there is left as it is)."""
-    from app.db import session_scope
-    from app.library.navidrome import NavidromeAdmin, NavidromeUserExists
-    from app.security import decrypt
 
     async with session_scope() as s:
         users = [(u.nd_username, u.nd_password_enc) for u in (await s.execute(select(User))).scalars()]

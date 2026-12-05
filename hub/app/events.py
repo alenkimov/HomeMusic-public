@@ -8,6 +8,8 @@ import json
 from collections import defaultdict
 from typing import Any
 
+from app import relay
+
 
 class EventBus:
     def __init__(self) -> None:
@@ -24,8 +26,6 @@ class EventBus:
             self._subs.pop(user_id, None)
 
     def publish(self, user_id: int, event: str, data: dict[str, Any]) -> None:
-        from app import relay
-
         if relay.role() == "worker":
             return relay.send("event", user=user_id, event=event, data=data)
         self.deliver(user_id, event, data)
@@ -39,8 +39,6 @@ class EventBus:
                 pass  # slow client: drop, it will refetch state on reconnect
 
     def broadcast(self, event: str, data: dict[str, Any]) -> None:
-        from app import relay
-
         if relay.role() == "worker":
             return relay.send("event", user=None, event=event, data=data)
         for user_id in list(self._subs):
@@ -59,8 +57,6 @@ def _relayed(msg: dict[str, Any]) -> None:
 
 
 def _register() -> None:
-    from app import relay
-
     relay.on("event")(_relayed)
 
 

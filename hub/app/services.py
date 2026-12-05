@@ -5,8 +5,19 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from app.catalog.deezer import DeezerClient
+from app.catalog.hitmoz_catalog import HitmozCatalog
+from app.catalog.models import CatalogNotFound, split_ref
+from app.catalog.musicbrainz import MusicBrainzClient
+from app.catalog.spotify import SpotifyCatalog
+from app.checks import watch
 from app.config import get_settings
+from app.matching.normalize import is_russian_query
 from app.providers.base import Provider, TrackQuery
+from app.providers.hitmos_fm import HitmosFmProvider
+from app.providers.hitmoz import HitmozProvider
+from app.providers.reuploads import SoundcloudProvider, YtReuploadProvider
+from app.providers.ytdlp import YoutubeAccess, YtdlpProvider
 
 if TYPE_CHECKING:
     from app.catalog.deezer import DeezerClient
@@ -29,15 +40,6 @@ class Services:
         self.spotify: SpotifyCatalog | None = None
 
     def start(self) -> None:
-        from app.catalog.deezer import DeezerClient
-        from app.catalog.hitmoz_catalog import HitmozCatalog
-        from app.catalog.musicbrainz import MusicBrainzClient
-        from app.catalog.spotify import SpotifyCatalog
-        from app.providers.hitmos_fm import HitmosFmProvider
-        from app.providers.hitmoz import HitmozProvider
-        from app.providers.reuploads import SoundcloudProvider, YtReuploadProvider
-        from app.providers.ytdlp import YoutubeAccess, YtdlpProvider
-
         cfg = get_settings().cfg
         hitmoz = HitmozProvider(cfg.hitmoz)
         youtube = YoutubeAccess(cfg.ytdlp)
@@ -52,7 +54,6 @@ class Services:
             from app.providers.yandex import YandexProvider
 
             self.providers["yandex"] = YandexProvider()  # finds nothing without an account with Plus
-        from app.checks import watch
 
         # each search, download and opening of a file is a check of its source (`app.checks`)
         self.providers = {name: watch(p) for name, p in self.providers.items()}
@@ -82,8 +83,6 @@ class Services:
     # --- a record of a catalog, read from the catalog it is of (`CatalogNotFound`: no such record, or catalog) ---
 
     async def artist_page(self, ref: str) -> ArtistPage:
-        from app.catalog.models import CatalogNotFound, split_ref
-
         src, id_ = split_ref(ref)
         if src == "dz" and self.deezer is not None:
             return await self.deezer.get_artist_page(id_)
@@ -97,7 +96,6 @@ class Services:
 
     async def album(self, ref: str, *, credited: bool = False) -> CatalogAlbum:
         """`credited`: with everyone credited on each track (Deezer says so only track by track)."""
-        from app.catalog.models import CatalogNotFound, split_ref
 
         src, id_ = split_ref(ref)
         if src == "dz" and self.deezer is not None:
@@ -111,8 +109,6 @@ class Services:
         raise CatalogNotFound(ref)
 
     async def track(self, ref: str) -> CatalogTrack:
-        from app.catalog.models import CatalogNotFound, split_ref
-
         src, id_ = split_ref(ref)
         if src == "dz" and self.deezer is not None:
             return await self.deezer.get_track(id_)
@@ -126,8 +122,6 @@ class Services:
         raise CatalogNotFound(ref)
 
     def provider_order(self, q: TrackQuery, *, for_download: bool = False) -> list[Provider]:
-        from app.matching.normalize import is_russian_query
-
         sources = get_settings().cfg.sources
         names = sources.ru if is_russian_query(q) else sources.default
         if sources.yandex_first and "yandex" not in names:

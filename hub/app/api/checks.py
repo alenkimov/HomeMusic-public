@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import checks
 from app.auth import admin_user
+from app.checks.probes import request
 from app.config import get_settings
 from app.db import get_session
+from app.jobs.queue import notify
 from app.models import AppSetting, ServiceShape, User, utcnow
 from app.schema import Schema
 
@@ -158,8 +160,6 @@ async def get_checks(_: User = Depends(admin_user), s: AsyncSession = Depends(ge
 @router.post("/run", response_model=ServiceChecksOut)
 async def run_now(_: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
     """«Проверить сейчас»: every check asked anew, in the worker (a minute or three)."""
-    from app.checks.probes import request
-    from app.jobs.queue import notify
 
     if await request(s, force=True):
         await s.commit()

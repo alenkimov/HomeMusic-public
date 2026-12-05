@@ -21,9 +21,12 @@ from spotapi.models.catalogue.artist_details import ArtistDetails
 from spotapi.models.catalogue.playlist_track import PlaylistTrack
 from spotapi.models.catalogue.track import Track as SearchTrack
 
-from app.catalog.cache import cache_get, cache_set, cached
+from app.catalog import spotify_genres
+from app.catalog.cache import cache_get, cache_set, cached, produced
+from app.catalog.cache import fresh as read_anew
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogPlaylist, CatalogTrack, SearchResults
 from app.integrations import shared_search_credential
+from app.outbound import RoutingTransport
 
 log = logging.getLogger(__name__)
 ID = re.compile(r"[A-Za-z0-9]{22}")
@@ -70,7 +73,6 @@ def is_short(value: str) -> bool:
 async def expand(value: str) -> tuple[str, str] | None:
     if found := resource(value):
         return found
-    from app.outbound import RoutingTransport
 
     async with httpx.AsyncClient(timeout=6, transport=RoutingTransport()) as client:
         for _ in range(4):
@@ -345,9 +347,6 @@ class SpotifyCatalog:
                            fresh: bool = False) -> dict:
         """Share one read per resource; cancelling a caller does not cancel the shared work."""
         async def load() -> tuple[dict, bool]:
-            from app.catalog.cache import fresh as read_anew
-            from app.catalog.cache import produced
-
             if not fresh and not read_anew.get() and (hit := await cache_get(key)) is not None:
                 return hit, False
             result = await produced(key, read)
@@ -500,8 +499,6 @@ class SpotifyCatalog:
         return CatalogTrack.model_validate(await self._cached_read(f"sp:track:{id_}", TRACK_TTL_S, read))
 
     async def track_genres(self, ids: list[str]) -> dict[str, list[str]]:
-        from app.catalog import spotify_genres
-
         ids = [id_ for id_ in dict.fromkeys(ids) if ID.fullmatch(id_)]
         if not ids:
             return {}

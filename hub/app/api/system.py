@@ -14,9 +14,10 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import HealthOut, HealthProvidersOut, HitmozHealthOut, OkOut
-from app.auth import admin_user, current_user
+from app.auth import COOKIE, admin_user, current_user
 from app.config import get_settings
 from app.db import get_session
+from app.housekeeping import smoke_test_providers
 from app.library.navidrome import admin_client
 from app.models import User
 from app.schema import Schema
@@ -69,8 +70,6 @@ async def healthz():
 
 @router.get("/api/system/health", response_model=HealthOut)
 async def health(user: User = Depends(admin_user)):
-    from app.housekeeping import smoke_test_providers
-
     providers = HealthProvidersOut()
     hitmoz = svc.providers.get("hitmoz")
     if hitmoz is not None and hasattr(hitmoz, "health"):
@@ -86,7 +85,6 @@ async def health(user: User = Depends(admin_user)):
 @router.post("/share-target", response_class=RedirectResponse)
 async def share_target(request: Request, s: AsyncSession = Depends(get_session, scope="function")):
     """Fallback when the service worker did not intercept the share (e.g. first launch before SW install)."""
-    from app.auth import COOKIE
 
     if not request.cookies.get(COOKIE):
         return RedirectResponse("/#/login?next=share", status_code=303)

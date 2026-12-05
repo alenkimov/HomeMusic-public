@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
 from app.models import Import, IntegrationConnection, IntegrationCredential, utcnow
+from app.outbound import use_account
 from app.security import decrypt, encrypt
 
 SHAREABLE = frozenset({"yandex", "spotify"})
@@ -14,7 +15,6 @@ SHAREABLE = frozenset({"yandex", "spotify"})
 async def credential(s: AsyncSession, connection_id: int) -> str | None:
     """The account's secret. The requests that follow in this task are made with it (`app.outbound.use_account`):
     they go through its proxy and are journaled as its."""
-    from app.outbound import use_account
 
     row = await s.get(IntegrationCredential, connection_id)
     if row is not None:

@@ -7,6 +7,8 @@ from sqlalchemy import func, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import playlists
+from app.catalog.models import CatalogTrack
 from app.catalog.schemas import TrackOut
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, TrackApart, utcnow
 
@@ -68,8 +70,6 @@ async def unacknowledge(s: AsyncSession, item_ids: list[int]) -> None:
 
 async def separate(s: AsyncSession, user_id: int, item_id: int, old_id: int) -> int | None:
     """Keep the original import entry and the mistaken library track as separate recordings."""
-    from app import playlists
-    from app.catalog.models import CatalogTrack
     from app.favorites import project_liked
     from app.imports.core import PLAYLIST_UPDATE_LOCK, enqueue_once
     from app.imports.resolve import Resolution, _remember, track_query

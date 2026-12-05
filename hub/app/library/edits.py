@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library import album_names, editor, tagger
 from app.library.artwork import album_cover_url
+from app.library.credits import line_of, main_count
 from app.library.files import main_of
 from app.library.importer import library_abs
 from app.models import Album, AlbumArtist, Artist, Edit, Track, TrackArtist, TrackCover, User, utcnow
@@ -210,7 +211,6 @@ async def artists_of_album(s: AsyncSession, album: Album) -> list[Artist]:
 
 async def artists_of_track(s: AsyncSession, track: Track) -> tuple[list[Artist], list[Artist]]:
     """Its artists and its guests (those after «feat.» in its line)."""
-    from app.library.credits import main_count
 
     rows = list((await s.execute(select(Artist).join(TrackArtist, TrackArtist.artist_id == Artist.id)
                                  .where(TrackArtist.track_id == track.id).order_by(TrackArtist.position))).scalars().all())
@@ -237,7 +237,6 @@ async def picked(s: AsyncSession, picks: list[dict[str, Any]]) -> list[Artist]:
 async def set_track_artists(s: AsyncSession, user: User, track: Track, main: list[Artist], feat: list[Artist]) -> bool:
     """Say who the track is by, its guests after; its line and its files follow. Returns whether anything changed."""
     from app.library import artists
-    from app.library.credits import line_of
 
     feat = [a for a in feat if a.id not in {m.id for m in main}]
     line = line_of([a.name for a in main], [a.name for a in feat])

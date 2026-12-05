@@ -17,10 +17,12 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import registry
+from app.catalog.cache import cache_get, cache_set
 from app.catalog.credits import names as credit_names
 from app.catalog.credits import preferred as preferred_credits
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
+from app.covers import allowed, fetch_cover, kept_path
 from app.identity import names
 from app.identity.recordings import ROUNDING_S
 from app.identity.tracklists import TOLERANCE
@@ -206,8 +208,6 @@ COVER_TTL_S = 180 * 86400  # a catalog's picture at one address does not change
 async def _cover(album: CatalogAlbum) -> bytes | None:
     """The release's cover as covers are compared (`pixels`), kept by its address: a pair of releases is compared at
     every look at an artist's page, the picture is fetched once."""
-    from app.catalog.cache import cache_get, cache_set
-    from app.covers import allowed, fetch_cover
 
     url = album.cover_small_url or album.cover_url or ""
     if not allowed(url):
@@ -224,9 +224,6 @@ async def _cover(album: CatalogAlbum) -> bytes | None:
 
 
 async def _kept_cover(album: CatalogAlbum) -> bytes | None:
-    from app.catalog.cache import cache_get
-    from app.covers import allowed, kept_path
-
     for url in dict.fromkeys((album.cover_small_url, album.cover_url)):
         if not url or not allowed(url):
             continue

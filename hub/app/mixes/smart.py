@@ -31,6 +31,7 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from app import listen
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
@@ -39,7 +40,9 @@ from app.mixes import build, embedder, smart_order, wave
 from app.mixes.resolve import library_track
 from app.mixes.taste import TasteTrack, artist_key, build_profile
 from app.mixes.taste_math import V2Profile
+from app.mixes.taste_select import prepare
 from app.models import CatalogCache, PlayEvent, SmartHidden, SmartItem, SmartSession, Track, User, utcnow
+from app.plays import record_events
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -405,8 +408,6 @@ async def _save_items(rt: SmartRuntime, picked: list[tuple[int, build.Cand, floa
 
 
 async def _hand_out(rt: SmartRuntime, slots: list[int]) -> list[tuple[int, build.Cand]]:
-    from app import listen
-
     picked = await _fill(rt, slots)
     await _save(rt.sid, rt)
     await _save_items(rt, picked)
@@ -475,7 +476,6 @@ async def start(user: User, context: str, songs: list[str], current: str | None,
     async with session_scope() as s:
         profile = await build_profile(s, user, model=cfg.taste_model)
     if isinstance(profile, V2Profile):
-        from app.mixes.taste_select import prepare
         await prepare(profile)
     sid = uuid.uuid4().hex[:16]
     state = wave.State(taste_model=cfg.taste_model)
@@ -506,7 +506,6 @@ async def start(user: User, context: str, songs: list[str], current: str | None,
 async def record(rt: SmartRuntime, raw: list[Any]):
     """The events into the history; one about a recommendation of this session gets the context `smart:<id>` (also
     when the client stored it already under another). Returns what `record_events` says and the stored rows."""
-    from app.plays import record_events
 
     st = rt.state
     refs = {c.track.ref for c in st.out.values()} | {x.ref for x in st.played}

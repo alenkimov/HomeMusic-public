@@ -12,6 +12,8 @@ from collections import deque
 
 import httpx
 
+from app.outbound import RoutingTransport
+
 log = logging.getLogger(__name__)
 
 DEFAULT_UA = (
@@ -161,7 +163,6 @@ def make_client(
 ) -> httpx.AsyncClient:
     """AsyncClient with HTTP/2 and redirects; each request goes through the proxy set for its service or account,
     and into the journal (`app.outbound.RoutingTransport`)."""
-    from app.outbound import RoutingTransport
 
     h = {"User-Agent": DEFAULT_UA}
     h.update(headers or {})

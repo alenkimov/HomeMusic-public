@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import stats
 from app.config import get_settings
+from app.library.cards import tracks_out
 from app.library.schemas import NdSongOut
 from app.models import ListenHistory, PlayEvent, Playlist, TagSelection, Track
 from app.schema import Schema
@@ -132,8 +133,6 @@ class HistoryOut(Schema):
 
 
 async def page(s: AsyncSession, user: Any, *, offset: int, limit: int, show: str, q: str) -> HistoryOut:
-    from app.library.cards import tracks_out
-
     plays, lib = await entries(s, user.id, show=show, q=q)
     part = plays[offset:offset + limit]
     known = await places(s, user.id, part)

@@ -38,12 +38,15 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import select
 from starlette.background import BackgroundTask
 
-from app import guard, listen
+from app import guard, listen, playlists
+from app.api.downloads import create_batch
+from app.api.schemas import DownloadIn
 from app.catalog import lookup
 from app.catalog.identity import same_recording
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
+from app.jobs.queue import notify
 from app.library.owned import annotate_albums, annotate_tracks
 from app.models import ND_USERNAME_KEY, User, nd_username_key
 from app.net import make_client
@@ -435,10 +438,6 @@ async def _cover(kind: str, ref: str, params: list[tuple[str, str]]) -> Response
 
 async def _keep(refs: list[str], albums: list[str], user: User) -> None:
     """♥ of the catalog's: «Любимое» gets the songs and they are downloaded; an album is downloaded whole."""
-    from app import playlists
-    from app.api.downloads import create_batch
-    from app.api.schemas import DownloadIn
-    from app.jobs.queue import notify
 
     async with session_scope() as s:
         user = await s.get(User, user.id)

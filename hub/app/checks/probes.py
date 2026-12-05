@@ -21,8 +21,19 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, func, select
 
 from app import checks
-from app.jobs.queue import handler
+from app.catalog.cache import fresh
+from app.catalog.itunes import BASE
+from app.config import get_settings
+from app.db import session_scope
+from app.jobs.queue import enqueue, handler, notify
+from app.listenbrainz import API
+from app.lyrics import translate
+from app.mixes.sources import lastfm_artist_tags
 from app.models import AppSetting, Job, ServiceCheck, utcnow
+from app.net import make_client
+from app.outbound import purpose
+from app.providers.base import TrackQuery
+from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +60,6 @@ class Recorder:
         if check not in self.todo or check in self.done:
             return
         self.done.add(check)
-        from app.db import session_scope
 
         elapsed = int((time.monotonic() - t0) * 1000) if t0 is not None else None
         async with session_scope() as s:
@@ -103,9 +113,6 @@ async def _audio(inner: Any, c: Any) -> tuple[int, str]:
 
 def _provider(name: str, prefix: str) -> Callable[[Recorder], Awaitable[None]]:
     async def probe(rec: Recorder) -> None:
-        from app.providers.base import TrackQuery
-        from app.services import svc
-
         source = svc.providers.get(name)
         inner = getattr(source, "inner", source)
         t0 = time.monotonic()
@@ -148,8 +155,6 @@ def _provider(name: str, prefix: str) -> Callable[[Recorder], Awaitable[None]]:
 
 
 async def _pot(rec: Recorder) -> None:
-    from app.net import make_client
-
     base = os.environ.get("YTDLP_POT_BASE_URL", "").rstrip("/")
     t0 = time.monotonic()
     try:
@@ -165,8 +170,6 @@ _reference: dict[str, Any] = {}  # the known song as a catalog told it: the lyri
 
 def _catalog(service: str) -> Callable[[Recorder], Awaitable[None]]:
     async def probe(rec: Recorder) -> None:
-        from app.services import svc
-
         t0 = time.monotonic()
         try:
             if service == "deezer":
@@ -211,8 +214,6 @@ def _catalog(service: str) -> Callable[[Recorder], Awaitable[None]]:
 
 
 async def _musicbrainz(rec: Recorder) -> None:
-    from app.services import svc
-
     t0 = time.monotonic()
     try:
         found = await svc.musicbrainz.search_recordings(REF_ARTIST, REF_TITLE)
@@ -222,8 +223,6 @@ async def _musicbrainz(rec: Recorder) -> None:
 
 
 async def _lastfm(rec: Recorder) -> None:
-    from app.mixes.sources import lastfm_artist_tags
-
     t0 = time.monotonic()
     try:
         tags = await lastfm_artist_tags(REF_ARTIST)
@@ -260,9 +259,6 @@ async def _lyrics(rec: Recorder) -> None:
 
 
 async def _itunes(rec: Recorder) -> None:
-    from app.catalog.itunes import BASE
-    from app.net import make_client
-
     t0 = time.monotonic()
     try:
         async with make_client(timeout=15) as c:
@@ -283,9 +279,6 @@ async def _itunes(rec: Recorder) -> None:
 
 
 async def _listenbrainz(rec: Recorder) -> None:
-    from app.listenbrainz import API
-    from app.net import make_client
-
     t0 = time.monotonic()
     try:
         async with make_client(timeout=20) as c:
@@ -299,8 +292,6 @@ async def _listenbrainz(rec: Recorder) -> None:
 
 
 async def _translate(rec: Recorder) -> None:
-    from app.lyrics import translate
-
     for check, ask in (("translate.google", lambda: translate.google(["Группа крови на рукаве"], "en")),
                        ("translate.mymemory", lambda: translate.mymemory(["Группа крови на рукаве"], "en", "ru"))):
         if check not in rec.todo:
@@ -350,8 +341,6 @@ GROUPS: tuple[tuple[tuple[str, ...], Callable[[Recorder], Awaitable[None]]], ...
 
 async def unavailable() -> dict[str, str]:
     """The checks of what the Hub has no use of here, and why («не подключён»)."""
-    from app.config import get_settings
-    from app.services import svc
 
     off: dict[str, str] = {}
 
@@ -398,9 +387,6 @@ async def unavailable() -> dict[str, str]:
 
 async def run(force: bool = False) -> dict[str, Any]:
     """Ask what the day did not show working (everything, `force`). Returns the status written down."""
-    from app.catalog.cache import fresh
-    from app.db import session_scope
-    from app.outbound import purpose
 
     started = utcnow()
     t0 = time.monotonic()
@@ -451,7 +437,6 @@ async def running(s: Any) -> bool:
 
 async def request(s: Any, *, force: bool = True) -> bool:
     """Queue a run, unless one is queued or going."""
-    from app.jobs.queue import enqueue
 
     if await running(s):
         return False
@@ -477,9 +462,6 @@ async def loop() -> None:
     """The worker: every night at `HOUR`, a run of what the day did not show."""
     from datetime import UTC
 
-    from app.config import get_settings
-    from app.db import session_scope
-    from app.jobs.queue import notify
 
     zone = ZoneInfo(get_settings().timezone)
     while True:

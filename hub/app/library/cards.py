@@ -25,11 +25,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
 from app.catalog.models import CATALOGS
+from app.db import session_scope
 from app.events import bus
 from app.library import artists as artist_names
+from app.library import songs as library_songs
 from app.library.owned import put_right, with_cover_fallbacks, with_files
 from app.library.schemas import NdSongOut
-from app.models import Track, User
+from app.models import CatalogCache, ImportItem, Track, TrackCard, TrackFile, User, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -64,9 +66,7 @@ async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     Lists of Navidrome songs normally read persisted cards through `of_songs`."""
     from datetime import datetime
 
-    from app.library.schemas import NdSongOut
     from app.mixes.resolve import library_track
-    from app.models import Track, TrackFile
 
     ids = [x["id"] for x in songs if x.get("id")]
     rows: dict[str, Track] = {}
@@ -118,8 +118,6 @@ async def of_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     order: the kept card of the Hub's track of each, drawn here only where the Hub has no track of the song (a file
     put into the library by hand) or its card is of another file of the track."""
 
-    from app.library.schemas import NdSongOut
-    from app.models import TrackFile
 
     ids = [x["id"] for x in songs if x.get("id")]
     owner: dict[str, int] = {}
@@ -136,9 +134,7 @@ async def of_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
 async def draw(s: AsyncSession, rows: list[Track], *, songs: dict[str, dict] | None = None) -> list[NdSongOut]:
     """Tracks as a list shows them, in their order: one with a file as Navidrome's song of it (`songs`: Navidrome's
     songs by id, else its kept index), one without as the catalog's."""
-    from app.library import songs as library_songs
     from app.library.owned import with_recording_availability
-    from app.models import ImportItem
 
     index: dict[str, dict] = songs if songs is not None else {}
     if songs is None and any(t.nd_song_id for t in rows):
@@ -191,10 +187,8 @@ async def build(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
     from sqlalchemy.dialects.postgresql import insert
 
     from app.library import artists as artist_names
-    from app.library import songs as library_songs
     from app.library.owned import _track_variants
     from app.listen import _key as check_key
-    from app.models import CatalogCache, TrackCard, utcnow
 
     out: dict[int, dict] = {}
     changed: list[int] = []
@@ -281,7 +275,6 @@ async def read(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
     """The cards of these tracks by track: the kept ones, and those missing, marked stale or run out drawn now."""
     from sqlalchemy import or_
 
-    from app.models import TrackCard, utcnow
 
     ids = list(dict.fromkeys(i for i in track_ids if i))
     out: dict[int, dict] = {}
@@ -301,7 +294,6 @@ async def ensure(s: AsyncSession, track_ids: list[int]) -> None:
     are not read — a list that the database draws from them, `list_json`, needs them there, not here)."""
     from sqlalchemy import or_
 
-    from app.models import TrackCard, utcnow
 
     ids = list(dict.fromkeys(i for i in track_ids if i))
     fresh: set[int] = set()
@@ -404,9 +396,6 @@ async def _compare_songs() -> int:
     global _compared_at
     from sqlalchemy import update
 
-    from app.db import session_scope
-    from app.library import songs as library_songs
-    from app.models import TrackCard, TrackFile
 
     index = await library_songs.index()
     if library_songs.loaded_at() == _compared_at:
@@ -431,8 +420,6 @@ async def refresh_some(limit: int = BATCH) -> int:
     """Draw some of the cards that are stale, run out or missing; returns how many."""
     from sqlalchemy import or_
 
-    from app.db import session_scope
-    from app.models import TrackCard, utcnow
 
     async with session_scope() as s:
         due = list((await s.execute(select(TrackCard.track_id).where(

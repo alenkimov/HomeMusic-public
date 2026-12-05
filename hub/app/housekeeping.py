@@ -10,8 +10,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from app.accounts import purge_email_codes
+from app.catalog.cache import cache_purge_expired
 from app.config import get_settings
 from app.db import get_database_url
+from app.library.editor import purge_trash
+from app.library.uploads import purge_stale
+from app.providers.base import TrackQuery
+from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -44,8 +50,6 @@ def backup_hub_db() -> Path:
 
 async def smoke_test_providers() -> dict[str, str]:
     """Search a well-known track on every provider; a parser that returns nothing means the layout changed."""
-    from app.providers.base import TrackQuery
-    from app.services import svc
 
     q = TrackQuery(artist="Кино", title="Группа крови")
     out: dict[str, str] = {}
@@ -61,11 +65,6 @@ async def smoke_test_providers() -> dict[str, str]:
 
 
 async def run_daily() -> None:
-    from app.accounts import purge_email_codes
-    from app.catalog.cache import cache_purge_expired
-    from app.library.editor import purge_trash
-    from app.library.uploads import purge_stale
-
     cfg = get_settings().cfg
     try:
         path = await asyncio.to_thread(backup_hub_db)

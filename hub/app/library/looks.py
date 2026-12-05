@@ -28,8 +28,21 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CatalogArtist, split_ref
+from app.covers import fetch_cover
 from app.library import artists
-from app.models import Album, AlbumArtist, Artist, ArtistLook, ArtistName, Edit, Track, TrackArtist, utcnow
+from app.models import (
+    Album,
+    AlbumArtist,
+    Artist,
+    ArtistLook,
+    ArtistName,
+    ArtistRef,
+    CatalogCache,
+    Edit,
+    Track,
+    TrackArtist,
+    utcnow,
+)
 
 PHOTO_PX = 640  # a round photo is small wherever it is shown
 FOUND_FOR_S = 3600  # a wide picture found for a spelling is kept in memory this long, for the window that offers it
@@ -60,7 +73,6 @@ async def profile_card(ref: str | None) -> CatalogArtist | None:
 
 async def spotify_photos(s: AsyncSession) -> dict[str, str]:
     """Cover fallbacks for library lists from profiles already linked and read."""
-    from app.models import ArtistName, ArtistRef, CatalogCache
 
     rows = await s.execute(
         select(ArtistName.key, CatalogCache.payload_json)
@@ -243,8 +255,6 @@ async def choose_banner(s: AsyncSession, user_id: int | None, artist: Artist, ch
 
     spotify_banner = None
     if choice and choice.startswith("profile:"):
-        from app.covers import fetch_cover
-
         ref = choice.partition(":")[2]
         a = await profile_card(ref) if ref.startswith("sp:") and ref in await artists.profiles(s, artist.id) else None
         if a is None or not a.banner_url or not (spotify_banner := await fetch_cover(a.banner_url, max_bytes=8_000_000)):

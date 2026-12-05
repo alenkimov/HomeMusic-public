@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from app.catalog.cache import cached
+from app.catalog.ym import YandexMusic
 from app.config import get_settings
 from app.matching.normalize import has_cyrillic, is_russian_query
 from app.matching.score import score
@@ -59,7 +60,6 @@ def latin_to_cyrillic(s: str) -> str:
 def yandex_client(token: str | None = None, connection_id: int | None = None) -> Any:
     """Yandex Music without signing in, or signed in with a user's token (`app.catalog.ym`): asynchronous, through
     the proxy of that account or of Yandex and into the journal (`app.outbound`)."""
-    from app.catalog.ym import YandexMusic
 
     return YandexMusic(token, connection_id)
 

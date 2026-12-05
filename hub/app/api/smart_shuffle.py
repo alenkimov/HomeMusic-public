@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.downloads import create_batch
 from app.api.schemas import (
     DownloadIn,
     OkOut,
@@ -19,6 +20,7 @@ from app.api.schemas import (
 from app.api.wave import track_outs
 from app.auth import current_user, user_navidrome
 from app.db import get_session
+from app.jobs.queue import notify
 from app.mixes import smart
 from app.models import User
 
@@ -76,8 +78,6 @@ async def add(session_id: str, body: SmartTrackIn, user: User = Depends(current_
               s: AsyncSession = Depends(get_session, scope="function")):
     """«+»: put the recommendation in the playlist (not in the library yet: download it, then put it in). In
     «Любимое» the client likes the track itself (its own ♥ path); the Hub only notes it."""
-    from app.api.downloads import create_batch
-    from app.jobs.queue import notify
 
     try:
         item, playlist_id = await smart.accept(user, session_id, body.ref, body.nd_song_id)

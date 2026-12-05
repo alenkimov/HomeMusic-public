@@ -35,6 +35,13 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
 
+from app import relay
+from app.config import get_settings
+from app.db import session_scope
+from app.models import IntegrationConnection, OutboundRequest, Proxy, ServiceProxy, utcnow
+from app.relay import role
+from app.security import decrypt
+
 log = logging.getLogger(__name__)
 
 FLUSH_S = 3.0
@@ -76,8 +83,6 @@ _SECRET_NAMES = ("token", "key", "secret", "password", "sign", "signature", "aut
 
 
 def _ai_host() -> str:
-    from app.config import get_settings
-
     return (urlsplit(get_settings().llm_base_url).hostname or "").lower()
 
 
@@ -196,9 +201,6 @@ async def refresh() -> None:
     global _set, _refreshed_at
     from sqlalchemy import select
 
-    from app.db import session_scope
-    from app.models import IntegrationConnection, Proxy, ServiceProxy
-    from app.security import decrypt
 
     async with session_scope() as s:
         proxies = list(await s.scalars(select(Proxy)))
@@ -219,7 +221,6 @@ async def refresh() -> None:
 
 def changed() -> None:
     """Something was set: read anew here, and in the other process."""
-    from app import relay
 
     relay.send("proxies")
     _later(refresh())
@@ -242,8 +243,6 @@ def record(*, service: str, method: str, host: str, path: str, elapsed_s: float,
            error: str | None = None, size: int | None = None, proxy_id: int | None = None,
            auth: str | None = None, connection_id: int | None = None) -> None:
     """One request into the journal (written with the next batch). Thread-safe: `requests` calls it from threads."""
-    from app.models import utcnow
-    from app.relay import role
 
     cid = connection_id if connection_id is not None else _account.get()
     now = utcnow()
@@ -386,8 +385,6 @@ async def flush() -> int:
         rows.append(_buffer.popleft())
     from sqlalchemy import insert
 
-    from app.db import session_scope
-    from app.models import OutboundRequest
 
     try:
         async with session_scope() as s:
@@ -401,8 +398,6 @@ async def flush() -> int:
 async def sweep() -> int:
     from sqlalchemy import text
 
-    from app.db import session_scope
-    from app.models import utcnow
 
     async with session_scope() as s:
         r = await s.execute(text("DELETE FROM outbound_requests WHERE started_at < :old"),
@@ -453,8 +448,6 @@ def _relayed(msg: dict[str, Any]) -> None:
 
 
 def _register() -> None:
-    from app import relay
-
     relay.on("proxies")(_relayed)
 
 

@@ -18,6 +18,7 @@ from app import integrations
 from app.catalog.cache import cache_get, cache_set, cached
 from app.config import get_settings
 from app.db import session_scope
+from app.matching.score import score
 from app.net import RETRY_STATUSES, RateLimiter, make_client, request_with_backoff
 from app.providers.ytdlp import (
     YTM_API_URL,
@@ -114,7 +115,6 @@ async def _ytm_video_id(c: httpx.AsyncClient, artist: str, title: str) -> str | 
         "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": version, "hl": "en"}},
         "query": f"{artist} - {title}", "params": YTM_SONGS_PARAMS})
     r.raise_for_status()
-    from app.matching.score import score
 
     best: tuple[float, str | None] = (0.0, None)
     for item in _ytm_items(r.json().get("contents") or {})[:5]:
@@ -268,7 +268,6 @@ def _yandex_rows(tracks: Any) -> list[Hit]:
 
 async def _yandex_find(artist: str, title: str, duration_s: int | None) -> str | None:
     from app.catalog.yandex import yandex_client
-    from app.matching.score import score
 
     res = await yandex_client().search(f"{artist} {title}", type_="track")
     tracks = res.tracks.results[:5] if res is not None and res.tracks is not None else []

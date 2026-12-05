@@ -12,14 +12,16 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import covers
+from app import artist_pages, covers
 from app.api.library import _after_edit, read_cover_upload, save_album_cover
+from app.api.medialib import _in_catalog
 from app.api.progress import progress_stream
-from app.api.schemas import AlbumEditionIn, AlbumEditionOut, LibAlbumOut, NamesakeIn, NamesakeOut
+from app.api.schemas import AlbumEditionIn, AlbumEditionOut, AlbumEditionTrackOut, LibAlbumOut, NamesakeIn, NamesakeOut
 from app.auth import current_user
 from app.catalog import (
     artist_page,
     banners,
+    corrections,
     discographies,
     namesakes,
     profiles,
@@ -39,7 +41,8 @@ from app.catalog.models import (
 from app.catalog.schemas import AlbumOut, ArtistPageOut, DiscographyOut, ServiceLinkOut
 from app.db import get_session, session_scope
 from app.errors import http_error
-from app.library import tagger
+from app.library import artists, looks, tagger
+from app.library.artists import reader_of
 from app.library.artwork import album_cover_url
 from app.library.importer import get_or_create_album, lock_library
 from app.library.owned import annotate_albums
@@ -108,8 +111,6 @@ async def _artist_response(s: AsyncSession, ref: str, user_id: int,
                            progress: SourceProgress | None = None) -> ArtistPageOut:
     """The page kept (`app.artist_pages`) at once — brought up to date behind it when it is old; the first one is
     put together here, of the records known, and completed by the warming."""
-    from app import artist_pages
-    from app.library import artists
 
     ident = numeric_id(ref)
     who = await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
@@ -138,7 +139,6 @@ class WarmIn(Schema):
 @router.post("/artists/warm", status_code=204)
 async def warm_artists(body: WarmIn, user: User = Depends(current_user)) -> Response:
     """These artists' pages are likely to be opened soon (of what plays now and next): put together beforehand."""
-    from app import artist_pages
 
     artist_pages.ask([r for r in body.refs if 0 < len(r) <= 64])
     return Response(status_code=204)
@@ -163,8 +163,6 @@ class PictureOut(Schema):
 @router.get("/artist/{ref}/photo")
 async def artist_photo(ref: str, user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")) -> PictureOut:
-    from app.library import artists, looks
-
     ident = numeric_id(ref)
     who = await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
     name = who.name if who else None
@@ -266,8 +264,6 @@ async def artist_named(name: str, user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")) -> ArtistNamedOut:
     """The catalog's artist of this very name — where only a name is known (a track playing from a list that does
     not say who its artists are). `ref` null: the catalog has nobody called so."""
-    from app.api.medialib import _in_catalog
-    from app.library import artists
 
     local = await artists.holder(s, name)
     return ArtistNamedOut(ref=str(local.id) if local else await _in_catalog(name))
@@ -372,9 +368,6 @@ async def _album_response(s: AsyncSession, ref: str, user_id: int,
 @router.get("/album/{ref}/editions", response_model=list[AlbumEditionOut])
 async def album_editions(ref: str, compare_with: int | None = None, user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
-    from app.api.schemas import AlbumEditionTrackOut
-    from app.catalog import corrections
-
     row = await registry.by_address(s, ref)
     root = await registry.primary(s, row) if row else await release_editions.registered_edition(s, ref, user.id)
     members = await registry.editions(s, root)
@@ -385,7 +378,6 @@ async def album_editions(ref: str, compare_with: int | None = None, user: User =
     compare_album = await registry.combined_edition(s, await registry.editions(s, original), include_attached=False) \
         if compare_with is not None and original and original.album_json else None
     snapshots = await corrections.albums(s, [registry.edition_snapshot(member) for member in members])
-    from app.library.artists import reader_of
 
     people = await reader_of(s, [*snapshots, *([compare_album] if compare_album else [])])
     out = []

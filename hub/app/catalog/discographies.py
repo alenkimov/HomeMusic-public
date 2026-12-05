@@ -31,6 +31,7 @@ from app.catalog.models import (
 )
 from app.catalog.schemas import DiscographyOut
 from app.db import session_scope
+from app.events import bus
 from app.jobs.queue import enqueue, handler, notify
 from app.library import artists
 from app.library.owned import annotate_albums, annotate_tracks
@@ -214,8 +215,6 @@ async def warm_covers(albums: Iterable[CatalogAlbum]) -> None:
 
 @handler(JOB)
 async def refresh(job: Job) -> None:
-    from app.events import bus
-
     artist_id = job.payload_json["artist_id"]
     async with session_scope() as s:
         artist = await artists.by_id(s, artist_id)

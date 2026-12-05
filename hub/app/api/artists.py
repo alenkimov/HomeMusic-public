@@ -22,7 +22,7 @@ from app.events import bus
 from app.jobs.queue import enqueue, notify
 from app.library import artists, looks
 from app.library.looks import profile_card
-from app.models import Artist, ArtistRef, CatalogCache, TrackArtist, User
+from app.models import Artist, ArtistLook, ArtistRef, CatalogCache, TrackArtist, User
 from app.schema import Schema
 from app.services import svc
 from app.tidy import kinds
@@ -398,8 +398,6 @@ class ChoiceIn(Schema):
 
 
 async def _looks(s: AsyncSession, user: User, a: Artist) -> dict[str, Any]:
-    from app.library import looks
-
     out = await looks.options(s, a)
     await s.commit()
     bus.publish(user.id, "library", {"kind": "changed", "album_id": None})
@@ -408,16 +406,12 @@ async def _looks(s: AsyncSession, user: User, a: Artist) -> dict[str, Any]:
 
 @router.get("/{artist_id}/looks", response_model=ArtistLooksOut)
 async def get_looks(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import looks
-
     return await looks.options(s, await _artist(s, artist_id))
 
 
 @router.put("/{artist_id}/photo", response_model=ArtistLooksOut)
 async def put_photo(artist_id: int, body: ChoiceIn, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import looks
-
     a = await _artist(s, artist_id)
     try:
         await looks.choose_photo(s, user.id, a, body.choice)
@@ -429,8 +423,6 @@ async def put_photo(artist_id: int, body: ChoiceIn, user: User = Depends(current
 @router.post("/{artist_id}/photo", response_model=ArtistLooksOut)
 async def upload_photo(artist_id: int, file: UploadFile = File(...), user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import looks
-
     a = await _artist(s, artist_id)
     try:
         await looks.choose_photo(s, user.id, a, "own", await file.read())
@@ -442,8 +434,6 @@ async def upload_photo(artist_id: int, file: UploadFile = File(...), user: User 
 @router.put("/{artist_id}/banner", response_model=ArtistLooksOut)
 async def put_banner(artist_id: int, body: ChoiceIn, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import looks
-
     a = await _artist(s, artist_id)
     try:
         await looks.choose_banner(s, user.id, a, body.choice)
@@ -457,8 +447,6 @@ async def put_banner(artist_id: int, body: ChoiceIn, user: User = Depends(curren
 @router.post("/{artist_id}/banner", response_model=ArtistLooksOut)
 async def upload_banner(artist_id: int, file: UploadFile = File(...), user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import looks
-
     a = await _artist(s, artist_id)
     try:
         await looks.choose_banner(s, user.id, a, "own", await file.read())
@@ -477,7 +465,6 @@ def _picture(image: bytes | None) -> Response:
 async def photo(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     from sqlalchemy import select
 
-    from app.models import ArtistLook
 
     return _picture((await s.execute(select(ArtistLook.photo_image).where(ArtistLook.artist_id == artist_id))).scalar_one_or_none())
 
@@ -486,7 +473,6 @@ async def photo(artist_id: int, user: User = Depends(current_user), s: AsyncSess
 async def banner(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     from sqlalchemy import select
 
-    from app.models import ArtistLook
 
     return _picture((await s.execute(select(ArtistLook.banner_image).where(ArtistLook.artist_id == artist_id))).scalar_one_or_none())
 
@@ -495,7 +481,6 @@ async def banner(artist_id: int, user: User = Depends(current_user), s: AsyncSes
 async def banner_found(artist_id: int, name: str, user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")):
     """The wide picture found for the artist asked by this spelling of theirs — what the window offers. 404: none."""
-    from app.library import looks
 
     a = await _artist(s, artist_id)
     try:

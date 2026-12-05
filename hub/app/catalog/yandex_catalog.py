@@ -25,6 +25,7 @@ from app.catalog.models import (
     SearchResults,
 )
 from app.catalog.yandex import yandex_client, yandex_track_row
+from app.catalog.ym import YandexError
 from app.integrations import shared_search_credential
 
 log = logging.getLogger(__name__)
@@ -124,8 +125,6 @@ def _own_first(artist_ref: str, tracks: list[Any]) -> list[CatalogTrack]:
 
 class YandexCatalog:
     async def _call(self, f: Any) -> Any:
-        from app.catalog.ym import YandexError
-
         try:
             return await f()
         except YandexError as e:

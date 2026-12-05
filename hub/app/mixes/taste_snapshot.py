@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from app.models import Album, Dislike, DownloadItem, MixSettings, PlayEvent, Track
+
 
 def utc(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo else value
@@ -98,7 +100,6 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
 
     from app.favorites import AliasIndex, aliases, subjects_of
     from app.library.owned import quiet
-    from app.models import Album, Dislike, DownloadItem, MixSettings, PlayEvent, Track
     from app.plays import Ids
 
     now = utc(now)

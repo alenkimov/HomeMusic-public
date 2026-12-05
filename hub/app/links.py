@@ -19,8 +19,11 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.identity import matched_track
+from app.config import get_settings
 from app.library import files
 from app.library.tracks import dz_id
+from app.matching.normalize import fingerprint
 from app.models import Track, TrackIsrc, TrackLink, utcnow
 
 log = logging.getLogger(__name__)
@@ -66,7 +69,6 @@ def open_url(*, deezer: str | None = None, isrc: str | None = None, spotify: str
     """The «HomeMusic» link of a track: the page that belongs to no server (`share_page_url`) with the track named
     after the `#` — its catalog id, ISRC, Spotify id, and the names to search by where the ids are unknown. Whoever
     opens it gets the track in their own HomeMusic (`find`)."""
-    from app.config import get_settings
 
     base = (get_settings().share_page_url or "").strip()
     fields = {"dz": deezer, "isrc": isrc, "sp": spotify, "a": artist, "t": title, "al": album, "v": version_label}
@@ -127,7 +129,6 @@ async def _of_files(s: AsyncSession, track_id: int, ids: dict[str, str]) -> dict
 
 async def spotify_id(s: AsyncSession, *, track: Track | None = None, ref: str | None = None) -> str | None:
     """Find and remember a Spotify identity for the exact recording."""
-    from app.catalog.identity import matched_track
     from app.services import svc
 
     ref = track.ref if track and track.ref else ref
@@ -160,7 +161,6 @@ async def spotify_id(s: AsyncSession, *, track: Track | None = None, ref: str | 
 async def find(s: AsyncSession, *, deezer: str | None = None, isrc: str | None = None, spotify: str | None = None,
                artist: str | None = None, title: str | None = None) -> Track | None:
     """The library track a «HomeMusic» link names: by its catalog id, its Spotify id, its ISRC, then by the names."""
-    from app.matching.normalize import fingerprint
 
     here = Track.nd_song_id.is_not(None)
     queries = []

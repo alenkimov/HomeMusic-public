@@ -38,6 +38,7 @@ from app.models import (
     TrackCatalogRef,
     TrackFile,
 )
+from app.providers.base import TrackQuery
 
 
 async def _row(s: AsyncSession, track_id: int) -> SongTrack | None:
@@ -266,7 +267,6 @@ async def _cover(s: AsyncSession, t: Track) -> str | None:
 
 async def _out(s: AsyncSession, t: Track, row: SongTrack | None, preferred: bool, file: Any) -> dict[str, Any]:
     from app.catalog import corrections
-    from app.providers.base import TrackQuery
 
     q = TrackQuery(title=t.title, artist=t.artist)
     verified = await corrections.query(s, f"lib:{t.id}", q) if not t.renamed_at else q

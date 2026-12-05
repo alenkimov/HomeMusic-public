@@ -15,6 +15,7 @@ from app.catalog import corrections, namesakes, registry, release_links, release
 from app.catalog.identity import edition_pairs, edition_version, edition_weight
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.db import session_scope
+from app.events import bus
 from app.jobs.queue import enqueue, handler
 from app.library.artists import Reader, reader_of
 from app.matching import versions
@@ -82,7 +83,6 @@ async def request(s: AsyncSession, artist_id: int, changes: ReleaseChanges) -> N
 @handler(JOB)
 async def check_refresh(job: Job) -> None:
     from app import listen
-    from app.events import bus
     from app.library import artists
     from app.tidy import autopilot, spotify_isrc
 

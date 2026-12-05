@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 from typing import Literal
 
+from app.catalog.models import CatalogNotFound
+
 Kind = Literal["unavailable", "limited", "not_found", "auth", "bad_answer", "refused"]
 
 NAMES = {
@@ -80,7 +82,6 @@ def explain(e: BaseException, service: str | None = None) -> ServiceError:
         if service and not e.service:
             e.service = service
         return e
-    from app.catalog.models import CatalogNotFound
 
     if isinstance(e, CatalogNotFound):
         return ServiceError(service, "not_found")

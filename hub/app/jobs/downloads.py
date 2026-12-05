@@ -30,6 +30,7 @@ from app.events import bus
 from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_failure, on_retry
 from app.jobs.schemas import DownloadItemOut
 from app.library import files, probe, upgrade
+from app.library import songs as library_songs
 from app.library.files import main_of
 from app.library.importer import ImportSpec, cleanup_dir, import_file, library_abs, lock_library, staging_dir_for
 from app.library.layout import same_file
@@ -44,7 +45,18 @@ from app.matching.select import (
     trusted_original,
     uploaded_in_time,
 )
-from app.models import DownloadBatch, DownloadItem, ImportItem, Job, PlayEvent, Track, TrackFile, utcnow
+from app.models import (
+    Album,
+    DownloadBatch,
+    DownloadItem,
+    ImportItem,
+    Job,
+    PlayEvent,
+    Playlist,
+    Track,
+    TrackFile,
+    utcnow,
+)
 from app.net import in_background
 from app.providers.base import Candidate, Provider, ProviderError, TrackQuery, file_ref
 from app.services import svc
@@ -314,7 +326,6 @@ async def owe_missing_covers() -> int:
 @handler("album_cover")
 async def handle_album_cover(job: Job) -> None:
     from app.library import editor
-    from app.models import Album
 
     url = str(job.payload_json["url"])
     cover = await fetch_cover(url)
@@ -602,9 +613,7 @@ async def _fold_into(track_id: int, ref: str | None, user_id: int) -> None:
     """The song asked for by `ref` is the library's track `track_id`: the record is the track's from now on, and a
     track without a file made of it before (a like, a transfer's row — «Любимое» showed it apart, without its file,
     named as the catalog spells it) becomes the track (`tracks.fold`)."""
-    from app.events import bus
     from app.library import tracks as registry
-    from app.models import Playlist
     from app.playlists_mirror import enqueue_mirror
 
     if not ref:
@@ -864,8 +873,6 @@ async def import_downloaded(item_id: int, user_id: int, q: TrackQuery, meta: dic
         track_id = track.id
         url = meta.get("cover_url") or cand.cover_url
         if cover is None and url and track.album_id:
-            from app.models import Album
-
             album = await s.get(Album, track.album_id)
             if album is not None and not album.cover_path:
                 # the catalog did not give the picture just now: the album gets it when it does (`handle_album_cover`)
@@ -935,7 +942,6 @@ async def handle_scan(job: Job) -> None:
     finally:
         await nd.aclose()
     log.info("navidrome scan done, linked %s tracks", linked)
-    from app.library import songs as library_songs
     from app.playlists_mirror import enqueue_stale
 
     library_songs.forget()  # Navidrome has new songs: lists are drawn from a fresh look at it

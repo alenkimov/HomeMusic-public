@@ -15,6 +15,7 @@ from app.mixes import embedder
 from app.mixes.build import FAVORITE_REST_DAYS, GENERATOR_TITLES, RECENT_DAYS, STASH_REST_DAYS
 from app.mixes.taste import Profile, TasteTrack, artist_key
 from app.mixes.taste_math import Contribution, Trace, V2Profile, calculate_baseline, calculate_profile, saturation
+from app.mixes.taste_select import facet_names, prepare
 from app.mixes.taste_snapshot import load_snapshot
 from app.models import User
 
@@ -49,7 +50,6 @@ async def facets(p: Profile) -> tuple[list[dict] | None, Any]:
         return None, "v1"
     if not embedder.configured():
         return None, "off"
-    from app.mixes.taste_select import facet_names, prepare
 
     try:
         await asyncio.wait_for(prepare(p), FACETS_TIMEOUT_S)

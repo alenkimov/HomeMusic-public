@@ -21,7 +21,7 @@ from app.events import bus
 from app.identity.recordings import SAME_AUDIO
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import notify
-from app.library import access, acoustic, files, upgrade
+from app.library import access, acoustic, files, quality, upgrade
 from app.library.files import main_of, mains
 from app.library.importer import library_abs
 from app.models import DownloadItem, Track, TrackFile, Upgrade, User
@@ -96,8 +96,6 @@ async def listed(user: User = Depends(current_user), s: AsyncSession = Depends(g
                DownloadItem.search_sources_json).join(Track, Track.id == Upgrade.track_id)
         .join(DownloadItem, DownloadItem.id == Upgrade.item_id, isouter=True)
         .where(Upgrade.user_id == user.id).order_by(Upgrade.updated_at.desc(), Upgrade.id.desc()))).all()
-    from app.library import quality
-    from app.library.files import mains
 
     files = await mains(s, [t.id for row, t, *_ in rows if row.state == "found"])
     seen: set[int] = set()

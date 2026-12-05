@@ -37,14 +37,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
+from app.catalog.models import CATALOGS
 from app.config import get_settings
+from app.covers import fetch_cover
 from app.db import session_scope
 from app.identity.recordings import SAME_AUDIO, Recording, compare
-from app.library import acoustic, files, quality
+from app.jobs.queue import enqueue as enqueue_job
+from app.library import acoustic, files, quality, tagger
 from app.library.credits import split_artists
 from app.library.files import mains
 from app.library.importer import ImportSpec, _move, import_file, library_abs, lock_library
-from app.models import DownloadBatch, DownloadItem, Track, TrackCover, TrackFile, TrackFileEvent, Upgrade
+from app.models import DownloadBatch, DownloadItem, Track, TrackCover, TrackFile, TrackFileEvent, Upgrade, utcnow
+from app.providers.base import TrackQuery
 
 log = logging.getLogger(__name__)
 
@@ -60,9 +64,6 @@ def wanted(file: TrackFile | None) -> bool:
 async def start(s: AsyncSession, user_id: int, track_ids: list[int]) -> int:
     """Queue the search of a better file for these tracks — the weak ones among them that are not being looked for
     already. The songs the catalog knows go first: they are found sooner and surer. How many were queued."""
-    from app.catalog.models import CATALOGS
-    from app.jobs.queue import enqueue as enqueue_job
-    from app.providers.base import TrackQuery
 
     ids = list(dict.fromkeys(track_ids))
     busy = set((await s.execute(select(Upgrade.track_id).where(Upgrade.state.in_(OPEN)))).scalars())
@@ -96,8 +97,6 @@ async def start(s: AsyncSession, user_id: int, track_ids: list[int]) -> int:
 
 async def start_identify(s: AsyncSession, user_id: int, track: Track, meta: dict[str, Any]) -> None:
     """Queue the settling of what the track is: `meta` — the catalog's record it may be (a download's meta)."""
-    from app.jobs.queue import enqueue as enqueue_job
-    from app.providers.base import TrackQuery
 
     f = (await mains(s, [track.id])).get(track.id)
     batch = DownloadBatch(user_id=user_id, origin="upgrade", title="Качество звука")
@@ -261,7 +260,6 @@ async def _settle(s: AsyncSession, meta: dict[str, Any], track_id: int, path: Pa
 async def adopt(s: AsyncSession, track: Track, meta: dict[str, Any]) -> None:
     """The track is the catalog's record `meta` after all: it takes the record's names, its number, its release and
     the release's cover — as a file found in the catalog is filed in the first step."""
-    from app.covers import fetch_cover
     from app.jobs.downloads import _parse_date
     from app.library import editor
     from app.library.importer import _write_cover_file, album_reldir, get_or_create_album
@@ -281,8 +279,6 @@ async def adopt(s: AsyncSession, track: Track, meta: dict[str, Any]) -> None:
     if album:
         folder = library_abs(album_reldir(album))
         if not (folder / "cover.jpg").is_file() and (cover := await fetch_cover(meta.get("cover_url"))):
-            from app.library import tagger
-
             await asyncio.to_thread(lambda: _write_cover_file(folder, tagger.prepare_cover(cover)))
             album.cover_path = (album_reldir(album) / "cover.jpg").as_posix()
     # a name the catalog only writes in other letters' case stays as the file has it
@@ -473,7 +469,6 @@ async def purge(s: AsyncSession, days: int = 7) -> int:
     """Files found that nobody said anything about in a week are thrown away: the track keeps its own."""
     from datetime import timedelta
 
-    from app.models import utcnow
 
     rows = list((await s.execute(select(Upgrade).where(Upgrade.state == "found", Upgrade.updated_at < utcnow() - timedelta(days=days)))).scalars())
     for row in rows:

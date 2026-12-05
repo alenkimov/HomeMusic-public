@@ -27,9 +27,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
+from app.db import session_scope
 from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
 from app.library.probe import yielding
-from app.models import Track, TrackFile
+from app.models import RecordingLikeness, Track, TrackFile
 from app.schema import Schema
 
 log = logging.getLogger(__name__)
@@ -299,8 +300,6 @@ async def compare_new(budget: int | None = API_BUDGET) -> int:
     from sqlalchemy import update
     from sqlalchemy.dialects.postgresql import insert
 
-    from app.db import session_scope
-    from app.models import RecordingLikeness
 
     async with _lock:  # one comparing at a time
         async with session_scope() as db:
@@ -333,8 +332,6 @@ async def compare_new(budget: int | None = API_BUDGET) -> int:
 async def _alike(at_least: float, below: float = 2.0, *, main_only: bool = False) -> list[tuple[int, int, float]]:
     """Pairs of tracks whose files sound alike within the bounds: (track, track, likeness), the likest pair of
     files of each two tracks."""
-    from app.db import session_scope
-    from app.models import RecordingLikeness
 
     fa, fb = TrackFile.__table__.alias("fa"), TrackFile.__table__.alias("fb")
     query = (select(fa.c.track_id, fb.c.track_id, RecordingLikeness.likeness)
@@ -389,8 +386,6 @@ class MainPair:
 
 
 async def main_pairs_for(s: AsyncSession, track_id: int) -> dict[tuple[int, int], MainPair]:
-    from app.models import RecordingLikeness
-
     seed = (await s.execute(select(TrackFile.id, Track.duration_s, TrackFile.chroma)
                            .join(Track).where(TrackFile.track_id == track_id, TrackFile.main))).one_or_none()
     if seed is None or not seed.chroma:

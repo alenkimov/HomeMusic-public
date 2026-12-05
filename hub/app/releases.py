@@ -25,8 +25,11 @@ from app.catalog.models import CatalogAlbum, CatalogTrack, split_ref
 from app.catalog.schemas import TrackOut
 from app.db import session_scope
 from app.events import bus
+from app.favorites import snapshot
+from app.library import artists as artist_names
+from app.library.owned import annotate_tracks
 from app.made import Made
-from app.models import ArtistRelease, ArtistReleaseCheck, User, utcnow
+from app.models import ArtistRef, ArtistRelease, ArtistReleaseCheck, PlayEvent, User, utcnow
 from app.schema import Schema
 from app.services import svc
 
@@ -95,8 +98,6 @@ _follows: Made[list[Follow]] = Made(keep_s=600)
 
 
 async def _follows_version(s: AsyncSession, user_id: int) -> str:
-    from app.models import ArtistRef, PlayEvent
-
     likes = (await s.execute(select(func.count(), func.max(PlayEvent.id)).where(
         PlayEvent.user_id == user_id, PlayEvent.target_type == "artist",
         PlayEvent.kind.in_(("like", "unlike"))))).one()
@@ -115,7 +116,6 @@ async def follows(s: AsyncSession, user_id: int) -> list[Follow]:
 async def _make_follows(s: AsyncSession, user_id: int) -> list[Follow]:
     """The artists the user follows, the latest followed first. One followed in the library (no catalog ref) is
     looked up in the catalog by its name."""
-    from app.favorites import snapshot
     from app.mixes.build import artist_by_name
 
     out: dict[str, Follow] = {}
@@ -145,7 +145,6 @@ async def _make_follows(s: AsyncSession, user_id: int) -> list[Follow]:
 async def _records(s: AsyncSession, whom: list[Follow]) -> dict[str, Follow]:
     """Every record the catalog keeps of the followed artists -> the follow it belongs to (one artist may have
     several, and a new release may come out under any — app/library/artists.py). Read at once for all of them."""
-    from app.models import ArtistRef
 
     out: dict[str, Follow] = {}
     for f in whom:
@@ -174,7 +173,6 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
     async with _lock:
         async with session_scope() as s:
             artists = await followed(s, user_id)
-            from app.library import artists as artist_names
 
             unlinked = {}
             for ref in artists:
@@ -357,7 +355,6 @@ class ReleasesOut(Schema):
 async def feed(s: AsyncSession, user_id: int) -> ReleasesOut:
     """«Подписки»: the followed artists (the ones with something new first, then by their latest release), and what
     they released in the window, newest first, each release with its tracks as the user has them."""
-    from app.library.owned import annotate_tracks
 
     with timings.phase("follows"):
         whom = await follows(s, user_id)

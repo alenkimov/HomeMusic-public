@@ -34,7 +34,8 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
-from app.models import utcnow
+from app.db import session_scope
+from app.models import ServiceCheck, ServiceShape, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -218,8 +219,6 @@ async def flush() -> None:
     """What was gathered, into the database."""
     from sqlalchemy import select
 
-    from app.db import session_scope
-    from app.models import ServiceCheck, ServiceShape
 
     oks, fails, shapes = dict(_oks), list(_fails), dict(_shapes)
     _oks.clear()

@@ -32,7 +32,7 @@ from app.library.importer import (
 )
 from app.library.layout import same_file, unique_path
 from app.matching.normalize import fingerprint
-from app.models import Album, CatalogRelease, Track, TrackCover, TrackFile, utcnow
+from app.models import Album, AlbumArtist, AlbumName, CatalogRelease, Track, TrackCover, TrackFile, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -174,7 +174,6 @@ async def join_albums(s: AsyncSession, source: Album, target: Album) -> dict:
     import base64
 
     from app.library import album_names, trash
-    from app.models import AlbumArtist, AlbumName
 
     await lock_library(s)
     cover = await _album_cover(source)
@@ -214,7 +213,6 @@ async def part_albums(s: AsyncSession, target: Album, record: dict) -> Album:
     from sqlalchemy.dialects.postgresql import insert
 
     from app.library import album_names, trash
-    from app.models import AlbumArtist, AlbumName
 
     await lock_library(s)
     cols = trash.back_of(Album, record["album"])

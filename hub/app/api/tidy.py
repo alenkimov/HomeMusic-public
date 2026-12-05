@@ -15,17 +15,46 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import case, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.library import split_waiting
 from app.auth import admin_user, current_user
+from app.catalog import discographies, registry
 from app.catalog.models import CatalogCorrectionOut, Source
+from app.catalog.release_editions import edition_links, edition_sources
 from app.catalog.schemas import ServiceLinkOut
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
+from app.integrations import shared_search_connection
 from app.jobs.queue import notify
+from app.library import acoustic, looks
+from app.library.artwork import album_cover_url
+from app.library.files import mains
 from app.made import Made
-from app.models import TidyKind, TidyProposal, TidySection, TidyState, TidySubjectType, User
+from app.models import (
+    Album,
+    Artist,
+    ArtistCatalogRelease,
+    CatalogRelease,
+    CatalogReleaseRef,
+    Job,
+    PlayEvent,
+    Playlist,
+    PlaylistItem,
+    TidyKind,
+    TidyProposal,
+    TidyRun,
+    TidySection,
+    TidyState,
+    TidySubjectType,
+    Track,
+    TrackFile,
+    User,
+    utcnow,
+)
+from app.playlists import LIKED
 from app.schema import Schema
-from app.tidy import ai, kinds, scan
+from app.tidy import ai, autopilot, kinds, lyric_sources, scan, twins
+from app.tidy.recordings import request
 from app.words import plural
 
 router = APIRouter(prefix="/api/tidy", tags=["tidy"])
@@ -366,8 +395,6 @@ def _words(p: TidyProposal, show: dict[str, Any]) -> tuple[str, str]:
 
 async def _pictures(s: AsyncSession, artist_id: int | None) -> str | None:
     """An artist's small photo for a card of joining two (`app/library/looks.py`); None: none, or it could not be had."""
-    from app.library import looks
-    from app.models import Artist
 
     a = await s.get(Artist, artist_id) if artist_id else None
     if a is None:
@@ -384,8 +411,6 @@ async def _moves(s: AsyncSession, user: User, track_ids: set[int]) -> dict[int, 
     in how many playlists (anybody's, «Любимое» not counted) it stands, how many times it was listened to."""
     from sqlalchemy import func
 
-    from app.models import PlayEvent, Playlist, PlaylistItem
-    from app.playlists import LIKED
 
     out = {i: {"liked": False, "playlists": 0, "plays": 0} for i in track_ids}
     for track_id, kind, owner, n in (await s.execute(
@@ -405,11 +430,6 @@ async def _moves(s: AsyncSession, user: User, track_ids: set[int]) -> dict[int, 
 async def _case(s: AsyncSession, user: User, p: TidyProposal) -> dict[str, Any]:
     """A case as it is now (`twins.plan`): its albums — the one that goes and the one it goes into, each with its
     tracks counted — and its tracks: the copy, the track that stays, what of the copy's goes to it (`_moves`)."""
-    from app.library import acoustic
-    from app.library.artwork import album_cover_url
-    from app.library.files import mains
-    from app.models import Album, Track
-    from app.tidy import twins
 
     steps = await twins.plan(s, p.subject_id, p.to_json["into"], await acoustic.main_file_pairs())
     album_ids = {i for a in steps["albums"] for i in (a["source"], a["target"])}
@@ -439,10 +459,6 @@ async def _case(s: AsyncSession, user: User, p: TidyProposal) -> dict[str, Any]:
 
 
 async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[TidyProposalOut]:
-    from app.catalog import registry
-    from app.catalog.release_editions import edition_links, edition_sources
-    from app.models import Track
-
     who = {}
     ids = {p.decided_by for p in rows if p.decided_by}
     if ids:
@@ -531,8 +547,6 @@ async def _done(s: AsyncSession, user: User, after: kinds.After | None) -> None:
 
 @router.get("", response_model=TidyOverviewOut)
 async def overview(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    from app.api.library import split_waiting
-
     await _ready(s, user)  # a transfer's matches are counted; what is gone since the last look-through is not
     # a card of the albums' is the album the editions go with: its questions one
     question = case((TidyProposal.kind == "album_edition", -TidyProposal.to_json["into"].as_integer()), else_=TidyProposal.id)
@@ -551,8 +565,6 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
                                        sure=sum(f.sure for f in fixes), fixes=fixes))
     from datetime import timedelta
 
-    from app.models import utcnow
-    from app.tidy import autopilot
 
     done_by_kind = dict((await s.execute(
         select(TidyProposal.kind, func.count(TidyProposal.id)).where(
@@ -584,8 +596,6 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
                   s: AsyncSession = Depends(get_session, scope="function")):
     from datetime import timedelta
 
-    from app.catalog import discographies
-    from app.models import Artist, ArtistCatalogRelease, CatalogReleaseRef, Job, Track, TrackFile, utcnow
     from app.tidy import editions, recordings
 
     snapshot = CatalogReleaseRef.album_json
@@ -642,8 +652,6 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
 
 async def _waiting_for_sources(s: AsyncSession) -> dict[tuple[str, int], WaitingOut]:
     """The texts the look-through doubts, waiting to be read against the other sources of the song."""
-    from app.models import Track
-    from app.tidy import lyric_sources
 
     queued = await lyric_sources.waiting(s)
     if not queued:
@@ -662,7 +670,6 @@ async def _waiting_for_sources(s: AsyncSession) -> dict[tuple[str, int], Waiting
 async def _waiting_for_codes(s: AsyncSession) -> dict[tuple[str, int], WaitingOut]:
     """The singles and EPs that wait for Spotify to say the codes of their recordings: what they wait for, in a line
     over them (an account to be shared, when nobody shared one: then they wait for it), and the latest of them."""
-    from app.integrations import shared_search_connection
 
     p = TidyProposal
     query = select(p).where(p.state == "open", kinds.waiting_for_codes())
@@ -688,8 +695,6 @@ async def _waiting_for_codes(s: AsyncSession) -> dict[tuple[str, int], WaitingOu
 async def album_evidence(q: str = Query(min_length=2, max_length=160), user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
     from app.catalog import corrections, registry
-    from app.catalog.release_editions import edition_links, edition_sources
-    from app.models import CatalogRelease, CatalogReleaseRef
 
     parent = func.coalesce(CatalogRelease.edition_of_id, CatalogRelease.id)
     here = CatalogRelease.album_json["title"].as_string().icontains(q, autoescape=True)
@@ -793,8 +798,6 @@ def _recordings_changed(p: TidyProposal) -> set[int]:
 
 async def _decide(s: AsyncSession, user: User, proposal_id: int, what: str,
                   skip: frozenset[str] = frozenset()) -> TidyProposalOut:
-    from app.tidy.recordings import request
-
     p = await _proposal(s, proposal_id, user)
     after = None
     try:
@@ -880,7 +883,6 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     """Accept every sure proposal of the tab (of its fix, if one is told); one that cannot be done (changed since, somebody else's file) is
     left, and the others go on."""
-    from app.tidy.recordings import request
 
     query = select(TidyProposal.id).where(kinds.tab_column() == body.tab, kinds.visible_open(), TidyProposal.sure, _mine(user))
     if body.fix:
@@ -910,7 +912,6 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
 @router.get("/trust", response_model=TidyTrustOut)
 async def get_trust(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """«Доверие»: what is done by itself, asked about, or not looked for — by area."""
-    from app.tidy import autopilot
 
     level = await autopilot.trust(s)
     return TidyTrustOut(areas=[TidyAreaOut(id=area, title=title, level=level.levels[area])
@@ -921,8 +922,6 @@ async def get_trust(user: User = Depends(current_user), s: AsyncSession = Depend
 @router.put("/trust", response_model=TidyTrustOut)
 async def put_trust(body: TidyTrustIn, user: User = Depends(admin_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
-    from app.tidy import autopilot
-
     try:
         await autopilot.set_trust(s, autopilot.Trust(levels=dict(body.levels)))
     except ValueError as e:
@@ -936,7 +935,6 @@ async def put_trust(body: TidyTrustIn, user: User = Depends(admin_user),
 async def runs(limit: int = Query(20, ge=1, le=100), user: User = Depends(current_user),
                s: AsyncSession = Depends(get_session, scope="function")):
     """The latest look-throughs, and what each did by itself (still standing) by kind."""
-    from app.models import TidyRun
 
     rows = list((await s.execute(select(TidyRun).order_by(TidyRun.id.desc()).limit(limit))).scalars())
     by_run: dict[int, dict[str, int]] = {}
@@ -953,7 +951,6 @@ async def runs(limit: int = Query(20, ge=1, le=100), user: User = Depends(curren
 @router.post("/runs/{run_id}/revert", response_model=TidyRunRevertOut)
 async def revert_run(run_id: int, user: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
     """Take back all a look-through did by itself."""
-    from app.tidy import autopilot
 
     back, failed, after = await autopilot.revert_run(s, user, run_id)
     await _done(s, user, after)

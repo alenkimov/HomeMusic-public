@@ -38,18 +38,28 @@ from sqlalchemy import JSON, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog.models import CatalogTrack, split_ref
+from app import listen
+from app.catalog import lookup
+from app.catalog.models import CatalogTrack, numeric_id, split_ref
+from app.catalog.registry import library_track as registered_track
 from app.config import get_settings
 from app.db import session_scope
+from app.favorites import fold
+from app.jobs.downloads import meta_from_catalog, query_from_track
 from app.jobs.queue import enqueue, notify
-from app.library.owned import ACTIVE_STATUSES
+from app.library.owned import ACTIVE_STATUSES, find_owned
+from app.library.tracks import by_ref
 from app.matching.normalize import fingerprint
 from app.mixes import build, embedder, sources
+from app.mixes.core import settings_of
 from app.mixes.resolve import catalog_track, library_track
 from app.mixes.taste import EARLY_SKIP_S, Profile, TasteTrack, artist_key, build_profile, skip_weight
 from app.mixes.taste_math import V2Profile, saturation
-from app.mixes.taste_snapshot import TasteEvent
-from app.models import DownloadBatch, DownloadItem, PlayEvent, Track, User, WaveItem, WaveSession, utcnow
+from app.mixes.taste_select import geometry_scores, prepare
+from app.mixes.taste_select import seeds as select_seeds
+from app.mixes.taste_snapshot import Subject, TasteEvent
+from app.models import DownloadBatch, DownloadItem, PlayEvent, Track, TrackArtist, User, WaveItem, WaveSession, utcnow
+from app.plays import record_events
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -239,7 +249,6 @@ async def _profile(rt: Runtime, user: User) -> Profile:
     async with session_scope() as s:
         rt.profile = await build_profile(s, user, model=rt.state.taste_model)
     if isinstance(rt.profile, V2Profile):
-        from app.mixes.taste_select import prepare
         await prepare(rt.profile)
     return rt.profile
 
@@ -476,9 +485,6 @@ def _weighted_center(weights: dict[str, float], vectors: dict[str, list[float]])
 
 
 def _session_weights(st: State, profile: V2Profile) -> None:
-    from app.favorites import fold
-    from app.mixes.taste_snapshot import Subject
-
     events, by_id, positives, negative, skips = [], {}, {}, [], {}
     for eid, data in sorted(st.signals.items(), key=lambda x: (x[1]["ts"], x[0])):
         values = {k: data[k] for k in TasteEvent.__dataclass_fields__ if k in data}
@@ -665,7 +671,6 @@ async def _vectors(rt: Runtime, queued: set[str] | None = None) -> dict[str, lis
     pending = st.out.values() if queued is None else (c for ref, c in st.out.items() if ref in queued)
     candidates = [*pending, *st.pool.values()]
     if st.taste_model == "v2":
-        from app.mixes.taste_select import geometry_scores
         p = rt.profile
         assert isinstance(p, V2Profile)
         rt.vectors = await geometry_scores(p, candidates, [*st.pos, *st.neg])
@@ -788,7 +793,6 @@ async def learn(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
 async def _download(sid: str, rt: Runtime, x: Played) -> None:
     """A track played to its end that the library lacks: a quiet download (`query_json.wave`), unless one is under
     way already (the ♥ one, another session's)."""
-    from app.jobs.downloads import meta_from_catalog, query_from_track
 
     st = rt.state
     if not rt.download_finished or x.nd_song_id or not x.track or x.ref in st.downloads or not x.ref.startswith(("dz:", "sp:", "ym:")):
@@ -801,7 +805,6 @@ async def _download(sid: str, rt: Runtime, x: Played) -> None:
             DownloadItem.query_json["meta"]["track_ref"].as_string() == x.ref).limit(1))).scalar_one_or_none()
         if active is not None:
             return
-        from app.library.owned import find_owned
 
         if await find_owned(s, artist=t.artist, title=t.title, duration_s=t.duration_s, isrc=t.isrc,
                             catalog_ref=t.ref) is not None:
@@ -828,7 +831,6 @@ async def _download(sid: str, rt: Runtime, x: Played) -> None:
 async def record(s: AsyncSession, sid: str, user_id: int, raw: list[Any]):
     """The session's events into the listening history (`play_events`, context `wave:<id>`); one the client stored
     already through `/api/plays/events` (the same `event_id`) gets that context. Returns the stored events too."""
-    from app.plays import record_events
 
     context = f"wave:{sid}"
     events = [{**x, "context": context} if isinstance(x, dict) else x for x in raw]
@@ -896,7 +898,6 @@ async def _artist_songs(nd, artist_id: str, name: str) -> list[CatalogTrack]:
 
 async def _catalog_artist(name: str, songs: list[CatalogTrack]) -> str | None:
     """Find a catalog artist by a known song or by name."""
-    from app.catalog import lookup
 
     key = artist_key(name)
     for t in songs:
@@ -933,9 +934,6 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             if track and track.artist_ref:
                 return await _seed({"artist_ref": track.artist_ref}, user)
         elif ref.startswith("lib:"):
-            from app.catalog.models import numeric_id
-            from app.models import TrackArtist
-
             async with session_scope() as s:
                 ident = await s.scalar(select(TrackArtist.artist_id).where(
                     TrackArtist.track_id == numeric_id(ref[4:]),
@@ -956,8 +954,6 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
         if ref.startswith("nd:"):
             return await _seed({"nd_song_id": ref[3:]}, user)
         if ref.startswith("file:"):
-            from app import listen
-
             c = await listen.file_candidate(ref)
             if c is None or not c.artist.strip() or not c.title.strip():
                 raise WaveError(404, "Файл не найден: повторите поиск")
@@ -965,9 +961,6 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
                                 artists=[c.artist], album_title=c.album, duration_s=c.duration_s,
                                 explicit=c.explicit, cover_url=c.cover_url, cover_small_url=c.cover_url), None
         if ref.startswith("lib:"):
-            from app.catalog.registry import library_track as registered_track
-            from app.library.tracks import by_ref
-
             async with session_scope() as s:
                 if track := await by_ref(s, ref):
                     return registered_track(track), None
@@ -984,8 +977,6 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
         from fastapi import HTTPException
 
         from app.catalog.artist_page import whole_artist
-        from app.catalog.registry import library_track as registered_track
-        from app.models import TrackArtist
 
         try:
             async with session_scope() as s:
@@ -1042,7 +1033,6 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
                 request: dict[str, Any] | None = None) -> Batch:
     """A new session. `origin`, `client`, `restart_of` and `request` (the start's body as it came) are kept for the
     analytics only."""
-    from app.mixes.core import settings_of
 
     cfg = get_settings().cfg.mixes
     async with session_scope() as s:
@@ -1052,12 +1042,10 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
     async with session_scope() as s:
         profile = await build_profile(s, user, model=cfg.taste_model)
     if isinstance(profile, V2Profile):
-        from app.mixes.taste_select import prepare
         await prepare(profile)
     seeds: list[TasteTrack] = []
     if seed_track is None and seed_artist is None:
         if isinstance(profile, V2Profile):
-            from app.mixes.taste_select import seeds as select_seeds
             seeds = await select_seeds(profile, cfg.seeds)
         else:
             seeds = profile.seeds(cfg.seeds) or await build.cold_seeds(profile, cfg.seeds)
@@ -1121,7 +1109,6 @@ async def next_batch(user: User, sid: str, played: list[Any], queued: list[str])
 
 async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: build.Cand | None = None) -> list[build.Cand]:
     """Pick the next queue, keeping still-queued offers eligible. Remember the discarded offers for delayed events."""
-    from app import listen
 
     assert rt.profile is not None
     st = rt.state

@@ -30,7 +30,7 @@ from app.db import get_session
 from app.jobs.queue import notify
 from app.library import artists
 from app.library.owned import annotate_tracks
-from app.mixes import core
+from app.mixes import core, sources
 from app.mixes.build import GENERATOR_TITLES, MODE_TITLES
 from app.models import Job, Mix, MixItem, PlayEvent, TrackArtist, User
 from app.play_events import FavoriteTarget
@@ -221,7 +221,6 @@ async def artist_map(ref: str = Query(max_length=64), n: int = Query(15, ge=1, l
     is left out — on the map an artist is someone to go to or to open. `n`: how many are wanted — looking each up
     takes a request to the catalog the first time, so the map asks for the nearest few, then for all (`more`: the
     answer may grow with a greater `n`). No Last.fm key → `404`."""
-    from app.mixes import sources
     from app.mixes.build import artist_by_name
 
     if not await sources.lastfm_configured():

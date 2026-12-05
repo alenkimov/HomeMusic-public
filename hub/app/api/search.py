@@ -17,7 +17,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import listen
+from app import listen, playlists, releases
 from app.api.library import track_out
 from app.api.progress import progress_stream
 from app.api.schemas import (
@@ -41,6 +41,7 @@ from app.catalog.asking import EmitProgress
 from app.catalog.cache import cache_get, cache_set_many
 from app.catalog.identity import same_recording
 from app.catalog.models import CATALOG_SERVICES, CatalogAlbum, CatalogArtist, CatalogTrack, SearchResults
+from app.catalog.release_editions import collapse_editions
 from app.catalog.schemas import AlbumOut
 from app.catalog.spotify import ID as SPOTIFY_ID
 from app.config import get_settings
@@ -48,15 +49,19 @@ from app.covers import fetch_cover
 from app.db import get_session, session_scope
 from app.events import bus
 from app.library import artists as artist_names
-from app.library import edits, tagger
+from app.library import edits, tagger, versions
 from app.library.artwork import cover_info
+from app.library.cards import tracks_out
 from app.library.files import mains
 from app.library.importer import library_abs
 from app.library.owned import annotate_albums, annotate_tracks
-from app.matching.normalize import has_cyrillic, normalize_title
+from app.library.tracks import tracks_by_refs
+from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title
 from app.matching.select import rank_candidates
-from app.models import Album, SearchHistory, Track, User, utcnow
+from app.mixes.resolve import remember_track
+from app.models import Album, Playlist, PlaylistItem, SearchHistory, Track, User, utcnow
 from app.providers.base import TrackQuery
+from app.releases import followed
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -138,9 +143,6 @@ async def search(q: str = Query(min_length=1), user: User = Depends(current_user
 
 
 async def _library_results(q: str, user: User) -> SearchOut:
-    from app.library import versions
-    from app.library.cards import tracks_out
-
     async with session_scope() as s:
         owned = await artist_names.found(s, q)
         files = await mains(s, [t.id for t, _ in owned])
@@ -152,8 +154,6 @@ async def _library_results(q: str, user: User) -> SearchOut:
 
 
 async def _catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress | None = None) -> SearchOut:
-    from app.library import versions
-
     if not q:
         return SearchOut()
     deezer_next = None
@@ -307,8 +307,6 @@ def _services(rows: list[CatalogArtist] | list[CatalogAlbum] | list[CatalogTrack
 
 
 async def _search_track_rows(s: AsyncSession, groups: list[list[CatalogTrack]], user_id: int) -> list[SearchTrackOut]:
-    from app.mixes.resolve import remember_track
-
     records = [release_matches.combined_track(group) for group in groups]
     for group, record in zip(groups, records, strict=True):
         if len(group) > 1 and record.artists != group[0].artists:
@@ -333,7 +331,6 @@ def _with_confirmed[T: (CatalogAlbum, CatalogTrack)](
 async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_id: int, query: str, *, complete: bool) -> tuple[
     list[SearchArtistOut], list[AlbumOut], list[SearchTrackOut],
 ]:
-    from app.catalog.release_editions import collapse_editions
     from app.catalog.release_records import get_album, same_release
 
     cached = await release_matches.search(s, query) if complete else SearchResults()
@@ -351,8 +348,6 @@ async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_
             current = [t.model_copy(update={"spotify_plays": spotify_plays[t.ref]})
                        if t.ref in spotify_plays else t for t in paired]
             confirmed_tracks.update((t.ref, current) for t in paired)
-    from app.library.tracks import tracks_by_refs
-    from app.matching.normalize import isrc_conflicts
 
     library_refs = await tracks_by_refs(s, (t.ref for t in track_rows))
 
@@ -430,7 +425,6 @@ async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_
 async def _ranked(s: AsyncSession, cards: list[SearchArtistOut], query: str, user_id: int) -> list[SearchArtistOut]:
     """The artists found, in the order they are looked for: the very name asked first; then the ones of the library
     or followed; found in more catalogs; with more followers; else as the catalogs gave them."""
-    from app.releases import followed
 
     asked = artist_names.key(query)
     mine = set(await followed(s, user_id))
@@ -469,9 +463,6 @@ async def search_mine(q: str = Query(min_length=1), user: User = Depends(current
     names in every spelling, and the tracks of their playlists and of «Любимое», with a file or without one, as the
     search of the library reads them (Cyrillic and Latin as one, other names of a track). No releases: a release
     is not kept as such."""
-    from app import playlists, releases
-    from app.library.cards import tracks_out
-    from app.models import Playlist, PlaylistItem
 
     words = artist_names.fold(q).split()
     if not words:

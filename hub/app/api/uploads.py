@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import playlists
 from app.api.schemas import (
     CoverInfoOut,
     OkOut,
@@ -25,20 +26,25 @@ from app.api.schemas import (
 )
 from app.auth import current_user
 from app.config import get_settings
-from app.covers import kept_path
+from app.covers import fetch_cover, kept_path
 from app.db import get_session
 from app.events import bus
+from app.favorites import command, project_liked
 from app.identity.recordings import SAME_AUDIO
-from app.jobs.downloads import enqueue_scan, owe_cover
+from app.jobs.downloads import _parse_date, enqueue_scan, into_playlists, owe_cover
 from app.jobs.queue import notify
-from app.library import acoustic, artists, probe, quality, recognize, tagger, uploads
+from app.library import acoustic, artists, probe, quality, recognize, tagger, titles, upgrade, uploads, versions
 from app.library.artwork import cover_info
 from app.library.credits import split_artists
 from app.library.files import main_of
 from app.library.importer import ImportSpec, copy_limited, import_file
 from app.library.owned import find_owned
+from app.library.tracks import by_ref
+from app.lyrics.service import track_for
 from app.models import Track, Upload, User
+from app.play_events import FavoriteTarget
 from app.schema import Schema
+from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +58,6 @@ def _match(tags: dict) -> UploadMatch | None:
     m = tags.get("_match")
     if not m:
         return None
-    from app.library import titles
 
     meta = m.get("meta") or {}
     # the record's name as the file will be filed under it: without the credits written into it
@@ -116,7 +121,6 @@ async def _chroma(s: AsyncSession, u: Upload) -> bytes | None:
 async def _as_here(s: AsyncSession, m: UploadMatch | None) -> UploadMatch | None:
     """The record a file was told to be, as the Hub calls it: a song the listeners put right (app/library/edits.py)
     has the name they gave it — that is what the file will be filed under, not what the catalog says still."""
-    from app.library.tracks import by_ref
 
     t = await by_ref(s, m.ref) if m is not None and m.ref else None
     if m is None or t is None or t.renamed_at is None:
@@ -134,7 +138,6 @@ async def upload_out(s: AsyncSession, u: Upload) -> UploadOut:
         await s.flush()
     tags = {k: v for k, v in kept.items() if not k.startswith("_")}
     artist, title = recognize.names_of(tags, u.orig_name)
-    from app.library import titles
 
     title, guests, _ = titles.clean(title)  # the file's own name, as it will be filed: the guests are artists
     artist, _ = titles.with_guests(artist, None, guests)
@@ -248,7 +251,6 @@ class UrlOut(Schema):
 @router.get("/{upload_id}/preview")
 async def preview(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> UrlOut:
     """Half a minute of the catalog's record the file was told to be: where it is heard from."""
-    from app.services import svc
 
     u = await _own(s, user, upload_id)
     ident = (((u.probed_tags_json or {}).get("_match") or {}).get("meta") or {}).get("deezer_track_id")
@@ -262,7 +264,6 @@ async def preview(upload_id: int, user: User = Depends(current_user), s: AsyncSe
 async def catalog_cover(upload_id: int, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")) -> CoverInfoOut | None:
     """Measure the picture from the catalog once. None: it could not be read just now."""
-    from app.covers import fetch_cover
 
     u = await _own(s, user, upload_id)
     url = ((((u.probed_tags_json or {}).get("_match") or {}).get("meta") or {}).get("cover_url"))
@@ -318,8 +319,6 @@ def _own_spec(u: Upload, tr, tags: dict) -> ImportSpec:
 
 async def _catalog_spec(meta: dict, *, with_cover: bool = True) -> ImportSpec:
     """The file as the song of the catalog it is: what a download of that song would be filed as."""
-    from app.covers import fetch_cover
-    from app.jobs.downloads import _parse_date
 
     released = _parse_date(meta.get("release_date"))
     single = meta.get("record_type") == "single"
@@ -343,7 +342,6 @@ async def _album_cover(s: AsyncSession, user: User, a) -> bytes | None:
     """The picture chosen for an album: the catalog's of an upload's record, or the one inside an uploaded file.
     None: none was chosen, or its file is in the library already (an earlier part of the same import wrote the
     album's cover from it) — the album keeps the cover it has."""
-    from app.covers import fetch_cover
 
     if a.cover_of_match:
         u = await _own(s, user, a.cover_of_match)
@@ -360,8 +358,6 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
     """Bring the files into the library, each as what it is: the song of the catalog it was told to be, or under
     its own names. A manually chosen album comes from `body.albums`. A file the catalog only has something like is
     filed under its own names, and whether the record is its own is settled by the sound (`library/upgrade.py`)."""
-    from app.jobs.downloads import _parse_date
-    from app.library import upgrade
 
     if not body.tracks:
         raise HTTPException(400, "Не выбраны файлы")
@@ -472,16 +468,11 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
         await tags.assign_tracks(s, user.id, track_ids, body.tag_ids)
     playlist_ids = list(dict.fromkeys(body.playlist_ids))
     if (playlist_ids or body.keep_in) and track_ids:  # the playlists are the Hub's: the tracks are in them at once
-        from app import playlists
-        from app.jobs.downloads import into_playlists
 
         if body.keep_in and body.keep_in.strip():
             playlist_ids.append(str((await playlists.named(s, user.id, body.keep_in)).id))
         await into_playlists(s, user.id, playlist_ids, track_ids)
     if body.star and track_ids:
-        from app.favorites import command, project_liked
-        from app.play_events import FavoriteTarget
-
         # the like is the track's own: Navidrome gets the ♥ when its scan has found the file (`deliver_pending`)
         await command(s, user, [FavoriteTarget(track_id=t) for t in track_ids], liked=True, client="hub",
                       context="upload")
@@ -491,9 +482,6 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
     # the file was joined to, stays the preferred one. After the import is written down: meeting the record asks the
     # catalog, which keeps its answers through a connection of its own
     if versions_of:
-        from app.library import versions
-        from app.lyrics.service import track_for
-
         for track_id, record in versions_of:
             theirs = await track_for(s, ref=record, user_id=user.id)
             await s.commit()

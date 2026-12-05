@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from app.db import session_scope
 from app.matching.normalize import has_cyrillic
+from app.models import ArtistRef, Track, TrackArtist
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +55,6 @@ async def russian_artist(name: str) -> bool:
 
 async def _said(main: str) -> bool:
     from app.library import artists
-    from app.models import ArtistRef, Track, TrackArtist
 
     async with session_scope() as s:
         who = await artists.holder(s, main)

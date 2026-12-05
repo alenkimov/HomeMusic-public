@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CATALOGS, CatalogTrack
+from app.config import get_settings
 from app.library import artists as artist_names
 from app.library.owned import quiet
 from app.matching.normalize import fingerprint, normalize_artist
@@ -206,7 +207,6 @@ async def build_profile(s: AsyncSession, user: User, now: datetime | None = None
     """v1 scoring with permanent, deduplicated favorite state. `starred` is an optional successful snapshot."""
     now = now or utcnow()
     if model == "v2":
-        from app.config import get_settings
         from app.mixes.taste_math import calculate_profile
         from app.mixes.taste_snapshot import load_snapshot
 

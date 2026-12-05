@@ -14,8 +14,10 @@ from app import history, playback_queue, plays, recent
 from app.api.schemas import DislikeIn, DislikeOut, OkOut, PlayEventRejected, PlayEventsIn, PlayEventsOut, RemovedOut
 from app.auth import current_user
 from app.db import get_session
+from app.library import artists
+from app.library import tracks as registry
 from app.listening_summary import ListeningSummary, summary
-from app.models import Dislike, User
+from app.models import Dislike, Track, TrackFile, User
 
 router = APIRouter(tags=["plays"])
 
@@ -55,14 +57,11 @@ async def listening_summary(start: date, end: date, timezone: str = "UTC", user:
 
 
 async def _outs(s: AsyncSession, rows: list[Dislike]) -> list[DislikeOut]:
-    from app.models import Track, TrackFile
-
     songs = {d.nd_song_id for d in rows if d.nd_song_id}
     refs = {d.ref for d in rows if d.ref}
     by_song = dict((await s.execute(select(TrackFile.nd_song_id, TrackFile.track_id)
                                     .where(TrackFile.nd_song_id.in_(songs)))).all()) if songs else {}
     by_ref = dict((await s.execute(select(Track.ref, Track.id).where(Track.ref.in_(refs)))).all()) if refs else {}
-    from app.library import artists
 
     # a mark on an artist is of the whole artist: every record a catalog keeps of them, every spelling
     whole = {d.id: await artists.whole(s, d.artist_ref, d.artist) for d in rows if d.artist_ref}
@@ -75,7 +74,6 @@ async def _outs(s: AsyncSession, rows: list[Dislike]) -> list[DislikeOut]:
 
 async def _named(s: AsyncSession, track_id: int | None, ref: str | None, nd_song_id: str | None):
     """What a track named by the Hub's id is called outside the Hub."""
-    from app.library import tracks as registry
 
     if not track_id:
         return ref, nd_song_id

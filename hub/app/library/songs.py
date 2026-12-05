@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+from app.library.navidrome import admin_client
+
 PAGE = 500
 MAX = 50_000
 TTL_S = 600
@@ -34,7 +36,6 @@ async def index() -> dict[str, dict]:
     async with _lock:
         if _songs is not None and time.monotonic() - _at < TTL_S:
             return _songs
-        from app.library.navidrome import admin_client
 
         nd = admin_client()
         try:

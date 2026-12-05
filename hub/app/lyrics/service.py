@@ -22,12 +22,13 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import checks
 from app.catalog.models import split_ref
 from app.config import get_settings
 from app.db import session_scope
 from app.jobs.queue import RetryLater, enqueue, handler
 from app.library.tracks import dz_id
-from app.lyrics import archive, parse
+from app.lyrics import archive, parse, providers
 from app.lyrics.providers import ORDER, TITLES, Found, Query
 from app.models import AppSetting, Job, Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant, Track, utcnow
 
@@ -238,8 +239,6 @@ PROBE_WAIT_S = 15  # «Другой вариант» waits for a source this lon
 
 async def probe(query: Query, source: str) -> tuple[LyricsReadStatus, Found | None, float]:
     """One source asked for the track, on the clock: (found / none / timeout / error, the text, seconds)."""
-    from app import checks
-    from app.lyrics import providers
 
     fn = providers.PROVIDERS.get(source)
     started = asyncio.get_running_loop().time()

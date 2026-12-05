@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from app import version
+from app import updates, version
 from app.auth import admin_user, current_user
 from app.config import get_settings
 from app.models import User
@@ -71,7 +71,6 @@ async def about(_: User = Depends(admin_user)):
 @router.get("/api/admin/updates", response_model=UpdatesOut)
 async def outdated(_: User = Depends(admin_user)):
     """What is behind (`app.updates`): the worker asks once a day; read here, nothing is asked."""
-    from app import updates
 
     st = await updates.state()
     return UpdatesOut(checked_at=(st or {}).get("checked_at"), outdated=[Outdated.model_validate(i) for i in updates.outdated(st)])
@@ -80,7 +79,6 @@ async def outdated(_: User = Depends(admin_user)):
 @router.post("/api/admin/updates/check", response_model=UpdatesOut)
 async def check_now(_: User = Depends(admin_user)):
     """«Проверить сейчас»: a few requests to PyPI and GitHub, a second or two."""
-    from app import updates
 
     st = await updates.check()
     return UpdatesOut(checked_at=st["checked_at"], outdated=[Outdated.model_validate(i) for i in updates.outdated(st)])

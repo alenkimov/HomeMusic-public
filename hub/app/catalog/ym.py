@@ -31,6 +31,7 @@ import httpx
 
 from app.errors import ServiceError, said
 from app.net import RateLimiter, make_client, request_with_backoff
+from app.outbound import account
 
 log = logging.getLogger(__name__)
 
@@ -124,8 +125,6 @@ class YandexMusic:
 
     async def _request(self, method: str, path: str, *, params: Any = None, data: Any = None,
                        headers: dict[str, str] | None = None) -> Any:
-        from app.outbound import account
-
         h = {**HEADERS, **(headers or {})}
         if self.token:
             h["Authorization"] = f"OAuth {self.token}"
@@ -248,7 +247,6 @@ class YandexMusic:
 
     async def download(self, url: str, dest: Path) -> int:
         """The file at `url` (of `tracks_file_info`, «raw»: not encrypted) into `dest`, streamed; its size."""
-        from app.outbound import account
 
         size = 0
         with account(self.connection_id) if self.connection_id is not None else nullcontext():

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import NullPool, QueuePool
 
 from app.config import get_settings
+from app.timings import timed_session
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +58,6 @@ def init_engine(url: str | URL | None = None) -> AsyncEngine:
     _engine = create_async_engine(get_database_url(url), pool_pre_ping=True, pool_size=POOL_SIZE,
                                   max_overflow=overflow)
     _watch_pool(_engine)
-    from app.timings import timed_session
 
     _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False, class_=timed_session())
     return _engine

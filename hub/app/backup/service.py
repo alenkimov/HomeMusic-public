@@ -15,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.backup import drive
 from app.config import get_settings
 from app.db import session_scope
-from app.jobs.queue import handler
+from app.jobs.queue import PermanentError, enqueue, handler
+from app.library.importer import album_reldir, library_abs
 from app.models import Album, AppSetting, BackupFile, Edit, Job, TrackFile, utcnow
 from app.security import decrypt, encrypt
 
@@ -124,7 +125,6 @@ async def running(s: AsyncSession) -> bool:
 async def request(s: AsyncSession, *, dump: bool = False) -> bool:
     """Queue a copy unless one is on its way. `dump`: make a fresh dump of the database first (a copy asked for by
     hand; the nightly one sends the dump the night made)."""
-    from app.jobs.queue import enqueue
 
     if await running(s):
         return False
@@ -167,7 +167,6 @@ async def _folders(d: drive.Drive, s: AsyncSession, st: dict[str, Any]) -> tuple
 async def _wanted(s: AsyncSession) -> dict[str, tuple[Path, str]]:
     """What of the library goes to the Drive: key -> (the file, its stamp). The uploaded tracks' files, and the
     covers of the albums whose picture somebody set."""
-    from app.library.importer import album_reldir, library_abs
 
     out: dict[str, tuple[Path, str]] = {}
     for uid, path in (await s.execute(select(TrackFile.uid, TrackFile.path).where(TrackFile.source == "upload"))).all():
@@ -264,8 +263,6 @@ async def run(*, dump: bool = False) -> dict[str, Any]:
 
 @handler(JOB)
 async def handle_backup(job: Job) -> None:
-    from app.jobs.queue import PermanentError
-
     try:
         await run(dump=bool(job.payload_json.get("dump")))
     except drive.Unauthorized as e:

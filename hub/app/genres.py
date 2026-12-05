@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app import tags
 from app.catalog import release_matches
 from app.catalog.identity import matched_track
-from app.catalog.models import CatalogAlbum
+from app.catalog.models import CatalogAlbum, CatalogNotFound
 from app.catalog.spotify import ID
 from app.db import session_scope
 from app.events import bus
@@ -90,7 +90,6 @@ async def enrich_batch() -> int:
             return _release_genres(group)
         if ref.partition(":")[0] not in tags.RELEASE_GENRE_SOURCES:
             return {}
-        from app.catalog.models import CatalogNotFound
 
         try:
             async with gate, asyncio.timeout(10):

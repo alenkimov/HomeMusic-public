@@ -17,6 +17,12 @@ from datetime import UTC, datetime
 from importlib import metadata
 from typing import Any
 
+from app import version
+from app.catalog.cache import cache_get, cache_set
+from app.config import get_settings
+from app.net import make_client
+from app.outbound import purpose
+
 log = logging.getLogger(__name__)
 
 # the PyPI name, the name shown, what is at stake while it is behind
@@ -61,11 +67,6 @@ async def _newest_hub(client, repo: str) -> str | None:
 
 async def check() -> dict[str, Any]:
     """Ask for the newest versions now and write them down; one that could not be asked keeps what was known."""
-    from app import version
-    from app.catalog.cache import cache_get, cache_set
-    from app.config import get_settings
-    from app.net import make_client
-    from app.outbound import purpose
 
     before = {i["name"]: i for i in ((await cache_get(_STATE)) or {}).get("items") or []}
     items: list[dict[str, Any]] = []
@@ -99,7 +100,6 @@ async def check() -> dict[str, Any]:
 def outdated(state: dict[str, Any] | None) -> list[dict[str, Any]]:
     """What is behind of what was found. What is installed is read now, not taken from the record: after an update
     a library is not shown behind until the next check."""
-    from app import version
 
     now = {name: installed(package) for package, name, _ in WATCHED} | {HUB: version.version()}
     out = []
@@ -111,8 +111,6 @@ def outdated(state: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 async def state() -> dict[str, Any] | None:
-    from app.catalog.cache import cache_get
-
     return await cache_get(_STATE)
 
 

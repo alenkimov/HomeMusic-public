@@ -24,6 +24,7 @@ from app.library import files as library_files
 from app.library import versions
 from app.library.importer import _move, library_abs, lock_library
 from app.library.layout import unique_path
+from app.lyrics import archive
 from app.models import (
     Album,
     Playlist,
@@ -71,7 +72,6 @@ def back_of(model: Any, data: dict[str, Any]) -> dict[str, Any]:
 
 async def hung_on(s: AsyncSession, track_id: int) -> dict[str, Any]:
     """Snapshot playlist positions, tags and lyrics for `hang_back`."""
-    from app.lyrics import archive
 
     places = [{"playlist_id": i.playlist_id, "position": i.position, "added_at": i.added_at.isoformat()}
               for i in (await s.execute(select(PlaylistItem).where(PlaylistItem.track_id == track_id))).scalars()]
@@ -82,7 +82,6 @@ async def hung_on(s: AsyncSession, track_id: int) -> dict[str, Any]:
 
 async def hang_back(s: AsyncSession, track: Track, hung: dict[str, Any]) -> None:
     """What `hung_on` wrote, on the track again: the places of the playlists there still are, the tags still made."""
-    from app.lyrics import archive
 
     lists = set((await s.execute(select(Playlist.id).where(
         Playlist.id.in_({p["playlist_id"] for p in hung.get("playlists") or []})))).scalars())

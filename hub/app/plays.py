@@ -26,8 +26,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playback_queue
-from app.catalog.models import CATALOGS
+from app.catalog.models import CATALOGS, CatalogTrack
 from app.db import session_scope
+from app.library.navidrome import NavidromeHistory
 from app.models import (
     CatalogCache,
     Dislike,
@@ -39,7 +40,8 @@ from app.models import (
     User,
     utcnow,
 )
-from app.play_events import PlayEventIn
+from app.play_events import FavoriteTarget, PlayEventIn
+from app.security import decrypt
 
 log = logging.getLogger(__name__)
 
@@ -319,7 +321,6 @@ async def record_events(s: AsyncSession, user_id: int, raw: Iterable[Any], now: 
             out.queue_changed = out.queue_changed or finished
         if e.kind in ("like", "unlike") and e.target_type != "track":
             from app.favorites import remember
-            from app.play_events import FavoriteTarget
 
             await remember(s, FavoriteTarget(target_type=e.target_type, ref=ref, nd_song_id=nd,
                                              nd_album_id=e.nd_album_id, nd_artist_id=e.nd_artist_id,
@@ -361,7 +362,6 @@ async def _meet_listened(s: AsyncSession, user_id: int, events: list[Any]) -> No
     """A catalog track listened to for a counted listen becomes a track of the Hub (ARCHITECTURE.md): from then on
     it is in the statistics as a track, can be tagged, and its lyrics are kept — whether or not it is ever
     downloaded. The names come from what the event itself says of the track."""
-    from app.catalog.models import CatalogTrack
     from app.library import tracks as registry
 
     met: set[str] = set()
@@ -473,8 +473,6 @@ async def _listened_near(s: AsyncSession, user_id: int, nd_song_id: str, ts: dat
 
 async def import_scrobbles(user: User) -> int:
     """New scrobbles of the user in Navidrome → `finish` events (client "navidrome"). Returns how many were added."""
-    from app.library.navidrome import NavidromeHistory
-    from app.security import decrypt
 
     async with session_scope() as s:
         sync = await s.get(NavidromeSync, user.id)

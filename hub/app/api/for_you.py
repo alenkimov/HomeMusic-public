@@ -14,9 +14,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import for_you, stats
+from app.api.mixes import _building, mix_out, settings_out
 from app.api.schemas import ForYouItem, ForYouMixOut, ForYouOut, ForYouWeeklyOut, OkOut, WeeklyIssueOut
 from app.auth import current_user
 from app.db import get_session
+from app.library.cards import tracks_out
 from app.library.owned import annotate_tracks
 from app.mixes import core, discover
 from app.models import DiscoveryIssue, ForYouList, ForYouSeen, Mix, Track, User
@@ -91,8 +93,6 @@ async def one(kind: str, mix: int | None = Query(None), issue: int | None = Quer
 
 
 async def _mix(s: AsyncSession, user: User, mix_id: int | None) -> ForYouOut:
-    from app.api.mixes import _building, mix_out, settings_out
-
     current = await core.current_mix(s, user.id)
     shown = current
     if mix_id is not None:
@@ -134,8 +134,6 @@ async def _weekly(s: AsyncSession, user: User, issue_id: int | None) -> ForYouOu
 
 
 async def _auto(s: AsyncSession, user: User, kind: str) -> ForYouOut:
-    from app.library.cards import tracks_out
-
     items = await stats.auto(s, user.id, kind)
     ids = [x.nd_song_id for x in items]
     rows: dict[str, Track] = {}

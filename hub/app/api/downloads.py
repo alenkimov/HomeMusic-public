@@ -29,12 +29,15 @@ from app.catalog.models import split_ref
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
-from app.jobs.downloads import create_items, item_links, item_out, item_ref
+from app.imports.core import display_title, reconcile_filed
+from app.jobs.downloads import create_items, into_playlists, item_links, item_out, item_ref
 from app.jobs.queue import enqueue, notify
 from app.jobs.schemas import DownloadItemOut
+from app.library import tracks as registry
 from app.library.files import main_of
 from app.library.importer import cleanup_dir
 from app.library.owned import ACTIVE_STATUSES, ORIGINS, find_owned, quiet
+from app.library.tracks import has_file
 from app.models import DownloadBatch, DownloadItem, Import, ImportCollection, Job, User, utcnow
 from app.providers.base import Candidate, TrackQuery, file_ref
 from app.services import svc
@@ -59,8 +62,6 @@ async def join_active(s: AsyncSession, user: User, refs: list[str], *, playlists
     into them too. Returns the joined refs."""
     if not refs:
         return set()
-    from app.jobs.downloads import into_playlists
-    from app.library import tracks as registry
 
     items = (await s.execute(
         select(DownloadItem).where(DownloadItem.user_id == user.id, DownloadItem.status.in_(ACTIVE_STATUSES))
@@ -241,7 +242,6 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         colls: dict[int, list[ImportCollection]] = {}
         for c in (await s.execute(select(ImportCollection).where(ImportCollection.import_id.in_(ids)))).scalars():
             colls.setdefault(c.import_id, []).append(c)
-        from app.imports.core import display_title
 
         for imp in (await s.execute(select(Import).where(Import.id.in_(ids)))).scalars():
             g = groups[f"import:{imp.id}"]
@@ -430,8 +430,6 @@ RETRIABLE = ("failed", "needs_review", "cancelled")
 async def _owned_already(s: AsyncSession, item: DownloadItem) -> bool:
     """A download asked again whose track got its file meanwhile (by hand, by another download): it is done, as its
     job would find — not queued to be looked for once more. Its playlists and transfer are told."""
-    from app.imports.core import reconcile_filed
-    from app.library.tracks import has_file
 
     track_id = (item.query_json or {}).get("meta", {}).get("track_id") or item.track_id
     if item.force or not track_id or not await has_file(s, track_id):

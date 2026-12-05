@@ -16,6 +16,7 @@ from app.catalog.identity import recording_evidence, same_recording
 from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
 from app.catalog.schemas import AlbumOut, FileOut, TrackOut
 from app.library.artwork import album_cover_url
+from app.library.credits import split_artists
 from app.library.tracks import by_ref as track_by_ref
 from app.library.tracks import tracks_by_refs
 from app.matching.normalize import (
@@ -23,7 +24,7 @@ from app.matching.normalize import (
     fingerprint,
     normalize_title,
 )
-from app.models import Album, DownloadItem, Track, TrackFile, TrackLink
+from app.models import Album, CatalogRelease, CatalogReleaseRef, DownloadItem, Track, TrackFile, TrackLink
 from app.providers.base import TrackQuery
 
 ACTIVE_STATUSES = ("queued", "searching", "downloading", "tagging", "importing")
@@ -183,7 +184,6 @@ def put_right(o: Any, t: Track) -> None:
     if t.renamed_at is not None:
         if o.artist != t.artist:
             from app.library.artists import key
-            from app.library.credits import split_artists
 
             names = split_artists(t.artist)
             for field, main in (("artist_refs", "artist_ref"), ("hub_artist_ids", "hub_artist_id"),
@@ -364,7 +364,6 @@ async def annotate_albums(
 
     from app.catalog import corrections, registry, release_matches
     from app.library import album_names, artists
-    from app.models import CatalogRelease, CatalogReleaseRef
 
     confirmed = await release_matches.groups_for(s, (a.ref for a in albums))
     peers = {a.ref: a for group in confirmed.values() for a in group}

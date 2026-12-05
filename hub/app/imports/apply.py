@@ -27,10 +27,12 @@ from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog.models import CATALOGS, CatalogTrack, numeric_id, split_ref
+from app import playlists
+from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack, numeric_id, split_ref
+from app.events import bus
 from app.favorites import confirmed_unstars, parse_time
 from app.imports.resolve import Resolution, owned_track, track_query
-from app.jobs.queue import PRIORITY_IMPORT, enqueue
+from app.jobs.queue import PRIORITY_IMPORT, PermanentError, enqueue
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.mixes.resolve import remembered_track
 from app.models import (
@@ -42,6 +44,7 @@ from app.models import (
     ImportItem,
     Track,
     User,
+    naive,
     utcnow,
 )
 
@@ -190,9 +193,7 @@ async def queue_track(s: AsyncSession, imp: Import, it: ImportItem, kind: str, *
 
 async def queue_album(s: AsyncSession, imp: Import, it: ImportItem) -> int:
     """A liked album, downloaded whole (its downloads point back to the row: `import.album`)."""
-    from app.catalog.models import CatalogNotFound
     from app.jobs.downloads import get_catalog_album, meta_from_catalog, query_from_track
-    from app.jobs.queue import PermanentError
 
     try:
         album = await get_catalog_album(it.ref or "")
@@ -337,8 +338,6 @@ async def sync_playlists(s: AsyncSession, imp: Import) -> None:
     service's order and with the date it was added there — whether the library has its file yet or not, and whether
     the catalog knows the song or not (`track_of`). A row not matched yet waits; one the user left out is not
     there."""
-    from app import playlists
-    from app.models import naive
     from app.playlists_mirror import enqueue_mirror
     from app.tidy.recordings import request as check_recordings
 
@@ -463,8 +462,6 @@ async def sync_likes(s: AsyncSession, imp: Import) -> None:
                         .values(options_json=Import.options_json.concat({"liked": want})))
         await s.refresh(imp, ["options_json"])
     if again:
-        from app.events import bus
-
         bus.publish(imp.user_id, "library", {"kind": "starred", "song_ids": again})
 
 
@@ -538,7 +535,6 @@ async def apply_extras(s: AsyncSession, imp: Import) -> None:
         return
     if track_ids:
         await s.flush()
-        from app.events import bus
 
         bus.publish(imp.user_id, "library", {"kind": "playlist", "playlist_id": playlist_ids[0] if playlist_ids else None,
                                              "star": star})

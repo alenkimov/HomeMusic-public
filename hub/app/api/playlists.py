@@ -31,6 +31,7 @@ from app.auth import current_user
 from app.db import get_session
 from app.events import bus
 from app.jobs.queue import notify
+from app.library import cards
 from app.models import Playlist, PlaylistCover, User
 from app.playlists_mirror import MIX, drop_mirror, enqueue_mirror
 from app.schema import Schema
@@ -213,7 +214,6 @@ async def get_playlist(playlist_id: str, request: Request, user: User = Depends(
     again unchanged (`If-None-Match`): 304, the list not made at all."""
     import json
 
-    from app.library import cards
 
     p = await _own(s, user, playlist_id)
     head = json.dumps((await _out(s, p)).model_dump(mode="json"))
