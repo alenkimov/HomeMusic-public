@@ -21,7 +21,8 @@ from spotapi.models.catalogue.artist_details import ArtistDetails
 from spotapi.models.catalogue.playlist_track import PlaylistTrack
 from spotapi.models.catalogue.track import Track as SearchTrack
 
-from app.catalog import spotify_genres
+from app import outbound
+from app.catalog import spotify_genres, spotify_session
 from app.catalog.cache import cache_get, cache_set, cached, produced
 from app.catalog.cache import fresh as read_anew
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogPlaylist, CatalogTrack, SearchResults
@@ -295,11 +296,9 @@ class SpotifyCatalog:
         self._reads: dict[str, asyncio.Task[tuple[dict, bool]]] = {}
 
     async def _open(self) -> Catalogue:
-        from app.outbound import proxy_url
-
         # spotapi sends its requests itself (`wreq`, posing as a browser): the proxy set for Spotify is given to
         # it here, and its requests are journaled by `outbound.install_spotapi_hook`
-        _, self._proxy = proxy_url("spotify", None)
+        _, self._proxy = outbound.proxy_url("spotify", None)
         client = Catalogue(proxy=self._proxy) if self._proxy else Catalogue()
         async with asyncio.timeout(50):
             self._client = await client.__aenter__()
@@ -316,9 +315,7 @@ class SpotifyCatalog:
             self._opening.add_done_callback(self._log_open)
 
     async def _get(self) -> Catalogue:
-        from app.outbound import proxy_url
-
-        if self._client is not None and proxy_url("spotify", None)[1] != self._proxy:
+        if self._client is not None and outbound.proxy_url("spotify", None)[1] != self._proxy:
             # the proxy of Spotify was changed: the session is opened anew through the new one
             old, self._client = self._client, None
             try:
@@ -378,8 +375,6 @@ class SpotifyCatalog:
                 token = await shared_search_credential("spotify") if "track" in kinds else None
                 if not token:
                     raise
-                from app.catalog import spotify_session
-
                 try:
                     async with self._gate:
                         tracks = await spotify_session.search_tracks(token, q, limit)

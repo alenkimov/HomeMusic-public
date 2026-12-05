@@ -18,7 +18,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import stats
+from app import auth, stats
 from app.db import session_scope
 from app.models import ForYouList, User
 
@@ -49,9 +49,7 @@ async def playlist_ids(s: AsyncSession) -> set[str]:
 async def put(user: User, playlist_id: str | None, kind: str, songs: list[str]) -> str | None:
     """The user's playlist of this list gets these songs (made the first time there are any; its id stays).
     None: there is none yet, or Navidrome did not answer."""
-    from app.auth import user_navidrome
-
-    nd = user_navidrome(user)
+    nd = auth.user_navidrome(user)
     try:
         if playlist_id and playlist_id not in {p.get("id") for p in await nd.get_playlists()}:
             playlist_id = None  # deleted in an app: a new one

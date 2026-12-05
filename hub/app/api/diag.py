@@ -23,8 +23,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import timings as t
 from app import version
+from app.ai import llm
 from app.api.schemas import QueuedOut
 from app.catalog import release_matches as rm
+from app.catalog import release_records
 from app.catalog.identity import recording_evidence
 from app.config import get_settings
 from app.db import get_session
@@ -78,8 +80,6 @@ def _plain(v: Any) -> Any:
 async def status(s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
     """The Hub as it is: its version, what it is set to (the AI), its library, its queue of jobs and the latest of
     their failures, «Наведение порядка» (the look-throughs, what waits by kind, «Доверие»)."""
-    from app.ai.llm import configured
-
     cfg = get_settings()
     alembic = (await s.execute(text("SELECT version_num FROM alembic_version"))).scalar_one_or_none()
 
@@ -100,7 +100,7 @@ async def status(s: AsyncSession = Depends(get_session, scope="function")) -> di
     trust = await autopilot.trust(s)
     return {
         "version": version.version(), **version.build(), "role": cfg.hub_role, "alembic": alembic,
-        "ai": {"configured": configured(cfg), "base_url": cfg.llm_base_url, "model": cfg.llm_model,
+        "ai": {"configured": llm.configured(cfg), "base_url": cfg.llm_base_url, "model": cfg.llm_model,
                "price_in": cfg.llm_price_in, "price_out": cfg.llm_price_out,
                "available": tidy_ai.available(), "spent_month_usd": round(await tidy_ai.spent(s), 4),
                "limit_month_usd": cfg.tidy_ai_usd_month},
@@ -264,9 +264,8 @@ async def releases_compare(a: str = Query(min_length=3), b: str = Query(min_leng
     (tracks fetched), what they say of themselves, every pair of their tracks, the covers, and each rule's answer."""
     import asyncio
 
-    from app.catalog.release_records import get_album
 
-    left, right = await asyncio.gather(get_album(a), get_album(b))
+    left, right = await asyncio.gather(release_records.get_album(a), release_records.get_album(b))
     people = await artists.reader_of(s, [left, right])
     covers = await asyncio.gather(rm.cover_of(left), rm.cover_of(right))
 

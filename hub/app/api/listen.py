@@ -18,6 +18,7 @@ from app.auth import current_user
 from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
+from app.imports import core
 from app.library.files import main_of
 from app.library.owned import file_out
 from app.library.tracks import by_ref
@@ -140,9 +141,7 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
             bus.publish(user.id, "recording", {"ref": ref, "unavailable": True})
         raise HTTPException(e.status, str(e)) from e
     if m.choice.kind == "full" and not ahead and (not rng or rng.startswith("bytes=0-")):
-        from app.imports.core import listened
-
-        await listened(user.id, ref)  # a track of an economy import is downloaded once listened to
+        await core.listened(user.id, ref)  # a track of an economy import is downloaded once listened to
     variant = {"X-HomeMusic-Listen-Kind": m.choice.kind}
     if m.choice.candidate is not None:
         variant["X-HomeMusic-Source"] = m.choice.candidate.provider

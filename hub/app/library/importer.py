@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import tags
 from app.catalog import registry, release_links, release_matches
 from app.config import get_settings
-from app.library import acoustic, album_names, files, tagger, titles
+from app.library import acoustic, album_names, files, importer, tagger, titles
 from app.library.album_names import catalog_uid
 from app.library.files import kept, main_of, trash
 from app.library.layout import (
@@ -480,16 +480,14 @@ async def replace_main(s: AsyncSession, track_id: int, path: Path, spec: Any, *,
     takes the replacement back (`restore`). If the new file does not come in, the old one is put back where it
     was, and the caller's rollback brings its row back. `expected_file_uid`: the main file the caller saw — another
     one there is `TrackAlreadyFiled`."""
-    from app.library.importer import TrackAlreadyFiled, import_file
-
     await lock_library(s)
     main = await main_of(s, track_id)
     if expected_file_uid is not None and (main is None or main.uid != expected_file_uid):
-        raise TrackAlreadyFiled()
+        raise importer.TrackAlreadyFiled()
     gone = await trash(s, main, why=why, user_id=user_id, promote=False) if main is not None else None
     spec.why = why
     try:
-        await import_file(s, path, spec)
+        await importer.import_file(s, path, spec)
     except Exception:
         if gone is not None and (src := kept(gone)) is not None:
             # the library is still this transaction's (`trash` took it); the session may be broken: the disk alone

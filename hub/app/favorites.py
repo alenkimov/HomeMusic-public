@@ -18,6 +18,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import auth
 from app.imports.row_tracks import unlike_refs
 from app.library import artists
 from app.library import tracks as registry
@@ -432,10 +433,8 @@ async def command(s: AsyncSession, user: User, targets: list[FavoriteTarget], *,
                   operation: str | None = None, ts: datetime | None = None, client: str = "pwa",
                   context: str | None = None, nd=None) -> list[PlayEvent]:
     """Each successful chunk is journaled immediately; callers may commit successes before reporting failure."""
-    from app.auth import user_navidrome
-
     own_nd = nd is None
-    nd = nd or user_navidrome(user)
+    nd = nd or auth.user_navidrome(user)
     operation = operation or uuid.uuid4().hex
     events = []
     try:
@@ -446,7 +445,6 @@ async def command(s: AsyncSession, user: User, targets: list[FavoriteTarget], *,
                          for t in group}
             for t in group:
                 if typ == "track":
-                    from app.song_ids import Ids
                     t.ref, t.nd_song_id = await Ids(s).complete(t.ref, t.nd_song_id)
                     await name_track(s, t)
             active = []
@@ -461,7 +459,6 @@ async def command(s: AsyncSession, user: User, targets: list[FavoriteTarget], *,
                 if previous:
                     events.append(previous)
                     continue  # Retried old commands must not undo a newer decision in Navidrome.
-                from app.play_events import event_time
                 at = event_time(ts or utcnow())
                 if states is None:
                     states = await snapshot(s, user.id)

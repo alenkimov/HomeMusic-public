@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import activity, relay
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import ServiceError
 from app.models import Job, utcnow
 from app.net import Priority, _priority
 from app.outbound import set_purpose
@@ -275,8 +276,6 @@ async def _execute(job: Job) -> _Result:
         raise
     except Exception as e:
         tb = traceback.format_exc(limit=8)
-        from app.errors import ServiceError
-
         if isinstance(e, ServiceError) and not e.retryable:
             # a service said no for good (the sign-in not accepted, no such record, an answer not understood):
             # trying again says the same

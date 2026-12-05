@@ -36,7 +36,7 @@ from app.api.schemas import (
     SearchTracksOut,
 )
 from app.auth import current_user
-from app.catalog import lookup, merged_records, profiles, release_matches
+from app.catalog import lookup, merged_records, profiles, release_matches, release_records
 from app.catalog.asking import EmitProgress
 from app.catalog.cache import cache_get, cache_set_many
 from app.catalog.identity import same_recording
@@ -331,13 +331,11 @@ def _with_confirmed[T: (CatalogAlbum, CatalogTrack)](
 async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_id: int, query: str, *, complete: bool) -> tuple[
     list[SearchArtistOut], list[AlbumOut], list[SearchTrackOut],
 ]:
-    from app.catalog.release_records import get_album, same_release
-
     cached = await release_matches.search(s, query) if complete else SearchResults()
     track_rows = [*(t for c in catalogs for t in c.tracks), *cached.tracks]
     album_rows = [*(a for c in catalogs for a in c.albums), *cached.albums]
     if complete:
-        await release_matches.discover(s, album_rows, lambda a: get_album(a.ref))
+        await release_matches.discover(s, album_rows, lambda a: release_records.get_album(a.ref))
     confirmed = await release_matches.groups_for(s, [
         *(a.ref for a in album_rows), *(t.album_ref for t in track_rows if t.album_ref),
     ])
@@ -367,7 +365,7 @@ async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_
             return False
         if not release_matches.compatible(a, b):
             return False
-        return same_release(a.model_copy(update={"title": a_title.text}), b.model_copy(update={"title": b_title.text})) or (
+        return release_records.same_release(a.model_copy(update={"title": a_title.text}), b.model_copy(update={"title": b_title.text})) or (
             frozenset((a.ref, b.ref)) in album_refs
             and artist_names.key(a.artist) == artist_names.key(b.artist)
         )

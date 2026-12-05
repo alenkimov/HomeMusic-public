@@ -7,6 +7,7 @@ import asyncio
 import logging
 
 from app.config import get_settings
+from app.errors import explain
 from app.matching.select import (
     rank_candidates,
     uploaded_in_time,
@@ -36,8 +37,6 @@ async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
     except ProviderError as e:
         return [], f"{p.name}: {e}"
     except Exception as e:
-        from app.errors import explain
-
         log.warning("provider %s search failed: %r", p.name, e, extra={"item_id": item_id})
         return [], str(explain(e, PROVIDER_SERVICES.get(p.name, p.name)))
     ranked = rank_candidates(q, [c for c in raw if uploaded_in_time(c, cutoffs)], cfg)

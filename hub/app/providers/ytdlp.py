@@ -33,6 +33,7 @@ import httpx
 import yt_dlp
 from yt_dlp.utils import DownloadCancelled, DownloadError, ExtractorError
 
+from app import outbound
 from app.config import YtdlpCfg
 from app.net import PrioritySemaphore, make_client
 from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery
@@ -498,11 +499,9 @@ class YtdlpProvider:
             "retries": 3,
             "fragment_retries": 3,
         }
-        from app.outbound import proxy_url
-
         # through the proxy set for the service or the account (`app.outbound`); its requests are journaled by
         # `requests`, which yt-dlp sends them with
-        _, proxy = proxy_url("soundcloud" if self.name == "soundcloud" else "youtube")
+        _, proxy = outbound.proxy_url("soundcloud" if self.name == "soundcloud" else "youtube")
         if proxy:
             opts["proxy"] = proxy
         if self._youtube:

@@ -38,8 +38,8 @@ from sqlalchemy import JSON, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import listen
-from app.catalog import lookup, track_records
+from app import auth, listen
+from app.catalog import artist_page, lookup, track_records
 from app.catalog.models import CatalogTrack, numeric_id, split_ref
 from app.catalog.registry import library_track as registered_track
 from app.config import get_settings
@@ -56,7 +56,7 @@ from app.mixes.resolve import library_track
 from app.mixes.taste import EARLY_SKIP_S, Profile, TasteTrack, artist_key, skip_weight
 from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile, saturation
-from app.mixes.taste_select import geometry_scores, prepare
+from app.mixes.taste_select import enrich_selected, geometry_scores, prepare
 from app.mixes.taste_select import seeds as select_seeds
 from app.mixes.taste_snapshot import Subject, TasteEvent
 from app.models import DownloadBatch, DownloadItem, PlayEvent, Track, TrackArtist, User, WaveItem, WaveSession, utcnow
@@ -446,7 +446,6 @@ def _refill(sid: str, rt: Runtime) -> None:
         try:
             current = gens
             if v2:
-                from app.mixes.taste_select import enrich_selected
                 enriched = await enrich_selected(profile, chosen)
                 all_gens = build.generators(profile, enriched) if enriched else {}
                 current = {k: all_gens[k] for k in ("ytm_radio", "lastfm_similar") if k in all_gens}
@@ -919,9 +918,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
         if ref.startswith("nd:"):
             nd_id = ref[3:]
         if nd_id and user is not None:
-            from app.auth import user_navidrome
-
-            nd = user_navidrome(user)
+            nd = auth.user_navidrome(user)
             try:
                 artist_id = (await nd.get_song(nd_id)).get("artistId")
             except Exception as e:
@@ -977,11 +974,10 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
                 log.info("wave artist %s unavailable from Deezer: %r", ref, e)
         from fastapi import HTTPException
 
-        from app.catalog.artist_page import whole_artist
 
         try:
             async with session_scope() as s:
-                a, _, _, pages = await whole_artist(s, ref, include_sources=False)
+                a, _, _, pages = await artist_page.whole_artist(s, ref, include_sources=False)
                 songs = list({t.ref: t for page in pages for t in page.top_tracks}.values())
                 if not songs:
                     tracks = (await s.scalars(select(Track).join(TrackArtist).where(
@@ -994,9 +990,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             raise WaveError(404, "Для этого исполнителя пока нет треков для волны")
         return None, {"ref": a.ref, "name": a.name, "songs": songs}
     if (nd_id := seed.get("nd_artist_id")) and user is not None:
-        from app.auth import user_navidrome
-
-        nd = user_navidrome(user)
+        nd = auth.user_navidrome(user)
         try:
             name = (await nd.get_artist(nd_id)).get("name")
             if not name:

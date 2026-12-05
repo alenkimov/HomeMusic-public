@@ -60,7 +60,7 @@ from app.catalog.schemas import FileOut
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
-from app.favorites import ND_FIELDS, AliasIndex, command, imported_targets, snapshot, subjects_of
+from app.favorites import ND_FIELDS, AliasIndex, clear_pending, command, imported_targets, snapshot, subjects_of
 from app.favorites_liked import project_liked
 from app.imports import apply
 from app.imports.row_tracks import unfound
@@ -103,6 +103,7 @@ from app.models import (
     DownloadItem,
     Import,
     ImportItem,
+    PlayEvent,
     Track,
     TrackFile,
     TrackFileEvent,
@@ -1274,7 +1275,6 @@ async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession
     try:
         duplicate_unlike = False
         if body.unstar and body.event_id and len(targets) == 1:
-            from app.models import PlayEvent
             duplicate_unlike = (await s.execute(select(PlayEvent.id).where(
                 PlayEvent.user_id == user.id, PlayEvent.event_id == body.event_id))).first() is not None
         if body.catalog_album_ref:
@@ -1294,7 +1294,6 @@ async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession
         # Telemetry may have stored the same decision before the command. Pending downloads
         # still need cancellation, but an older unlike must not cancel a newer like.
         if body.unstar and body.event_id:
-            from app.favorites import clear_pending, snapshot
             states = await snapshot(s, user.id)
             for target in targets:
                 if target.target_type != "track" or not target.ref:

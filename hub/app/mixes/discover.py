@@ -237,8 +237,6 @@ async def build_for(user_id: int, now: datetime | None = None) -> DiscoveryIssue
         issue_id = issue.id
     # the issue's tracks are downloaded and kept as a playlist, the way «Микс дня» is (`app/for_you.py`)
     try:
-        from app.mixes.core import save_weekly
-
         await save_weekly(user_id, picked, issue_id=issue_id, description=f"Неделя с {week:%d.%m.%Y}")
     except Exception:
         log.exception("discover: the issue of user %s was not made a playlist", user_id)

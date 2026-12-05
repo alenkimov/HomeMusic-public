@@ -64,9 +64,10 @@ from app import light, relay
 from app.catalog import corrections
 from app.catalog.cache import cache_delete, cache_get, cache_set, cache_set_many
 from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack, split_ref
-from app.catalog.yandex import russian_original
+from app.catalog.yandex import cis_release, russian_original
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import explain, service_of_ref
 from app.events import bus
 from app.jobs.download_meta import complete_meta, meta_from_catalog, query_from_track
 from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
@@ -906,8 +907,6 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
                 raise RecordingUnavailable("Трек не найден в каталоге") from e
         except Exception as e:
             if t is None:
-                from app.errors import explain, service_of_ref
-
                 raise ListenError(502, str(explain(e, service_of_ref(external)))) from e
 
     async with session_scope() as s:
@@ -942,7 +941,6 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
         try:
             q, pq = await asyncio.wait_for(russian_original(q, meta.get("upc")), NAME_TIMEOUT_S)
         except TimeoutError:
-            from app.catalog.yandex import cis_release
             pq = q.model_copy(update={"lang": "ru"}) if cis_release(meta.get("upc"), q.isrc) else q
         steps["names"] = time.monotonic() - t0
         if spec is not None and not (q == q0 and pq == q0):

@@ -41,11 +41,12 @@ from starlette.background import BackgroundTask
 from app import guard, listen, playlists
 from app.api.downloads import create_batch
 from app.api.schemas import DownloadIn
-from app.catalog import lookup
+from app.catalog import artist_page, lookup, release_records
 from app.catalog.identity import same_recording
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
+from app.imports import core
 from app.jobs.queue import notify
 from app.library.owned import annotate_albums, annotate_tracks
 from app.models import ND_USERNAME_KEY, User, nd_username_key
@@ -160,10 +161,8 @@ def artist(a: CatalogArtist) -> dict[str, Any]:
 async def _album(ref: str, user: User, fmt: str | None) -> Response:
     """The album with its tracks: the ones the library has go under Navidrome's ids — they play from the library,
     and a ♥ on them is Navidrome's."""
-    from app.catalog.release_records import get_album
-
     try:
-        a = await get_album(ref)
+        a = await release_records.get_album(ref)
     except Exception as e:
         log.warning("subsonic: the catalog does not give the album %s: %r", ref, e)
         return _error(fmt, 70, "Альбом не найден в каталоге")
@@ -179,10 +178,8 @@ async def _album(ref: str, user: User, fmt: str | None) -> Response:
 
 
 async def _artist(ref: str, fmt: str | None) -> Response:
-    from app.catalog.artist_page import get_artist_page
-
     try:
-        page = await get_artist_page(ref)
+        page = await artist_page.get_artist_page(ref)
     except Exception as e:
         log.warning("subsonic: the catalog does not give the artist %s: %r", ref, e)
         return _error(fmt, 70, "Исполнитель не найден в каталоге")
@@ -378,9 +375,7 @@ async def _play(request: Request, ref: str, user: User, fmt: str | None) -> Resp
     except listen.ListenError as e:
         return _error(fmt, 70, str(e))
     if m.choice.kind == "full" and (not rng or rng.startswith("bytes=0-")):
-        from app.imports.core import listened
-
-        await listened(user.id, ref)  # a track of an economy import is downloaded once listened to
+        await core.listened(user.id, ref)  # a track of an economy import is downloaded once listened to
     if m.path is not None:
         return FileResponse(m.path, media_type=m.media_type, headers={"Cache-Control": "no-store"})
     headers = {**m.headers, "accept-ranges": "bytes", "cache-control": "no-store"}
@@ -414,10 +409,8 @@ async def _cover(kind: str, ref: str, params: list[tuple[str, str]]) -> Response
     else:
         r = _artists.get(ref)
         if r is None:
-            from app.catalog.artist_page import get_artist_page
-
             try:
-                r = (await get_artist_page(ref)).artist
+                r = (await artist_page.get_artist_page(ref)).artist
                 _keep_known(_artists, ref, r)
             except Exception:
                 r = None

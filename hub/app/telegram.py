@@ -26,6 +26,7 @@ from aiogram.exceptions import (
 from aiogram.types import BufferedInputFile, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.token import TokenValidationError, validate_token
 
+from app import outbound
 from app.config import get_settings
 
 log = logging.getLogger(__name__)
@@ -64,9 +65,7 @@ def clean_token(value: str) -> str:
 
 def _proxy() -> str | None:
     """The proxy set for Telegram (`app.outbound`): aiogram goes through it with `aiohttp-socks`."""
-    from app.outbound import proxy_url
-
-    _, url = proxy_url("telegram")
+    _, url = outbound.proxy_url("telegram")
     return url or None
 
 

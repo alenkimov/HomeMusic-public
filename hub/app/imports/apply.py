@@ -26,17 +26,17 @@ from typing import Any
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists
+from app import auth, playlists, tags
 from app.catalog import registry
 from app.catalog.models import CatalogNotFound, numeric_id, split_ref
 from app.events import bus
-from app.favorites import parse_time
+from app.favorites import command, nd_artist_id, parse_time, remember
 from app.favorites_navidrome import confirmed_unstars
 from app.imports import row_tracks
 from app.imports.resolve import Resolution, owned_track, track_query
 from app.jobs.download_meta import get_catalog_album, meta_from_catalog, query_from_track
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, enqueue
-from app.library import catalog_tracks
+from app.library import catalog_tracks, presence
 from app.library.album_names import catalog_uid
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.library.tracks import has_file
@@ -53,7 +53,8 @@ from app.models import (
     naive,
     utcnow,
 )
-from app.playlists_mirror import enqueue_mirror
+from app.play_events import FavoriteTarget
+from app.playlists_mirror import enqueue_mirror, into_playlists
 from app.plays import add_dislike
 from app.tidy.recheck import request as check_recordings
 
@@ -61,9 +62,7 @@ log = logging.getLogger(__name__)
 
 
 def _nd(user: User):
-    from app.auth import user_navidrome
-
-    return user_navidrome(user)
+    return auth.user_navidrome(user)
 
 
 # --- decisions ---------------------------------------------------------------------------------------------
@@ -384,8 +383,6 @@ async def sync_likes(s: AsyncSession, imp: Import) -> None:
                 have = {x.get("id") for x in (await nd.get_starred2()).get("song", [])}
                 gone = set(prev) - have
                 if gone:
-                    from app.library import presence
-
                     gone -= await presence.away(s, gone)
                     if presence.mass(len(gone), len(prev)):
                         log.warning("import %s: %s of %s likes gone from Navidrome at once: none taken as unliked",
@@ -459,13 +456,8 @@ async def apply_extras(s: AsyncSession, imp: Import) -> None:
     track_ids = list(dict.fromkeys(i.track_id for i in to_place if i.track_id not in placed_ids))
     try:
         if playlist_ids and track_ids:
-            from app.playlists_mirror import into_playlists
-
             await into_playlists(s, imp.user_id, playlist_ids, track_ids)
         if star and track_ids:
-            from app.favorites import command
-            from app.play_events import FavoriteTarget
-
             # through the favorites journal, as a ♥ set by hand: «Любимое» and mixes see it the same way. The like is
             # the track's own: Navidrome gets the ♥ once its scan has found the file (`deliver_pending`)
             await command(s, user, [FavoriteTarget(track_id=t) for t in track_ids], liked=True, client="hub",
@@ -475,8 +467,6 @@ async def apply_extras(s: AsyncSession, imp: Import) -> None:
         for item in to_place:
             item.raw_json = {**(item.raw_json or {}), marker: True}
         if to_tag:
-            from app import tags
-
             await tags.assign_tracks(s, imp.user_id, list(dict.fromkeys(i.track_id for i in to_tag)), tag_ids)
             for item in to_tag:
                 item.raw_json = {**(item.raw_json or {}), "extra": True}
@@ -531,18 +521,12 @@ async def star_albums_artists(s: AsyncSession, imp: Import) -> None:
                     Track.album_id == album_id, Track.nd_song_id.is_not(None)).limit(1))
                 if song and (nd_album := (await nd.get_song(song)).get("albumId")):
                     album_ids.append(nd_album)
-                    from app.favorites import remember
-                    from app.play_events import FavoriteTarget
                     await remember(s, FavoriteTarget(target_type="album", ref=it.ref, nd_album_id=nd_album,
                                                       target_data=it.raw_json))
             elif kind == "artists":
                 name = (it.raw_json or {}).get("name") or ""
-                from app.favorites import nd_artist_id
-
                 if hit := await nd_artist_id(s, nd, name, it.ref):
                     artist_ids.append(hit)
-                    from app.favorites import remember
-                    from app.play_events import FavoriteTarget
                     await remember(s, FavoriteTarget(target_type="artist", ref=it.ref, nd_artist_id=hit,
                                                       target_data={"name": name}))
         if album_ids or artist_ids:

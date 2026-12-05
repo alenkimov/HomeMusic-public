@@ -19,7 +19,8 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog import corrections
+from app import listen
+from app.catalog import artist_page, corrections
 from app.catalog.asking import SourceState
 from app.catalog.identity import edition_version
 from app.catalog.merged_records import combined_track
@@ -54,7 +55,7 @@ from app.library.layout import library_abs, lock_library, same_file
 from app.library.navidrome import admin_client
 from app.library.owned import find_owned, origin, quiet
 from app.library.tracks import has_file
-from app.listen import forget
+from app.listen import forget, listened_candidate
 from app.lyrics.service import enqueue_scan_once
 from app.matching.select import (
     classify,
@@ -438,8 +439,6 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
             if ok:
                 return
         else:
-            from app.listen import listened_candidate
-
             # the file the user has just listened to (GET /api/listen) goes first: they get what they heard
             heard = await listened_candidate(meta.get("track_ref"))
             if heard and meta and guard and not trusted_original(heard, mcfg):
@@ -579,8 +578,6 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                          prepared: Path | None = None, match_query: TrackQuery | None = None) -> tuple[bool, str]:
     """Download candidates one by one until one passes the post-download check and is imported. `warning` goes
     to the imported track's warnings."""
-    from app.listen import ListenError, stage_playback_file
-
     pcfg = get_settings().cfg
     last_reason = ""
     # a file that says more than it sounds like (made of a poorer one) waits: another may be the real thing
@@ -610,8 +607,8 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                 path = None
                 if not force and not upgrade_of:
                     try:
-                        path = await stage_playback_file(cand, stage, meta.get("track_ref"))
-                    except ListenError:
+                        path = await listen.stage_playback_file(cand, stage, meta.get("track_ref"))
+                    except listen.ListenError:
                         pass  # the copy expired or could not be prepared; the source can still provide a file
                 if path is not None:
                     await update_item(item_id, status="tagging", progress=1)
@@ -1007,11 +1004,9 @@ async def handle_expand_batch(job: Job) -> None:
     p = job.payload_json
     album_refs: list[str] = list(p.get("album_refs") or [])
     if p.get("artist_ref"):
-        from app.catalog.artist_page import whole_artist
-
         types = set(p.get("record_types") or ["album", "single", "ep"])
         async with session_scope() as s:
-            _, _, _, pages = await whole_artist(s, p["artist_ref"], include_sources=False)
+            _, _, _, pages = await artist_page.whole_artist(s, p["artist_ref"], include_sources=False)
         # oldest first, so singles that are later included in an album don't win the album slot
         album_refs += [a.ref for a in sorted((a for page in pages for a in page.albums),
                                             key=lambda a: a.release_date or date.min)

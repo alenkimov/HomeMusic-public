@@ -30,7 +30,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists
+from app import auth, playlists
 from app.config import get_settings
 from app.events import bus
 from app.library.layout import library_abs, lock_library, move_file, remove_empty_dirs, unique_path
@@ -234,8 +234,6 @@ async def move_stars(s: AsyncSession) -> int:
     """The main files changed since Navidrome last scanned: a listener's ♥ on the track moves there from the old
     file's song to the new one's, once Navidrome has the new one (a change whose new song it has not got yet waits
     for the next scan). Returns how many changes were carried over."""
-    from app.auth import user_navidrome
-
     pending = list((await s.execute(select(TrackFileEvent).where(TrackFileEvent.star_from.is_not(None))
                                     .order_by(TrackFileEvent.id))).scalars())
     done = 0
@@ -256,7 +254,7 @@ async def move_stars(s: AsyncSession) -> int:
                                       .distinct())).scalars())
         moved = True
         for user in users:
-            nd = user_navidrome(user)
+            nd = auth.user_navidrome(user)
             try:
                 await nd.star(song_ids=[new])
                 await nd.unstar(song_ids=[old])

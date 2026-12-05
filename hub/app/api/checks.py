@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import checks
 from app.auth import admin_user
+from app.checks import probes
 from app.checks.probes import request
 from app.config import get_settings
 from app.db import get_session
@@ -91,8 +92,6 @@ def missing_of(shape: ServiceShape | None, now: datetime) -> list[str]:
 
 
 async def overview(s: AsyncSession) -> ServiceChecksOut:
-    from app.checks.probes import STATUS_KEY, running, unavailable
-
     now = utcnow()
     zone = get_settings().timezone
     latest: dict[str, list[tuple[bool, str, datetime, str | None, int | None]]] = {}
@@ -112,7 +111,7 @@ async def overview(s: AsyncSession) -> ServiceChecksOut:
     for check, day, any_fail, last_ok in rows:
         days.setdefault(check, {})[day] = (bool(any_fail), bool(last_ok))
     shapes = {r.check: r for r in (await s.execute(select(ServiceShape))).scalars()}
-    off = await unavailable()
+    off = await probes.unavailable()
 
     from zoneinfo import ZoneInfo
 
@@ -145,10 +144,10 @@ async def overview(s: AsyncSession) -> ServiceChecksOut:
             nights.append("none" if not marks else "broken" if any(not last for _, last in marks)
                           else "flaky" if any(fail for fail, _ in marks) else "ok")
         services.append(ServiceStateOut(key=key, name=name, state=state, nights=nights, checks=outs))
-    status = (row.value_json if (row := await s.get(AppSetting, STATUS_KEY)) else None) or {}
+    status = (row.value_json if (row := await s.get(AppSetting, probes.STATUS_KEY)) else None) or {}
     at = status.get("at")
     return ServiceChecksOut(checked_at=datetime.fromisoformat(at) if at else None, took_s=status.get("took_s"),
-                     running=await running(s), attention=sum(1 for x in services if x.state in ("broken", "changed")),
+                     running=await probes.running(s), attention=sum(1 for x in services if x.state in ("broken", "changed")),
                      services=sorted(services, key=lambda x: -_WORST[x.state]))
 
 

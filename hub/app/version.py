@@ -20,6 +20,9 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from app.db import session_scope
+from app.library.navidrome import admin_client
+
 log = logging.getLogger(__name__)
 
 _HERE = Path(__file__).resolve().parent
@@ -124,8 +127,6 @@ async def components() -> list[dict[str, str | None]]:
 
     navidrome = None
     try:
-        from app.library.navidrome import admin_client
-
         async with admin_client() as nd:
             body = await nd.call("ping")
         navidrome = body.get("serverVersion") or body.get("version")
@@ -137,7 +138,6 @@ async def components() -> list[dict[str, str | None]]:
     try:
         from sqlalchemy import text
 
-        from app.db import session_scope
 
         async with session_scope() as s:
             postgres = (await s.execute(text("SHOW server_version"))).scalar()

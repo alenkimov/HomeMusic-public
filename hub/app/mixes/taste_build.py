@@ -17,6 +17,7 @@ from app.favorites import snapshot
 from app.favorites_navidrome import reconcile
 from app.library import artists as artist_names
 from app.library.owned import quiet
+from app.mixes import taste_snapshot
 from app.mixes.embedder import song_key
 from app.mixes.taste import (
     EARLY_SKIP_S,
@@ -63,7 +64,7 @@ class _Builder:
                 self.p.by_id.setdefault(k, t.key)
 
 
-async def _catalog_info(refs: list[str]) -> dict[str, CatalogTrack]:
+async def catalog_info(refs: list[str]) -> dict[str, CatalogTrack]:
     """Catalog records the profile knows only by their external references."""
     sem = asyncio.Semaphore(4)
 
@@ -82,9 +83,7 @@ async def build_profile(s: AsyncSession, user: User, now: datetime | None = None
     """v1 scoring with permanent, deduplicated favorite state. `starred` is an optional successful snapshot."""
     now = now or utcnow()
     if model == "v2":
-        from app.mixes.taste_snapshot import load_snapshot
-
-        return calculate_profile(await load_snapshot(s, user.id, now=now), now=now,
+        return calculate_profile(await taste_snapshot.load_snapshot(s, user.id, now=now), now=now,
                                  timezone=timezone or get_settings().timezone)
     if model != "v1":
         raise ValueError("online taste model must be v1 or v2")
@@ -193,7 +192,7 @@ async def _names(s: AsyncSession, p: Profile, b: _Builder) -> None:
             if not t.ref and tr.ref and tr.ref.partition(":")[0] in CATALOGS:
                 t.ref = tr.ref
     need = [t.ref for t in p.tracks.values() if t.ref and (not t.artist or t.score > 0)]
-    info = await _catalog_info(list(dict.fromkeys(need)))
+    info = await catalog_info(list(dict.fromkeys(need)))
     for t in p.tracks.values():
         if t.ref and (ct := info.get(t.ref)):
             t.track = ct

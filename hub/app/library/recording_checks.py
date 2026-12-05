@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog import corrections
 from app.catalog.identity import recording
 from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO, Comparison, Recording, compare
+from app.library import acoustic
 from app.library.files import mains
 from app.matching.normalize import clean_isrc
 from app.models import Artist, RecordingLikeness, SongTrack, Track, TrackArtist, TrackFile, TrackIsrc
@@ -85,9 +86,7 @@ async def file_likeness(s: AsyncSession, left: TrackFile, right: TrackFile) -> f
         TrackFile.id.in_((left.id, right.id)),
     ))).all())
     if chroma.get(left.id) and chroma.get(right.id):
-        from app.library.acoustic import likeness
-
-        return await asyncio.to_thread(likeness, chroma[left.id], chroma[right.id])
+        return await asyncio.to_thread(acoustic.likeness, chroma[left.id], chroma[right.id])
     return None
 
 

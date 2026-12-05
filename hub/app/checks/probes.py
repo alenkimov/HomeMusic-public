@@ -21,17 +21,19 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, func, select
 
 from app import checks
+from app.ai import llm
 from app.catalog.cache import fresh
 from app.catalog.itunes import BASE
 from app.config import get_settings
 from app.db import session_scope
 from app.jobs.queue import enqueue, handler, notify
 from app.listenbrainz import API
-from app.lyrics import translate
-from app.mixes.sources import lastfm_artist_tags
+from app.lyrics import providers, translate
+from app.mixes.sources import lastfm_artist_tags, lastfm_configured
 from app.models import AppSetting, Job, ServiceCheck, utcnow
 from app.net import make_client
 from app.outbound import purpose
+from app.providers import yandex
 from app.providers.base import TrackQuery
 from app.services import svc
 
@@ -232,20 +234,18 @@ async def _lastfm(rec: Recorder) -> None:
 
 
 async def _lyrics(rec: Recorder) -> None:
-    from app.lyrics.providers import PROVIDERS, Query
-
     # a source that has not got the Russian song may have the English one: either says it works
-    songs = [Query(artist=REF_ARTIST, title=REF_TITLE, album=_reference.get("album"), duration_s=_reference.get("duration_s"),
-                   isrc=_reference.get("isrc")), Query(*LYRICS_SPARE)]
+    songs = [providers.Query(artist=REF_ARTIST, title=REF_TITLE, album=_reference.get("album"), duration_s=_reference.get("duration_s"),
+                   isrc=_reference.get("isrc")), providers.Query(*LYRICS_SPARE)]
     for source in LYRICS_SOURCES:
         check = f"lyrics.{source}"
-        if check not in rec.todo or source not in PROVIDERS:
+        if check not in rec.todo or source not in providers.PROVIDERS:
             continue
         t0 = time.monotonic()
         found, error = None, None
         for q in songs:
             try:
-                found = await PROVIDERS[source](q)
+                found = await providers.PROVIDERS[source](q)
             except Exception as e:
                 error = checks.error_words(e)
                 continue
@@ -306,11 +306,9 @@ async def _translate(rec: Recorder) -> None:
 
 async def _llm(rec: Recorder) -> None:
     """The model's server answers with its list of models: nothing is spent on it."""
-    from app.ai.llm import LLMClient
-
     t0 = time.monotonic()
     try:
-        async with LLMClient() as c:
+        async with llm.LLMClient() as c:
             models = await c._client.models.list()
         listed = {m.id for m in models.data}
         await rec("llm.api", True, c.model if c.model in listed or not listed else f"{c.model} (нет в списке моделей)", t0)
@@ -361,24 +359,18 @@ async def unavailable() -> dict[str, str]:
         no(("yandex.find", "yandex.file"), "источник выключен")
     else:
         try:
-            from app.providers.yandex import plus_token
-
-            if await plus_token() is None:
+            if await yandex.plus_token() is None:
                 no(("yandex.find", "yandex.file"), "нет аккаунта Яндекса с Плюсом")
         except Exception as e:
             log.info("checks: the Yandex account not looked up: %r", e)
     if svc.spotify is None:
         no(("spotify.search", "spotify.album", "spotify.artist", "spotify.track"), "каталог Spotify выключен")
     try:
-        from app.mixes.sources import lastfm_configured
-
         if not await lastfm_configured():
             no(("lastfm.api",), "Last.fm не подключён")
     except Exception as e:
         log.info("checks: Last.fm not looked up: %r", e)
-    from app.ai.llm import configured
-
-    if not configured(get_settings()):
+    if not llm.configured(get_settings()):
         no(("llm.api",), "ИИ не настроен")
     return off
 

@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from app import integrations
+from app.catalog import yandex
 from app.catalog.cache import cache_get, cache_set, cached
 from app.catalog.yandex import yandex_track_row
 from app.config import get_settings
@@ -266,9 +267,7 @@ def _yandex_rows(tracks: Any) -> list[Hit]:
 
 
 async def _yandex_find(artist: str, title: str, duration_s: int | None) -> str | None:
-    from app.catalog.yandex import yandex_client
-
-    res = await yandex_client().search(f"{artist} {title}", type_="track")
+    res = await yandex.yandex_client().search(f"{artist} {title}", type_="track")
     tracks = res.tracks.results[:5] if res is not None and res.tracks is not None else []
     best: tuple[float, str | None] = (0.0, None)
     for t, h in zip(tracks, _yandex_rows(tracks), strict=False):
@@ -279,12 +278,10 @@ async def _yandex_find(artist: str, title: str, duration_s: int | None) -> str |
 
 
 async def _yandex_similar(artist: str, title: str, duration_s: int | None) -> list[Hit]:
-    from app.catalog.yandex import yandex_client
-
     track_id = await _yandex_find(artist, title, duration_s)
     if track_id is None:
         return []
-    sim = await yandex_client().tracks_similar(track_id)
+    sim = await yandex.yandex_client().tracks_similar(track_id)
     return _yandex_rows(sim.similar_tracks if sim is not None else [])
 
 
@@ -301,9 +298,7 @@ async def yandex_similar(artist: str, title: str, duration_s: int | None = None)
 
 
 async def _yandex_wave(token: str, rounds: int) -> list[Hit]:
-    from app.catalog.yandex import yandex_client
-
-    client = yandex_client(token)
+    client = yandex.yandex_client(token)
     out: list[Hit] = []
     seen: set[str] = set()
     last: str | None = None

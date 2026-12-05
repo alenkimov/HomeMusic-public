@@ -18,6 +18,7 @@ from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import handler
 from app.models import Job
+from app.tidy import ai, autopilot, kinds, scan_lyrics
 from app.tidy.lyric_requests import JOB, request
 
 BATCH = 20  # texts a job reads before it queues the rest: it does not hold a worker for hours
@@ -27,8 +28,6 @@ log = logging.getLogger(__name__)
 
 @handler(JOB)
 async def read(job: Job) -> None:
-    from app.tidy import ai, autopilot, kinds, scan_lyrics
-
     ids = list(job.payload_json.get("track_ids") or [])
     now, rest = ids[:BATCH], ids[BATCH:]
     if rest:  # the rest waits in the queue, where the next look-through adds to it

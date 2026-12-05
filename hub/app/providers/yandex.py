@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from app import integrations
+from app.catalog import yandex
 from app.catalog.ym import YandexError
 from app.db import session_scope
 from app.models import IntegrationConnection as C
@@ -105,9 +106,7 @@ class YandexProvider:
                 if token != self._token:
                     self._token, self._account, self._client = token, account, None
             if self._token and self._client is None:
-                from app.catalog.yandex import yandex_client
-
-                self._client = yandex_client(self._token, self._account)
+                self._client = yandex.yandex_client(self._token, self._account)
             return self._client
 
     async def search(self, q: TrackQuery, limit: int = 10) -> list[Candidate]:

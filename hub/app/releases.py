@@ -20,7 +20,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import timings
-from app.catalog import lookup, profiles, registry, release_matches
+from app.catalog import artist_page, lookup, profiles, registry, release_matches
 from app.catalog.models import CatalogAlbum, CatalogTrack, split_ref
 from app.catalog.schemas import TrackOut
 from app.db import session_scope
@@ -29,6 +29,7 @@ from app.favorites import snapshot
 from app.library import artists as artist_names
 from app.library.owned import annotate_tracks
 from app.made import Made
+from app.mixes import build
 from app.models import ArtistRef, ArtistRelease, ArtistReleaseCheck, PlayEvent, User, utcnow
 from app.schema import Schema
 from app.services import svc
@@ -116,8 +117,6 @@ async def follows(s: AsyncSession, user_id: int) -> list[Follow]:
 async def _make_follows(s: AsyncSession, user_id: int) -> list[Follow]:
     """The artists the user follows, the latest followed first. One followed in the library (no catalog ref) is
     looked up in the catalog by its name."""
-    from app.mixes.build import artist_by_name
-
     out: dict[str, Follow] = {}
     for st in (await snapshot(s, user_id, only="artist")).values():
         if st.target_type != "artist" or not st.liked:
@@ -133,7 +132,7 @@ async def _make_follows(s: AsyncSession, user_id: int) -> list[Follow]:
                 ref = next(iter(lookup.preferred_refs(refs)), None) or next(iter(refs), None)
         if ref is None and name:
             try:
-                ref = await artist_by_name(name)
+                ref = await build.artist_by_name(name)
             except Exception as e:  # the catalog is away: this artist waits for the next look
                 log.info("releases: artist %r not found in the catalog: %r", name, e)
         if ref:
@@ -203,11 +202,9 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
             except Exception as e:  # the photo it had stays
                 log.info("releases: no photo of %s: %r", ref, e)
             if ref in unlinked and unlinked[ref] not in found_profiles and svc.spotify is not None:
-                from app.catalog.artist_page import spotify_profile
-
                 try:
                     page = await svc.artist_page(ref)
-                    if profile := await spotify_profile(page):
+                    if profile := await artist_page.spotify_profile(page):
                         found_profiles.add(unlinked[ref])
                         sp = profile.artist.ref
                         to_tie[sp] = unlinked[ref]

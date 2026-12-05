@@ -12,6 +12,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import auth
 from app.catalog.models import split_ref
 from app.db import session_scope
 from app.events import bus
@@ -182,8 +183,6 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
 async def deliver_pending(s: AsyncSession) -> None:
     """Tracks liked when the library had no file of them, that have one now: their songs get the ♥ in Navidrome,
     for the apps that talk to it. Called when a library scan has found new files."""
-    from app.auth import user_navidrome
-
     users = (await s.execute(select(PlayEvent.user_id).where(
         PlayEvent.kind == "like", PlayEvent.mirror_pending.is_(True)).distinct())).scalars().all()
     for user_id in users:
@@ -192,7 +191,7 @@ async def deliver_pending(s: AsyncSession) -> None:
         user = await s.get(User, user_id) if ready else None
         if user is None:
             continue
-        nd = user_navidrome(user)
+        nd = auth.user_navidrome(user)
         try:
             ids = list(dict.fromkeys(st.nd_id for st in ready))
             for k in range(0, len(ids), 200):
@@ -216,9 +215,7 @@ async def deliver_pending(s: AsyncSession) -> None:
 
 
 async def sync_user(user: User) -> int:
-    from app.auth import user_navidrome
-
-    nd = user_navidrome(user)
+    nd = auth.user_navidrome(user)
     try:
         body = await nd.get_starred2()
         async with session_scope() as s:

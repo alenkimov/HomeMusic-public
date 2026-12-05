@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import playlists
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.favorites import parse_time, record, snapshot
+from app.imports import row_tracks
 from app.library import catalog_tracks
 from app.library import tracks as registry
 from app.models import (
@@ -73,8 +74,6 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
     since said otherwise. A liked track the library has no file of is a track like any other: it has its place,
     its date and its tags — one the catalog does not know too (`tracks.by_name`). Navidrome not asked (`starred` None): what the playlist has and nobody unliked stays.
     Returns whether the playlist changed."""
-    from app.imports.row_tracks import track_of
-
     p = await playlists.liked(s, user_id)
     inputs = await _liked_inputs(s, user_id, starred)
     if preserve_import_id is None and p.projected_from == inputs:
@@ -120,7 +119,7 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
         if item_track in songs_of:
             track_id, song = item_track, songs_of[item_track]
         else:
-            track = await track_of(s, whole[item_id], user_id)
+            track = await row_tracks.track_of(s, whole[item_id], user_id)
             if track is None:
                 continue
             whole[item_id].track_id = track.id

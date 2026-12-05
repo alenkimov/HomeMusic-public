@@ -14,6 +14,7 @@ from app import history, playback_queue, plays, recent
 from app.api.schemas import DislikeIn, DislikeOut, OkOut, PlayEventRejected, PlayEventsIn, PlayEventsOut, RemovedOut
 from app.auth import current_user
 from app.db import get_session
+from app.imports import core
 from app.library import artists
 from app.library import tracks as registry
 from app.listening_summary import ListeningSummary, summary
@@ -35,11 +36,9 @@ async def events(body: PlayEventsIn, user: User = Depends(current_user),
     # (a track of an economy import is downloaded once listened to)
     refs = {e.get("ref") for e in body.events if isinstance(e, dict) and e.get("kind") == "start"}
     if refs := sorted(r for r in refs if isinstance(r, str) and r and not r.startswith("nd:")):
-        from app.imports.core import listened
-
         await s.commit()
         for ref in refs:
-            await listened(user.id, ref)
+            await core.listened(user.id, ref)
     return PlayEventsOut(accepted=r.accepted, duplicates=r.duplicates,
                          rejected=[PlayEventRejected(**x) for x in r.rejected])
 

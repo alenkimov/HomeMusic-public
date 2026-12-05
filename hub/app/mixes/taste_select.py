@@ -11,7 +11,7 @@ from app.catalog import lookup
 from app.catalog.registry import library_track
 from app.db import session_scope
 from app.library import artists
-from app.mixes import embedder
+from app.mixes import embedder, taste_build
 from app.mixes.sources import interleave
 from app.mixes.taste import Profile, TasteTrack, artist_key
 from app.mixes.taste_math import V2Profile, select_profile_seeds
@@ -64,10 +64,8 @@ async def geometry_scores(p: V2Profile, candidates, extra_keys=()):
 
 
 async def enrich_selected(p: V2Profile, selected: list[TasteTrack]) -> list[TasteTrack]:
-    from app.mixes.taste_build import _catalog_info
-
     need = [t.ref for t in selected if t.ref and (not t.artist or not t.title)]
-    info = await _catalog_info(need) if need else {}
+    info = await taste_build.catalog_info(need) if need else {}
     out, counts = [], Counter()
     for t in selected:
         if t.ref and (ct := info.get(t.ref)):

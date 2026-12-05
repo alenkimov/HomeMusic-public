@@ -27,10 +27,11 @@ from app.catalog import lookup
 from app.catalog.models import CatalogArtist, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import get_session
+from app.errors import http_error
 from app.jobs.queue import notify
 from app.library import artist_cards, artists
 from app.library.owned import annotate_tracks
-from app.mixes import core, sources
+from app.mixes import build, core, sources
 from app.mixes.build import GENERATOR_TITLES, MODE_TITLES
 from app.mixes.sources import interleave
 from app.models import Job, Mix, MixItem, PlayEvent, TrackArtist, User
@@ -218,8 +219,6 @@ async def artist_map(ref: str = Query(max_length=64), n: int = Query(15, ge=1, l
     is left out — on the map an artist is someone to go to or to open. `n`: how many are wanted — looking each up
     takes a request to the catalog the first time, so the map asks for the nearest few, then for all (`more`: the
     answer may grow with a greater `n`). No Last.fm key → `404`."""
-    from app.mixes.build import artist_by_name
-
     if not await sources.lastfm_configured():
         raise HTTPException(404, "Карта исполнителей работает через Last.fm — на этом сервере ключ Last.fm не задан")
     center = await _artist(s, ref)
@@ -230,13 +229,11 @@ async def artist_map(ref: str = Query(max_length=64), n: int = Query(15, ge=1, l
     try:
         near = await sources.lastfm_near_artists(known.name or center.name, MAP_ASKED)
     except sources.SourceDown as e:
-        from app.errors import http_error
-
         raise http_error(e.__cause__ or e, "lastfm") from e
 
     async def one(name: str) -> CatalogArtist | None:
         try:
-            found = await artist_by_name(name)
+            found = await build.artist_by_name(name)
             page = await lookup.artist_page([found]) if found else None
             return page.artist if page else None
         except Exception:

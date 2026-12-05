@@ -28,6 +28,7 @@ from app.auth import current_user
 from app.config import get_settings
 from app.covers import fetch_cover, kept_path
 from app.db import get_session
+from app.errors import http_error
 from app.events import bus
 from app.favorites import command
 from app.favorites_liked import project_liked
@@ -294,8 +295,6 @@ async def match(upload_id: int, body: UploadMatchIn, user: User = Depends(curren
     except ValueError as e:
         raise HTTPException(404, str(e)) from e
     except Exception as e:
-        from app.errors import http_error
-
         raise http_error(e, body.ref) from e
     u.probed_tags_json = json.loads(json.dumps(tags, default=str))
     await s.flush()

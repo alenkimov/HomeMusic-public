@@ -25,7 +25,7 @@ from sqlalchemy import JSON, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import for_you, listen
+from app import auth, for_you, listen, plays
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
@@ -36,6 +36,7 @@ from app.jobs.scan_schedule import enqueue_scan
 from app.library import editor
 from app.library.owned import ACTIVE_STATUSES, quiet
 from app.mixes import build as builder
+from app.mixes import shadow, taste_snapshot
 from app.mixes.taste_build import build_profile
 from app.models import (
     DownloadBatch,
@@ -119,15 +120,13 @@ async def handle_build(job: Job) -> None:
 
 async def build_for(user_id: int) -> Mix | None:
     """Builds the user's mix of today and puts it in place of the previous one. None: nothing to build it from."""
-    from app.plays import import_scrobbles
-
     async with session_scope() as s:
         user = await s.get(User, user_id)
         if user is None:
             return None
         mode = (await settings_of(s, user_id)).mode
     try:
-        await import_scrobbles(user)  # the freshest history (Navidrome's scrobbles come hourly otherwise)
+        await plays.import_scrobbles(user)  # the freshest history (Navidrome's scrobbles come hourly otherwise)
     except Exception as e:
         log.info("mix %s: scrobbles not synced: %r", user_id, e)
     cfg = get_settings().cfg.mixes
@@ -136,9 +135,8 @@ async def build_for(user_id: int) -> Mix | None:
     shadow_now = utcnow() if cfg.taste_shadow else None
     if cfg.taste_shadow:
         try:
-            from app.mixes.taste_snapshot import load_snapshot
             async with session_scope() as s:
-                shadow_snapshot = await load_snapshot(s, user.id, now=shadow_now)
+                shadow_snapshot = await taste_snapshot.load_snapshot(s, user.id, now=shadow_now)
         except Exception:
             shadow_error = "snapshot_failed"
             log.warning("mix shadow snapshot failed", exc_info=True)
@@ -152,13 +150,12 @@ async def build_for(user_id: int) -> Mix | None:
     if cfg.taste_shadow:
         if shadow_snapshot is not None:
             try:
-                from app.mixes.shadow import compare, sound_diff
-                built.stats["taste_shadow"] = compare(shadow_snapshot, pool, now=shadow_now,
+                built.stats["taste_shadow"] = shadow.compare(shadow_snapshot, pool, now=shadow_now,
                                                       timezone=get_settings().timezone, cfg=cfg)
                 built.stats["taste_shadow"]["active_seed_keys"] = built.stats.get("seed_keys", [])[:100]
                 built.stats["taste_shadow"]["pool_complete"] = built.stats.get("candidates", 0) == len(pool)
                 try:
-                    await sound_diff(built.stats["taste_shadow"], shadow_snapshot, pool, now=shadow_now,
+                    await shadow.sound_diff(built.stats["taste_shadow"], shadow_snapshot, pool, now=shadow_now,
                                      timezone=get_settings().timezone, cfg=cfg, mode=mode)
                 except Exception:
                     built.stats["taste_shadow"]["sound_status"] = "unavailable"
@@ -307,9 +304,7 @@ async def sync(mix_id: int) -> None:
 
 async def write_playlist(user: User, playlist_id: str | None, songs: list[str], mix: Mix) -> str | None:
     """«Микс дня» of the user gets these songs (created once; its id stays). None: Navidrome did not answer."""
-    from app.auth import user_navidrome
-
-    nd = user_navidrome(user)
+    nd = auth.user_navidrome(user)
     comment = f"{mix.title}. {mix.description}".strip(". ")
     try:
         if playlist_id:
@@ -365,8 +360,6 @@ async def pending_cleanup(user_id: int) -> list[int]:
 async def _users_keep(users: list[User]) -> tuple[set[str], set[str]] | None:
     """Navidrome songs any user has starred or put in a playlist of their own (the mixes' playlists not counted).
     None: some user's Navidrome did not answer — nothing may be deleted then."""
-    from app.auth import user_navidrome
-
     async with session_scope() as s:
         mix_playlists = set((await s.execute(select(MixSettings.nd_playlist_id)
                                              .where(MixSettings.nd_playlist_id.is_not(None)))).scalars())
@@ -374,7 +367,7 @@ async def _users_keep(users: list[User]) -> tuple[set[str], set[str]] | None:
     starred: set[str] = set()
     listed: set[str] = set()
     for u in users:
-        nd = user_navidrome(u)
+        nd = auth.user_navidrome(u)
         try:
             starred.update(x["id"] for x in (await nd.get_starred2()).get("song") or [] if x.get("id"))
             for pl in await nd.get_playlists():

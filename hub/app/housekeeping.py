@@ -10,10 +10,14 @@ from app.accounts import purge_email_codes
 from app.backup import service as backup
 from app.catalog.cache import cache_purge_expired
 from app.config import get_settings
+from app.db import session_scope
+from app.jobs.queue import notify
+from app.library import acoustic, catalog_tracks, trash, upgrade
 from app.library.editor import purge_trash
 from app.library.uploads import purge_stale
 from app.providers.base import TrackQuery
 from app.services import svc
+from app.tidy import scan as tidy
 
 log = logging.getLogger(__name__)
 
@@ -39,9 +43,6 @@ async def run_daily() -> None:
     try:
         path = await asyncio.to_thread(backup.backup_hub_db)
         log.info("hub db backup: %s", path)
-        from app.db import session_scope
-        from app.jobs.queue import notify
-
         async with session_scope() as s:  # and off the server, where Google Drive is connected
             if (await backup.state(s)).get("token"):
                 await backup.request(s)
@@ -50,26 +51,14 @@ async def run_daily() -> None:
         log.exception("hub db backup failed")
     try:
         n = await asyncio.to_thread(purge_trash, cfg.library.trash_days)
-        from app.db import session_scope
-        from app.library import trash
-
         async with session_scope() as s:  # what was written down of the tracks stirred out with those files
             await trash.purge(s, cfg.library.trash_days)
-        from app.library import catalog_tracks
-
         async with session_scope() as s:  # tracks made before a track kept the catalog's record of it
             await catalog_tracks.fill_catalog(s, limit=200)
-        from app.library import acoustic
-
         async with session_scope() as s:  # files that were there before a file kept the picture of its sound
             await acoustic.fill(s, limit=400)
         async with session_scope() as s:  # files found for a weak one that nobody said anything about
-            from app.library import upgrade
-
             await upgrade.purge(s)
-        from app.jobs.queue import notify
-        from app.tidy import scan as tidy
-
         async with session_scope() as s:  # «Наведение порядка» looks through the library after the night's work
             await tidy.request(s)
         notify()

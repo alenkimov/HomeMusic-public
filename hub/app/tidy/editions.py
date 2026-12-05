@@ -8,14 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import listen
-from app.catalog import corrections, release_consolidation, release_matches
+from app.catalog import corrections, release_consolidation, release_matches, release_records
 from app.catalog.models import CatalogAlbum
 from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import handler
 from app.library import artists
 from app.models import ArtistCatalogRelease, ArtistRef, CatalogRelease, CatalogReleaseRef, Job, TidyProposal
-from app.tidy import areas, autopilot, kinds, progress
+from app.tidy import areas, autopilot, isrc_requests, kinds, progress
 from app.tidy.edition_recheck import (
     JOB,
     ReleaseChanges,
@@ -36,8 +36,6 @@ async def affected_ids(s: AsyncSession, changes: ReleaseChanges) -> set[int]:
 
 @handler(JOB)
 async def check_refresh(job: Job) -> None:
-    from app.tidy import areas, autopilot, isrc_requests
-
     artist_id = job.payload_json["artist_id"]
     async with session_scope() as s:
         await lock_check_queue(s, artist_id)
@@ -62,9 +60,7 @@ async def check_refresh(job: Job) -> None:
             for ref, field in corrected:
                 if field == "track_title":
                     await listen.forget(ref)
-            from app.catalog.release_records import get_album
-
-            await release_matches.discover(s, albums, lambda a: get_album(a.ref), affected=refs)
+            await release_matches.discover(s, albums, lambda a: release_records.get_album(a.ref), affected=refs)
         await offer_for_artist(s, artist_id, changes=changes)
         await isrc_requests.request(s)
         changed = bool(corrected or before != await release_matches.groups_for(s, refs))
