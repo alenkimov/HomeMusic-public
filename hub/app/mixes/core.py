@@ -25,12 +25,14 @@ from sqlalchemy import JSON, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import listen
+from app import for_you, listen
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
+from app.for_you import NAMES
 from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler, notify
+from app.jobs.scan_schedule import enqueue_scan
 from app.library import editor
 from app.library.owned import ACTIVE_STATUSES, quiet
 from app.mixes import build as builder
@@ -199,7 +201,6 @@ async def save(s: AsyncSession, user: User, built: builder.Built) -> Mix:
 async def save_weekly(user_id: int, picked: list[Any], *, issue_id: int, description: str) -> int:
     """An issue of «Открытия недели» as a mix of the week: its tracks are downloaded and written to its playlist the
     way a daily mix's are, and the previous issue's unheard ones go. Returns the mix's id."""
-    from app.for_you import NAMES
 
     async with session_scope() as s:
         batch = DownloadBatch(user_id=user_id, origin="mix", title=NAMES[WEEKLY])
@@ -287,8 +288,6 @@ async def sync(mix_id: int) -> None:
         user = await s.get(User, mix.user_id)
         settings = await settings_of(s, mix.user_id)
         if user is not None and songs != (mix.stats_json or {}).get("playlist_songs") and mix.kind == WEEKLY:
-            from app import for_you
-
             row = await for_you.row_of(s, mix.user_id, for_you.WEEKLY)
             pid = await for_you.put(user, row.nd_playlist_id, for_you.WEEKLY, songs)
             if pid:
@@ -369,8 +368,6 @@ async def _users_keep(users: list[User]) -> tuple[set[str], set[str]] | None:
     from app.auth import user_navidrome
 
     async with session_scope() as s:
-        from app import for_you
-
         mix_playlists = set((await s.execute(select(MixSettings.nd_playlist_id)
                                              .where(MixSettings.nd_playlist_id.is_not(None)))).scalars())
         mix_playlists |= await for_you.playlist_ids(s)  # «Открытия недели», the tops: no playlists of the user's
@@ -429,7 +426,6 @@ async def remove_unheard(mix_ids: list[int]) -> int:
     """Songs of closed mixes downloaded only for them that nobody listened to, starred, put in a playlist, asked to
     download, and that no active mix or import holds: to the trash (as the assistant deletes). Each song is decided
     once (`features_json.cleanup`: "trashed" or why it stays); one still downloading waits. Returns how many went."""
-    from app.jobs.downloads import enqueue_scan
 
     if not mix_ids:
         return 0

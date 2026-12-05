@@ -459,7 +459,7 @@ async def apply_extras(s: AsyncSession, imp: Import) -> None:
     track_ids = list(dict.fromkeys(i.track_id for i in to_place if i.track_id not in placed_ids))
     try:
         if playlist_ids and track_ids:
-            from app.jobs.downloads import into_playlists
+            from app.playlists_mirror import into_playlists
 
             await into_playlists(s, imp.user_id, playlist_ids, track_ids)
         if star and track_ids:

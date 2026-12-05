@@ -30,7 +30,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.events import bus
 from app.imports.core import display_title, reconcile_filed
-from app.jobs.downloads import create_items, into_playlists, item_links, item_out, item_ref
+from app.jobs.downloads import create_items, item_links, item_out, item_ref
 from app.jobs.queue import enqueue, notify
 from app.jobs.schemas import DownloadItemOut
 from app.library import tracks as registry
@@ -39,6 +39,7 @@ from app.library.importer import cleanup_dir
 from app.library.owned import ACTIVE_STATUSES, ORIGINS, find_owned, quiet
 from app.library.tracks import has_file
 from app.models import DownloadBatch, DownloadItem, Import, ImportCollection, Job, User, utcnow
+from app.playlists_mirror import into_playlists
 from app.providers.base import Candidate, TrackQuery, file_ref
 from app.services import svc
 

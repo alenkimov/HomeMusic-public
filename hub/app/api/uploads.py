@@ -33,8 +33,9 @@ from app.favorites import command
 from app.favorites_liked import project_liked
 from app.identity.recordings import SAME_AUDIO
 from app.jobs.download_meta import parse_date
-from app.jobs.downloads import enqueue_scan, into_playlists, owe_cover
+from app.jobs.downloads import owe_cover
 from app.jobs.queue import notify
+from app.jobs.scan_schedule import enqueue_scan
 from app.library import acoustic, artists, probe, quality, recognize, tagger, titles, upgrade, uploads, versions
 from app.library.artwork import cover_info
 from app.library.credits import split_artists
@@ -45,6 +46,7 @@ from app.library.tracks import by_ref
 from app.lyrics.service import track_for
 from app.models import Track, Upload, User
 from app.play_events import FavoriteTarget
+from app.playlists_mirror import into_playlists
 from app.schema import Schema
 from app.services import svc
 

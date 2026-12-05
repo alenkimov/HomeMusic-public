@@ -133,7 +133,7 @@ async def test_background_job_runs_with_background_network_priority(db):
 
 
 async def test_background_scans_share_a_deadline_and_manual_changes_expedite_them(db):
-    from app.jobs.downloads import BACKGROUND_SCAN_DELAY_S, BACKGROUND_SCAN_PRIORITY, enqueue_scan
+    from app.jobs.scan_schedule import BACKGROUND_SCAN_DELAY_S, BACKGROUND_SCAN_PRIORITY, enqueue_scan
     from app.models import utcnow
     from app.net import Priority, priority_context
 

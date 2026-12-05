@@ -42,6 +42,7 @@ from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import session_scope
 from app.identity.recordings import SAME_AUDIO, Recording, compare
+from app.jobs.download_meta import parse_date
 from app.jobs.queue import enqueue as enqueue_job
 from app.library import acoustic, editor, files, importer, quality, tagger, versions
 from app.library.credits import split_artists
@@ -262,7 +263,6 @@ async def _settle(s: AsyncSession, meta: dict[str, Any], track_id: int, path: Pa
 async def adopt(s: AsyncSession, track: Track, meta: dict[str, Any]) -> None:
     """The track is the catalog's record `meta` after all: it takes the record's names, its number, its release and
     the release's cover — as a file found in the catalog is filed in the first step."""
-    from app.jobs.download_meta import parse_date
 
     released = parse_date(meta.get("release_date"))
     single = meta.get("record_type") == "single"

@@ -229,3 +229,12 @@ async def loop() -> None:
         except Exception:
             log.exception("playlists mirror loop failed")
         await asyncio.sleep(LOOP_S)
+
+
+async def into_playlists(s: AsyncSession, user_id: int, playlist_ids: list[Any], track_ids: list[int]) -> None:
+    """Put the tracks at the end of the user's playlists, in this order (one already there stays where it is)."""
+    for pid in dict.fromkeys(str(x) for x in playlist_ids):
+        p = await playlists.own(s, user_id, int(pid)) if pid.isdigit() else None
+        if p is not None and p.kind == playlists.USER and await playlists.add(s, p, track_ids):
+            await enqueue_mirror(s, p.id)
+            bus.publish(user_id, "library", {"kind": "playlist", "playlist_id": str(p.id)})

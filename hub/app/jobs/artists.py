@@ -8,8 +8,8 @@ from sqlalchemy import select
 
 from app.db import session_scope
 from app.events import bus
-from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import handler, notify
+from app.jobs.scan_schedule import enqueue_scan
 from app.library import editor, name_cleanup
 from app.library.editor import relocate_track
 from app.models import Album, Artist, Job, Track

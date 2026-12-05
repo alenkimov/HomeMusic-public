@@ -36,6 +36,7 @@ from app.matching.normalize import fingerprint
 from app.mixes import build as builder
 from app.mixes import taste_select
 from app.mixes.candidates import Cand
+from app.mixes.core import PRIORITY_MIX, WEEKLY, save_weekly
 from app.mixes.resolve import resolve_hits
 from app.mixes.taste import Profile, artist_key
 from app.mixes.taste_build import build_profile
@@ -260,7 +261,6 @@ async def building(s, user_id: int) -> bool:
 async def enqueue_build(s, user_id: int) -> bool:
     if await building(s, user_id):
         return False
-    from app.mixes.core import PRIORITY_MIX
 
     await enqueue(s, JOB, {"user_id": user_id}, priority=PRIORITY_MIX, max_attempts=2)
     return True
@@ -289,7 +289,6 @@ async def ensure_playlist(user_id: int) -> bool:
     issues were kept so, or whose keeping failed. True: it was made now."""
     from types import SimpleNamespace
 
-    from app.mixes.core import WEEKLY, save_weekly
 
     async with session_scope() as s:
         issue = (await s.execute(select(DiscoveryIssue).where(DiscoveryIssue.user_id == user_id)
@@ -319,9 +318,22 @@ async def loop() -> None:
             users = [u for u in await _due_untried(today)]
             if users:
                 log.info("discoveries queued for users %s", users)
+            await _keep_issues()
         except Exception:
             log.exception("discoveries schedule failed")
         await asyncio.sleep(CHECK_EVERY_S)
+
+
+async def _keep_issues() -> None:
+    """Every user's latest issue kept as a mix of the week (`ensure_playlist`): one built before issues were kept as
+    playlists, or whose keeping failed."""
+    async with session_scope() as s:
+        users = list((await s.execute(select(User.id).order_by(User.id))).scalars())
+    for user_id in users:
+        try:
+            await ensure_playlist(user_id)
+        except Exception:
+            log.exception("discoveries: the issue of user %s was not made a playlist", user_id)
 
 
 async def _due_untried(today: date) -> list[int]:

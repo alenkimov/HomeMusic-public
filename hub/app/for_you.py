@@ -101,14 +101,8 @@ async def loop() -> None:
         try:
             async with session_scope() as s:
                 users = list((await s.execute(select(User.id))).scalars())
-            from app.mixes.discover import ensure_playlist
-
             for user_id in users:
                 await refresh(user_id)
-                try:  # an issue of «Открытия недели» built before issues were kept as playlists
-                    await ensure_playlist(user_id)
-                except Exception:
-                    log.exception("for you: the issue of user %s was not made a playlist", user_id)
         except Exception:
             log.exception("for you: the refresh failed")
         await asyncio.sleep(REFRESH_S)

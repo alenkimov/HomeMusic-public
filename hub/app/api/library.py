@@ -64,8 +64,8 @@ from app.favorites import ND_FIELDS, AliasIndex, command, imported_targets, snap
 from app.favorites_liked import project_liked
 from app.imports import apply
 from app.imports.row_tracks import unfound
-from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import enqueue, notify
+from app.jobs.scan_schedule import enqueue_scan
 from app.library import (
     access,
     acoustic,

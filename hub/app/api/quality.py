@@ -19,8 +19,8 @@ from app.catalog.models import CATALOGS
 from app.db import get_session
 from app.events import bus
 from app.identity.recordings import SAME_AUDIO
-from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import notify
+from app.jobs.scan_schedule import enqueue_scan
 from app.library import access, acoustic, files, quality, upgrade
 from app.library.files import main_of, mains
 from app.library.layout import library_abs

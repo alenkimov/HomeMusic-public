@@ -985,7 +985,8 @@ async def test_a_track_navidrome_never_finds_stops_the_scans_after_a_few_passes(
     from sqlalchemy import func, select
 
     from app.db import session_scope
-    from app.jobs.downloads import SCAN_PASSES, enqueue_scan
+    from app.jobs.downloads import SCAN_PASSES
+    from app.jobs.scan_schedule import enqueue_scan
     from app.models import Job
 
     await add_unlinked("Нет/Такого/файла.mp3", "Призрак")

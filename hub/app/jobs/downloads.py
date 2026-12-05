@@ -12,7 +12,7 @@ import asyncio
 import logging
 import shutil
 import unicodedata
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -31,6 +31,7 @@ from app.covers import fetch_cover
 from app.db import session_scope
 from app.events import bus
 from app.favorites_navidrome import deliver_pending
+from app.imports.core import downloads_done, reconcile_filed
 from app.jobs.download_meta import (
     complete_meta,
     get_catalog_album,
@@ -41,6 +42,7 @@ from app.jobs.download_meta import (
     resolve_catalog_track,
 )
 from app.jobs.queue import PermanentError, enqueue, handler, notify, on_final_failure, on_retry
+from app.jobs.scan_schedule import enqueue_scan
 from app.jobs.schemas import DownloadItemOut
 from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
 from app.library import catalog_tracks, editor, files, probe, upgrade
@@ -61,6 +63,7 @@ from app.matching.select import (
     same_recording,
     trusted_original,
 )
+from app.mixes.core import downloads_changed
 from app.models import (
     Album,
     DownloadBatch,
@@ -73,8 +76,7 @@ from app.models import (
     TrackFile,
     utcnow,
 )
-from app.net import in_background
-from app.playlists_mirror import enqueue_mirror, enqueue_stale
+from app.playlists_mirror import enqueue_mirror, enqueue_stale, into_playlists
 from app.plays import attach_tracks
 from app.providers.base import Candidate, Provider, TrackQuery, file_ref
 from app.services import svc
@@ -88,9 +90,6 @@ USER_FLAGS = ("requested", "playlists")  # what a request that joins a download 
 MAX_SHOWN = 15  # candidates kept on the item for the user to pick from
 MAX_SHOWN_REUPLOADS = 5
 SCAN_PASSES = 3  # more Navidrome scans after one that left tracks unlinked
-BACKGROUND_SCAN_DELAY_S = 30
-BACKGROUND_SCAN_PRIORITY = -5
-SCAN_SCHEDULE_LOCK = 7013426
 MAYBE_CENSORED = "Возможна цензура: копий без цензуры не нашлось"
 
 
@@ -202,8 +201,6 @@ async def update_item(item_id: int, **fields: Any) -> DownloadItem | None:
         await s.flush()
         await s.refresh(item)
         if "status" in fields and item.import_id is not None and item.status in ("failed", "needs_review"):
-            from app.imports.core import reconcile_filed
-
             resolved = await reconcile_filed(s, download_id=item.id)
         if "status" in fields and item.status in TERMINAL:
             await mixes_done(s, [item])
@@ -790,26 +787,6 @@ async def _download_failed(job: Job, exc: Exception) -> None:
 # --- scan + link + playlists ---------------------------------------------------------------------
 
 
-async def enqueue_scan(s: AsyncSession, *, retry_pass: int = 0, retry_priority: int = 0) -> None:
-    """Batch background files from the first arrival and bring the pending scan forward for manual changes."""
-    background = in_background()
-    priority = retry_priority if retry_pass else BACKGROUND_SCAN_PRIORITY if background else 0
-    delay = 10 if retry_pass else BACKGROUND_SCAN_DELAY_S if background else 1
-
-    # Concurrent writers share one pending scan. The worker skips this row while its schedule is being updated.
-    await s.execute(select(func.pg_advisory_xact_lock(SCAN_SCHEDULE_LOCK)))
-    pending = await s.scalar(select(Job).where(Job.kind == "nd_scan", Job.status == "queued")
-                             .order_by(Job.run_after, Job.id).limit(1).with_for_update())
-    if pending is None:
-        await enqueue(s, "nd_scan", {"pass": retry_pass}, delay_s=delay, priority=priority)
-        return
-
-    pending.run_after = min(pending.run_after, utcnow() + timedelta(seconds=delay))
-    pending.priority = max(pending.priority, priority)
-    if not retry_pass and (pending.payload_json or {}).get("pass"):
-        pending.payload_json = {"pass": 0}
-
-
 @handler("nd_scan")
 async def handle_scan(job: Job) -> None:
     nd = admin_client()
@@ -841,7 +818,6 @@ async def handle_scan(job: Job) -> None:
                 item.status = "done"
                 done_items.append(item)
         await s.flush()
-        from app.imports.core import reconcile_filed
 
         await attach_tracks(s)  # what was listened to from the catalog is this track's history now
         await deliver_pending(s)
@@ -954,27 +930,12 @@ def _nfc(text: str | None) -> str:
 
 async def imports_done(s: AsyncSession, items: list[DownloadItem]) -> None:
     if any((i.query_json or {}).get("import") for i in items):
-        from app.imports.core import downloads_done
-
         await downloads_done(s, items)
 
 
 async def mixes_done(s: AsyncSession, items: list[DownloadItem]) -> None:
     if any((i.query_json or {}).get("mix") for i in items):
-        from app.mixes.core import downloads_changed
-
         await downloads_changed(s, items)
-
-
-async def into_playlists(s: AsyncSession, user_id: int, playlist_ids: list[Any], track_ids: list[int]) -> None:
-    """Put the tracks at the end of the user's playlists, in this order (one already there stays where it is)."""
-    from app import playlists
-
-    for pid in dict.fromkeys(str(x) for x in playlist_ids):
-        p = await playlists.own(s, user_id, int(pid)) if pid.isdigit() else None
-        if p is not None and p.kind == playlists.USER and await playlists.add(s, p, track_ids):
-            await enqueue_mirror(s, p.id)
-            bus.publish(user_id, "library", {"kind": "playlist", "playlist_id": str(p.id)})
 
 
 async def known_track(s: AsyncSession, q: TrackQuery, meta: dict[str, Any], user_id: int) -> Track | None:

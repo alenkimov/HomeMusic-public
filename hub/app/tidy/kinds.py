@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import artist_pages
 from app.catalog.registry import lock_editions
-from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import enqueue
+from app.jobs.scan_schedule import enqueue_scan
 from app.library import access, acoustic, artists, edits, track_joins, trash, versions
 from app.library.files import mains
 from app.library.layout import lock_library
