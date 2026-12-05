@@ -18,7 +18,7 @@ export interface LikeTarget {
   data?: Record<string, unknown>;
 }
 
-type Decision = { liked: boolean; aliases: string[]; eventId?: string; acknowledgedAt?: number };
+type Decision = { liked: boolean; aliases: string[]; eventId?: string | null; acknowledgedAt?: number };
 let snapshot = new Map<string, boolean>();
 let own = new Map<string, boolean>();
 let linkedAliases = new Map<string, string[]>();

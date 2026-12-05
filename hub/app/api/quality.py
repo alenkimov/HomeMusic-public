@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,17 +24,18 @@ from app.library import access, files, upgrade
 from app.library.files import main_of, mains
 from app.library.importer import library_abs
 from app.models import DownloadItem, Track, TrackFile, Upgrade, User
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/quality", tags=["quality"])
 
 
-class QualityIn(BaseModel):
+class QualityIn(Schema):
     """The tracks to look for a better file of (none: every weak file the asker looks after)."""
 
     track_ids: list[int] | None = Field(default=None, max_length=20000)
 
 
-class QualityRow(BaseModel):
+class QualityRow(Schema):
     id: int
     track_id: int
     title: str
@@ -63,7 +64,7 @@ class QualityRow(BaseModel):
     updated_at: datetime
 
 
-class QualityOut(BaseModel):
+class QualityOut(Schema):
     rows: list[QualityRow]
     weak: int  # weak files the asker looks after that nothing was looked for yet
 

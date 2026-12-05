@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,11 +15,12 @@ from app.jobs.queue import notify
 from app.lyrics import archive, service, translate, translations
 from app.lyrics.providers import TITLES
 from app.models import Lyrics, LyricsVariant, Track, User
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/lyrics", tags=["lyrics"])
 
 
-class LyricsOut(BaseModel):
+class LyricsOut(Schema):
     track_id: int | None = None  # None: the track is not in the Hub's library (no lyrics for it)
     variant_id: int | None = None
     kind: str = "none"  # word / synced / plain / none
@@ -34,7 +35,7 @@ class LyricsOut(BaseModel):
     reading: dict[str, Any] | None = None
 
 
-class CandidateOut(BaseModel):
+class CandidateOut(Schema):
     source: str
     source_title: str
     kind: str
@@ -48,36 +49,36 @@ class VariantOut(CandidateOut):
     coverage: dict[str, int] | None = None
 
 
-class LyricsHitOut(BaseModel):
+class LyricsHitOut(Schema):
     track_id: int
     nd_song_id: str | None = None
     ref: str | None = None
     line: str = ""  # the line the words were found in
 
 
-class OffsetIn(BaseModel):
+class OffsetIn(Schema):
     track_id: int
     offset_ms: int = Field(ge=-15_000, le=15_000)
 
 
-class ChooseIn(BaseModel):
+class ChooseIn(Schema):
     track_id: int
     source: str | None = None  # None: this track has no lyrics (an instrumental, a wrong text)
     variant_id: int | None = None
 
 
-class SourceIn(BaseModel):
+class SourceIn(Schema):
     id: str
     on: bool = True
 
 
-class SettingsIn(BaseModel):
+class SettingsIn(Schema):
     sources: list[SourceIn]
     retry_days: int = 7
     on_add: bool = True
 
 
-class SettingsOut(BaseModel):
+class SettingsOut(Schema):
     sources: list[dict[str, Any]]  # {id, title, on}
     retry_days: int
     on_add: bool
@@ -149,12 +150,12 @@ async def variants(track_id: int, user: User = Depends(current_user),
                        coverage=(v.details or {}).get("coverage")) for v in rows]
 
 
-class SourceOut(BaseModel):
+class SourceOut(Schema):
     id: str
     title: str
 
 
-class ProbeOut(BaseModel):
+class ProbeOut(Schema):
     source: str
     source_title: str
     status: str  # found / none / timeout / error
@@ -207,7 +208,7 @@ async def choose(body: ChooseIn, user: User = Depends(current_user),
     return _out(row)
 
 
-class ResetIn(BaseModel):
+class ResetIn(Schema):
     track_id: int
 
 
@@ -234,7 +235,7 @@ async def offset(body: OffsetIn, user: User = Depends(current_user),
     return _out(row)
 
 
-class TranslationOut(BaseModel):
+class TranslationOut(Schema):
     status: str  # ready / same (the song is in that language) / skipped (a language the listener reads) / none
     lang: str
     detected: str | None = None  # the language of the lyrics, where the Hub can tell
@@ -244,14 +245,14 @@ class TranslationOut(BaseModel):
     edited: list[int] = []  # the lines corrected by hand
 
 
-class RetranslateIn(BaseModel):
+class RetranslateIn(Schema):
     track_id: int
     lang: str
     provider: str | None = None  # None: the admin's order
     variant_id: int | None = None
 
 
-class TranslationLineIn(BaseModel):
+class TranslationLineIn(Schema):
     track_id: int
     lang: str
     index: int = Field(ge=0)
@@ -259,13 +260,13 @@ class TranslationLineIn(BaseModel):
     variant_id: int | None = None
 
 
-class TranslatorsOut(BaseModel):
+class TranslatorsOut(Schema):
     providers: list[dict[str, Any]]  # {id, title, on}, in the order they are tried
     langs: list[dict[str, str]]  # {code, title}
     llm: bool  # the Hub's LLM is set up
 
 
-class TranslatorsIn(BaseModel):
+class TranslatorsIn(Schema):
     providers: list[SourceIn]
 
 

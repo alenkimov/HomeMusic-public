@@ -11,6 +11,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.schema import Schema
+
 # "nd": a song only the library has (Navidrome id), no catalog record: mixes (`app.mixes`) list such songs too
 # "file": an exact provider file used as the first track of a wave, including songs absent from catalogs.
 Source = Literal["dz", "ym", "sp", "hm", "mb", "nd", "file"]
@@ -34,7 +36,7 @@ def split_ref(ref: str) -> tuple[str, str]:
     return source, id_
 
 
-class CatalogArtist(BaseModel):
+class CatalogArtist(Schema):
     ref: str
     source: Source
     id: str
@@ -48,13 +50,13 @@ class CatalogArtist(BaseModel):
     banner_url: str | None = None
 
 
-class ReleaseDate(BaseModel):
+class ReleaseDate(Schema):
     year: int
     month: int | None = None
     day: int | None = None
 
 
-class CatalogCorrectionOut(BaseModel):
+class CatalogCorrectionOut(Schema):
     ref: str
     field: Literal["edition_date", "track_title"]
     before: str
@@ -65,7 +67,7 @@ class CatalogCorrectionOut(BaseModel):
     by: Literal["rule", "ai", "user"] = "rule"
 
 
-class CatalogTrack(BaseModel):
+class CatalogTrack(Schema):
     ref: str
     source: Source
     id: str
@@ -96,7 +98,7 @@ class CatalogTrack(BaseModel):
     album_bonus: bool = False
 
 
-class CatalogAlbum(BaseModel):
+class CatalogAlbum(Schema):
     ref: str
     source: Source
     id: str
@@ -130,7 +132,7 @@ class ArtistPage(BaseModel):
     albums: list[CatalogAlbum] = []  # all releases (albums, singles, EPs, compilations), newest first
 
 
-class CatalogPlaylist(BaseModel):
+class CatalogPlaylist(Schema):
     id: str
     title: str
     owner: str | None = None

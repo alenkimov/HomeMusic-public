@@ -520,7 +520,7 @@ function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
     );
   }
   // a track the Hub has no more (the copy a double deleted, in the journal): its row as the proposal names it
-  const row = (t: TrackOut | undefined, title: string | undefined, artist = p.show.line, cover = p.show.cover) => t
+  const row = (t: TrackOut | undefined, title: string | null | undefined, artist = p.show.line, cover = p.show.cover) => t
     ? <TrackRow track={t} showAlbum />
     : <GoneRow title={title || p.was} artist={artist} cover={cover} />;
   const to = subjectLink(p);
@@ -797,7 +797,7 @@ function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
 
   if (p.subject_type === 'track' && pairOf(p) != null) {
     // both tracks as rows: a double's copy that goes and the one that stays, a version's original and the version
-    const label = (text: string, more: string | undefined, tone: string) => (
+    const label = (text: string, more: string | null | undefined, tone: string) => (
       <p className={cx('px-3 pt-2 text-[12px] font-semibold sm:px-4', tone)}>{text}{more ? <span className="font-normal text-muted"> · {more}</span> : null}</p>
     );
     const version = p.kind === 'version';

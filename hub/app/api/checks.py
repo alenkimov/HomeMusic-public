@@ -6,7 +6,6 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +14,7 @@ from app.auth import admin_user
 from app.config import get_settings
 from app.db import get_session
 from app.models import AppSetting, ServiceShape, User, utcnow
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/admin/checks", tags=["checks"])
 
@@ -25,7 +25,7 @@ LAST = 10  # the latest results of a check its state is told by
 _WORST = {"broken": 5, "changed": 4, "flaky": 3, "ok": 2, "none": 1, "off": 0}
 
 
-class CheckOut(BaseModel):
+class CheckOut(Schema):
     key: str
     title: str
     state: State
@@ -37,7 +37,7 @@ class CheckOut(BaseModel):
     off: str | None = None  # why it is not checked here
 
 
-class ServiceOut(BaseModel):
+class ServiceStateOut(Schema):
     key: str
     name: str
     state: State
@@ -45,12 +45,12 @@ class ServiceOut(BaseModel):
     checks: list[CheckOut]
 
 
-class ChecksOut(BaseModel):
+class ChecksOut(Schema):
     checked_at: datetime | None  # the last nightly run (or «Проверить сейчас»)
     took_s: float | None
     running: bool
     attention: int  # services broken or answering otherwise: the count by the menu's line
-    services: list[ServiceOut]
+    services: list[ServiceStateOut]
 
 
 def state_of(latest: list[tuple[bool, str]]) -> State:
@@ -117,7 +117,7 @@ async def overview(s: AsyncSession) -> ChecksOut:
     today = now.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo(zone)).date()
     span = [(today - timedelta(days=DAYS - 1 - i)).isoformat() for i in range(DAYS)]
 
-    services: list[ServiceOut] = []
+    services: list[ServiceStateOut] = []
     for key, name in checks.SERVICES.items():
         outs: list[CheckOut] = []
         for c in (c for c in checks.CHECKS if c.service == key):
@@ -142,7 +142,7 @@ async def overview(s: AsyncSession) -> ChecksOut:
             marks = [m for m in marks if m]
             nights.append("none" if not marks else "broken" if any(not last for _, last in marks)
                           else "flaky" if any(fail for fail, _ in marks) else "ok")
-        services.append(ServiceOut(key=key, name=name, state=state, nights=nights, checks=outs))
+        services.append(ServiceStateOut(key=key, name=name, state=state, nights=nights, checks=outs))
     status = (row.value_json if (row := await s.get(AppSetting, STATUS_KEY)) else None) or {}
     at = status.get("at")
     return ChecksOut(checked_at=datetime.fromisoformat(at) if at else None, took_s=status.get("took_s"),

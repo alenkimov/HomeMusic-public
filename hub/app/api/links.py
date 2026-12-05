@@ -6,7 +6,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import links
@@ -16,6 +16,7 @@ from app.catalog.spotify import ID as SPOTIFY_ID
 from app.db import get_session, session_scope
 from app.lyrics.service import track_of
 from app.models import Track, User
+from app.schema import Schema
 from app.services import svc
 
 router = APIRouter(prefix="/api/links", tags=["links"])
@@ -23,18 +24,18 @@ log = logging.getLogger(__name__)
 _audience_gate = asyncio.Semaphore(6)
 
 
-class LinkOut(BaseModel):
+class LinkOut(Schema):
     service: str  # spotify/yandex/ytm/deezer/youtube/soundcloud
     title: str
     url: str
 
 
-class LinksOut(BaseModel):
+class LinksOut(Schema):
     links: list[LinkOut] = []
     homemusic: str | None = None  # opens in the HomeMusic of whoever follows it (`links.open_url`)
 
 
-class OpenOut(BaseModel):
+class OpenOut(Schema):
     """What a «HomeMusic» link turned out to be here."""
     nd_song_id: str | None = None  # in the library: play it
     ref: str | None = None  # not in the library, but in the catalog
@@ -46,7 +47,7 @@ class OpenOut(BaseModel):
     playlist_id: str | None = None
 
 
-class AudienceTrackIn(BaseModel):
+class AudienceTrackIn(Schema):
     ref: str = Field(min_length=3, max_length=280, pattern=r"^[a-z]+:.+$")
     nd_song_id: str | None = Field(None, max_length=128)
     library_track_id: int | None = Field(None, gt=0)
@@ -55,11 +56,11 @@ class AudienceTrackIn(BaseModel):
     title: str = Field(max_length=512)
 
 
-class AudienceIn(BaseModel):
+class AudienceIn(Schema):
     tracks: list[AudienceTrackIn] = Field(max_length=16)
 
 
-class AudienceOut(BaseModel):
+class AudienceOut(Schema):
     spotify_plays: int | None = None
 
 

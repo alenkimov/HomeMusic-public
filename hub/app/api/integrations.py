@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import Field, SecretStr
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ from app.imports.sources import yandex
 from app.imports.sources.base import AuthPending, SourceError
 from app.mixes.sources import SourceDown, _lastfm
 from app.models import IntegrationAuthAttempt, IntegrationConnection, User, utcnow
+from app.schema import Schema
 from app.services import svc
 
 router = APIRouter(prefix="/api/integrations", tags=["integrations"])
@@ -33,23 +34,23 @@ callback_router = APIRouter(include_in_schema=False)
 log = logging.getLogger(__name__)
 
 
-class ConnectIn(BaseModel):
+class IntegrationConnectIn(Schema):
     shared: bool = False
 
 
-class TicketIn(BaseModel):
+class TicketIn(Schema):
     ticket: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
 
 
-class KeyIn(BaseModel):
+class KeyIn(Schema):
     key: SecretStr = Field(min_length=1, max_length=256)
 
 
-class CheckIn(BaseModel):
+class CheckIn(Schema):
     playlist: str = Field(default="", max_length=512)
 
 
-class ConnectionOut(BaseModel):
+class ConnectionOut(Schema):
     id: int
     provider: str
     owner: str | None
@@ -62,12 +63,12 @@ class ConnectionOut(BaseModel):
     checked_at: datetime | None
 
 
-class BuiltInOut(BaseModel):
+class BuiltInOut(Schema):
     service: str
     available: bool
 
 
-class ConnectionsOut(BaseModel):
+class ConnectionsOut(Schema):
     connections: list[ConnectionOut]
     catalogs: list[BuiltInOut]
     sources: list[BuiltInOut]
@@ -113,7 +114,7 @@ async def _editable(s: AsyncSession, user: User, connection_id: int) -> Integrat
 
 
 @router.patch("/{connection_id:int}", response_model=ConnectionOut)
-async def change_access(connection_id: int, body: ConnectIn, user: User = Depends(current_user),
+async def change_access(connection_id: int, body: IntegrationConnectIn, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")):
     row = await _editable(s, user, connection_id)
     if row.provider not in integrations.SHAREABLE or row.owner_user_id != user.id:
@@ -149,7 +150,7 @@ async def connect_lastfm(body: KeyIn, user: User = Depends(admin_user),
 
 
 @router.post("/{provider}/connect")
-async def start_auth(provider: Literal["spotify", "yandex"], body: ConnectIn,
+async def start_auth(provider: Literal["spotify", "yandex"], body: IntegrationConnectIn,
                      user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     payload: dict = {}
     seconds = 300
@@ -295,7 +296,7 @@ async def spotify_callback(request: Request, state: str = Query(default="", max_
     )
 
 
-class SpotifyFinishIn(BaseModel):
+class SpotifyFinishIn(Schema):
     url: str = Field(min_length=10, max_length=6000)
 
 

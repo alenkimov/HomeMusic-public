@@ -3,39 +3,39 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from app import version
 from app.auth import admin_user, current_user
 from app.config import get_settings
 from app.models import User
+from app.schema import Schema
 
 router = APIRouter(tags=["version"])
 
 
-class ReleaseSection(BaseModel):
+class ReleaseSection(Schema):
     title: str
     items: list[str]
 
 
-class Release(BaseModel):
+class Release(Schema):
     version: str
     date: str | None
     intro: str
     sections: list[ReleaseSection]
 
 
-class VersionOut(BaseModel):
+class HubVersionOut(Schema):
     version: str
     releases: list[Release]
 
 
-class Component(BaseModel):
+class Component(Schema):
     name: str
     version: str | None
 
 
-class AboutOut(BaseModel):
+class AboutOut(Schema):
     version: str
     commit: str | None
     built_at: str | None
@@ -43,21 +43,21 @@ class AboutOut(BaseModel):
     components: list[Component]
 
 
-class Outdated(BaseModel):
+class Outdated(Schema):
     name: str
     installed: str
     latest: str
     why: str
 
 
-class UpdatesOut(BaseModel):
+class UpdatesOut(Schema):
     checked_at: str | None
     outdated: list[Outdated]
 
 
-@router.get("/api/version", response_model=VersionOut)
+@router.get("/api/version", response_model=HubVersionOut)
 async def current(_: User = Depends(current_user)):
-    return VersionOut(version=version.version(), releases=[Release.model_validate(r) for r in version.releases()])
+    return HubVersionOut(version=version.version(), releases=[Release.model_validate(r) for r in version.releases()])
 
 
 @router.get("/api/admin/about", response_model=AboutOut)

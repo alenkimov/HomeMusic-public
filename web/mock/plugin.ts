@@ -571,10 +571,10 @@ function mockFavorite(target: FavoriteTarget, liked: boolean, eventId: string, t
   const previous = [...favoriteSubjects.values()].find((s) => s.target_type === target.target_type && s.aliases.some((a) => aliases.includes(a)));
   const key = previous?.key ?? `${target.target_type}:${aliases[0]}`;
   const subject: FavoriteSubject = {
-    target_type: target.target_type, key, ref: target.ref ?? previous?.ref, nd_id: id ?? previous?.nd_id,
+    target_type: target.target_type ?? 'track', key, ref: target.ref ?? previous?.ref ?? null, nd_id: id ?? previous?.nd_id ?? null,
     aliases: [...new Set([...(previous?.aliases ?? []), ...aliases])], liked, event_id: eventId,
     liked_since: liked ? (previous?.liked ? previous.liked_since : ts) : null,
-    provenance: 'own', target_data: target.target_data,
+    provenance: 'own', target_data: target.target_data ?? null,
   };
   favoriteSubjects.set(key, subject);
   if (target.target_type === 'track') {

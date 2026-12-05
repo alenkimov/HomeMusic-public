@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, withQuery } from '../api/client';
-import type { Candidate, DownloadItemOut, DownloadStep, FileOut, TrackOut } from '../api/types';
-import { fileRef } from '../components/candidate';
+import type { Candidate, DownloadItemOut, DownloadStep } from '../api/types';
+import { candidateFile, candidateTrack, fileRef } from '../components/candidate';
 import { TrackRow, TrackTableHeader } from '../components/catalog';
 import { FileInfo } from '../components/FileInfo';
 import { Icon } from '../components/Icon';
@@ -69,7 +69,7 @@ export function DownloadDetailPage({ id }: { id: number }) {
   // an error the page says itself is not said twice: «Файл не найден» on top, the files to choose from below
   const showError = !checked && item.error && !(noFile && item.error_kind === 'not_found')
     && !(choosing && item.error_kind === 'no_catalog_record');
-  const apply = (r: DownloadItemOut | undefined) => r && res.setData((prev) => ({ ...prev, ...r, candidates: r.candidates ?? prev?.candidates, log: r.log ?? prev?.log }));
+  const apply = (r: DownloadItemOut | undefined) => r && res.setData((prev) => ({ ...prev, ...r, candidates: r.candidates ?? prev?.candidates ?? null, log: r.log ?? prev?.log ?? null }));
 
   const run = async (key: string, fn: () => Promise<DownloadItemOut>) => {
     setBusy(key);
@@ -213,32 +213,9 @@ export function DownloadDetailPage({ id }: { id: number }) {
   );
 }
 
-function candidateFile(c: Candidate): FileOut {
-  const audio = c.extra?.acodec;
-  const codec = typeof audio === 'string' && audio !== 'none' ? audio : null;
-  return {
-    source: c.provider,
-    bitrate_kbps: c.bitrate_kbps,
-    codec: c.provider === 'hitmoz' || c.provider === 'hitmos_fm' ? 'mp3' : codec?.startsWith('mp4a.') ? 'aac' : codec,
-  };
-}
-
 function DownloadCandidates({ candidates, attach, ready, busy, onPick }: { candidates: Candidate[]; attach: boolean; ready: string[]; busy: string | null; onPick: (index: number) => void }) {
   const desktop = useDesktop();
-  const tracks = candidates.map((c): TrackOut & { page_url: string } => ({
-    source: 'file',
-    id: c.provider_id,
-    ref: fileRef(c),
-    title: c.title,
-    artist: c.artist,
-    album_title: c.album,
-    cover_url: c.cover_url,
-    duration_s: c.duration_s,
-    page_url: c.page_url,
-    file: candidateFile(c),
-    owned: false,
-    downloading: false,
-  }));
+  const tracks = candidates.map(candidateTrack);
   return (
     <section aria-labelledby="download-file-selection">
       <SectionTitle id="download-file-selection">Выберите файл</SectionTitle>

@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from mutagen import MutagenError
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
@@ -36,13 +36,14 @@ from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, l
 from app.library.tracks import by_ref, of_catalog
 from app.models import Track, User
 from app.providers.base import Candidate, TrackQuery, file_ref
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/quality/track", tags=["file picker"])
 _UPLOAD_REF = re.compile(r"upload:([0-9a-f]{32}\.[a-z0-9]+)\Z")
 _take_lock = asyncio.Lock()
 
 
-class TrackFileOut(BaseModel):
+class FindFileTrackOut(Schema):
     track_id: int
     file_uid: str | None
     title: str
@@ -54,29 +55,29 @@ class TrackFileOut(BaseModel):
     source: str | None = None
 
 
-class PickIn(BaseModel):
+class PickIn(Schema):
     ref: str | None = Field(default=None, max_length=300)
     url: str | None = Field(default=None, max_length=2048)
 
 
-class TargetIn(BaseModel):
+class TargetIn(Schema):
     ref: str = Field(pattern=r"^(dz|ym|sp):[^:]+$", max_length=100)
 
 
-class CompareIn(BaseModel):
+class CompareIn(Schema):
     ref: str = Field(max_length=300)
     baseline_ref: str | None = Field(default=None, max_length=300)
     expected_file_uid: str | None = Field(default=None, max_length=36)
 
 
-class TakeIn(BaseModel):
+class TakeIn(Schema):
     ref: str = Field(max_length=300)
     expected_file_uid: str | None = Field(max_length=36)
     sure: bool = False
     import_review_id: int | None = None
 
 
-class PickOut(BaseModel):
+class PickOut(Schema):
     ref: str
     title: str
     artist: str
@@ -88,7 +89,7 @@ class PickOut(BaseModel):
     duration_s: int
 
 
-class ComparisonOut(BaseModel):
+class ComparisonOut(Schema):
     likeness: float | None
     verdict: str
     gaps: list[dict]
@@ -130,12 +131,12 @@ async def resolve_target(body: TargetIn, user: User = Depends(current_user),
     return {"track_id": track.id}
 
 
-@router.get("/{track_id}", response_model=TrackFileOut)
+@router.get("/{track_id}", response_model=FindFileTrackOut)
 async def track_file(track_id: int, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
     track = await _track(s, track_id)
     file = await main_of(s, track_id)
-    return TrackFileOut(track_id=track_id, file_uid=file.uid if file else None, title=track.title, artist=track.artist,
+    return FindFileTrackOut(track_id=track_id, file_uid=file.uid if file else None, title=track.title, artist=track.artist,
                         duration_s=track.duration_s, cover_url=_cover(track), codec=file.codec if file else None,
                         bitrate_kbps=file.bitrate_kbps if file else None, source=file.source if file else None)
 

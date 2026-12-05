@@ -74,6 +74,7 @@ from app.models import (
     User,
     utcnow,
 )
+from app.schema import Schema
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -695,7 +696,7 @@ async def present_artist(s: AsyncSession, who: Any, page: ArtistAssembly, user_i
     )
 
 
-class WarmIn(BaseModel):
+class WarmIn(Schema):
     refs: list[str] = Field(max_length=20)
 
 
@@ -770,13 +771,13 @@ async def namesakes_restore(body: NamesakeIn, user: User = Depends(current_user)
     return {"restored": n, "total": len(namesakes.of(body.artist_ref))}
 
 
-class HiddenArtistIn(BaseModel):
+class HiddenArtistIn(Schema):
     ref: str = Field(min_length=3, max_length=64, pattern=r"^[a-z]+:.+$")
     name: str = Field(min_length=1, max_length=512)
     picture_url: str | None = Field(None, max_length=1024)
 
 
-class HiddenArtistOut(BaseModel):
+class HiddenArtistOut(Schema):
     ref: str
     name: str
     picture_url: str | None = None

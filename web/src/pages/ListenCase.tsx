@@ -30,7 +30,7 @@ export function ListenCard({ p, track, pair, busy, onDecide, journal, lit, actio
   const decided = p.state !== 'open';
   const playing = useListen((s) => (s.phase === 'playing' || s.phase === 'loading' || s.phase === 'resolving' ? s.track?.ref ?? null : null));
   const position = useListen((s) => s.position);
-  const sides: { name: 'A' | 'B'; t?: TrackOut; title?: string; file?: string; album?: string | null }[] = [
+  const sides: { name: 'A' | 'B'; t?: TrackOut; title?: string | null; file?: string | null; album?: string | null }[] = [
     { name: 'A', t: track, title: p.show.title || p.show.title_now, file: p.show.file, album: p.show.album },
     { name: 'B', t: pair, title: p.show.keep_title || p.show.title_now, file: p.show.keep_file, album: p.show.keep_album },
   ];

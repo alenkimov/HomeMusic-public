@@ -5,18 +5,23 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, Field, SerializeAsAny, StringConstraints, model_validator
 
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogPlaylist, CatalogTrack
+from app.models import FileEventKind, RecentKind
 from app.providers.base import Candidate
+from app.schema import Schema
 
 # --- auth ------------------------------------------------------------------------------
 
 
-class SearchRecentIn(BaseModel):
+ImportSource = Literal["yandex", "spotify", "vk"]  # a service music is transferred from
+
+
+class SearchRecentIn(Schema):
     """A line of «Недавнее»: a query asked for (`kind` "query", `title` is the query), or a result that was opened."""
 
-    kind: Literal["query", "track", "album", "artist"] = "query"
+    kind: RecentKind = "query"
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
     subtitle: Annotated[str, StringConstraints(strip_whitespace=True, max_length=512)] | None = None
     ref: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)] | None = None
@@ -34,9 +39,9 @@ class SearchRecentIn(BaseModel):
         return self
 
 
-class SearchRecentOut(BaseModel):
+class SearchRecentOut(Schema):
     key: str
-    kind: str
+    kind: RecentKind
     title: str
     subtitle: str | None = None
     ref: str | None = None
@@ -44,16 +49,16 @@ class SearchRecentOut(BaseModel):
     link: str | None = None
 
 
-class SearchHistoryOut(BaseModel):
+class SearchHistoryOut(Schema):
     items: list[SearchRecentOut]
 
 
-class LoginIn(BaseModel):
+class LoginIn(Schema):
     username: str
     password: str
 
 
-class MeOut(BaseModel):
+class MeOut(Schema):
     id: int
     username: str
     is_admin: bool
@@ -64,7 +69,7 @@ class MeOut(BaseModel):
     artist_map: bool = False
 
 
-class AuthOptionsOut(BaseModel):
+class AuthOptionsOut(Schema):
     """What the sign-in screen offers: registration by invite code, by email (a code in a letter, no invite)."""
 
     invites: bool = True
@@ -73,21 +78,21 @@ class AuthOptionsOut(BaseModel):
     music_url: str = ""
 
 
-class RegisterIn(BaseModel):
+class RegisterIn(Schema):
     code: str
     username: str
     password: str
 
 
-class EmailCodeIn(BaseModel):
+class EmailCodeIn(Schema):
     email: str = Field(max_length=320)
 
 
-class EmailCodeOut(BaseModel):
+class EmailCodeOut(Schema):
     resend_in: int  # seconds before another letter may be asked for
 
 
-class EmailRegisterIn(BaseModel):
+class EmailRegisterIn(Schema):
     email: str = Field(max_length=320)
     code: str = Field(max_length=16)
     username: str
@@ -96,12 +101,12 @@ class EmailRegisterIn(BaseModel):
 
 # --- admin -------------------------------------------------------------------------------
 
-class InviteIn(BaseModel):
+class InviteIn(Schema):
     note: str = Field("", max_length=128)
     days: int | None = Field(None, ge=1, le=90)  # default INVITE_DAYS
 
 
-class InviteOut(BaseModel):
+class InviteOut(Schema):
     id: int
     code: str  # formatted «ABCD-EFGH»
     note: str
@@ -112,7 +117,7 @@ class InviteOut(BaseModel):
     used_by: str | None = None  # username
 
 
-class AdminUserOut(BaseModel):
+class AdminUserOut(Schema):
     """A Navidrome user with what the Hub knows about them. `id` is null for users who never opened the Hub."""
 
     id: int | None = None
@@ -138,14 +143,14 @@ class AdminUserOut(BaseModel):
     playlists: int | None = None
 
 
-class AdminUsersOut(BaseModel):
+class AdminUsersOut(Schema):
     users: list[AdminUserOut]
     ai_cost_usd: float = 0
     ai_cost_30d_usd: float = 0
     library_tracks: int = 0
 
 
-class AiUsageOut(BaseModel):
+class AiUsageOut(Schema):
     kind: str
     tokens_in: int
     tokens_out: int
@@ -153,13 +158,13 @@ class AiUsageOut(BaseModel):
     created_at: datetime
 
 
-class AiMonthOut(BaseModel):
+class AiMonthOut(Schema):
     month: str  # "2026-10"
     cost_usd: float
     requests: int
 
 
-class AdminDownloadOut(BaseModel):
+class AdminDownloadOut(Schema):
     artist: str
     title: str
     track_id: int | None = None
@@ -177,7 +182,7 @@ class AdminUserDetailOut(AdminUserOut):
 # --- library -----------------------------------------------------------------------------
 
 
-class LibTrackOut(BaseModel):
+class LibTrackOut(Schema):
     id: int
     nd_song_id: str | None
     album_id: int | None
@@ -201,14 +206,14 @@ class LibTrackOut(BaseModel):
     versions: int = 0  # how many recordings the song it is has here (0: it is nobody's version)
 
 
-class TrackSourceOut(BaseModel):
+class TrackSourceOut(Schema):
     """Where a library file came from: `source` is the provider (hitmoz/hitmos_fm/ytdlp) or upload/manual."""
     source: str | None
     source_url: str | None
     acquired_at: datetime
 
 
-class LibAlbumOut(BaseModel):
+class LibAlbumOut(Schema):
     id: int
     uid: str
     title: str
@@ -226,7 +231,7 @@ class LibAlbumOut(BaseModel):
     tracks: list[LibTrackOut] | None = None
 
 
-class AlbumPatchIn(BaseModel):
+class AlbumPatchIn(Schema):
     title: str | None = None
     album_artist: str | None = None
     year: int | None = None
@@ -234,7 +239,7 @@ class AlbumPatchIn(BaseModel):
     release_type: Literal["album", "single", "ep", "compilation"] | None = None
 
 
-class AlbumCreateIn(BaseModel):
+class AlbumCreateIn(Schema):
     title: str
     album_artist: str
     year: int | None = None
@@ -242,7 +247,7 @@ class AlbumCreateIn(BaseModel):
     release_type: Literal["album", "single", "ep", "compilation"] | None = "album"
 
 
-class AlbumMergeIn(BaseModel):
+class AlbumMergeIn(Schema):
     source_ids: list[int]
     target_id: int
     # what comes out («Объединение альбомов»): its name, its artist, the part whose picture it takes; none: the target's
@@ -251,11 +256,11 @@ class AlbumMergeIn(BaseModel):
     cover_from: int | None = None
 
 
-class AlbumEditionIn(BaseModel):
+class AlbumEditionIn(Schema):
     source_ref: str = Field(min_length=1, max_length=128)
 
 
-class AlbumEditionTrackOut(BaseModel):
+class AlbumEditionTrackOut(Schema):
     title: str
     duration_s: int | None = None
     disc_no: int | None = None
@@ -263,7 +268,7 @@ class AlbumEditionTrackOut(BaseModel):
     additional: bool = False
 
 
-class AlbumEditionOut(BaseModel):
+class AlbumEditionOut(Schema):
     release_id: int
     title: str
     artist: str
@@ -278,37 +283,37 @@ class AlbumEditionOut(BaseModel):
     tracks: list[AlbumEditionTrackOut]
 
 
-class TracksDeleteIn(BaseModel):
+class TracksDeleteIn(Schema):
     """The files of several tracks, deleted together. `dry`: nothing is deleted — only what would be is counted."""
 
     track_ids: list[int] = Field(min_length=1, max_length=20000)
     dry: bool = False
 
 
-class TracksDeleteOut(BaseModel):
+class TracksDeleteOut(Schema):
     deleted: int  # the tracks whose files went to the trash (`dry`: would go)
     kept: int  # left alone: somebody else keeps them, and the asker is no admin
     others: int  # of the deleted, the ones other listeners kept (an admin's deletion takes them out of their lists)
     mine: int  # of the deleted, the ones in the asker's own playlists or «Любимое»
 
 
-class TracksMoveIn(BaseModel):
+class TracksMoveIn(Schema):
     track_ids: list[int]
     album_id: int
 
 
-class TrackAlbumIn(BaseModel):
+class TrackAlbumIn(Schema):
     album_id: int | None = Field(gt=0)
     release_id: int | None = Field(default=None, gt=0)
 
 
-class TrackAlbumOut(BaseModel):
+class TrackAlbumOut(Schema):
     album_id: int | None
     title: str | None
     can_change: bool
 
 
-class TrackAlbumChoice(BaseModel):
+class TrackAlbumChoice(Schema):
     album_id: int | None = None
     release_id: int | None = None
     title: str
@@ -319,7 +324,7 @@ class TrackAlbumChoice(BaseModel):
     in_tracklist: bool = False
 
 
-class VersionOut(BaseModel):
+class VersionOut(Schema):
     """A recording of a song (app/library/versions.py): a track of its own, and what it is among the others."""
 
     track_id: int
@@ -339,7 +344,7 @@ class VersionOut(BaseModel):
     has_file: bool = False
 
 
-class VersionLabelOut(BaseModel):
+class VersionLabelOut(Schema):
     track_id: int
     ref: str | None = None
     nd_song_ids: list[str]
@@ -347,7 +352,7 @@ class VersionLabelOut(BaseModel):
     label: str
 
 
-class VersionsOut(BaseModel):
+class VersionsOut(Schema):
     """The song a track is: every version of it, the preferred one first (one alone: the track is nobody's version)."""
 
     track_id: int
@@ -356,13 +361,13 @@ class VersionsOut(BaseModel):
     versions: list[VersionOut] = []
 
 
-class AlternateNameOut(BaseModel):
+class AlternateNameOut(Schema):
     id: int | None = None
     name: str
     source: str  # renamed / file / manual / catalog
 
 
-class TrackEditOut(BaseModel):
+class TrackEditOut(Schema):
     """What the window of a track's names shows (app/library/edits.py)."""
 
     track_id: int
@@ -387,7 +392,7 @@ class TrackEditOut(BaseModel):
     names: list[AlternateNameOut] = []
 
 
-class AlbumEditOut(BaseModel):
+class AlbumEditOut(Schema):
     album_id: int | None = None
     title: str
     album_artist: str
@@ -398,30 +403,30 @@ class AlbumEditOut(BaseModel):
     from_catalog: bool = False
 
 
-class ArtistPickIn(BaseModel):
+class ArtistPickIn(Schema):
     """An artist picked in a form: one the Hub has (`id`), or a name (the artist of that spelling, or a new one)."""
     id: int | None = None
     name: str = Field("", max_length=300)
 
 
-class ArtistShownOut(BaseModel):
+class ArtistShownOut(Schema):
     id: int
     name: str
 
 
-class AlbumArtistsOut(BaseModel):
+class AlbumArtistsOut(Schema):
     album_id: int
     title: str
     artists: list[ArtistShownOut]
     tracks: int  # of its tracks, those by the album's artists: they follow when «И у треков альбома»
 
 
-class AlbumArtistsIn(BaseModel):
+class AlbumArtistsIn(Schema):
     artists: list[ArtistPickIn] = Field(min_length=1, max_length=20)
     tracks: bool = True
 
 
-class TrackArtistsOut(BaseModel):
+class TrackArtistsOut(Schema):
     track_id: int
     title: str
     album_title: str | None = None
@@ -430,21 +435,21 @@ class TrackArtistsOut(BaseModel):
     fixed: list[int] = []  # a song of a catalog: the catalog's artists — kept, first; others may be added
 
 
-class TrackArtistsIn(BaseModel):
+class TrackArtistsIn(Schema):
     artists: list[ArtistPickIn] = Field(min_length=1, max_length=20)
     feat: list[ArtistPickIn] = Field(default=[], max_length=20)
 
 
-class AlbumNameIn(BaseModel):
+class AlbumNameIn(Schema):
     name: str = Field(min_length=1, max_length=512)
 
 
-class AlbumRenameIn(BaseModel):
+class AlbumRenameIn(Schema):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
     album_artist: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)] | None = None
 
 
-class TrackPatchIn(BaseModel):
+class TrackPatchIn(Schema):
     title: str | None = None
     artist: str | None = None
     track_no: int | None = None
@@ -453,7 +458,7 @@ class TrackPatchIn(BaseModel):
     explicit: bool | None = None
 
 
-class FavoriteTarget(BaseModel):
+class FavoriteTarget(Schema):
     target_type: Literal["track", "album", "artist"] = "track"
     # a track: the Hub's id of it, if the Hub knows it — then nothing else need be said; else its catalog ref.
     # `nd_song_id` is how an app that talks to Navidrome names it
@@ -478,7 +483,7 @@ class FavoriteTarget(BaseModel):
         return self
 
 
-class StarIn(BaseModel):
+class StarIn(Schema):
     song_ids: list[str] = []
     album_ids: list[str] = []
     artist_ids: list[str] = []
@@ -494,13 +499,29 @@ class StarIn(BaseModel):
     context: str | None = Field(default=None, max_length=128)
 
 
-class StarredOut(BaseModel):
+class FavoriteSubjectOut(Schema):
+    """A ♥ as the Hub keeps it: what it is of, every name it is known by, and whose it is — the listener's own, or one
+    an import brought that the library holds."""
+
+    target_type: Literal["track", "album", "artist"]
+    key: str
+    ref: str | None = None
+    nd_id: str | None = None
+    liked: bool
+    liked_since: datetime | None = None
+    event_id: str | None = None
+    aliases: list[str]
+    target_data: dict[str, Any] | None = None  # what the client said of it when it liked it, kept as it came
+    provenance: Literal["own", "import"]
+
+
+class StarredOut(Schema):
     """The current user's Navidrome stars (♥ in the Hub and the app's «Любимое»)."""
 
     song_ids: list[str] = []
     album_ids: list[str] = []
     artist_ids: list[str] = []
-    subjects: list[dict[str, Any]] = []
+    subjects: list[FavoriteSubjectOut] = []
     # catalog tracks the user liked in another service (an import) that are not in the library yet
     refs: list[str] = []
 
@@ -510,7 +531,7 @@ class StarredOut(BaseModel):
 OwnedStatus = Literal["full", "partial", "none"]
 
 
-class FileOut(BaseModel):
+class FileOut(Schema):
     """The file a track of the library plays from, as a list and the player say it: where it came from (a provider;
     "upload"), what it is (mp3, flac, opus…), its bitrate, and what it sounds like when that is less than it says
     (`library.probe.sounds_like`)."""
@@ -533,12 +554,12 @@ class TrackFileOut(FileOut):
     download_id: int | None = None  # the download that brought it, when it kept its journal (`steps`)
 
 
-class FileEventOut(BaseModel):
+class FileEventOut(Schema):
     """A line of the journal of a track's files: `kind` added / main / trashed / restored / lost; `why` download /
     upload / picked / upgrade / listener / revert / missing."""
 
     id: int
-    kind: str
+    kind: FileEventKind
     why: str
     at: datetime
     who: str | None = None
@@ -548,7 +569,7 @@ class FileEventOut(BaseModel):
     can_restore: bool = False  # «trashed»: the trash folder keeps it still
 
 
-class TrackFilesOut(BaseModel):
+class TrackFilesOut(Schema):
     """A track's files (`/file/<track>`): the files it has, the main one first, and their journal, the latest
     first."""
 
@@ -560,10 +581,31 @@ class TrackFilesOut(BaseModel):
     trash_days: int
 
 
-class DownloadStepsOut(BaseModel):
+class StepCandidateOut(Schema):
+    """The file a line of a download's journal is about."""
+
+    artist: str
+    title: str
+    provider: str
+    bitrate_kbps: int | None = None
+    duration_s: int | None = None
+    page_url: str
+
+
+class DownloadStepOut(Schema):
+    """A line of a download's journal (`jobs.downloads.step`): what happened, and the file it is about."""
+
+    t: str  # ISO time, as written
+    kind: Literal["info", "ok", "warn", "bad"]
+    text: str
+    failed_provider: str | None = None
+    cand: StepCandidateOut | None = None
+
+
+class DownloadStepsOut(Schema):
     """How a file came: the journal of the download that brought it."""
 
-    steps: list[dict[str, Any]] = []
+    steps: list[DownloadStepOut] = []
     download_id: int | None = None  # the download itself, when it is the asker's own (its page has more: the files found)
 
 
@@ -584,7 +626,7 @@ class TrackOut(CatalogTrack):
     added_at: datetime | None = None
 
 
-class ServiceLinkOut(BaseModel):
+class ServiceLinkOut(Schema):
     """A page of a music service: the release there."""
 
     service: str  # deezer / yandex
@@ -606,7 +648,7 @@ class AlbumOut(CatalogAlbum):
     found_in: list[str] = []  # catalogs whose records were combined into this search or discography result
 
 
-class ArtistSourceOut(BaseModel):
+class ArtistSourceOut(Schema):
     """A place an artist is known in, as that place shows them: a record of a catalog (one artist may have several)."""
 
     service: str  # deezer / catalog
@@ -620,7 +662,7 @@ class ArtistSourceOut(BaseModel):
     url: str | None = None  # their page there
 
 
-class ArtistPageOut(BaseModel):
+class ArtistPageOut(Schema):
     artist: CatalogArtist
     top_tracks: list[TrackOut] = []
     albums: list[AlbumOut] = []
@@ -634,7 +676,7 @@ class ArtistPageOut(BaseModel):
     sources: list[ArtistSourceOut] = []  # each of them, and Last.fm, as they show the artist
 
 
-class NamesakeIn(BaseModel):
+class NamesakeIn(Schema):
     """Releases of an artist of the catalog that are a namesake's («это другой TAK»), or — to bring back — the
     ones that are theirs after all (`album_refs` None: everything excluded of the artist)."""
 
@@ -642,7 +684,7 @@ class NamesakeIn(BaseModel):
     album_refs: list[str] | None = Field(default=None, max_length=500)
 
 
-class NamesakeOut(BaseModel):
+class NamesakeOut(Schema):
     artist_ref: str
     artist: str
     album_ref: str
@@ -652,7 +694,7 @@ class NamesakeOut(BaseModel):
     cover_url: str | None = None
 
 
-class DiscographyOut(BaseModel):
+class DiscographyOut(Schema):
     """Everything an artist released, newest first, each release with its tracks: the page shows it by releases and
     searches all of it at once."""
 
@@ -676,7 +718,7 @@ class SearchTrackOut(TrackOut):
     found_in: list[str] = []
 
 
-class SearchOut(BaseModel):
+class SearchOut(Schema):
     library: list[LibTrackOut] = []
     artists: list[SearchArtistOut] = []
     albums: list[AlbumOut] = []
@@ -686,21 +728,21 @@ class SearchOut(BaseModel):
     errors: list[str] = []  # e.g. "Deezer недоступен"
 
 
-class CatalogPlaylistOut(BaseModel):
+class CatalogPlaylistOut(Schema):
     playlist: CatalogPlaylist
     tracks: list[TrackOut] = []
     local_tracks: int = 0
     skipped: int = 0
 
 
-class SearchMineOut(BaseModel):
+class SearchMineOut(Schema):
     """What a listener keeps, searched: the artists they follow and the tracks of their playlists and «Любимое»."""
 
     artists: list[CatalogArtist] = []
     tracks: list[TrackOut] = []
 
 
-class CoverOptionOut(BaseModel):
+class CoverOptionOut(Schema):
     key: str
     title: str
     artist: str
@@ -708,19 +750,19 @@ class CoverOptionOut(BaseModel):
     track_id: int | None = None
 
 
-class CoverSearchOut(BaseModel):
+class CoverSearchOut(Schema):
     covers: list[CoverOptionOut]
     incomplete: bool = False
 
 
-class SearchTracksOut(BaseModel):
+class SearchTracksOut(Schema):
     """A further page of the catalog track search."""
 
     tracks: list[SearchTrackOut] = []
     next_offset: int | None = None  # None — the end of the results
 
 
-class ProviderSearchOut(BaseModel):
+class ProviderSearchOut(Schema):
     candidates: list[Candidate] = []
     errors: list[str] = []
 
@@ -728,7 +770,7 @@ class ProviderSearchOut(BaseModel):
 # --- downloads -----------------------------------------------------------------------------
 
 
-class DownloadTrackIn(BaseModel):
+class DownloadTrackIn(Schema):
     """A track to download. Either catalog data (artist/title + refs) or a concrete provider candidate."""
 
     artist: str
@@ -742,7 +784,7 @@ class DownloadTrackIn(BaseModel):
     candidate: Candidate | None = None  # user picked this exact file (provider search)
 
 
-class DownloadIn(BaseModel):
+class DownloadIn(Schema):
     items: list[DownloadTrackIn] = []
     track_refs: list[str] = []
     album_ref: str | None = None
@@ -754,7 +796,7 @@ class DownloadIn(BaseModel):
     force: bool = False  # re-download even if owned (new file next to the old one)
 
 
-class ListenOut(BaseModel):
+class ListenOut(Schema):
     """What plays for a catalog track before it is downloaded (GET /api/listen)."""
 
     ref: str
@@ -777,17 +819,17 @@ class ListenOut(BaseModel):
     stream_url: str  # audio with Range support, same session cookie
 
 
-class ListenPrefetchIn(BaseModel):
+class ListenPrefetchIn(Schema):
     """Catalog tracks on the user's screen, top first (POST /api/listen/prefetch); replaces the previous list."""
 
     refs: list[str] = Field(default_factory=list, max_length=100)
 
 
-class ListenPrefetchOut(BaseModel):
+class ListenPrefetchOut(Schema):
     queued: int  # tracks whose file is not picked yet and will be, in this order
 
 
-class DownloadBatchOut(BaseModel):
+class DownloadBatchOut(Schema):
     batch_id: int
     queued: int
     already_owned: int
@@ -795,7 +837,7 @@ class DownloadBatchOut(BaseModel):
     expanding: bool = False  # catalog refs are turned into items by a background job; `queued` doesn't count them
 
 
-class DownloadItemOut(BaseModel):
+class DownloadItemOut(Schema):
     id: int
     batch_id: int
     status: str
@@ -822,19 +864,19 @@ class DownloadItemOut(BaseModel):
     candidates: list[Candidate] | None = None  # only in detail view
     # the journal, only in detail view: the steps in order — {t, kind: info/ok/warn/bad, text, failed_provider?, cand?: the file
     # the step is about ({artist, title, provider, bitrate_kbps, duration_s, page_url})}
-    log: list[dict[str, Any]] | None = None
+    log: list[DownloadStepOut] | None = None
     chosen: Candidate | None = None
     hidden: bool = False  # taken off the list by the user (comes with an event: other open pages drop it too)
     created_at: datetime
     updated_at: datetime
 
 
-class DownloadGroupOut(BaseModel):
+class DownloadGroupOut(Schema):
     """A group of «Загрузки»: a transfer's downloads, a mix's, the wave's, the better files' — or the user's own."""
     key: str  # own / import:<id> / mix / wave / upgrade
     origin: str | None = None
     import_id: int | None = None
-    source: str | None = None  # the transfer's service
+    source: ImportSource | None = None  # the transfer's service
     title: str | None = None  # the transfer's collection or account
     import_status: str | None = None
     now: int = 0  # under way
@@ -842,35 +884,35 @@ class DownloadGroupOut(BaseModel):
     done: int = 0  # done or cancelled
 
 
-class DownloadsOverviewOut(BaseModel):
+class DownloadsOverviewOut(Schema):
     now: int = 0
     review: int = 0
     done: int = 0
     groups: list[DownloadGroupOut] = []
 
 
-class DownloadGroupIn(BaseModel):
+class DownloadGroupIn(Schema):
     group: str = Field(min_length=1, max_length=40)
 
 
-class DownloadIdsIn(BaseModel):
+class DownloadIdsIn(Schema):
     ids: list[int] = Field(min_length=1, max_length=5000)
 
 
-class RetryIn(BaseModel):
+class RetryIn(Schema):
     candidate_index: int | None = None
     candidate_ref: str | None = Field(default=None, max_length=300)
     url: str | None = None  # hitmoz/hitmos.fm song page or a YouTube link
 
 
-class DownloadLinkIn(BaseModel):
+class DownloadLinkIn(Schema):
     url: str = Field(min_length=1)
 
 
 # --- uploads -----------------------------------------------------------------------------
 
 
-class UploadMatch(BaseModel):
+class UploadMatch(Schema):
     """The song of the catalog an uploaded file was told to be (`library/recognize.py`)."""
 
     state: Literal["found", "doubt", "none"]
@@ -891,7 +933,7 @@ class UploadMatch(BaseModel):
     track_no: int | None = None
 
 
-class UploadTwin(BaseModel):
+class UploadTwin(Schema):
     """The library's track an uploaded file is of already."""
 
     track_id: int
@@ -907,12 +949,40 @@ class UploadTwin(BaseModel):
     better: bool = False  # the uploaded file is better than the library's (lossless, or a higher bitrate)
 
 
-class UploadOut(BaseModel):
+class CoverInfoOut(Schema):
+    """A picture inside a file (`library.artwork.cover_info`): the mark of its bytes — one picture in two files is told
+    by it —, its size in pixels, its kind and its weight."""
+
+    hash: str
+    size: int
+    w: int | None = None
+    h: int | None = None
+    format: str | None = None
+
+
+class UploadTagsOut(Schema):
+    """What an uploaded file's tags say (`library.tagger`), as the upload page reads them."""
+
+    title: str | None = None
+    artist: str | None = None
+    artists: list[str] = []
+    album: str | None = None
+    album_artist: str | None = None
+    track_no: int | None = None
+    disc_no: int | None = None
+    year: int | None = None
+    genre: str | None = None
+    duration_s: float | None = None
+    has_cover: bool = False
+    cover_info: CoverInfoOut | None = None
+
+
+class UploadOut(Schema):
     id: int
     orig_name: str
     size: int
     status: str
-    tags: dict[str, Any] = {}
+    tags: UploadTagsOut = UploadTagsOut()
     error: str | None = None
     created_at: datetime
     artists: list[str] = []  # the artists read out of the file's line of them, the main one first
@@ -928,7 +998,7 @@ class UploadOut(BaseModel):
     duration_s: float | None = None  # the library has this recording
 
 
-class UploadTrackIn(BaseModel):
+class UploadTrackIn(Schema):
     """A file to bring into the library. `catalog`: as the song of the catalog it was told to be
     (`UploadOut.match`) — its name, artists and number are the catalog's then, and `title`/`artist` are not read.
     `album_key`: the album of the request it goes into (`UploadCommitIn.albums`) — the album's name, artist, year
@@ -956,7 +1026,7 @@ class UploadTrackIn(BaseModel):
     replace_track_id: int | None = None
 
 
-class UploadAlbumIn(BaseModel):
+class UploadAlbumIn(Schema):
     """An album the files of a request go into, as the listener chose it among what its files and the catalog say.
     `release_of`: an upload whose catalog record stands on this release — the album is that release then (its kind,
     its catalog id). The cover: the catalog's picture of that upload's record (`cover_of_match`), or the picture
@@ -972,13 +1042,13 @@ class UploadAlbumIn(BaseModel):
     cover_of_file: int | None = None
 
 
-class UploadMatchIn(BaseModel):
+class UploadMatchIn(Schema):
     """Which record of the catalog a file is: `ref` — this one, picked by hand; none — look for it again."""
 
     ref: str | None = Field(default=None, max_length=64)
 
 
-class UploadCommitIn(BaseModel):
+class UploadCommitIn(Schema):
     tracks: list[UploadTrackIn] = Field(max_length=200)
     albums: list[UploadAlbumIn] = Field(default_factory=list, max_length=200)
     playlist_ids: list[str] = Field(default_factory=list, max_length=50)  # several playlists at once
@@ -989,7 +1059,7 @@ class UploadCommitIn(BaseModel):
     tag_ids: list[int] = Field(default_factory=list, max_length=50)  # ... and get these tags
 
 
-class UploadCommitOut(BaseModel):
+class UploadCommitOut(Schema):
     album_ids: list[int] = []  # the albums the files went into, in their order
     track_ids: list[int] = []  # the tracks they became
     weak: int = 0  # how many of them have a weak file: «Качество звука» looks for a better one
@@ -1002,12 +1072,12 @@ class UploadCommitOut(BaseModel):
 # --- playlists -----------------------------------------------------------------------------
 
 
-class PlaylistOwnerOut(BaseModel):
+class PlaylistOwnerOut(Schema):
     id: int
     name: str
 
 
-class PlaylistOut(BaseModel):
+class PlaylistOut(Schema):
     id: str
     name: str
     song_count: int = 0  # the tracks the library has a file of
@@ -1022,7 +1092,7 @@ class PlaylistOut(BaseModel):
     owners: list[PlaylistOwnerOut] = []
 
 
-class PlaylistRenameIn(BaseModel):
+class PlaylistRenameIn(Schema):
     name: str = Field(min_length=1, max_length=200)
 
 
@@ -1030,7 +1100,7 @@ class PlaylistOfSongOut(PlaylistOut):
     has: bool = False  # the song is in this playlist
 
 
-class PlaylistMembershipIn(BaseModel):
+class PlaylistMembershipIn(Schema):
     track_id: int
     add: list[str] = Field(default_factory=list, max_length=100)  # playlists to put the song into
     remove: list[str] = Field(default_factory=list, max_length=100)  # ... and to take it out of
@@ -1040,7 +1110,7 @@ class PlaylistOfSongsOut(PlaylistOut):
     count: int = 0  # how many of the asked songs are in this playlist
 
 
-class PlaylistSongsIn(BaseModel):
+class PlaylistSongsIn(Schema):
     track_ids: list[int] = Field(min_length=1, max_length=1000)
 
 
@@ -1049,11 +1119,11 @@ class PlaylistMembershipManyIn(PlaylistSongsIn):
     remove: list[str] = Field(default_factory=list, max_length=100)  # ... and to take them all out of
 
 
-class PlaylistCreateIn(BaseModel):
+class PlaylistCreateIn(Schema):
     name: str
 
 
-class PlaylistRemoveIn(BaseModel):
+class PlaylistRemoveIn(Schema):
     track_ids: list[int] = Field(min_length=1, max_length=500)  # the Hub's tracks to take out
 
 
@@ -1079,7 +1149,7 @@ class FileRowOut(NdSongOut):
     no_album: bool = False
 
 
-class NdAlbumOut(BaseModel):
+class NdAlbumOut(Schema):
     id: str
     title: str
     artist: str
@@ -1094,7 +1164,7 @@ class NdAlbumOut(BaseModel):
     tracks: list[NdSongOut] | None = None
 
 
-class NdArtistOut(BaseModel):
+class NdArtistOut(Schema):
     id: str
     name: str
     album_count: int = 0
@@ -1102,7 +1172,7 @@ class NdArtistOut(BaseModel):
     starred: bool = False
 
 
-class NdArtistPageOut(BaseModel):
+class NdArtistPageOut(Schema):
     artist: NdArtistOut
     hub_artist_id: int | None = None
     albums: list[NdAlbumOut] = []
@@ -1114,20 +1184,20 @@ class NdArtistPageOut(BaseModel):
     tracks: list[NdSongOut] = []
 
 
-class NdLikedOut(BaseModel):
+class NdLikedOut(Schema):
     songs: list[NdSongOut] = []
     albums: list[NdAlbumOut] = []
     artists: list[NdArtistOut] = []
 
 
-class LikedArtistOut(BaseModel):
+class LikedArtistOut(Schema):
     artist_id: int
     artist_name: str
     count: int
     songs: list[NdSongOut] = []
 
 
-class NdHomeOut(BaseModel):
+class NdHomeOut(Schema):
     recent: list[NdAlbumOut] = []
     frequent: list[NdAlbumOut] = []
     newest: list[NdAlbumOut] = []
@@ -1139,18 +1209,17 @@ class PlaylistPageOut(PlaylistOut):
     tracks: list[NdSongOut] = []  # every track in its place; one without a file has `owned` false
 
 
-class PlaylistAddIn(BaseModel):
+class PlaylistAddIn(Schema):
     track_ids: list[int] = Field(min_length=1, max_length=50_000)  # all of «Любимое» picked, as many as it has
 
 
 # --- imports from music services ----------------------------------------------------------
 
-ImportSource = Literal["yandex", "spotify", "vk"]
 ImportMethod = Literal["device", "token", "profile", "password", "link", "saved"]
 ImportMode = Literal["economy", "full"]
 
 
-class ImportIn(BaseModel):
+class ImportIn(Schema):
     source: ImportSource = "yandex"
     method: ImportMethod = "device"
     token: str | None = None  # method "token"
@@ -1161,14 +1230,14 @@ class ImportIn(BaseModel):
     password: str | None = None
 
 
-class ImportAuthIn(BaseModel):
+class ImportAuthIn(Schema):
     """What VK asked for at the sign-in: the code, or what its captcha page answered with (`success_token`)."""
 
     code: str | None = None
     captcha: str | None = None
 
 
-class ImportAuthOut(BaseModel):
+class ImportAuthOut(Schema):
     """Sign-in in progress. `device` (Yandex): the user enters `user_code` at `verification_url`. `code` (VK): the
     service sent the user a code, they type it here (`hint`: where it was sent; `wrong`: the last one did not fit).
     `captcha` (VK): the page at `verification_url` has to be passed, what it answers with is given here."""
@@ -1181,7 +1250,7 @@ class ImportAuthOut(BaseModel):
     expires_at: datetime
 
 
-class ImportStatsOut(BaseModel):
+class ImportStatsOut(Schema):
     tracks: int = 0  # distinct tracks in the selected collections (likes, playlists)
     owned: int = 0  # of them in the library already
     to_download: int = 0  # the rest (an estimate before matching)
@@ -1197,7 +1266,7 @@ class ImportStatsOut(BaseModel):
     failed: int = 0
 
 
-class ImportCollectionOut(BaseModel):
+class ImportCollectionOut(Schema):
     id: int
     kind: Literal["likes", "playlist", "albums", "artists", "dislikes"]
     title: str
@@ -1208,12 +1277,12 @@ class ImportCollectionOut(BaseModel):
     playlist_id: str | None = None  # the Hub's playlist made of the collection
 
 
-class ImportDestinationOut(BaseModel):
+class ImportDestinationOut(Schema):
     playlist_id: str | None = None  # None for «Любимое»
     name: str
 
 
-class ImportDownloadActivityOut(BaseModel):
+class ImportDownloadActivityOut(Schema):
     id: int
     title: str
     artist: str
@@ -1225,12 +1294,12 @@ class ImportDownloadActivityOut(BaseModel):
     file_saved: bool
 
 
-class ImportActivityOut(BaseModel):
+class ImportActivityOut(Schema):
     items: list[ImportDownloadActivityOut]
     more: int = 0
 
 
-class ImportFetchOut(BaseModel):
+class ImportFetchOut(Schema):
     """How the reading of the collection goes (`status` «fetching»): `queued` — waiting for a free hand, `running` —
     being read now (since `since`), `retrying` — an attempt failed (`last_error`), the next is at `next_at`."""
 
@@ -1242,7 +1311,7 @@ class ImportFetchOut(BaseModel):
     next_at: datetime | None = None
 
 
-class ImportOut(BaseModel):
+class ImportOut(Schema):
     id: int
     source: ImportSource
     title: str | None = None
@@ -1265,7 +1334,7 @@ class ImportOut(BaseModel):
     finished_at: datetime | None = None
 
 
-class ImportStartIn(BaseModel):
+class ImportStartIn(Schema):
     collection_ids: list[int]  # what to move; the rest is left out
     mode: ImportMode = "economy"
     download_albums: bool = False  # liked albums: download them whole (else only ★ the owned ones)
@@ -1277,7 +1346,7 @@ class ImportStartIn(BaseModel):
     tag_ids: list[int] = Field(default_factory=list, max_length=50)  # … these tags
 
 
-class ImportItemOut(BaseModel):
+class ImportItemOut(Schema):
     id: int
     collection_id: int
     position: int
@@ -1299,19 +1368,19 @@ class ImportItemOut(BaseModel):
     error: str | None = None
 
 
-class ImportItemsOut(BaseModel):
+class ImportItemsOut(Schema):
     items: list[ImportItemOut]
     total: int
 
 
-class ImportPickOut(BaseModel):
+class ImportPickOut(Schema):
     download_item_id: int
 
 
 # --- misc ---------------------------------------------------------------------------------
 
 
-class HealthOut(BaseModel):
+class HealthOut(Schema):
     ok: bool
     navidrome: bool
     providers: dict[str, Any] = Field(default_factory=dict)
@@ -1397,25 +1466,25 @@ class PlayEventIn(FavoriteTarget):
         return self
 
 
-class PlayEventsIn(BaseModel):
+class PlayEventsIn(Schema):
     # validated one by one (`PlayEventIn`): a malformed event is rejected alone
     events: list[Any] = Field(max_length=500)
     expected_user_id: int | None = None
 
 
-class PlayEventRejected(BaseModel):
+class PlayEventRejected(Schema):
     index: int
     event_id: str | None = None
     detail: str
 
 
-class PlayEventsOut(BaseModel):
+class PlayEventsOut(Schema):
     accepted: int
     duplicates: int  # event_id already stored: sent before
     rejected: list[PlayEventRejected] = []
 
 
-class DislikeIn(BaseModel):
+class DislikeIn(Schema):
     """«Не нравится»: a track (`ref` and/or `nd_song_id`) or an artist (`artist_ref`, catalog). `artist`/`title`
     are for showing the list."""
 
@@ -1436,7 +1505,7 @@ class DislikeIn(BaseModel):
         return self
 
 
-class DislikeOut(BaseModel):
+class DislikeOut(Schema):
     id: int
     track_id: int | None = None  # the Hub's track, if the Hub knows the song
     ref: str | None = None
@@ -1468,7 +1537,7 @@ class MixTrackOut(TrackOut):
     sim: float | None = None  # closeness to the taste by sound (the embedder), None — not known
 
 
-class MixOut(BaseModel):
+class MixOut(Schema):
     id: int
     title: str
     description: str
@@ -1482,23 +1551,30 @@ class MixOut(BaseModel):
     generators: dict[str, Any] = {}  # generator -> {tracks, used, seconds, error?, off?}
 
 
-class MixSettingsOut(BaseModel):
+class ArtistRefOut(Schema):
+    """An artist picked on «Что вы слушаете?»: the catalog's page and the name."""
+
+    ref: str
+    name: str
+
+
+class MixSettingsOut(Schema):
     mode: MixMode
     mix_hour: int
     timezone: str
     next_build_at: datetime  # local time
     nd_playlist_id: str | None = None
-    artists: list[dict[str, Any]] = []  # picked on «Что вы слушаете?»: [{ref, name}]
+    artists: list[ArtistRefOut] = []  # picked on «Что вы слушаете?»
 
 
-class MixTodayOut(BaseModel):
+class MixTodayOut(Schema):
     mix: MixOut | None = None  # None: not built yet (no history and no picked artists, or the first build is on)
     building: bool = False  # a build is queued or running
     settings: MixSettingsOut
     onboarding: bool = False  # a new user without history and picked artists: show «Что вы слушаете?»
 
 
-class ForYouItem(BaseModel):
+class ForYouItem(Schema):
     """A list of «Для вас» (`/api/for-you`): "mix", "weekly" or a kind of the lists of a rule."""
 
     kind: str
@@ -1507,47 +1583,71 @@ class ForYouItem(BaseModel):
     fresh: bool = False  # a mix or an issue made since the user last opened the list
 
 
-class ForYouOut(BaseModel):
+class ForYouMixOut(Schema):
+    """«Микс дня» on its page: the mix shown, whether it is today's, whether one is being made."""
+
+    id: int | None
+    current: bool
+    building: bool
+    settings: MixSettingsOut
+    onboarding: bool  # no history, no picked artists and no mix: «Что вы слушаете?»
+
+
+class WeeklyIssueOut(Schema):
+    id: int
+    week: date
+    count: int
+
+
+class ForYouWeeklyOut(Schema):
+    """«Открытия недели» on its page: the issue shown, and every issue to go back to."""
+
+    issue: int | None
+    week: date | None
+    latest: bool
+    building: bool
+    issues: list[WeeklyIssueOut]
+
+
+class ForYouOut(Schema):
     """A list of «Для вас» as its page shows it: the tracks (`TrackOut`s of the list's own kind), and what is the
     list's own beside them."""
 
     kind: str
     title: str
     context: str  # the player's context of a list started from here
-    tracks: list[dict[str, Any]] = []
+    tracks: list[SerializeAsAny[TrackOut]] = []  # each with what its kind adds (a mix's place, a playlist's date…)
     note: str | None = None  # one more thing to say under the name: «скачано 32», «прежний микс»
     refresh_s: int | None = None  # the list is being made: ask again this soon
     plays: dict[str, int] | None = None  # a top: Navidrome song id -> the listens its rule counted
     plays_label: str | None = None
-    # «Микс дня»: {id, current, building, settings (`MixSettingsOut`), onboarding}
-    mix: dict[str, Any] | None = None
-    # «Открытия недели»: {issue, week, latest, building, issues: [{id, week, count}]}
-    weekly: dict[str, Any] | None = None
+    mix: ForYouMixOut | None = None
+    weekly: ForYouWeeklyOut | None = None
 
 
-class MixSettingsIn(BaseModel):
+class MixSettingsIn(Schema):
     mode: MixMode | None = None
     mix_hour: int | None = Field(default=None, ge=0, le=23)
 
 
-class MixRebuildIn(BaseModel):
+class MixRebuildIn(Schema):
     user_id: int | None = None  # admin: another user's mix; default — one's own
 
 
-class TasteOnboardingOut(BaseModel):
+class TasteOnboardingOut(Schema):
     needed: bool  # no history and no picked artists: the mix can't be made yet
-    selected: list[dict[str, Any]] = []  # [{ref, name}]
+    selected: list[ArtistRefOut] = []
     suggestions: list[CatalogArtist] = []
     # what `suggestions` are: those this server listens to, the catalog's chart (a server without music), the search
     source: Literal["server", "chart", "search"] = "server"
 
 
-class ArtistNearOut(BaseModel):
+class ArtistNearOut(Schema):
     artist: CatalogArtist
     match: float  # 0…1, how near Last.fm holds them to be
 
 
-class ArtistMapOut(BaseModel):
+class ArtistMapOut(Schema):
     """«Карта»: an artist and those around them, nearest first."""
 
     center: CatalogArtist
@@ -1555,14 +1655,14 @@ class ArtistMapOut(BaseModel):
     more: bool = False  # asking for more (`n`) may give more
 
 
-class TasteArtistsIn(BaseModel):
+class TasteArtistsIn(Schema):
     artist_refs: list[str] = Field(min_length=1, max_length=50)
 
 
 # --- «Моя волна» ---------------------------------------------------------------------------------------
 
 
-class WaveSeedIn(BaseModel):
+class WaveSeedIn(Schema):
     """What a wave starts from: a catalog track, a known search file, a library song or an artist."""
 
     ref: str | None = Field(default=None, max_length=64)  # "dz:…", "nd:<song>" or "file:<provider>:<id>"
@@ -1579,7 +1679,7 @@ class WaveSeedIn(BaseModel):
         return self
 
 
-class WaveStartIn(BaseModel):
+class WaveStartIn(Schema):
     seed: WaveSeedIn | None = None  # none: the user's own wave, from the taste profile
     mode: MixMode | None = None  # the familiar share, as a mix's; none — the user's mix mode
     # analytics only: where it was started (`home_card`, `track_menu`... `restart`), the client
@@ -1589,14 +1689,14 @@ class WaveStartIn(BaseModel):
     restart_of: str | None = Field(default=None, max_length=32)
 
 
-class WaveNextIn(BaseModel):
+class WaveNextIn(Schema):
     # the events since the previous call (`PlayEventIn` each, validated one by one); stored with context wave:<id>
     played: list[Any] = Field(default_factory=list, max_length=500)
     # refs (as `tracks[].ref`) of the wave's tracks the client still has ahead, not started: the answer replaces them
     queued: list[str] = Field(default_factory=list, max_length=50)
 
 
-class WaveReserveIn(BaseModel):
+class WaveReserveIn(Schema):
     limit: int = Field(ge=1, le=60)
     exclude: list[Annotated[str, Field(max_length=512)]] = Field(default_factory=list, max_length=200)
     session_id: str | None = Field(default=None, max_length=32)
@@ -1613,7 +1713,7 @@ class WaveTrackOut(TrackOut):
     sim: float | None = None
 
 
-class WaveOut(BaseModel):
+class WaveOut(Schema):
     session_id: str
     title: str  # «Моя волна», «Волна по треку «…»», «Волна: <артист>»
     mode: MixMode
@@ -1626,7 +1726,7 @@ class WaveOut(BaseModel):
 # --- smart shuffle ------------------------------------------------------------------------------------
 
 
-class SmartStartIn(BaseModel):
+class SmartStartIn(Schema):
     context: str = Field(max_length=80, pattern=r"^(liked|playlist:\S{1,64})$")  # "liked" or "playlist:<Navidrome id>"
     # the context's songs in its order (a playlist: new ones at the end; «Любимое»: the newest first): a
     # Navidrome song id, or a catalog ref (has a colon) for a ♥ not downloaded yet
@@ -1644,12 +1744,12 @@ class SmartStartIn(BaseModel):
         return self
 
 
-class SmartNextIn(BaseModel):
+class SmartNextIn(Schema):
     played: list[Any] = Field(default_factory=list, max_length=500)  # the events since the last call
     at: str | None = Field(default=None, max_length=80)  # the own song the player is at (or passed last)
 
 
-class SmartTrackIn(BaseModel):
+class SmartTrackIn(Schema):
     ref: str | None = Field(default=None, max_length=64)
     nd_song_id: str | None = Field(default=None, max_length=64)
 
@@ -1668,7 +1768,7 @@ class SmartRecOut(WaveTrackOut):
     slot: int
 
 
-class SmartOut(BaseModel):
+class SmartOut(Schema):
     session_id: str
     context: str
     title: str | None = None
@@ -1679,7 +1779,7 @@ class SmartOut(BaseModel):
     recorded: PlayEventsOut | None = None  # what became of `played` (next only)
 
 
-class SmartAddOut(BaseModel):
+class SmartAddOut(Schema):
     ok: bool = True
     # added — put in the playlist; downloading — not in the library yet, it is downloaded and put in the playlist
     # after; liked — «Любимое»: the Hub only noted it, the client likes the track itself
@@ -1690,7 +1790,7 @@ class SmartAddOut(BaseModel):
 # --- admin insights (read-only, admin only). Aggregate blocks stay dicts: their keys are in API.md.
 
 
-class InsightsTrackName(BaseModel):
+class InsightsTrackName(Schema):
     key: str | None = None  # nd:<song>, else the catalog ref
     ref: str | None = None
     nd_song_id: str | None = None
@@ -1699,14 +1799,14 @@ class InsightsTrackName(BaseModel):
     owned: bool = False  # the song is in the library
 
 
-class InsightsUser(BaseModel):
+class InsightsUser(Schema):
     id: int
     username: str
     is_admin: bool = False
     excluded: bool = False  # `analytics.exclude_users`: out of the totals
 
 
-class InsightsOverviewRow(BaseModel):
+class InsightsOverviewRow(Schema):
     user: InsightsUser
     counted_listens: int
     heard_events: int
@@ -1725,13 +1825,13 @@ class InsightsOverviewRow(BaseModel):
     last_seen_at: datetime | None = None
 
 
-class InsightsOverviewOut(BaseModel):
+class InsightsOverviewOut(Schema):
     period: dict[str, str]
     users: list[InsightsOverviewRow]
     totals: dict[str, int]
 
 
-class InsightsListeningOut(BaseModel):
+class InsightsListeningOut(Schema):
     user_id: int
     period: dict[str, str]  # from, to (local dates, inclusive), timezone
     totals: dict[str, int]
@@ -1766,7 +1866,7 @@ class InsightsTasteTrackRow(InsightsTrackName):
     facet_id: str | None = None
 
 
-class InsightsTasteOut(BaseModel):
+class InsightsTasteOut(Schema):
     user_id: int
     model: Literal["v1", "v2"]
     model_note: str | None = None
@@ -1787,7 +1887,7 @@ class InsightsTasteOut(BaseModel):
     limitations: list[str]
 
 
-class InsightsTasteTracksOut(BaseModel):
+class InsightsTasteTracksOut(Schema):
     model: Literal["v1", "v2"]
     now: datetime
     embedder: Any = None
@@ -1796,7 +1896,7 @@ class InsightsTasteTracksOut(BaseModel):
     rows: list[InsightsTasteTrackRow]
 
 
-class InsightsContribution(BaseModel):
+class InsightsContribution(Schema):
     kind: str  # finish/skip/start/like/dislike/dislike_legacy/download/album_like
     ts: datetime | None = None
     event_id: str | None = None
@@ -1827,7 +1927,7 @@ class InsightsTasteTrackOut(InsightsTasteTrackRow):
     waves: list[dict[str, Any]]
 
 
-class InsightsMapFacet(BaseModel):
+class InsightsMapFacet(Schema):
     id: str
     weight: float
     artists: list[str]
@@ -1838,7 +1938,7 @@ class InsightsMapFacet(BaseModel):
     color_index: int
 
 
-class InsightsMapPoint(BaseModel):
+class InsightsMapPoint(Schema):
     key: str
     artist: str = ""
     title: str = ""
@@ -1864,14 +1964,14 @@ class InsightsMapPoint(BaseModel):
     outcome: str | None = None
 
 
-class InsightsMapMissing(BaseModel):
+class InsightsMapMissing(Schema):
     key: str
     artist: str = ""
     title: str = ""
     layers: list[str]
 
 
-class InsightsMapOut(BaseModel):
+class InsightsMapOut(Schema):
     available: bool
     reason: str | None = None  # model_v1 / embedder_off / embedder_down / embedder_timeout / embedder_stale_space
     space_id: str | None = None
@@ -1886,7 +1986,7 @@ class InsightsMapOut(BaseModel):
     layout_note: str
 
 
-class InsightsMatrixOut(BaseModel):
+class InsightsMatrixOut(Schema):
     model: Literal["v1", "v2"]
     by: Literal["track", "artist"]
     now: datetime
@@ -1896,7 +1996,7 @@ class InsightsMatrixOut(BaseModel):
     offset: int
 
 
-class InsightsMixRow(BaseModel):
+class InsightsMixRow(Schema):
     id: int
     created_at: datetime
     closed_at: datetime | None = None
@@ -1932,7 +2032,7 @@ class InsightsMixOut(InsightsMixRow):
     artists: int
 
 
-class InsightsWaveRow(BaseModel):
+class InsightsWaveRow(Schema):
     session_id: str
     created_at: datetime
     last_activity_at: datetime
@@ -1960,7 +2060,7 @@ class InsightsWaveRow(BaseModel):
     reconstructed: bool  # known only by its events: seed and origin unknown
 
 
-class InsightsWavesOut(BaseModel):
+class InsightsWavesOut(Schema):
     total: int
     offset: int
     rows: list[InsightsWaveRow]

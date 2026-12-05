@@ -17,12 +17,13 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import get_session
+from app.schema import Schema
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ async def status(s: AsyncSession = Depends(get_session, scope="function")) -> di
 # ---------------------------------------------------------------- read-only queries
 
 
-class SqlIn(BaseModel):
+class SqlIn(Schema):
     sql: str = Field(min_length=1, max_length=20_000)
     limit: int = Field(default=500, ge=1, le=10_000)
 

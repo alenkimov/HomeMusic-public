@@ -7,6 +7,7 @@
 #   scripts/dev.sh web     the PWA on :5173 (Vite, /api goes to :8080)
 #   scripts/dev.sh test    the Hub's tests (pytest args pass through: scripts/dev.sh test -k tags)
 #   scripts/dev.sh scan    ask Navidrome to rescan data/music/library
+#   scripts/dev.sh api     the Hub's API into the web: web/src/api/openapi.json and the types made of it (schema.gen.ts)
 #   scripts/dev.sh down    containers down (data stays; `down -v` wipes it)
 set -euo pipefail
 
@@ -65,6 +66,13 @@ case "${1:-}" in
     uv sync -q
     exec uv run --no-sync pytest -q -n auto "$@"
     ;;
+  api)
+    load_env
+    (cd hub && uv sync -q && uv run --no-sync python -m app.api.spec > ../web/src/api/openapi.json)
+    cd web
+    [[ -d node_modules ]] || npm ci --no-audit --no-fund
+    npm run api
+    ;;
   scan)
     load_env
     curl -fsS "$NAVIDROME_URL/rest/startScan?u=$NAVIDROME_ADMIN_USER&p=$NAVIDROME_ADMIN_PASSWORD&v=1.16.1&c=dev&f=json"
@@ -75,7 +83,7 @@ case "${1:-}" in
     "${COMPOSE[@]}" down "$@"
     ;;
   *)
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

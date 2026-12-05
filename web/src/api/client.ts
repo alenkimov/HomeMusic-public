@@ -116,7 +116,7 @@ import type {
   FileComparisonOut,
   QualityPeaks,
   QualityOut,
-  TrackFileOut,
+  FindFileTrackOut,
   SplitAlbums,
   BackupOut,
   TidyLevel,
@@ -897,7 +897,7 @@ export const api = {
   /** the third answer to «is it that record?»: another version of the same song */
   qualityVersion: (id: number) => request<OkOut>('POST', `/api/quality/${id}/version`),
   /** A track of the library and the file it plays from («Найти другой файл»). */
-  trackFile: (id: number, signal?: AbortSignal) => request<TrackFileOut>('GET', `/api/quality/track/${id}`, { signal }),
+  trackFile: (id: number, signal?: AbortSignal) => request<FindFileTrackOut>('GET', `/api/quality/track/${id}`, { signal }),
   resolveFilePickerTrack: (ref: string, signal?: AbortSignal) =>
     request<{ track_id: number }>('POST', '/api/quality/track/resolve', { json: { ref }, signal }),
   filePrepare: (id: number, pick: { ref?: string; url?: string }, signal?: AbortSignal) =>

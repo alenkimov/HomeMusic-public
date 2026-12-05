@@ -7,20 +7,20 @@ import zipfile
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import stats
 from app.auth import current_user
 from app.db import get_session
 from app.models import User
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
 
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 
 
-class ImportOut(BaseModel):
+class StatsImportOut(Schema):
     found: int  # listens in the files
     added: int
     duplicates: int  # already there
@@ -60,7 +60,7 @@ async def track(nd_song_id: str = Query(min_length=1, max_length=64), user: User
     return await stats.track(s, user.id, nd_song_id)
 
 
-@router.post("/import", response_model=ImportOut)
+@router.post("/import", response_model=StatsImportOut)
 async def import_history(files: list[UploadFile] = File(...), user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
     """Spotify's history: the archive it sends (.zip) or the .json files of it."""
@@ -75,7 +75,7 @@ async def import_history(files: list[UploadFile] = File(...), user: User = Depen
                                  "(или весь архив целиком).")
     out = await stats.import_history(s, user.id, rows)
     await s.commit()
-    return ImportOut(**out)
+    return StatsImportOut(**out)
 
 
 @router.delete("/import")

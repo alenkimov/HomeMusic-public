@@ -7,7 +7,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,11 +16,12 @@ from app.auth import current_user
 from app.db import get_session
 from app.made import Made
 from app.models import TagSelection, User
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])
 
 
-class TagOut(BaseModel):
+class TagOut(Schema):
     id: int
     group: str  # lang / genre / own
     name: str
@@ -28,16 +29,16 @@ class TagOut(BaseModel):
     count: int = 0  # library tracks that have it
 
 
-class TagsOut(BaseModel):
+class TagsOut(Schema):
     groups: list[dict[str, Any]]  # {id, title, tags: [TagOut]}
     map: dict[int, list[int]]  # track (the Hub's id) -> its tags
 
 
-class TagCreateIn(BaseModel):
+class TagCreateIn(Schema):
     name: str = Field(min_length=1, max_length=64)
 
 
-class TagAssignIn(BaseModel):
+class TagAssignIn(Schema):
     track_ids: list[int] = Field(min_length=1, max_length=50_000)  # all of «Любимое» picked, as many as it has
     add: list[int] = Field(default_factory=list, max_length=100)
     remove: list[int] = Field(default_factory=list, max_length=100)
@@ -117,7 +118,7 @@ async def assign(body: TagAssignIn, user: User = Depends(current_user),
     return await _out(s, user)
 
 
-class TagMergeIn(BaseModel):
+class TagMergeIn(Schema):
     into: int
 
 
@@ -164,7 +165,7 @@ async def delete(tag_id: int, user: User = Depends(current_user),
 # --- «Подборки по тегам»: saved filters --------------------------------------------------------------------
 
 
-class SelectionIn(BaseModel):
+class SelectionIn(Schema):
     name: str = Field(min_length=1, max_length=128)
     scope: str = Field(pattern=r"^(liked|library|playlist:.{1,64})$")
     filter: dict[str, str]  # tag id / "untagged" -> yes / no

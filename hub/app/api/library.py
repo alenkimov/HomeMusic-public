@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,6 +66,7 @@ from app.library.importer import album_reldir, get_or_create_album, library_abs,
 from app.library.owned import file_out
 from app.matching.normalize import normalize_title
 from app.models import Album, CatalogRelease, DownloadItem, Track, TrackFile, TrackFileEvent, User
+from app.schema import Schema
 
 router = APIRouter(tags=["library"])
 log = logging.getLogger(__name__)
@@ -263,7 +264,7 @@ async def split_albums(user: User = Depends(current_user), s: AsyncSession = Dep
     return sorted(out, key=lambda g: g["title"].casefold())
 
 
-class SplitIn(BaseModel):
+class SplitIn(Schema):
     album_ids: list[int] = Field(min_length=2, max_length=100)
 
 
@@ -329,7 +330,7 @@ async def patch_album(album_id: int, body: AlbumPatchIn, user: User = Depends(cu
     return await album_out(s, a, user, with_tracks=True)
 
 
-class AlternateNameIn(BaseModel):
+class AlternateNameIn(Schema):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
 
 
@@ -779,17 +780,24 @@ async def delete_track_cover(track_id: int, user: User = Depends(current_user),
     return await edits.info(s, t)
 
 
-class CoverVariantOut(BaseModel):
+class CoverSourceOut(Schema):
+    """A place a picture was met: the service, and the release it came with."""
+
+    source: str
+    release: str | None = None
+
+
+class CoverVariantOut(Schema):
     id: int
     url: str
     width: int
     height: int
     size: int
-    sources: list[dict[str, Any]]
+    sources: list[CoverSourceOut]
     main: bool
 
 
-class CoversOut(BaseModel):
+class CoversOut(Schema):
     """The pictures of an album or a track, the main one (★) first. A track with no main one shows its album's."""
     variants: list[CoverVariantOut]
     album_id: int | None = None  # of a track: its album, whose picture it shows when it has none of its own
@@ -1284,7 +1292,7 @@ async def drop_track_name(track_id: int, name_id: int, user: User = Depends(curr
 # --- a song and its versions (app/library/versions.py) -----------------------------------------------------------
 
 
-class VersionIn(BaseModel):
+class VersionIn(Schema):
     """The track to join as a version: one of the Hub's (`track_id`), or a song of the catalog (`ref`) — which
     becomes a track here, without a file until it is downloaded."""
 
@@ -1292,7 +1300,7 @@ class VersionIn(BaseModel):
     ref: str | None = Field(default=None, max_length=64)
 
 
-class VersionPatchIn(BaseModel):
+class VersionPatchIn(Schema):
     """What to say of a version: a word for what it is (`label`; "" takes the word away), or that it is the
     preferred one."""
 
@@ -1416,7 +1424,7 @@ async def cover(url: str, user: User = Depends(current_user)):
     return Response(data, media_type=covers.image_type(data), headers={"Cache-Control": _FOR_GOOD})
 
 
-class CardsIn(BaseModel):
+class CardsIn(Schema):
     ids: list[int] = Field(max_length=2000)
 
 

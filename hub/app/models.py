@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import (
     JSON,
@@ -37,6 +37,16 @@ def naive(value: datetime | None) -> datetime | None:
     if value is None or value.tzinfo is None:
         return value
     return value.astimezone(UTC).replace(tzinfo=None)
+
+
+# The words some columns hold, one of a few each: the API says them as they are
+RecentKind = Literal["query", "track", "album", "artist"]  # a line of the search's «Недавнее»
+FileEventKind = Literal["added", "main", "trashed", "restored", "lost"]  # a line of a track's files' journal
+TidyKind = Literal["title", "cyrillic", "version", "double", "listen", "artist", "twin", "profile", "vtail", "lyrics",
+                   "uncensor", "import_match", "album_edition"]  # `tidy.kinds.KINDS`
+TidySection = Literal["names", "twins", "versions", "artists", "albums", "lyrics", "imports"]  # `tidy.kinds.SECTIONS`
+TidySubjectType = Literal["track", "album", "artist", "release"]
+TidyState = Literal["open", "accepted", "rejected", "reverted"]
 
 
 class Base(DeclarativeBase):
@@ -75,7 +85,7 @@ class SearchHistory(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     # one line per thing: "q:<the query, casefolded>" or "<kind>:<ref>"
     key: Mapped[str] = mapped_column(String(1024), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(16))  # query | track | album | artist
+    kind: Mapped[RecentKind] = mapped_column(String(16))
     title: Mapped[str] = mapped_column(String(512))  # the query itself, or the name of what was opened
     subtitle: Mapped[str | None] = mapped_column(String(512), nullable=True)  # whose it is
     ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -372,7 +382,7 @@ class TrackFileEvent(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    kind: Mapped[str] = mapped_column(String(12))  # added / main / trashed / restored / lost
+    kind: Mapped[FileEventKind] = mapped_column(String(12))
     file_id: Mapped[int | None] = mapped_column(ForeignKey("track_files.id", ondelete="SET NULL"), index=True)
     file: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     why: Mapped[str] = mapped_column(String(16), default="")
@@ -1484,9 +1494,9 @@ class TidyProposal(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     key: Mapped[str] = mapped_column(String(128), unique=True)
-    kind: Mapped[str] = mapped_column(String(16))  # app.tidy.kinds
-    section: Mapped[str] = mapped_column(String(16))  # names / versions / artists / lyrics
-    subject_type: Mapped[str] = mapped_column(String(8))  # track / album / artist
+    kind: Mapped[TidyKind] = mapped_column(String(16))  # app.tidy.kinds
+    section: Mapped[TidySection] = mapped_column(String(16))
+    subject_type: Mapped[TidySubjectType] = mapped_column(String(8))
     subject_id: Mapped[int] = mapped_column(Integer, index=True)
     was_json: Mapped[dict[str, Any]] = mapped_column(JSONB)  # what the subject is: a proposal holds while it still is
     to_json: Mapped[dict[str, Any]] = mapped_column(JSONB)  # what it would be
@@ -1494,7 +1504,7 @@ class TidyProposal(Base):
     by: Mapped[str] = mapped_column(String(8))  # rule / ai
     sure: Mapped[bool] = mapped_column(Boolean, default=True)
     why: Mapped[str] = mapped_column(String(300), default="")
-    state: Mapped[str] = mapped_column(String(10), default="open")  # open / accepted / rejected / reverted
+    state: Mapped[TidyState] = mapped_column(String(10), default="open")
     undo_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)

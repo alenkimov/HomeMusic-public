@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import Field, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import integrations
@@ -13,17 +13,18 @@ from app import listenbrainz as lb
 from app.auth import current_user
 from app.db import get_session
 from app.models import ListenBrainzSync, User
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/listenbrainz", tags=["listenbrainz"])
 
 
-class StatusOut(BaseModel):
+class StatusOut(Schema):
     connected: bool
     user: str | None = None
     sent_until: datetime | None = None  # the last listen that went there (UTC)
 
 
-class ConnectIn(BaseModel):
+class ListenBrainzConnectIn(Schema):
     token: SecretStr = Field(min_length=8, max_length=200)
 
 
@@ -45,7 +46,7 @@ async def status(user: User = Depends(current_user), s: AsyncSession = Depends(g
 
 
 @router.post("/connect", response_model=StatusOut)
-async def connect(body: ConnectIn, user: User = Depends(current_user),
+async def connect(body: ListenBrainzConnectIn, user: User = Depends(current_user),
                   s: AsyncSession = Depends(get_session, scope="function")):
     token = body.token.get_secret_value().strip()
     try:

@@ -1,6 +1,6 @@
 import { useState, type MouseEvent } from 'react';
 import { api } from '../api/client';
-import type { FileOut, ListenOut } from '../api/types';
+import type { ListenOut } from '../api/types';
 import { deleteFile } from '../lib/deleteFile';
 import { editTrackArtwork } from '../lib/coverPicker';
 import { openFindFile } from '../lib/findFile';
@@ -19,7 +19,7 @@ import { tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { closeTrackMenu, openTrackMenu, useTrackMenu, type TrackMenuState } from '../lib/trackMenu';
 import { artistSeed, startWave, trackSeed } from '../lib/wave';
 import { ContextMenu, MenuDetailBadge, menuAtButton, type MenuEntry } from './ContextMenu';
-import { FileInfo } from './FileInfo';
+import { FileInfo, type FileLook } from './FileInfo';
 import { type IconName } from './Icon';
 import { useMenuDestination } from './MenuDestination';
 import { KIND_TITLE } from './TidyMark';
@@ -38,7 +38,7 @@ export interface MenuTrack {
   /** the library has a file of it: «Скачано», «Найти другой файл» and «Удалить файл» */
   has_file?: boolean;
   /** that file: where it came from, what it is — said beside «Найти другой файл», as everywhere a file is */
-  file?: FileOut | null;
+  file?: FileLook | null;
   /** known by its name alone — no file, no record of the catalog: «Выбрать файл» is offered, what plays is not */
   unknown?: boolean;
   onFindFile?: () => void;

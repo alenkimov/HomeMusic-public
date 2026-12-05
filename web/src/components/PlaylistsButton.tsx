@@ -2,7 +2,7 @@ import { TrackTitle } from './TrackTitle';
 import { tagKey } from '../lib/tags';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
-import type { PlaylistOfSongOut, PlaylistOfSongsOut } from '../api/types';
+import type { PlaylistOfSongOut, PlaylistOfSongsOut, PlaylistOut } from '../api/types';
 import { tracksWord } from '../lib/format';
 import { changeMembership, useInPlaylists, withWaiting } from '../lib/inPlaylists';
 import { isLiked, setLikes, toggleLike, useLiked, type LikeTarget } from '../lib/stars';
@@ -349,7 +349,7 @@ export function BulkPlaylists({ tracks, onClose, onDone }: { tracks: PickedTrack
  * row, ticked or not — its tick comes back as the second argument. `single`: one playlist only — a tick takes the
  * place of the one before. `note`: a line above the list. */
 export function PlaylistsPick({ title, picked, onClose, onDone, single, note, liked }: { title: string; picked: { id: string; name: string }[]; onClose: () => void; onDone: (list: { id: string; name: string }[], liked: boolean) => void; single?: boolean; note?: string; liked?: boolean }) {
-  const [rows, setRows] = useState<{ id: string; name: string; song_count: number; pending_count?: number; cover_url?: string | null }[] | null>(null);
+  const [rows, setRows] = useState<PlaylistOut[] | null>(null);
   const [want, setWant] = useState<Record<string, boolean>>(() => Object.fromEntries(picked.map((p) => [p.id, true])));
   const [like, setLike] = useState(!!liked);
   const [busy, setBusy] = useState(false);

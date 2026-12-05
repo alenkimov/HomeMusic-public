@@ -7,7 +7,6 @@ import logging
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import light, telegram, telegram_chats
@@ -17,6 +16,7 @@ from app.db import get_session
 from app.library import tagger
 from app.lyrics import service as lyrics_service
 from app.models import TelegramGroup, User
+from app.schema import Schema
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/telegram", tags=["telegram"])
@@ -24,7 +24,7 @@ router = APIRouter(prefix="/api/telegram", tags=["telegram"])
 LIGHT_WAIT_S = 120  # a file over Telegram's limit is sent as its light copy; making one takes a while
 
 
-class TelegramOut(BaseModel):
+class TelegramOut(Schema):
     configured: bool = False
     ready: bool = False  # the current user has started the bot using a personal link
     bot_username: str | None = None
@@ -36,18 +36,18 @@ class TelegramLinkOut(TelegramOut):
     start_url: str | None = None
 
 
-class TelegramPrefsIn(BaseModel):
+class TelegramPrefsIn(Schema):
     with_lyrics: bool
 
 
-class TelegramChatOut(BaseModel):
+class TelegramChatOut(Schema):
     id: int
     kind: str  # private/group/supergroup/channel
     title: str
     photo: str | None = None  # the picture's key (it changes with the picture); None — the chat has none
 
 
-class TelegramSendIn(BaseModel):
+class TelegramSendIn(Schema):
     nd_song_id: str | None = None
     ref: str | None = None
     chat: int | None = None  # one of the bot's chats (`/chats`); None: the private chat with the user
@@ -56,7 +56,7 @@ class TelegramSendIn(BaseModel):
     anonymous: bool = False
 
 
-class TelegramSentOut(BaseModel):
+class TelegramSentOut(Schema):
     ok: bool = True
     title: str
     version_label: str | None = None

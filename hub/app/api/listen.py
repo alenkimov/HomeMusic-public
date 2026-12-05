@@ -9,7 +9,6 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from pydantic import BaseModel
 from sqlalchemy import select
 from starlette.background import BackgroundTask
 
@@ -23,6 +22,7 @@ from app.library.files import main_of
 from app.library.owned import file_out
 from app.library.tracks import by_ref
 from app.models import TrackFile, User
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/listen", tags=["listen"])
 
@@ -74,7 +74,7 @@ async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant:
     )
 
 
-class ListenStorageOut(BaseModel):
+class ListenStorageOut(Schema):
     count: int  # tracks the Hub keeps copies of
     bytes: int
     keep_days: int  # a copy unheard this long goes

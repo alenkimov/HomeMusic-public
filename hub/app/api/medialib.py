@@ -14,7 +14,7 @@ from urllib.parse import quote
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +30,7 @@ from app.library.credits import split_artists
 from app.library.navidrome import NavidromeClient, SubsonicError
 from app.library.owned import HAS_FILE, put_right, with_cover_fallbacks, with_files
 from app.models import Album, Playlist, Track, User
+from app.schema import Schema
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/nd", tags=["medialib"])
@@ -267,7 +268,7 @@ async def all_songs(user: User = Depends(current_user), s: AsyncSession = Depend
     return await cards.of_songs(s, await nd_call(user, library_songs.load))
 
 
-class SongIdsIn(BaseModel):
+class SongIdsIn(Schema):
     ids: list[str] = Field(max_length=2000)
 
 

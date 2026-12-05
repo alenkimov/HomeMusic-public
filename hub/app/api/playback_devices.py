@@ -5,12 +5,13 @@ from time import monotonic
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
 from app.auth import current_user
 from app.events import bus
 from app.models import User
 from app.playback_queue import QueueTrack
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/playback/devices", tags=["playback"])
 
@@ -20,7 +21,7 @@ DeviceId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9-]{12,64}$")]
 Status = Literal["offered", "completed", "cancelled"]
 
 
-class Recommendation(BaseModel):
+class Recommendation(Schema):
     label: str = Field(max_length=512)
     session: str = Field(max_length=128)
 
@@ -30,7 +31,7 @@ class PlaybackTrack(QueueTrack):
     rec: Recommendation | None = None
 
 
-class PlaybackSnapshot(BaseModel):
+class PlaybackSnapshot(Schema):
     queue: list[PlaybackTrack] = Field(min_length=1, max_length=20000)
     index: int = Field(ge=0)
     context: str = Field(max_length=256)
@@ -50,20 +51,20 @@ class PlaybackSnapshot(BaseModel):
         return self
 
 
-class Presence(BaseModel):
+class Presence(Schema):
     id: DeviceId
     name: str = Field(min_length=1, max_length=96)
     mobile: bool
 
 
-class Offer(BaseModel):
+class Offer(Schema):
     id: DeviceId
     source: DeviceId
     target: DeviceId
     snapshot: PlaybackSnapshot
 
 
-class Answer(BaseModel):
+class Answer(Schema):
     device: DeviceId
     status: Literal["completed", "cancelled"]
 

@@ -165,7 +165,7 @@ function Window({ of }: { of: VersionsOf }) {
   const catalogOnly: VersionOut[] = (inCatalog.data?.tracks ?? [])
     .filter((t) => !knownRefs.has(t.ref) && !(t.library_track_id && known.has(t.library_track_id)))
     .slice(0, 8)
-    .map((t, i) => ({ track_id: -1 - i, title: t.title, artist: t.artists?.length ? t.artists.join(', ') : t.artist, album: t.album_title, duration_s: t.duration_s, label: null, preferred: false, cover_url: t.cover_small_url ?? t.cover_url, ref: t.ref, nd_song_id: t.nd_song_id, has_file: !!t.owned }));
+    .map((t, i) => ({ track_id: -1 - i, title: t.title, artist: t.artists?.length ? t.artists.join(', ') : t.artist, album: t.album_title, duration_s: t.duration_s, label: null, preferred: false, catalog_link: false, cover_url: t.cover_small_url ?? t.cover_url, ref: t.ref, verified_audio_ref: null, nd_song_id: t.nd_song_id, codec: t.file?.codec ?? null, bitrate_kbps: t.file?.bitrate_kbps ?? null, has_file: !!t.owned }));
   const small = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-fg/10';
   const many = (d?.versions.length ?? 0) > 1;
 

@@ -8,7 +8,7 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,7 @@ from app import outbound
 from app.auth import admin_user
 from app.db import get_session
 from app.models import IntegrationConnection, OutboundRequest, Proxy, ServiceProxy, User, utcnow
+from app.schema import Schema
 from app.security import decrypt, encrypt
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -25,7 +26,7 @@ PROTOCOLS = ("http", "https", "socks5", "socks5h")
 CHECK_URL = "https://ipinfo.io/json"
 
 
-class ProxyOut(BaseModel):
+class ProxyOut(Schema):
     id: int
     name: str | None
     protocol: str
@@ -40,13 +41,13 @@ class ProxyOut(BaseModel):
     check_error: str | None
 
 
-class ServiceOut(BaseModel):
+class OutboundServiceOut(Schema):
     service: str
     name: str
     proxy_id: int | None
 
 
-class AccountOut(BaseModel):
+class AccountOut(Schema):
     id: int
     provider: str
     account: str | None
@@ -55,20 +56,20 @@ class AccountOut(BaseModel):
     proxy_id: int | None
 
 
-class ProxiesOut(BaseModel):
+class ProxiesOut(Schema):
     proxies: list[ProxyOut]
-    services: list[ServiceOut]
+    services: list[OutboundServiceOut]
     accounts: list[AccountOut]
 
 
-class ProxyIn(BaseModel):
+class ProxyIn(Schema):
     """`url`: «socks5://login:password@host:port» (the protocol by default http)."""
 
     url: str = Field(min_length=3, max_length=600)
     name: str | None = Field(default=None, max_length=100)
 
 
-class ProxyChoice(BaseModel):
+class ProxyChoice(Schema):
     proxy_id: int | None
 
 
@@ -105,7 +106,7 @@ async def proxies(_: User = Depends(admin_user), s: AsyncSession = Depends(get_s
         .order_by(IntegrationConnection.provider, IntegrationConnection.id))).all()
     return ProxiesOut(
         proxies=[_out(p) for p in rows],
-        services=[ServiceOut(service=k, name=n, proxy_id=bound.get(k)) for k, n in outbound.SERVICE_NAMES.items()],
+        services=[OutboundServiceOut(service=k, name=n, proxy_id=bound.get(k)) for k, n in outbound.SERVICE_NAMES.items()],
         accounts=[AccountOut(id=c.id, provider=c.provider, account=c.account, owner=owner, plan=c.plan,
                              proxy_id=c.proxy_id) for c, owner in accounts],
     )
@@ -209,7 +210,7 @@ async def account_proxy(connection_id: int, body: ProxyChoice, _: User = Depends
 
 # --- the journal ------------------------------------------------------------------------------------------------
 
-class SummaryRow(BaseModel):
+class SummaryRow(Schema):
     key: str  # the service, the proxy's id or the purpose
     requests: int
     errors: int  # an error, or a status of 400 and over
@@ -219,7 +220,7 @@ class SummaryRow(BaseModel):
     last_at: datetime | None
 
 
-class SummaryOut(BaseModel):
+class SummaryOut(Schema):
     hours: int
     services: list[SummaryRow]
     proxies: list[SummaryRow]
@@ -251,7 +252,7 @@ async def summary(hours: int = Query(24, ge=1, le=24 * outbound.KEEP_DAYS), _: U
                       purposes=await _grouped(s, "purpose", since, 30))
 
 
-class RequestOut(BaseModel):
+class RequestOut(Schema):
     id: int
     started_at: datetime
     service: str
@@ -269,7 +270,7 @@ class RequestOut(BaseModel):
     process: str | None
 
 
-class RequestsOut(BaseModel):
+class RequestsOut(Schema):
     items: list[RequestOut]
     more: bool
 

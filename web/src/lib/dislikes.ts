@@ -67,6 +67,13 @@ export function refreshDislikes(force = false): Promise<void> {
   return loading;
 }
 
+/** A mark set here, as the Hub will have it: an artist's is of the one record and the one name known here. */
+const localMark = (t: DislikeTarget): DislikeOut => ({
+  id: 0, track_id: t.track_id ?? null, ref: t.ref ?? null, nd_song_id: t.nd_song_id ?? null, artist_ref: t.artist_ref ?? null,
+  artist: t.artist ?? null, title: t.title ?? null, source: 'pwa', created_at: new Date().toISOString(),
+  artist_refs: t.artist_ref ? [t.artist_ref] : [], artist_names: t.artist_ref && t.artist ? [t.artist] : [],
+});
+
 const matches = (d: DislikeOut, t: DislikeTarget) =>
   t.artist_ref ? d.artist_ref === t.artist_ref || !!d.artist_refs?.includes(t.artist_ref) : (!!t.track_id && d.track_id === t.track_id) || (!!t.ref && d.ref === t.ref) || (!!t.nd_song_id && d.nd_song_id === t.nd_song_id);
 
@@ -122,7 +129,7 @@ export async function setDisliked(t: DislikeTarget, on: boolean, quiet = false):
   const before = rows;
   const what = t.artist_ref ? { artist_ref: t.artist_ref } : { track_id: t.track_id, ref: t.ref, nd_song_id: t.nd_song_id };
   rows = on
-    ? [{ id: 0, track_id: t.track_id ?? null, ref: t.ref ?? null, nd_song_id: t.nd_song_id ?? null, artist_ref: t.artist_ref ?? null, artist: t.artist ?? null, title: t.title ?? null, source: 'pwa', created_at: new Date().toISOString() }, ...rows]
+    ? [localMark(t), ...rows]
     : rows.filter((d) => !matches(d, t));
   emit();
   try {
@@ -162,7 +169,7 @@ function withWaiting(list: readonly DislikeOut[]): readonly DislikeOut[] {
     if (c.kind !== 'dislike') continue;
     const t: DislikeTarget = c.body;
     out = out.filter((d) => !matches(d, t));
-    if (c.on) out = [{ id: 0, track_id: t.track_id ?? null, ref: t.ref ?? null, nd_song_id: t.nd_song_id ?? null, artist_ref: t.artist_ref ?? null, artist: t.artist ?? null, title: t.title ?? null, source: 'pwa', created_at: new Date().toISOString() }, ...out];
+    if (c.on) out = [localMark(t), ...out];
   }
   return out;
 }

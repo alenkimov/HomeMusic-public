@@ -5,26 +5,27 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.events import bus
 from app.models import PlaybackQueueItem, Track, utcnow
+from app.schema import Schema
 
 QueueId = Annotated[int, Field(ge=1, le=2**53 - 1)]
 ClaimToken = Annotated[str, Field(min_length=1, max_length=64)]
 
 
-class Credit(BaseModel):
+class Credit(Schema):
     name: str = Field(max_length=512)
     ref: str | None = Field(default=None, max_length=128)
     nd: str | None = Field(default=None, max_length=128)
     id: QueueId | None = None
 
 
-class QueueTrack(BaseModel):
+class QueueTrack(Schema):
     ref: str = Field(max_length=512, pattern=r"^(?:(?:dz|ym|sp|hm|mb|nd|file):.+|lib:[1-9][0-9]{0,15})$")
     title: str = Field(max_length=1024)
     artist: str = Field(max_length=2048)
@@ -45,7 +46,7 @@ class QueueTrack(BaseModel):
     spotify_plays: int | None = None
 
 
-class QueueEntry(BaseModel):
+class QueueEntry(Schema):
     id: QueueId
     track: QueueTrack
     source_key: str | None = None

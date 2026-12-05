@@ -1,6 +1,6 @@
 import { TrackTitle } from './TrackTitle';
 import { useEffect, useRef, type ReactNode } from 'react';
-import type { Candidate } from '../api/types';
+import type { Candidate, FileOut, TrackOut } from '../api/types';
 import { fmtDate, fmtDuration } from '../lib/format';
 import { ServiceBadge } from './ServiceBadge';
 import { listen, touchTrack, useListen, watchOnScreen, type ListenTrack } from '../lib/listen';
@@ -13,6 +13,32 @@ import { Cover, cx } from './ui';
 /** A provider's file named like a catalog track: the Hub streams it (`/api/listen`) and downloads it by this ref.
  * The Hub remembers files it has just shown in search results or a download's details. */
 export const fileRef = (c: Candidate) => `file:${c.provider}:${c.provider_id}`;
+
+/** What a file says it is: its provider, its codec (hitmoz's are mp3; YouTube's `mp4a.*` is AAC), its bitrate. */
+export function candidateFile(c: Candidate): FileOut {
+  const audio = c.extra?.acodec;
+  const codec = typeof audio === 'string' && audio !== 'none' ? audio : null;
+  return {
+    source: c.provider,
+    bitrate_kbps: c.bitrate_kbps,
+    codec: c.provider === 'hitmoz' || c.provider === 'hitmos_fm' ? 'mp3' : codec?.startsWith('mp4a.') ? 'aac' : codec,
+    sounds_like_kbps: null,
+    uid: null,
+  };
+}
+
+/** A file as a row of a track list (a download's «Выберите файл»): a song of no catalog, as the Hub makes one of a
+ * file (`mixes.wave`), its file said beside it. */
+export const candidateTrack = (c: Candidate): TrackOut & { page_url: string } => ({
+  ref: fileRef(c), source: 'file', id: c.provider_id, title: c.title, alternate_titles: [],
+  artist: c.artist, artists: [c.artist], artist_refs: [], credits_complete: false, artist_ref: null,
+  album_ref: null, album_title: c.album, album_artist: null, duration_s: c.duration_s, track_no: null, disc_no: null,
+  isrc: null, explicit: c.explicit, release_date: null, cover_url: c.cover_url, cover_small_url: c.cover_url,
+  preview_url: null, rank: null, spotify_id: null, spotify_plays: null, corrections: [], verified_audio_ref: null,
+  album_bonus: false, owned: false, versions: 0, file: candidateFile(c), library_track_id: null, release_id: null,
+  hub_artist_id: null, hub_artist_ids: [], nd_song_id: null, downloading: false, unknown: false, unavailable: false,
+  added_at: null, page_url: c.page_url,
+});
 
 const fileTrack = (c: Candidate): ListenTrack => ({
   ref: fileRef(c),

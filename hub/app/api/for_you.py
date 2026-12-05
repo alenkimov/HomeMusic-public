@@ -9,14 +9,12 @@ changes a list (a mix's settings and rebuild, building an issue) stays where it 
 
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import for_you, stats
-from app.api.schemas import ForYouItem, ForYouOut
+from app.api.schemas import ForYouItem, ForYouMixOut, ForYouOut, ForYouWeeklyOut, WeeklyIssueOut
 from app.auth import current_user
 from app.db import get_session
 from app.library.owned import annotate_tracks
@@ -113,11 +111,10 @@ async def _mix(s: AsyncSession, user: User, mix_id: int | None) -> ForYouOut:
     waiting = out is not None and out.ready < out.total and is_current
     return ForYouOut(
         kind=MIX, title=TITLES[MIX], context=f"mix:{shown.id}" if shown else MIX, note=" · ".join(notes) or None,
-        tracks=[t.model_dump(mode="json") for t in out.tracks] if out else [],
+        tracks=out.tracks if out else [],
         refresh_s=BUILD_POLL_S if building else READY_POLL_S if waiting else None,
-        mix={"id": shown.id if shown else None, "current": is_current, "building": building,
-             "settings": settings.model_dump(mode="json"),
-             "onboarding": shown is None and not settings.artists and not await core.has_history(s, user.id)})
+        mix=ForYouMixOut(id=shown.id if shown else None, current=is_current, building=building, settings=settings,
+                         onboarding=shown is None and not settings.artists and not await core.has_history(s, user.id)))
 
 
 async def _weekly(s: AsyncSession, user: User, issue_id: int | None) -> ForYouOut:
@@ -130,10 +127,10 @@ async def _weekly(s: AsyncSession, user: User, issue_id: int | None) -> ForYouOu
     building = await discover.building(s, user.id)
     return ForYouOut(
         kind=for_you.WEEKLY, title=TITLES[for_you.WEEKLY], context="discoveries",
-        tracks=[t.model_dump(mode="json") for t in tracks], refresh_s=ISSUE_POLL_S if building else None,
-        weekly={"issue": shown.id if shown else None, "week": shown.week.isoformat() if shown else None,
-                "latest": bool(shown and issues and shown.id == issues[0].id), "building": building,
-                "issues": [{"id": x.id, "week": x.week.isoformat(), "count": len(x.tracks_json or [])} for x in issues]})
+        tracks=tracks, refresh_s=ISSUE_POLL_S if building else None,
+        weekly=ForYouWeeklyOut(issue=shown.id if shown else None, week=shown.week if shown else None,
+                               latest=bool(shown and issues and shown.id == issues[0].id), building=building,
+                               issues=[WeeklyIssueOut(id=x.id, week=x.week, count=len(x.tracks_json or [])) for x in issues]))
 
 
 async def _auto(s: AsyncSession, user: User, kind: str) -> ForYouOut:
@@ -146,10 +143,7 @@ async def _auto(s: AsyncSession, user: User, kind: str) -> ForYouOut:
         for t in (await s.execute(select(Track).where(Track.nd_song_id.in_(ids)))).scalars():
             rows.setdefault(t.nd_song_id, t)
     order = [rows[i] for i in ids if i in rows]
-    tracks: list[dict[str, Any]] = []
-    for t in await tracks_out(s, user, order):
-        d = t.model_dump(mode="json")
-        d["added_at"] = None  # when it came into the library is no part of a top
-        tracks.append(d)
+    # when it came into the library is no part of a top
+    tracks = [t.model_copy(update={"added_at": None}) for t in await tracks_out(s, user, order)]
     return ForYouOut(kind=kind, title=TITLES[kind], context="auto", tracks=tracks,
                      plays={x["nd_song_id"]: x["plays"] for x in items}, plays_label=COLUMNS[kind])

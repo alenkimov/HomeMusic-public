@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,20 +23,21 @@ from app.jobs.queue import enqueue, notify
 from app.library import artists, looks
 from app.library.looks import profile_card
 from app.models import Artist, ArtistRef, CatalogCache, TrackArtist, User
+from app.schema import Schema
 from app.services import svc
 from app.tidy import kinds
 
 router = APIRouter(prefix="/api/artists", tags=["artists"])
 
 
-class ArtistNameOut(BaseModel):
+class ArtistNameOut(Schema):
     id: int | None = None  # None: the name of a namesake, which is not a spelling of theirs to change
     name: str
     source: str  # catalog / library / manual
     main: bool = False
 
 
-class ArtistPickOut(BaseModel):
+class ArtistPickOut(Schema):
     id: int
     name: str
 
@@ -62,14 +63,14 @@ class ArtistProjectOut(ArtistBriefOut):
     also: list[str] = []
 
 
-class ArtistProposedNameOut(BaseModel):
+class ArtistProposedNameOut(Schema):
     proposal_id: int  # decided as any proposal: POST /api/tidy/proposals/{id}/accept | reject
     name: str
     why: str
     by: Literal["rule", "ai"]
 
 
-class ArtistCardOut(BaseModel):
+class ArtistCardOut(Schema):
     """An artist as the Hub knows them: the one name, the other spellings, the projects linked, and who looks like
     the same artist under another spelling. `rewriting`: the library is being written in the name just now."""
 
@@ -84,7 +85,7 @@ class ArtistCardOut(BaseModel):
     rewriting: bool = False
 
 
-class ArtistProfileOut(BaseModel):
+class ArtistProfileOut(Schema):
     ref: str
     service: str
     name: str
@@ -93,15 +94,15 @@ class ArtistProfileOut(BaseModel):
     url: str | None = None
 
 
-class NameIn(BaseModel):
+class NameIn(Schema):
     name: str = Field(min_length=1, max_length=300)
 
 
-class NameIdIn(BaseModel):
+class NameIdIn(Schema):
     name_id: int
 
 
-class OtherIn(BaseModel):
+class OtherIn(Schema):
     """Another artist: one the Hub knows (`other_id`), or a name (one nobody has yet becomes an artist)."""
 
     other_id: int | None = None
@@ -373,14 +374,14 @@ async def drop_profile(artist_id: int, ref: str = Path(min_length=3, max_length=
 # --- how an artist looks (app/library/looks.py) ------------------------------------------------------------------
 
 
-class LookOptionOut(BaseModel):
+class LookOptionOut(Schema):
     choice: str  # what to send back to choose it
     label: str
     note: str = ""
     url: str  # the picture
 
 
-class LooksOut(BaseModel):
+class LooksOut(Schema):
     """The photos and the wide pictures an artist may be shown with, and which is chosen (None: as by itself — the
     photo of the catalog's record the page is of, the wide picture the Hub finds)."""
 
@@ -392,7 +393,7 @@ class LooksOut(BaseModel):
     banners: list[LookOptionOut] = []
 
 
-class ChoiceIn(BaseModel):
+class ChoiceIn(Schema):
     choice: str | None = Field(default=None, max_length=320)
 
 

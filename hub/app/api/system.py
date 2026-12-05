@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import HealthOut
@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.db import get_session
 from app.library.navidrome import admin_client
 from app.models import User
+from app.schema import Schema
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -93,7 +94,7 @@ async def share_target(request: Request, s: AsyncSession = Depends(get_session, 
     return RedirectResponse("/#/share?fallback=1", status_code=303)
 
 
-class ClientErrorIn(BaseModel):
+class ClientErrorIn(Schema):
     """An error the app showed to a listener: its words, and the page it was shown on."""
 
     text: str = Field(max_length=500)
@@ -109,7 +110,7 @@ async def client_error(body: ClientErrorIn, request: Request, user: User = Depen
 
 
 
-class ClientStartupIn(BaseModel):
+class ClientStartupIn(Schema):
     """How long the app took to open on a device, by its steps (ms since the tap that opened it)."""
 
     steps: dict[str, float | int | str | bool | None] = Field(default_factory=dict, max_length=40)
@@ -128,7 +129,7 @@ async def client_startup(body: ClientStartupIn, request: Request, user: User = D
     return {"ok": True}
 
 
-class ClientPagesIn(BaseModel):
+class ClientPagesIn(Schema):
     """How long pages took to fill after they were opened (`web/src/lib/pageTiming.ts`), a few at a time."""
 
     pages: list[dict[str, Any]] = Field(default_factory=list, max_length=30)
@@ -144,7 +145,7 @@ async def client_pages(body: ClientPagesIn, request: Request, user: User = Depen
     return {"ok": True}
 
 
-class ClientPlayerIn(BaseModel):
+class ClientPlayerIn(Schema):
     """A track that played for a moment and gave way with nobody touching anything (`web/src/lib/listen.ts`
     `noteReplaced`): why the player started the next one, on what device."""
     note: dict[str, Any] = Field(default_factory=dict)

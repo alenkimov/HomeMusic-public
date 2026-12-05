@@ -11,6 +11,8 @@ from typing import Protocol, runtime_checkable
 import httpx
 from pydantic import BaseModel
 
+from app.schema import Schema
+
 
 class TrackQuery(BaseModel):
     artist: str
@@ -24,7 +26,7 @@ class TrackQuery(BaseModel):
     yandex_id: str | None = None  # the track's id on Yandex Music, where it is known: the source takes it by it
 
 
-class Candidate(BaseModel):
+class Candidate(Schema):
     provider: str
     provider_id: str
     artist: str

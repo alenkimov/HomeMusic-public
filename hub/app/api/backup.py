@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import admin_user
@@ -13,21 +12,22 @@ from app.backup import drive, service
 from app.db import get_session
 from app.jobs.queue import notify
 from app.models import User
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/backup", tags=["backup"])
 
 
-class BackupCopyOut(BaseModel):
+class BackupCopyOut(Schema):
     day: str  # YYYY-MM-DD
     size: int
 
 
-class BackupPendingOut(BaseModel):
+class BackupPendingOut(Schema):
     user_code: str
     url: str
 
 
-class BackupOut(BaseModel):
+class BackupOut(Schema):
     configured: bool  # GOOGLE_DRIVE_CLIENT_ID and _SECRET in .env
     connected: bool
     email: str | None = None
@@ -44,13 +44,13 @@ class BackupOut(BaseModel):
     pending: BackupPendingOut | None = None  # a sign-in waiting for the code to be typed
 
 
-class ConnectOut(BaseModel):
+class ConnectOut(Schema):
     user_code: str
     url: str
     interval: int
 
 
-class PollOut(BaseModel):
+class PollOut(Schema):
     state: str  # pending / connected / failed
     error: str | None = None
     backup: BackupOut

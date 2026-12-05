@@ -106,6 +106,11 @@ async def test_checkpoints_are_cumulative_and_retries_are_idempotent(env):
     assert legacy.listened_ms is None and legacy.playback_id is None
 
 
+def as_sent(track: dict) -> dict:
+    """A queued track as a client sent it: the Hub says every field of its `QueueTrack`, the unknown ones as null."""
+    return {k: track[k] for k in ("ref", "title", "artist")}
+
+
 async def test_manual_queue_resumes_on_another_device_in_order(env):
     computer = env["client"]
     path = "/api/playback/queue"
@@ -116,7 +121,7 @@ async def test_manual_queue_resumes_on_another_device_in_order(env):
         assert (await computer.post(path, json=body)).json() == {"count": 10}
         assert (await phone.post(path, json=body)).json() == {"count": 0}
         rows = (await phone.get(path)).json()
-        assert [row["track"] for row in rows] == tracks
+        assert [as_sent(row["track"]) for row in rows] == tracks
 
         first = f"{path}/{rows[0]['id']}"
         assert (await computer.post(first + "/claim", json={"token": "discarded"})).json() == {"ok": True}
@@ -135,7 +140,7 @@ async def test_manual_queue_resumes_on_another_device_in_order(env):
         assert (await phone.post(f"{path}/{rows[9]['id']}/claim", json={"token": "phone"})).json() == {"ok": True}
         assert (await phone.post(f"{path}/{rows[9]['id']}/played", json={"token": "phone"})).is_success
         assert (await computer.post(path, json={**body, "tracks": tracks[:1], "request_id": "next"})).json() == {"count": 1}
-        assert [row["track"] for row in (await computer.get(path)).json()] == [*tracks[5:9], tracks[0]]
+        assert [as_sent(row["track"]) for row in (await computer.get(path)).json()] == [*tracks[5:9], tracks[0]]
 
 
 async def test_manual_queue_sync_skips_tracks_played_offline_and_survives_retries(env):
@@ -146,7 +151,7 @@ async def test_manual_queue_sync_skips_tracks_played_offline_and_survives_retrie
     body = {"expected_user_id": account, "request_id": "offline", "tracks": tracks, "finished": [1]}
     assert (await client.post(path, json=body)).json() == {"count": 3}
     rows = (await client.get(path)).json()
-    assert [row["track"] for row in rows] == [tracks[0], tracks[2]]
+    assert [as_sent(row["track"]) for row in rows] == [tracks[0], tracks[2]]
     assert [row["source_key"] for row in rows] == ["web:offline:0", "web:offline:2"]
 
     remove = {"expected_user_id": account, "source_keys": [rows[1]["source_key"]]}

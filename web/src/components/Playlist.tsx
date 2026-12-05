@@ -47,7 +47,7 @@ export function playlistLine(p: PlaylistLook, showOwner = true): string {
 }
 
 /** A playlist of the Hub (`PlaylistOut`) as the views draw it; `size`: the picture's pixels to ask for. */
-export const playlistLook = (p: Pick<PlaylistOut, 'id' | 'name' | 'song_count' | 'pending_count' | 'cover_url' | 'kind' | 'owners'>, size = 160): PlaylistLook => ({
+export const playlistLook = (p: Pick<PlaylistOut, 'id' | 'name' | 'song_count' | 'cover_url'> & Partial<Pick<PlaylistOut, 'pending_count' | 'kind' | 'owners'>>, size = 160): PlaylistLook => ({
   title: p.name, to: `/playlist/${enc(p.id)}`, cover: p.cover_url ? `${p.cover_url}&size=${size}` : null,
   owners: p.kind === 'mix' ? [] : (p.owners ?? []).map((o) => o.name), count: p.song_count + (p.pending_count ?? 0),
 });

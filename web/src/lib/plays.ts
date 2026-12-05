@@ -124,7 +124,7 @@ export function onPlayEvent(fn: (e: PlayEventIn) => void): () => void {
 export function playEvent(
   kind: PlayKind,
   target: PlayTarget,
-  extra: Pick<PlayEventIn, 'queue_entry_id' | 'queue_claim'> & { position_s?: number | null; duration_s?: number | null; context?: string | null; page?: string | null; event_id?: string; ts?: string; reverts_event_id?: string; playback_id?: string; device_id?: string; listened_ms?: number; track_metadata?: PlayEventIn['track_metadata']; account?: number | null; launch_id?: string | null; launch_origin?: LaunchOrigin | null } = {},
+  extra: Pick<PlayEventIn, 'queue_entry_id' | 'queue_claim'> & { position_s?: number | null; duration_s?: number | null; context?: string | null; page?: string | null; event_id?: string; ts?: string | null; reverts_event_id?: string; playback_id?: string; device_id?: string; listened_ms?: number; track_metadata?: PlayEventIn['track_metadata']; account?: number | null; launch_id?: string | null; launch_origin?: LaunchOrigin | null } = {},
 ) {
   if (!target.track_id && !target.ref && !target.nd_song_id && !target.nd_album_id && !target.nd_artist_id) return false;
   const round = (x?: number | null) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 10) / 10);

@@ -3,39 +3,40 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playback_queue as queue
 from app.auth import current_user
 from app.db import get_session
 from app.models import User
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/playback/queue", tags=["playback"])
 
 
-class AppendIn(BaseModel):
+class AppendIn(Schema):
     tracks: list[queue.QueueTrack] = Field(min_length=1, max_length=400)
     expected_user_id: queue.QueueId
     request_id: str = Field(min_length=1, max_length=48)
     finished: set[Annotated[int, Field(ge=0, lt=400)]] = Field(default_factory=set, max_length=400)
 
 
-class RemoveIn(BaseModel):
+class RemoveIn(Schema):
     expected_user_id: queue.QueueId
     ids: list[queue.QueueId] = Field(default_factory=list, max_length=400)
     source_keys: list[Annotated[str, Field(pattern=r"^web:.+:[0-9]{1,3}$", max_length=64)]] = Field(default_factory=list, max_length=400)
 
 
-class MoveIn(BaseModel):
+class MoveIn(Schema):
     before_id: queue.QueueId | None = None
 
 
-class ClaimIn(BaseModel):
+class ClaimIn(Schema):
     token: queue.ClaimToken
 
 
-@router.get("", response_model=list[queue.QueueEntry], response_model_exclude_none=True)
+@router.get("", response_model=list[queue.QueueEntry])
 async def list_queue(response: Response, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
     response.headers["Cache-Control"] = "no-store"

@@ -14,7 +14,11 @@ const CODECS: Record<string, string> = { mp3: 'MP3', flac: 'FLAC', opus: 'Opus',
 const LOSSLESS = new Set(['flac', 'alac', 'wav', 'pcm_s16le']);
 
 /** «MP3 · 320 кбит/с» of the file (empty: the Hub does not know). A lossless file says no bitrate: it tells nothing. */
-export function fileWords(info: FileOut | null | undefined, short = false): string {
+/** What a file is said by: where it came from, what it is, its bitrate and what it sounds like — of the library's
+ * own (`FileOut`), of what the player plays (`ListenOut`), of a file a download was offered. */
+export type FileLook = Partial<Pick<FileOut, 'source' | 'codec' | 'bitrate_kbps' | 'sounds_like_kbps'>>;
+
+export function fileWords(info: FileLook | null | undefined, short = false): string {
   if (!info) return '';
   const codec = info.codec ? (CODECS[info.codec.toLowerCase()] ?? info.codec.toUpperCase()) : '';
   const rate = info.bitrate_kbps && !(info.codec && LOSSLESS.has(info.codec.toLowerCase())) ? (short ? String(info.bitrate_kbps) : `${info.bitrate_kbps} кбит/с`) : '';
@@ -22,7 +26,7 @@ export function fileWords(info: FileOut | null | undefined, short = false): stri
 }
 
 /** In a line of text: the source's mark, then the file's words; yellow when the file sounds like less than it says. */
-export function FileInfo({ info, className }: { info: FileOut | null | undefined; className?: string }) {
+export function FileInfo({ info, className }: { info: FileLook | null | undefined; className?: string }) {
   const words = fileWords(info, true);
   if (!info || (!info.source && !words)) return null;
   return (
