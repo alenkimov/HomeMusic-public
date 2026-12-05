@@ -15,8 +15,8 @@ from app.insights.projection import project
 from app.insights.taste_view import admin_profile, disliked_track, facet_index, facets
 from app.mixes.build import GENERATOR_TITLES
 from app.mixes.taste import Profile, TasteTrack
-from app.mixes.taste_math import V2Profile
-from app.mixes.taste_select import facet_names, source_weights
+from app.mixes.taste_math import V2Profile, facet_names
+from app.mixes.taste_select import source_weights
 from app.models import User
 
 DEFAULT_LIMIT = 600

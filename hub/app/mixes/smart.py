@@ -36,9 +36,10 @@ from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
 from app.matching.normalize import fingerprint
-from app.mixes import build, embedder, smart_order, wave
+from app.mixes import build, candidates, embedder, smart_order, wave
 from app.mixes.resolve import library_track
-from app.mixes.taste import TasteTrack, artist_key, build_profile
+from app.mixes.taste import TasteTrack, artist_key
+from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
 from app.models import CatalogCache, PlayEvent, SmartHidden, SmartItem, SmartSession, Track, User, utcnow
@@ -127,7 +128,7 @@ async def _save(sid: str, rt: wave.Runtime) -> None:
 
 
 def _blocked(rt: SmartRuntime):
-    def blocked(c: build.Cand) -> bool:
+    def blocked(c: candidates.Cand) -> bool:
         return (c.track.ref in rt.own_refs or (c.nd_song_id is not None and c.nd_song_id in rt.own_nd)
                 or wave.fp_of(c) in rt.hidden)
 
@@ -306,7 +307,7 @@ def _neutral(rt: SmartRuntime) -> float:
     return known[len(known) // 2] if known else 0.0
 
 
-def rec_value(rt: SmartRuntime, c: build.Cand, vectors: dict[str, list[float]], pos, neg, neutral: float) -> float:
+def rec_value(rt: SmartRuntime, c: candidates.Cand, vectors: dict[str, list[float]], pos, neg, neutral: float) -> float:
     """The wave's value (the mix's score, the session's early skips, closeness to what it liked) plus the
     closeness to the context by sound (a track without a vector counts as the middle one), minus the penalty of a
     track recent runs offered."""
@@ -317,7 +318,7 @@ def rec_value(rt: SmartRuntime, c: build.Cand, vectors: dict[str, list[float]], 
     return v
 
 
-async def _fill(rt: SmartRuntime, slots: list[int]) -> list[tuple[int, build.Cand, float]]:
+async def _fill(rt: SmartRuntime, slots: list[int]) -> list[tuple[int, candidates.Cand, float]]:
     """Picks a recommendation for each free slot (the caller holds the lock); they become `out` of the session."""
     st = rt.state
     if not slots or rt.profile is None:
@@ -344,7 +345,7 @@ async def _fill(rt: SmartRuntime, slots: list[int]) -> list[tuple[int, build.Can
     vals = {c.track.ref: rec_value(rt, c, vectors, pos, neg, neutral) for c in pool}
     ranked = sorted(pool, key=lambda c: -vals[c.track.ref])
     n = len(rt.own)
-    out: list[tuple[int, build.Cand, float]] = []
+    out: list[tuple[int, candidates.Cand, float]] = []
     for k in slots:
         after = smart_order.slot_after(n, k)
         near = [rt.own_artist.get(rt.own[i], "") for i in (after, after + 1) if 0 <= i < n]
@@ -388,7 +389,7 @@ def _refill(rt: SmartRuntime) -> None:
     t.add_done_callback(rt.tasks.discard)
 
 
-async def _save_items(rt: SmartRuntime, picked: list[tuple[int, build.Cand, float]]) -> None:
+async def _save_items(rt: SmartRuntime, picked: list[tuple[int, candidates.Cand, float]]) -> None:
     if not picked:
         return
     try:
@@ -407,7 +408,7 @@ async def _save_items(rt: SmartRuntime, picked: list[tuple[int, build.Cand, floa
         log.exception("smart %s: handed out tracks not recorded", rt.sid)
 
 
-async def _hand_out(rt: SmartRuntime, slots: list[int]) -> list[tuple[int, build.Cand]]:
+async def _hand_out(rt: SmartRuntime, slots: list[int]) -> list[tuple[int, candidates.Cand]]:
     picked = await _fill(rt, slots)
     await _save(rt.sid, rt)
     await _save_items(rt, picked)
@@ -428,7 +429,7 @@ class Plan:
     context: str
     title: str | None
     own: list[str]
-    recs: list[tuple[int, str, build.Cand]]  # slot, the own song it goes after, the track
+    recs: list[tuple[int, str, candidates.Cand]]  # slot, the own song it goes after, the track
     pending: bool
     per_rec: int
     recorded: Any = None

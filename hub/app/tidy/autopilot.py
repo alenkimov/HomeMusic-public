@@ -20,26 +20,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import session_scope
 from app.models import AppSetting, TidyProposal, User
 from app.tidy import kinds, progress
+from app.tidy.areas import ALBUM_ATTACHMENTS, AREA_OF, AREAS
 
 log = logging.getLogger(__name__)
 
 Level = Literal["auto", "ask", "off"]
 LEVELS: tuple[Level, ...] = ("auto", "ask", "off")
 KEY = "tidy_trust"
-ALBUM_ATTACHMENTS = "album_attachments"
-
-# area -> its title on the page and its kinds, in the order the look-through does them by itself: the artists before
-# the doubles (a twin case joins the recordings of both itself)
-AREAS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "titles": ("Лишнее в названиях", ("title",)),
-    "cyrillic": ("Кириллица в названиях", ("cyrillic",)),
-    "artists": ("Исполнители и двойники", ("twin", "artist", "profile")),
-    "doubles": ("Одна запись дважды", ("double",)),
-    "versions": ("Версии песен", ("version", "vtail")),
-    "lyrics": ("Тексты песен", ("lyrics", "uncensor")),
-    ALBUM_ATTACHMENTS: ("Издания, синглы и EP", ("album_edition",)),
-}
-AREA_OF = {kind: area for area, (_, ks) in AREAS.items() for kind in ks}
 
 
 @dataclass

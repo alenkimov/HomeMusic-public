@@ -400,7 +400,7 @@ async def test_unknown_ids_and_bad_parameters(hub, url, status):
 async def test_admin_profile_is_the_mix_build_profile(hub):
     from app.db import session_scope
     from app.insights.taste_view import admin_profile
-    from app.mixes.taste import build_profile
+    from app.mixes.taste_build import build_profile
     from app.models import User
 
     await listeners(hub["ids"])

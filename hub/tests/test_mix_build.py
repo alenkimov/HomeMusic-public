@@ -14,6 +14,7 @@ import respx
 
 from app.catalog.models import CatalogTrack
 from app.mixes import build as b
+from app.mixes import candidates, naming
 from app.mixes.taste import Profile, TasteTrack, artist_key
 
 NOW = datetime(2026, 10, 23, 2, 0)  # Friday 05:00 in Moscow
@@ -27,8 +28,8 @@ def tr(n: int | str, artist: str = "", title: str = "", *, duration: int | None 
                         rank=rank, artist_ref=artist_ref)
 
 
-def cand(n: int, artist: str = "", *, familiar: bool = False, score: float = 1.0) -> b.Cand:
-    return b.Cand(track=tr(n, artist), gens={"ytm_radio": 0}, familiar=familiar, score=score)
+def cand(n: int, artist: str = "", *, familiar: bool = False, score: float = 1.0) -> candidates.Cand:
+    return candidates.Cand(track=tr(n, artist), gens={"ytm_radio": 0}, familiar=familiar, score=score)
 
 
 def profile(*tracks: TasteTrack, listens: dict[str, int] | None = None) -> Profile:
@@ -71,15 +72,15 @@ def test_filters_drop(track: CatalogTrack, why: str) -> None:
     p.disliked_artist_refs.add("dz:666")
     p.disliked_artists.add(artist_key("Тоже нелюбимый"))
 
-    assert not b.keep(b.Cand(track=track, gens={"ytm_radio": 0}), p, b.get_settings().cfg.mixes), why
+    assert not b.keep(candidates.Cand(track=track, gens={"ytm_radio": 0}), p, b.get_settings().cfg.mixes), why
 
 
 def test_familiar_and_new() -> None:
     p = profile(known(1, "Кино"), known(2, "Кино", played_days_ago=1), known(3, "Кино", score=-1),
                 known(4, "Кино", score=0, downloaded=True), listens={"Кино": 6, "Сплин": 5})
     cfg = b.get_settings().cfg.mixes
-    heard, recent, skipped, downloaded = (b.Cand(track=tr(n, "Кино")) for n in (1, 2, 3, 4))
-    unheard_known_artist, unknown_artist = b.Cand(track=tr(10, "Кино")), b.Cand(track=tr(11, "Сплин"))
+    heard, recent, skipped, downloaded = (candidates.Cand(track=tr(n, "Кино")) for n in (1, 2, 3, 4))
+    unheard_known_artist, unknown_artist = candidates.Cand(track=tr(10, "Кино")), candidates.Cand(track=tr(11, "Сплин"))
 
     assert b.keep(heard, p, cfg) and heard.familiar
     assert not b.keep(recent, p, cfg)  # heard in the last 3 days
@@ -92,10 +93,10 @@ def test_familiar_and_new() -> None:
 
 def test_score_adds_generators_sound_and_popularity() -> None:
     w = b.get_settings().cfg.mixes.weights
-    one = b.Cand(track=tr(1), gens={"ytm_radio": 0})
-    two = b.Cand(track=tr(1), gens={"ytm_radio": 0, "lastfm_similar": 2})
-    far = b.Cand(track=tr(1), gens={"ytm_radio": 30})
-    sound = b.Cand(track=tr(1, rank=1_000_000), gens={"ytm_radio": 0}, sim=0.5)
+    one = candidates.Cand(track=tr(1), gens={"ytm_radio": 0})
+    two = candidates.Cand(track=tr(1), gens={"ytm_radio": 0, "lastfm_similar": 2})
+    far = candidates.Cand(track=tr(1), gens={"ytm_radio": 30})
+    sound = candidates.Cand(track=tr(1, rank=1_000_000), gens={"ytm_radio": 0}, sim=0.5)
 
     assert b.score(one, w) == pytest.approx(1.0)
     assert b.score(two, w) == pytest.approx(1.0 + 0.8 / 2)
@@ -305,7 +306,7 @@ async def test_name_by_ai(db, monkeypatch: pytest.MonkeyPatch) -> None:
         s.add(User(id=1, nd_username="u", nd_password_enc="x"))
     songs = [cand(1, "Кино", familiar=True), cand(2, "Сплин")]
 
-    title, desc = await b.name_mix(1, songs, b.local_now(NOW), {})
+    title, desc = await naming.name_mix(1, songs, b.local_now(NOW), {})
 
     assert (title, desc) == ("Пост-панк на пятничное утро", "Кино и соседи.")
     assert "пятница" in asked["user_content"] and "утро" in asked["user_content"]

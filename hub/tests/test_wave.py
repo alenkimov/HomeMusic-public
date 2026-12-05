@@ -18,7 +18,7 @@ import respx
 from sqlalchemy import select
 
 from app.catalog.models import CatalogTrack
-from app.mixes import build, wave
+from app.mixes import build, candidates, wave
 from app.mixes.taste import Profile, artist_key
 from tests.support import FakeDeezer, app_client
 from tests.test_mixes import ND, add_user, history, user_id
@@ -32,11 +32,11 @@ def tr(n: int, artist: str | None = None) -> CatalogTrack:
                         artist_ref=f"dz:a-{a}", duration_s=200)
 
 
-def cand(n: int, artist: str | None = None, *, score: float = 1.0, familiar: bool = False) -> build.Cand:
-    return build.Cand(track=tr(n, artist), gens={"ytm_radio": 0}, familiar=familiar, score=score)
+def cand(n: int, artist: str | None = None, *, score: float = 1.0, familiar: bool = False) -> candidates.Cand:
+    return candidates.Cand(track=tr(n, artist), gens={"ytm_radio": 0}, familiar=familiar, score=score)
 
 
-def state(*cands: build.Cand, played: list[str] = ()) -> wave.State:
+def state(*cands: candidates.Cand, played: list[str] = ()) -> wave.State:
     st = wave.State()
     st.pool = {c.track.ref: c for c in cands}
     for i, a in enumerate(played):

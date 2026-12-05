@@ -529,7 +529,7 @@ async def test_launch_fields_are_stored_and_never_change_the_taste(env):
     from app.catalog.models import CatalogTrack
     from app.config import get_settings
     from app.db import session_scope
-    from app.mixes import build
+    from app.mixes import build, candidates
     from app.mixes.taste_math import calculate_profile
     from app.mixes.taste_snapshot import load_snapshot
     from app.models import PlayEvent, User
@@ -549,7 +549,7 @@ async def test_launch_fields_are_stored_and_never_change_the_taste(env):
     assert [(x.launch_id, x.launch_origin) for x in await stored()] == [("launch-1", "mix_page")] * 3 + [(None, None)]
 
     now = datetime.now(UTC).replace(tzinfo=None)
-    song = build.Cand(track=CatalogTrack(ref="dz:100", source="dz", id="100", title="Группа крови", artist="Кино",
+    song = candidates.Cand(track=CatalogTrack(ref="dz:100", source="dz", id="100", title="Группа крови", artist="Кино",
                                          artists=["Кино"]), gens={"ytm_radio": 0}, nd_song_id="ndK")
 
     async def taste():

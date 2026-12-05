@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import session_scope
 from app.events import bus
 from app.models import AppSetting, utcnow
+from app.tidy.areas import AREAS
 
 KEY = "tidy_progress"
 EVENT = "tidy_progress"
@@ -55,8 +56,6 @@ class _Run:
 
 
 def _area_title(area: str) -> str:
-    from app.tidy.autopilot import AREAS
-
     return AREAS[area][0] if area in AREAS else area
 
 

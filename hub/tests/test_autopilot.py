@@ -12,10 +12,10 @@ from tests.test_tidy import _add, _open, _scan
 
 async def _trust(levels: dict[str, str] | None = None) -> None:
     from app.db import session_scope
-    from app.tidy import autopilot
+    from app.tidy import areas, autopilot
 
     async with session_scope() as s:
-        await autopilot.set_trust(s, autopilot.Trust(levels={**dict.fromkeys(autopilot.AREAS, "auto"), **(levels or {})}))
+        await autopilot.set_trust(s, autopilot.Trust(levels={**dict.fromkeys(areas.AREAS, "auto"), **(levels or {})}))
 
 
 async def _titles(*ids: int) -> list[str]:

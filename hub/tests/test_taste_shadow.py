@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 from app.catalog.models import CatalogTrack
 from app.config import MixesCfg
-from app.mixes.build import Cand
+from app.mixes.candidates import Cand
 from app.mixes.shadow import compare
 from app.mixes.taste_snapshot import TasteEvent, TasteSnapshot, TrackMetadata
 

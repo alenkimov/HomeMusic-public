@@ -51,10 +51,10 @@ def test_readonly_connection_rejects_write_and_cli_does_not_change_database(db_u
             c.execute("DELETE FROM play_events")
     # Any accidental lifecycle/network path fails immediately.
     import app.db
-    import app.mixes.taste
+    import app.mixes.taste_build
     monkeypatch.setattr(app.db, "init_engine", lambda *a, **kw: pytest.fail("engine startup"))
     monkeypatch.setattr(app.db, "run_migrations", lambda *a, **kw: pytest.fail("migration startup"))
-    monkeypatch.setattr(app.mixes.taste, "_catalog_info", lambda *a, **kw: pytest.fail("network enrichment"))
+    monkeypatch.setattr(app.mixes.taste_build, "_catalog_info", lambda *a, **kw: pytest.fail("network enrichment"))
     output = tmp_path / "result.json"
     args = ["--until", NOW.isoformat(), "--user-id", "1", "--model", "v2", "--seed", "42",
             "--timezone", "Europe/Moscow", "--output", str(output)]
@@ -140,7 +140,7 @@ async def test_online_v2_adapter_loads_batches_without_network_or_writes(db_url,
     from sqlalchemy import event as sql_event
 
     from app.db import dispose, init_engine, session_scope
-    from app.mixes.taste import build_profile
+    from app.mixes.taste_build import build_profile
     from app.models import Album, PlayEvent, User
 
     engine = init_engine(db_url)
@@ -166,8 +166,8 @@ async def test_online_v2_adapter_loads_batches_without_network_or_writes(db_url,
                            ref="dz:album", target_data={"artist": "Artist"}, client="pwa", received_at=NOW))
             await s.flush()
             uid = user.id
-        import app.mixes.taste
-        monkeypatch.setattr(app.mixes.taste, "_catalog_info", lambda *a: pytest.fail("profile network"))
+        import app.mixes.taste_build
+        monkeypatch.setattr(app.mixes.taste_build, "_catalog_info", lambda *a: pytest.fail("profile network"))
         statements = []
         sql_event.listen(engine.sync_engine, "before_cursor_execute", lambda c, u, statement, *a: statements.append(statement))
         async with session_scope() as s:

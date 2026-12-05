@@ -50,10 +50,11 @@ from app.jobs.queue import enqueue, notify
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.library.tracks import by_ref
 from app.matching.normalize import fingerprint
-from app.mixes import build, embedder, sources
+from app.mixes import build, candidates, embedder, sources
 from app.mixes.core import settings_of
 from app.mixes.resolve import library_track
-from app.mixes.taste import EARLY_SKIP_S, Profile, TasteTrack, artist_key, build_profile, skip_weight
+from app.mixes.taste import EARLY_SKIP_S, Profile, TasteTrack, artist_key, skip_weight
+from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile, saturation
 from app.mixes.taste_select import geometry_scores, prepare
 from app.mixes.taste_select import seeds as select_seeds
@@ -100,22 +101,22 @@ class WaveError(Exception):
 # --- state --------------------------------------------------------------------------------------------------------
 
 
-def cand_json(c: build.Cand) -> dict[str, Any]:
+def cand_json(c: candidates.Cand) -> dict[str, Any]:
     return {"track": c.track.model_dump(mode="json"), "gens": c.gens, "familiar": c.familiar,
             "nd_song_id": c.nd_song_id, "library_track_id": c.library_track_id, "sim": c.sim}
 
 
-def cand_of(d: dict[str, Any]) -> build.Cand:
-    return build.Cand(track=CatalogTrack.model_validate(d["track"]), gens=dict(d.get("gens") or {}),
+def cand_of(d: dict[str, Any]) -> candidates.Cand:
+    return candidates.Cand(track=CatalogTrack.model_validate(d["track"]), gens=dict(d.get("gens") or {}),
                       familiar=bool(d.get("familiar")), nd_song_id=d.get("nd_song_id"),
                       library_track_id=d.get("library_track_id"), sim=d.get("sim"))
 
 
-def fp_of(c: build.Cand) -> str:
+def fp_of(c: candidates.Cand) -> str:
     return fingerprint(c.track.artist, c.track.title)
 
 
-def _recording_keys(c: build.Cand) -> set[str]:
+def _recording_keys(c: candidates.Cand) -> set[str]:
     keys = {f"name:{fp_of(c)}"}
     if c.library_track_id is not None:
         keys.add(f"lib:{c.library_track_id}")
@@ -146,8 +147,8 @@ class State:
     signals: dict[str, dict[str, Any]] = field(default_factory=dict)
     positive_weights: dict[str, float] = field(default_factory=dict)
     space: dict[str, Any] | None = None
-    pool: dict[str, build.Cand] = field(default_factory=dict)  # by ref: not handed out
-    out: dict[str, build.Cand] = field(default_factory=dict)  # recent offers kept to attribute delayed play events
+    pool: dict[str, candidates.Cand] = field(default_factory=dict)  # by ref: not handed out
+    out: dict[str, candidates.Cand] = field(default_factory=dict)  # recent offers kept to attribute delayed play events
     offered: set[str] = field(default_factory=set)  # tracks already offered in this session
     played: list[Played] = field(default_factory=list)
     heard: set[str] = field(default_factory=set)  # fingerprints of every track started: never again
@@ -212,7 +213,7 @@ class Runtime:
     # played to its end is not downloaded for it
     save: Callable[[str, Runtime], Awaitable[None]] | None = None
     download_finished: bool = True
-    blocked: Callable[[build.Cand], bool] | None = None  # candidates the session never takes (its own songs...)
+    blocked: Callable[[candidates.Cand], bool] | None = None  # candidates the session never takes (its own songs...)
 
 
 _rt: dict[str, Runtime] = {}
@@ -342,7 +343,7 @@ async def absorb(rt: Runtime, results: list[build.GenResult]) -> int:
     merged = build.merge(results)
     by_fp = {fp_of(c): c for c in st.pool.values()}
     known = st.known_fps()
-    fresh: dict[str, build.Cand] = {}
+    fresh: dict[str, candidates.Cand] = {}
     for c in merged.values():
         fp = fp_of(c)
         if (have := by_fp.get(fp)) is not None:
@@ -365,7 +366,7 @@ async def absorb(rt: Runtime, results: list[build.GenResult]) -> int:
     return len(kept)
 
 
-async def _sound(p: Profile, cands: list[build.Cand]) -> None:
+async def _sound(p: Profile, cands: list[candidates.Cand]) -> None:
     """`sim` of new candidates (the embedder); the previews of the best ones without a vector are embedded for the
     picks to come (nothing waits for them). The service down — no audio term."""
     if not cands or not embedder.configured():
@@ -556,7 +557,7 @@ async def _learn_v2(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
             matched = "signal", Played(old["ref"], old.get("nd_song_id"), old["key"], old["artist"],
                                         bool(old.get("familiar")), track=old.get("track"))
         x = matched[1]
-        if isinstance(x, build.Cand):
+        if isinstance(x, candidates.Cand):
             x = _start(st, x) if e.kind in PLAY_KINDS else _as_played(x)
         if e.kind in ("skip", "finish"):
             x.kind, x.position_s = e.kind, e.position_s
@@ -579,7 +580,7 @@ async def _learn_v2(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
     await _gather(sid, rt, radios, lambda: False)
 
 
-def value(c: build.Cand, st: State, vectors: dict[str, list[float]], pos: list[float] | None,
+def value(c: candidates.Cand, st: State, vectors: dict[str, list[float]], pos: list[float] | None,
           neg: list[float] | None, queued: bool = False) -> float:
     """The mix's score, minus the session's early skips of the artist, plus closeness by sound to what the session
     liked minus to what it skipped."""
@@ -595,8 +596,8 @@ def value(c: build.Cand, st: State, vectors: dict[str, list[float]], pos: list[f
 
 
 def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: int = BATCH,
-         queued: set[str] = frozenset(), first: build.Cand | None = None,
-         values: dict[str, float] | None = None) -> list[build.Cand]:
+         queued: set[str] = frozenset(), first: candidates.Cand | None = None,
+         values: dict[str, float] | None = None) -> list[candidates.Cand]:
     """The next `n`: the best by `value` keeping the mode's familiar share, an artist at most once in `ARTIST_GAP`
     tracks (counting the played ones; the artist of a wave by an artist — once in `SEED_ARTIST_GAP`); with nothing else left, the gap gives way (never the same artist twice in a
     row). «Не нравится» set since the candidate came in drops it. `queued` — refs the client has ahead already.
@@ -611,7 +612,7 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
         values.update((c.track.ref, vals[id(c)]) for c in pool)
     ranked = sorted(pool, key=lambda c: -vals[id(c)])
     share = build.MODES.get(mode, build.MODES["normal"])
-    out: list[build.Cand] = [first] if first is not None else []
+    out: list[candidates.Cand] = [first] if first is not None else []
     if first is not None:
         keys = _recording_keys(first)
         ranked = [c for c in ranked if keys.isdisjoint(_recording_keys(c))]
@@ -633,14 +634,14 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
     return out
 
 
-def _disliked(c: build.Cand, p: Profile) -> bool:
+def _disliked(c: candidates.Cand, p: Profile) -> bool:
     t = c.track
     return p.disliked(ref=t.ref if t.source in ("dz", "file") else None, nd_song_id=c.nd_song_id, artist=t.artist,
                       artist_ref=t.artist_ref, artists=t.artists, artist_refs=t.artist_refs)
 
 
 async def reserve(s: AsyncSession, user: User, limit: int, exclude: set[str],
-                  session_id: str | None = None) -> list[build.Cand]:
+                  session_id: str | None = None) -> list[candidates.Cand]:
     """Preview the personal Wave's saved pool. Downloads leave its queue and history alone."""
     personal = select(WaveSession).where(
         WaveSession.user_id == user.id,
@@ -710,7 +711,7 @@ async def _vectors(rt: Runtime, queued: set[str] | None = None) -> dict[str, lis
 # --- the session's events ----------------------------------------------------------------------------------------
 
 
-def _match(st: State, ref: str | None, nd: str | None) -> tuple[str, build.Cand | Played] | None:
+def _match(st: State, ref: str | None, nd: str | None) -> tuple[str, candidates.Cand | Played] | None:
     """The handed out track an event names (by its ref or Navidrome song; `nd:<song>` refs too)."""
     if ref and ref.startswith("nd:"):
         ref, nd = None, nd or ref[3:]
@@ -723,7 +724,7 @@ def _match(st: State, ref: str | None, nd: str | None) -> tuple[str, build.Cand 
     return None
 
 
-def _start(st: State, c: build.Cand) -> Played:
+def _start(st: State, c: candidates.Cand) -> Played:
     st.out.pop(c.track.ref, None)
     st.pool.pop(c.track.ref, None)
     x = _as_played(c)
@@ -741,7 +742,7 @@ def _signal(keys: list[str], key: str) -> None:
     del keys[:-SIGNALS_MAX]
 
 
-def _as_played(c: build.Cand) -> Played:
+def _as_played(c: candidates.Cand) -> Played:
     return Played(ref=c.track.ref, nd_song_id=c.nd_song_id, key=c.key, artist=c.artist, familiar=c.familiar,
                   track=c.track.model_dump(mode="json"))
 
@@ -764,7 +765,7 @@ async def learn(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
         if m is None:
             continue
         x = m[1]
-        if isinstance(x, build.Cand):  # handed out: it starts now (a ♥ of a track ahead doesn't start it)
+        if isinstance(x, candidates.Cand):  # handed out: it starts now (a ♥ of a track ahead doesn't start it)
             x = _start(st, x) if e.kind in PLAY_KINDS else _as_played(x)
         if e.kind in ("skip", "finish"):
             x.kind, x.position_s = e.kind, e.position_s
@@ -862,7 +863,7 @@ class Batch:
     title: str
     mode: str
     seed: dict[str, Any] | None
-    tracks: list[build.Cand]
+    tracks: list[candidates.Cand]
     pending: bool  # sources still answering in the background
     recorded: Any = None
 
@@ -1066,7 +1067,7 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
     async with rt.lock:
         first = None
         if seed_track is not None:
-            first = build.Cand(track=seed_track, gens={"seed": 0})
+            first = candidates.Cand(track=seed_track, gens={"seed": 0})
             await build.link_library({seed_track.ref: first})
             if _disliked(first, profile):
                 first = None
@@ -1107,7 +1108,7 @@ async def next_batch(user: User, sid: str, played: list[Any], queued: list[str])
     return Batch(sid, title_of(seed_json), rt.mode, seed_json, tracks, pending, recorded)
 
 
-async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: build.Cand | None = None) -> list[build.Cand]:
+async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: candidates.Cand | None = None) -> list[candidates.Cand]:
     """Pick the next queue, keeping still-queued offers eligible. Remember the discarded offers for delayed events."""
 
     assert rt.profile is not None
@@ -1143,7 +1144,7 @@ async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: build.Cand |
     return tracks
 
 
-async def save_items(s: AsyncSession, sid: str, user_id: int, tracks: list[build.Cand],
+async def save_items(s: AsyncSession, sid: str, user_id: int, tracks: list[candidates.Cand],
                      values: dict[str, float], now: datetime | None = None) -> None:
     """What the wave handed out into `wave_items`: a track new to the session gets the next
     position; one handed out again because the client still has it queued counts once more,
@@ -1196,7 +1197,7 @@ def generator_title(name: str) -> str:
     return TITLES.get(name) or build.GENERATOR_TITLES.get(name, name)
 
 
-def top_generator(c: build.Cand) -> str:
+def top_generator(c: candidates.Cand) -> str:
     w = weights()
     return max(c.gens, key=lambda g: w.get(g, 0.5) / math.log2(c.gens[g] + 2)) if c.gens else "seed"
 

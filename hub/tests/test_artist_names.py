@@ -346,7 +346,7 @@ async def test_a_catalog_keeps_several_records_of_one_artist_and_a_namesake_is_s
     assert (await c.post("/api/dislikes", json={"artist_ref": "dz:1", "artist": "ЛСП"})).json()["id"] == r.json()["id"]  # one mark
     from sqlalchemy import select
 
-    from app.mixes.taste import build_profile
+    from app.mixes.taste_build import build_profile
     from app.models import User
 
     async with session_scope() as s:

@@ -26,7 +26,7 @@ from app.models import (
     utcnow,
 )
 from app.services import svc
-from app.tidy import autopilot, editions, scan, spotify_isrc
+from app.tidy import areas, autopilot, editions, scan, spotify_isrc
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 
@@ -156,7 +156,7 @@ async def test_discography_changes_coalesce_and_only_recheck_related_releases(en
     async with session_scope() as s:
         await artists.who(s, PROFILE.name, PROFILE.ref)
         # the Deluxe editions are sure: asked, not joined by themselves, so the questions stay to be looked at
-        await autopilot.set_trust(s, autopilot.Trust(levels={autopilot.ALBUM_ATTACHMENTS: "ask"}))
+        await autopilot.set_trust(s, autopilot.Trust(levels={areas.ALBUM_ATTACHMENTS: "ask"}))
     await save(original, deluxe, spare, spare_deluxe)
     first = await claim()
     await editions.check_refresh(first)
@@ -381,7 +381,7 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
         await discographies.save(s, [album, single], {PROFILE.ref: {album.ref, single.ref}}, set())
         pending = await s.scalar(select(Job).where(Job.kind == editions.JOB))
         pending.status = "running"
-        await autopilot.set_trust(s, autopilot.Trust(levels={autopilot.ALBUM_ATTACHMENTS: "ask"}))
+        await autopilot.set_trust(s, autopilot.Trust(levels={areas.ALBUM_ATTACHMENTS: "ask"}))
 
     await editions.check_refresh(pending)
     await queue._finish(pending.id, ok=True)
@@ -394,7 +394,7 @@ async def test_discography_auto_attachment_respects_trust_and_rechecks_the_curre
         proposal_id = p.id
         await autopilot.set_trust(s, autopilot.Trust())
         await discographies.save(s, [changed], {PROFILE.ref: {changed.ref}}, set())
-    assert await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=who.id) == 0
+    assert await autopilot.apply(None, areas={areas.ALBUM_ATTACHMENTS}, artist_id=who.id) == 0
     async with session_scope() as s:
         p = await s.get_one(TidyProposal, proposal_id)
         assert p.state == "open" and not p.sure

@@ -4,7 +4,7 @@ from sqlalchemy import select
 from app import listen
 from app.catalog.models import CatalogTrack
 from app.db import session_scope
-from app.mixes import build, core
+from app.mixes import build, candidates, core
 from app.models import DownloadItem, Track, User
 from tests.test_mixes import add_track, mix_rows
 from tests.test_mixes import env as env  # the fixture
@@ -18,9 +18,9 @@ async def test_mix_downloads_spotify_and_yandex_recommendations(env, monkeypatch
         track = await s.get(Track, library_id)
         track.ref = "ym:701"
 
-    def candidate(source: str, ident: str) -> build.Cand:
+    def candidate(source: str, ident: str) -> candidates.Cand:
         artist = f"Исполнитель {ident}"
-        return build.Cand(CatalogTrack(ref=f"{source}:{ident}", source=source, id=ident,
+        return candidates.Cand(CatalogTrack(ref=f"{source}:{ident}", source=source, id=ident,
                                        title=f"Трек {ident}", artist=artist, artists=[artist],
                                        artist_refs=[f"{source}:artist{ident}"],
                                        album_ref=f"{source}:album{ident}", album_title=f"Альбом {ident}",

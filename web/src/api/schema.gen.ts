@@ -1999,7 +1999,7 @@ export interface paths {
         };
         /**
          * Liked
-         * @description «Любимое»: the tracks are the Hub's playlist of them (`favorites.project_liked`) — the newest like on top,
+         * @description «Любимое»: the tracks are the Hub's playlist of them (`favorites_liked.project_liked`) — the newest like on top,
          *     one the library has no file of among the rest — given as the database makes them of their kept cards
          *     (`cards.list_json`). The albums and artists are Navidrome's stars.
          */

@@ -34,9 +34,10 @@ from app.jobs.queue import enqueue, handler, notify
 from app.library.owned import annotate_tracks
 from app.matching.normalize import fingerprint
 from app.mixes import build as builder
-from app.mixes.build import Cand
+from app.mixes.candidates import Cand
 from app.mixes.resolve import resolve_hits
 from app.mixes.taste import Profile, artist_key
+from app.mixes.taste_math import V2Profile
 from app.models import DiscoveryIssue, Job, ListenHistory, Mix, Track, User, utcnow
 from app.services import svc
 
@@ -184,8 +185,7 @@ async def past_of(user_id: int, but: date | None = None) -> set[str]:
 
 async def build_for(user_id: int, now: datetime | None = None) -> DiscoveryIssue | None:
     """Builds this week's issue (in place of the one this week has, if any). None: nothing to go by yet."""
-    from app.mixes.taste import build_profile
-    from app.mixes.taste_math import V2Profile
+    from app.mixes.taste_build import build_profile
 
     cfg = get_settings().cfg.mixes
     t0 = time.monotonic()

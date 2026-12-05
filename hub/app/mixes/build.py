@@ -29,21 +29,22 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app import integrations
-from app.ai import llm
 from app.catalog import lookup
 from app.catalog.cache import cached
 from app.catalog.models import CATALOGS, CatalogTrack, split_ref
 from app.catalog.registry import library_track
 from app.config import get_settings
 from app.db import session_scope
-from app.library import versions
+from app.library import artists, versions
 from app.library.owned import annotate_tracks
 from app.matching.normalize import fingerprint, split_version, version_kind
 from app.mixes import embedder, sources
+from app.mixes.candidates import Cand
+from app.mixes.naming import name_mix
 from app.mixes.resolve import resolve_hits
 from app.mixes.taste import Profile, TasteTrack, artist_key
-from app.mixes.taste_math import V2Profile
-from app.models import AiUsage, Track, TrackArtist, utcnow
+from app.mixes.taste_math import V2Profile, facet_names
+from app.models import Track, TrackArtist, utcnow
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -65,40 +66,6 @@ STASH_REST_DAYS = 60
 SIM_WEIGHT, POP_WEIGHT, ARTIST_PENALTY = 1.5, 0.2, 0.3
 ORDER_LOOKAHEAD = 4
 EMBED_CANDIDATES = 300  # candidates sent to the embedder (best by score without sound)
-WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
-WEEKDAYS_ACC = ["понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье"]
-
-
-@dataclass
-class Cand:
-    track: CatalogTrack
-    gens: dict[str, int] = field(default_factory=dict)  # generator -> best position in its list
-    familiar: bool = False
-    nd_song_id: str | None = None
-    library_track_id: int | None = None
-    sim: float | None = None
-    score: float = 0.0
-    # analytics of a mix's song, set by `build`: the parts of its score, what the profile knew of it
-    parts: dict[str, Any] | None = None
-    known: dict[str, Any] | None = None
-
-    @property
-    def key(self) -> str:
-        """The audio vector key: the library song, else the catalog track."""
-        return embedder.song_key(self.nd_song_id) if self.nd_song_id else self.track.ref
-
-    @property
-    def artist(self) -> str:
-        return artist_key(self.track.artist)
-
-    @property
-    def generator(self) -> str:
-        w = get_settings().cfg.mixes.weights
-        return max(self.gens, key=lambda g: w.get(g, 0.5) / math.log2(self.gens[g] + 2))
-
-    def features(self) -> dict[str, Any]:
-        return {"track": self.track.model_dump(mode="json"), "generators": self.gens, "sim": self.sim,
-                "rank": self.track.rank, "familiar": self.familiar, "score_parts": self.parts, "profile": self.known}
 
 
 @dataclass
@@ -227,8 +194,6 @@ async def artist_by_name(name: str) -> str | None:
 
 
 async def _artist_refs(p: Profile, n: int, source: str | None = None) -> list[str]:
-    from app.library import artists
-
     keys = p.top_artists(n) or [artist_key(a.get("name")) for a in p.picked_artists][:n]
     refs = await asyncio.gather(*(artist_ref(p, k) for k in keys), return_exceptions=True)
     async with session_scope() as s:
@@ -349,7 +314,6 @@ async def cold_seeds(p: Profile, n: int) -> list[TasteTrack]:
     """A new user: the top tracks of the artists picked on «Что вы слушаете?»."""
     if not p.picked_artists:
         return []
-    from app.library import artists
 
     refs = [a["ref"] for a in p.picked_artists if a.get("ref")]
     async with session_scope() as s:
@@ -556,7 +520,7 @@ async def sound(p: Profile, cands: list[Cand], stats: dict[str, Any]) -> dict[st
 
 
 async def _sound_v2(p: V2Profile, cands: list[Cand], stats: dict[str, Any]) -> dict[str, list[float]]:
-    from app.mixes.taste_select import facet_names, geometry_scores
+    from app.mixes.taste_select import geometry_scores
 
     if embedder.configured():
         try:
@@ -663,84 +627,6 @@ def order(songs: list[Cand], vectors: dict[str, list[float]]) -> list[Cand]:
 
 
 # --- name --------------------------------------------------------------------------------------------------------
-
-NAME_TOOL = {
-    "type": "object",
-    "properties": {
-        "title": {"type": "string", "description": "Название микса по-русски, 2–6 слов, без кавычек и эмодзи"},
-        "description": {"type": "string", "description": "Одно предложение по-русски: что в миксе, до 150 символов"},
-    },
-    "required": ["title", "description"],
-}
-
-
-def time_of_day(h: int) -> str:
-    return "утро" if 5 <= h < 12 else "день" if 12 <= h < 17 else "вечер" if 17 <= h < 23 else "ночь"
-
-
-def fallback_name(local: datetime, songs: list[Cand]) -> tuple[str, str]:
-    artists = list(dict.fromkeys(c.track.artist for c in songs if c.track.artist))[:3]
-    fam = sum(c.familiar for c in songs)
-    desc = f"{', '.join(artists)} и другие: {fam} знакомых и {len(songs) - fam} новых песен" if artists else ""
-    return f"Микс дня · {WEEKDAYS[local.weekday()]}", desc
-
-
-NAME_BUDGETS = (300, 2048, 4096)  # tokens for the name: enough for a plain model, then for one that reasons
-
-
-async def name_mix(user_id: int, songs: list[Cand], local: datetime, stats: dict[str, Any]) -> tuple[str, str]:
-    """A daylist-like name by an LLM from the songs' tags (Last.fm), the weekday and the time; no AI — a template."""
-
-    title, desc = fallback_name(local, songs)
-    if not llm.configured():
-        return title, desc
-    counts: dict[str, int] = {}
-    for c in songs:
-        counts[c.track.artist] = counts.get(c.track.artist, 0) + 1
-    top = [a for a, _ in sorted(counts.items(), key=lambda x: -x[1])][:6]
-    tags: list[str] = []
-    if await sources.lastfm_configured():
-        try:
-            for row in await asyncio.gather(*(sources.lastfm_artist_tags(a) for a in top[:5])):
-                tags += row
-        except sources.SourceDown as e:
-            log.info("mix name: tags: %s", e)
-    tags = [t for t, _ in sorted({t.lower(): tags.count(t) for t in tags}.items(), key=lambda x: -x[1])][:10]
-    fam = sum(c.familiar for c in songs)
-    prompt = (f"День: {WEEKDAYS[local.weekday()]}, время: {time_of_day(local.hour)}.\n"
-              f"Исполнители: {', '.join(top)}.\nТеги Last.fm: {', '.join(tags) or 'нет'}.\n"
-              f"Знакомых песен {fam}, новых {len(songs) - fam}.")
-    try:
-        async with llm.LLMClient() as client:
-            usage = llm.LLMUsage()
-            # a name is two lines, but a reasoning model thinks out of the same budget: cut off, it is asked again
-            # with more room rather than the mix being left with the plain name
-            for budget in NAME_BUDGETS:
-                try:
-                    out, used = await client.call_tool(
-                        system=("Ты придумываешь название ежедневному музыкальному миксу в духе Spotify daylist: жанр "
-                                "или настроение + день недели или время суток, например «Ночной русский пост-панк на "
-                                f"{WEEKDAYS_ACC[4]}». По-русски, живо, без кавычек и эмодзи."),
-                        user_content=prompt, tool_name="mix_name", tool_description="Название и описание микса дня",
-                        parameters=NAME_TOOL, max_tokens=budget)
-                except llm.LLMTruncatedError as e:
-                    usage += e.usage
-                    if budget == NAME_BUDGETS[-1]:
-                        raise
-                    log.info("mix name: the answer was cut off at %s tokens, asking again with more", budget)
-                    continue
-                usage += used
-                break
-    except Exception as e:
-        log.info("mix name: llm failed: %r", e)
-        return title, desc
-
-    async with session_scope() as s:
-        s.add(AiUsage(user_id=user_id, kind="mix", tokens_in=usage.tokens_in, tokens_out=usage.tokens_out,
-                      cost_usd=usage.cost_usd))
-    stats["name_cost_usd"] = usage.cost_usd
-    t, d = str(out.get("title") or "").strip()[:120], str(out.get("description") or "").strip()[:300]
-    return (t or title), (d or desc)
 
 
 # --- all together -------------------------------------------------------------------------------------------------

@@ -32,7 +32,7 @@ from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler, notify
 from app.library import editor
 from app.library.owned import ACTIVE_STATUSES, quiet
 from app.mixes import build as builder
-from app.mixes.taste import build_profile
+from app.mixes.taste_build import build_profile
 from app.models import (
     DownloadBatch,
     DownloadItem,

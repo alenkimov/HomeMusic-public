@@ -14,8 +14,16 @@ from app.insights import launches, names, projection
 from app.mixes import embedder
 from app.mixes.build import FAVORITE_REST_DAYS, GENERATOR_TITLES, RECENT_DAYS, STASH_REST_DAYS
 from app.mixes.taste import Profile, TasteTrack, artist_key
-from app.mixes.taste_math import Contribution, Trace, V2Profile, calculate_baseline, calculate_profile, saturation
-from app.mixes.taste_select import facet_names, prepare
+from app.mixes.taste_math import (
+    Contribution,
+    Trace,
+    V2Profile,
+    calculate_baseline,
+    calculate_profile,
+    facet_names,
+    saturation,
+)
+from app.mixes.taste_select import prepare
 from app.mixes.taste_snapshot import load_snapshot
 from app.models import User
 

@@ -18,7 +18,7 @@ from app.integrations import shared_search_credential
 from app.jobs.queue import enqueue, handler, notify_after_commit
 from app.matching.normalize import clean_isrc
 from app.models import CatalogCache, CatalogCorrection, Import, ImportItem, Job, TidyProposal, Track, utcnow
-from app.tidy import autopilot, editions
+from app.tidy import areas, autopilot, editions
 
 JOB = "tidy_spotify_isrc"
 BATCH_SIZE = 100
@@ -75,7 +75,7 @@ async def _recheck(affected: dict[int, set[int]]) -> None:
     for artist_id, release_ids in sorted(affected.items()):
         async with session_scope() as s:
             await editions.recheck_attachments(s, artist_id, release_ids)
-        done = await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=artist_id)
+        done = await autopilot.apply(None, areas={areas.ALBUM_ATTACHMENTS}, artist_id=artist_id)
         if done:
             bus.broadcast("artist", {"id": artist_id, "refs": []})
     bus.broadcast("tidy", {"kind": "checked"})
@@ -84,7 +84,7 @@ async def _recheck(affected: dict[int, set[int]]) -> None:
 @handler(JOB)
 async def check(job: Job) -> None:
     async with session_scope() as s:
-        if (await autopilot.trust(s)).levels[autopilot.ALBUM_ATTACHMENTS] == "off":
+        if (await autopilot.trust(s)).levels[areas.ALBUM_ATTACHMENTS] == "off":
             return
         waiting = await _waiting_refs(s)
         if not waiting:

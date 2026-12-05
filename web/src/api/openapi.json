@@ -5590,7 +5590,7 @@
      "medialib"
     ],
     "summary": "Liked",
-    "description": "«Любимое»: the tracks are the Hub's playlist of them (`favorites.project_liked`) — the newest like on top,\none the library has no file of among the rest — given as the database makes them of their kept cards\n(`cards.list_json`). The albums and artists are Navidrome's stars.",
+    "description": "«Любимое»: the tracks are the Hub's playlist of them (`favorites_liked.project_liked`) — the newest like on top,\none the library has no file of among the rest — given as the database makes them of their kept cards\n(`cards.list_json`). The albums and artists are Navidrome's stars.",
     "operationId": "liked_api_nd_liked_get",
     "responses": {
      "200": {

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import bisect
+import hashlib
 import math
-from collections import defaultdict
+import random
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
@@ -129,11 +131,9 @@ class V2Profile(Profile):
         return bool(t and t.familiar)
 
     def seeds(self, n: int, max_per_artist: int = 2) -> list[TasteTrack]:
-        from app.mixes.taste_select import select_profile_seeds
         return select_profile_seeds(self, n, max_per_artist)
 
     def top_artists(self, n: int) -> list[str]:
-        from app.mixes.taste_select import top_artists
         return top_artists(self, n)
 
     def disliked(self, *, ref, nd_song_id, artist, artist_ref, artists=(), artist_refs=()) -> bool:
@@ -504,3 +504,87 @@ def _ignored(trace: Trace, snapshot: TasteSnapshot, p: V2Profile, now: datetime)
             continue
         trace.add(t.key, Contribution("like", utc(e.ts), e.event_id, "0", 1.0, None, 0.0, 0.0, e.context, e.client,
                                       note=note))
+
+
+def facet_names(p: V2Profile) -> list[dict]:
+    if p.geometry is None:
+        return [{"id": "fallback", "weight": 1.0, "artists": [], "members": sorted(p.positive_weights())}]
+    result = []
+    for facet in p.geometry.facets:
+        counts = Counter()
+        for key in facet.members:
+            if (t := p.tracks.get(key)) and t.artist:
+                counts[artist_key(t.artist)] += max(t.score, 0)
+        names = [p.artist_names.get(key, key) for key, _ in sorted(counts.items(), key=lambda x: (-x[1], x[0]))[:2]]
+        result.append({"id": facet.id, "weight": facet.weight, "artists": names, "members": facet.members})
+    return result
+
+
+def top_artists(p: V2Profile, n: int) -> list[str]:
+    out = []
+    for facet in sorted(facet_names(p), key=lambda x: (-x["weight"], x["id"])):
+        if facet["weight"] < .15:
+            continue
+        for name in facet["artists"]:
+            key = artist_key(name)
+            if key not in out and key not in p.disliked_artists:
+                out.append(key)
+                break
+    for key, score in sorted(p.artists.items(), key=lambda x: (-x[1], x[0])):
+        if score > 0 and key not in out and key not in p.disliked_artists:
+            out.append(key)
+    return out[:n]
+
+
+def select_profile_seeds(p: V2Profile, n: int, max_per_artist: int = 2) -> list[TasteTrack]:
+    """Weighted sampling without replacement, with significant facets represented before redistribution."""
+    if n <= 0:
+        return []
+    pool = p.active_seed_pool()
+    if not pool and not p.has_recent_positive:
+        pool = sorted((t for t in p.tracks.values() if (t.liked or t.downloaded or t.album_liked) and
+                       not p.disliked(ref=t.ref, nd_song_id=t.nd_song_id, artist=t.artist, artist_ref=None)),
+                      key=lambda t: t.key)
+    day = p.now.replace(tzinfo=UTC).astimezone(ZoneInfo(p.timezone)).date().isoformat()
+    salt = hashlib.sha256(f"{p.user_id}|{day}|v2".encode()).digest()
+    rng = random.Random(int.from_bytes(salt, "big"))
+    # One random priority per canonical key keeps selection independent of input order.
+    priorities = {t.key: -math.log(max(rng.random(), 1e-15)) / max(t.score, 1) for t in sorted(pool, key=lambda t: t.key)}
+    ranked = sorted(pool, key=lambda t: (priorities[t.key], t.key))
+    available = {t.key for t in pool}
+    groups = []
+    covered = set()
+    for facet in sorted(facet_names(p), key=lambda f: (-f["weight"], f["id"])):
+        members = set(facet["members"]) & available - covered
+        if members:
+            groups.append((facet["weight"], members, facet["id"]))
+            covered.update(members)
+    if available - covered:
+        missing = available - covered
+        weight = sum(max(t.score, 1) for t in pool if t.key in missing) / max(1, sum(max(t.score, 1) for t in pool))
+        groups.append((weight, missing, "missing"))
+    if not groups:
+        return []
+    counts, out, selected = Counter(), [], set()
+
+    def take(members):
+        for t in ranked:
+            a = artist_key(t.artist) if t.artist else f"unknown:{t.key}"
+            if t.key in members and t.key not in selected and counts[a] < max_per_artist:
+                counts[a] += 1
+                selected.add(t.key)
+                out.append(t)
+                return True
+        return False
+
+    allocations = [0] * len(groups)
+    for i, (weight, members, _) in enumerate(groups):
+        if weight >= .15 and len(out) < n and take(members):
+            allocations[i] += 1
+    while len(out) < n:
+        choices = sorted(range(len(groups)), key=lambda i: (-groups[i][0] / (allocations[i] + 1), groups[i][2]))
+        chosen = next((i for i in choices if take(groups[i][1])), None)
+        if chosen is None:
+            break
+        allocations[chosen] += 1
+    return out

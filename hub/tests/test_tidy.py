@@ -78,11 +78,11 @@ async def _add(**fields) -> int:
 async def _scan(*, auto: bool = False):
     """A look-through. Not `auto`: every area asked about («Доверие»), so what it finds waits to be answered."""
     from app.db import session_scope
-    from app.tidy import autopilot, scan
+    from app.tidy import areas, autopilot, scan
 
     if not auto:
         async with session_scope() as s:
-            await autopilot.set_trust(s, autopilot.Trust(levels=dict.fromkeys(autopilot.AREAS, "ask")))
+            await autopilot.set_trust(s, autopilot.Trust(levels=dict.fromkeys(areas.AREAS, "ask")))
     result = await scan.run()
     await _read_lyric_sources()
     return result
@@ -965,7 +965,7 @@ async def test_the_nightly_look_through_queues_old_texts_to_be_read_against_thei
     from app.db import session_scope
     from app.lyrics import service as lyrics_
     from app.lyrics.providers import Found
-    from app.tidy import autopilot, scan
+    from app.tidy import areas, autopilot, scan
 
     c = env["client"]
     tid = await _add(artist="Кто-то", title="Песня")
@@ -979,7 +979,7 @@ async def test_the_nightly_look_through_queues_old_texts_to_be_read_against_thei
 
     monkeypatch.setattr(lyrics_, "candidates", candidates)
     async with session_scope() as s:
-        await autopilot.set_trust(s, autopilot.Trust(levels=dict.fromkeys(autopilot.AREAS, "ask")))
+        await autopilot.set_trust(s, autopilot.Trust(levels=dict.fromkeys(areas.AREAS, "ask")))
     await scan.run()
     assert asked == [] and await _open(c, "lyrics") == []
     waiting = {(w["kind"], w["id"]): w for w in (await c.get("/api/tidy/waiting")).json()}

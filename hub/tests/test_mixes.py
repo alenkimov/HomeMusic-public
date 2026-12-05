@@ -181,7 +181,7 @@ async def test_profile_weights_and_decay(env) -> None:
     """M4 (2026-10-23): ♥ +1, finish +2, skip before 30 s −1, a later skip up to +2 by how much was heard,
     «Не нравится» −5, an own download 0; half the weight in 30 days; a ♥ that an import set is not the user's."""
     from app.db import session_scope
-    from app.mixes.taste import build_profile
+    from app.mixes.taste_build import build_profile
     from app.models import Dislike, DownloadBatch, DownloadItem, Import, User
 
     me = env["admin"]
@@ -232,7 +232,7 @@ async def test_own_download_alone_weighs_nothing_but_stays_in_the_profile(env) -
     either: the stash and the fallback seeds take it, and the profile is not empty."""
     from app.db import session_scope
     from app.mixes.build import favorites, stash
-    from app.mixes.taste import build_profile
+    from app.mixes.taste_build import build_profile
     from app.models import DownloadBatch, DownloadItem, User
 
     me = env["admin"]
@@ -265,7 +265,7 @@ def test_skip_weight_rises_slowly_then_steeply() -> None:
 
 async def test_skip_after_30_s_takes_the_length_of_the_event(env) -> None:
     from app.db import session_scope
-    from app.mixes.taste import build_profile
+    from app.mixes.taste_build import build_profile
     from app.models import PlayEvent, User
 
     me = env["admin"]
@@ -282,7 +282,7 @@ async def test_skip_after_30_s_takes_the_length_of_the_event(env) -> None:
 async def test_cold_start_seeds_from_picked_artists(env) -> None:
     from app.db import session_scope
     from app.mixes.build import cold_seeds
-    from app.mixes.taste import build_profile
+    from app.mixes.taste_build import build_profile
     from app.models import MixSettings, User
 
     async with session_scope() as s:

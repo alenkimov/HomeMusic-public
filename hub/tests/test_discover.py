@@ -5,12 +5,13 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from app.mixes import build as b
+from app.mixes import candidates
 from app.mixes import discover as d
 from tests.test_mix_build import known, profile, tr
 
 
-def cand(n, artist, *, pos=0, artist_ref=None, title="") -> b.Cand:
-    return b.Cand(track=tr(n, artist, title, artist_ref=artist_ref or f"dz:a{n}"), gens={"ytm_radio": pos})
+def cand(n, artist, *, pos=0, artist_ref=None, title="") -> candidates.Cand:
+    return candidates.Cand(track=tr(n, artist, title, artist_ref=artist_ref or f"dz:a{n}"), gens={"ytm_radio": pos})
 
 
 async def test_only_the_unknown_and_the_little_known_first(monkeypatch):
@@ -35,7 +36,7 @@ async def test_only_the_unknown_and_the_little_known_first(monkeypatch):
         cand(5, "Из Библиотеки"),                 # an artist of the library
         owned,                                    # the library has the track
         cand(7, "Ноунейм", pos=2, artist_ref="dz:a2", title="Вторая"),  # the second track of an artist
-        b.Cand(track=known(50, "Слышанный").track, gens={"ytm_radio": 0}),  # heard
+        candidates.Cand(track=known(50, "Слышанный").track, gens={"ytm_radio": 0}),  # heard
         cand(8, "Был На Прошлой Неделе"),          # in an earlier issue
         cand(9, "Дуэт", title="Песня (Live)"),
         cand(10, "Никто"),                         # nobody listens to: a stray upload, most likely

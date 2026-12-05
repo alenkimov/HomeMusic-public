@@ -332,7 +332,7 @@ async def test_incomplete_snapshot_does_not_remove_state(ledger):
 
 async def test_v1_profile_counts_one_server_and_legacy_like_and_neutral_unlike(ledger):
     from app.db import session_scope
-    from app.mixes.taste import build_profile
+    from app.mixes.taste_build import build_profile
     from app.models import utcnow
     from app.plays import record_events
 

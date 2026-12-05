@@ -1234,7 +1234,7 @@ async def request(s: AsyncSession) -> bool:
 async def run() -> dict[str, Any]:
     """Look through the library, each step in a transaction of its own; then do by itself what is sure in the
     areas trusted to (`autopilot.apply`). Returns the status written down."""
-    from app.tidy import autopilot, editions, progress, recordings, spotify_isrc
+    from app.tidy import areas, autopilot, editions, progress, recordings, spotify_isrc
 
     async with session_scope() as s:
         dropped = await kinds.drop_stale(s)
@@ -1250,7 +1250,7 @@ async def run() -> dict[str, Any]:
             found = checked.found + await editions.scan(s)
             await spotify_isrc.request(s)
         await progress.step("attach")
-        applied_albums = await autopilot.apply(run_id, areas={autopilot.ALBUM_ATTACHMENTS})
+        applied_albums = await autopilot.apply(run_id, areas={areas.ALBUM_ATTACHMENTS})
         async with session_scope() as s:  # those left with nothing — by this look-through too — are let go
             if split := await artists_.split_composites(s):
                 log.info("tidy: %s catalog pages of an artist with a guest credited anew: %s", len(split), ", ".join(split[:20]))

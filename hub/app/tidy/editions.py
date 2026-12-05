@@ -23,6 +23,7 @@ from app.library.artists import Reader, reader_of
 from app.matching import versions
 from app.matching.normalize import normalize_title
 from app.models import ArtistCatalogRelease, ArtistRef, CatalogRelease, CatalogReleaseRef, Job, TidyProposal, User
+from app.tidy import progress
 
 if TYPE_CHECKING:
     from app.tidy.kinds import After
@@ -85,7 +86,7 @@ async def request(s: AsyncSession, artist_id: int, changes: ReleaseChanges) -> N
 @handler(JOB)
 async def check_refresh(job: Job) -> None:
     from app import listen
-    from app.tidy import autopilot, spotify_isrc
+    from app.tidy import areas, autopilot, spotify_isrc
 
     artist_id = job.payload_json["artist_id"]
     async with session_scope() as s:
@@ -118,7 +119,7 @@ async def check_refresh(job: Job) -> None:
         await spotify_isrc.request(s)
         changed = bool(corrected or before != await release_matches.groups_for(s, refs))
         profiles = await artists.profiles(s, artist_id) if changed else []
-    done = await autopilot.apply(None, areas={autopilot.ALBUM_ATTACHMENTS}, artist_id=artist_id)
+    done = await autopilot.apply(None, areas={areas.ALBUM_ATTACHMENTS}, artist_id=artist_id)
     if changed or done:
         bus.broadcast("artist", {"id": artist_id, "refs": profiles})
     bus.broadcast("tidy", {"kind": "checked"})
@@ -426,11 +427,11 @@ async def recheck_attachments(s: AsyncSession, artist_id: int, release_ids: set[
 
 async def _offer(s: AsyncSession, artist_id: int, records: dict[int, list[CatalogAlbum]], *,
                  affected: set[int] | None = None, changes: ReleaseChanges | None = None) -> int:
-    from app.tidy import autopilot, kinds
+    from app.tidy import areas, autopilot, kinds
 
     trust = await autopilot.trust(s)
     subjects, proposals = await plan(s, records, affected=affected, changes=changes,
-                                    allow_attachments=trust.levels[autopilot.ALBUM_ATTACHMENTS] != "off")
+                                    allow_attachments=trust.levels[areas.ALBUM_ATTACHMENTS] != "off")
     query = select(TidyProposal).where(TidyProposal.kind == "album_edition", TidyProposal.state == "open",
                                        TidyProposal.was_json["artist_id"].as_integer() == artist_id)
     if subjects is not None:
@@ -468,7 +469,6 @@ async def scan(s: AsyncSession, artist_ids: Iterable[int] | None = None) -> int:
         artist_ids = list(await s.scalars(select(ArtistRef.artist_id).join(
             ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref,
         ).distinct()))
-    from app.tidy import progress
 
     artist_ids = list(artist_ids)
     await progress.more(len(artist_ids))

@@ -8,13 +8,13 @@ from datetime import datetime
 from math import log2
 
 from app.matching.normalize import fingerprint
-from app.mixes import build, embedder
+from app.mixes import build, candidates, embedder
 from app.mixes.taste_math import V2Profile, calculate_baseline, calculate_profile, saturation
 from app.mixes.taste_select import source_weights
 from app.mixes.taste_snapshot import TasteSnapshot, utc
 
 
-def compare(snapshot: TasteSnapshot, candidates: list[build.Cand], *, now: datetime, timezone: str, cfg) -> dict:
+def compare(snapshot: TasteSnapshot, candidates: list[candidates.Cand], *, now: datetime, timezone: str, cfg) -> dict:
     profiles = {
         "v1": calculate_baseline(snapshot, now=now, timezone=timezone, mode="occurred-at"),
         "v2": calculate_profile(snapshot, now=now, timezone=timezone, mode="occurred-at"),
@@ -70,7 +70,7 @@ def compare(snapshot: TasteSnapshot, candidates: list[build.Cand], *, now: datet
                             *snapshot.limitations]}
 
 
-async def sound_diff(report: dict, snapshot: TasteSnapshot, candidates: list[build.Cand], *, now: datetime,
+async def sound_diff(report: dict, snapshot: TasteSnapshot, candidates: list[candidates.Cand], *, now: datetime,
                      timezone: str, cfg=None, mode: str | None = None) -> None:
     """Read only frozen-vector comparison; absent vectors are never interpreted as zero."""
     if not embedder.configured():
@@ -122,7 +122,7 @@ async def sound_diff(report: dict, snapshot: TasteSnapshot, candidates: list[bui
         report["sound_status"] = "unavailable"
 
 
-def replay_selection(report: dict, candidates: list[build.Cand], profiles: dict, sound: embedder.ShadowSound,
+def replay_selection(report: dict, candidates: list[candidates.Cand], profiles: dict, sound: embedder.ShadowSound,
                      cfg, mode: str) -> None:
     """Re-run local keep/select/order with copies and the same frozen vector snapshot."""
     if not report.get("pool_complete"):

@@ -53,7 +53,7 @@ from app.models import (
 )
 from app.playlists import LIKED
 from app.schema import Schema
-from app.tidy import ai, autopilot, kinds, lyric_sources, recheck, scan, twins
+from app.tidy import ai, areas, autopilot, kinds, lyric_sources, recheck, scan, twins
 from app.tidy.recheck import request
 from app.words import plural
 
@@ -85,7 +85,7 @@ class TidyAiOut(Schema):
 
 
 class TidyAreaDoneOut(Schema):
-    id: str  # an area of «Доверие» (`autopilot.AREAS`)
+    id: str  # an area of «Доверие» (`areas.AREAS`)
     title: str
     count: int
 
@@ -570,7 +570,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         select(TidyProposal.kind, func.count(TidyProposal.id)).where(
             TidyProposal.auto, TidyProposal.state == "accepted", TidyProposal.decided_at >= utcnow() - timedelta(days=7))
         .group_by(TidyProposal.kind))).all())
-    done_areas = [TidyAreaDoneOut(id=area, title=title, count=n) for area, (title, area_kinds) in autopilot.AREAS.items()
+    done_areas = [TidyAreaDoneOut(id=area, title=title, count=n) for area, (title, area_kinds) in areas.AREAS.items()
                   if (n := sum(done_by_kind.get(k, 0) for k in area_kinds))]
     from app.tidy import lyric_sources, progress
 
@@ -915,7 +915,7 @@ async def get_trust(user: User = Depends(current_user), s: AsyncSession = Depend
 
     level = await autopilot.trust(s)
     return TidyTrustOut(areas=[TidyAreaOut(id=area, title=title, level=level.levels[area])
-                               for area, (title, _) in autopilot.AREAS.items()],
+                               for area, (title, _) in areas.AREAS.items()],
                         can_edit=user.is_admin)
 
 
