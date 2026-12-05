@@ -6,7 +6,7 @@ import logging
 from collections import defaultdict
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import corrections, release_links, spotify_session
@@ -15,31 +15,15 @@ from app.catalog.spotify import ID
 from app.db import session_scope
 from app.events import bus
 from app.integrations import shared_search_credential
-from app.jobs.queue import enqueue, handler, notify_after_commit
+from app.jobs.queue import handler
 from app.matching.normalize import clean_isrc
 from app.models import CatalogCache, CatalogCorrection, Import, ImportItem, Job, TidyProposal, Track, utcnow
 from app.tidy import areas, autopilot, editions
+from app.tidy.isrc_requests import JOB, pending_codes, request
 
-JOB = "tidy_spotify_isrc"
 BATCH_SIZE = 100
-QUEUE_DELAY_S = 60
 NO_CODE_TTL_S = 7 * 86400
 log = logging.getLogger(__name__)
-
-
-def _pending():
-    from app.tidy import kinds
-
-    return select(TidyProposal).where(TidyProposal.state == "open", kinds.waiting_for_codes())
-
-
-async def request(s: AsyncSession) -> None:
-    await s.execute(select(func.pg_advisory_xact_lock(7013445)))
-    if await s.scalar(select(Job.id).where(Job.kind == JOB, Job.status == "queued").limit(1)) is not None:
-        return
-    if await s.scalar(_pending().with_only_columns(TidyProposal.id).limit(1)) is not None:
-        await enqueue(s, JOB, delay_s=QUEUE_DELAY_S, priority=-8, max_attempts=1)
-        notify_after_commit(s)
 
 
 _miss_key = release_links.no_code_key
@@ -62,7 +46,7 @@ async def _saved_codes(s: AsyncSession, refs: list[str]) -> dict[str, str]:
 async def _waiting_refs(s: AsyncSession) -> dict[str, set[tuple[int, int]]]:
     result: dict[str, set[tuple[int, int]]] = defaultdict(set)
     p = TidyProposal
-    rows = await s.execute(_pending().with_only_columns(p.was_json["artist_id"].as_integer(), p.subject_id,
+    rows = await s.execute(pending_codes().with_only_columns(p.was_json["artist_id"].as_integer(), p.subject_id,
                                                         p.show_json["spotify_isrc_refs"]).order_by(p.id))
     for artist_id, subject_id, refs in rows:
         for ref in refs:

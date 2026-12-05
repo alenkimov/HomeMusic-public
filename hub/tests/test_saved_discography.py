@@ -34,7 +34,7 @@ from app.models import (
     utcnow,
 )
 from app.services import svc
-from app.tidy import areas, autopilot, edition_recheck, editions, scan, spotify_isrc
+from app.tidy import areas, autopilot, edition_recheck, edition_ties, editions, isrc_requests, scan, spotify_isrc
 from tests.test_flow import env as env
 from tests.test_flow import src_mp3 as src_mp3
 
@@ -446,9 +446,9 @@ async def test_album_isrc_recheck_uses_saved_import_codes_and_only_shared_spotif
         records = [album, *singles]
         await discographies.save(s, records, {PROFILE.ref: {a.ref for a in records}}, set())
         await editions.offer_for_artist(s, who.id)
-        await spotify_isrc.request(s)
-        await spotify_isrc.request(s)
-        [job] = await s.scalars(select(Job).where(Job.kind == spotify_isrc.JOB))
+        await isrc_requests.request(s)
+        await isrc_requests.request(s)
+        [job] = await s.scalars(select(Job).where(Job.kind == isrc_requests.JOB))
         assert job.status == "queued"
         job.status = "running"
 
@@ -469,7 +469,7 @@ async def test_album_isrc_recheck_uses_saved_import_codes_and_only_shared_spotif
     response = await env["client"].patch(f"/api/integrations/{connection.id}", json={"shared": True})
     assert response.status_code == 200, response.text
     async with session_scope() as s:
-        [job] = await s.scalars(select(Job).where(Job.kind == spotify_isrc.JOB, Job.status == "queued"))
+        [job] = await s.scalars(select(Job).where(Job.kind == isrc_requests.JOB, Job.status == "queued"))
         job.status = "running"
 
     await spotify_isrc.check(job)
@@ -676,8 +676,8 @@ async def test_an_album_s_other_catalog_tells_the_codes_its_spotify_copy_lacks(e
 def test_a_slowed_single_is_not_doubted_for_its_original_beside_it():
     original = release("song", "Song", ("Song",), "single")
     slowed = release("slowed", "Song (Slowed)", ("Song (Slowed)",), "single")
-    assert editions._warning(slowed, [original, slowed], original) is None
-    assert editions.speed_confirmed(original, slowed)
+    assert edition_ties._warning(slowed, [original, slowed], original) is None
+    assert edition_ties.speed_confirmed(original, slowed)
 
 
 async def test_a_copy_whose_catalog_gave_no_tracklist_neither_proves_nor_gainsays(env):
@@ -699,12 +699,12 @@ def test_a_deluxe_track_s_pair_is_the_one_more_alike_than_its_bonus_versions():
     album = release("album", "Album", ("I Eat Boys", "Two"))
     deluxe = release("deluxe", "Album (Deluxe)", ("I Eat Boys", "Two", "I Eat Boys (feat. dodie)"))
     deluxe.tracks[2].duration_s = album.tracks[0].duration_s  # alike it by name and length too
-    assert editions.deluxe_confirmed(album, deluxe)  # the bonus one is named otherwise
+    assert edition_ties.deluxe_confirmed(album, deluxe)  # the bonus one is named otherwise
     twice = release("twice", "Album (Deluxe)", ("I Eat Boys", "Two", "I Eat Boys"))
     twice.tracks[2].duration_s = album.tracks[0].duration_s
-    assert not editions.deluxe_confirmed(album, twice)  # a song twice under one name: a person's to look at
+    assert not edition_ties.deluxe_confirmed(album, twice)  # a song twice under one name: a person's to look at
     album.tracks[0].isrc = twice.tracks[0].isrc = "USABC1900001"
-    assert editions.deluxe_confirmed(album, twice)  # its code tells the album's recording from the other
+    assert edition_ties.deluxe_confirmed(album, twice)  # its code tells the album's recording from the other
 
 
 def test_a_joint_single_a_catalog_lists_under_the_other_artist_is_still_ours():

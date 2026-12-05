@@ -95,13 +95,13 @@ async def _read_lyric_sources() -> None:
     from app.db import session_scope
     from app.jobs import queue
     from app.models import Job
-    from app.tidy import lyric_sources
+    from app.tidy import lyric_requests, lyric_sources
 
     pause, lyric_sources.PAUSE_S = lyric_sources.PAUSE_S, 0
     try:
         while True:
             async with session_scope() as s:
-                job = await s.scalar(select(Job).where(Job.kind == lyric_sources.JOB, Job.status == "queued").limit(1))
+                job = await s.scalar(select(Job).where(Job.kind == lyric_requests.JOB, Job.status == "queued").limit(1))
                 if job is None:
                     return
                 job.status = "running"
@@ -329,7 +329,7 @@ async def test_version_answer_can_merge_as_duplicate_and_be_reopened(env, copy_h
 async def test_different_songs_answer_is_remembered_across_version_offers(env):
     from app.db import session_scope
     from app.models import Track, TrackApart
-    from app.tidy import scan
+    from app.tidy import scan_versions
 
     c = env["client"]
     original = await _add(artist="X", title="Song")
@@ -344,7 +344,7 @@ async def test_different_songs_answer_is_remembered_across_version_offers(env):
         # A new label would produce a new proposal key for the same pair.
         (await s.get(Track, other)).title = "Song (Live)"
         await s.flush()
-        assert await scan._versions(s, None) == 0
+        assert await scan_versions.find_versions(s, None) == 0
     r = await c.post(f"/api/tidy/proposals/{p['id']}/reopen")
     assert r.status_code == 200, r.text
     async with session_scope() as s:
@@ -927,7 +927,7 @@ async def test_tidy_answers_two_artists_as_their_window_does(env):
     ("Okean Elzy", "Океан Ельзі", True),  # Ukrainian letters are Cyrillic of here too
 ])
 def test_the_ai_s_cyrillic_is_held_to_the_name_it_was_asked_of(was, answer, kept):
-    from app.tidy.scan import _cyrillic_answer
+    from app.tidy.scan_names import _cyrillic_answer
 
     assert (_cyrillic_answer({"name": answer}, was) == answer) is kept
 

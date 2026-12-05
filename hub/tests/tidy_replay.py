@@ -16,7 +16,7 @@ from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
 from app.identity.tracklists import pair_positions
 from app.library import artists
 from app.matching.normalize import clean_isrc, normalize_title
-from app.tidy import edition_recheck, editions
+from app.tidy import edition_recheck, edition_ties, editions
 from tests.tidy_history import history_report
 from tests.tidy_text_replay import compare_removal, compare_restoration
 
@@ -125,7 +125,7 @@ async def _edition_report(
         experimental_pairs.append(_edition(a, b, verified_artist=verified_artist))
     if all(current_pairs):
         current = "same_edition"
-    elif len(albums) == 2 and editions.evidence(*albums):
+    elif len(albums) == 2 and edition_ties.evidence(*albums):
         current = "edition_family"
     else:
         current = "no_offer"
@@ -194,9 +194,9 @@ async def library_report(artist_id: int, release_titles: list[str] | None = None
         async with db_engine.connect() as conn, conn.begin():
             await conn.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             async with AsyncSession(bind=conn) as s:
-                records = await editions._records(s, artist_id)
+                records = await edition_ties.artist_records(s, artist_id)
                 if release_titles:
-                    all_editions = await editions._records(s, artist_id, include_attached=True)
+                    all_editions = await edition_ties.artist_records(s, artist_id, include_attached=True)
                     changes = edition_recheck.ReleaseChanges()
                     for copies in all_editions.values():
                         for album in copies:
@@ -204,7 +204,7 @@ async def library_report(artist_id: int, release_titles: list[str] | None = None
                                 changes.include(album)
                     affected = await editions.affected_ids(s, changes)
                     pairs = await release_consolidation.consolidation_pairs(s, all_editions, affected=affected)
-                    subjects, proposals = await editions.plan(s, records, affected=affected, changes=changes)
+                    subjects, proposals = await edition_ties.plan(s, records, affected=affected, changes=changes)
                     return {"artist_id": artist_id, "matched_releases": sorted(changes.refs),
                             "complete_roots": len(records), "checked_roots": [
                                 {"id": i, "title": records[i][0].title} for i in sorted(subjects & records.keys())],

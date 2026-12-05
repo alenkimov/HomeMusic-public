@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app import db
 from app.models import Artist, ArtistRef, Lyrics, RecordingLikeness, TidyProposal, Track, TrackArtist, TrackFile
-from app.tidy import kinds, scan
+from app.tidy import kinds, scan_artists, scan_versions
 from tests.tidy_history import history_report
 from tests.tidy_replay import compare, load_cases
 
@@ -73,7 +73,7 @@ async def test_namesakes_from_distinct_spotify_profiles_are_not_automatically_jo
             s.add_all([ArtistRef(ref=profile["ref"], artist_id=artist.id),
                        TrackArtist(track_id=track.id, artist_id=artist.id, position=0)])
         await s.flush()
-        await scan._artists(s, None)
+        await scan_artists.find_artists(s, None)
         offers = list(await s.scalars(select(TidyProposal).where(TidyProposal.kind.in_(("artist", "twin")))))
         assert all(not proposal.sure for proposal in offers)
 
@@ -91,7 +91,7 @@ async def test_file_pair_with_unresolved_identity_is_not_an_automatic_merge(repl
             file_ids.append(track_file.id)
         s.add(RecordingLikeness(file_a=file_ids[0], file_b=file_ids[1], likeness=case["likeness"]))
     async with db.session_scope() as s:
-        await scan._doubles(s)
+        await scan_versions.find_doubles(s)
         offer = await s.scalar(select(TidyProposal).where(TidyProposal.kind == "listen"))
         assert offer is not None
         assert not offer.sure

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
 from app.models import AppSetting, TidyProposal, User
-from app.tidy import kinds, progress
+from app.tidy import kinds, outcome, progress
 from app.tidy.areas import ALBUM_ATTACHMENTS, AREA_OF, AREAS
 
 log = logging.getLogger(__name__)
@@ -111,12 +111,12 @@ async def _accept(proposal_id: int, actor_id: int, run_id: int | None) -> int:
         try:
             async with s.begin_nested():
                 after = await kinds.accept(s, actor, p, automatic=True)
-        except kinds.NeedsReview as e:
+        except outcome.NeedsReview as e:
             await s.execute(update(TidyProposal).where(TidyProposal.id == proposal_id, TidyProposal.state == "open")
                             .values(sure=False))
             log.info("tidy: %s %s needs review: %s", kind, proposal_id, e)
             return 0
-        except kinds.Changed:
+        except outcome.Changed:
             return 0  # changed since it was found: the proposal is gone (`accept` dropped it)
         except (PermissionError, ValueError) as e:
             log.info("tidy: %s %s not done by itself: %s", kind, proposal_id, e)
@@ -126,19 +126,19 @@ async def _accept(proposal_id: int, actor_id: int, run_id: int | None) -> int:
     return 1
 
 
-async def revert_run(s: AsyncSession, user: User, run_id: int) -> tuple[int, int, kinds.After]:
+async def revert_run(s: AsyncSession, user: User, run_id: int) -> tuple[int, int, outcome.After]:
     """Take back what a look-through did by itself, the latest first; what cannot be (changed since) is left.
     Returns how many were taken back, how many not, and what has to follow."""
     rows = list((await s.execute(select(TidyProposal).where(
         TidyProposal.run_id == run_id, TidyProposal.auto, TidyProposal.state == "accepted")
         .order_by(TidyProposal.decided_at.desc(), TidyProposal.id.desc()))).scalars())
-    after = kinds.After(rewrite=set(), playlists=set())
+    after = outcome.After(rewrite=set(), playlists=set())
     back = failed = 0
     for p in rows:
         try:
             async with s.begin_nested():
                 done = await kinds.revert(s, user, p)
-        except (kinds.Changed, PermissionError, ValueError):
+        except (outcome.Changed, PermissionError, ValueError):
             failed += 1
             continue
         back += 1

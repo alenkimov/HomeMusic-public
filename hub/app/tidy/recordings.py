@@ -11,7 +11,7 @@ from app.events import bus
 from app.jobs.queue import handler
 from app.library import acoustic
 from app.models import Job, Track
-from app.tidy import ai, autopilot, kinds, progress, scan
+from app.tidy import ai, autopilot, kinds, progress, scan_artists, scan_lyrics, scan_names, scan_versions
 from app.tidy.recheck import JOB, lock_check_queue, queued_check
 
 
@@ -58,23 +58,23 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
     await step("titles")
     if "titles" in on:
         async with session_scope() as s:
-            result.found += await scan._titles(s, track_id)
+            result.found += await scan_names.find_titles(s, track_id)
         await apply("titles")
     await step("artists")
     if scope is None and on & {"artists", "doubles"}:
         await acoustic.compare_new(None)
     if scope is None and "artists" in on:
         async with session_scope() as s:
-            result.found += await scan._profiles(s)
+            result.found += await scan_artists.find_profiles(s)
         async with session_scope() as s:
-            result.found += await scan._twins(s, budget)
+            result.found += await scan_artists.find_twins(s, budget)
         async with session_scope() as s:
-            result.found += await scan._artists(s, budget)
+            result.found += await scan_artists.find_artists(s, budget)
         await apply("artists")
     await step("cyrillic")
     if "cyrillic" in on:  # what a catalog writes in Cyrillic needs no AI
         async with session_scope() as s:
-            result.found += await scan._cyrillic(s, budget, track_id)
+            result.found += await scan_names.find_cyrillic(s, budget, track_id)
         await apply("cyrillic")
 
     await step("doubles")
@@ -83,7 +83,7 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
             result.dropped += await kinds.drop_stale(s, section="versions", track_ids=scope)
     if "doubles" in on:
         async with session_scope() as s:
-            result.found += await scan._doubles(s, track_id, related_ids=affected)
+            result.found += await scan_versions.find_doubles(s, track_id, related_ids=affected)
         await apply("doubles")
     await step("versions")
     if "versions" in on:
@@ -94,10 +94,10 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
                     focus = list(await s.scalars(select(Track.id).where(Track.id.in_(affected)).order_by(Track.id)))
         async with session_scope() as s:
             for ident in focus:
-                result.found += await scan._versions(s, budget, ident)
+                result.found += await scan_versions.find_versions(s, budget, ident)
         async with session_scope() as s:
             for ident in focus:
-                result.found += await scan._version_tails(s, budget, ident)
+                result.found += await scan_versions.find_version_tails(s, budget, ident)
             if affected is not None:
                 affected.update(await kinds.lyrics_waiting(s, set(focus)))
         await apply("versions", set(focus) if scope is not None else None)
@@ -107,9 +107,9 @@ async def run(*, track_id: int | None = None, run_id: int | None = None) -> Resu
         async with session_scope() as s:
             result.dropped += await kinds.drop_stale(s, section="lyrics", track_ids=affected)
         async with session_scope() as s:
-            result.found += await scan._lyrics(s, budget, affected)
+            result.found += await scan_lyrics.find_lyrics(s, budget, affected)
         async with session_scope() as s:
-            result.found += await scan._uncensor(s, budget, affected)
+            result.found += await scan_lyrics.find_uncensored(s, budget, affected)
         await apply("lyrics", affected)
     result.ai_state = "off" if budget is None else "ok" if budget.left else "limit"
     return result

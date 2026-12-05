@@ -35,7 +35,7 @@ from app.logging_setup import LOG_FILES, log_file
 from app.models import Album, Artist, Job, RecordingLikeness, TidyProposal, TidyRun, Track, TrackFile, User
 from app.schema import Schema
 from app.tidy import ai as tidy_ai
-from app.tidy import autopilot, kinds, scan
+from app.tidy import autopilot, kinds, outcome, scan
 
 log = logging.getLogger(__name__)
 
@@ -236,7 +236,7 @@ async def tidy_revert(proposal_id: int, reopen: bool = False,
     user = await _admin(s)
     try:
         after = await (kinds.review(s, user, p) if reopen else kinds.revert(s, user, p))
-    except kinds.Changed as e:
+    except outcome.Changed as e:
         raise HTTPException(409, str(e)) from e
     if after is not None:
         await after.queue(s, user)

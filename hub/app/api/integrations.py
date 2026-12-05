@@ -29,7 +29,7 @@ from app.mixes.sources import SourceDown, _lastfm
 from app.models import AuthStage, IntegrationAuthAttempt, IntegrationConnection, IntegrationProvider, User, utcnow
 from app.schema import Schema
 from app.services import svc
-from app.tidy import spotify_isrc
+from app.tidy import isrc_requests
 
 router = APIRouter(prefix="/api/integrations", tags=["integrations"])
 callback_router = APIRouter(include_in_schema=False)
@@ -123,7 +123,7 @@ async def change_access(connection_id: int, body: IntegrationConnectIn, user: Us
         raise HTTPException(409, "Доступ к этому подключению изменить нельзя")
     row.shared = body.shared
     if row.provider == "spotify" and row.shared:
-        await spotify_isrc.request(s)
+        await isrc_requests.request(s)
     return _out(row, user)
 
 
@@ -288,7 +288,7 @@ async def _finish_spotify(s: AsyncSession, state: str, code: str, owner_id: int 
                                 account=identity["subject"], plan=identity["plan"], shared=current.shared,
                                 secret=identity["credential"])
         if current.shared:
-            await spotify_isrc.request(s)
+            await isrc_requests.request(s)
     current.stage, current.payload = ("connected" if identity else "failed"), {}
     return bool(identity)
 

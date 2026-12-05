@@ -53,7 +53,18 @@ from app.models import (
 )
 from app.playlists import LIKED
 from app.schema import Schema
-from app.tidy import ai, areas, autopilot, edition_recheck, kinds, lyric_sources, recheck, scan, twins
+from app.tidy import (
+    ai,
+    areas,
+    autopilot,
+    edition_recheck,
+    kinds,
+    lyric_requests,
+    outcome,
+    recheck,
+    scan,
+    twins,
+)
 from app.tidy.recheck import request
 from app.words import plural
 
@@ -535,7 +546,7 @@ async def _proposal(s: AsyncSession, proposal_id: int, user: User) -> TidyPropos
     return p
 
 
-async def _done(s: AsyncSession, user: User, after: kinds.After | None) -> None:
+async def _done(s: AsyncSession, user: User, after: outcome.After | None) -> None:
     if after is not None:
         await after.queue(s, user)
     await s.commit()
@@ -572,7 +583,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         .group_by(TidyProposal.kind))).all())
     done_areas = [TidyAreaDoneOut(id=area, title=title, count=n) for area, (title, area_kinds) in areas.AREAS.items()
                   if (n := sum(done_by_kind.get(k, 0) for k in area_kinds))]
-    from app.tidy import lyric_sources, progress
+    from app.tidy import progress
 
     status = await scan.status(s)
     is_running = await scan.running(s)
@@ -585,7 +596,7 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         running=is_running, can_scan=user.is_admin,
         progress=TidyProgressOut.model_validate({**now, "step_started_at": now.get("step_started_at") or None})
         if now and now.get("step") else None,
-        reading_texts=len(await lyric_sources.waiting(s)),
+        reading_texts=len(await lyric_requests.waiting(s)),
         ai=TidyAiOut(state=state, spent_usd=round(spent, 4), limit_usd=limit),
         sections=sections, total=sum(x.count for x in sections),
         done_week=sum(x.count for x in done_areas), done_areas=done_areas)
@@ -652,7 +663,7 @@ async def waiting(q: str | None = Query(None, min_length=2, max_length=160), use
 async def _waiting_for_sources(s: AsyncSession) -> dict[tuple[str, int], WaitingOut]:
     """The texts the look-through doubts, waiting to be read against the other sources of the song."""
 
-    queued = await lyric_sources.waiting(s)
+    queued = await lyric_requests.waiting(s)
     if not queued:
         return {}
     first = sorted(queued, key=lambda i: (not queued[i], i))[:30]
@@ -807,7 +818,7 @@ async def _decide(s: AsyncSession, user: User, proposal_id: int, what: str,
         elif what == "reject":
             await kinds.reject(s, user, p)
             if p.kind == "import_match":
-                after = kinds.After(rewrite=set())
+                after = outcome.After(rewrite=set())
         elif what == "project":
             await kinds.project(s, user, p)
         elif what == "reopen":
@@ -816,7 +827,7 @@ async def _decide(s: AsyncSession, user: User, proposal_id: int, what: str,
             after = await kinds.review(s, user, p)
         else:
             after = await kinds.revert(s, user, p)
-    except kinds.Changed as e:
+    except outcome.Changed as e:
         await s.commit()  # a proposal whose subject changed is gone: so it is for the next asking too
         bus.broadcast("tidy", {"kind": "decided"})
         raise HTTPException(409, str(e)) from e
@@ -888,14 +899,14 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
         query = query.where(kinds.fix_column() == body.fix)
     ids = list((await s.execute(query.order_by(TidyProposal.id))).scalars())
     accepted = failed = 0
-    after = kinds.After(rewrite=set(), playlists=set())
+    after = outcome.After(rewrite=set(), playlists=set())
     track_ids: set[int] = set()
     for proposal_id in ids:
         p = await s.get(TidyProposal, proposal_id)
         try:
             async with s.begin_nested():
                 done = await kinds.accept(s, user, p, automatic=p.kind == "album_edition")
-        except (kinds.Changed, PermissionError, ValueError):
+        except (outcome.Changed, PermissionError, ValueError):
             failed += 1
             continue
         accepted += 1

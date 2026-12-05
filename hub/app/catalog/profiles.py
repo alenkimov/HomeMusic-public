@@ -6,7 +6,7 @@ appearance or another's release on it is not its own) is known:
 
 - of a profile tied to an artist of the library — for nothing: its page is put together every few days anyway
   (`app.artist_pages`), and what it says is written down (`record`); an empty one is untied by «Наведение порядка»
-  (`app.tidy.scan._profiles`) and is no longer asked for with the page;
+  (`app.tidy.scan_artists.find_profiles`) and is no longer asked for with the page;
 - of one in the search — looked at once, at once and for a short while (`WAIT_S`; what is not answered by then is
   shown this once and kept when it comes), and again only when it is in the search again and its answer is old:
   `RECHECK_DAYS` of one with music, ever longer of an empty one (`AGAIN_DAYS`) — an empty page in the search of
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import defaultdict
 from collections.abc import Iterable
 from datetime import timedelta
 
@@ -159,3 +160,21 @@ async def tie_profile(s: AsyncSession, artist_id: int, ref: str) -> None:
     if await known_empty(s, [ref]):
         return
     await s.execute(insert(ArtistRef).values(ref=ref, artist_id=artist_id).on_conflict_do_nothing())
+
+
+async def apart_in_a_catalog(s: AsyncSession, pairs: Iterable[tuple[int, int]]) -> set[tuple[int, int]]:
+    """The pairs of artists a catalog has as two profiles: each has a profile of it, none the other's. Catalogs do
+    split one artist at times — a sign for a person to weigh, not a proof."""
+
+    pairs = list(pairs)
+    ids = {i for p in pairs for i in p}
+    if not ids:
+        return set()
+    rows = (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).where(ArtistRef.artist_id.in_(ids)))).all()
+    empty = await known_empty(s, (ref for _, ref in rows))  # an empty page is nobody's: no profile of theirs
+    refs: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for artist_id, ref in rows:
+        if ref not in empty:
+            refs[artist_id][ref.partition(":")[0]].add(ref)
+    return {(a, b) for a, b in pairs
+            if any(refs[a][src] and refs[b][src] and not (refs[a][src] & refs[b][src]) for src in refs[a])}

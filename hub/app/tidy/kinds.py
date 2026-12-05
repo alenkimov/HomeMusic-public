@@ -18,9 +18,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import artist_pages
+from app.catalog.profiles import apart_in_a_catalog
 from app.catalog.registry import lock_editions
-from app.jobs.queue import enqueue
-from app.jobs.scan_schedule import enqueue_scan
 from app.library import access, acoustic, artists, edits, track_joins, trash, versions
 from app.library.files import mains
 from app.library.layout import lock_library
@@ -51,8 +50,8 @@ from app.models import (
     User,
     utcnow,
 )
-from app.playlists_mirror import enqueue_mirror
-from app.tidy import editions, rules, twins
+from app.tidy import edition_ties, rules, twins
+from app.tidy.outcome import After, Changed, NeedsReview
 
 SECTIONS = ("names", "twins", "versions", "artists", "albums", "lyrics", "imports")
 TITLES = {"names": "Названия", "twins": "Двойники", "versions": "Версии и дубли", "artists": "Исполнители", "albums": "Альбомы",
@@ -102,33 +101,7 @@ def fix_column() -> Any:
     return case(*((TidyProposal.kind.in_(kinds), fix) for fix, kinds in by_fix.items()), else_=TidyProposal.kind)
 
 
-class Changed(ValueError):
-    """The subject is not what the proposal is about any more (somebody changed it, or it is gone)."""
-
-
-class NeedsReview(ValueError):
-    """An open proposal no longer qualifies for automatic application."""
-
-
 # ---------------------------------------------------------------- what is done after (jobs, the player's apps)
-
-
-@dataclass
-class After:
-    """What has to follow a change once it is committed: the library written in an artist's name, a scan of the
-    files for Navidrome, the playlists mirrored."""
-
-    rewrite: set[int]
-    scan: bool = False
-    playlists: set[int] | None = None
-
-    async def queue(self, s: AsyncSession, user: User | None) -> None:
-        for artist_id in sorted(self.rewrite):
-            await enqueue(s, "artist_rewrite", {"artist_id": artist_id, "user_id": user.id if user else None})
-        for playlist_id in sorted(self.playlists or ()):
-            await enqueue_mirror(s, playlist_id)
-        if self.scan:
-            await enqueue_scan(s)
 
 
 def text_lines(row: Lyrics | None) -> list[str]:
@@ -193,9 +166,8 @@ async def _rename(s: AsyncSession, user: User, subject_type: str, obj: Any, name
         if holder is None or await _has_music(s, holder.id) or joined is None:
             raise Changed(f"«{name}» — имя другого исполнителя, у которого своя музыка. Если это один человек, "
                           "объедините их на странице исполнителя: «⋯» → «Имена» → добавить имя → «Это он»")
-        from app.tidy.scan import _apart_in_a_catalog
 
-        if await _apart_in_a_catalog(s, [(obj.id, holder.id)]):
+        if await apart_in_a_catalog(s, [(obj.id, holder.id)]):
             raise Changed(f"«{name}» — другой профиль того же каталога: возможно, тёзка. Решите на странице исполнителя")
         joined.update({"artist_id": holder.id, "undo": await artists.merge(s, user.id, obj, holder)})
     await artists.set_main(s, user.id, obj, row.id)
@@ -713,7 +685,7 @@ class Kind:
 
 
 KINDS: dict[str, Kind] = {
-    "album_edition": Kind("albums", editions.now, editions.apply, editions.revert),
+    "album_edition": Kind("albums", edition_ties.now, edition_ties.apply, edition_ties.revert),
     "title": Kind("names", _name_now, _name_apply, _name_revert),  # a note in the name, by rule
     "cyrillic": Kind("names", _name_now, _name_apply, _name_revert),  # a Russian name in Latin letters, by the AI
     "version": Kind("versions", _version_now, _version_apply, _version_revert),
@@ -752,9 +724,9 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
             raise Changed("Это предложение уже решено")
     after = After(rewrite=set())
     if p.kind == "album_edition" and automatic:
-        if not await editions.still_confirmed(s, p):
+        if not await edition_ties.still_confirmed(s, p):
             raise NeedsReview("Нужна повторная проверка связи релиза с альбомом")
-        undo = await editions.apply(s, user, p, after, skip, automatic=True)
+        undo = await edition_ties.apply(s, user, p, after, skip, automatic=True)
     elif not await holds(s, p):
         await s.delete(p)
         await s.flush()

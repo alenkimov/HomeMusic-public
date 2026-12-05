@@ -25,7 +25,7 @@ from app.library.looks import profile_card
 from app.models import Artist, ArtistLook, ArtistRef, CatalogCache, TrackArtist, User
 from app.schema import Schema
 from app.services import svc
-from app.tidy import kinds
+from app.tidy import kinds, outcome
 
 router = APIRouter(prefix="/api/artists", tags=["artists"])
 
@@ -278,7 +278,7 @@ async def _answer(s: AsyncSession, user: User, a: Artist, other: Artist, how: st
             await kinds.project(s, user, p)
         else:
             await kinds.reject(s, user, p)
-    except kinds.Changed:
+    except outcome.Changed:
         return False
     bus.broadcast("tidy", {"kind": "decided"})
     return True

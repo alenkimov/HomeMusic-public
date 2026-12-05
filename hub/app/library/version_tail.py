@@ -6,7 +6,7 @@ between spaces («Song - Live at Wembley»). It is a version when a word of a ve
 whole tail is (« -MIKUNOPOLIS in LOS ANGELES Live-», not «Live» alone). Tails one after another are peeled while
 each is one («Song (Live) [Remastered 2019]»). A tail with no such word — «(Speed Up)» (a version), «(Are Made Of
 This)» (the name), «(из фильма «Бойцовский клуб»)» (a note: the name's) — is the AI's to say
-(`app.tidy.scan._version_tails`): its word, when it is a version, is kept in `Track.version`.
+(`app.tidy.scan_versions.find_version_tails`): its word, when it is a version, is kept in `Track.version`.
 
 The web reads names the same way (`web/src/lib/versionTail.ts`): keep the two alike. The files keep the whole name.
 """
