@@ -10,7 +10,7 @@ export interface MenuPlaylist {
   cover_url?: string | null;
 }
 
-export interface PlaylistMenuState {
+interface PlaylistMenuState {
   playlist: MenuPlaylist;
   /** where the mouse was (a computer's menu opens there); none: a sheet */
   at?: MenuAt;

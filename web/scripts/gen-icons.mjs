@@ -78,7 +78,7 @@ function inNote(x, y, k) {
   return head1 || head2 || stem1 || stem2 || beam;
 }
 
-/** kind: 'any' (rounded square), 'maskable' (full bleed, content in the safe zone), 'badge' (white note, transparent). */
+/** kind: 'any' (rounded square) or 'maskable' (full bleed, content in the safe zone). */
 function render(size, kind) {
   const SS = 4; // supersampling
   const buf = Buffer.alloc(size * size * 4);
@@ -90,15 +90,11 @@ function render(size, kind) {
           const x = (px + (sx + 0.5) / SS) / size;
           const y = (py + (sy + 0.5) / SS) / size;
           let col = null;
-          if (kind === 'badge') {
-            if (inNote(x, y, 1.25)) col = [255, 255, 255];
-          } else {
-            const bg = kind === 'maskable' ? true : inRoundRect(x, y, 0, 0, 1, 1, 0.22);
-            if (bg) {
-              col = BG;
-              const discR = kind === 'maskable' ? 0.3 : 0.36;
-              if (inCircle(x, y, 0.5, 0.5, discR)) col = inNote(x, y, kind === 'maskable' ? 0.62 : 0.75) ? DARK : GREEN;
-            }
+          const bg = kind === 'maskable' ? true : inRoundRect(x, y, 0, 0, 1, 1, 0.22);
+          if (bg) {
+            col = BG;
+            const discR = kind === 'maskable' ? 0.3 : 0.36;
+            if (inCircle(x, y, 0.5, 0.5, discR)) col = inNote(x, y, kind === 'maskable' ? 0.62 : 0.75) ? DARK : GREEN;
           }
           if (col) {
             r += col[0];
@@ -125,7 +121,6 @@ const targets = [
   ['icon-512.png', 512, 'any'],
   ['maskable-192.png', 192, 'maskable'],
   ['maskable-512.png', 512, 'maskable'],
-  ['badge-96.png', 96, 'badge'],
   ['apple-touch-icon.png', 180, 'maskable'],
 ];
 for (const [name, size, kind] of targets) {

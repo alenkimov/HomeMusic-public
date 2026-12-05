@@ -6,7 +6,7 @@ import { hubFetch, hubReachable, onHubBack } from './reach';
 
 export const OFFLINE_WAVE = 'wave:offline';
 export const WAVE_SIZES = [0, 10, 20, 30] as const;
-export type WaveSize = (typeof WAVE_SIZES)[number];
+type WaveSize = (typeof WAVE_SIZES)[number];
 export const waveBudget = (size: WaveSize) => size * 12 * 1024 * 1024;
 const CACHE = 'hm-wave-audio-v1';
 const KEY = 'hm-offline-wave:';

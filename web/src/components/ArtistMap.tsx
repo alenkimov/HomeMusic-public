@@ -21,7 +21,7 @@ import { Button, Cover, ErrorState, Spinner, cx } from './ui';
  * tracks, and a button — to follow them («Карта похожих» itself), or to pick them («Кого вы слушаете?»).
  *
  * The map is Last.fm's word, so a server without a Last.fm key has no map (`MeOut.artist_map`). */
-export type ArtistsView = 'list' | 'map';
+type ArtistsView = 'list' | 'map';
 
 const KEY = 'hm-artists-view';
 

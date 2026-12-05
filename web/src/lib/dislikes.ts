@@ -70,7 +70,7 @@ export function refreshDislikes(force = false): Promise<void> {
 const matches = (d: DislikeOut, t: DislikeTarget) =>
   t.artist_ref ? d.artist_ref === t.artist_ref || !!d.artist_refs?.includes(t.artist_ref) : (!!t.track_id && d.track_id === t.track_id) || (!!t.ref && d.ref === t.ref) || (!!t.nd_song_id && d.nd_song_id === t.nd_song_id);
 
-export function isDisliked(t: DislikeTarget): boolean {
+function isDisliked(t: DislikeTarget): boolean {
   return rows.some((d) => matches(d, t));
 }
 

@@ -23,7 +23,7 @@ export const HEARD_LIMITS_GB = [0, 1, 2, 5, 10, 20, 50] as const;
 const DEFAULT_GB = 5;
 const WAIT_MS = 5000; // a track starts first; its copy is fetched once it plays
 
-export interface HeardTrack {
+interface HeardTrack {
   ref: string; // the address the player asks for (`lib:<id>` for the library's tracks)
   alias: string; // the track's own ref, as a row knows it
   info: ListenOut;
@@ -93,7 +93,7 @@ export function initHeard(): Promise<void> {
   return ready;
 }
 
-export function heardLimit(): number {
+function heardLimit(): number {
   try {
     const v = Number(localStorage.getItem(LIMIT_KEY));
     if (localStorage.getItem(LIMIT_KEY) !== null && Number.isFinite(v) && v >= 0) return v * 2 ** 30;
@@ -211,7 +211,7 @@ async function drop(ref: string) {
 }
 
 /** The file of a track was put another in its place: its copy here goes (the next listen fetches the new one). */
-export function heardFileReplaced(track: { ref?: string | null; library_track_id?: number | null }) {
+function heardFileReplaced(track: { ref?: string | null; library_track_id?: number | null }) {
   const refs = [...index.values()].filter((h) => h.ref === track.ref || h.alias === track.ref
     || (track.library_track_id != null && h.ref === `lib:${track.library_track_id}`)).map((h) => h.ref);
   if (!refs.length) return;
@@ -245,7 +245,7 @@ export function heardRef(ref: string, libraryId?: number | null): string | undef
   return byAlias.get(ref) ?? (lib && index.has(lib) ? lib : undefined);
 }
 
-export const isHeard = (ref: string, libraryId?: number | null): boolean => heardRef(ref, libraryId) !== undefined;
+const isHeard = (ref: string, libraryId?: number | null): boolean => heardRef(ref, libraryId) !== undefined;
 
 export function useHeard(ref: string, libraryId?: number | null): boolean {
   useSyncExternalStore(subscribe, () => version, () => 0);

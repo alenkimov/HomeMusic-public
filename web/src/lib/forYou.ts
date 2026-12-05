@@ -3,7 +3,7 @@ import { useHubEvent } from './events';
 import { useAsync, useWindowEvent } from './hooks';
 
 /** A list of «Для вас» was opened: what is drawn of them (the «новый» marks) is asked again. */
-export const FOR_YOU_SEEN = 'hm:for-you-seen';
+const FOR_YOU_SEEN = 'hm:for-you-seen';
 
 function useForYou() {
   const res = useAsync((s) => api.forYou(s), [], true, 'for-you');

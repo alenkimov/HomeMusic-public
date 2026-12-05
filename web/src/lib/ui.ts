@@ -80,7 +80,7 @@ export function useToasts() {
 
 // --- confirm dialog ---------------------------------------------------------------------------
 
-export interface DialogState {
+interface DialogState {
   title: string;
   body?: string;
   okLabel: string;

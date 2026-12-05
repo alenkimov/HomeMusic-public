@@ -22,7 +22,7 @@ import { spotifyURL } from '../lib/spotify';
 import { FOCUS_SEARCH } from '../components/TabBar';
 import { onHubBack } from '../lib/reach';
 
-export type SearchTab = 'catalog' | 'playlists' | 'files' | 'reuploads';
+type SearchTab = 'catalog' | 'playlists' | 'files' | 'reuploads';
 
 export const searchTab = (v: string | null): SearchTab => (v === 'files' || v === 'reuploads' || v === 'playlists' ? v : 'catalog');
 

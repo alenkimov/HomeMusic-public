@@ -694,14 +694,13 @@ def test_restar_plan(starred, want, again):
     assert restar_plan(starred, want) == again
 
 
-def test_playlist_and_like_order():
-    from app.imports.apply import like_order, playlist_order
+def test_like_order():
+    from app.imports.apply import like_order
     from app.models import ImportItem
 
     rows = [ImportItem(id=i, position=pos, status=st) for i, pos, st in
             [(1, 2, "done"), (2, 0, "done"), (3, 1, "waiting"), (4, 3, "done"), (5, 4, "skipped")]]
     songs = {1: "c", 2: "a", 4: "a", 5: "e"}  # 3 is not downloaded yet; 2 and 4 are the same song
-    assert playlist_order(rows, songs) == ["a", "c", "a"]  # the service's order, a repeat kept, a removed row not
     assert like_order(rows, songs) == ["a", "c"]  # oldest like (the last position) first, each song once
 
 

@@ -10,7 +10,7 @@ import { Hero } from '../pages/MediaLibrary';
 /** A playlist the way every view of it draws one — the user's, «Любимое», a list of «Для вас», a Spotify one. As an
  * album names its artists, a playlist names who made it. The views: `PlaylistHero` — the head of its page;
  * `PlaylistRow` — a 48 px cover beside its name, for lists and the «add to» sheets. */
-export interface PlaylistLook {
+interface PlaylistLook {
   title: string;
   /** its page; none: not a link */
   to?: string | null;
@@ -38,7 +38,7 @@ function Mark({ mark, size }: { mark: NonNullable<PlaylistLook['mark']>; size: n
 export const LIKED_MARK = { icon: 'heart', filled: true } as const;
 
 /** The app's own name, as the maker of the lists it makes. */
-export const HUB_NAME = 'HomeMusic';
+const HUB_NAME = 'HomeMusic';
 
 /** The line under a playlist's name, the same everywhere: kind · who made it · how many tracks. */
 export function playlistLine(p: PlaylistLook, showOwner = true): string {

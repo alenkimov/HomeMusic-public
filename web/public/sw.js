@@ -1,4 +1,4 @@
-/* HomeMusic service worker: app shell cache, Web Share Target, notification clicks — and what plays and shows without
+/* HomeMusic service worker: app shell cache, Web Share Target, and what plays and shows without
    the network (`src/lib/offline.ts`): the audio kept for offline, the lists and covers read lately.
    BUILD_ID is stamped by vite.config.ts at build time. */
 const BUILD_ID = '__BUILD_ID__';
@@ -34,7 +34,7 @@ const audioKey = (ref) => `${self.location.origin}/api/listen/stream?ref=${encod
    without the Hub's mark: that is no answer. The Hub's own 502 (a catalog behind it did not answer) is one. */
 const UNREACHABLE = new Set([502, 503, 504]);
 const fromGateway = (res) => UNREACHABLE.has(res.status) && !res.headers.has('x-homemusic-hub');
-const SHELL_URLS = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/badge-96.png'];
+const SHELL_URLS = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 // Same layout as src/lib/shareStore.ts
 const SHARE_DB = 'homemusic-share';
@@ -298,23 +298,3 @@ async function handleShare(req) {
     return Response.redirect('/#/share', 303);
   }
 }
-
-// --- notifications -----------------------------------------------------------------------------------
-
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || '/#/downloads';
-  event.waitUntil(
-    (async () => {
-      const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      for (const c of all) {
-        if (new URL(c.url).origin === self.location.origin) {
-          await c.focus();
-          if ('navigate' in c) return c.navigate(target);
-          return;
-        }
-      }
-      return self.clients.openWindow(target);
-    })(),
-  );
-});

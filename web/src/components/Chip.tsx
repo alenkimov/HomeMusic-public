@@ -8,7 +8,7 @@ import { cx } from './ui';
  * get, `lg` a saved selection one opens. `tone`: plain, `on` (chosen), `some` (on some of the tracks only),
  * `no` (left out of a filter). `onRemove` adds a ✕ of its own; `onClick` makes the whole pill a button, `to` a
  * link. */
-export type ChipTone = 'plain' | 'on' | 'some' | 'no';
+type ChipTone = 'plain' | 'on' | 'some' | 'no';
 
 const SIZE = {
   xs: 'gap-1 px-2 py-0.5 text-[11px]',

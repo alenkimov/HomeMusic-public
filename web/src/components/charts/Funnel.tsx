@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { cx } from '../ui';
 import { fmtNum } from '../../lib/format';
 
-export interface Step {
+interface Step {
   label: string;
   value: number | null;
   note?: ReactNode;

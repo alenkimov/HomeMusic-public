@@ -243,8 +243,3 @@ async def username_for_login(s: AsyncSession, login: str) -> str:
             return name
     return login
 
-
-def username_from_email(email: str | None) -> str:
-    local = (email or "").split("@", 1)[0].lower()
-    name = re.sub(r"[^\w.\-]", "", local)[:32]
-    return name if len(name) >= 2 else f"user{secrets.randbelow(10000):04d}"

@@ -142,10 +142,6 @@ def account(connection_id: int | None):
         _account.reset(token)
 
 
-def current_account() -> int | None:
-    return _account.get()
-
-
 _ID_SEGMENT = re.compile(r"^(?=.*[0-9:]).+$")
 
 

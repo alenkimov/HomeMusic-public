@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 /** «В плейлисты» of several tracks opened from anywhere (a drag down the rows' ♥ / ✓ buttons): the window itself is
  * `BulkPlaylists` (components/PlaylistsButton.tsx), drawn once by `components/Overlays.tsx`. */
 
-export interface SheetTrack {
+interface SheetTrack {
   ref: string;
   nd_song_id?: string | null;
   key?: string | null;

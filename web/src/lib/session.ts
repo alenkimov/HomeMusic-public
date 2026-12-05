@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { MeOut } from '../api/types';
 
-export interface Session {
+interface Session {
   me: MeOut;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;

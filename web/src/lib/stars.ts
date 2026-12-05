@@ -63,7 +63,7 @@ let answeredAt = 0;
 let forcedLater: number | undefined;
 
 /** Own decisions (including unlike) override delayed Navidrome/import snapshots. */
-export function refreshStars(force = false): Promise<void> {
+function refreshStars(force = false): Promise<void> {
   if (loading) { if (force) refreshAgain = true; return loading; }
   if (!force && Date.now() - loadedAt < REFRESH_MS) return Promise.resolve();
   // asked again by every finished download of a transfer: not sooner than a few seconds after the last answer

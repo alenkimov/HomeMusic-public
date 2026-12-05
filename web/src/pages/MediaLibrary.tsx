@@ -45,7 +45,7 @@ import { VirtualRows } from '../components/VirtualRows';
 
 // --- pieces ------------------------------------------------------------------------------------------------
 
-export function NdAlbumCard({ album, showArtist = true }: { album: NdAlbumOut; showArtist?: boolean }) {
+function NdAlbumCard({ album, showArtist = true }: { album: NdAlbumOut; showArtist?: boolean }) {
   return (
     <AlbumCard
       album={{ title: album.title, to: `/lib/album/${enc(album.id)}`, cover: album.cover_url, artist: album.artist, year: album.year }}
@@ -86,7 +86,7 @@ export function PlayPair({ tracks, context }: { tracks: readonly TrackOut[]; con
 }
 
 /** What else can be done with a list, in a row under its head (nothing: no row). */
-export function ListActions({ children }: { children?: ReactNode }) {
+function ListActions({ children }: { children?: ReactNode }) {
   if (!Children.toArray(children).length) return null;
   return <div className="flex flex-wrap items-center gap-2 px-4 pb-3 lg:px-6">{children}</div>;
 }

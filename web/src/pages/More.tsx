@@ -9,10 +9,10 @@ import { useKeptLists } from '../lib/offline';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon, type IconName } from '../components/Icon';
 import { PageHeader, cx, Badge } from '../components/ui';
-import { notifyPermission, requestNotifyPermission, useActiveDownloads, type NotifyPermission } from '../lib/notify';
+import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link } from '../lib/router';
 import { WEB_VERSION, useVersion } from '../lib/version';
-import { confirmDialog, toast } from '../lib/ui';
+import { confirmDialog } from '../lib/ui';
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -28,7 +28,6 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 export function MorePage() {
   const { me, logout } = useSession();
-  const [perm, setPerm] = useState<NotifyPermission>(notifyPermission);
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
   const downloads = useActiveDownloads();
   // what stands now behind the lines: asked once the menu opens, kept between visits — a line waits for none of it
@@ -65,13 +64,6 @@ export function MorePage() {
     };
   }, []);
 
-  const enableNotifications = async () => {
-    const p = await requestNotifyPermission();
-    setPerm(p);
-    if (p === 'granted') toast('Уведомления включены', 'success');
-    else if (p === 'denied') toast('Уведомления запрещены. Разрешите их в настройках сайта в браузере.', 'error');
-  };
-
   const install = async () => {
     if (!deferredInstall) return;
     await deferredInstall.prompt();
@@ -82,13 +74,6 @@ export function MorePage() {
 
   const doLogout = async () => {
     if (await confirmDialog({ title: 'Выйти из аккаунта?', okLabel: 'Выйти' })) await logout();
-  };
-
-  // what stands now, in a word, at the right of the line
-  const permText: Record<NotifyPermission, string> = { granted: 'включены', denied: 'запрещены', default: 'выключены', unsupported: 'недоступны' };
-  const notifications = () => {
-    if (perm === 'default') return void enableNotifications();
-    toast(perm === 'granted' ? 'Уведомления включены. Выключить их можно в настройках сайта в браузере.' : perm === 'denied' ? 'Уведомления запрещены. Разрешите их в настройках сайта в браузере.' : 'Этот браузер не умеет показывать уведомления.', 'info');
   };
 
   return (
@@ -147,7 +132,6 @@ export function MorePage() {
             </Group>
           )}
           <Group title="Это устройство">
-            <Item icon="bell" tint="bg-[#d9534f]" title="Уведомления" value={permText[perm]} onClick={notifications} />
             {canInstall && !standalone && <Item icon="install" tint="bg-[#30b85c]" title="Установить приложение" onClick={install} />}
           </Group>
         </div>

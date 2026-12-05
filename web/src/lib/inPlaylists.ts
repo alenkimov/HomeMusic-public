@@ -24,7 +24,7 @@ function emit() {
   subs.forEach((f) => f());
 }
 
-export function refreshInPlaylists(force = false): Promise<void> {
+function refreshInPlaylists(force = false): Promise<void> {
   if (loading) {
     if (force) again = true;
     return loading;
@@ -51,7 +51,7 @@ export function refreshInPlaylists(force = false): Promise<void> {
 }
 
 /** Known at once after a change made here, before the Hub is asked again. */
-export function noteInPlaylists(songIds: readonly string[], inSome: boolean) {
+function noteInPlaylists(songIds: readonly string[], inSome: boolean) {
   if (!inSome) return void refreshInPlaylists(true); // taken out of one, it may still be in another
   const next = new Set(ids);
   songIds.forEach((x) => next.add(x));

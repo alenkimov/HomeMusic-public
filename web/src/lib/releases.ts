@@ -19,7 +19,7 @@ const set = (next: typeof state) => {
   subs.forEach((f) => f());
 };
 
-export function refreshUnseenReleases() {
+function refreshUnseenReleases() {
   asked = true;
   api.releasesCount().then((r) => set({ unseen: r.unseen, artists: r.artists }), () => undefined);
 }

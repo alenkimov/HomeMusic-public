@@ -11,7 +11,7 @@ import { EDITED_EVENT } from './trackEdit';
 export type MarkSubject = { track: number } | { album: number } | { artist: number };
 
 /** The kinds a text's lines are marked with; the other kinds mark the name of their subject. */
-export const TEXT_KINDS: ReadonlySet<TidyProposalOut['kind']> = new Set(['lyrics', 'uncensor']);
+const TEXT_KINDS: ReadonlySet<TidyProposalOut['kind']> = new Set(['lyrics', 'uncensor']);
 
 const NONE: TidyProposalOut[] = [];
 let rows: TidyProposalOut[] = [];

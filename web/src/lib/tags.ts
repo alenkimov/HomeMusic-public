@@ -68,7 +68,7 @@ export function setTagsData(data: TagsData) {
   if (sources.loaded) void refreshSources(); // a tag put on or taken off by hand says where it comes from too
 }
 
-export function refreshTags(): Promise<void> {
+function refreshTags(): Promise<void> {
   const session = apiSessionSignal();
   loading ??= api
     .tags()

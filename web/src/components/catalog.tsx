@@ -42,38 +42,6 @@ import { Chip } from './Chip';
 import { useTrackTable } from './TrackTable';
 import { Checkbox, Cover, IconButton, OwnedBadge, PlayingBars, Spinner, cx } from './ui';
 
-export function TrackStatus({
-  owned,
-  downloading,
-  onDownload,
-  onPlay,
-  busy,
-}: {
-  owned: boolean;
-  downloading: boolean;
-  onDownload: () => void;
-  /** Owned and playable: a play button instead of the «есть» mark. */
-  onPlay?: () => void;
-  busy?: boolean;
-}) {
-  if (owned && onPlay) return <IconButton icon="play" label="Слушать" onClick={onPlay} className="!text-accent" />;
-  if (owned)
-    return (
-      <span className="flex h-11 shrink-0 items-center gap-1 px-2 text-xs font-medium text-accent" title="Есть в библиотеке">
-        <Icon name="check" size={16} stroke={3} />
-        есть
-      </span>
-    );
-  if (downloading)
-    return (
-      <span className="flex h-11 shrink-0 items-center gap-1.5 px-2 text-xs text-info" title="Скачивается">
-        <Spinner size={14} />
-        качается
-      </span>
-    );
-  return <IconButton icon="download" label="Скачать трек" onClick={onDownload} busy={busy} className="text-muted hover:text-fg" />;
-}
-
 /** What the page player needs to know about a catalog track. */
 export function listenTrack(t: TrackOut & { nd_album_id?: string | null; nd_artist_id?: string | null; nd_artist_ids?: (string | null)[]; page_url?: string | null }): ListenTrack {
   // every credited artist with the page it opens, as a track's row has them: the catalog's, else the library's
@@ -674,7 +642,7 @@ export type ListSort = 'new' | 'old' | 'most' | 'least' | null;
  * way — the most listened to first, then the least, then the list's own order. */
 /** `heads`: the columns a list is sorted by with a click on their names beside those two («Все файлы»: the name,
  * the album, the file) — what the column is called just now, the arrow of its order, and the click. */
-export interface SortHead {
+interface SortHead {
   label?: string;
   mark?: '▲' | '▼' | null;
   title: string;

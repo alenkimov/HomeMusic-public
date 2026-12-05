@@ -1,5 +1,5 @@
 // Reads what the service worker stored on POST /share-target (see public/sw.js — same DB layout).
-export interface SharedPayload {
+interface SharedPayload {
   files: File[];
   title: string;
   text: string;

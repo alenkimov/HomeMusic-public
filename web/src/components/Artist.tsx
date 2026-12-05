@@ -6,7 +6,7 @@ import { Cover, IconButton, cx } from './ui';
 /** An artist the way every view of one draws them, whatever they came as (the catalog's, the library's, a credit of a
  * track). The views: the head of their page (`ArtistBanner`, pages/Artist.tsx); `ArtistCard` — the round photo over
  * the name, for shelves and pickers; `ArtistRow` — a round 48 px photo beside the name, for lists. */
-export interface ArtistLook {
+interface ArtistLook {
   name: string;
   /** their page; none: not a link */
   to?: string | null;

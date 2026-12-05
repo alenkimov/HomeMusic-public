@@ -337,19 +337,6 @@ async def put(s: AsyncSession, track_id: int, path: Path, *, user_id: int | None
     return await files.replace_main(s, track_id, path, spec, why=why, user_id=user_id, expected_file_uid=expected_file_uid)
 
 
-async def likeness_to(s: AsyncSession, track_id: int, path: Path) -> float | None:
-    """How alike a file sounds to the one the track has, 0…1 (None: it could not be told)."""
-    old = (await s.execute(select(TrackFile).where(TrackFile.track_id == track_id, TrackFile.main)
-                           .options(undefer(TrackFile.chroma)))).scalar_one_or_none()
-    if old is None:
-        return None
-    mine = await _main_picture(s, old)
-    got = await acoustic.of_file(path)
-    if not mine or not got:
-        return None
-    return round(await asyncio.to_thread(acoustic.likeness, got[0], mine), 3)
-
-
 async def take_picked(s: AsyncSession, user_id: int, track: Track, path: Path, *, codec: str | None, bitrate_kbps: int | None,
                       provider: str | None, source_url: str | None, duration_s: float | None, likeness: float | None,
                       expected_file_uid: str) -> Upgrade:

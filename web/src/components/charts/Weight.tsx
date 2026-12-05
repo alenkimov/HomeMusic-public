@@ -19,7 +19,7 @@ export function WeightCell({ s, max, children }: { s: number | null | undefined;
   );
 }
 
-export interface DivergingRow {
+interface DivergingRow {
   id: string;
   label: ReactNode;
   value: number;

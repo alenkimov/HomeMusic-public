@@ -1,5 +1,5 @@
 import { Link } from '../lib/router';
-import { useActiveDownloads } from '../lib/notify';
+import { useActiveDownloads } from '../lib/activeDownloads';
 import { useVersion } from '../lib/version';
 import { Icon, type IconName } from './Icon';
 import { cx } from './ui';

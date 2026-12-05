@@ -51,7 +51,7 @@ import { attempt, confirmDialog, toast } from '../lib/ui';
  * step — «Качество звука» (`pages/Quality.tsx`) — settles by the sound whether the record is its own. Nothing here
  * is about how good the files sound either: that is the second step too. */
 
-export const AUDIO_ACCEPT = 'audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav';
+const AUDIO_ACCEPT = 'audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav';
 const MAX_SIZE = 500 * 1024 * 1024;
 const AUDIO_EXT = /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav)$/i;
 const CHUNK = 20; // files brought in by one request: the page says how far it has got

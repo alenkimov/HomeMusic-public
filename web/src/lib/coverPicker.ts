@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { EditedTrack } from './trackEdit';
 
-export type AlbumArtwork = {
+type AlbumArtwork = {
   albumId?: number | null;
   catalogRef?: string;
   title: string;
@@ -33,4 +33,3 @@ export const openAlbumArtwork = (album: AlbumArtwork, view: Window['view'] = 'la
 export const canEditAlbumArtwork = (album: AlbumArtwork) => album.albumId != null || !!album.catalogRef;
 export const searchArtwork = (target: Target) => set({ target, view: 'search' });
 export const editArtwork = (target: Target) => set({ target, view: 'edit' });
-export type ArtworkTarget = Target;

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { fmtNum } from '../../lib/format';
 
-export interface Share {
+interface Share {
   id: string;
   label: ReactNode;
   value: number;

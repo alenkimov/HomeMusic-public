@@ -8,7 +8,7 @@ import { hubFetch, onHubBack } from './reach';
  * (`POST /api/plays/events`); a batch that didn't get through waits in local storage and goes with the next one
  * (each event has its own id, so a batch sent twice is stored once). */
 
-export type PlayTarget = Partial<FavoriteTarget>;
+type PlayTarget = Partial<FavoriteTarget>;
 
 const KEY = 'hm-play-events';
 const EVENT_KEY = 'hm-play-event:';
@@ -100,7 +100,7 @@ const SCREEN_ORIGINS = new Set(['album', 'artist', 'playlist', 'liked', 'search'
 
 /** Where a list of `context` was launched, when the caller doesn't say: a tap on a mix's track (its «Слушать всё»
  * says `mix_page` itself), a wave's queue, the screen of the list. */
-export function launchOrigin(context: string): LaunchOrigin | null {
+function launchOrigin(context: string): LaunchOrigin | null {
   if (context.startsWith('mix:')) return 'mix_page_track';
   if (context.startsWith('wave:')) return 'wave';
   return SCREEN_ORIGINS.has(context) ? context : null;

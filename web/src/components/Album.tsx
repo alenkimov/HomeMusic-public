@@ -13,7 +13,7 @@ import { TidyMark } from './TidyMark';
 /** An album the way every view of it draws one, whatever it came as (the catalog's, the library's, a part of
  * «Объединение альбомов»). The four views: `AlbumHero` — the head of a page; `AlbumCard` — a cover over its name,
  * for grids and shelves; `AlbumRow` — a 48 px cover beside its name, for lists; `AlbumLink` — its name as a link. */
-export interface AlbumLook {
+interface AlbumLook {
   title: string;
   /** its page; none: not a link */
   to?: string | null;
@@ -25,10 +25,10 @@ export interface AlbumLook {
 }
 
 /** the menu of a right click, a held finger or ⋯ */
-export type AlbumMenuRender = (at: MenuAt | null, onClose: () => void) => ReactNode;
+type AlbumMenuRender = (at: MenuAt | null, onClose: () => void) => ReactNode;
 
 /** The line under an album's name, the same everywhere: type · artist · year (no artist on that artist's own page). */
-export function albumLine(a: AlbumLook, showArtist = true): string {
+function albumLine(a: AlbumLook, showArtist = true): string {
   return [recordTypeLabel(a.type) || 'Альбом', showArtist ? a.artist : null, a.year].filter(Boolean).join(' · ');
 }
 

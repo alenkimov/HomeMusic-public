@@ -41,7 +41,7 @@ export const VERTEX_SHADER = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.
 
 const smooth = (x: number, target: number, rate: number, dt: number) => x + (target - x) * (1 - Math.exp(-dt * rate));
 
-export interface GlowInput {
+interface GlowInput {
   playing: boolean;
   /** instantaneous RMS 0..1 from the analyser (0 when there is none) */
   rms: number;
@@ -104,7 +104,7 @@ function rgb2hs(r: number, g: number, b: number): { h: number; s: number; v: num
 /** Three vivid colors from pixels (RGBA bytes of a small image): the strongest hues by saturation × brightness, at
  * least ~40° apart; the saturation and lightness are pulled up so a dull cover doesn't make a muddy blob. A cover with
  * almost no color gives null (the defaults stay). */
-export function paletteFromPixels(px: ArrayLike<number>): [RGB, RGB, RGB] | null {
+function paletteFromPixels(px: ArrayLike<number>): [RGB, RGB, RGB] | null {
   const BINS = 12;
   const weight = new Array<number>(BINS).fill(0);
   let total = 0;

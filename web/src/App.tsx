@@ -28,7 +28,7 @@ import { refreshLoadedTags, resetTags } from './lib/tags';
 import { resetPlayCounts } from './lib/stats';
 import { clearSelection } from './lib/selection';
 import { cancelDragAction } from './lib/dragAction';
-import { startNotificationWatcher, stopNotificationWatcher } from './lib/notify';
+import { startActiveDownloads, stopActiveDownloads } from './lib/activeDownloads';
 import { SessionContext } from './lib/session';
 import { RouteBackground, backgroundRoute, matchPath, navigate, parseHash, useRoute, type Route } from './lib/router';
 import { usePagePull } from './lib/topPull';
@@ -309,12 +309,12 @@ export function App() {
       if (kind === 'imported') refreshLoadedTags();
     });
     hubEvents.start();
-    startNotificationWatcher();
+    startActiveDownloads();
     return () => {
       offGenres();
       offReconnect();
       offLibrary();
-      stopNotificationWatcher();
+      stopActiveDownloads();
       hubEvents.stop();
     };
   }, [me]);

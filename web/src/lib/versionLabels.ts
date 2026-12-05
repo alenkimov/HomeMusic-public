@@ -34,7 +34,7 @@ function setLabels(rows: VersionLabelOut[]) {
 }
 
 /** An exact id takes precedence over other names of the same recording. Titles and artists can be shared by versions. */
-export function versionLabel(track?: VersionIdentity | null): string | undefined {
+function versionLabel(track?: VersionIdentity | null): string | undefined {
   if (!track) return undefined;
   const id = track.library_track_id ?? track.track_id;
   if (id != null && id > 0) return labels.get(`lib:${id}`);

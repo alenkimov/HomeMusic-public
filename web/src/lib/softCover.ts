@@ -44,7 +44,7 @@ function saturate(px: Uint8ClampedArray, amount: number) {
   }
 }
 
-export interface SoftLook {
+interface SoftLook {
   /** the colors a half stronger */
   vivid?: boolean;
 }
@@ -52,7 +52,7 @@ export interface SoftLook {
 const keyOf = (url: string, look: SoftLook) => `${look.vivid ? 'v' : ''}:${url}`;
 
 /** The soft picture of `url` as a data address (null: not readable). */
-export function softCover(url: string, look: SoftLook = {}): Promise<string | null> {
+function softCover(url: string, look: SoftLook = {}): Promise<string | null> {
   const key = keyOf(url, look);
   if (cache.has(key)) return Promise.resolve(cache.get(key) ?? null);
   const pending = waiting.get(key);

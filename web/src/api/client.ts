@@ -276,7 +276,7 @@ export async function request<T>(method: string, path: string, opts: RequestOpts
 const cache = new Map<string, { at: number; data: unknown }>();
 const CACHE_TTL = 3 * 60 * 1000;
 
-export async function cachedGet<T>(path: string, signal?: AbortSignal, fresh = false): Promise<T> {
+async function cachedGet<T>(path: string, signal?: AbortSignal, fresh = false): Promise<T> {
   const session = requestSignal(signal);
   session.throwIfAborted();
   const hit = cache.get(path);
@@ -400,7 +400,7 @@ async function searchLive(q: string, scope: SearchScope, update: (snapshot: Sear
 }
 
 /** multipart POST via XMLHttpRequest to get upload progress (0..1). */
-export function uploadWithProgress<T>(
+function uploadWithProgress<T>(
   url: string,
   form: FormData,
   onProgress?: (fraction: number) => void,

@@ -47,7 +47,7 @@ export function Columns({ children }: { children: ReactNode }) {
   return <div className="grid min-w-0 lg:grid-cols-2">{children}</div>;
 }
 
-export interface Column<T> {
+interface Column<T> {
   label: string;
   cell: (row: T) => ReactNode;
   align?: 'left' | 'right';

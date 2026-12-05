@@ -53,7 +53,7 @@ export interface OverviewRow {
   last_seen_at: string | null;
 }
 
-export interface OverviewOut {
+interface OverviewOut {
   period: Period;
   users: OverviewRow[];
   totals: Record<string, number>;
@@ -196,7 +196,7 @@ export interface TasteTrackRow extends InsightsName {
   facet_id: string | null;
 }
 
-export interface TasteTracksOut {
+interface TasteTracksOut {
   model: TasteModel;
   now: string;
   embedder: EmbedderState;
@@ -335,7 +335,7 @@ export interface MatrixOut {
   offset: number;
 }
 
-export interface MixRow {
+interface MixRow {
   id: number;
   created_at: string;
   closed_at: string | null;
@@ -444,7 +444,7 @@ export interface WaveRow {
   reconstructed: boolean;
 }
 
-export interface WavesOut {
+interface WavesOut {
   total: number;
   offset: number;
   rows: WaveRow[];
@@ -473,7 +473,7 @@ export interface WaveOut extends WaveRow {
   events: Array<{ ts: string; kind: string; track: InsightsName; position_s: number | null; client: string | null }>;
 }
 
-export interface Range {
+interface Range {
   from?: string;
   to?: string;
 }

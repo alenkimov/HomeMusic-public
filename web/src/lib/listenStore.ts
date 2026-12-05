@@ -6,7 +6,7 @@ import type { RemoteQueueEntry } from './manualQueue';
  * thread, and past localStorage's few megabytes it was not kept at all. Written when the queue changes, not with
  * the position (that is a small record of its own, which names the queue it goes with by `id`). */
 
-export interface SavedQueue {
+interface SavedQueue {
   /** the session record says which queue it was saved with: a queue whose writing did not finish is not used */
   id: string;
   queue: ListenTrack[];

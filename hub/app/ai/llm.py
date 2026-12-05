@@ -10,7 +10,6 @@ the same way as in `app.net` and tests can mock the endpoint with respx.
 
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import time
@@ -103,12 +102,6 @@ def is_local(base_url: str) -> bool:
 def configured(settings: Settings | None = None) -> bool:
     s = settings or get_settings()
     return bool(s.llm_api_key.strip()) or (bool(s.llm_base_url) and is_local(s.llm_base_url))
-
-
-def image_part(data: bytes, mime: str = "image/png") -> dict:
-    """Chat-completions image content part with the image inlined as base64 (full resolution, no downscaling)."""
-    b64 = base64.b64encode(data).decode("ascii")
-    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
 
 
 def extract_json_object(text: str) -> dict | None:

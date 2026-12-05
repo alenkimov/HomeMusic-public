@@ -41,7 +41,7 @@ export interface LyricsReading {
   ruby?: [string, string | null][][];
 }
 
-export interface LyricsCandidate {
+interface LyricsCandidate {
   source: string;
   source_title: string;
   kind: LyricsKind;
@@ -80,7 +80,7 @@ export function activeLine(lines: readonly LyricsLine[], ms: number): number {
 
 /** Where the singing stops for a while (an intro, a solo): shown as a countdown instead of a line that hangs lit.
  * A line with no end of its own is taken to last as long as its words would take to sing. */
-export const BREAK_MS = 7000;
+const BREAK_MS = 7000;
 
 export function breakAt(lines: readonly LyricsLine[], at: number, ms: number): { left: number } | null {
   const next = lines[at + 1];

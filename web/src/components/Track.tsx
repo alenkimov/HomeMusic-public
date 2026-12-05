@@ -8,7 +8,7 @@ import { Cover, cx } from './ui';
  * the columns, the menu, the swipes). Here: `TrackCell` — the cover beside the name (with its version's mark) and a
  * line; `TrackItem` — a whole row of that, for the places that list tracks of their own: the queue, «История»,
  * «Скрытое», «Качество», the versions, the device a track comes from. */
-export interface TrackLook {
+interface TrackLook {
   title: string;
   artist?: string | null;
   cover?: string | null;

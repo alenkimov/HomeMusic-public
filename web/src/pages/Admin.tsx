@@ -158,7 +158,7 @@ function Tile({ label, value }: { label: string; value: string }) {
 }
 
 /** The latest of the Hub's and the player's last activity. */
-export function lastActivity(u: AdminUserOut): string | null {
+function lastActivity(u: AdminUserOut): string | null {
   const times = [u.last_seen_at, u.player_seen_at].filter((t): t is string => !!t);
   if (!times.length) return null;
   return times.reduce((a, b) => (parseTime(a) > parseTime(b) ? a : b));

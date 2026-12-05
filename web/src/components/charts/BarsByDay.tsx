@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { fmtDay, fmtNum } from '../../lib/format';
 
-export interface Series {
+interface Series {
   id: string;
   label: string;
   color: string;
@@ -69,7 +69,7 @@ export function BarsByDay({ days, series, unit = 'прослушиваний' }:
   );
 }
 
-export function Legend({ series }: { series: Series[] }) {
+function Legend({ series }: { series: Series[] }) {
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1">
       {series.map((s) => (

@@ -126,7 +126,7 @@ export interface Candidate {
 
 /** `nd`: a library-only song; `file`: an exact search file used as a wave seed. */
 export type CatalogSource = 'dz' | 'ym' | 'sp' | 'hm' | 'mb' | 'nd' | 'file';
-export type RecordType = 'album' | 'single' | 'ep' | 'compile';
+type RecordType = 'album' | 'single' | 'ep' | 'compile';
 export type OwnedStatus = 'full' | 'partial' | 'none';
 
 export interface CatalogCorrection {
@@ -159,7 +159,7 @@ export interface CatalogArtist {
   nb_fans?: number | null;
 }
 
-export interface CatalogTrack {
+interface CatalogTrack {
   album_bonus?: boolean;
   verified_audio_ref?: string | null;
   alternate_titles?: string[];
@@ -205,7 +205,7 @@ export interface TrackAudienceRequest {
   title: string;
 }
 
-export interface CatalogAlbum {
+interface CatalogAlbum {
   alternate_titles?: string[];
   ref: string;
   source: CatalogSource;
@@ -1116,15 +1116,6 @@ export interface LikedArtistOut {
   songs: NdSongOut[];
 }
 
-export interface NdHomeOut {
-  recent: NdAlbumOut[];
-  frequent: NdAlbumOut[];
-  newest: NdAlbumOut[];
-  starred: NdAlbumOut[];
-  /** «Радиостанции»: liked artists first */
-  radio: NdArtistOut[];
-}
-
 export type NdAlbumList = 'recent' | 'frequent' | 'newest' | 'starred' | 'alphabeticalByName' | 'alphabeticalByArtist' | 'random';
 
 export interface PlaylistAddIn {
@@ -1464,7 +1455,7 @@ export interface ArtistBriefOut extends ArtistPickOut {
   picture_url?: string | null;
 }
 
-export interface ArtistPickOut {
+interface ArtistPickOut {
   id: number;
   name: string;
 }
@@ -1667,7 +1658,7 @@ export interface DislikeOut {
 
 export type MixMode = 'normal' | 'favorites' | 'discover';
 
-export interface MixTrackOut extends TrackOut {
+interface MixTrackOut extends TrackOut {
   position: number;
   /** the strongest source of the song: favorites, stash, ytm_radio, lastfm_similar… */
   generator: string;
@@ -1942,7 +1933,7 @@ export type TidyProposalSection = 'names' | 'twins' | 'versions' | 'artists' | '
 export type TidyTab = 'artists' | 'albums' | 'tracks' | 'lyrics';
 
 /** What is to be done, within a tab (`kinds.FIXES`): «Названия», «Дубли», «Импорт»… */
-export interface TidyFixOut {
+interface TidyFixOut {
   id: string;
   title: string;
   count: number;
@@ -2039,7 +2030,7 @@ export interface TwinTrack {
 
 /** What joining a twin case does to the library as it is now: each album of the one that goes into the album of
  * that name of the one that stays, each recording of both into one track. */
-export interface TwinCase {
+interface TwinCase {
   albums: { source: TwinAlbum; target: TwinAlbum }[];
   tracks: { gone: TwinTrack; keep: TwinTrack; moves: { liked: boolean; playlists: number; plays: number } }[];
 }

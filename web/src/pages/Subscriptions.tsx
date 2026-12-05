@@ -29,7 +29,7 @@ const KINDS: Array<{ value: Kind; label: string }> = [
 const kindOf = (r: ReleaseOut): Kind => (r.record_type === 'single' || r.record_type === 'ep' ? 'single' : 'album');
 const artistsWord = (n: number) => `${n} ${plural(n, ['исполнитель', 'исполнителя', 'исполнителей'])}`;
 
-export function day(iso: string): string {
+function day(iso: string): string {
   const d = new Date(`${iso}T00:00:00`);
   const days = Math.round((Date.now() - d.getTime()) / 86400000);
   if (days <= 0) return 'сегодня';

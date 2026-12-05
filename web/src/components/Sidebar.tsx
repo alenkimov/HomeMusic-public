@@ -6,7 +6,7 @@ import type { NdSongOut } from '../api/types';
 import { useHubEvent } from '../lib/events';
 import { tracksWord } from '../lib/format';
 import { useAsync, useCoalesced } from '../lib/hooks';
-import { useActiveDownloads } from '../lib/notify';
+import { useActiveDownloads } from '../lib/activeDownloads';
 import { useUnseenReleases } from '../lib/releases';
 import { AUTO_PLAYLISTS } from '../lib/stats';
 import { SELECTIONS_EVENT } from '../lib/tags';

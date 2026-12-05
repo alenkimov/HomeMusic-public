@@ -41,7 +41,7 @@ import { setDeviceLyrics } from './trackLyrics';
  * under the very address the player asks it by: the service worker keeps the answer (`/api/lyrics`), so the text
  * shows offline. The tracks kept before that are given theirs by the next `syncKept`. */
 
-export interface KeptTrack {
+interface KeptTrack {
   /** the key it is kept under (`keptKey`): `lib:<id>` of a library track, else its ref */
   ref: string;
   info: ListenOut;
@@ -58,7 +58,7 @@ export interface KeptTrack {
   /** its translation as the player asks for it (`translationKey`) */
   translation?: { key: string; value: LyricsTranslation } | null;
 }
-export interface KeptList {
+interface KeptList {
   key: string; // "playlist:12", "liked", "foryou:mix"
   title: string;
   to: string; // its page
@@ -76,7 +76,7 @@ const audioKey = (ref: string) => new URL(listenStreamUrl(ref, AS_IT_IS), window
 
 /** The key a track is kept under: the Hub's track (`lib:<id>`) — it stays when the list's `ref` of it changes — else
  * its ref (a catalog's record, an upload, a file of the device). The Hub plays `lib:<id>` as its main file. */
-export function keptKey(t: { ref: string; library_track_id?: number | null }): string {
+function keptKey(t: { ref: string; library_track_id?: number | null }): string {
   return t.library_track_id && !t.ref.startsWith('file:') && !t.ref.startsWith('up:') ? `lib:${t.library_track_id}` : t.ref;
 }
 
@@ -296,7 +296,7 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
   void reconcile().catch(() => undefined);
 });
 
-export interface DeviceRoom {
+interface DeviceRoom {
   /** bytes this site takes on the device, and the most the browser gives it */
   usage: number | null;
   quota: number | null;
@@ -565,7 +565,7 @@ export const isKeptRef = (ref: string): boolean => !!keptOf(ref);
 export const keptInfo = (ref: string): ListenOut | null => keptOf(ref)?.info ?? null;
 // --- for the screen -----------------------------------------------------------------------------------------
 
-export interface ListState {
+interface ListState {
   kept: boolean;
   total: number;
   done: number;

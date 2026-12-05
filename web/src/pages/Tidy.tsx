@@ -491,7 +491,7 @@ function subjectLink(p: TidyProposalOut): string | null {
 const WHAT: Record<TidyProposalOut['subject_type'], string> = { track: 'Трек', album: 'Альбом', artist: 'Исполнитель', release: 'Релиз' };
 
 /** The subject as the proposal names it: its picture, what it is and whose; then «было → станет» in the kind's words. */
-export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
+function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   p: TidyProposalOut; busy: boolean; onDecide: (what: TidyDecision, skip?: string[]) => void; journal?: boolean;
   /** the one a mark on a page led to */
   lit?: boolean;

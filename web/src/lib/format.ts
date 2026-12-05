@@ -44,10 +44,6 @@ export function fmtAdded(iso?: string | null): string {
   return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }).replace(' г.', '');
 }
 
-export function todayRu(): string {
-  return new Date().toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
-}
-
 export function fmtWhen(iso?: string | null): string {
   if (!iso) return '';
   const d = parseTime(iso);
@@ -197,10 +193,6 @@ export function inputKindLabel(kind: string): string {
     default:
       return kind;
   }
-}
-
-export function stripExt(name: string): string {
-  return name.replace(/\.[a-z0-9]{2,5}$/i, '');
 }
 
 export function toIntOrNull(v: string): number | null {

@@ -96,9 +96,9 @@ export function creditedOf(t: Pick<ListenTrack, 'artist' | 'artist_ref' | 'artis
 export type RepeatMode = 'off' | 'all' | 'one';
 
 /** resolving: the Hub is picking/opening the file; loading: buffering after a seek or a stall. */
-export type ListenPhase = 'resolving' | 'loading' | 'playing' | 'paused' | 'ended' | 'error';
+type ListenPhase = 'resolving' | 'loading' | 'playing' | 'paused' | 'ended' | 'error';
 
-export interface ListenState {
+interface ListenState {
   track: ListenTrack | null;
   pending: { track: ListenTrack; context: string } | null;
   /** the list the track was started from (album, search results); `index` is the track's place in it */
@@ -1391,7 +1391,7 @@ async function restoreSaved(account: number) {
 
 const onWave = () => state.context.startsWith('wave:');
 
-export function shuffled<T>(list: readonly T[]): T[] {
+function shuffled<T>(list: readonly T[]): T[] {
   const out = [...list];
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -1412,7 +1412,7 @@ function setModes(patch: Partial<Pick<ListenState, 'shuffle' | 'repeat'>>) {
 
 /** On: the tracks after the current one go in random order; off: back to the list's own order (a smart shuffle ends:
  * its recommendations leave the queue). */
-export function setShuffle(on: boolean) {
+function setShuffle(on: boolean) {
   const wasSmart = state.smart;
   if (!on) smartChosen = false;
   setModes({ shuffle: on });
@@ -1471,7 +1471,7 @@ export function cyclePageShuffle(canSmart: boolean) {
 }
 
 /** The smart shuffle's own calls (`lib/smartShuffle.ts` registers them). */
-export interface SmartHooks {
+interface SmartHooks {
   /** Capture the screen now, switching smart sessions only when the new list plays. */
   prepareList(context: string): () => void;
   /** the playing list can have a smart shuffle (and the setting is on) */

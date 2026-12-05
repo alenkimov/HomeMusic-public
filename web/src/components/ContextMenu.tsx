@@ -32,7 +32,7 @@ export interface MenuItemSpec {
 export type MenuEntry = MenuItemSpec | 'sep' | null | false | undefined | '' | 0;
 
 /** What the menu is of: the head of the sheet on a phone (a computer's menu has none — it opens at the thing). */
-export interface MenuHead {
+interface MenuHead {
   title: string;
   sub?: string;
   cover?: ReactNode;

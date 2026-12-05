@@ -18,7 +18,7 @@ export function codeShares(map: Record<string, number>, label: (code: string) =>
 }
 
 /** «Своя 5 · по треку 4» */
-export const codeLine = (map: Record<string, number>, label: (code: string) => string) =>
+const codeLine = (map: Record<string, number>, label: (code: string) => string) =>
   Object.entries(map).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${label(k)} ${v}`).join(' · ') || '—';
 
 export function ListeningTab({ userId }: { userId: number }) {

@@ -20,7 +20,7 @@ function setScrubAt(v: number | null) {
 /** Where the handle is being dragged to, in seconds (null: it is not dragged): the open text goes there with it. */
 export const useScrubAt = (): number | null => useSyncExternalStore(subscribe, () => scrubAt);
 
-export interface Seek {
+interface Seek {
   /** the position to show: where the handle is while it is dragged, else where the track is */
   shownPos: number;
   /** seconds the listener aims at — dragging, or a mouse over the bar; null: neither */

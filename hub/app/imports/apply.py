@@ -278,12 +278,6 @@ async def _song_ids(s: AsyncSession, items: list[ImportItem]) -> dict[int, str]:
     return {i.id: songs[i.track_id] for i in items if i.track_id in songs}
 
 
-def playlist_order(items: list[ImportItem], songs: dict[int, str]) -> list[str]:
-    """Songs of a playlist in the service's order: what the library has, without the rest."""
-    return [songs[i.id] for i in sorted(items, key=lambda i: i.position)
-            if i.id in songs and i.status not in ("skipped",)]
-
-
 def like_order(items: list[ImportItem], songs: dict[int, str]) -> list[str]:
     """Liked songs from the oldest like to the newest (the service lists the newest first), each once."""
     out: dict[str, None] = {}

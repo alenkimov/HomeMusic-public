@@ -94,7 +94,7 @@ let listPage: Page | null = null;
 let generation = 0;
 const RETRY_MS = 4000;
 
-export const labelOf = (context: string, title: string | null) =>
+const labelOf = (context: string, title: string | null) =>
   context === 'liked' ? 'Рекомендация на основе любимых песен' : title ? `Рекомендация на основе «${title}»` : 'Рекомендация на основе плейлиста';
 
 const asTrack = (r: SmartRecOut, s: Session): ListenTrack => ({

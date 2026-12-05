@@ -25,7 +25,7 @@ const fileTrack = (c: Candidate): ListenTrack => ({
 });
 
 /** Plays the files of one search from `c` on. */
-export function listenFiles(list: readonly Candidate[], c: Candidate) {
+function listenFiles(list: readonly Candidate[], c: Candidate) {
   const tracks = list.map(fileTrack);
   const i = Math.max(0, list.indexOf(c));
   listen(tracks[i], tracks);

@@ -11,7 +11,7 @@ import { cx } from './ui';
  * (it leads to the album), the marks of the wave and of a recommendation, every credited artist with their page. */
 
 /** What tells the playing track's version: the file the player found (`info`) over the queue's word of it. */
-export function playingIdentity(track: ListenTrack, info: ListenOut | null | undefined): VersionIdentity {
+function playingIdentity(track: ListenTrack, info: ListenOut | null | undefined): VersionIdentity {
   return {
     ...track,
     ref: track.ref,
