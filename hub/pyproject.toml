@@ -5,10 +5,13 @@ description = "HomeMusic Hub: catalog, downloaders, uploads, tagging and AI assi
 requires-python = ">=3.12"
 dependencies = [
     "fastapi==0.145.0",
+    "pydantic==2.13.5",
+    "starlette>=1.8",
     "uvicorn[standard]==0.54.0",
     "pydantic-settings==2.16.0",
     "pyyaml>=6.0.2",
     "sqlalchemy[asyncio]==2.1.5",
+    "greenlet>=3.5",  # `app.db`: the session runs sync work through it
     "psycopg[binary]>=3.3,<4",
     "alembic==1.20.0",
     "httpx[http2,socks]==0.28.1",
@@ -27,9 +30,12 @@ dependencies = [
     "pykakasi>=2.3.0",
     "pypinyin>=0.55.0",
     "aiogram>=3.13,<4",
+    "aiohttp-socks>=0.10",  # aiogram through a proxy (`app.telegram`)
     "spotapi==2.1.3",
     # SOCKS proxies for `requests` (the Spotify session, yt-dlp): `app.outbound`
     "pysocks>=1.7.1",
+    "requests>=2.34",  # the Spotify session and yt-dlp go through `requests` (`app.outbound`)
+    "protobuf>=3.20",  # `app/catalog/*_pb2.py`
     "librespot @ git+https://github.com/Googolplexed0/librespot-python.git@01abfc8ad012dbc40e90417e640faaf271ea2f98",
 ]
 
@@ -40,7 +46,22 @@ dev = [
     "pytest-xdist>=3.8",
     "respx>=0.22",
     "ruff>=0.13",
+    # `scripts/verify.sh`: pinned, so its counts move with the code, not with a new release of a tool
+    "ty==1.2.0",
+    "deptry==0.25.1",
+    "vulture==2.16",
 ]
+
+[tool.deptry]
+extend_exclude = ["tests"]
+
+[tool.deptry.per_rule_ignores]
+# used without an import: the server runs the app (`uvicorn app.main:app`), FastAPI reads forms with multipart,
+# yt-dlp loads its plugins itself, `requests` and httpx reach SOCKS proxies through pysocks, aiogram through aiohttp-socks
+DEP002 = ["uvicorn", "python-multipart", "yt-dlp-ejs", "bgutil-ytdlp-pot-provider", "pysocks", "aiohttp-socks"]
+
+[tool.ty.environment]
+python = ".venv"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

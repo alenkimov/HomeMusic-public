@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Nothing goes out unverified: scripts/verify.sh (its last line says VERIFIED or NOT VERIFIED).
+exec "$(git rev-parse --show-toplevel)/scripts/verify.sh"

@@ -1,0 +1,19 @@
+{
+  "py.suppressions": 51,
+  "py.any": 783,
+  "py.cast": 3,
+  "py.broad_except": 292,
+  "py.silent_except": 59,
+  "py.sql_text": 45,
+  "py.local_imports": 977,
+  "py.cycle_modules": 82,
+  "big.excess_lines": 9924,
+  "ts.suppressions": 15,
+  "ts.any": 5,
+  "ts.empty_catch": 50,
+  "hub.ruff": 187,
+  "hub.ty": 1467,
+  "embedder.ruff": 0,
+  "embedder.ty": 15,
+  "web.oxlint": 132
+}

@@ -63,18 +63,11 @@ def clean_token(value: str) -> str:
 
 
 def _proxy() -> str | None:
-    """The proxy set for Telegram (`app.outbound`; needs `aiohttp-socks`)."""
+    """The proxy set for Telegram (`app.outbound`): aiogram goes through it with `aiohttp-socks`."""
     from app.outbound import proxy_url
 
     _, url = proxy_url("telegram")
-    if not url:
-        return None
-    try:
-        import aiohttp_socks  # noqa: F401
-    except ImportError:
-        log.warning("telegram: a proxy is set for %s but aiohttp-socks is not installed — going direct", HOST)
-        return None
-    return url
+    return url or None
 
 
 def make_bot(token: str, wait_s: float = 30) -> Bot:
