@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AlternateNameOut } from '../api/types';
+import { isCommittedEnter } from '../lib/keys';
 import { Icon } from './Icon';
 import { MainStar } from './MainStar';
 import { Button, cx } from './ui';
@@ -57,7 +58,7 @@ export function OtherTitles({ subject, main, names, readOnly, busy, maxLength, o
         <div className="flex gap-2 pt-1">
           <input className="input min-w-0 flex-1" placeholder="Ещё название" aria-label="Ещё название"
             value={name} onChange={(e) => setName(e.target.value)} maxLength={maxLength} autoComplete="off"
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void add(); } }} />
+            onKeyDown={(e) => { if (isCommittedEnter(e)) { e.preventDefault(); void add(); } }} />
           <Button small busy={adding} disabled={busy || !name.trim()} onClick={() => void add()}>Добавить</Button>
         </div>
       )}

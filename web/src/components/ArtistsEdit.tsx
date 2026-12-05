@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, invalidateCache } from '../api/client';
 import type { ArtistPick } from '../api/types';
 import { useAsync, useDebounced } from '../lib/hooks';
+import { isCommittedEnter } from '../lib/keys';
 import { EDITED_EVENT } from '../lib/trackEdit';
 import { attempt, toast } from '../lib/ui';
 import { Icon } from './Icon';
@@ -94,7 +95,7 @@ function Find({ onPick, taken, placeholder }: { onPick: (a: ArtistPick) => void;
         <span className="sr-only">{placeholder}</span>
         <input className="min-w-0 flex-1 bg-transparent text-[15px] outline-none" placeholder={placeholder} value={q}
           onChange={(e) => setQ(e.target.value)} maxLength={300} autoComplete="off"
-          onKeyDown={(e) => { if (e.key === 'Enter' && asked && !exact && !found.loading) { e.preventDefault(); pick({ name: asked }); } }} />
+          onKeyDown={(e) => { if (isCommittedEnter(e) && asked && !exact && !found.loading) { e.preventDefault(); pick({ name: asked }); } }} />
         {found.loading && <Spinner size={16} />}
       </label>
       {asked && q.trim() === asked && !found.loading && (

@@ -8,6 +8,7 @@ import type { VersionOut, VersionsOut } from '../api/types';
 import { fmtDuration } from '../lib/format';
 import { useAsync, useWindowEvent } from '../lib/hooks';
 import { imageUrl } from '../lib/img';
+import { isCommittedEnter } from '../lib/keys';
 import { listen, useListen } from '../lib/listen';
 import { EDITED_EVENT } from '../lib/trackEdit';
 import { attempt, toast } from '../lib/ui';
@@ -143,7 +144,7 @@ function Window({ of }: { of: VersionsOf }) {
                     setWriting(null);
                     if (e.target.value.trim() !== (v.label ?? '')) void run(() => api.versionPatch(v.track_id, { label: e.target.value.trim() }).then(() => api.versions({ track_id: id })));
                   }}
-                  onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                  onKeyDown={(e) => isCommittedEnter(e) && (e.target as HTMLInputElement).blur()}
                 />
               ) : (
                 <button type="button" title="Что это за версия — нажмите, чтобы вписать" onClick={() => setWriting(v.track_id)} className={cx('shrink-0 rounded-full px-2 text-[11px]', v.label ? 'bg-fg/10 text-muted hover:text-fg' : 'border border-dashed border-fg/25 text-dim hover:text-fg')}>

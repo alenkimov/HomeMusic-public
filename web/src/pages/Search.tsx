@@ -13,6 +13,7 @@ import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionT
 import { startDownload } from '../lib/actions';
 import { useHubEvent } from '../lib/events';
 import { useAsync, useDebounced, useRememberScrollX } from '../lib/hooks';
+import { isCommittedEnter } from '../lib/keys';
 import { extendQueue, markQueued, useListen } from '../lib/listen';
 import { PlaylistRow } from '../components/Playlist';
 import { RouteBackground, albumPath, artistPath, enc, navigate } from '../lib/router';
@@ -82,7 +83,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key !== 'Enter') return;
+                if (!isCommittedEnter(e)) return;
                 (e.target as HTMLInputElement).blur();
                 const link = spotifyURL(q);
                 if (link) { navigate(`/open?url=${enc(link)}`); return; }

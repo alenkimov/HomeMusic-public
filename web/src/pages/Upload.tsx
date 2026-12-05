@@ -1,5 +1,6 @@
 import { Chip } from '../components/Chip';
 import { TrackTitle, VersionBadge } from '../components/TrackTitle';
+import { isCommittedEnter } from '../lib/keys';
 import { titleWithVersion, useVersionLabel, type VersionIdentity } from '../lib/versionLabels';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, apiSessionSignal, errorMessage, uploadCoverUrl } from '../api/client';
@@ -1057,7 +1058,7 @@ function AlbumHead({ g, now, confirmed, name, versionTrack, onChoose, shown, can
           const v = field === 'year' ? e.target.value.replace(/\D/g, '').slice(0, 4) : e.target.value.trim();
           if (v !== value) onChoose({ [field]: v && v !== g[field] ? v : undefined });
         }}
-        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+        onKeyDown={(e) => isCommittedEnter(e) && (e.target as HTMLInputElement).blur()}
       />
       {/* what the files say otherwise: offered as the field is typed in */}
       <datalist id={`${g.key}:${field}`}>{variants.filter((v) => v !== value).map((v) => <option key={v} value={v} />)}</datalist>

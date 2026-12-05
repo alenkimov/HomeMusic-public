@@ -5,6 +5,7 @@ import { Icon } from '../components/Icon';
 import { ServiceText } from '../components/ServiceBadge';
 import { Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows } from '../components/ui';
 import { useAsync, useDebounced } from '../lib/hooks';
+import { isCommittedEnter } from '../lib/keys';
 import { RouteBackground, enc, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 
@@ -57,7 +58,7 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
               aria-label="Найти исполнителя"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+              onKeyDown={(e) => isCommittedEnter(e) && (e.target as HTMLInputElement).blur()}
             />
           </div>
         )}

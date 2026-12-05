@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
+import { isCommittedEnter } from '../lib/keys';
 import { Icon } from './Icon';
 
 /** A row the search of a list found: its place in the whole list and, when the words were found in its lyrics,
@@ -69,7 +70,7 @@ export function useSearchField(placeholder: string): { q: string; open: boolean;
         enterKeyHint="search"
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        onKeyDown={(e) => isCommittedEnter(e) && e.currentTarget.blur()}
         placeholder={placeholder}
         aria-label={placeholder}
         className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden"

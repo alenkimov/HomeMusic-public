@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, invalidateCache } from '../api/client';
 import type { AlbumEditOut, AlbumEditTarget } from '../api/types';
 import { useAsync } from '../lib/hooks';
+import { isCommittedEnter } from '../lib/keys';
 import { EDITED_EVENT } from '../lib/trackEdit';
 import { attempt } from '../lib/ui';
 import { AlbumArtists } from './ArtistsEdit';
@@ -168,7 +169,7 @@ function OwnNames({ info, target, onChanged, onSaved, onClose, onArtists }: Vari
               <input className={input} value={drafts[n.id] ?? n.name} maxLength={512} autoComplete="off" disabled={!info.can_edit}
                 onChange={(e) => setDrafts({ ...drafts, [n.id]: e.target.value })}
                 onBlur={() => void putRight(n.id, n.name)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void putRight(n.id, n.name); } }} />
+                onKeyDown={(e) => { if (isCommittedEnter(e)) { e.preventDefault(); void putRight(n.id, n.name); } }} />
             </label>
             {info.can_edit ? (
               <button type="button" disabled={!!busy} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-dim hover:bg-fg/10 hover:text-fg"
@@ -183,7 +184,7 @@ function OwnNames({ info, target, onChanged, onSaved, onClose, onArtists }: Vari
         <div className="flex gap-2">
           <input className="input min-w-0 flex-1" placeholder="Ещё название" aria-label="Ещё название" value={adding} maxLength={512} autoComplete="off"
             onChange={(e) => setAdding(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && adding.trim()) { e.preventDefault(); void run('add', () => api.addAlbumName(target, adding.trim())).then((ok) => ok && setAdding('')); } }} />
+            onKeyDown={(e) => { if (isCommittedEnter(e) && adding.trim()) { e.preventDefault(); void run('add', () => api.addAlbumName(target, adding.trim())).then((ok) => ok && setAdding('')); } }} />
           <Button small busy={busy === 'add'} disabled={!adding.trim() || !!busy}
             onClick={() => void run('add', () => api.addAlbumName(target, adding.trim())).then((ok) => ok && setAdding(''))}>Добавить</Button>
         </div>

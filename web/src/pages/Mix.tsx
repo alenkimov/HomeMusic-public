@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon';
 import { ArtistCard } from '../components/Artist';
 import { Button, ErrorState, PageHeader, SkeletonRows } from '../components/ui';
 import { useAsync, useDebounced } from '../lib/hooks';
+import { isCommittedEnter } from '../lib/keys';
 import { navigate, useRoute } from '../lib/router';
 import { tastePicked } from '../lib/taste';
 import { attempt, toast } from '../lib/ui';
@@ -140,7 +141,7 @@ export function TastePage() {
           aria-label="Найти исполнителя"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          onKeyDown={(e) => isCommittedEnter(e) && (e.target as HTMLInputElement).blur()}
         />
       </div>
       {picked.size > 0 && (

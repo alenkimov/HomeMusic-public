@@ -5,6 +5,7 @@ import type { ArtistCardOut, ArtistFindOut, ArtistOtherIn, ArtistProfileOut } fr
 import { forgetSavedPages, useAsync, useDebounced } from '../lib/hooks';
 import { plural, tracksWord } from '../lib/format';
 import { imageUrl } from '../lib/img';
+import { isCommittedEnter } from '../lib/keys';
 import { Link, artistPath } from '../lib/router';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
@@ -304,7 +305,7 @@ function AddField({ card, onMerge, onProject, onName, onNavigate }: {
         placeholder="Имя, другое написание или проект"
         value={text}
         onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && typed && !known && void onName(typed).then(done)}
+        onKeyDown={(e) => isCommittedEnter(e) && typed && !known && void onName(typed).then(done)}
         maxLength={300}
         autoComplete="off"
       />
