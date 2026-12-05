@@ -132,6 +132,7 @@ async def test_search_adds_the_catalog_after_the_library(env):
 async def test_a_catalog_song_shows_plays_and_is_kept(env, monkeypatch):
     from app import listen
     from app.db import session_scope
+    from app.listen import state
     from app.models.downloads import DownloadBatch
     from app.models.playlists import Playlist
     from app.models.system import Job
@@ -150,7 +151,7 @@ async def test_a_catalog_song_shows_plays_and_is_kept(env, monkeypatch):
         async def body():
             yield b"mp3"
 
-        return listen.Media(choice=SimpleNamespace(kind="full"), body=body(), status=206, media_type="audio/mpeg",
+        return state.Media(choice=SimpleNamespace(kind="full"), body=body(), status=206, media_type="audio/mpeg",
                             headers={"content-range": "bytes 0-2/3"})
 
     monkeypatch.setattr(listen, "open_media", open_media)

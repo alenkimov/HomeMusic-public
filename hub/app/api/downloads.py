@@ -37,6 +37,7 @@ from app.library.files import main_of
 from app.library.importer import cleanup_dir
 from app.library.owned import ACTIVE_STATUSES, ORIGINS, find_owned, quiet
 from app.library.tracks import has_file
+from app.listen import copies, state
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.downloads import DownloadBatch, DownloadItem
@@ -112,13 +113,13 @@ async def create_batch(
     track_refs = [r for r in track_refs if r not in joined]
     items = list(body.items)
     # a provider's file listened to in the player (Files tab of the search): the file itself, as if picked there
-    for ref in [r for r in track_refs if listen.is_file_ref(r)]:
+    for ref in [r for r in track_refs if state.is_file_ref(r)]:
         c = await listen.file_candidate(ref)
         if c is None:
             raise HTTPException(404, "Файл не найден: повторите поиск")
         items.append(DownloadTrackIn(artist=c.artist, title=c.title, duration_s=c.duration_s, explicit=c.explicit,
                                      candidate=c))
-    track_refs = [r for r in track_refs if not listen.is_file_ref(r)]
+    track_refs = [r for r in track_refs if not state.is_file_ref(r)]
     batch = DownloadBatch(user_id=user.id, origin=origin, title=title or body.new_playlist_name,
                           target_playlist_id=playlist_id)
     s.add(batch)
@@ -265,7 +266,7 @@ async def _own_item(s: AsyncSession, user: User, item_id: int) -> DownloadItem:
 async def get_item(item_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     item = await _own_item(s, user, item_id)
     out = item_out(item, detail=True, links=(await item_links(s, [item]))[item.id])
-    await listen.remember_files([*(out.candidates or []), *([out.chosen] if out.chosen else [])])
+    await state.remember_files([*(out.candidates or []), *([out.chosen] if out.chosen else [])])
     return out
 
 
@@ -311,7 +312,7 @@ async def check_link(item_id: int, body: DownloadLinkIn, user: User = Depends(cu
     item = await _own_item(s, user, item_id)
     q = TrackQuery(**item.query_json["query"])
     candidate = await candidate_from_url(body.url, q)
-    await listen.remember_files([candidate])
+    await state.remember_files([candidate])
     return candidate
 
 
@@ -325,7 +326,7 @@ async def _selected_candidate(item: DownloadItem, body: RetryIn) -> Candidate | 
         for data in item.candidates_json or []:
             if file_ref(data["provider"], data["provider_id"]) == body.candidate_ref:
                 return Candidate(**data)
-        if listen.is_file_ref(body.candidate_ref) and (candidate := await listen.file_candidate(body.candidate_ref)):
+        if state.is_file_ref(body.candidate_ref) and (candidate := await listen.file_candidate(body.candidate_ref)):
             return candidate
         raise HTTPException(404, "Файл не найден: повторите поиск или проверку ссылки")
     if body.url:
@@ -339,9 +340,9 @@ async def prepared(item_id: int, ref: str | None = Query(default=None, max_lengt
                    user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     item = await _own_item(s, user, item_id)
     refs = [file_ref(c["provider"], c["provider_id"]) for c in item.candidates_json or []]
-    if ref and listen.is_file_ref(ref):
+    if ref and state.is_file_ref(ref):
         refs.append(ref)
-    return [key for key in dict.fromkeys(refs) if listen.prepared_file(key)]
+    return [key for key in dict.fromkeys(refs) if copies.prepared_file(key)]
 
 
 @router.post("/items/{item_id}/prepare", response_model=str)
@@ -354,8 +355,8 @@ async def prepare(item_id: int, body: RetryIn, user: User = Depends(current_user
     # Release the database transaction while waiting for the source.
     await s.commit()
     try:
-        await listen.prepare_file(candidate)
-    except listen.ListenError as e:
+        await copies.prepare_file(candidate)
+    except state.ListenError as e:
         raise HTTPException(e.status, str(e)) from e
     return file_ref(candidate.provider, candidate.provider_id)
 
@@ -389,7 +390,7 @@ async def retry(item_id: int, body: RetryIn, user: User = Depends(current_user),
             root = get_settings().staging_dir
             root.mkdir(parents=True, exist_ok=True)
             folder = Path(mkdtemp(prefix="attach-", dir=root))
-            path = await listen.stage_prepared_file(ref, folder)
+            path = await copies.stage_prepared_file(ref, folder)
             payload["prepared_file"] = path.relative_to(root).as_posix()
             query["attachment_file"] = payload["prepared_file"]
             claim = await s.execute(update(DownloadItem).where(DownloadItem.id == item.id, DownloadItem.status == status)
@@ -406,7 +407,7 @@ async def retry(item_id: int, body: RetryIn, user: User = Depends(current_user),
     except BaseException as e:
         if folder is not None:
             cleanup_dir(folder)
-        if isinstance(e, listen.ListenError):
+        if isinstance(e, state.ListenError):
             raise HTTPException(e.status, str(e)) from e
         raise
     notify()

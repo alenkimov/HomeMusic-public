@@ -100,7 +100,7 @@ with its stack (`app/watchdog.py`): the first thing to look at when the Hub «fr
 
 ## Listening
 
-`GET /api/listen?ref=` picks what plays (`app/listen.py`): the library's file; else a file of the sources, found as
+`GET /api/listen?ref=` picks what plays (`app/listen/`): the library's file; else a file of the sources, found as
 a download would find it and streamed through the Hub while it is fetched; the pick is remembered, and the file is
 kept on the server 30 days / 30 GB (`stream.json` next to it, so the other process and a restart find it). The
 audio is sent by **Caddy**, not by Python: the Hub checks who asks and answers with the file's place only

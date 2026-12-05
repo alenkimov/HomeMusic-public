@@ -41,6 +41,7 @@ from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, staging_dir_for
 from app.library.layout import library_abs
 from app.library.tracks import by_ref
+from app.listen import ahead, copies, state
 from app.models.accounts import User
 from app.models.library import Track
 from app.providers.base import Candidate, TrackQuery, file_ref
@@ -156,20 +157,20 @@ def _upload_path(user_id: int, track_id: int, ref: str) -> Path | None:
     return get_settings().staging_dir / "uploads" / "file-picker" / str(user_id) / str(track_id) / match[1] if match else None
 
 
-def _prepared_file(user_id: int, track_id: int, ref: str) -> listen.PreparedAudio:
+def _prepared_file(user_id: int, track_id: int, ref: str) -> copies.PreparedAudio:
     if (path := _upload_path(user_id, track_id, ref)) is not None and path.is_file():
-        return listen.PreparedAudio(path, path.suffix)
-    if listen.is_file_ref(ref) and (audio := listen.prepared_file(ref)) is not None:
+        return copies.PreparedAudio(path, path.suffix)
+    if state.is_file_ref(ref) and (audio := copies.prepared_file(ref)) is not None:
         return audio
     raise HTTPException(410, "Временной копии нет. Подготовьте файл заново.")
 
 
-async def _audio_file(audio: listen.PreparedAudio, start: float | None, end: float | None) -> FileResponse:
+async def _audio_file(audio: copies.PreparedAudio, start: float | None, end: float | None) -> FileResponse:
     headers = {"Cache-Control": "no-store"}
     if not audio.path.is_file():
         raise HTTPException(404, "Файла нет")
     if start is None and end is None:
-        return FileResponse(audio.path, media_type=listen.local_media_type(Path("audio" + audio.suffix)), headers=headers)
+        return FileResponse(audio.path, media_type=ahead.local_media_type(Path("audio" + audio.suffix)), headers=headers)
     if (start is None or end is None or not math.isfinite(start) or not math.isfinite(end)
             or not 0 <= start < end or end - start > acoustic.WHOLE_S + 2):
         raise HTTPException(400, "Неверные границы отрывка")
@@ -196,7 +197,7 @@ async def track_audio(track_id: int, start: float | None = None, end: float | No
         raise HTTPException(404, "Файл трека изменился")
     path = library_abs(file.path)
     await s.commit()
-    return await _audio_file(listen.PreparedAudio(path, path.suffix), start, end)
+    return await _audio_file(copies.PreparedAudio(path, path.suffix), start, end)
 
 
 @router.get("/{track_id}/picked/audio", response_class=FileResponse)
@@ -206,7 +207,7 @@ async def picked_audio(track_id: int, ref: str, start: float | None = None, end:
 
 
 async def _candidate(ref: str) -> Candidate:
-    candidate = await listen.file_candidate(ref) if listen.is_file_ref(ref) else None
+    candidate = await listen.file_candidate(ref) if state.is_file_ref(ref) else None
     if candidate is None:
         raise HTTPException(404, "Файл не найден: повторите поиск")
     return candidate
@@ -241,8 +242,8 @@ async def prepare(track_id: int, body: PickIn, user: User = Depends(current_user
     else:
         raise HTTPException(400, "Не указан файл")
     try:
-        audio = await listen.prepare_file(cand)
-    except listen.ListenError as exc:
+        audio = await copies.prepare_file(cand)
+    except state.ListenError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
     return _file_out(file_ref(cand.provider, cand.provider_id), cand, await _probe_audio(audio.path))
 
@@ -348,10 +349,10 @@ async def take(track_id: int, body: TakeIn, user: User = Depends(current_user),
                 path = Path(folder) / ("audio" + audio.suffix)
                 await asyncio.to_thread(shutil.copyfile, audio.path, path)
             else:
-                path = await listen.stage_prepared_file(body.ref, Path(folder))
+                path = await copies.stage_prepared_file(body.ref, Path(folder))
         except FileNotFoundError as exc:
             raise HTTPException(410, "Временной копии нет. Загрузите файл ещё раз.") from exc
-        except listen.ListenError as exc:
+        except state.ListenError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         info = await _probe_audio(path)
         fallback_cover = None

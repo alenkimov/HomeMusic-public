@@ -5,7 +5,7 @@ Every call goes on to Navidrome as it came, with the app's own sign-in, and its 
 are the Hub's own:
 - `search3` / `search2`: after the library's songs come the catalog's ones the library has not got — and, in
   `search3`, the catalog's albums and artists;
-- `stream` / `download`, `getSong`, `getCoverArt` of such a song: it plays at once, from the sources (`app/listen.py`);
+- `stream` / `download`, `getSong`, `getCoverArt` of such a song: it plays at once, from the sources (`app/listen/`);
 - `getAlbum`, `getArtist` of the catalog's: the album with its tracks (the ones the library has under Navidrome's
   ids), the artist with the releases;
 - `star` of such a song: it goes to «Любимое» and is downloaded (the way ♥ of the web app does it); of such an
@@ -49,6 +49,7 @@ from app.db import session_scope
 from app.imports import core
 from app.jobs.queue import notify
 from app.library.owned import annotate_albums, annotate_tracks
+from app.listen import state
 from app.models.accounts import ND_USERNAME_KEY, User, nd_username_key
 from app.net import make_client
 from app.security import decrypt
@@ -372,7 +373,7 @@ async def _play(request: Request, ref: str, user: User, fmt: str | None) -> Resp
     rng = request.headers.get("range") or ""
     try:
         m = await listen.open_media(ref, rng or None)
-    except listen.ListenError as e:
+    except state.ListenError as e:
         return _error(fmt, 70, str(e))
     if m.choice.kind == "full" and (not rng or rng.startswith("bytes=0-")):
         await core.listened(user.id, ref)  # a track of an economy import is downloaded once listened to

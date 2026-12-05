@@ -22,6 +22,9 @@ from app.imports import core
 from app.library.files import main_of
 from app.library.owned import file_out
 from app.library.tracks import by_ref
+from app.listen import ahead as listen_ahead
+from app.listen import copies, state
+from app.listen import resolve as listen_resolve
 from app.models.accounts import User
 from app.models.library import TrackFile
 from app.schema import Schema
@@ -37,14 +40,14 @@ async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant:
     "whole" for the track that plays next, "head" for the ones after it (their start only). `cant`, `can`: as of the
     stream — the next track in a format the player cannot play gets its copy now."""
     try:
-        c = await listen.choose(ref, background=ahead == "head")
-    except listen.ListenError as e:
-        if isinstance(e, listen.RecordingUnavailable):
+        c = await listen_resolve.choose(ref, background=ahead == "head")
+    except state.ListenError as e:
+        if isinstance(e, state.RecordingUnavailable):
             bus.publish(user.id, "recording", {"ref": ref, "unavailable": True})
         raise HTTPException(e.status, str(e)) from e
     bus.publish(user.id, "recording", {"ref": ref, "unavailable": False})
     if ahead:
-        listen.load_ahead(c, whole=ahead == "whole", cant=listen.parse_cant(cant), can=listen.parse_can(can))
+        listen_ahead.load_ahead(c, whole=ahead == "whole", cant=listen.parse_cant(cant), can=listen.parse_can(can))
     cand = c.candidate
     async with session_scope() as s:
         track_id = None
@@ -86,16 +89,16 @@ class ListenStorageOut(Schema):
 @router.get("/storage", response_model=ListenStorageOut)
 async def storage(user: User = Depends(current_user)):
     """The Hub's copies of the tracks listened to (`app.listen`, server copies): what they take and how long they stay."""
-    count, total = await asyncio.to_thread(listen.copies_usage)
-    return ListenStorageOut(count=count, bytes=total, keep_days=listen.LOCAL_KEEP_S // 86400,
-                            limit_bytes=listen.LOCAL_MAX_BYTES)
+    count, total = await asyncio.to_thread(copies.copies_usage)
+    return ListenStorageOut(count=count, bytes=total, keep_days=copies.LOCAL_KEEP_S // 86400,
+                            limit_bytes=copies.LOCAL_MAX_BYTES)
 
 
 @router.post("/prefetch", response_model=ListenPrefetchOut)
 async def prefetch(body: ListenPrefetchIn, user: User = Depends(current_user)):
     """The tracks on the user's screen, top first: the Hub picks their files in the background (replaces the
     previous list)."""
-    return ListenPrefetchOut(queued=listen.prefetch(user.id, body.refs))
+    return ListenPrefetchOut(queued=listen_ahead.prefetch(user.id, body.refs))
 
 
 ACCEL_HEADER = "x-homemusic-accel"  # set by the gateway (gateway/direct/Caddyfile) on what it passes to the Hub
@@ -137,8 +140,8 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
     try:
         m = await listen.open_media(ref, rng or None, ahead=ahead, quality=q, cant=listen.parse_cant(cant),
                                     can=listen.parse_can(can))
-    except listen.ListenError as e:
-        if isinstance(e, listen.RecordingUnavailable):
+    except state.ListenError as e:
+        if isinstance(e, state.RecordingUnavailable):
             bus.publish(user.id, "recording", {"ref": ref, "unavailable": True})
         raise HTTPException(e.status, str(e)) from e
     if m.choice.kind == "full" and not ahead and (not rng or rng.startswith("bytes=0-")):
@@ -151,7 +154,7 @@ async def stream(ref: str, request: Request, q: str | None = None, cant: str | N
     if m.variant:
         variant["X-HomeMusic-Variant"] = m.variant
     if m.path is not None:
-        media_type = m.media_type or listen.local_media_type(m.path)
+        media_type = m.media_type or listen_ahead.local_media_type(m.path)
         if (inner := accel_path(request, m.path)) is not None:
             # the gateway (Caddy) sends the file itself: the Hub has only said which one (`accel_path`)
             return Response(status_code=200, headers={

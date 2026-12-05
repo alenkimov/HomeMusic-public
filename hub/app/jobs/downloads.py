@@ -19,7 +19,6 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import listen
 from app.catalog import artist_page, corrections
 from app.catalog.asking import SourceState
 from app.catalog.identity import edition_version
@@ -55,7 +54,7 @@ from app.library.layout import library_abs, lock_library, same_file
 from app.library.navidrome import admin_client
 from app.library.owned import find_owned, origin, quiet
 from app.library.tracks import has_file
-from app.listen import forget, listened_candidate
+from app.listen import copies, forget, listened_candidate, state
 from app.lyrics.service import enqueue_scan_once
 from app.matching.select import (
     classify,
@@ -602,8 +601,8 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                 path = None
                 if not force and not upgrade_of:
                     try:
-                        path = await listen.stage_playback_file(cand, stage, meta.get("track_ref"))
-                    except listen.ListenError:
+                        path = await copies.stage_playback_file(cand, stage, meta.get("track_ref"))
+                    except state.ListenError:
                         pass  # the copy expired or could not be prepared; the source can still provide a file
                 if path is not None:
                     await update_item(item_id, status="tagging", progress=1)

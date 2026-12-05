@@ -17,10 +17,11 @@ AUDIO = bytes(range(256)) * 1024  # 256 KiB standing in for an MP3
 
 async def test_reset_waits_for_cancelled_resolution_cleanup(monkeypatch):
     from app import listen
+    from app.listen import resolve, state
 
     started, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def resolve(*args, **kwargs):
+    async def stuck(*args, **kwargs):
         started.set()
         try:
             await asyncio.Event().wait()
@@ -28,8 +29,8 @@ async def test_reset_waits_for_cancelled_resolution_cleanup(monkeypatch):
             cleaning.set()
             await release.wait()
 
-    monkeypatch.setattr(listen, "_resolve", resolve)
-    caller = asyncio.create_task(listen.choose("dz:cleanup"))
+    monkeypatch.setattr(resolve, "_resolve", stuck)
+    caller = asyncio.create_task(resolve.choose("dz:cleanup"))
     await asyncio.wait_for(started.wait(), 1)
     reset = asyncio.create_task(listen.reset())
     await asyncio.wait_for(cleaning.wait(), 1)
@@ -38,7 +39,7 @@ async def test_reset_waits_for_cancelled_resolution_cleanup(monkeypatch):
     await asyncio.wait_for(reset, 1)
     with pytest.raises(asyncio.CancelledError):
         await caller
-    assert not listen._inflight
+    assert not state._inflight
 
 
 def ranged(request: httpx.Request, body: bytes = AUDIO) -> httpx.Response:
@@ -160,9 +161,8 @@ async def test_automatic_playback_skips_similar_title_and_conflicting_isrc(env):
 
 
 async def test_slow_listen_releases_auth_connection_before_resolving_and_allows_likes(env, monkeypatch):
-    from app import listen
     from app.db import engine
-    from app.listen import Choice
+    from app.listen.state import Choice
 
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -171,7 +171,7 @@ async def test_slow_listen_releases_auth_connection_before_resolving_and_allows_
         await release.wait()
         return Choice(ref=ref, kind="full", artist="QA", title="Song", duration_s=214)
 
-    monkeypatch.setattr(listen, "choose", choose)
+    monkeypatch.setattr("app.listen.resolve.choose", choose)
     pending = asyncio.create_task(env["client"].get("/api/listen", params={"ref": "dz:100"}))
     try:
         await asyncio.wait_for(entered.wait(), 1)
@@ -204,6 +204,7 @@ async def test_file_that_does_not_open_moves_to_the_next(env):
 
 async def test_a_source_that_returns_no_audio_uses_saved_recording_after_restart(env):
     from app import listen
+    from app.listen import resolve
 
     c, hm, fm = env["client"], env["hm"], env["fm"]
     hm.cands = [cand("1", "https://cdn.test/empty.mp3")]
@@ -212,7 +213,7 @@ async def test_a_source_that_returns_no_audio_uses_saved_recording_after_restart
         return_value=httpx.Response(200, content=b"", headers={"content-type": "audio/mpeg"}))
     result = (await c.get("/api/listen", params={"ref": "dz:100"})).json()
     assert result["provider"] == "hitmoz"
-    if task := listen._source_lookups.get("dz:100"):
+    if task := resolve._source_lookups.get("dz:100"):
         await task
     await listen.reset()
     hm.cands = fm.cands = []
@@ -223,7 +224,7 @@ async def test_a_source_that_returns_no_audio_uses_saved_recording_after_restart
 
 
 def test_saved_sources_require_the_same_edition_and_length():
-    from app.listen import _same_recording
+    from app.listen.resolve import _same_recording
     from app.providers.base import TrackQuery
 
     q = TrackQuery(artist="Кино", title="Группа крови", duration_s=245)
@@ -340,18 +341,18 @@ async def test_imported_track_forgets_the_pick(env):
 async def test_prefetch_picks_and_opens_tracks_on_screen(env):
     import asyncio
 
-    from app import listen
+    from app.listen import state
 
     c, hm = env["client"], env["hm"]
     hm.cands = [cand("1", "https://cdn.test/dead.mp3", bitrate=None), cand("2", "https://cdn.test/good.mp3", bitrate=256)]
     r = await c.post("/api/listen/prefetch", json={"refs": ["dz:100", "dz:100", "bad"]})
     assert r.status_code == 200 and r.json()["queued"] == 2
     for _ in range(200):
-        hit = listen._choices.get("dz:100")
-        if hit and hit.source is not None and "bad" in listen._missed:
+        hit = state._choices.get("dz:100")
+        if hit and hit.source is not None and "bad" in state._missed:
             break
         await asyncio.sleep(0.01)
-    hit = listen._choices["dz:100"]
+    hit = state._choices["dz:100"]
     # the background pick has opened its file already: the dead one gave way to the next
     assert hit.candidate.provider_id == "2" and hit.source is not None
     # what is ready (or recently not found) is not queued again
@@ -393,7 +394,7 @@ async def test_expired_link_is_renewed(env):
     url = (await c.get("/api/listen", params={"ref": "dz:100"})).json()["stream_url"]
     assert (await c.get(url, headers={"Range": "bytes=0-9"})).status_code == 206
 
-    from app.listen import _choices, _copies
+    from app.listen.state import _choices, _copies
 
     assert _choices["dz:100"].source.url == "https://signed.test/a.mp3?exp=1"  # later requests skip the redirect
     exp["n"] = 2
@@ -403,7 +404,7 @@ async def test_expired_link_is_renewed(env):
 
 
 async def test_audio_is_proxied_over_http1_with_the_provider_headers(env):
-    from app import listen
+    from app.listen import state
 
     c, hm, mock = env["client"], env["hm"], env["mock"]
     seen: list[httpx.Request] = []
@@ -418,7 +419,7 @@ async def test_audio_is_proxied_over_http1_with_the_provider_headers(env):
     assert [r.headers["range"] for r in seen] == ["bytes=0-"]
     assert all(r.headers["accept-language"] == "ru-RU" and r.headers["accept-encoding"] == "identity" for r in seen)
     # not the provider's HTTP/2 client: abandoned streams there starve the next ones on the connection
-    assert listen._media is not None and listen._media is not hm.client
+    assert state._media is not None and state._media is not hm.client
     await hm.client.aclose()
 
 
@@ -440,7 +441,7 @@ async def test_dropped_upstream_connection_is_resumed(env):
 
 
 async def test_a_whole_copy_is_found_again_on_disk_after_a_restart(env):
-    from app import listen
+    from app.listen import state
 
     c, hm, mock = env["client"], env["hm"], env["mock"]
     seen: list[str | None] = []
@@ -455,8 +456,8 @@ async def test_a_whole_copy_is_found_again_on_disk_after_a_restart(env):
     assert (await c.get(url)).content == AUDIO
     assert seen == ["bytes=0-"]
     # the Hub forgot its copies (a restart, the pick gone from memory): the one on its disk is served, not fetched anew
-    listen._copies.clear()
-    listen._choices.clear()
+    state._copies.clear()
+    state._choices.clear()
     r = await c.get(url, headers={"Range": "bytes=10-19"})
     assert r.status_code == 206 and r.content == AUDIO[10:20]
     assert seen == ["bytes=0-"]
@@ -467,6 +468,7 @@ async def test_a_whole_copy_is_found_again_on_disk_after_a_restart(env):
 
 async def test_track_loaded_ahead_waits_for_the_played_one(env):
     from app import listen
+    from app.listen import state
 
     c, hm, mock = env["client"], env["hm"], env["mock"]
     gate = asyncio.Event()
@@ -481,7 +483,7 @@ async def test_track_loaded_ahead_waits_for_the_played_one(env):
     ahead = await listen.open_media("file:hitmoz:2", "bytes=0-9", ahead=True)
     assert ahead.status == 206 and ahead.body is not None
     await asyncio.sleep(0.3)
-    assert listen._copies["file:hitmoz:2"].have == 0
+    assert state._copies["file:hitmoz:2"].have == 0
 
     gate.set()
     assert AUDIO[:1000] + b"".join([chunk async for chunk in played.body]) == AUDIO
@@ -489,10 +491,9 @@ async def test_track_loaded_ahead_waits_for_the_played_one(env):
 
 
 async def test_seek_far_past_the_server_copy_goes_to_the_source(env, monkeypatch):
-    from app import listen
 
     c, hm, mock = env["client"], env["hm"], env["mock"]
-    monkeypatch.setattr(listen, "SEEK_WAIT_BYTES", 1000)
+    monkeypatch.setattr("app.listen.copies.SEEK_WAIT_BYTES", 1000)
     gate = asyncio.Event()
     seen: list[str] = []
 
@@ -539,11 +540,10 @@ async def test_legacy_preview_in_cache_is_ignored_and_full_sources_are_searched(
 
 
 async def test_slow_regular_sources_have_a_deadline_before_full_song_fallback(env, monkeypatch):
-    from app import listen
     from app.services import svc
 
     # Expire the regular-source budget immediately; no real timer is waited out.
-    monkeypatch.setattr(listen, "SEARCH_TIMEOUT_S", 0)
+    monkeypatch.setattr("app.listen.resolve.SEARCH_TIMEOUT_S", 0)
     svc.providers["soundcloud"] = FakeProvider("soundcloud", [
         cand("full", "https://cdn.test/good.mp3", provider="soundcloud"),
     ], client=env["hm"].client)
@@ -553,9 +553,8 @@ async def test_slow_regular_sources_have_a_deadline_before_full_song_fallback(en
 
 
 async def test_optional_name_lookup_cannot_delay_playback(env, monkeypatch):
-    from app import listen
 
-    monkeypatch.setattr(listen, "NAME_TIMEOUT_S", 0)
+    monkeypatch.setattr("app.listen.resolve.NAME_TIMEOUT_S", 0)
     env["hm"].cands = [cand("full", "https://cdn.test/good.mp3")]
     response = await env["client"].get("/api/listen", params={"ref": "dz:100"})
     assert response.status_code == 200, response.text
@@ -620,12 +619,13 @@ async def test_import_finishing_during_resolution_provides_the_file(env, monkeyp
 
 async def test_source_failure_is_not_cached_and_playback_can_retry(env):
     from app import listen
+    from app.listen import state
 
     c, hm, fm = env["client"], env["hm"], env["fm"]
     hm.down = fm.down = True  # e.g. the Hub's network dropped for a minute
     r = await c.get("/api/listen", params={"ref": "dz:100"})
     assert r.status_code == 502 and "недоступны" in r.json()["detail"]
-    assert "dz:100" not in listen._choices
+    assert "dz:100" not in state._choices
     hm.down = fm.down = False
     hm.cands = [cand("1", "https://cdn.test/good.mp3")]
     assert (await c.get("/api/listen", params={"ref": "dz:100"})).json()["kind"] == "full"
@@ -713,13 +713,13 @@ async def test_file_picker_keeps_cover_from_the_selected_recording(env, monkeypa
 
     from PIL import Image
 
-    from app import listen
     from app.api import file_picker
     from app.db import session_scope
     from app.library import tagger
     from app.library.cards import draw_songs as songs_out
     from app.library.files import main_of
     from app.library.probe import ProbeInfo
+    from app.listen import state
 
     image = io.BytesIO()
     Image.new("RGB", (360, 360), "seagreen").save(image, "PNG")
@@ -727,13 +727,13 @@ async def test_file_picker_keeps_cover_from_the_selected_recording(env, monkeypa
     env["mock"].get(cover_url).mock(return_value=httpx.Response(200, content=image.getvalue(),
                                                               headers={"content-type": "image/png"}))
     candidate = cand("1", "https://cdn.test/good.mp3").model_copy(update={"cover_url": cover_url})
-    await listen.remember_files([candidate])
+    await state.remember_files([candidate])
     ref = "file:hitmoz:1"
     path = env["music"] / "picked.wav"
     with wave.open(str(path), "wb") as audio:
         audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
         audio.writeframes(bytes(16000))
-    listen._choices[ref].local = path
+    state._choices[ref].local = path
 
     async def probe_audio(_path):
         return ProbeInfo(duration_s=1, codec="wav")
@@ -984,19 +984,19 @@ async def test_file_from_the_search_is_listened_to_by_its_ref(env):
 
 
 async def test_prefetch_opens_files_on_screen(env):
-    from app import listen
+    from app.listen import state
 
     c, hm = env["client"], env["hm"]
     hm.cands = [cand("1", "https://cdn.test/good.mp3")]
     await search_files(c)
     r = await c.post("/api/listen/prefetch", json={"refs": ["file:hitmoz:1"]})
     assert r.status_code == 200 and r.json()["queued"] == 1
-    await settled(lambda: listen._choices["file:hitmoz:1"].source is not None)
+    await settled(lambda: state._choices["file:hitmoz:1"].source is not None)
     assert (await c.post("/api/listen/prefetch", json={"refs": ["file:hitmoz:1"]})).json()["queued"] == 0
 
 
 async def test_file_without_http_audio_plays_from_a_local_copy(env, tmp_path):
-    from app import listen
+    from app.listen import state
     from app.services import svc
 
     c = env["client"]
@@ -1008,21 +1008,21 @@ async def test_file_without_http_audio_plays_from_a_local_copy(env, tmp_path):
 
     # on screen: the Hub downloads the copy in the background, so a tap plays at once
     assert (await c.post("/api/listen/prefetch", json={"refs": ["file:soundcloud:5"]})).json()["queued"] == 1
-    await settled(lambda: listen._choices["file:soundcloud:5"].local is not None)
+    await settled(lambda: state._choices["file:soundcloud:5"].local is not None)
     r = await c.get("/api/listen/stream", params={"ref": "file:soundcloud:5"}, headers={"Range": "bytes=10-19"})
     assert r.status_code == 206 and r.content == AUDIO[10:20]
     assert r.headers["content-type"].startswith("audio/mpeg")
     r = await c.get("/api/listen/stream", params={"ref": "file:soundcloud:5"})
     assert r.status_code == 200 and r.content == AUDIO
     assert sc.fetched == 1
-    assert len(list((env["music"] / "staging" / listen.LOCAL_DIR).glob("*/*.mp3"))) == 1
+    assert len(list((env["music"] / "staging" / state.LOCAL_DIR).glob("*/*.mp3"))) == 1
 
 
 def test_local_copies_are_pruned(tmp_path, monkeypatch):
     import os
     import time
 
-    from app import listen
+    from app.listen import copies
 
     now = time.time()
 
@@ -1033,13 +1033,13 @@ def test_local_copies_are_pruned(tmp_path, monkeypatch):
         f.write_bytes(b"x" * size)
         os.utime(f, (now - age_s, now - age_s))
 
-    copy("old", listen.LOCAL_KEEP_S + 1)
-    copy("busy", listen.LOCAL_KEEP_S + 1)  # being downloaded again
+    copy("old", copies.LOCAL_KEEP_S + 1)
+    copy("busy", copies.LOCAL_KEEP_S + 1)  # being downloaded again
     copy("b", 3)
     copy("c", 2)
     copy("d", 1)
-    monkeypatch.setattr(listen, "LOCAL_MAX_BYTES", 25)  # room for two copies
-    listen.prune_local(tmp_path, {"busy"}, now)
+    monkeypatch.setattr("app.listen.copies.LOCAL_MAX_BYTES", 25)  # room for two copies
+    copies.prune_local(tmp_path, {"busy"}, now)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["busy", "c", "d"]
 
 
@@ -1078,10 +1078,10 @@ async def test_file_of_the_search_is_downloaded_as_it_is(env):
 async def test_saving_reuses_the_player_copy(env, monkeypatch, tmp_path, save):
     from sqlalchemy import select
 
-    from app import listen
     from app.db import session_scope
     from app.jobs import downloads
     from app.library.probe import PostcheckResult
+    from app.listen import copies, state
     from app.models.system import Job
 
     client, provider = env["client"], env["hm"]
@@ -1103,7 +1103,7 @@ async def test_saving_reuses_the_player_copy(env, monkeypatch, tmp_path, save):
         await search_files(client)
     snap = await client.get("/api/listen/stream", params={"ref": ref}, headers={"Range": "bytes=0-1023"})
     assert snap.status_code == 206 and snap.content == AUDIO[:1024]
-    copy = listen._copies[ref]
+    copy = state._copies[ref]
 
     body = {"track_refs": [ref]}
     if save == "playlist":
@@ -1123,7 +1123,7 @@ async def test_saving_reuses_the_player_copy(env, monkeypatch, tmp_path, save):
         job = (await s.execute(select(Job).where(Job.kind == "download_item"))).scalar_one()
 
     staged = asyncio.Event()
-    original_stage = listen.stage_playback_file
+    original_stage = copies.stage_playback_file
     imported = []
 
     async def stage(*args):
@@ -1137,7 +1137,7 @@ async def test_saving_reuses_the_player_copy(env, monkeypatch, tmp_path, save):
         assert path != copy.path
         imported.append((candidate.provider_id, path.read_bytes()))
 
-    monkeypatch.setattr(listen, "stage_playback_file", stage)
+    monkeypatch.setattr("app.listen.copies.stage_playback_file", stage)
     monkeypatch.setattr(downloads.probe, "postcheck", postcheck)
     monkeypatch.setattr(downloads, "import_downloaded", import_file)
     if not partial:
@@ -1158,10 +1158,10 @@ async def test_saving_reuses_the_player_copy(env, monkeypatch, tmp_path, save):
 async def test_attachment_requires_and_reuses_the_completed_preview(env, monkeypatch):
     from sqlalchemy import select
 
-    from app import listen
     from app.db import session_scope
     from app.jobs import downloads
     from app.library.probe import PostcheckResult
+    from app.listen import state
     from app.models.accounts import User
     from app.models.downloads import DownloadBatch, DownloadItem
     from app.models.library import Track
@@ -1198,7 +1198,7 @@ async def test_attachment_requires_and_reuses_the_completed_preview(env, monkeyp
     assert response.status_code == 200, response.text
 
     # A queued attachment still has the exact audio if the playback cache disappears.
-    listen._copies.clear()
+    state._copies.clear()
     async with session_scope() as s:
         job = (await s.execute(select(Job).where(Job.kind == "download_item"))).scalar_one()
 
@@ -1218,10 +1218,10 @@ async def test_attachment_requires_and_reuses_the_completed_preview(env, monkeyp
 
 
 async def test_replacement_reuses_the_completed_preview(env, monkeypatch):
-    from app import listen
     from app.api import file_picker
     from app.db import session_scope
     from app.library.probe import ProbeInfo
+    from app.listen import copies
 
     client, provider = env["client"], env["hm"]
     provider.cands = [cand("1", "https://cdn.test/good.mp3")]
@@ -1238,7 +1238,7 @@ async def test_replacement_reuses_the_completed_preview(env, monkeypatch):
     take_body = {"ref": ref, "expected_file_uid": file_uid, "sure": True}
     assert (await client.post(f"{base}/take", json=take_body)).status_code == 410
     assert (await client.get("/api/listen/stream", params={"ref": ref})).content == AUDIO
-    cached = listen.prepared_file(ref)
+    cached = copies.prepared_file(ref)
     assert cached is not None
 
     async def probe_audio(path):
@@ -1346,10 +1346,10 @@ async def test_listen_needs_login(env):
 async def test_a_track_two_ahead_is_copied_only_as_far_as_its_start(env, monkeypatch):
     """The queue's next track is loaded whole; the ones after it are opened and stop at their start, and go on
     from that byte when they are wanted."""
-    from app import listen
+    from app.listen import state
 
     c, hm, mock = env["client"], env["hm"], env["mock"]
-    monkeypatch.setattr(listen, "HEAD_BYTES", 500)
+    monkeypatch.setattr("app.listen.copies.HEAD_BYTES", 500)
     seen: list[str | None] = []
     gate = asyncio.Event()
 
@@ -1364,24 +1364,24 @@ async def test_a_track_two_ahead_is_copied_only_as_far_as_its_start(env, monkeyp
 
     r = await c.get("/api/listen", params={"ref": "file:hitmoz:1", "ahead": "head"})
     assert r.status_code == 200, r.text
-    await settled(lambda: listen._copies["file:hitmoz:1"].have >= 500)
+    await settled(lambda: state._copies["file:hitmoz:1"].have >= 500)
     await asyncio.sleep(0.2)
-    cp = listen._copies["file:hitmoz:1"]
+    cp = state._copies["file:hitmoz:1"]
     assert (cp.have, cp.done, cp.failed, seen) == (1000, False, None, ["bytes=0-"])  # opened, and stopped at the start
 
     # it is the next track now: the same copy goes on from the byte it stopped at
     assert (await c.get("/api/listen", params={"ref": "file:hitmoz:1", "ahead": "whole"})).status_code == 200
     await settled(lambda: cp.done)
     assert (cp.have, seen) == (len(AUDIO), ["bytes=0-", "bytes=1000-"])
-    assert listen._copies["file:hitmoz:1"] is cp
+    assert state._copies["file:hitmoz:1"] is cp
     gate.set()
 
 
 async def test_a_track_stopped_at_its_start_plays_whole_when_it_is_reached(env, monkeypatch):
-    from app import listen
+    from app.listen import state
 
     c, hm, mock = env["client"], env["hm"], env["mock"]
-    monkeypatch.setattr(listen, "HEAD_BYTES", 500)
+    monkeypatch.setattr("app.listen.copies.HEAD_BYTES", 500)
     seen: list[str | None] = []
     gate = asyncio.Event()
 
@@ -1393,7 +1393,7 @@ async def test_a_track_stopped_at_its_start_plays_whole_when_it_is_reached(env, 
     hm.cands = [cand("1", "https://head2.test/a.mp3")]
     await search_files(c)
     url = (await c.get("/api/listen", params={"ref": "file:hitmoz:1", "ahead": "head"})).json()["stream_url"]
-    await settled(lambda: listen._copies["file:hitmoz:1"].have >= 500)
+    await settled(lambda: state._copies["file:hitmoz:1"].have >= 500)
 
     r = await c.get(url)  # the player reaches it
     assert r.status_code == 200 and r.content == AUDIO
@@ -1405,13 +1405,12 @@ async def test_a_tap_does_not_wait_for_the_names_before_it_searches(env, monkeyp
     """A Cyrillic name is searched at once; a Latin one is searched while its Cyrillic original is looked for."""
     import time
 
-    from app import listen
+    from app.jobs.source_search import search_provider as real_search
     from app.services import svc
 
     c, hm = env["client"], env["hm"]
     hm.cands = [cand("1", "https://cdn.test/good.mp3")]
     started: list[float] = []
-    real_search = listen.search_provider
 
     async def search(*a, **kw):
         started.append(time.monotonic())
@@ -1425,9 +1424,9 @@ async def test_a_tap_does_not_wait_for_the_names_before_it_searches(env, monkeyp
         await asyncio.sleep(1.2)
         return q, q  # no original: the catalog's names stand
 
-    monkeypatch.setattr(listen, "search_provider", search)
-    monkeypatch.setattr(listen, "complete_meta", slow_meta)
-    monkeypatch.setattr(listen, "russian_original", slow_names)
+    monkeypatch.setattr("app.listen.resolve.search_provider", search)
+    monkeypatch.setattr("app.listen.resolve.complete_meta", slow_meta)
+    monkeypatch.setattr("app.listen.resolve.russian_original", slow_names)
 
     t0 = time.monotonic()
     r = await c.get("/api/listen", params={"ref": "dz:100"})  # «Кино — Группа крови»

@@ -224,7 +224,7 @@ async def env(hub_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     prefetched: list[list[str]] = []
     warmed: list[list[str]] = []
-    monkeypatch.setattr(listen, "prefetch", lambda uid, refs: prefetched.append(list(refs)) or len(refs))
+    monkeypatch.setattr("app.listen.ahead.prefetch", lambda uid, refs: prefetched.append(list(refs)) or len(refs))
     monkeypatch.setattr(listen, "warm_light", lambda refs: warmed.append(list(refs)))
     nd = ND()
     app = create_app()
@@ -429,7 +429,7 @@ async def test_a_wave_by_track_starts_with_it(env, monkeypatch) -> None:
 
 
 async def test_a_wave_by_search_file_keeps_the_file_and_continues_after_restart(env, monkeypatch) -> None:
-    from app import listen
+    from app.listen import state
     from app.services import svc
     from tests.support import cand as file_candidate
 
@@ -437,7 +437,7 @@ async def test_a_wave_by_search_file_keeps_the_file_and_continues_after_restart(
     file = file_candidate("serenade", "https://hitmoz.test/audio/serenade.mp3", title="Serenade").model_copy(
         update={"artist": "Travis Scott", "cover_url": "https://hitmoz.test/cover.jpg"})
     ref = "file:hitmoz:serenade"
-    await listen.remember_files([file])
+    await state.remember_files([file])
     # An unreleased song can have no catalog record. Its exact file still starts the wave.
     svc.deezer = None
     seen = fake_sources(monkeypatch, [tr(5000 + i) for i in range(10)])

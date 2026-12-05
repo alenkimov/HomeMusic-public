@@ -17,7 +17,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import listen, playlists, releases
+from app import playlists, releases
 from app.api.library import track_out
 from app.api.progress import progress_stream
 from app.api.schemas.auth import SearchHistoryOut, SearchRecentIn, SearchRecentOut
@@ -55,6 +55,7 @@ from app.library.files import mains
 from app.library.layout import library_abs
 from app.library.owned import annotate_albums, annotate_tracks
 from app.library.tracks import tracks_by_refs
+from app.listen import state
 from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title
 from app.matching.select import rank_candidates
 from app.models.accounts import SearchHistory, User
@@ -524,7 +525,7 @@ def _provider_names(group: Literal["sources", "reuploads"] | None) -> list[str]:
 
 async def _file_search(q: str, names: list[str], emit: EmitProgress | None = None) -> ProviderSearchOut:
     out = await _provider_results(q, names, emit=emit)
-    await listen.remember_files(out.candidates)
+    await state.remember_files(out.candidates)
     return out
 
 
@@ -568,7 +569,7 @@ async def _provider_results(q: str, names: list[str], *, limit: int = 15,
             available = {task: task.result() for task in done}
             completed.update(available)
             if pending and any(available.values()):
-                await listen.remember_files([c for batch in available.values() for c in batch])
+                await state.remember_files([c for batch in available.values() for c in batch])
                 emit("partial", ProviderSearchOut(candidates=[c for task in ordered for c in completed.get(task, [])],
                                                   errors=out.errors))
     out.candidates = [c for task in ordered for c in task.result()]

@@ -35,6 +35,7 @@ from app import listen
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
+from app.listen import ahead
 from app.matching.normalize import fingerprint
 from app.mixes import build, candidates, embedder, smart_order, sources, wave
 from app.mixes.resolve import library_track
@@ -419,7 +420,7 @@ async def _hand_out(rt: SmartRuntime, slots: list[int]) -> list[tuple[int, candi
     await _save_items(rt, picked)
     stream = [c.track.ref for _, c, _ in picked if not c.nd_song_id and c.track.source != "nd"]
     if stream:
-        listen.prefetch(rt.user_id, stream)
+        ahead.prefetch(rt.user_id, stream)
     listen.warm_light([f"nd:{c.nd_song_id}" if c.nd_song_id else c.track.ref for _, c, _ in picked
                        if c.nd_song_id or c.track.source != "nd"])
     return [(k, c) for k, c, _ in picked]

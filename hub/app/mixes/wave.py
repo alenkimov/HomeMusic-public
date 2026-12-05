@@ -49,6 +49,7 @@ from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import enqueue, notify
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.library.tracks import by_ref
+from app.listen import ahead
 from app.matching.normalize import fingerprint
 from app.mixes import build, candidates, embedder, sources, taste_select
 from app.mixes.core import settings_of
@@ -1137,7 +1138,7 @@ async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: candidates.C
         log.exception("wave %s: handed out tracks not recorded", sid)
     stream = [c.track.ref for c in tracks if not c.nd_song_id and c.track.source != "nd"]
     if stream:
-        listen.prefetch(rt.user_id, stream)
+        ahead.prefetch(rt.user_id, stream)
     # the light copies for a metered network (app.light): library songs plain, the others after their files load
     listen.warm_light([f"nd:{c.nd_song_id}" if c.nd_song_id else c.track.ref for c in tracks
                        if c.nd_song_id or c.track.source != "nd"])

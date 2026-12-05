@@ -36,7 +36,7 @@ async def env(hub_env, monkeypatch: pytest.MonkeyPatch):
     from app.services import svc
 
     prefetched: list[list[str]] = []
-    monkeypatch.setattr(listen, "prefetch", lambda uid, refs: prefetched.append(list(refs)) or len(refs))
+    monkeypatch.setattr("app.listen.ahead.prefetch", lambda uid, refs: prefetched.append(list(refs)) or len(refs))
     monkeypatch.setattr(listen, "warm_light", lambda refs: None)
     nd = ND()
     app = create_app()

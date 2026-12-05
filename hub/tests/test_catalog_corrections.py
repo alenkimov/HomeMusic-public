@@ -3,7 +3,6 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from app import listen
 from app.catalog import corrections, release_matches
 from app.catalog.cache import cache_set
 from app.catalog.models import CatalogAlbum, CatalogTrack
@@ -11,6 +10,7 @@ from app.catalog.yandex_catalog import album_of
 from app.db import session_scope
 from app.jobs.download_meta import query_from_track
 from app.library import catalog_tracks, versions
+from app.listen import remembered
 from app.models.catalog import CatalogCorrection
 from app.providers.base import Candidate, TrackQuery
 from tests.test_flow import env as env
@@ -82,7 +82,7 @@ async def test_external_tracklist_patches_only_the_remix_slot_and_pins_the_recor
         "kind": "full", "artist": wrong.artist, "title": wrong.title, "pquery": wrong.model_dump(),
         "candidate": candidate.model_dump(mode="json"),
     }, 60)
-    assert await listen._remembered("sp:4") is None
+    assert await remembered._remembered("sp:4") is None
 
 
 async def test_confirmed_edition_allows_a_second_of_rounding_without_cover():
