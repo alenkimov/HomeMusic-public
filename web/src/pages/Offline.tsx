@@ -5,7 +5,7 @@ import { fmtSize, tracksWord } from '../lib/format';
 import { api } from '../api/client';
 import { clearHeard, HEARD_LIMITS_GB, setHeardLimit, useHeardUsage } from '../lib/heard';
 import { useAsync } from '../lib/hooks';
-import { clearOffline, dropList, keepLiked, offlineSupported, useKeptLists, useLikedKept } from '../lib/offline';
+import { clearOffline, dropList, keepLiked, offlineSupported, useDeviceRoom, useKeptLists, useLikedKept } from '../lib/offline';
 import { attempt } from '../lib/ui';
 import { useHubReachable } from '../lib/reach';
 import { refreshWaveReserve, setWaveReserveSize, useWaveReserve, waveBudget, WAVE_SIZES } from '../lib/offlineWave';
@@ -20,6 +20,7 @@ import { isDesktop } from '../lib/desktop';
  * listened to. */
 export function OfflinePage() {
   const kept = useKeptLists();
+  const device = useDeviceRoom();
   const heard = useHeardUsage();
   const likedKept = useLikedKept();
   const [likedBusy, setLikedBusy] = useState(false);
@@ -33,7 +34,11 @@ export function OfflinePage() {
 
   const toggleLiked = async () => {
     setLikedBusy(true);
-    await attempt(() => keepLiked(!likedKept));
+    await attempt(() => keepLiked(!likedKept, (need, free) => confirmDialog({
+      title: '«Любимое» может не поместиться',
+      body: `Нужно около ${fmtSize(need)}, а браузер даёт приложению ещё около ${fmtSize(free)}. Скачается, сколько поместится.`,
+      okLabel: 'Скачать',
+    })));
     setLikedBusy(false);
   };
   const clearCache = async () => {
@@ -132,6 +137,8 @@ export function OfflinePage() {
         ) : (
           <>
             {!online && <Notice kind="info">Сети нет: играет то, что скачано. Недостающее докачается, когда сеть вернётся.</Notice>}
+            {device.full && <Notice kind="warn">Место кончилось: браузер не даёт приложению хранить больше{device.quota ? ` (${fmtSize(device.quota)})` : ''}. Остальное не скачивается — уберите с устройства список, который не нужен без сети.</Notice>}
+            {device.lost > 0 && !device.full && <Notice kind="info">Браузер сам удалил с устройства {tracksWord(device.lost)} — они скачиваются заново.</Notice>}
             <ul className="overflow-hidden rounded-2xl bg-surface">
               {kept.lists.map((l) => {
                 const st = kept.stateOf(l);

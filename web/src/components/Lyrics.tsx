@@ -1,9 +1,10 @@
 import { useScrubAt } from '../lib/seek';
 import { MainStar } from './MainStar';
-import { knownLyrics, loadLyrics, putLyrics } from '../lib/trackLyrics';
+import { knownLyrics, loadLyrics, putLyrics, useRememberedLyrics, keptTranslation } from '../lib/trackLyrics';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
 import { getListenState, seek, useListen } from '../lib/listen';
+import { translationKey } from '../lib/offline';
 import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type LyricsVariant, type TranslatePrefs } from '../lib/lyrics';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { navigate } from '../lib/router';
@@ -77,6 +78,12 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
       alive = false;
     };
   }, [refId, songId]);
+
+  // a text kept on the device is shown at once; the Hub's answer, when it comes, takes its place
+  const remembered = useRememberedLyrics(refId, songId);
+  useEffect(() => {
+    if (remembered) setShown(remembered);
+  }, [remembered]);
 
   // the player reports the position a few times a second: between the reports the clock runs on its own
   useEffect(() => {
@@ -183,10 +190,14 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     setTrError(null);
     if (!prefs.on || trackId === null || !textKey || textKey.startsWith('none')) return void setTrSince(null);
     let alive = true;
-    setTrSince(performance.now());
+    // kept on the device with the track: shown at once, asked of the Hub all the same (it may have been put right)
+    const kept = forced === trackId ? undefined
+      : keptTranslation(trackId, translationKey(trackId, prefs.lang, skipKey ? skipKey.split(',') : [], variantId));
+    if (kept) setTr(kept);
+    else setTrSince(performance.now());
     api.lyricsTranslation(trackId, prefs.lang, skipKey ? skipKey.split(',') : [], forced === trackId, variantId)
       .then((r) => alive && setTr(r))
-      .catch((e) => alive && setTrError(errorMessage(e)))
+      .catch((e) => alive && !kept && setTrError(errorMessage(e))) // offline: the kept one stays
       .finally(() => alive && setTrSince(null));
     return () => {
       alive = false;

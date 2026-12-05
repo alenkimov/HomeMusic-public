@@ -47,7 +47,12 @@ async function storeSizes(): Promise<Record<string, number>> {
 // the stores counted apart, and told in a line of their own when done: counting them took longer than the app was
 // open on a phone, and the report waited for it in vain
 let extra: Record<string, number | boolean> = {};
-void workerSteps().then((sw) => { extra = sw; });
+void workerSteps().then((sw) => { extra = { ...extra, ...sw }; });
+
+/** Something the app found as it opened, told with the steps (what is on the device: `lib/offline.ts`). */
+export function startupFact(name: string, value: number | boolean) {
+  extra = { ...extra, [name]: value };
+}
 window.setTimeout(() => {
   const started = performance.now();
   void storeSizes().then((sizes) => {

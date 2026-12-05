@@ -1,7 +1,8 @@
 import { useHeard } from '../lib/heard';
 import { useEffect } from 'react';
 import type { TrackOut } from '../api/types';
-import { dropList, keepList, offlineSupported, syncList, useKept, useKeptList } from '../lib/offline';
+import { dropList, keepList, offlineSupported, sizeOf, syncList, useKept, useKeptList } from '../lib/offline';
+import { fmtSize } from '../lib/format';
 import { useHubReachable } from '../lib/reach';
 import { confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
@@ -24,6 +25,15 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
       return;
     }
     if (!st.kept) {
+      // what the browser still gives against what the list takes: said before, not found out by losing files
+      const room = await navigator.storage?.estimate?.().catch(() => undefined);
+      const need = sizeOf(tracks);
+      const free = room?.quota != null ? room.quota - (room.usage ?? 0) : null;
+      if (free != null && need > free && !(await confirmDialog({
+        title: `«${title}» может не поместиться`,
+        body: `Нужно около ${fmtSize(need)}, а браузер даёт приложению ещё около ${fmtSize(Math.max(0, free))}. Скачается, сколько поместится.`,
+        okLabel: 'Скачать',
+      }))) return;
       await keepList(listKey, title, to, tracks);
       toast('Скачиваю на устройство — не закрывайте приложение, пока идёт загрузка', 'info');
       return;

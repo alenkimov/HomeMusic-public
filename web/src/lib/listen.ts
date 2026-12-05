@@ -670,7 +670,11 @@ function sourceOf(track: ListenTrack, context: string) {
   const recording = expectedAudio ? `&audio_ref=${encodeURIComponent(expectedAudio)}` : '';
   const url = reserve?.url ?? (listenStreamUrl(ref) + heard + recording);
   const info = reserve?.info ?? (deviceRef ? keptInfo(deviceRef) ?? heardInfo(deviceRef) : null);
-  return { ref, url, info, reserve };
+  // on the device, with the network too: what the Hub said of its file when it was kept is shown at once (the Hub is
+  // asked all the same, and its answer takes its place)
+  const onDevice = online ? onDeviceRef(track) : undefined;
+  const kept = onDevice ? keptInfo(onDevice) ?? heardInfo(onDevice) : null;
+  return { ref, url, info, reserve, kept };
 }
 
 function clearAudio(a: HTMLAudioElement) {
@@ -850,7 +854,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   pendingPosition = !prepared && typeof position === 'function' ? position : null;
   pendingSeek = prepared ? 0 : typeof position === 'function' ? position() : position;
   set({ track, pending: null, queue, index, context: listContext, page: listPage,
-    phase: autoplay ? 'resolving' : 'paused', info: source.info ?? said.get(source.ref) ?? null, ...(list ? { smart: false } : {}),
+    phase: autoplay ? 'resolving' : 'paused', info: source.info ?? said.get(source.ref) ?? source.kept ?? null, ...(list ? { smart: false } : {}),
     error: null, position: prepared?.currentTime ?? pendingSeek,
     duration: prepared && Number.isFinite(prepared.duration) ? prepared.duration : track.duration_s || 0,
     ...(claim ? { manualQueue: state.manualQueue.filter((entry) => entry.key !== claim.key) } : {}) });

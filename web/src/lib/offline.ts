@@ -6,7 +6,9 @@ import { hubEvents } from './events';
 import { needsTrackFile } from './findFile';
 import type { ListenTrack } from './listen';
 import { hubFetch, hubReachable, onHubBack } from './reach';
-import { translatePrefs } from './lyrics';
+import { translatePrefs, type LyricsOut, type LyricsTranslation } from './lyrics';
+import { startupFact } from './startup';
+import { setDeviceLyrics } from './trackLyrics';
 
 /** «Офлайн»: lists kept on the device — a playlist, «Любимое», a list of «Для вас» — so they play without the network.
  *
@@ -48,8 +50,13 @@ export interface KeptTrack {
   at: number;
   /** the copy's `Content-Type` (missing in what was kept before it was written down: read from the cache once) */
   type?: string;
-  /** its text (and translation) was asked for, so the service worker has it */
+  /** its text was asked for (`keepText`) */
   texted?: boolean;
+  /** the text itself, kept with the track: shown at once, the Hub asked only to bring it up to date
+   * (`lib/trackLyrics.ts`). null — the track has none */
+  text?: LyricsOut | null;
+  /** its translation as the player asks for it (`translationKey`) */
+  translation?: { key: string; value: LyricsTranslation } | null;
 }
 export interface KeptList {
   key: string; // "playlist:12", "liked", "foryou:mix"
@@ -83,12 +90,18 @@ function hold(kept: KeptTrack) {
   if (had && byRef.get(had.track.ref) === had.ref) byRef.delete(had.track.ref);
   tracks.set(kept.ref, kept);
   byRef.set(kept.track.ref, kept.ref);
+  indexText(kept);
 }
 
 function release(key: string) {
   const had = tracks.get(key);
   if (had && byRef.get(had.track.ref) === key) byRef.delete(had.track.ref);
   tracks.delete(key);
+  if (had) {
+    for (const song of [had.info.nd_song_id, had.track.nd_song_id]) if (song && textBySong.get(song) === had) textBySong.delete(song);
+    const id = had.text?.track_id;
+    if (id != null && textByTrack.get(id) === had) textByTrack.delete(id);
+  }
 }
 
 /** The kept track a row's ref (or a key) is of. */
@@ -149,6 +162,7 @@ export function initOffline(): Promise<void> {
       for (const t of ((await tx<KeptTrack[]>('tracks', 'readonly', (s) => s.getAll())) ?? [])) hold(t);
       for (const l of ((await tx<KeptList[]>('lists', 'readonly', (s) => s.getAll())) ?? [])) lists.set(l.key, l);
       await rekey();
+      await reconcile();
     } catch (e) {
       console.warn('offline: what is kept could not be read', e);
     }
@@ -213,6 +227,107 @@ async function refetchUnplayable() {
   pump();
 }
 
+// --- texts kept with the tracks ------------------------------------------------------------------------------
+
+/** How the player asks for a translation: of this text, into this language, without these sources. */
+export const translationKey = (trackId: number, lang: string, skip: readonly string[], variantId?: number | null) =>
+  `${trackId}|${lang}|${[...skip].sort().join(',')}|${variantId ?? ''}`;
+
+const textBySong = new Map<string, KeptTrack>(); // a kept track by its Navidrome song (the player asks by it)
+const textByTrack = new Map<number, KeptTrack>(); // … by the Hub's track the text is of
+
+function indexText(kept: KeptTrack) {
+  for (const song of [kept.info.nd_song_id, kept.track.nd_song_id]) if (song) textBySong.set(song, kept);
+  if (kept.text?.track_id != null) textByTrack.set(kept.text.track_id, kept);
+}
+
+/** The text of a track kept on the device, if it has one (null: it has none, said; undefined: not kept). */
+function keptLyrics(ref: string, songId?: string | null): LyricsOut | null | undefined {
+  const kept = (songId ? textBySong.get(songId) : undefined) ?? keptOf(ref);
+  return kept?.texted ? kept.text : undefined;
+}
+
+function keptTranslation(trackId: number, key: string): LyricsTranslation | undefined {
+  const kept = textByTrack.get(trackId);
+  return kept?.translation?.key === key ? kept.translation.value : undefined;
+}
+
+setDeviceLyrics(keptLyrics, keptTranslation);
+
+// --- what is on the device, and the room for it --------------------------------------------------------------
+
+let full = false; // the browser said there is no more room (`QuotaExceededError`)
+let lost = 0; // kept tracks whose audio the browser no longer had (`reconcile`), since the app opened
+const isFull = (e: unknown) => e instanceof DOMException && (e.name === 'QuotaExceededError' || e.code === 22);
+
+/** What the list of kept tracks says against what the browser has: a browser may clear a site's caches by itself
+ * (iOS, when they grow large), the list staying. A track whose audio is gone is kept no more — it is fetched again
+ * (or said not to fit) — so the page never says «on the device» of what is not. As the app opens, and when it is
+ * looked at again after a while. */
+async function reconcile() {
+  const have = new Set((await (await caches.open(AUDIO)).keys()).map((r) => r.url));
+  const gone = [...tracks.values()].filter((k) => !have.has(audioKey(k.ref)));
+  for (const kept of gone) {
+    if (!wanted.has(kept.ref)) wanted.set(kept.ref, kept.track);
+    await tx('tracks', 'readwrite', (s) => s.delete(kept.ref));
+    release(kept.ref);
+    if (!busy.has(kept.ref) && !waiting.includes(kept.ref)) waiting.push(kept.ref);
+  }
+  lost += gone.length;
+  const room = await navigator.storage?.estimate?.().catch(() => undefined);
+  startupFact('offline_kept', tracks.size);
+  startupFact('offline_lost', gone.length);
+  if (room?.usage != null) startupFact('offline_usage_mb', Math.round(room.usage / 2 ** 20));
+  if (room?.quota != null) startupFact('offline_quota_mb', Math.round(room.quota / 2 ** 20));
+  if (gone.length) {
+    console.warn(`offline: ${gone.length} kept tracks had no audio on the device any more: fetched again`);
+    emit();
+    pump();
+  }
+}
+
+let reconciledAt = Date.now();
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !ready || Date.now() - reconciledAt < 10 * 60_000) return;
+  reconciledAt = Date.now();
+  void reconcile().catch(() => undefined);
+});
+
+export interface DeviceRoom {
+  /** bytes this site takes on the device, and the most the browser gives it */
+  usage: number | null;
+  quota: number | null;
+  /** the browser said there is no more room: fetching stopped */
+  full: boolean;
+  /** tracks the browser cleared by itself since the app opened (fetched again) */
+  lost: number;
+}
+
+let room: DeviceRoom = { usage: null, quota: null, full: false, lost: 0 };
+let roomAsked = 0;
+/** The room on the device (read again at most every few seconds, as what is kept changes). */
+export function useDeviceRoom(): DeviceRoom {
+  useVersion();
+  if (Date.now() - roomAsked > 5000 && navigator.storage?.estimate) {
+    roomAsked = Date.now();
+    void navigator.storage.estimate().then((e) => {
+      room = { usage: e.usage ?? null, quota: e.quota ?? null, full, lost };
+      emit();
+    }, () => undefined);
+  }
+  return { ...room, full, lost };
+}
+
+/** About how much a list takes on the device, as it is fetched (`fetchOne`: a light copy of a heavy file). */
+export function sizeOf(items: readonly TrackOut[]): number {
+  return items.reduce((n, t) => {
+    if (tracks.has(keptKey(t))) return n;
+    const own = t.file?.bitrate_kbps;
+    const kbps = own && own <= 192 ? own : 160; // a heavier file comes as its light copy
+    return n + (t.duration_s || 210) * kbps * 125;
+  }, 0);
+}
+
 // --- fetching -----------------------------------------------------------------------------------------------
 
 function needed(): Set<string> {
@@ -226,8 +341,9 @@ async function fetchOne(ref: string): Promise<void> {
   const track = wanted.get(ref);
   if (!track) return;
   const info = await api.listen(ref);
-  // `X-HomeMusic-Prefetch`: this is no listen (the Hub counts a stream as one)
-  const res = await fetch(listenStreamUrl(ref), { credentials: 'include', headers: { 'X-HomeMusic-Prefetch': '1' } });
+  // `X-HomeMusic-Prefetch`: this is no listen (the Hub counts a stream as one). `q=mobile`: the light copy (`app.light`:
+  // about 160 kbit/s, as good to the ear) — a phone keeps thousands of tracks, and a browser gives a site only so much
+  const res = await fetch(`${listenStreamUrl(ref)}&q=mobile`, { credentials: 'include', headers: { 'X-HomeMusic-Prefetch': '1' } });
   if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
   const blob = await res.blob();
   if (!blob.size) throw new Error('пустой файл');
@@ -235,7 +351,12 @@ async function fetchOne(ref: string): Promise<void> {
   const type = res.headers.get('content-type') || 'audio/mpeg';
   const audioRef = res.headers.get('x-homemusic-audio-ref');
   const headers = { 'content-type': type, 'content-length': String(blob.size), 'x-homemusic-audio-ref': audioRef ?? '' };
-  await (await caches.open(AUDIO)).put(audioKey(ref), new Response(blob, { headers }));
+  try {
+    await (await caches.open(AUDIO)).put(audioKey(ref), new Response(blob, { headers }));
+  } catch (e) {
+    if (isFull(e)) full = true; // the browser gives no more room: nothing more is fetched (`pump`), and it is said
+    throw e;
+  }
   const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: blob.size, at: Date.now(), type };
   await tx('tracks', 'readwrite', (s) => s.put(kept));
   hold(kept);
@@ -252,11 +373,17 @@ async function keepText(kept: KeptTrack): Promise<void> {
   try {
     const text = await api.lyrics({ nd_song_id: kept.info.nd_song_id ?? kept.track.nd_song_id ?? null, ref: kept.ref });
     const tr = translatePrefs();
-    if (tr.on && text.track_id != null && text.kind !== 'none')
-      await api.lyricsTranslation(text.track_id, tr.lang, tr.skip, false, text.variant_id).catch(() => undefined);
+    let translation: KeptTrack['translation'] = null;
+    if (tr.on && text.track_id != null && text.kind !== 'none') {
+      const value = await api.lyricsTranslation(text.track_id, tr.lang, tr.skip, false, text.variant_id).catch(() => null);
+      if (value) translation = { key: translationKey(text.track_id, tr.lang, tr.skip, text.variant_id), value };
+    }
     if (tracks.get(kept.ref) !== kept) return; // let go or fetched anew meanwhile
     kept.texted = true;
+    kept.text = text.kind === 'none' ? null : text;
+    kept.translation = translation;
     await tx('tracks', 'readwrite', (s) => s.put(kept));
+    indexText(kept);
   } catch (e) {
     console.info('offline: a kept track\'s text was not asked for', kept.ref, e);
   }
@@ -267,11 +394,16 @@ async function keepText(kept: KeptTrack): Promise<void> {
 async function keepTexts(): Promise<void> {
   for (const kept of [...tracks.values()]) {
     if (!hubReachable()) return;
-    if (!kept.texted && tracks.get(kept.ref) === kept) await keepText(kept);
+    // kept before the text was kept with the track (only asked for): asked again, for the text itself
+    if ((!kept.texted || kept.text === undefined) && tracks.get(kept.ref) === kept) await keepText(kept);
   }
 }
 
 function pump() {
+  if (full) {
+    waiting.length = 0; // no room: what waits would only fail in turn
+    return;
+  }
   while (busy.size < PARALLEL && waiting.length && hubReachable()) {
     const ref = waiting.shift() as string;
     if ((tracks.has(ref) && !stale.has(ref)) || busy.has(ref) || !needed().has(ref)) continue;
@@ -353,6 +485,11 @@ async function sweep() {
     }
   }
   for (let i = waiting.length - 1; i >= 0; i--) if (!keep.has(waiting[i])) waiting.splice(i, 1);
+  if (gone.length && full) {
+    full = false; // room was made: what still waits is fetched
+    for (const ref of keep) if (!tracks.has(ref) && wanted.has(ref) && !waiting.includes(ref)) waiting.push(ref);
+    pump();
+  }
   emit();
 }
 
@@ -492,11 +629,17 @@ async function listNow(key: string): Promise<{ title?: string; items: TrackOut[]
   return null;
 }
 
-/** «Скачивать „Любимое“»: the liked tracks kept on the device, new likes fetched as they come. */
-export async function keepLiked(on: boolean): Promise<void> {
+/** «Скачивать „Любимое“»: the liked tracks kept on the device, new likes fetched as they come. `fits`: asked when the
+ * browser gives less room than they take (how much they take, how much is left); false — not kept. */
+export async function keepLiked(on: boolean, fits?: (need: number, free: number) => Promise<boolean>): Promise<void> {
   if (!on) return dropList('liked');
   const now = await listNow('liked');
-  if (now) await keepList('liked', 'Любимое', '/liked', now.items);
+  if (!now) return;
+  const room = await navigator.storage?.estimate?.().catch(() => undefined);
+  const need = sizeOf(now.items);
+  const free = room?.quota != null ? room.quota - (room.usage ?? 0) : null;
+  if (fits && free != null && need > free && !(await fits(need, Math.max(0, free)))) return;
+  await keepList('liked', 'Любимое', '/liked', now.items);
 }
 
 export function useLikedKept(): boolean {

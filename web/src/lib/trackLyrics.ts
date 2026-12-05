@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
-import type { LyricsOut } from './lyrics';
+import type { LyricsOut, LyricsTranslation } from './lyrics';
 
 /** The texts of the tracks that play, kept in memory: the text's own screen (`components/Lyrics.tsx`) and the line
  * shown while the track is sought through (`components/SeekLine.tsx`) read the same one, asked for once — when the
@@ -31,13 +31,34 @@ export function putLyrics(ref: string, songId: string | null | undefined, text: 
   subs.forEach((f) => f());
 }
 
-export const knownLyrics = (ref: string, songId?: string | null): LyricsOut | undefined => texts.get(keyOf(ref, songId));
+// what a list kept on the device has of a track's text (`lib/offline.ts`): shown at once, the Hub asked only to bring
+// it up to date — a kept track never waits for «Ищу текст»
+type DeviceText = (ref: string, songId?: string | null) => LyricsOut | null | undefined;
+type DeviceTranslation = (trackId: number, key: string) => LyricsTranslation | undefined;
+let deviceText: DeviceText = () => undefined;
+let deviceTranslation: DeviceTranslation = () => undefined;
+export function setDeviceLyrics(text: DeviceText, translation: DeviceTranslation) {
+  deviceText = text;
+  deviceTranslation = translation;
+}
+export const keptTranslation = (trackId: number, key: string) => deviceTranslation(trackId, key);
+
+const NONE_KEPT = { kind: 'none' } as LyricsOut;
+
+/** The text known now: in memory, else kept on the device (a track that has none: `kind` «none»). */
+export const knownLyrics = (ref: string, songId?: string | null): LyricsOut | undefined => {
+  const have = texts.get(keyOf(ref, songId));
+  if (have) return have;
+  const kept = deviceText(ref, songId);
+  return kept === undefined ? undefined : kept ?? NONE_KEPT;
+};
 
 /** The track's text: from memory, or asked of the Hub (once, however many ask). null: the Hub did not answer. */
 export function loadLyrics(ref: string, songId?: string | null): Promise<LyricsOut | null> {
   const key = keyOf(ref, songId);
   const have = texts.get(key);
   if (have) return Promise.resolve(have);
+  const kept = deviceText(ref, songId);
   let p = asked.get(key);
   if (!p) {
     p = api
@@ -52,7 +73,16 @@ export function loadLyrics(ref: string, songId?: string | null): Promise<LyricsO
       .finally(() => asked.delete(key));
     asked.set(key, p);
   }
+  // kept on the device: shown now, the Hub's answer (asked above) puts it right if it changed meanwhile
+  if (kept !== undefined) return Promise.resolve(kept ?? NONE_KEPT);
   return p;
+}
+
+/** The text the Hub last gave for the track this session (memory only): a page showing a text kept on the device
+ * follows it when the Hub's answer comes. */
+export function useRememberedLyrics(ref: string, songId?: string | null): LyricsOut | undefined {
+  useSyncExternalStore(subscribe, () => version);
+  return texts.get(keyOf(ref, songId));
 }
 
 /** The text of a track, once it is known (asked for when the track is first seen). */
