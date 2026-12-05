@@ -95,7 +95,7 @@ const nameKey = (s: string) => s.trim().toLocaleLowerCase('ru');
 /** One of the track's artists — the first named or any credited with them — is one the user does not listen to: the
  * track does not play by itself (a tap on it still plays it). An artist is known by their catalog ref, and by their
  * name where a track carries none (a library file). */
-export function ofHiddenArtist(t: { artist?: string | null; artist_ref?: string | null; artist_refs?: (string | null)[] | null; artists?: readonly (string | { name: string; ref?: string })[] | null }): boolean {
+export function ofHiddenArtist(t: { artist?: string | null; artist_ref?: string | null; artist_refs?: (string | null)[] | null; artists?: readonly (string | { name: string; ref?: string | null })[] | null }): boolean {
   const hidden = rows.filter((d) => d.artist_ref);
   if (!hidden.length) return false;
   const credited = t.artists?.length ? t.artists.map((a) => (typeof a === 'string' ? { name: a } : a)) : (t.artist ?? '').split(',').map((name) => ({ name }));

@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import releases, timings
+from app.api.schemas import OkOut
 from app.auth import current_user
 from app.db import get_session
 from app.events import bus
 from app.models import User
+from app.schema import Schema
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ router = APIRouter(prefix="/api/releases", tags=["releases"])
 
 
 @router.get("")
-async def feed(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
+async def feed(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> releases.ReleasesOut:
     """The feed as the Hub has it now. What an opening adds — the releases of an artist followed since the last look,
     the tracks of the newest — is looked up meanwhile (`_look`), and the page is told when it comes: the feed never
     waits for the catalogs, nor for the check of every followed artist that may be going on (`releases.loop`)."""
@@ -49,16 +50,21 @@ async def _look(user_id: int) -> None:
         _looking.discard(user_id)
 
 
+class ReleasesCountOut(Schema):
+    unseen: int  # releases of followed artists not seen yet
+    artists: int  # how many artists are followed
+
+
 @router.get("/count")
-async def count(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, int]:
+async def count(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> ReleasesCountOut:
     with timings.phase("follows"):
         artists = await releases.followed(s, user.id)
     with timings.phase("unseen"):
         unseen = await releases.unseen(s, user.id, artists)
-    return {"unseen": unseen, "artists": len(artists)}
+    return ReleasesCountOut(unseen=unseen, artists=len(artists))
 
 
 @router.post("/seen")
-async def seen(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, bool]:
+async def seen(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     await releases.mark_seen(s, user.id)
-    return {"ok": True}
+    return OkOut()

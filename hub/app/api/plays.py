@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Literal
+from typing import Literal
 from zoneinfo import ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playback_queue, plays
-from app.api.schemas import DislikeIn, DislikeOut, PlayEventRejected, PlayEventsIn, PlayEventsOut
+from app import history, playback_queue, plays, recent
+from app.api.schemas import DislikeIn, DislikeOut, OkOut, PlayEventRejected, PlayEventsIn, PlayEventsOut, RemovedOut
 from app.auth import current_user
 from app.db import get_session
+from app.listening_summary import ListeningSummary, summary
 from app.models import Dislike, User
 
 router = APIRouter(tags=["plays"])
@@ -43,8 +44,7 @@ async def events(body: PlayEventsIn, user: User = Depends(current_user),
 
 @router.get("/api/plays/summary")
 async def listening_summary(start: date, end: date, timezone: str = "UTC", user: User = Depends(current_user),
-                            s: AsyncSession = Depends(get_session, scope="function")):
-    from app.listening_summary import summary
+                            s: AsyncSession = Depends(get_session, scope="function")) -> ListeningSummary:
 
     if end < start or (end - start).days > 3660 or end == date.max:
         raise HTTPException(422, "Invalid listening period")
@@ -88,32 +88,26 @@ async def _named(s: AsyncSession, track_id: int | None, ref: str | None, nd_song
 @router.get("/api/plays/history")
 async def listened(offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=300),
                    show: Literal["all", "finished", "skipped"] = "all", q: str = Query("", max_length=100),
-                   user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
+                   user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> history.HistoryOut:
     """«История»: the user's listens, the newest first (`app/history.py`) — `items` of this page, the totals of the
     days they are of, and where the next page starts."""
-    from app import history
-
     return await history.page(s, user, offset=offset, limit=limit, show=show, q=q)
 
 
 @router.get("/api/plays/places")
-async def places(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[dict[str, Any]]:
+async def places(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[recent.RecentPlace]:
     """«Продолжить» of the home screen: the lists the user last played from, the latest first (`app/recent.py`)."""
-    from app import recent
-
     return await recent.places(s, user.id)
 
 
 @router.delete("/api/plays/history")
 async def forget_listen(uid: str = Query(min_length=3, max_length=200), user: User = Depends(current_user),
-                        s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, bool]:
+                        s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Takes a listen out of the history, the statistics and what the taste is made of."""
-    from app import history
-
     if not await history.remove(s, user.id, uid):
         raise HTTPException(404, "Такой записи нет")
     await s.commit()
-    return {"ok": True}
+    return OkOut()
 
 
 @router.get("/api/dislikes", response_model=list[DislikeOut])
@@ -140,7 +134,7 @@ async def add(body: DislikeIn, user: User = Depends(current_user),
 @router.delete("/api/dislikes")
 async def remove(track_id: int | None = None, ref: str | None = None, nd_song_id: str | None = None,
                  artist_ref: str | None = None, client: str = "pwa", user: User = Depends(current_user),
-                 s: AsyncSession = Depends(get_session, scope="function")):
+                 s: AsyncSession = Depends(get_session, scope="function")) -> RemovedOut:
     """«Не нравится» off: the track (the Hub's `track_id`, or its `ref` and/or `nd_song_id`) or the artist
     (`artist_ref`)."""
     if not (track_id or ref or nd_song_id or artist_ref):
@@ -150,16 +144,16 @@ async def remove(track_id: int | None = None, ref: str | None = None, nd_song_id
     if n:
         await plays.dislike_event(s, user.id, "undislike", ref=artist_ref or ref, nd_song_id=nd_song_id,
                                   client=client[:32], target_type="artist" if artist_ref else "track")
-    return {"removed": n}
+    return RemovedOut(removed=n)
 
 
 @router.delete("/api/dislikes/{dislike_id}")
 async def remove_one(dislike_id: int, user: User = Depends(current_user),
-                     s: AsyncSession = Depends(get_session, scope="function")):
+                     s: AsyncSession = Depends(get_session, scope="function")) -> RemovedOut:
     d = await s.get(Dislike, dislike_id)
     if d is None or d.user_id != user.id:
         raise HTTPException(404, "Не найдено")
     await plays.dislike_event(s, user.id, "undislike", ref=d.artist_ref or d.ref, nd_song_id=d.nd_song_id,
                               client="pwa", target_type="artist" if d.artist_ref else "track")
     await s.delete(d)
-    return {"removed": 1}
+    return RemovedOut(removed=1)

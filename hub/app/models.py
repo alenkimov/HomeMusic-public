@@ -47,6 +47,12 @@ TidyKind = Literal["title", "cyrillic", "version", "double", "listen", "artist",
 TidySection = Literal["names", "twins", "versions", "artists", "albums", "lyrics", "imports"]  # `tidy.kinds.SECTIONS`
 TidySubjectType = Literal["track", "album", "artist", "release"]
 TidyState = Literal["open", "accepted", "rejected", "reverted"]
+AuthStage = Literal["waiting", "validating", "connected", "failed"]  # a sign-in to a service in progress
+LyricsKind = Literal["word", "synced", "plain", "none"]  # timed by the word, by the line, not timed, not found
+LyricsReadStatus = Literal["found", "none", "instrumental", "timeout", "error"]  # what a source said when asked
+IntegrationProvider = Literal["spotify", "yandex", "lastfm", "listenbrainz"]  # a service an account is connected to
+TagMark = Literal["yes", "no"]  # a tag in a filter: the tracks must have it / must not
+TagGroup = Literal["lang", "genre", "own"]  # of a tag: a language, a genre — set by the Hub — or the user's own
 
 
 class Base(DeclarativeBase):
@@ -348,7 +354,7 @@ class TrackFile(Base):
     source_upload_date: Mapped[date | None] = mapped_column(Date)
     acquired_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
-    warnings: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    warnings: Mapped[list[str]] = mapped_column(JSONB, default=list)
     # the picture of its sound (app/library/acoustic.py): None — not drawn yet, empty — it could not be
     chroma: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     compared: Mapped[bool] = mapped_column(Boolean, default=False)  # its sound compared with the files of about its length
@@ -447,7 +453,7 @@ class DownloadItem(Base):
     error: Mapped[str | None] = mapped_column(Text)
     # what the error is, for the page to tell by (not its words): `ERROR_KINDS`; none — whatever the words say
     error_kind: Mapped[str | None] = mapped_column(String(32))
-    warnings: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    warnings: Mapped[list[str]] = mapped_column(JSONB, default=list)
     track_id: Mapped[int | None] = mapped_column(ForeignKey("tracks.id", ondelete="SET NULL"), index=True)
     # the transfer it was made for (the Hub's own download, not shown among the user's): its counts are read by it
     import_id: Mapped[int | None] = mapped_column(ForeignKey("imports.id", ondelete="SET NULL"), index=True)
@@ -549,7 +555,7 @@ class IntegrationConnection(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    provider: Mapped[str] = mapped_column(String(20))
+    provider: Mapped[IntegrationProvider] = mapped_column(String(20))
     owner_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     subject: Mapped[str | None] = mapped_column(String(256))
     account: Mapped[str | None] = mapped_column(String(256))
@@ -671,7 +677,7 @@ class IntegrationAuthAttempt(Base):
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     owner_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     provider: Mapped[str] = mapped_column(String(20))
-    stage: Mapped[str] = mapped_column(String(24), default="waiting")
+    stage: Mapped[AuthStage] = mapped_column(String(24), default="waiting")
     shared: Mapped[bool] = mapped_column(Boolean, default=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     next_poll_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -1059,7 +1065,7 @@ class Lyrics(Base):
 
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
     variant_id: Mapped[int | None] = mapped_column(ForeignKey("lyrics_variants.id", ondelete="SET NULL"), index=True)
-    kind: Mapped[str] = mapped_column(String(8), index=True)  # word/synced/plain/none (looked for, not found)
+    kind: Mapped[LyricsKind] = mapped_column(String(8), index=True)
     source: Mapped[str | None] = mapped_column(String(16))  # file/lrclib/netease/ovh
     # [{"t": ms, "text": str, "end"?: ms, "words"?: [{"t": ms, "text": str}]}] — a timed text
     lines_json: Mapped[list[Any] | None] = mapped_column(JSONB)
@@ -1079,7 +1085,7 @@ class LyricsVariant(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"))
     source: Mapped[str] = mapped_column(String(16))
-    kind: Mapped[str] = mapped_column(String(8))
+    kind: Mapped[LyricsKind] = mapped_column(String(8))
     digest: Mapped[str] = mapped_column(String(64))
     lines_json: Mapped[list[Any] | None] = mapped_column(JSONB)
     plain: Mapped[str | None] = mapped_column(Text)
@@ -1097,7 +1103,7 @@ class LyricsSourceRead(Base):
     source: Mapped[str] = mapped_column(String(16), primary_key=True)
     query_key: Mapped[str] = mapped_column(String(64))
     variant_id: Mapped[int | None] = mapped_column(ForeignKey("lyrics_variants.id", ondelete="SET NULL"), index=True)
-    status: Mapped[str] = mapped_column(String(12))
+    status: Mapped[LyricsReadStatus] = mapped_column(String(12))
     checked_at: Mapped[datetime] = mapped_column(DateTime)
 
 
@@ -1272,7 +1278,7 @@ class Tag(Base):
     __table_args__ = (Index("ix_tags_group_user", "group", "user_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    group: Mapped[str] = mapped_column(String(8))
+    group: Mapped[TagGroup] = mapped_column(String(8))
     name: Mapped[str] = mapped_column(String(64))
     code: Mapped[str | None] = mapped_column(String(16))  # of a language (ja, en...), «instrumental»
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -1308,7 +1314,7 @@ class TagSelection(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(128))
     scope: Mapped[str] = mapped_column(String(80))
-    filter_json: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)  # tag id / "untagged" -> yes / no
+    filter_json: Mapped[dict[str, TagMark]] = mapped_column(JSONB, default=dict)  # tag id / "untagged" -> its mark
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

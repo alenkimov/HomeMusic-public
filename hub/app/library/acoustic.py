@@ -21,7 +21,7 @@ import shutil
 from array import array
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +30,7 @@ from sqlalchemy.orm import undefer
 from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
 from app.library.probe import yielding
 from app.models import Track, TrackFile
+from app.schema import Schema
 
 log = logging.getLogger(__name__)
 
@@ -186,17 +187,31 @@ async def loudness(path: Path, at: float, to: float) -> float | None:
         return None
 
 
-async def differences(mine: Path, other: Path) -> list[dict[str, Any]]:
+class FileGap(Schema):
+    """A place where two files of one recording part — what a censor's cut shows as: `at`…`to` in the first file,
+    `other_at`…`other_to` in the second (seconds); `quieter` — which of them falls quiet there, if one clearly does
+    ("mine" / "other"; laid out as lanes of a page: "upper" / "lower")."""
+
+    at: float
+    to: float
+    other_at: float
+    other_to: float
+    depth: float
+    quieter: Literal["mine", "other", "upper", "lower"] | None = None
+
+
+async def differences(mine: Path, other: Path) -> list[FileGap]:
     """Where a file parts with another of the same recording (`parts`), each place with which of the two is the
     quieter there (`quieter`: "mine" / "other" / None — neither clearly): a muted word is a hole in the sound."""
     a, b = await of_whole(mine), await of_whole(other)
     if a is None or b is None:
         return []
     found: list[dict[str, Any]] = await asyncio.to_thread(parts, a[0], a[1], b[0], b[1])
+    out = []
     for g in found:
         x, y = await loudness(mine, g["at"], g["to"]), await loudness(other, g["other_at"], g["other_to"])
-        g["quieter"] = None if not x or not y else "mine" if x * 1.4 < y else "other" if y * 1.4 < x else None
-    return found
+        out.append(FileGap(**g, quieter=None if not x or not y else "mine" if x * 1.4 < y else "other" if y * 1.4 < x else None))
+    return out
 
 
 def clock(s: float) -> str:

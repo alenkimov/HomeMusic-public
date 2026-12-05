@@ -18,7 +18,7 @@ class ReleaseSection(Schema):
     items: list[str]
 
 
-class Release(Schema):
+class HubReleaseOut(Schema):
     version: str
     date: str | None
     intro: str
@@ -27,7 +27,7 @@ class Release(Schema):
 
 class HubVersionOut(Schema):
     version: str
-    releases: list[Release]
+    releases: list[HubReleaseOut]
 
 
 class Component(Schema):
@@ -57,7 +57,7 @@ class UpdatesOut(Schema):
 
 @router.get("/api/version", response_model=HubVersionOut)
 async def current(_: User = Depends(current_user)):
-    return HubVersionOut(version=version.version(), releases=[Release.model_validate(r) for r in version.releases()])
+    return HubVersionOut(version=version.version(), releases=[HubReleaseOut.model_validate(r) for r in version.releases()])
 
 
 @router.get("/api/admin/about", response_model=AboutOut)

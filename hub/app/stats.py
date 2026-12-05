@@ -21,9 +21,10 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 from zoneinfo import ZoneInfo
 
+from pydantic import Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,8 +33,10 @@ from app.listening_summary import listened_threshold_ms
 from app.made import Made
 from app.matching.normalize import fingerprint
 from app.models import ListenHistory, PlayEvent, Tag, Track, TrackLink, TrackTag, utcnow
+from app.schema import Schema
 
-PERIODS = {"week": 7, "month": 30, "halfyear": 182, "year": 365, "all": None}
+StatsPeriod = Literal["week", "month", "halfyear", "year", "all"]
+PERIODS: dict[StatsPeriod, int | None] = {"week": 7, "month": 30, "halfyear": 182, "year": 365, "all": None}
 HEATMAP_WEEKS = 26
 LISTEN_KINDS = ("start", "progress", "interrupted", "error", "skip", "finish")
 SAME_LISTEN_S = 90  # the same track again within this of itself is one listen told twice (two export files)
@@ -46,6 +49,74 @@ AUTO = {"top-month": ("Топ месяца", 30), "top-year": ("Топ года"
 AUTO_SIZE = 50
 FORGOTTEN_DAYS = 90  # «Давно не слушал»: not once in this long…
 FORGOTTEN_PLAYS = 3  # …though listened to at least this many times before
+
+
+class StatsItem(Schema):
+    """A line of a top: a track, an artist, an album or a genre, and how much it was listened to."""
+
+    name: str
+    sub: str | None = None  # whose it is: a track's artist, an album's
+    track_id: int | None = None
+    ref: str | None = None  # a track the library has not got
+    plays: int
+    ms: int
+    # a library song of it (the track itself; of an artist, an album, a genre — one of theirs); none: not in the library
+    nd_song_id: str | None
+    weeks: list[int] = []  # of a track: its listens in each of the last 8 weeks (the last one is this week)
+    was: int | None = None  # of a track: its place in the period before this one, where there is one to compare with
+    fresh: bool = False  # of a track: not listened to in the period before this one
+
+
+class StatsTop(Schema):
+    total: int
+    items: list[StatsItem]
+
+
+class StatsSums(Schema):
+    ms: int
+    plays: int
+    tracks: int
+    streak: int
+    skips: int
+    attempts: int
+
+
+class StatsHeatmap(Schema):
+    from_: str = Field(serialization_alias="from")  # YYYY-MM-DD, a Monday
+    to: str
+    days: dict[str, int]  # «2026-11-12» -> listens (or ms)
+
+
+class StatsOut(Schema):
+    period: StatsPeriod
+    by: Literal["plays", "time"]
+    summary: StatsSums
+    tracks: StatsTop
+    artists: StatsTop
+    genres: StatsTop
+    albums: StatsTop
+    hours: list[int]  # by the hour of the day (0–23), in the user's time zone
+    weekdays: list[int]  # by the day of the week, Monday first
+    heatmap: StatsHeatmap  # the last 26 weeks day by day
+    first_at: str | None
+    imported: int  # listens brought in from Spotify's history
+
+
+class AutoSong(Schema):
+    nd_song_id: str
+    plays: int  # the listens the rule counted
+
+
+class StatsTrackOut(Schema):
+    """One song's listens (the window of the «Прослушивания» column)."""
+
+    plays: int
+    ms: int
+    weeks: list[int]
+    first_at: str | None
+    last_at: str | None
+
+
 VARIOUS = {"various artists", "various", "va", "разные исполнители", "сборник"}
 
 
@@ -252,8 +323,8 @@ def _streak(days: set, today) -> int:
     return n
 
 
-async def overview(s: AsyncSession, user_id: int, *, period: str = "month", by: str = "plays", timezone: str = "UTC",
-                   limit: int = 5, now: datetime | None = None) -> dict[str, Any]:
+async def overview(s: AsyncSession, user_id: int, *, period: StatsPeriod = "month", by: str = "plays", timezone: str = "UTC",
+                   limit: int = 5, now: datetime | None = None) -> StatsOut:
     """The page: the sums of a period, its tops (the first `limit` of each, ordered `by` plays or time), listening
     by hour and by day of the week, and the last 26 weeks day by day."""
     try:
@@ -263,7 +334,7 @@ async def overview(s: AsyncSession, user_id: int, *, period: str = "month", by: 
     now = now or utcnow()
     lib, everything = await listened(s, user_id)
     genres = await _genres(s)
-    days = PERIODS.get(period, 30)
+    days = PERIODS[period]
     since = now - timedelta(days=days) if days else None
     local = lambda ts: ts.replace(tzinfo=UTC).astimezone(zone)  # noqa: E731
     value = (lambda p: p.ms) if by == "time" else (lambda p: int(p.counted))
@@ -322,29 +393,29 @@ async def overview(s: AsyncSession, user_id: int, *, period: str = "month", by: 
 
     metric = "ms" if by == "time" else "plays"
 
-    def top(kind: str) -> dict[str, Any]:
+    def top(kind: str) -> StatsTop:
         rows = sorted(((k, r) for k, r in tops[kind].items() if r[metric] > 0),
                       key=lambda kr: (-kr[1][metric], -kr[1]["ms"], kr[1]["name"].lower()))
-        items = [r for _, r in rows[:limit]]
+        items = [StatsItem(**r) for _, r in rows[:limit]]
         if kind == "tracks":
             # the place a track had in the period before this one — where there was one to compare with
             compared = bool(since and first and first < since)
             was = {k: i + 1 for i, (k, _) in enumerate(sorted(((k, v) for k, v in before.items() if v > 0), key=lambda kv: -kv[1]))}
-            items = [{**r, "weeks": weeks.get(k, [0] * TREND_WEEKS), "was": was.get(k) if compared else None,
-                      "fresh": compared and k not in was} for k, r in rows[:limit]]
-        return {"total": len(rows), "items": items}
+            items = [StatsItem(**r, weeks=weeks.get(k, [0] * TREND_WEEKS), was=was.get(k) if compared else None,
+                               fresh=bool(compared and k not in was)) for k, r in rows[:limit]]
+        return StatsTop(total=len(rows), items=items)
 
     first = everything[0].ts if everything else None
-    return {
-        "period": period if period in PERIODS else "month", "by": "time" if by == "time" else "plays",
-        "summary": {"ms": total_ms, "plays": counted, "tracks": len(heard), "streak": _streak(listened_days, today),
-                    "skips": attempts - counted, "attempts": attempts},
-        "tracks": top("tracks"), "artists": top("artists"), "genres": top("genres"), "albums": top("albums"),
-        "hours": hours, "weekdays": weekdays,
-        "heatmap": {"from": heat_from.isoformat(), "to": today.isoformat(), "days": dict(heat)},
-        "first_at": first.replace(tzinfo=UTC).isoformat() if first else None,
-        "imported": (await s.execute(select(func.count(ListenHistory.id)).where(ListenHistory.user_id == user_id))).scalar_one(),
-    }
+    return StatsOut(
+        period=period, by="time" if by == "time" else "plays",
+        summary=StatsSums(ms=total_ms, plays=counted, tracks=len(heard), streak=_streak(listened_days, today),
+                          skips=attempts - counted, attempts=attempts),
+        tracks=top("tracks"), artists=top("artists"), genres=top("genres"), albums=top("albums"),
+        hours=hours, weekdays=weekdays,
+        heatmap=StatsHeatmap(from_=heat_from.isoformat(), to=today.isoformat(), days=dict(heat)),
+        first_at=first.replace(tzinfo=UTC).isoformat() if first else None,
+        imported=(await s.execute(select(func.count(ListenHistory.id)).where(ListenHistory.user_id == user_id))).scalar_one(),
+    )
 
 
 async def counts(s: AsyncSession, user_id: int) -> dict[str, int]:
@@ -363,7 +434,7 @@ async def counts(s: AsyncSession, user_id: int) -> dict[str, int]:
     return await asyncio.to_thread(count)
 
 
-async def auto(s: AsyncSession, user_id: int, kind: str, now: datetime | None = None) -> list[dict[str, Any]]:
+async def auto(s: AsyncSession, user_id: int, kind: str, now: datetime | None = None) -> list[AutoSong]:
     """An «автоплейлист»: the library songs of a rule, made anew every time — the most listened to of a period, or
     («Давно не слушал») those listened to much and not once lately. `plays`: the listens the rule counted."""
     now = now or utcnow()
@@ -382,10 +453,10 @@ async def auto(s: AsyncSession, user_id: int, kind: str, now: datetime | None = 
         edge = now - timedelta(days=FORGOTTEN_DAYS)
         count = {nd: n for nd, n in count.items() if n >= FORGOTTEN_PLAYS and last[nd] < edge}
     order = sorted(count, key=lambda nd: (-count[nd], -last[nd].timestamp(), nd))[:AUTO_SIZE]
-    return [{"nd_song_id": nd, "plays": count[nd]} for nd in order]
+    return [AutoSong(nd_song_id=nd, plays=count[nd]) for nd in order]
 
 
-async def track(s: AsyncSession, user_id: int, nd_song_id: str, now: datetime | None = None) -> dict[str, Any]:
+async def track(s: AsyncSession, user_id: int, nd_song_id: str, now: datetime | None = None) -> StatsTrackOut:
     """One library song: its listens in all the time, the first and the last of them, the last 8 weeks."""
     now = now or utcnow()
     lib, everything = await listened(s, user_id)
@@ -398,8 +469,8 @@ async def track(s: AsyncSession, user_id: int, nd_song_id: str, now: datetime | 
         if week is not None:
             weeks[week] += 1
     iso = lambda ts: ts.replace(tzinfo=UTC).isoformat()  # noqa: E731
-    return {"plays": len(counted), "ms": sum(p.ms for p in mine), "weeks": weeks,
-            "first_at": iso(counted[0].ts) if counted else None, "last_at": iso(counted[-1].ts) if counted else None}
+    return StatsTrackOut(plays=len(counted), ms=sum(p.ms for p in mine), weeks=weeks,
+                         first_at=iso(counted[0].ts) if counted else None, last_at=iso(counted[-1].ts) if counted else None)
 
 
 # --- the history of Spotify ----------------------------------------------------------------------------------

@@ -94,8 +94,25 @@ def _notice(user_id: int) -> None:
     bus.publish(user_id, "playback_devices", {})
 
 
+class TransferOut(Schema):
+    """A playback being handed between two devices of the user, as one of them sees it."""
+
+    id: DeviceId
+    incoming: bool  # to this device
+    status: Status
+    sourceName: str
+    age: float  # seconds since it was offered
+    expiresIn: float
+    snapshot: PlaybackSnapshot | None = None  # what to play: to the device it comes to, while it is offered
+
+
+class PresenceOut(Schema):
+    devices: list[Presence]  # the user's other open players
+    transfers: list[TransferOut]
+
+
 @router.post("/presence")
-async def presence(body: Presence, response: Response, user: User = Depends(current_user)):
+async def presence(body: Presence, response: Response, user: User = Depends(current_user)) -> PresenceOut:
     response.headers["Cache-Control"] = "no-store"
     now = monotonic()
     _prune(now)
@@ -113,14 +130,11 @@ async def presence(body: Presence, response: Response, user: User = Depends(curr
         if uid != user.id or body.id not in (offer.source, offer.target):
             continue
         incoming = body.id == offer.target
-        row = {
-            "id": offer.id, "incoming": incoming, "status": transfer.status, "sourceName": transfer.source_name,
-            "age": now - transfer.created, "expiresIn": TRANSFER_SECONDS - (now - transfer.created),
-        }
-        if incoming and transfer.status == "offered":
-            row["snapshot"] = offer.snapshot.model_dump(exclude_none=True)
-        transfers.append(row)
-    return {"devices": devices, "transfers": transfers}
+        transfers.append(TransferOut(
+            id=offer.id, incoming=incoming, status=transfer.status, sourceName=transfer.source_name,
+            age=now - transfer.created, expiresIn=TRANSFER_SECONDS - (now - transfer.created),
+            snapshot=offer.snapshot if incoming and transfer.status == "offered" else None))
+    return PresenceOut(devices=devices, transfers=transfers)
 
 
 @router.post("/transfers", status_code=204)

@@ -210,7 +210,7 @@ async def account_proxy(connection_id: int, body: ProxyChoice, _: User = Depends
 
 # --- the journal ------------------------------------------------------------------------------------------------
 
-class SummaryRow(Schema):
+class OutboundSummaryRow(Schema):
     key: str  # the service, the proxy's id or the purpose
     requests: int
     errors: int  # an error, or a status of 400 and over
@@ -220,14 +220,14 @@ class SummaryRow(Schema):
     last_at: datetime | None
 
 
-class SummaryOut(Schema):
+class OutboundSummaryOut(Schema):
     hours: int
-    services: list[SummaryRow]
-    proxies: list[SummaryRow]
-    purposes: list[SummaryRow]
+    services: list[OutboundSummaryRow]
+    proxies: list[OutboundSummaryRow]
+    purposes: list[OutboundSummaryRow]
 
 
-async def _grouped(s: AsyncSession, column: str, since: datetime, limit: int) -> list[SummaryRow]:
+async def _grouped(s: AsyncSession, column: str, since: datetime, limit: int) -> list[OutboundSummaryRow]:
     rows = (await s.execute(text(f"""
         SELECT COALESCE({column}::text, '') AS key, count(*) AS n,
                count(*) FILTER (WHERE error IS NOT NULL OR status >= 400) AS errors,
@@ -238,21 +238,21 @@ async def _grouped(s: AsyncSession, column: str, since: datetime, limit: int) ->
         FROM outbound_requests WHERE started_at >= :since
         GROUP BY 1 ORDER BY n DESC LIMIT :limit
     """), {"since": since, "limit": limit})).all()  # `column` is one of ours
-    return [SummaryRow(key=r.key, requests=r.n, errors=r.errors, limited=r.limited, avg_ms=r.avg_ms, p95_ms=r.p95_ms,
+    return [OutboundSummaryRow(key=r.key, requests=r.n, errors=r.errors, limited=r.limited, avg_ms=r.avg_ms, p95_ms=r.p95_ms,
                        last_at=r.last_at) for r in rows]
 
 
-@router.get("/outbound/summary", response_model=SummaryOut)
+@router.get("/outbound/summary", response_model=OutboundSummaryOut)
 async def summary(hours: int = Query(24, ge=1, le=24 * outbound.KEEP_DAYS), _: User = Depends(admin_user),
                   s: AsyncSession = Depends(get_session, scope="function")):
     await outbound.flush()  # what was just made is counted too
     since = utcnow() - timedelta(hours=hours)
-    return SummaryOut(hours=hours, services=await _grouped(s, "service", since, 50),
+    return OutboundSummaryOut(hours=hours, services=await _grouped(s, "service", since, 50),
                       proxies=await _grouped(s, "proxy_id", since, 50),
                       purposes=await _grouped(s, "purpose", since, 30))
 
 
-class RequestOut(Schema):
+class OutboundRequestOut(Schema):
     id: int
     started_at: datetime
     service: str
@@ -271,7 +271,7 @@ class RequestOut(Schema):
 
 
 class RequestsOut(Schema):
-    items: list[RequestOut]
+    items: list[OutboundRequestOut]
     more: bool
 
 
@@ -302,5 +302,5 @@ async def requests_list(
     if before is not None:
         q = q.where(OutboundRequest.id < before)
     rows = list(await s.scalars(q.order_by(OutboundRequest.id.desc()).limit(limit + 1)))
-    return RequestsOut(items=[RequestOut.model_validate(r, from_attributes=True) for r in rows[:limit]],
+    return RequestsOut(items=[OutboundRequestOut.model_validate(r, from_attributes=True) for r in rows[:limit]],
                        more=len(rows) > limit)

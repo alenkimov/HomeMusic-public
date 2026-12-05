@@ -1,7 +1,7 @@
 import { TrackTitle } from '../components/TrackTitle';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage, isAbort, peekCache, withQuery } from '../api/client';
-import type { Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchTrackOut, SearchTracksOut } from '../api/types';
+import type { Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchRecentIn, SearchTrackOut, SearchTracksOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { SourceStatuses } from '../components/SourceStatuses';
@@ -165,7 +165,7 @@ function PlaylistResults({ q, search }: { q: string; search: SearchRun }) {
 
 /** «Недавнее» gets a line: a result was opened, or a query asked for. It is a convenience — a line that could not
  * be written is not worth a word to the listener. */
-function remember(item: Omit<SearchRecent, 'key'>) {
+function remember(item: SearchRecentIn) {
   void api.rememberSearch(item).catch(() => undefined);
 }
 
@@ -456,7 +456,7 @@ function CatalogResults({ q, search }: { q: string; search: SearchRun }) {
 }
 
 /** A result of the search: whatever is done with it — opened, played, ♥ — it was found, and goes to «Недавнее». */
-function Opened({ item, className, children }: { item: Omit<SearchRecent, 'key'>; className?: string; children: ReactNode }) {
+function Opened({ item, className, children }: { item: SearchRecentIn; className?: string; children: ReactNode }) {
   return (
     <div className={className} onClickCapture={(e) => {
       if (!(e.target instanceof Element && e.target.closest('[data-source-details]'))) remember(item);

@@ -63,10 +63,10 @@ export interface ListenTrack {
   hub_artist_id?: number | null;
   /** every credited artist, with the page each opens: the catalog's (`ref`) when the Hub knows it, else the library's
    * (`nd`: Navidrome's artist) — `artistTo` */
-  artists?: { name: string; ref?: string; nd?: string; id?: number }[];
-  album?: string;
-  isrc?: string;
-  year?: number;
+  artists?: { name: string; ref?: string | null; nd?: string | null; id?: number | null }[] | null;
+  album?: string | null;
+  isrc?: string | null;
+  year?: number | null;
   duration_s?: number | null;
   spotify_plays?: number | null;
 }
@@ -79,7 +79,7 @@ export const isUpload = (t: { ref: string } | null | undefined): boolean => !!t?
 /** The page of a credited artist of a playing track: the catalog's when the track says which (`ref`), the library's
  * (`nd`), else the one found by the name (`pages/Artist.tsx`, `ArtistNamedPage`) — a wave, a recommendation or a
  * line of the history names its artists and nothing more. Null: there is not even a name. */
-export const artistTo = (a: { name?: string | null; ref?: string | null; nd?: string | null; id?: number }): string | null =>
+export const artistTo = (a: { name?: string | null; ref?: string | null; nd?: string | null; id?: number | null }): string | null =>
   a.id || a.ref ? `/artist/${encodeURIComponent(a.id ?? a.ref ?? '')}` : a.nd ? `/lib/artist/${encodeURIComponent(a.nd)}` : a.name?.trim() ? `/artist-named/${encodeURIComponent(a.name.trim())}` : null;
 
 /** Everyone credited on a playing track, each with what opens their page (`artistTo`). A track that names its

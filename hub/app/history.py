@@ -14,12 +14,15 @@ from datetime import UTC
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from pydantic import Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import stats
+from app.api.schemas import NdSongOut
 from app.config import get_settings
 from app.models import ListenHistory, PlayEvent, Playlist, TagSelection, Track
+from app.schema import Schema
 
 SHOWN_MS = 5_000
 # what kind of list a listen was played from, by its context (`web/src/lib/plays.ts`); a page names it better
@@ -97,7 +100,38 @@ def place_of(p: stats.Play, known: dict[str, tuple[str, str | None]]) -> tuple[s
     return CONTEXTS.get(ctx, (None, None))
 
 
-async def page(s: AsyncSession, user: Any, *, offset: int, limit: int, show: str, q: str) -> dict[str, Any]:
+class HistoryItemOut(Schema):
+    """A listen of «История»."""
+
+    uid: str  # names the listen: what «убрать из истории» is told
+    ts: str  # ISO
+    day: str  # the day it is of, in the Hub's time zone (YYYY-MM-DD)
+    ms: int  # listened
+    duration_ms: int | None
+    finished: bool  # played long enough to count; false: left early
+    title: str
+    artist: str
+    # where it was played from, and the page of that list when the Hub knows which
+    from_: str | None = Field(serialization_alias="from")
+    from_to: str | None
+    origin: str
+    track: NdSongOut | None  # the library's track, when it has one
+    ref: str | None  # a catalog track the library has not got: it plays by this
+
+
+class HistoryDayOut(Schema):
+    count: int = 0
+    ms: int = 0
+
+
+class HistoryOut(Schema):
+    items: list[HistoryItemOut]
+    days: dict[str, HistoryDayOut]  # the totals of the days the items are of, of the whole day
+    total: int
+    next_offset: int | None
+
+
+async def page(s: AsyncSession, user: Any, *, offset: int, limit: int, show: str, q: str) -> HistoryOut:
     from app.api.playlists import tracks_out
 
     plays, lib = await entries(s, user.id, show=show, q=q)
@@ -106,29 +140,29 @@ async def page(s: AsyncSession, user: Any, *, offset: int, limit: int, show: str
     ids = list(dict.fromkeys(p.track_id for p in part if p.track_id is not None))
     rows = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(ids)))).scalars()} if ids else {}
     drawn = dict(zip(rows, await tracks_out(s, user, list(rows.values())), strict=True)) if rows else {}
-    days: dict[str, dict[str, int]] = {}
+    days: dict[str, HistoryDayOut] = {}
     shown_days = {local_day(p.ts) for p in part}
     for p in plays:  # a day's total is of the whole day, not of the part of it on this page
         day = local_day(p.ts)
         if day in shown_days:
-            d = days.setdefault(day, {"count": 0, "ms": 0})
-            d["count"] += 1
-            d["ms"] += p.ms
+            d = days.setdefault(day, HistoryDayOut())
+            d.count += 1
+            d.ms += p.ms
     items = []
     for p in part:
         name, to = place_of(p, known)
         track = drawn.get(p.track_id) if p.track_id is not None else None
         lt = lib.tracks.get(p.track_id) if p.track_id is not None else None
-        items.append({
-            "uid": p.uid, "ts": p.ts.isoformat(), "day": local_day(p.ts), "ms": p.ms, "finished": p.counted,
-            "duration_ms": p.duration_ms or ((lt.duration_s or 0) * 1000 if lt else None) or None,
-            "title": lt.title if lt else p.title, "artist": lt.artist if lt else p.artist,
-            "from": name, "from_to": to, "origin": p.origin,
-            "track": track.model_dump(mode="json") if track is not None else None,
+        items.append(HistoryItemOut(
+            uid=p.uid, ts=p.ts.isoformat(), day=local_day(p.ts), ms=p.ms, finished=p.counted,
+            duration_ms=p.duration_ms or ((lt.duration_s or 0) * 1000 if lt else None) or None,
+            title=lt.title if lt else p.title, artist=lt.artist if lt else p.artist,
+            from_=name, from_to=to, origin=p.origin, track=track,
             # a catalog track the library has not got plays by its ref; a line of another service's history does not
-            "ref": None if track is not None or not p.key.startswith(("dz:", "hm:")) else p.key,
-        })
-    return {"items": items, "days": days, "total": len(plays), "next_offset": offset + limit if offset + limit < len(plays) else None}
+            ref=None if track is not None or not p.key.startswith(("dz:", "hm:")) else p.key,
+        ))
+    return HistoryOut(items=items, days=days, total=len(plays),
+                      next_offset=offset + limit if offset + limit < len(plays) else None)
 
 
 async def remove(s: AsyncSession, user_id: int, uid: str) -> int:

@@ -22,6 +22,7 @@ from app.api.schemas import (
     AiUsageOut,
     InviteIn,
     InviteOut,
+    OkOut,
 )
 from app.auth import admin_user, user_navidrome
 from app.db import get_session
@@ -191,11 +192,11 @@ async def create_invite(body: InviteIn, admin: User = Depends(admin_user),
 
 
 @router.delete("/invites/{invite_id}")
-async def delete_invite(invite_id: int, _: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def delete_invite(invite_id: int, _: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     inv = await s.get(Invite, invite_id)
     if inv is None:
         raise HTTPException(404, "Нет такого приглашения")
     if inv.used_at is not None:
         raise HTTPException(409, "Приглашение уже использовано")
     await s.execute(delete(Invite).where(Invite.id == invite_id))
-    return {"ok": True}
+    return OkOut()

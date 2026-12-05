@@ -21,6 +21,7 @@ from pydantic import Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.schemas import QueuedOut
 from app.config import get_settings
 from app.db import get_session
 from app.schema import Schema
@@ -38,7 +39,8 @@ def access(request: Request) -> None:
     log.info("diag: %s %s", request.method, request.url.path)
 
 
-router = APIRouter(prefix="/api/diag", tags=["diag"], dependencies=[Depends(access)])
+# not the web's API: free-form reports for scripts/diag.py, left out of the OpenAPI the web is typed by
+router = APIRouter(prefix="/api/diag", tags=["diag"], dependencies=[Depends(access)], include_in_schema=False)
 
 
 def _plain(v: Any) -> Any:
@@ -210,7 +212,7 @@ async def timings(reset: bool = False, limit: int = Query(40, ge=1, le=200)) -> 
 
 
 @router.post("/tidy/scan")
-async def tidy_scan(s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
+async def tidy_scan(s: AsyncSession = Depends(get_session, scope="function")) -> QueuedOut:
     """A look-through of «Наведение порядка» queued now (as «Проверить сейчас»)."""
     from app.jobs.queue import notify
     from app.tidy import scan
@@ -218,7 +220,7 @@ async def tidy_scan(s: AsyncSession = Depends(get_session, scope="function")) ->
     queued = await scan.request(s)
     await s.commit()
     notify()
-    return {"queued": queued}
+    return QueuedOut(queued=queued)
 
 
 async def _admin(s: AsyncSession):

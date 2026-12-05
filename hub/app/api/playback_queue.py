@@ -7,6 +7,7 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playback_queue as queue
+from app.api.schemas import CountOut, OkOut
 from app.auth import current_user
 from app.db import get_session
 from app.models import User
@@ -45,7 +46,7 @@ async def list_queue(response: Response, user: User = Depends(current_user),
 
 @router.post("")
 async def append(body: AppendIn, user: User = Depends(current_user),
-                 s: AsyncSession = Depends(get_session, scope="function")):
+                 s: AsyncSession = Depends(get_session, scope="function")) -> CountOut:
     if body.expected_user_id != user.id:
         raise HTTPException(409, "Очередь принадлежит другому аккаунту")
     count = await queue.append(s, user.id, body.tracks, source_key=f"web:{body.request_id}", finished=body.finished)
@@ -56,48 +57,48 @@ async def append(body: AppendIn, user: User = Depends(current_user),
     if count or removed:
         await s.commit()
         queue.publish(user.id)
-    return {"count": count}
+    return CountOut(count=count)
 
 
 @router.post("/remove")
 async def remove(body: RemoveIn, user: User = Depends(current_user),
-                 s: AsyncSession = Depends(get_session, scope="function")):
+                 s: AsyncSession = Depends(get_session, scope="function")) -> CountOut:
     if body.expected_user_id != user.id:
         raise HTTPException(409, "Очередь принадлежит другому аккаунту")
     count = await queue.remove(s, user.id, body.ids, body.source_keys)
     if count:
         await s.commit()
         queue.publish(user.id)
-    return {"count": count}
+    return CountOut(count=count)
 
 
 @router.post("/{entry_id}/move")
 async def move(entry_id: queue.QueueId, body: MoveIn, user: User = Depends(current_user),
-               s: AsyncSession = Depends(get_session, scope="function")):
+               s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     if not await queue.move(s, user.id, entry_id, body.before_id):
         raise HTTPException(409, "Очередь уже изменилась")
     await s.commit()
     queue.publish(user.id)
-    return {"ok": True}
+    return OkOut()
 
 
 @router.post("/{entry_id}/claim")
 async def claim(entry_id: queue.QueueId, body: ClaimIn, user: User = Depends(current_user),
-                s: AsyncSession = Depends(get_session, scope="function")):
-    return {"ok": await queue.claim(s, user.id, entry_id, body.token)}
+                s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+    return OkOut(ok=await queue.claim(s, user.id, entry_id, body.token))  # false: another device has it
 
 
 @router.post("/{entry_id}/release")
 async def release(entry_id: queue.QueueId, body: ClaimIn, user: User = Depends(current_user),
-                  s: AsyncSession = Depends(get_session, scope="function")):
+                  s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     await queue.release(s, user.id, entry_id, body.token)
-    return {"ok": True}
+    return OkOut()
 
 
 @router.post("/{entry_id}/played")
 async def played(entry_id: queue.QueueId, body: ClaimIn, user: User = Depends(current_user),
-                 s: AsyncSession = Depends(get_session, scope="function")):
+                 s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     if await queue.finish(s, user.id, entry_id, body.token):
         await s.commit()
         queue.publish(user.id)
-    return {"ok": True}
+    return OkOut()

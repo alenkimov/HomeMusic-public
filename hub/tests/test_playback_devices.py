@@ -54,7 +54,7 @@ async def test_target_confirms_exact_queue_occurrence_and_position(client):
     assert (await client.post(reply, json={"device": TARGET, "status": "completed"})).status_code == 204
     assert (await client.post(reply, json={"device": TARGET, "status": "completed"})).status_code == 204
     status, = (await presence(client, SOURCE))["transfers"]
-    assert status["status"] == "completed" and "snapshot" not in status
+    assert status["status"] == "completed" and status["snapshot"] is None
 
 
 async def test_transfer_is_private_and_cancel_cannot_stop_source(client):

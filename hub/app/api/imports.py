@@ -16,6 +16,7 @@ from app.api.schemas import (
     ImportOut,
     ImportPickOut,
     ImportStartIn,
+    OkOut,
 )
 from app.auth import current_user
 from app.db import get_session
@@ -25,6 +26,7 @@ from app.imports.sources.base import SourceError
 from app.jobs.downloads import IN_WORK
 from app.jobs.queue import PermanentError, enqueue, notify
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, IntegrationConnection, Job, Track, User
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/imports", tags=["imports"])
 ACTIVITY_LIMIT = 30  # running downloads are a few (the workers); saved files wait for one Navidrome scan
@@ -43,24 +45,29 @@ async def list_imports(user: User = Depends(current_user), s: AsyncSession = Dep
     return [await core.import_out(s, imp) for imp in rows]
 
 
+class ImportAccountOut(Schema):
+    id: int
+    account: str | None
+
+
 @router.get("/accounts/{source}")
 async def accounts(source: str, user: User = Depends(current_user),
-                   s: AsyncSession = Depends(get_session, scope="function")):
+                   s: AsyncSession = Depends(get_session, scope="function")) -> list[ImportAccountOut]:
     rows = (await s.scalars(select(IntegrationConnection).where(
         IntegrationConnection.provider == source, IntegrationConnection.owner_user_id == user.id,
         IntegrationConnection.retained.is_(True), IntegrationConnection.state != "reauth",
     ).order_by(IntegrationConnection.id.desc()))).all() if source in {"spotify", "yandex", "vk"} else []
-    return [{"id": row.id, "account": row.account} for row in rows]
+    return [ImportAccountOut(id=row.id, account=row.account) for row in rows]
 
 
 @router.delete("/accounts/{connection_id:int}")
 async def disconnect_vk(connection_id: int, user: User = Depends(current_user),
-                        s: AsyncSession = Depends(get_session, scope="function")):
+                        s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     row = await s.get(IntegrationConnection, connection_id)
     if row is None or row.provider != "vk" or row.owner_user_id != user.id or not row.retained:
         raise HTTPException(404, "Сохранённый вход не найден")
     await integrations.remove(s, row)
-    return {"ok": True}
+    return OkOut()
 
 
 @router.post("", response_model=ImportOut)
@@ -233,12 +240,12 @@ async def set_paused(import_id: int, paused: bool = Body(embed=True), user: User
 
 @router.delete("/{import_id}")
 async def remove(import_id: int, user: User = Depends(current_user),
-                 s: AsyncSession = Depends(get_session, scope="function")):
+                 s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Forget the import (and its sign-in). The music, the ♥ and the playlists it made stay."""
     await core.remove(s, await _own(s, user, import_id, lock=True))
     await s.commit()
     bus.publish(user.id, "library", {"kind": "changed", "album_id": None})
-    return {"ok": True}
+    return OkOut()
 
 
 async def _own_item(s: AsyncSession, user: User, item_id: int) -> tuple[ImportItem, ImportCollection, Import]:
@@ -267,7 +274,7 @@ async def pick(item_id: int, user: User = Depends(current_user),
 
 @router.post("/items/{item_id}/skip")
 async def skip(item_id: int, user: User = Depends(current_user),
-               s: AsyncSession = Depends(get_session, scope="function")):
+               s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Leave this row out (it is not moved). A track known by its name alone, which this row brought, leaves the
     playlist the row brought it into: there was nothing of it but its place there."""
     from app import playlists
@@ -281,4 +288,4 @@ async def skip(item_id: int, user: User = Depends(current_user),
         await playlists.remove_tracks(s, p, [track.id])
         await s.commit()
         bus.publish(user.id, "library", {"kind": "playlist", "playlist_id": str(p.id)})
-    return {"ok": True}
+    return OkOut()

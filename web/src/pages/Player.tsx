@@ -435,7 +435,7 @@ function Credits({ track, info }: { track: ListenTrack; info: ListenOut | null |
 /** One credited artist: their photo, their page, their ♥. Known by the catalog's record of them; else by the Hub's
  * own (`id`); else by the name alone — any of its spellings the Hub keeps («Михаил Круг» of the artist kept as
  * «Mikhail Krug»), else the catalog's artist of that very name — as the link of a bare name finds them. */
-function Credit({ a }: { a: { name: string; ref?: string; nd?: string; id?: number } }) {
+function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | null; id?: number | null } }) {
   const known = a.ref ?? (a.id ? String(a.id) : undefined);
   const named = useAsync((signal) => api.artistNamed(a.name, signal), [a.name], !known && !!a.name.trim(), `credit:${a.name}`);
   const who = known ?? named.data?.ref ?? undefined;

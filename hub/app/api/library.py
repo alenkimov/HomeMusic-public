@@ -8,7 +8,7 @@ import asyncio
 import logging
 import uuid
 from pathlib import PurePosixPath
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
@@ -33,6 +33,8 @@ from app.api.schemas import (
     FileRowOut,
     LibAlbumOut,
     LibTrackOut,
+    NdSongOut,
+    OkOut,
     StarIn,
     StarredOut,
     TrackAlbumChoice,
@@ -207,8 +209,42 @@ async def split_waiting(s: AsyncSession, user: User) -> int:
     return sum(_split_key(a.id for a in g) not in dismissed for g in await split_groups(s, user))
 
 
+class SplitCreditOut(Schema):
+    name: str
+    id: int | None  # the Hub's artist; none: nobody known by the name
+
+
+class SplitSourceOut(Schema):
+    """Where a part came from: a transfer of a service, or the source its files were downloaded from."""
+
+    kind: Literal["import", "file"]
+    service: str
+    count: int  # its tracks that came so
+
+
+class SplitPartOut(Schema):
+    id: int
+    title: str
+    album_artist: str
+    year: int | None
+    track_count: int
+    track_ids: list[int]  # in order: their cards are `POST /api/tracks/cards`
+    has_cover: bool
+    artists: list[SplitCreditOut]  # the part's credits, each with its page
+    sources: list[SplitSourceOut]
+
+
+class SplitAlbumsOut(Schema):
+    title: str
+    target_id: int  # the part the rest are joined into: the one with the most tracks
+    key: str
+    dismissed: bool  # someone said they are separate releases
+    albums: list[SplitPartOut]
+
+
 @router.get("/api/library/albums/split")
-async def split_albums(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[dict]:
+async def split_albums(user: User = Depends(current_user),
+                       s: AsyncSession = Depends(get_session, scope="function")) -> list[SplitAlbumsOut]:
     """Albums that are one album in pieces: the same name, and artists that differ only by who is a guest («Три дня
     дождя» and «Три дня дождя, Роки») — a file that names no artist of its album is filed by its own artists. Each
     group with the one to join the rest into (the one with the most tracks), each album with its tracks in order
@@ -234,34 +270,36 @@ async def split_albums(user: User = Depends(current_user), s: AsyncSession = Dep
     # where each part came from: a transfer of which service, the sources its files were downloaded from, an upload
     from app.models import Import, ImportItem
 
-    came: dict[int, list[dict]] = {}
+    came: dict[int, list[SplitSourceOut]] = {}
     if ids:
         for album_id, service, n in (await s.execute(
                 select(Track.album_id, Import.source, func.count(func.distinct(Track.id)))
                 .join(ImportItem, ImportItem.track_id == Track.id).join(Import, Import.id == ImportItem.import_id)
                 .where(Track.album_id.in_(ids)).group_by(Track.album_id, Import.source)
                 .order_by(func.count(func.distinct(Track.id)).desc()))).all():
-            came.setdefault(album_id, []).append({"kind": "import", "service": service, "count": n})
+            came.setdefault(album_id, []).append(SplitSourceOut(kind="import", service=service, count=n))
         for album_id, service, n in (await s.execute(
                 select(Track.album_id, TrackFile.source, func.count(func.distinct(Track.id)))
                 .join(TrackFile, TrackFile.track_id == Track.id)
-                .where(Track.album_id.in_(ids), TrackFile.source.is_not(None)).group_by(Track.album_id, TrackFile.source)
+                .where(Track.album_id.in_(ids)).group_by(Track.album_id, TrackFile.source)
                 .order_by(func.count(func.distinct(Track.id)).desc()))).all():
-            came.setdefault(album_id, []).append({"kind": "file", "service": service, "count": n})
+            if service is not None:  # the files whose source is not known say nothing of where the part came from
+                came.setdefault(album_id, []).append(SplitSourceOut(kind="file", service=service, count=n))
 
-    def linked(album_id: int) -> list[dict]:
-        return [{"name": n, "id": hit[0] if (hit := names.artist(n)) else None} for n in credits[album_id]]
+    def linked(album_id: int) -> list[SplitCreditOut]:
+        return [SplitCreditOut(name=n, id=hit[0] if (hit := names.artist(n)) else None) for n in credits[album_id]]
 
     out = []
     for albums in split:
         albums.sort(key=lambda a: (-len(tracks.get(a.id, [])), a.id))
-        out.append({"title": albums[0].title, "target_id": albums[0].id, "key": _split_key(a.id for a in albums),
-                    "dismissed": _split_key(a.id for a in albums) in dismissed,
-                    "albums": [{"id": a.id, "title": a.title, "album_artist": a.album_artist, "year": a.year,
-                                "track_count": len(tracks.get(a.id, [])), "track_ids": tracks.get(a.id, []),
-                                "has_cover": _has_cover(a), "artists": linked(a.id),
-                                "sources": came.get(a.id, [])} for a in albums]})
-    return sorted(out, key=lambda g: g["title"].casefold())
+        key = _split_key(a.id for a in albums)
+        out.append(SplitAlbumsOut(
+            title=albums[0].title, target_id=albums[0].id, key=key, dismissed=key in dismissed,
+            albums=[SplitPartOut(id=a.id, title=a.title, album_artist=a.album_artist, year=a.year,
+                                 track_count=len(tracks.get(a.id, [])), track_ids=tracks.get(a.id, []),
+                                 has_cover=_has_cover(a), artists=linked(a.id), sources=came.get(a.id, []))
+                    for a in albums]))
+    return sorted(out, key=lambda g: g.title.casefold())
 
 
 class SplitIn(Schema):
@@ -270,7 +308,7 @@ class SplitIn(Schema):
 
 @router.post("/api/library/albums/split/dismiss")
 async def dismiss_split(body: SplitIn, user: User = Depends(current_user),
-                        s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+                        s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """«Это разные альбомы»: this group is not offered for joining again (until it gains or loses an album)."""
     from app.models import AlbumSplitDismissal
 
@@ -280,12 +318,12 @@ async def dismiss_split(body: SplitIn, user: User = Depends(current_user),
     if (await s.execute(select(AlbumSplitDismissal.id).where(AlbumSplitDismissal.key == key))).first() is None:
         s.add(AlbumSplitDismissal(key=key, album_ids=sorted(set(body.album_ids)), user_id=user.id))
     await s.commit()
-    return {"ok": True}
+    return OkOut()
 
 
 @router.post("/api/library/albums/split/restore")
 async def restore_split(body: SplitIn, user: User = Depends(current_user),
-                        s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+                        s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """The group called separate releases is offered for joining again."""
     from sqlalchemy import delete
 
@@ -295,7 +333,7 @@ async def restore_split(body: SplitIn, user: User = Depends(current_user),
         await access.need_album(s, user, album_id)
     await s.execute(delete(AlbumSplitDismissal).where(AlbumSplitDismissal.key == _split_key(body.album_ids)))
     await s.commit()
-    return {"ok": True}
+    return OkOut()
 
 
 @router.post("/api/library/albums", response_model=LibAlbumOut)
@@ -606,7 +644,7 @@ async def _cover_bytes(s: AsyncSession, a: Album | None) -> bytes | None:
     return await asyncio.to_thread(tagger.read_cover, f) if f is not None and f.is_file() else None
 
 
-@router.get("/api/library/albums/{album_id}/cover")
+@router.get("/api/library/albums/{album_id}/cover", response_class=Response)
 async def get_cover(album_id: int, size: int | None = Query(None, ge=32, le=1000), v: str | None = None,
                     user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """The album's picture (`size`: a copy for a list, made once and kept). Its address names its version (`v`, the
@@ -901,7 +939,7 @@ async def cover_drop(variant_id: int, user: User = Depends(current_user),
     return await _covers_out(s, kind, subject)
 
 
-@router.get("/api/library/covers/{variant_id}/image")
+@router.get("/api/library/covers/{variant_id}/image", response_class=Response)
 async def cover_image(variant_id: int, size: int | None = Query(None, ge=32, le=1000), user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     from app.library import covers_kept
@@ -916,7 +954,7 @@ async def cover_image(variant_id: int, size: int | None = Query(None, ge=32, le=
     return Response(data, media_type=covers.image_type(data), headers={"Cache-Control": _FOR_GOOD})
 
 
-@router.get("/api/library/tracks/{track_id}/cover")
+@router.get("/api/library/tracks/{track_id}/cover", response_class=Response)
 async def get_track_cover(track_id: int, size: int | None = Query(None, ge=32, le=1000), user: User = Depends(current_user),
                           s: AsyncSession = Depends(get_session, scope="function")):
     key = (await s.execute(select(Track.cover_key).where(Track.id == track_id))).scalar_one_or_none()
@@ -933,20 +971,25 @@ async def get_track_cover(track_id: int, size: int | None = Query(None, ge=32, l
 
 @router.get("/api/library/tracks/{track_id}/edits")
 async def track_edits(track_id: int, user: User = Depends(current_user),
-                      s: AsyncSession = Depends(get_session, scope="function")) -> list[dict]:
+                      s: AsyncSession = Depends(get_session, scope="function")) -> list[edits.EditOut]:
     """The journal of what was changed of the track, the latest first: any of it can be gone back to."""
     return await edits.history(s, (await _track(s, track_id)).id)
 
 
 @router.get("/api/library/trash")
-async def trash_list(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[dict]:
+async def trash_list(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[trash.TrashedOut]:
     """«Корзина»: the tracks deleted lately, whose files are still kept — anybody may bring one back."""
     return await trash.listed(s)
 
 
+class TrashRestoredOut(Schema):
+    ok: bool = True
+    track_id: int  # the track it is again
+
+
 @router.post("/api/library/trash/{trashed_id}/restore")
 async def trash_restore(trashed_id: int, user: User = Depends(current_user),
-                        s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+                        s: AsyncSession = Depends(get_session, scope="function")) -> TrashRestoredOut:
     from app.models import TrashedTrack
 
     row = await s.get(TrashedTrack, trashed_id)
@@ -957,12 +1000,16 @@ async def trash_restore(trashed_id: int, user: User = Depends(current_user),
     except ValueError as e:
         raise HTTPException(410, str(e)) from e
     await _after_edit(s, user, t.album_id)
-    return {"ok": True, "track_id": t.id}
+    return TrashRestoredOut(track_id=t.id)
+
+
+class FindFileOut(Schema):
+    download_item_id: int  # the download whose page the file is picked on
 
 
 @router.post("/api/library/tracks/{track_id}/find-file")
 async def find_file(track_id: int, user: User = Depends(current_user),
-                    s: AsyncSession = Depends(get_session, scope="function")):
+                    s: AsyncSession = Depends(get_session, scope="function")) -> FindFileOut:
     """A track there is nothing to play of — known by its name alone, no file: a visible download by its names. The
     user picks the file on its page (`/api/downloads/{id}`), and the file is this track's: it stays where it stands
     and plays from then on."""
@@ -999,18 +1046,33 @@ async def find_file(track_id: int, user: User = Depends(current_user),
         await enqueue(s, "download_item", {"item_id": dl.id})
     await s.commit()
     notify()
-    return {"download_item_id": dl.id}
+    return FindFileOut(download_item_id=dl.id)
+
+
+class KeepingListOut(Schema):
+    """A list of the asker's own that keeps the track: a playlist, or «Мне нравится»."""
+
+    id: str
+    name: str
+    liked: bool
+
+
+class KeepingOut(Schema):
+    can_delete: bool  # nobody else keeps the file
+    others: int  # how many others keep it
+    has_file: bool
+    mine: list[KeepingListOut]  # what keeps it on the asker's own side, to take it out of there instead
 
 
 @router.get("/api/library/tracks/{track_id}/keeping")
 async def track_keeping(track_id: int, user: User = Depends(current_user),
-                        s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+                        s: AsyncSession = Depends(get_session, scope="function")) -> KeepingOut:
     """Whether the asker may delete the track's file (library/access.py): nobody else keeps it — and what keeps it
     on their own side, to take it out of there instead."""
     t = await _track(s, track_id)
     may, others, mine = await access.keeping(s, user, t.id)
-    return {"can_delete": may, "others": others, "has_file": await main_of(s, t.id) is not None,
-            "mine": [{"id": str(p.id), "name": p.name, "liked": p.kind == "liked"} for p in mine]}
+    return KeepingOut(can_delete=may, others=others, has_file=await main_of(s, t.id) is not None,
+                      mine=[KeepingListOut(id=str(p.id), name=p.name, liked=p.kind == "liked") for p in mine])
 
 
 async def _files_out(s: AsyncSession, t: Track) -> TrackFilesOut:
@@ -1147,12 +1209,12 @@ async def delete_tracks(body: TracksDeleteIn, user: User = Depends(current_user)
 
 
 @router.delete("/api/library/tracks/{track_id}")
-async def delete_track(track_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def delete_track(track_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     t = await access.need_deletable_track(s, user, track_id)
     album_id = t.album_id
     await editor.trash_track(s, t, user.id)
     await _after_edit(s, user, album_id)
-    return {"ok": True}
+    return OkOut()
 
 
 @router.get("/api/starred", response_model=StarredOut)
@@ -1200,8 +1262,13 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
                       refs=sorted(refs), subjects=subjects)
 
 
+class StarOut(Schema):
+    ok: bool = True
+    event_ids: list[str]  # the ♥ events it made, one a target, in the order of the targets
+
+
 @router.post("/api/star")
-async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> StarOut:
     from app.api.schemas import FavoriteTarget
     from app.favorites import command
 
@@ -1257,7 +1324,7 @@ async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession
     await project_liked(s, user.id)
     await s.commit()
     bus.publish(user.id, "library", {"kind": "unstarred" if body.unstar else "starred"})
-    return {"ok": True, "event_ids": [e.event_id for e in events]}
+    return StarOut(event_ids=[e.event_id for e in events])
 
 
 @router.post("/api/library/tracks/{track_id}/names", response_model=TrackEditOut)
@@ -1412,7 +1479,7 @@ async def drop_version(track_id: int, of: int | None = None, user: User = Depend
 
 
 
-@router.get("/api/covers")
+@router.get("/api/covers", response_class=Response)
 async def cover(url: str, user: User = Depends(current_user)):
     """A picture of a catalog or a service, by its address there: got once and kept on the Hub's disk (`app.covers`).
     Only the image CDNs it knows: the Hub is no way out to whatever a page names."""
@@ -1428,7 +1495,7 @@ class CardsIn(Schema):
     ids: list[int] = Field(max_length=2000)
 
 
-@router.post("/api/tracks/cards")
+@router.post("/api/tracks/cards", response_model=list[NdSongOut])  # answered with the kept cards as they are
 async def track_cards(body: CardsIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     """The cards of these tracks as a list shows them (`app.library.cards`), with what the user's transfers say of

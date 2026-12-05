@@ -9,6 +9,7 @@ from app.api.schemas import (
     EmailRegisterIn,
     LoginIn,
     MeOut,
+    OkOut,
     RegisterIn,
 )
 from app.config import get_settings
@@ -69,9 +70,9 @@ async def email_register(body: EmailRegisterIn, request: Request, response: Resp
 
 
 @router.post("/logout")
-async def logout(request: Request, response: Response, s: AsyncSession = Depends(get_session, scope="function")):
+async def logout(request: Request, response: Response, s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     await auth.logout(s, request, response)
-    return {"ok": True}
+    return OkOut()
 
 
 @router.get("/me", response_model=MeOut)

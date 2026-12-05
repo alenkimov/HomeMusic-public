@@ -1,31 +1,17 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api, apiSessionSignal } from '../api/client';
+import type { Schemas } from '../api/types';
 
 /** Tags of the library's tracks (hub `app/tags.py`): «Язык» and «Жанр» the Hub sets by itself, «Теги» are the
  * user's own. The whole of it — the tags and which song has which — is loaded once and kept here, so a list filters
  * itself without asking the Hub (`passes`), and a change shows everywhere at once. Where each genre of a track comes
  * from is the larger part and loaded apart, only once something shows it (`useGenreSources`). */
 
-export interface Tag {
-  id: number;
-  group: 'lang' | 'genre' | 'own';
-  name: string;
-  code?: string | null;
-  /** library tracks that have it */
-  count: number;
-}
+export type Tag = Schemas['TagOut'];
 
-export interface TagGroup {
-  id: 'lang' | 'genre' | 'own';
-  title: string;
-  tags: Tag[];
-}
+export type TagGroup = Schemas['TagGroupOut'];
 
-export interface TagsData {
-  groups: TagGroup[];
-  /** Hub track id -> the ids of its tags */
-  map: Record<string, number[]>;
-}
+export type TagsData = Schemas['TagsOut'];
 
 /** Hub track id -> its genre tags -> the sources that tell each */
 export type GenreSourcesData = Record<string, TrackGenreSources>;
@@ -203,13 +189,7 @@ export const closeTagsSheet = () => setSheet(null);
 
 /** A saved filter: where to look and which tags are wanted or left out. It holds no tracks — the list is made
  * anew every time it is opened, so a track tagged a minute ago is already in it. */
-export interface TagSelection {
-  id: number;
-  name: string;
-  /** liked / library / playlist:<id> */
-  scope: string;
-  filter: TagFilter;
-}
+export type TagSelection = Schemas['SelectionOut'];
 
 export const SELECTIONS_EVENT = 'hm:selections-changed';
 export const selectionsChanged = () => window.dispatchEvent(new Event(SELECTIONS_EVENT));

@@ -14,7 +14,16 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import UploadCommitIn, UploadCommitOut, UploadMatch, UploadMatchIn, UploadOut, UploadTwin
+from app.api.schemas import (
+    CoverInfoOut,
+    OkOut,
+    UploadCommitIn,
+    UploadCommitOut,
+    UploadMatch,
+    UploadMatchIn,
+    UploadOut,
+    UploadTwin,
+)
 from app.auth import current_user
 from app.config import get_settings
 from app.covers import kept_path
@@ -30,6 +39,7 @@ from app.library.files import main_of
 from app.library.importer import ImportSpec, copy_limited, import_file
 from app.library.owned import find_owned
 from app.models import Track, Upload, User
+from app.schema import Schema
 
 log = logging.getLogger(__name__)
 
@@ -213,7 +223,7 @@ async def _own(s: AsyncSession, user: User, upload_id: int) -> Upload:
     return u
 
 
-@router.get("/{upload_id}/cover")
+@router.get("/{upload_id}/cover", response_class=Response)
 async def cover(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     u = await _own(s, user, upload_id)
     p = _abs(u)
@@ -223,7 +233,7 @@ async def cover(upload_id: int, user: User = Depends(current_user), s: AsyncSess
     return Response(data, media_type="image/jpeg")
 
 
-@router.get("/{upload_id}/audio")
+@router.get("/{upload_id}/audio", response_class=FileResponse)
 async def audio(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """The uploaded file itself, to listen to before it is brought in."""
     p = _abs(await _own(s, user, upload_id))
@@ -232,8 +242,12 @@ async def audio(upload_id: int, user: User = Depends(current_user), s: AsyncSess
     return FileResponse(p, headers={"Cache-Control": "no-store"})
 
 
+class UrlOut(Schema):
+    url: str
+
+
 @router.get("/{upload_id}/preview")
-async def preview(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+async def preview(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> UrlOut:
     """Half a minute of the catalog's record the file was told to be: where it is heard from."""
     from app.services import svc
 
@@ -242,12 +256,13 @@ async def preview(upload_id: int, user: User = Depends(current_user), s: AsyncSe
     url = await svc.deezer.preview_url(ident) if ident and svc.deezer else None
     if not url:
         raise HTTPException(404, "У каталога нет фрагмента этой записи")
-    return {"url": url}
+    return UrlOut(url=url)
 
 
 @router.get("/{upload_id}/catalog-cover")
-async def catalog_cover(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict:
-    """Measure the picture from the catalog once."""
+async def catalog_cover(upload_id: int, user: User = Depends(current_user),
+                        s: AsyncSession = Depends(get_session, scope="function")) -> CoverInfoOut | None:
+    """Measure the picture from the catalog once. None: it could not be read just now."""
     from app.covers import fetch_cover
 
     u = await _own(s, user, upload_id)
@@ -259,9 +274,9 @@ async def catalog_cover(upload_id: int, user: User = Depends(current_user), s: A
             _catalog_covers.clear()
         info = cover_info(await fetch_cover(url))
         if info is None:  # the catalog did not give it just now: asked again the next time
-            return {}
+            return None
         _catalog_covers[url] = info
-    return _catalog_covers[url] or {}
+    return CoverInfoOut.model_validate(info) if (info := _catalog_covers[url]) else None
 
 
 @router.post("/{upload_id}/match", response_model=UploadOut)
@@ -284,11 +299,11 @@ async def match(upload_id: int, body: UploadMatchIn, user: User = Depends(curren
 
 
 @router.delete("/{upload_id}")
-async def remove(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def remove(upload_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     u = await _own(s, user, upload_id)
     _abs(u).unlink(missing_ok=True)
     u.status = "discarded"
-    return {"ok": True}
+    return OkOut()
 
 
 def _own_spec(u: Upload, tr, tags: dict) -> ImportSpec:

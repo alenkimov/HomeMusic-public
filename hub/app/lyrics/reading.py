@@ -13,6 +13,8 @@ import re
 from functools import lru_cache
 from typing import Any
 
+from app.schema import Schema
+
 LANGS = ("ja", "zh", "ko")
 
 _KANJI_RE = re.compile(r"[㐀-䶿一-鿿々]")
@@ -103,20 +105,27 @@ def _korean(line: str) -> str:
 # --- all together -------------------------------------------------------------------------------------
 
 
-def of(lines: list[str], lang: str | None) -> dict[str, Any] | None:
-    """How the lines are read: `{"lang", "lines": [Latin letters, or "" where there is nothing to read], "ruby"?:
-    […]}` — line for line with `lines`. None: the text is in a script that needs none."""
+class Reading(Schema):
+    """How a Japanese, Chinese or Korean text is read, line for line with it."""
+
+    lang: str
+    lines: list[str]  # Latin letters ("" where there is nothing to read)
+    ruby: list[list[tuple[str, str | None]]] | None = None  # Japanese: each line in pieces [text, its kana or null]
+
+
+def of(lines: list[str], lang: str | None) -> Reading | None:
+    """How the lines are read, line for line with `lines`. None: the text is in a script that needs none."""
     if lang not in LANGS or not any(x.strip() for x in lines):
         return None
     try:
         if lang == "ja":
             done = [_japanese(x) if x.strip() else ("", []) for x in lines]
             latin, ruby = [a for a, _ in done], [b for _, b in done]
-            return {"lang": lang, "lines": [a if a != x.strip() else "" for a, x in zip(latin, lines, strict=True)],
-                    "ruby": ruby}
+            return Reading(lang=lang, lines=[a if a != x.strip() else "" for a, x in zip(latin, lines, strict=True)],
+                           ruby=ruby)
         fn = _chinese if lang == "zh" else _korean
         latin = [fn(x) if x.strip() else "" for x in lines]
-        return {"lang": lang, "lines": [a if a != x.strip() else "" for a, x in zip(latin, lines, strict=True)]}
+        return Reading(lang=lang, lines=[a if a != x.strip() else "" for a, x in zip(latin, lines, strict=True)])
     except Exception:  # a text is shown without its reading rather than not at all
         import logging
 

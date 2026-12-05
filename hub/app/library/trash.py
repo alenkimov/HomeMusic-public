@@ -38,6 +38,7 @@ from app.models import (
     User,
     utcnow,
 )
+from app.schema import Schema
 
 
 def row_of(obj: Any) -> dict[str, Any]:
@@ -115,15 +116,29 @@ async def remember(s: AsyncSession, track: Track, moved: dict[int, str], user_id
         cover=cover))
 
 
-async def listed(s: AsyncSession) -> list[dict[str, Any]]:
+class TrashedOut(Schema):
+    """A track whose file was deleted lately and is still kept («Корзина»)."""
+
+    id: int
+    title: str
+    version_label: str | None
+    artist: str
+    album: str | None
+    deleted_by: str | None
+    deleted_at: datetime
+    days_left: int
+    playlists: int  # how many playlists it stood in
+
+
+async def listed(s: AsyncSession) -> list[TrashedOut]:
     days = get_settings().cfg.library.trash_days
     rows = (await s.execute(select(TrashedTrack, User.nd_username).join(User, User.id == TrashedTrack.deleted_by, isouter=True)
                             .order_by(TrashedTrack.id.desc()))).all()
     now = utcnow()
-    return [{"id": t.id, "title": t.title, "artist": t.artist, "album": t.album, "deleted_by": who,
-             "version_label": (t.data_json or {}).get("version_label"),
-             "deleted_at": t.deleted_at, "days_left": max(0, days - (now - t.deleted_at).days),
-             "playlists": len((t.data_json or {}).get("playlists") or [])} for t, who in rows]
+    return [TrashedOut(id=t.id, title=t.title, artist=t.artist, album=t.album, deleted_by=who,
+                       version_label=(t.data_json or {}).get("version_label"),
+                       deleted_at=t.deleted_at, days_left=max(0, days - (now - t.deleted_at).days),
+                       playlists=len((t.data_json or {}).get("playlists") or [])) for t, who in rows]
 
 
 async def revive(s: AsyncSession, track: dict[str, Any], album: dict[str, Any] | None) -> Track:

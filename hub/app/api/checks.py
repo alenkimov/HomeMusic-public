@@ -25,7 +25,7 @@ LAST = 10  # the latest results of a check its state is told by
 _WORST = {"broken": 5, "changed": 4, "flaky": 3, "ok": 2, "none": 1, "off": 0}
 
 
-class CheckOut(Schema):
+class ServiceCheckOut(Schema):
     key: str
     title: str
     state: State
@@ -42,10 +42,10 @@ class ServiceStateOut(Schema):
     name: str
     state: State
     nights: list[DayState]  # the last `DAYS` days, the oldest first
-    checks: list[CheckOut]
+    checks: list[ServiceCheckOut]
 
 
-class ChecksOut(Schema):
+class ServiceChecksOut(Schema):
     checked_at: datetime | None  # the last nightly run (or «Проверить сейчас»)
     took_s: float | None
     running: bool
@@ -88,7 +88,7 @@ def missing_of(shape: ServiceShape | None, now: datetime) -> list[str]:
     return sorted(p for p in out if not any(p != q and p.startswith(q) for q in out))
 
 
-async def overview(s: AsyncSession) -> ChecksOut:
+async def overview(s: AsyncSession) -> ServiceChecksOut:
     from app.checks.probes import STATUS_KEY, running, unavailable
 
     now = utcnow()
@@ -119,11 +119,11 @@ async def overview(s: AsyncSession) -> ChecksOut:
 
     services: list[ServiceStateOut] = []
     for key, name in checks.SERVICES.items():
-        outs: list[CheckOut] = []
+        outs: list[ServiceCheckOut] = []
         for c in (c for c in checks.CHECKS if c.service == key):
             got = latest.get(c.key, [])
             if c.key in off:
-                outs.append(CheckOut(key=c.key, title=c.title, state="off", off=off[c.key]))
+                outs.append(ServiceCheckOut(key=c.key, title=c.title, state="off", off=off[c.key]))
                 continue
             state = state_of([(o, src) for o, src, *_ in got])
             missing = missing_of(shapes.get(c.key), now)
@@ -131,7 +131,7 @@ async def overview(s: AsyncSession) -> ChecksOut:
                 state = "changed"
             first = got[0] if got else None
             # a failure is told by its words; a working check by its last success's
-            outs.append(CheckOut(key=c.key, title=c.title, state=state, source=first[1] if first else None,
+            outs.append(ServiceCheckOut(key=c.key, title=c.title, state=state, source=first[1] if first else None,
                                  at=first[2] if first else None, detail=first[3] if first else None,
                                  elapsed_ms=first[4] if first else None, missing=missing))
         on = [o for o in outs if o.state != "off"]
@@ -145,17 +145,17 @@ async def overview(s: AsyncSession) -> ChecksOut:
         services.append(ServiceStateOut(key=key, name=name, state=state, nights=nights, checks=outs))
     status = (row.value_json if (row := await s.get(AppSetting, STATUS_KEY)) else None) or {}
     at = status.get("at")
-    return ChecksOut(checked_at=datetime.fromisoformat(at) if at else None, took_s=status.get("took_s"),
+    return ServiceChecksOut(checked_at=datetime.fromisoformat(at) if at else None, took_s=status.get("took_s"),
                      running=await running(s), attention=sum(1 for x in services if x.state in ("broken", "changed")),
                      services=sorted(services, key=lambda x: -_WORST[x.state]))
 
 
-@router.get("", response_model=ChecksOut)
+@router.get("", response_model=ServiceChecksOut)
 async def get_checks(_: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
     return await overview(s)
 
 
-@router.post("/run", response_model=ChecksOut)
+@router.post("/run", response_model=ServiceChecksOut)
 async def run_now(_: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
     """«Проверить сейчас»: every check asked anew, in the worker (a minute or three)."""
     from app.checks.probes import request

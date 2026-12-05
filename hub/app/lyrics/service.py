@@ -29,7 +29,7 @@ from app.jobs.queue import RetryLater, enqueue, handler
 from app.library.tracks import dz_id
 from app.lyrics import archive, parse
 from app.lyrics.providers import ORDER, TITLES, Found, Query
-from app.models import AppSetting, Job, Lyrics, LyricsSourceRead, LyricsVariant, Track, utcnow
+from app.models import AppSetting, Job, Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant, Track, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -236,14 +236,15 @@ async def candidates(s: AsyncSession, track: Track) -> list[Found]:
 PROBE_WAIT_S = 15  # «Другой вариант» waits for a source this long, then says it did not answer
 
 
-async def probe(query: Query, source: str) -> tuple[str, Found | None, float]:
+async def probe(query: Query, source: str) -> tuple[LyricsReadStatus, Found | None, float]:
     """One source asked for the track, on the clock: (found / none / timeout / error, the text, seconds)."""
     from app import checks
     from app.lyrics import providers
 
     fn = providers.PROVIDERS.get(source)
     started = asyncio.get_running_loop().time()
-    status, found = "none", None
+    status: LyricsReadStatus = "none"
+    found = None
     try:
         found = await asyncio.wait_for(fn(query), PROBE_WAIT_S) if fn else None
         if found is not None and found.kind != "none":
@@ -267,7 +268,7 @@ async def probe(query: Query, source: str) -> tuple[str, Found | None, float]:
 
 @dataclass
 class SourceResult:
-    status: str
+    status: LyricsReadStatus
     variant: LyricsVariant | None
     seconds: float = 0
     cached: bool = False

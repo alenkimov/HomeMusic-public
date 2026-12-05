@@ -445,7 +445,7 @@ async def get_album(ref: str, *, credited: bool = False) -> CatalogAlbum:
         raise http_error(e, src, "Альбом не найден") from e
 
 
-@router.get("/track/{ref}/cover")
+@router.get("/track/{ref}/cover", response_class=Response)
 async def catalog_track_cover(ref: str, user: User = Depends(current_user)) -> RedirectResponse:
     """Resolve artwork only when a browser needs it. Cached image URLs remain useful after the metadata expires."""
     src, ident = _split(ref)
@@ -709,7 +709,7 @@ async def warm_artists(body: WarmIn, user: User = Depends(current_user)) -> Resp
     return Response(status_code=204)
 
 
-@router.get("/artist/{ref}/banner")
+@router.get("/artist/{ref}/banner", response_class=Response)
 async def artist_banner(ref: str, user: User = Depends(current_user)):
     """The wide picture over the artist's page, as the Hub keeps it."""
     data = await banners.image_of(ref)
@@ -718,24 +718,31 @@ async def artist_banner(ref: str, user: User = Depends(current_user)):
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
+class PictureOut(Schema):
+    """A picture of an artist or an album, and the name it is of: where only a ref is known (a player's line)."""
+
+    url: str | None
+    name: str | None
+
+
 @router.get("/artist/{ref}/photo")
 async def artist_photo(ref: str, user: User = Depends(current_user),
-                       s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, str | None]:
+                       s: AsyncSession = Depends(get_session, scope="function")) -> PictureOut:
     from app.library import artists, looks
 
     ident = registry.numeric_id(ref)
     who = await artists.by_id(s, ident) if ident is not None else await artists.by_ref(s, ref)
     name = who.name if who else None
     if who is not None and (pic := await looks.photo(s, who)):
-        return {"url": pic[1], "name": name}
+        return PictureOut(url=pic[1], name=name)
     if ident is not None:
         records = await artists.profiles(s, who.id) if who else []
         for record in records:
             if (a := await looks.profile_card(record)) and (url := a.picture_small_url or a.picture_url):
-                return {"url": url, "name": name}
-        return {"url": None, "name": name}
+                return PictureOut(url=url, name=name)
+        return PictureOut(url=None, name=name)
     a = await looks.profile_card(ref)
-    return {"url": (a.picture_small_url or a.picture_url) if a else None, "name": name or (a.name if a else None)}
+    return PictureOut(url=(a.picture_small_url or a.picture_url) if a else None, name=name or (a.name if a else None))
 
 
 @router.get("/namesakes", response_model=list[NamesakeOut])
@@ -744,9 +751,19 @@ async def namesakes_list(user: User = Depends(current_user), s: AsyncSession = D
     return await namesakes.listed(s)
 
 
+class NamesakesExcludedOut(Schema):
+    excluded: int  # releases taken off the artist now
+    total: int  # all the artist's releases said to be a namesake's
+
+
+class NamesakesRestoredOut(Schema):
+    restored: int
+    total: int
+
+
 @router.post("/namesakes")
 async def namesakes_exclude(body: NamesakeIn, user: User = Depends(current_user),
-                            s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, int]:
+                            s: AsyncSession = Depends(get_session, scope="function")) -> NamesakesExcludedOut:
     """«Это другой TAK»: these releases the catalog files under the artist are not theirs — for everyone here."""
     src, id_ = _split(body.artist_ref)
     if src != "dz" or svc.deezer is None or not body.album_refs:
@@ -759,16 +776,16 @@ async def namesakes_exclude(body: NamesakeIn, user: User = Depends(current_user)
         raise http_error(e, "deezer", "Исполнитель не найден") from e
     n = await namesakes.exclude(s, user.id, body.artist_ref, artist.name, albums)
     await s.commit()
-    return {"excluded": n, "total": len(namesakes.of(body.artist_ref))}
+    return NamesakesExcludedOut(excluded=n, total=len(namesakes.of(body.artist_ref)))
 
 
 @router.post("/namesakes/restore")
 async def namesakes_restore(body: NamesakeIn, user: User = Depends(current_user),
-                            s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, int]:
+                            s: AsyncSession = Depends(get_session, scope="function")) -> NamesakesRestoredOut:
     """They are the artist's after all."""
     n = await namesakes.restore(s, body.artist_ref, body.album_refs)
     await s.commit()
-    return {"restored": n, "total": len(namesakes.of(body.artist_ref))}
+    return NamesakesRestoredOut(restored=n, total=len(namesakes.of(body.artist_ref)))
 
 
 class HiddenArtistIn(Schema):
@@ -805,16 +822,20 @@ async def show_artist(ref: str, user: User = Depends(current_user),
     await s.commit()
 
 
+class ArtistNamedOut(Schema):
+    ref: str | None  # the artist's page; none: the catalog has nobody called so
+
+
 @router.get("/artist-named")
 async def artist_named(name: str, user: User = Depends(current_user),
-                       s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, str | None]:
+                       s: AsyncSession = Depends(get_session, scope="function")) -> ArtistNamedOut:
     """The catalog's artist of this very name — where only a name is known (a track playing from a list that does
     not say who its artists are). `ref` null: the catalog has nobody called so."""
     from app.api.medialib import _in_catalog
     from app.library import artists
 
     local = await artists.holder(s, name)
-    return {"ref": str(local.id) if local else await _in_catalog(name)}
+    return ArtistNamedOut(ref=str(local.id) if local else await _in_catalog(name))
 
 
 DISCOGRAPHY_PARALLEL = 4  # releases asked of the catalog at once (each is kept by the catalog's own cache after)
@@ -1062,7 +1083,7 @@ async def album(ref: str, request: Request, user: User = Depends(current_user),
 
 @router.get("/album/{ref}/artwork")
 async def album_artwork(ref: str, user: User = Depends(current_user),
-                        s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, str | None]:
+                        s: AsyncSession = Depends(get_session, scope="function")) -> PictureOut:
     """A destination's name and artwork, without building the album page or crediting its tracks."""
     row = await registry.by_address(s, ref)
     if row:
@@ -1074,10 +1095,10 @@ async def album_artwork(ref: str, user: User = Depends(current_user),
     saved = (row.album_json or {}) if row else {}
     name = local.title if local else saved.get("title")
     if local and (url := album_cover_url(local)):
-        return {"url": f"{url}&size=96", "name": name}
+        return PictureOut(url=f"{url}&size=96", name=name)
     fallback = f"/api/library/albums/{local.id}/cover?size=96" if local else None
     if url := saved.get("cover_small_url") or saved.get("cover_url"):
-        return {"url": url, "name": name}
+        return PictureOut(url=url, name=name)
     refs = await registry.refs(s, row.id) if row else [ref]
     await s.commit()
     external = [r for r in refs if ":" in r and r.partition(":")[0] in COVER_CATALOGS]
@@ -1086,7 +1107,7 @@ async def album_artwork(ref: str, user: User = Depends(current_user),
         saved = await cache_get(f"{source}:album:{ident}", allow_expired=True) or {}
         name = name or saved.get("title")
         if url := saved.get("cover_small_url") or saved.get("cover_url"):
-            return {"url": url, "name": name}
+            return PictureOut(url=url, name=name)
     for record in external:
         try:
             album = await get_album(record)
@@ -1094,8 +1115,8 @@ async def album_artwork(ref: str, user: User = Depends(current_user),
             continue
         name = name or album.title
         if url := album.cover_small_url or album.cover_url:
-            return {"url": url, "name": name}
-    return {"url": fallback, "name": name}
+            return PictureOut(url=url, name=name)
+    return PictureOut(url=fallback, name=name)
 
 
 async def _album_response(s: AsyncSession, ref: str, user_id: int,
@@ -1243,9 +1264,13 @@ async def album_editions(ref: str, compare_with: int | None = None, user: User =
     return out
 
 
+class ReleaseIdOut(Schema):
+    release_id: int  # the release it went into
+
+
 @router.post("/album/{ref}/editions")
 async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends(current_user),
-                            s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, int]:
+                            s: AsyncSession = Depends(get_session, scope="function")) -> ReleaseIdOut:
     target = await _registered_edition(s, ref, user.id)
     source = await registry.by_address(s, body.source_ref)
     if source is None or source.edition_of_id is None:
@@ -1253,7 +1278,7 @@ async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends
     target_id, undo = await merge_release_editions(s, user, target.id, source.id)
     if "library" in undo:
         await _after_edit(s, user, undo["album_id"])
-    return {"release_id": target_id}
+    return ReleaseIdOut(release_id=target_id)
 
 
 async def merge_release_editions(s: AsyncSession, user: User, target_id: int, source_id: int, *,

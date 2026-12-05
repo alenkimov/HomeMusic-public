@@ -10,6 +10,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from mutagen import MutagenError
 from PIL import Image
 from sqlalchemy import delete, func, select
@@ -24,6 +25,7 @@ from app.api.schemas import (
     CatalogPlaylistOut,
     CoverOptionOut,
     CoverSearchOut,
+    OkOut,
     ProviderSearchOut,
     SearchArtistOut,
     SearchHistoryOut,
@@ -85,9 +87,9 @@ async def search_history(response: Response, user: User = Depends(current_user),
     return SearchHistoryOut(items=[_recent_out(r) for r in rows])
 
 
-@router.post("/history", response_model=dict[str, bool])
+@router.post("/history")
 async def remember_search(body: SearchRecentIn, user: User = Depends(current_user),
-                          s: AsyncSession = Depends(get_session, scope="function")):
+                          s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """A result was opened, or a query asked for with Enter: it goes to the top of «Недавнее» (once — the same
     thing again only moves up)."""
     key = f"q:{body.title.casefold()}" if body.kind == "query" else f"{body.kind}:{body.ref}"
@@ -106,19 +108,19 @@ async def remember_search(body: SearchRecentIn, user: User = Depends(current_use
     ))
     await s.commit()
     bus.publish(user.id, "search_history", {})
-    return {"ok": True}
+    return OkOut()
 
 
-@router.delete("/history", response_model=dict[str, bool])
+@router.delete("/history")
 async def clear_search_history(key: str | None = Query(None, max_length=1024), user: User = Depends(current_user),
-                               s: AsyncSession = Depends(get_session, scope="function")):
+                               s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """All of «Недавнее», or the one line `key`."""
     await s.execute(select(func.pg_advisory_xact_lock(7013424, user.id)))
     gone = delete(SearchHistory).where(SearchHistory.user_id == user.id)
     await s.execute(gone if key is None else gone.where(SearchHistory.key == key))
     await s.commit()
     bus.publish(user.id, "search_history", {})
-    return {"ok": True}
+    return OkOut()
 
 
 async def search_library(s: AsyncSession, q: str, limit: int = 20) -> list[Track]:
@@ -244,7 +246,7 @@ async def _catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgres
     return await snapshot(complete=True)
 
 
-@router.get("/stream")
+@router.get("/stream", response_class=StreamingResponse)
 async def search_stream(q: str = Query(min_length=1, max_length=512), scope: SearchScope = "catalog",
                         user: User = Depends(current_user)):
     """One connection for live source statuses and the results already available."""
@@ -675,7 +677,7 @@ async def _library_cover(location: dict) -> bytes | None:
     return None
 
 
-@router.get("/covers/{key}")
+@router.get("/covers/{key}", response_class=Response)
 async def cover_image(key: str, user: User = Depends(current_user)):
     """Serve and measure an image from a search result. The caller supplies a result key."""
     if len(key) != 64 or (location := await cache_get(_COVER_PREFIX + key)) is None:

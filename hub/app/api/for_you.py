@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import for_you, stats
-from app.api.schemas import ForYouItem, ForYouMixOut, ForYouOut, ForYouWeeklyOut, WeeklyIssueOut
+from app.api.schemas import ForYouItem, ForYouMixOut, ForYouOut, ForYouWeeklyOut, OkOut, WeeklyIssueOut
 from app.auth import current_user
 from app.db import get_session
 from app.library.owned import annotate_tracks
@@ -57,7 +57,7 @@ async def index(user: User = Depends(current_user), s: AsyncSession = Depends(ge
 
 
 @router.post("/{kind}/seen")
-async def seen(kind: str, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, bool]:
+async def seen(kind: str, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """The list's latest mix or issue was opened: it is not «новый» any more."""
     if kind == MIX:
         mix = await core.current_mix(s, user.id)
@@ -74,7 +74,7 @@ async def seen(kind: str, user: User = Depends(current_user), s: AsyncSession = 
         else:
             row.issue = issue
         await s.commit()
-    return {"ok": True}
+    return OkOut()
 
 
 @router.get("/{kind}", response_model=ForYouOut)
@@ -137,7 +137,7 @@ async def _auto(s: AsyncSession, user: User, kind: str) -> ForYouOut:
     from app.api.playlists import tracks_out
 
     items = await stats.auto(s, user.id, kind)
-    ids = [x["nd_song_id"] for x in items]
+    ids = [x.nd_song_id for x in items]
     rows: dict[str, Track] = {}
     if ids:
         for t in (await s.execute(select(Track).where(Track.nd_song_id.in_(ids)))).scalars():
@@ -146,4 +146,4 @@ async def _auto(s: AsyncSession, user: User, kind: str) -> ForYouOut:
     # when it came into the library is no part of a top
     tracks = [t.model_copy(update={"added_at": None}) for t in await tracks_out(s, user, order)]
     return ForYouOut(kind=kind, title=TITLES[kind], context="auto", tracks=tracks,
-                     plays={x["nd_song_id"]: x["plays"] for x in items}, plays_label=COLUMNS[kind])
+                     plays={x.nd_song_id: x.plays for x in items}, plays_label=COLUMNS[kind])

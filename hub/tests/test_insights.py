@@ -309,8 +309,8 @@ async def test_counted_listens_match_the_summary_and_hours_are_local(hub):
         user = await s.get(User, m)
         got = await analytics.listening(s, user, start, end, TZ, NOW)
         want = await summary(s, m, start, end, TZ)
-    assert got["totals"]["counted_listens"] == want["counted_listens"] == 3
-    assert got["totals"]["listened_ms"] == want["measured_ms"]
+    assert got["totals"]["counted_listens"] == want.counted_listens == 3
+    assert got["totals"]["listened_ms"] == want.measured_ms
     assert got["heatmap"][5][0] == 1  # Saturday, 00:xx local
     assert got["quality"]["scrobbles"] == 1 and got["quality"]["legacy_finishes"] == 1
     assert got["totals"]["heard_events"] == 4  # two finishes, the scrobble, the legacy finish

@@ -688,7 +688,8 @@ function Variants({ trackId, current, onClose, onPicked }: { trackId: number; cu
     const started = performance.now();
     api.lyricsProbe(trackId, id, refresh)
       .then(put)
-      .catch(() => put({ source: id, source_title: '', status: 'error', seconds: (performance.now() - started) / 1000 }));
+      .catch(() => put({ source: id, source_title: '', status: 'error', seconds: (performance.now() - started) / 1000, kind: null, preview: null,
+        variant_id: null, cached: false }));
   };
   useEffect(() => {
     alive.current = true;

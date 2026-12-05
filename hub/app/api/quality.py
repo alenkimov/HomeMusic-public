@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.progress import SourceState
+from app.api.schemas import OkOut, QueuedOut
 from app.auth import current_user
 from app.catalog.models import CATALOGS
 from app.db import get_session
@@ -20,7 +21,7 @@ from app.events import bus
 from app.identity.recordings import SAME_AUDIO
 from app.jobs.downloads import enqueue_scan
 from app.jobs.queue import notify
-from app.library import access, files, upgrade
+from app.library import access, acoustic, files, upgrade
 from app.library.files import main_of, mains
 from app.library.importer import library_abs
 from app.models import DownloadItem, Track, TrackFile, Upgrade, User
@@ -126,13 +127,13 @@ async def listed(user: User = Depends(current_user), s: AsyncSession = Depends(g
 
 
 @router.post("/start")
-async def start(body: QualityIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+async def start(body: QualityIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> QueuedOut:
     """Look for a better file of these tracks (none: of every weak file the asker looks after)."""
     ids = body.track_ids if body.track_ids is not None else await _weak_ids(s, user)
     n = await upgrade.start(s, user.id, ids)
     await s.commit()
     notify()
-    return {"queued": n}
+    return QueuedOut(queued=n)
 
 
 async def _row(s: AsyncSession, user: User, row_id: int) -> Upgrade:
@@ -144,7 +145,7 @@ async def _row(s: AsyncSession, user: User, row_id: int) -> Upgrade:
 
 @router.post("/{row_id}/accept")
 async def accept(row_id: int, file: bool | None = None, user: User = Depends(current_user),
-                 s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+                 s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Yes. `file`: the file found takes the place of the track's own — said apart for «is it that record?», where
     yes by itself is of the record only and the track keeps its file; a better file found for a weak one is taken."""
     row = await _row(s, user, row_id)
@@ -156,11 +157,11 @@ async def accept(row_id: int, file: bool | None = None, user: User = Depends(cur
     await s.commit()
     notify()
     bus.publish(user.id, "library", {"kind": "imported", "track_id": row.track_id})
-    return {"ok": True}
+    return OkOut()
 
 
 @router.post("/{row_id}/revert")
-async def revert(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+async def revert(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Take back the file the track had before a better one was put in its place."""
     row = await _row(s, user, row_id)
     try:
@@ -171,21 +172,21 @@ async def revert(row_id: int, user: User = Depends(current_user), s: AsyncSessio
     await s.commit()
     notify()
     bus.publish(user.id, "library", {"kind": "imported", "track_id": row.track_id})
-    return {"ok": True}
+    return OkOut()
 
 
 @router.post("/{row_id}/decline")
-async def decline(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+async def decline(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     row = await _row(s, user, row_id)
     try:
         await upgrade.decline(s, row)
     except ValueError as e:
         raise HTTPException(409, str(e)) from e
-    return {"ok": True}
+    return OkOut()
 
 
 @router.post("/{row_id}/version")
-async def version(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict:
+async def version(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """The third answer to «is it that record?»: another version of the same song — the track stays as it is, and
     the two are tied as versions."""
     row = await _row(s, user, row_id)
@@ -194,7 +195,7 @@ async def version(row_id: int, user: User = Depends(current_user), s: AsyncSessi
     except ValueError as e:
         raise HTTPException(409, str(e)) from e
     await s.commit()
-    return {"ok": True}
+    return OkOut()
 
 
 async def _file(s: AsyncSession, row: Upgrade, which: str):
@@ -211,19 +212,28 @@ async def _file(s: AsyncSession, row: Upgrade, which: str):
     return path
 
 
-@router.get("/{row_id}/audio/{which}")
+@router.get("/{row_id}/audio/{which}", response_class=FileResponse)
 async def audio(row_id: int, which: str, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """The file the track has («current»), the one found for it («found») or the one it had («was»), to listen to."""
     return FileResponse(await _file(s, await _row(s, user, row_id), which), headers={"Cache-Control": "no-store"})
 
 
-@router.get("/{row_id}/peaks")
-async def peaks(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> dict:
-    """The loudness of the two files along their length: what the listener moves through them by."""
-    from app.library import acoustic
+class PeaksOut(Schema):
+    """The loudness of the files along their length — the track's own, the one found, the one it had before — where
+    the two heard side by side part, and how long each is (seconds)."""
 
+    current: list[int]
+    found: list[int]
+    was: list[int]
+    gaps: list[acoustic.FileGap]
+    length: dict[str, float | None]
+
+
+@router.get("/{row_id}/peaks")
+async def peaks(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> PeaksOut:
+    """The loudness of the two files along their length: what the listener moves through them by."""
     row = await _row(s, user, row_id)
-    out: dict = {}
+    out: dict[str, list[int]] = {}
     paths = {}
     for which in ("current", "found", "was"):
         try:
@@ -235,7 +245,8 @@ async def peaks(row_id: int, user: User = Depends(current_user), s: AsyncSession
     # (`other_at`…`other_to`), and which of them falls quiet there — «upper» / «lower»
     upper, lower = ("was", "current") if "was" in paths else ("current", "found")
     gaps = await acoustic.differences(paths[upper], paths[lower]) if upper in paths and lower in paths else []
-    out["gaps"] = [{**g, "quieter": {"mine": "upper", "other": "lower"}.get(g.get("quieter"))} for g in gaps]
+    lanes = {"mine": "upper", "other": "lower"}
     whole = {w: await acoustic.of_whole(paths[w]) for w in (upper, lower) if w in paths}
-    out["length"] = {w: (v[1] if v else None) for w, v in whole.items()}
-    return out
+    return PeaksOut(current=out["current"], found=out["found"], was=out["was"],
+                    gaps=[g.model_copy(update={"quieter": lanes.get(g.quieter or "")}) for g in gaps],
+                    length={w: (v[1] if v else None) for w, v in whole.items()})

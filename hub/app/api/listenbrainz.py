@@ -18,7 +18,7 @@ from app.schema import Schema
 router = APIRouter(prefix="/api/listenbrainz", tags=["listenbrainz"])
 
 
-class StatusOut(Schema):
+class ListenBrainzOut(Schema):
     connected: bool
     user: str | None = None
     sent_until: datetime | None = None  # the last listen that went there (UTC)
@@ -28,24 +28,24 @@ class ListenBrainzConnectIn(Schema):
     token: SecretStr = Field(min_length=8, max_length=200)
 
 
-class SentOut(StatusOut):
+class ListenBrainzSentOut(ListenBrainzOut):
     sent: int = 0
 
 
-async def _out(s: AsyncSession, user_id: int) -> StatusOut:
+async def _out(s: AsyncSession, user_id: int) -> ListenBrainzOut:
     row = await integrations.latest_owned(s, user_id, "listenbrainz")
     if row is None:
-        return StatusOut(connected=False)
+        return ListenBrainzOut(connected=False)
     sync = await s.get(ListenBrainzSync, row.id)
-    return StatusOut(connected=True, user=row.account, sent_until=sync.sent_until if sync else None)
+    return ListenBrainzOut(connected=True, user=row.account, sent_until=sync.sent_until if sync else None)
 
 
-@router.get("", response_model=StatusOut)
+@router.get("", response_model=ListenBrainzOut)
 async def status(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     return await _out(s, user.id)
 
 
-@router.post("/connect", response_model=StatusOut)
+@router.post("/connect", response_model=ListenBrainzOut)
 async def connect(body: ListenBrainzConnectIn, user: User = Depends(current_user),
                   s: AsyncSession = Depends(get_session, scope="function")):
     token = body.token.get_secret_value().strip()
@@ -62,7 +62,7 @@ async def connect(body: ListenBrainzConnectIn, user: User = Depends(current_user
     return await _out(s, user.id)
 
 
-@router.post("/send", response_model=SentOut)
+@router.post("/send", response_model=ListenBrainzSentOut)
 async def send(again: bool = False, user: User = Depends(current_user),
                s: AsyncSession = Depends(get_session, scope="function")):
     """Send what has not been sent yet; `again` — the whole history anew (ListenBrainz keeps one of each listen)."""
@@ -79,12 +79,12 @@ async def send(again: bool = False, user: User = Depends(current_user),
     except Exception as e:
         raise HTTPException(502, "ListenBrainz не принял прослушивания. Попробуйте позже.") from e
     current = await _out(s, user.id)
-    return SentOut(**current.model_dump(), sent=sent)
+    return ListenBrainzSentOut(**current.model_dump(), sent=sent)
 
 
-@router.delete("", response_model=StatusOut)
+@router.delete("", response_model=ListenBrainzOut)
 async def disconnect(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     row = await integrations.latest_owned(s, user.id, "listenbrainz")
     if row is not None:
         await integrations.remove(s, row)
-    return StatusOut(connected=False)
+    return ListenBrainzOut(connected=False)

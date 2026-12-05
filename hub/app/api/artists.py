@@ -102,7 +102,7 @@ class NameIdIn(Schema):
     name_id: int
 
 
-class OtherIn(Schema):
+class ArtistOtherIn(Schema):
     """Another artist: one the Hub knows (`other_id`), or a name (one nobody has yet becomes an artist)."""
 
     other_id: int | None = None
@@ -116,7 +116,7 @@ async def _artist(s: AsyncSession, artist_id: int) -> Artist:
     return a
 
 
-async def _other(s: AsyncSession, body: OtherIn) -> Artist:
+async def _other(s: AsyncSession, body: ArtistOtherIn) -> Artist:
     if body.other_id:
         return await _artist(s, body.other_id)
     if body.name and body.name.strip():
@@ -285,7 +285,7 @@ async def _answer(s: AsyncSession, user: User, a: Artist, other: Artist, how: st
 
 
 @router.post("/{artist_id}/merge", response_model=ArtistCardOut)
-async def merge(artist_id: int, body: OtherIn, user: User = Depends(current_user),
+async def merge(artist_id: int, body: ArtistOtherIn, user: User = Depends(current_user),
                 s: AsyncSession = Depends(get_session, scope="function")):
     """The other artist is this one: their spellings come here, and the library is rewritten in this name."""
     a = await _artist(s, artist_id)
@@ -298,7 +298,7 @@ async def merge(artist_id: int, body: OtherIn, user: User = Depends(current_user
 
 
 @router.post("/{artist_id}/projects", response_model=ArtistCardOut)
-async def add_project(artist_id: int, body: OtherIn, user: User = Depends(current_user),
+async def add_project(artist_id: int, body: ArtistOtherIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
     other = await _other(s, body)
@@ -319,7 +319,7 @@ async def drop_project(artist_id: int, other_id: int, user: User = Depends(curre
 
 
 @router.post("/{artist_id}/apart", response_model=ArtistCardOut)
-async def apart(artist_id: int, body: OtherIn, user: User = Depends(current_user),
+async def apart(artist_id: int, body: ArtistOtherIn, user: User = Depends(current_user),
                 s: AsyncSession = Depends(get_session, scope="function")):
     """«Это другой»: not offered to be joined with this one again."""
     a = await _artist(s, artist_id)
@@ -374,14 +374,14 @@ async def drop_profile(artist_id: int, ref: str = Path(min_length=3, max_length=
 # --- how an artist looks (app/library/looks.py) ------------------------------------------------------------------
 
 
-class LookOptionOut(Schema):
+class ArtistLookOptionOut(Schema):
     choice: str  # what to send back to choose it
     label: str
     note: str = ""
     url: str  # the picture
 
 
-class LooksOut(Schema):
+class ArtistLooksOut(Schema):
     """The photos and the wide pictures an artist may be shown with, and which is chosen (None: as by itself — the
     photo of the catalog's record the page is of, the wide picture the Hub finds)."""
 
@@ -389,8 +389,8 @@ class LooksOut(Schema):
     name: str
     photo: str | None = None
     banner: str | None = None
-    photos: list[LookOptionOut] = []
-    banners: list[LookOptionOut] = []
+    photos: list[ArtistLookOptionOut] = []
+    banners: list[ArtistLookOptionOut] = []
 
 
 class ChoiceIn(Schema):
@@ -406,14 +406,14 @@ async def _looks(s: AsyncSession, user: User, a: Artist) -> dict[str, Any]:
     return out
 
 
-@router.get("/{artist_id}/looks", response_model=LooksOut)
+@router.get("/{artist_id}/looks", response_model=ArtistLooksOut)
 async def get_looks(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     from app.library import looks
 
     return await looks.options(s, await _artist(s, artist_id))
 
 
-@router.put("/{artist_id}/photo", response_model=LooksOut)
+@router.put("/{artist_id}/photo", response_model=ArtistLooksOut)
 async def put_photo(artist_id: int, body: ChoiceIn, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
     from app.library import looks
@@ -426,7 +426,7 @@ async def put_photo(artist_id: int, body: ChoiceIn, user: User = Depends(current
     return await _looks(s, user, a)
 
 
-@router.post("/{artist_id}/photo", response_model=LooksOut)
+@router.post("/{artist_id}/photo", response_model=ArtistLooksOut)
 async def upload_photo(artist_id: int, file: UploadFile = File(...), user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")):
     from app.library import looks
@@ -439,7 +439,7 @@ async def upload_photo(artist_id: int, file: UploadFile = File(...), user: User 
     return await _looks(s, user, a)
 
 
-@router.put("/{artist_id}/banner", response_model=LooksOut)
+@router.put("/{artist_id}/banner", response_model=ArtistLooksOut)
 async def put_banner(artist_id: int, body: ChoiceIn, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
     from app.library import looks
@@ -454,7 +454,7 @@ async def put_banner(artist_id: int, body: ChoiceIn, user: User = Depends(curren
     return await _looks(s, user, a)
 
 
-@router.post("/{artist_id}/banner", response_model=LooksOut)
+@router.post("/{artist_id}/banner", response_model=ArtistLooksOut)
 async def upload_banner(artist_id: int, file: UploadFile = File(...), user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")):
     from app.library import looks
@@ -473,7 +473,7 @@ def _picture(image: bytes | None) -> Response:
     return Response(image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
-@router.get("/{artist_id}/photo")
+@router.get("/{artist_id}/photo", response_class=Response)
 async def photo(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     from sqlalchemy import select
 
@@ -482,7 +482,7 @@ async def photo(artist_id: int, user: User = Depends(current_user), s: AsyncSess
     return _picture((await s.execute(select(ArtistLook.photo_image).where(ArtistLook.artist_id == artist_id))).scalar_one_or_none())
 
 
-@router.get("/{artist_id}/banner")
+@router.get("/{artist_id}/banner", response_class=Response)
 async def banner(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     from sqlalchemy import select
 
@@ -491,7 +491,7 @@ async def banner(artist_id: int, user: User = Depends(current_user), s: AsyncSes
     return _picture((await s.execute(select(ArtistLook.banner_image).where(ArtistLook.artist_id == artist_id))).scalar_one_or_none())
 
 
-@router.get("/{artist_id}/banner-found")
+@router.get("/{artist_id}/banner-found", response_class=Response)
 async def banner_found(artist_id: int, name: str, user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")):
     """The wide picture found for the artist asked by this spelling of theirs — what the window offers. 404: none."""

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import (
     DownloadIn,
+    OkOut,
     PlayEventsOut,
     SmartAddOut,
     SmartNextIn,
@@ -61,13 +62,13 @@ async def next_(session_id: str, body: SmartNextIn, user: User = Depends(current
 
 
 @router.post("/{session_id}/hide")
-async def hide(session_id: str, body: SmartTrackIn, user: User = Depends(current_user)):
+async def hide(session_id: str, body: SmartTrackIn, user: User = Depends(current_user)) -> OkOut:
     """«−»: do not recommend this track in this playlist («Любимое») any more."""
     try:
         await smart.hide(user, session_id, body.ref, body.nd_song_id)
     except smart.SmartError as e:
         raise HTTPException(e.status, str(e)) from e
-    return {"ok": True}
+    return OkOut()
 
 
 @router.post("/{session_id}/add", response_model=SmartAddOut)

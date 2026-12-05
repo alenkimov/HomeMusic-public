@@ -3,34 +3,20 @@ import { request } from '../api/client';
 import { hubEvents } from './events';
 import {
   finishOutgoingPlayback, getListenState, listenAudio, snapshotForTransfer,
-  startTransferredPlayback, stopListening, subscribeListening, type PlaybackSnapshot,
+  startTransferredPlayback, stopListening, subscribeListening,
 } from './listen';
 import { refreshManualQueue } from './manualQueue';
 import { newEventId } from './plays';
 import { toast, toastError } from './ui';
 import { restorePlayerWave } from './wave';
 import { onHubBack } from './reach';
+import type { Answer, Schemas } from '../api/types';
 
-interface Device {
-  id: string;
-  name: string;
-  mobile: boolean;
-}
+type Device = Schemas['Presence'];
 
-interface Transfer {
-  id: string;
-  incoming: boolean;
-  status: 'offered' | 'completed' | 'cancelled';
-  sourceName: string;
-  age: number;
-  expiresIn: number;
-  snapshot?: PlaybackSnapshot;
-}
+type Transfer = Schemas['TransferOut'];
 
-interface Arrival extends Transfer {
-  snapshot: PlaybackSnapshot;
-  receivedAt: number;
-}
+type Arrival = Transfer & { snapshot: NonNullable<Transfer['snapshot']>; receivedAt: number };
 
 const base = '/api/playback/devices';
 const agent = navigator.userAgent;
@@ -102,7 +88,7 @@ function connect() {
     if (refreshing) { refreshAgain = true; return; }
     refreshing = true;
     try {
-      const result = await request<{ devices: Device[]; transfers: Transfer[] }>('POST', `${base}/presence`, { signal, json: device });
+      const result = await request<Answer<'/api/playback/devices/presence', 'post'>>('POST', `${base}/presence`, { signal, json: device });
       if (signal.aborted) return;
       const sent = result.transfers.find((row) => row.id === outgoing?.id);
       if (outgoing && (sent?.status === 'completed' || sent?.status === 'cancelled' || performance.now() >= outgoing.until)) {

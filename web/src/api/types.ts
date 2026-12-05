@@ -1,9 +1,16 @@
-// Mirrors hub/app/api/schemas.py, hub/app/catalog/models.py and hub/app/providers/base.py.
+// The Hub's API as the web names it: the schemas of its OpenAPI (`schema.gen.ts`, written by `scripts/dev.sh api`).
 // Dates arrive as ISO strings ("YYYY-MM-DD" for date, ISO 8601 for datetime).
 
-import type { components } from './schema.gen';
+import type { components, paths } from './schema.gen';
 
-type Schemas = components['schemas'];
+export type Schemas = components['schemas'];
+
+type JsonOf<R> = R extends { content: { 'application/json': infer B } } ? B : never;
+type Operation<P extends keyof paths, M extends keyof paths[P]> = paths[P][M] extends { responses: infer R } ? R : never;
+
+/** What an endpoint answers, as the Hub declares it: `Answer<'/api/playlists/members', 'get'>`. */
+export type Answer<P extends keyof paths, M extends keyof paths[P]> =
+  Operation<P, M> extends { 200: infer R } ? JsonOf<R> : Operation<P, M> extends { 201: infer R } ? JsonOf<R> : never;
 
 export type ISODate = string;
 export type ISODateTime = string;
@@ -34,9 +41,7 @@ export type AdminUsersOut = Schemas['AdminUsersOut'];
 
 export type AdminUserDetailOut = Schemas['AdminUserDetailOut'];
 
-export interface OkOut {
-  ok: boolean;
-}
+export type OkOut = Schemas['OkOut'];
 
 // --- providers ------------------------------------------------------------------------------
 
@@ -54,18 +59,9 @@ export type ReleaseDate = Schemas['ReleaseDate'];
 
 export type CatalogArtist = Schemas['CatalogArtist'];
 
-export interface TrackAudience {
-  spotify_plays?: number | null;
-}
+export type TrackAudience = Schemas['AudienceOut'];
 
-export interface TrackAudienceRequest {
-  ref: string;
-  nd_song_id?: string | null;
-  library_track_id?: number | null;
-  spotify_id?: string | null;
-  artist: string;
-  title: string;
-}
+export type TrackAudienceRequest = Schemas['AudienceTrackIn'];
 
 /** The file a track plays from: where it came from (a provider; `upload`), what it is (mp3, flac, opus…), its bitrate,
  * and what it sounds like when that is less than it says. */
@@ -89,13 +85,7 @@ export type AlbumOut = Schemas['AlbumOut'];
 
 export type AlbumEditionOut = Schemas['AlbumEditionOut'];
 
-export interface AlbumEditionTrack {
-  title: string;
-  duration_s?: number | null;
-  disc_no?: number | null;
-  track_no?: number | null;
-  additional: boolean;
-}
+export type AlbumEditionTrack = Schemas['AlbumEditionTrackOut'];
 
 export type ArtistPageOut = Schemas['ArtistPageOut'];
 
@@ -128,28 +118,16 @@ export type FavoriteTarget = Schemas['FavoriteTarget'];
 
 export type FavoriteSubject = Schemas['FavoriteSubjectOut'];
 
-export interface StarOut extends OkOut {
-  event_ids?: string[];
-}
+export type StarOut = Schemas['StarOut'];
 
 export type StarIn = Schemas['StarIn'];
 
 // --- search -----------------------------------------------------------------------------------
 
 /** A line of «Недавнее» of the search: a result that was opened, or a query asked for with Enter. */
-export interface SearchRecent {
-  /** what the line is known by (to take it out) */
-  key: string;
-  kind: 'query' | 'track' | 'album' | 'artist';
-  /** the query itself, or the name of what was opened */
-  title: string;
-  /** whose it is: the artist of a track or an album */
-  subtitle?: string | null;
-  ref?: string | null;
-  cover_url?: string | null;
-  /** the page a tap opens; none: the title is searched for */
-  link?: string | null;
-}
+export type SearchRecent = Schemas['SearchRecentOut'];
+
+export type SearchRecentIn = Schemas['SearchRecentIn'];
 
 export type SearchHistoryOut = Schemas['SearchHistoryOut'];
 
@@ -208,29 +186,16 @@ export type DownloadItemOut = Schemas['DownloadItemOut'];
 
 export type RetryIn = Schemas['RetryIn'];
 
-export interface ClearOut {
-  removed: number;
-}
+export type ClearOut = Schemas['RemovedOut'];
 
 // --- uploads ----------------------------------------------------------------------------------
 
 /** A picture's size and kind: of one inside a file (`CoverInfoOut`, with the mark of its bytes) or of one the browser
  * measured itself. */
-export interface CoverInfo {
-  hash?: string;
-  w?: number | null;
-  h?: number | null;
-  format?: string | null;
-  size?: number;
-}
+/** A cover as the Hub describes it (`CoverInfoOut`), or a picked image before it is sent: what of it is known. */
+export type CoverInfo = Partial<Schemas['CoverInfoOut']>;
 
-export interface CoverOption {
-  key: string;
-  title: string;
-  artist: string;
-  source: string;
-  track_id?: number | null;
-}
+export type CoverOption = Schemas['CoverOptionOut'];
 
 export type CoverSearchOut = Schemas['CoverSearchOut'];
 
@@ -257,17 +222,7 @@ export type UploadMatch = Schemas['UploadMatch'];
 /** Albums that are one album in pieces («Объединение альбомов»): `target_id` — the one the rest are joined into by
  * default; `dismissed` — someone said they are separate releases. Each album's tracks in order (`track_ids`: their
  * cards are `api.trackCards`). */
-export interface SplitAlbums {
-  title: string;
-  target_id: number;
-  key: string;
-  dismissed: boolean;
-  albums: { id: number; title: string; album_artist: string; year?: number | null; track_count: number; track_ids: number[]; has_cover: boolean;
-    /** the part's credits, each with its page (id: the Hub's artist; null: nobody known) */
-    artists?: { name: string; id: number | null }[];
-    /** where the part came from: a transfer of a service, the sources its files were downloaded from */
-    sources?: { kind: 'import' | 'file'; service: string; count: number }[] }[];
-}
+export type SplitAlbums = Schemas['SplitAlbumsOut'];
 
 export type UploadCommitIn = Schemas['UploadCommitIn'];
 
@@ -282,32 +237,13 @@ export type FindFileTrackOut = Schemas['FindFileTrackOut'];
 
 export type PickOut = Schemas['PickOut'];
 
-export interface FileComparisonOut {
-  likeness: number | null;
-  verdict: 'same' | 'alike' | 'other' | 'unknown';
-  gaps: FileGap[];
-  peaks: { mine: number[]; other: number[] };
-  length: { mine: number; other: number };
-}
+export type FileComparisonOut = Schemas['ComparisonOut'];
 
 /** A place where two files of one recording part — what a censor's cut shows as: `at`…`to` in the first file (the
  * track's own, the upper lane), `other_at`…`other_to` in the second; `quieter` — which of them falls quiet there. */
-export interface FileGap {
-  at: number;
-  to: number;
-  other_at: number;
-  other_to: number;
-  depth: number;
-  quieter?: 'mine' | 'other' | 'upper' | 'lower' | null;
-}
+export type FileGap = Schemas['FileGap'];
 
-export interface QualityPeaks {
-  current: number[];
-  found: number[];
-  was: number[];
-  gaps: FileGap[];
-  length: Record<string, number | null>;
-}
+export type QualityPeaks = Schemas['PeaksOut'];
 
 export type QualityOut = Schemas['QualityOut'];
 
@@ -367,40 +303,15 @@ export type ImportCollectionKind = 'likes' | 'playlist' | 'albums' | 'artists' |
 
 export type ImportIn = Schemas['ImportIn'];
 
-export type IntegrationProvider = 'spotify' | 'yandex' | 'lastfm' | 'listenbrainz';
+export type IntegrationProvider = Schemas['IntegrationConnectionOut']['provider'];
 
-export interface IntegrationConnection {
-  id: number;
-  provider: IntegrationProvider;
-  owner: string | null;
-  account: string | null;
-  plan: 'free' | 'premium' | 'plus' | null;
-  shared: boolean;
-  can_manage: boolean;
-  state: 'connected' | 'unavailable' | 'reauth';
-  connected_at: ISODateTime | null;
-  checked_at: ISODateTime | null;
-}
+export type IntegrationConnection = Schemas['IntegrationConnectionOut'];
 
-export interface BuiltInIntegration {
-  service: string;
-  available: boolean;
-}
+export type BuiltInIntegration = Schemas['BuiltInIntegrationOut'];
 
-export interface IntegrationsOut {
-  connections: IntegrationConnection[];
-  catalogs: BuiltInIntegration[];
-  sources: BuiltInIntegration[];
-}
+export type IntegrationsOut = Schemas['IntegrationsOut'];
 
-export interface IntegrationGrant {
-  ticket: string;
-  expires_at: ISODateTime;
-  interval: number;
-  user_code: string | null;
-  verification_url: string | null;
-  authorization_url: string | null;
-}
+export type IntegrationGrant = Schemas['IntegrationGrantOut'];
 
 /** A sign-in in progress. `device` (Yandex): `user_code` is entered at `verification_url`. `code` (VK): the service
  * sent the user a code, it is typed in the Hub (`hint`: where it went; `wrong`: the last one did not fit). `captcha`
@@ -428,14 +339,9 @@ export interface ImportEvent {
 // --- events (SSE) -------------------------------------------------------------------------------
 
 /** The user's ListenBrainz account (pages/ListenBrainz.tsx). */
-export interface ListenBrainzOut {
-  connected: boolean;
-  user?: string | null;
-  /** the last listen that went there, UTC */
-  sent_until?: string | null;
-  /** `send`: how many listens went this time */
-  sent?: number;
-}
+export type ListenBrainzOut = Schemas['ListenBrainzOut'];
+
+export type ListenBrainzSentOut = Schemas['ListenBrainzSentOut'];
 
 /** A track's names as they are, what the catalog calls it and who changed it last (`components/TrackEdit.tsx`). */
 export type TrackAlbumOut = Schemas['TrackAlbumOut'];
@@ -466,22 +372,9 @@ export type ArtistProfileOut = Schemas['ArtistProfileOut'];
 
 /** The photos and the wide pictures an artist may be shown with, and which is chosen (none: as by itself — the
  * photo of the catalog's record the page is of, the wide picture the Hub finds). */
-export interface ArtistLooksOut {
-  id: number;
-  name: string;
-  photo?: string | null;
-  banner?: string | null;
-  photos: ArtistLookOption[];
-  banners: ArtistLookOption[];
-}
+export type ArtistLooksOut = Schemas['ArtistLooksOut'];
 
-export interface ArtistLookOption {
-  /** what is sent back to choose it */
-  choice: string;
-  label: string;
-  note: string;
-  url: string;
-}
+export type ArtistLookOption = Schemas['ArtistLookOptionOut'];
 
 /** Another artist, as a page names them: the catalog's record that leads to their page, and a picture. */
 export type ArtistBriefOut = Schemas['ArtistBriefOut'];
@@ -489,65 +382,18 @@ export type ArtistBriefOut = Schemas['ArtistBriefOut'];
 export type ArtistFindOut = Schemas['ArtistFindOut'];
 
 /** Another artist: one the Hub knows, or a name. */
-export interface ArtistOtherIn {
-  other_id?: number;
-  name?: string;
-}
+export type ArtistOtherIn = Schemas['ArtistOtherIn'];
 
 /** A list the user played from lately («Продолжить» of the home): where it leads and how it is drawn. */
-export interface RecentPlaceOut {
-  /** the address of its page */
-  to: string;
-  kind: 'liked' | 'playlist' | 'album' | 'artist' | 'for-you' | 'selection';
-  title: string;
-  cover_url?: string | null;
-  /** the mark drawn where it has no picture */
-  icon: string;
-  /** an artist: the picture is a circle */
-  round?: boolean;
-}
+export type RecentPlaceOut = Schemas['RecentPlace'];
 
 /** A release of a followed artist («Подписки», pages/Subscriptions.tsx). */
-export interface ReleaseOut {
-  album_ref: string;
-  title: string;
-  artist: string;
-  artist_ref: string;
-  record_type: string;
-  /** YYYY-MM-DD */
-  release_date: string;
-  cover_url?: string | null;
-  nb_tracks?: number | null;
-  /** not seen before this opening of the feed */
-  new: boolean;
-  /** its tracks; null: the catalog has not been asked for them yet */
-  tracks?: TrackOut[] | null;
-}
+export type ReleaseOut = Schemas['FeedReleaseOut'];
 
 /** An artist the user follows. */
-export interface FollowOut {
-  /** the artist in the catalog */
-  ref: string;
-  name: string;
-  /** what the follow itself is kept by: to unfollow by */
-  like_ref?: string | null;
-  nd_id?: string | null;
-  picture_url?: string | null;
-  /** the latest thing they released, however long ago (YYYY-MM-DD) */
-  last_release_date?: string | null;
-  last_release_title?: string | null;
-  /** how many of their releases the user has not seen */
-  new: number;
-}
+export type FollowOut = Schemas['FollowOut'];
 
-export interface ReleasesOut {
-  /** how many artists are followed */
-  artists: number;
-  unseen: number;
-  /** the ones with something new first, then by their latest release */
-  following: FollowOut[];
-  items: ReleaseOut[];
-}
+export type ReleasesOut = Schemas['ReleasesOut'];
 
 export interface LibraryEvent {
   kind: 'imported' | 'changed' | 'starred' | 'unstarred' | 'playlist' | 'releases' | 'discoveries';
@@ -615,7 +461,7 @@ export interface PlayEventIn {
   queue_entry_id?: number;
   queue_claim?: string;
   listened_ms?: number | null;
-  track_metadata?: { title?: string; album?: string; artist_credit?: string; artists?: { name: string; ref?: string }[]; duration_s?: number | null; isrc?: string; year?: number } | null;
+  track_metadata?: { title?: string; album?: string | null; artist_credit?: string; artists?: { name: string; ref?: string | null }[] | null; duration_s?: number | null; isrc?: string | null; year?: number | null } | null;
   position_s?: number | null;
   duration_s?: number | null;
   /** where the list was started from: album, playlist, search, liked, queue, other (mix:<id>, wave:<id> later) */
@@ -647,61 +493,18 @@ export type MixOut = Schemas['MixOut'];
 export type MixSettingsOut = Schemas['MixSettingsOut'];
 
 /** A listen of «История» (`/api/plays/history`). */
-export interface HistoryItem {
-  /** names the listen: what «убрать из истории» is told */
-  uid: string;
-  ts: ISODateTime;
-  /** the day it is of, in the Hub's time zone (YYYY-MM-DD) */
-  day: string;
-  /** listened */
-  ms: number;
-  duration_ms?: number | null;
-  /** played long enough to count; false: left early */
-  finished: boolean;
-  title: string;
-  artist: string;
-  /** where it was played from, and the page of that list when the Hub knows which */
-  from?: string | null;
-  from_to?: string | null;
-  origin: string;
-  /** the library's track, when it has one */
-  track?: TrackOut | null;
-  /** a catalog track the library has not got: it plays by this */
-  ref?: string | null;
-}
+export type HistoryItem = Schemas['HistoryItemOut'];
 
-export interface HistoryOut {
-  items: HistoryItem[];
-  /** the totals of the days the items are of */
-  days: Record<string, { count: number; ms: number }>;
-  total: number;
-  next_offset?: number | null;
-}
+export type HistoryOut = Schemas['HistoryOut'];
 
 /** A list of «Для вас» (`/api/for-you`): `mix`, `weekly` or a kind of the lists of a rule. */
 export type ForYouItem = Schemas['ForYouItem'];
 
 /** A change somebody made to a track (`components/TrackEdit.tsx`): each field as it was and as it became. */
-export interface TrackEditEntry {
-  id: number;
-  by?: string | null;
-  at: string;
-  changes: Record<string, [unknown, unknown]>;
-}
+export type TrackEditEntry = Schemas['EditOut'];
 
 /** A track whose file was deleted lately and is still kept («Корзина», pages/Trash.tsx). */
-export interface TrashedOut {
-  id: number;
-  title: string;
-  version_label?: string | null;
-  artist: string;
-  album?: string | null;
-  deleted_by?: string | null;
-  deleted_at: string;
-  days_left: number;
-  /** how many playlists it stood in */
-  playlists: number;
-}
+export type TrashedOut = Schemas['TrashedOut'];
 
 /** A list of «Для вас» as its page shows it: the tracks, and what is the list's own beside them. */
 export type ForYouOut = Schemas['ForYouOut'];
@@ -803,40 +606,11 @@ export type ProxyOut = Schemas['ProxyOut'];
 
 export type ProxiesOut = Schemas['ProxiesOut'];
 
-export interface OutboundSummaryRow {
-  key: string;
-  requests: number;
-  errors: number;
-  limited: number;
-  avg_ms: number;
-  p95_ms: number;
-  last_at: string | null;
-}
+export type OutboundSummaryRow = Schemas['OutboundSummaryRow'];
 
-export interface OutboundSummaryOut {
-  hours: number;
-  services: OutboundSummaryRow[];
-  proxies: OutboundSummaryRow[];
-  purposes: OutboundSummaryRow[];
-}
+export type OutboundSummaryOut = Schemas['OutboundSummaryOut'];
 
-export interface OutboundRequestOut {
-  id: number;
-  started_at: string;
-  service: string;
-  method: string;
-  host: string;
-  path: string;
-  purpose: string | null;
-  auth: 'account' | 'key' | null;
-  connection_id: number | null;
-  proxy_id: number | null;
-  status: number | null;
-  error: string | null;
-  elapsed_ms: number;
-  bytes: number | null;
-  process: string | null;
-}
+export type OutboundRequestOut = Schemas['OutboundRequestOut'];
 
 export interface OutboundFilter {
   service?: string;
@@ -849,12 +623,7 @@ export interface OutboundFilter {
 
 // --- the version and «Что нового» (`hub/app/version.py`) ----------------------------------------------------------
 
-export interface ReleaseOut {
-  version: string;
-  date: string | null;
-  intro: string;
-  sections: { title: string; items: string[] }[];
-}
+export type HubReleaseOut = Schemas['HubReleaseOut'];
 
 export type HubVersionOut = Schemas['HubVersionOut'];
 
@@ -865,29 +634,9 @@ export type UpdatesOut = Schemas['UpdatesOut'];
 
 /** «Проверка сервисов» (admins, `hub/app/checks`): is each outside service working, and answering as it used to. */
 export type CheckState = 'ok' | 'flaky' | 'changed' | 'broken' | 'off' | 'none';
-export interface ServiceCheckOut {
-  key: string;
-  title: string;
-  state: CheckState;
-  /** how its last result is known: the real work, or the nightly check */
-  source: 'live' | 'probe' | null;
-  at: string | null;
-  detail: string | null;
-  elapsed_ms: number | null;
-  /** fields its answers stopped coming with */
-  missing: string[];
-  /** why it is not checked here */
-  off: string | null;
-}
+export type ServiceCheckOut = Schemas['ServiceCheckOut'];
 export type ServiceStateOut = Schemas['ServiceStateOut'];
-export interface ServiceChecksOut {
-  checked_at: string | null;
-  took_s: number | null;
-  running: boolean;
-  /** services broken or answering otherwise: the count by the menu's line */
-  attention: number;
-  services: ServiceStateOut[];
-}
+export type ServiceChecksOut = Schemas['ServiceChecksOut'];
 
 export type SearchArtistOut = Schemas['SearchArtistOut'];
 
@@ -895,10 +644,8 @@ export type SearchArtistOut = Schemas['SearchArtistOut'];
 export type HiddenArtistOut = Schemas['HiddenArtistOut'];
 
 /** An artist picked in «Исполнители»: one the Hub has (`id`), or a new name. */
-export interface ArtistPick {
-  id?: number | null;
-  name: string;
-}
+/** An artist picked in a form: the web always knows the name it shows. */
+export type ArtistPick = Schemas['ArtistPickIn'] & { name: string };
 
 export type AlbumArtistsOut = Schemas['AlbumArtistsOut'];
 

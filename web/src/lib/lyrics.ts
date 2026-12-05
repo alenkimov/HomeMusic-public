@@ -1,67 +1,22 @@
 import { useSyncExternalStore } from 'react';
+import type { Schemas } from '../api/types';
 
 /** Lyrics of a library track as the Hub keeps them (`/api/lyrics`, hub `app/lyrics`). */
 
-export interface LyricsWord {
-  /** ms from the start of the track */
-  t: number;
-  text: string;
-}
+export type LyricsWord = Schemas['LyricsWord'];
 
-export interface LyricsLine {
-  t: number;
-  text: string;
-  end?: number;
-  /** only where the source times the parts of the line */
-  words?: LyricsWord[];
-}
+export type LyricsLine = Schemas['LyricsLine'];
 
 export type LyricsKind = 'word' | 'synced' | 'plain' | 'none';
 
-export interface LyricsOut {
-  /** null: the track is not in the Hub's library */
-  track_id: number | null;
-  variant_id?: number | null;
-  kind: LyricsKind;
-  source?: string | null;
-  source_title?: string | null;
-  lines?: LyricsLine[] | null;
-  plain?: string | null;
-  offset_ms: number;
-  pinned: boolean;
-  /** how the text is read, for a Japanese, Chinese or Korean one */
-  reading?: LyricsReading | null;
-}
+export type LyricsOut = Schemas['LyricsOut'];
 
-export interface LyricsReading {
-  lang: string;
-  /** Latin letters, line for line with the lyrics ("" where there is nothing to read) */
-  lines: string[];
-  /** Japanese: each line cut into pieces [text, its kana or null] — the kana goes over the kanji */
-  ruby?: [string, string | null][][];
-}
+export type LyricsReading = Schemas['Reading'];
 
-interface LyricsCandidate {
-  source: string;
-  source_title: string;
-  kind: LyricsKind;
-  preview: string;
-  variant_id?: number | null;
-}
 
-export interface LyricsVariant extends LyricsCandidate {
-  variant_id: number;
-  date: string;
-  parent_id?: number | null;
-  coverage?: { fixed: number; total: number } | null;
-}
+export type LyricsVariant = Schemas['VariantOut'];
 
-export interface LyricsSettings {
-  sources: { id: string; title: string; on: boolean }[];
-  retry_days: number;
-  on_add: boolean;
-  stats: { total: number; word: number; synced: number; plain: number; none: number; unchecked: number };
-}
+export type LyricsSettings = Schemas['SettingsOut'];
 
 export const KIND_LABEL: Record<LyricsKind, string> = { word: 'по словам', synced: 'по строкам', plain: 'без таймингов', none: 'нет текста' };
 
@@ -141,25 +96,9 @@ export const useLyricsLook = (): LyricsLook =>
 
 // --- translation ----------------------------------------------------------------------------------------
 
-export interface LyricsTranslation {
-  /** ready; same — the song is in that language; skipped — a language the listener reads; none — no lyrics */
-  status: 'ready' | 'same' | 'skipped' | 'none';
-  lang: string;
-  /** the language of the lyrics, where the Hub can tell */
-  detected?: string | null;
-  provider?: string | null;
-  provider_title?: string | null;
-  /** line for line with the lyrics (`lines`, or the lines of `plain`) */
-  lines: string[];
-  /** the lines corrected by hand */
-  edited: number[];
-}
+export type LyricsTranslation = Schemas['TranslationOut'];
 
-export interface LyricsTranslators {
-  providers: { id: string; title: string; on: boolean }[];
-  langs: { code: string; title: string }[];
-  llm: boolean;
-}
+export type LyricsTranslators = Schemas['TranslatorsOut'];
 
 /** How this listener wants translations (kept in the browser): on or off, into what language, under each line or
  * in its place, and the languages they read — songs in those are left alone. */

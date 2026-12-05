@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -25,6 +26,7 @@ from app.library.artwork import album_cover_url
 from app.library.files import main_of
 from app.library.importer import library_abs
 from app.models import Album, AlbumArtist, Artist, Edit, Track, TrackArtist, TrackCover, User, utcnow
+from app.schema import Schema
 
 NAMES = ("title", "artist")
 
@@ -129,12 +131,21 @@ async def set_track_cover(s: AsyncSession, user: User, track: Track, image: byte
     return track
 
 
-async def history(s: AsyncSession, track_id: int, limit: int = 30) -> list[dict[str, Any]]:
+class EditOut(Schema):
+    """A change somebody made to a track: each field as it was and as it became."""
+
+    id: int
+    by: str | None
+    at: datetime
+    changes: dict[str, tuple[Any, Any]]  # field -> (was, became): a name, a number, a list of artists…
+
+
+async def history(s: AsyncSession, track_id: int, limit: int = 30) -> list[EditOut]:
     """What was changed of the track, the latest first: who, when, and each field as it was and as it became."""
     rows = (await s.execute(
         select(Edit, User.nd_username).join(User, User.id == Edit.user_id, isouter=True)
         .where(Edit.target_type == "track", Edit.target_id == track_id).order_by(Edit.id.desc()).limit(limit))).all()
-    return [{"id": e.id, "by": who, "at": e.created_at, "changes": e.changes_json} for e, who in rows]
+    return [EditOut(id=e.id, by=who, at=e.created_at, changes=e.changes_json) for e, who in rows]
 
 
 def cover_url(track: Track) -> str | None:

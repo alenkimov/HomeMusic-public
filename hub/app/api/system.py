@@ -13,7 +13,7 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import HealthOut
+from app.api.schemas import HealthOut, OkOut
 from app.auth import admin_user, current_user
 from app.config import get_settings
 from app.db import get_session
@@ -83,7 +83,7 @@ async def health(user: User = Depends(admin_user)):
                      web_build=web_build(get_settings().static_dir))
 
 
-@router.post("/share-target")
+@router.post("/share-target", response_class=RedirectResponse)
 async def share_target(request: Request, s: AsyncSession = Depends(get_session, scope="function")):
     """Fallback when the service worker did not intercept the share (e.g. first launch before SW install)."""
     from app.auth import COOKIE
@@ -102,11 +102,11 @@ class ClientErrorIn(Schema):
 
 
 @router.post("/api/system/client-error")
-async def client_error(body: ClientErrorIn, request: Request, user: User = Depends(current_user)) -> dict:
+async def client_error(body: ClientErrorIn, request: Request, user: User = Depends(current_user)) -> OkOut:
     """Written to the Hub's log: who saw which error where, and in what browser. Nothing else is done with it."""
     log.warning("shown to %s on %s: %s | %s", user.nd_username, body.page or "/", body.text,
                 (request.headers.get("user-agent") or "")[:160], extra={"user_id": user.id})
-    return {"ok": True}
+    return OkOut()
 
 
 
@@ -118,7 +118,7 @@ class ClientStartupIn(Schema):
 
 
 @router.post("/api/system/client-startup")
-async def client_startup(body: ClientStartupIn, request: Request, user: User = Depends(current_user)) -> dict:
+async def client_startup(body: ClientStartupIn, request: Request, user: User = Depends(current_user)) -> OkOut:
     """Written to the Hub's log, as a client error is: what a phone shows that a computer does not (the app opening
     slowly there), read with `scripts/diag.py logs --contains "opened on"`. Nothing else is done with it."""
     import json
@@ -126,7 +126,7 @@ async def client_startup(body: ClientStartupIn, request: Request, user: User = D
     log.info("opened on %s: %s | slow: %s | %s", user.nd_username, json.dumps(body.steps, ensure_ascii=False),
              json.dumps(body.slow, ensure_ascii=False)[:1500], (request.headers.get("user-agent") or "")[:160],
              extra={"user_id": user.id})
-    return {"ok": True}
+    return OkOut()
 
 
 class ClientPagesIn(Schema):
@@ -136,13 +136,13 @@ class ClientPagesIn(Schema):
 
 
 @router.post("/api/system/client-pages")
-async def client_pages(body: ClientPagesIn, request: Request, user: User = Depends(current_user)) -> dict:
+async def client_pages(body: ClientPagesIn, request: Request, user: User = Depends(current_user)) -> OkOut:
     """Written to the Hub's log: read with `scripts/diag.py logs --contains "pages on"`. Nothing else is done."""
     import json
 
     log.info("pages on %s: %s | %s", user.nd_username, json.dumps(body.pages, ensure_ascii=False)[:4000],
              (request.headers.get("user-agent") or "")[:120], extra={"user_id": user.id})
-    return {"ok": True}
+    return OkOut()
 
 
 class ClientPlayerIn(Schema):
@@ -152,10 +152,10 @@ class ClientPlayerIn(Schema):
 
 
 @router.post("/api/system/client-player")
-async def client_player(body: ClientPlayerIn, request: Request, user: User = Depends(current_user)) -> dict:
+async def client_player(body: ClientPlayerIn, request: Request, user: User = Depends(current_user)) -> OkOut:
     """Written to the Hub's log: read with `scripts/diag.py logs --contains "player on"`. Nothing else is done."""
     import json
 
     log.info("player on %s: %s | %s", user.nd_username, json.dumps(body.note, ensure_ascii=False)[:2000],
              (request.headers.get("user-agent") or "")[:120], extra={"user_id": user.id})
-    return {"ok": True}
+    return OkOut()

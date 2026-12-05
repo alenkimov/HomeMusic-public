@@ -366,7 +366,7 @@ async def liked_artist(artist_id: int, summary: bool = False, user: User = Depen
     return LikedArtistOut(artist_id=artist.id, artist_name=artist.name, count=len(songs), songs=songs)
 
 
-@router.get("/cover/{cover_id}")
+@router.get("/cover/{cover_id}", response_class=Response)
 async def cover(cover_id: str, size: int | None = Query(None, ge=32, le=1500), user: User = Depends(current_user)):
     """A Navidrome cover (getCoverArt), so the page needs no Navidrome credentials."""
     nd = user_navidrome(user)

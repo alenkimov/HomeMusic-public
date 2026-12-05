@@ -81,9 +81,14 @@ async def get(nd_song_id: str | None = None, ref: str | None = None, user: User 
     return LinksOut()
 
 
+class SpotifyPlaysOut(Schema):
+    spotify_id: str | None
+    spotify_plays: int | None
+
+
 @router.get("/spotify-track")
 async def spotify_track(nd_song_id: str | None = None, ref: str | None = None, user: User = Depends(current_user),
-                        s: AsyncSession = Depends(get_session, scope="function")):
+                        s: AsyncSession = Depends(get_session, scope="function")) -> SpotifyPlaysOut:
     from app.services import svc
 
     track = await track_of(s, nd_song_id=nd_song_id, ref=ref)
@@ -91,10 +96,10 @@ async def spotify_track(nd_song_id: str | None = None, ref: str | None = None, u
     await s.commit()
     if id_ and svc.spotify is not None:
         try:
-            return {"spotify_plays": (await svc.spotify.track(id_)).spotify_plays, "spotify_id": id_}
+            return SpotifyPlaysOut(spotify_plays=(await svc.spotify.track(id_)).spotify_plays, spotify_id=id_)
         except Exception as error:
             log.info("Spotify track %s plays unavailable: %r", id_, error)
-    return {"spotify_plays": None, "spotify_id": id_}
+    return SpotifyPlaysOut(spotify_plays=None, spotify_id=id_)
 
 
 async def _spotify_audience(track: AudienceTrackIn) -> int | None:

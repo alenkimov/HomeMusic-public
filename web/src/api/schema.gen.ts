@@ -2272,7 +2272,7 @@ export interface paths {
         };
         /**
          * Catalog Cover
-         * @description Measure the picture from the catalog once.
+         * @description Measure the picture from the catalog once. None: it could not be read just now.
          */
         get: operations["catalog_cover_api_uploads__upload_id__catalog_cover_get"];
         put?: never;
@@ -5051,26 +5051,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/discoveries": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Page
-         * @description The user's issues, newest first, and the tracks of one (the newest unless `issue` names another).
-         */
-        get: operations["page_api_discoveries_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/discoveries/build": {
         parameters: {
             query?: never;
@@ -5986,172 +5966,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/diag/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Status
-         * @description The Hub as it is: its version, what it is set to (the AI), its library, its queue of jobs and the latest of
-         *     their failures, «Наведение порядка» (the look-throughs, what waits by kind, «Доверие»).
-         */
-        get: operations["status_api_diag_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/diag/sql": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sql
-         * @description A query of the database, read-only (the transaction cannot write), a minute at the most: its columns and rows
-         *     (`limit` at the most; `more`: there were more).
-         */
-        post: operations["sql_api_diag_sql_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/diag/logs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Logs
-         * @description The latest lines of the Hub's logs (`logs/<role>.log` on the data volume, rotated): of the api, the worker or
-         *     both, from `level` up, with `contains` in them, of the last `since_minutes` — the newest last.
-         */
-        get: operations["logs_api_diag_logs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/diag/timings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Timings
-         * @description How long the Hub takes to answer what the app asks, by kind, the costliest all told first (`app/timings.py`);
-         *     `reset`: told, then counted from now on.
-         */
-        get: operations["timings_api_diag_timings_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/diag/tidy/scan": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Tidy Scan
-         * @description A look-through of «Наведение порядка» queued now (as «Проверить сейчас»).
-         */
-        post: operations["tidy_scan_api_diag_tidy_scan_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/diag/tidy/revert/{proposal_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Tidy Revert
-         * @description A proposal of «Наведение порядка» taken back (as «Откатить» in the journal), by the admin's hands; `reopen`:
-         *     and asked again («Вернуть на рассмотрение»).
-         */
-        post: operations["tidy_revert_api_diag_tidy_revert__proposal_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/diag/tidy/revert-run/{run_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Tidy Revert Run
-         * @description All a look-through did by itself taken back (as «Откатить всю проверку»).
-         */
-        post: operations["tidy_revert_run_api_diag_tidy_revert_run__run_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/diag/releases/compare": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Releases Compare
-         * @description Why two copies of a release are one or two (`catalog.release_matches`): both as their catalogs give them now
-         *     (tracks fetched), what they say of themselves, every pair of their tracks, the covers, and each rule's answer.
-         */
-        get: operations["releases_compare_api_diag_releases_compare_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6211,6 +6025,16 @@ export interface components {
             plan: string | null;
             /** Proxy Id */
             proxy_id: number | null;
+        };
+        /** AddedOut */
+        AddedOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Added */
+            added: number;
         };
         /** AdminDownloadOut */
         AdminDownloadOut: {
@@ -6846,6 +6670,45 @@ export interface components {
              */
             discography_partial: boolean;
         };
+        /** ArtistLookOptionOut */
+        ArtistLookOptionOut: {
+            /** Choice */
+            choice: string;
+            /** Label */
+            label: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * ArtistLooksOut
+         * @description The photos and the wide pictures an artist may be shown with, and which is chosen (None: as by itself — the
+         *     photo of the catalog's record the page is of, the wide picture the Hub finds).
+         */
+        ArtistLooksOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Photo */
+            photo: string | null;
+            /** Banner */
+            banner: string | null;
+            /**
+             * Photos
+             * @default []
+             */
+            photos: components["schemas"]["ArtistLookOptionOut"][];
+            /**
+             * Banners
+             * @default []
+             */
+            banners: components["schemas"]["ArtistLookOptionOut"][];
+        };
         /**
          * ArtistMapOut
          * @description «Карта»: an artist and those around them, nearest first.
@@ -6877,11 +6740,26 @@ export interface components {
              */
             main: boolean;
         };
+        /** ArtistNamedOut */
+        ArtistNamedOut: {
+            /** Ref */
+            ref: string | null;
+        };
         /** ArtistNearOut */
         ArtistNearOut: {
             artist: components["schemas"]["CatalogArtist"];
             /** Match */
             match: number;
+        };
+        /**
+         * ArtistOtherIn
+         * @description Another artist: one the Hub knows (`other_id`), or a name (one nobody has yet becomes an artist).
+         */
+        ArtistOtherIn: {
+            /** Other Id */
+            other_id?: number | null;
+            /** Name */
+            name?: string | null;
         };
         /** ArtistPageOut */
         ArtistPageOut: {
@@ -7076,6 +6954,30 @@ export interface components {
              */
             music_url: string;
         };
+        /** AuthStageOut */
+        AuthStageOut: {
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "waiting" | "validating" | "connected" | "failed";
+        };
+        /** AutoListOut */
+        AutoListOut: {
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+            /** Items */
+            items: components["schemas"]["AutoSong"][];
+        };
+        /** AutoSong */
+        AutoSong: {
+            /** Nd Song Id */
+            nd_song_id: string;
+            /** Plays */
+            plays: number;
+        };
         /** BackupCopyOut */
         BackupCopyOut: {
             /** Day */
@@ -7194,8 +7096,8 @@ export interface components {
             /** File */
             file: string;
         };
-        /** BuiltInOut */
-        BuiltInOut: {
+        /** BuiltInIntegrationOut */
+        BuiltInIntegrationOut: {
             /** Service */
             service: string;
             /** Available */
@@ -7299,8 +7201,11 @@ export interface components {
             source: string;
             /** Source Title */
             source_title: string;
-            /** Kind */
-            kind: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "word" | "synced" | "plain" | "none";
             /** Preview */
             preview: string;
             /** Variant Id */
@@ -7405,46 +7310,6 @@ export interface components {
              */
             playlist?: string;
         };
-        /** CheckOut */
-        CheckOut: {
-            /** Key */
-            key: string;
-            /** Title */
-            title: string;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "ok" | "flaky" | "changed" | "broken" | "off" | "none";
-            /** Source */
-            source: ("live" | "probe") | null;
-            /** At */
-            at: string | null;
-            /** Detail */
-            detail: string | null;
-            /** Elapsed Ms */
-            elapsed_ms: number | null;
-            /**
-             * Missing
-             * @default []
-             */
-            missing: string[];
-            /** Off */
-            off: string | null;
-        };
-        /** ChecksOut */
-        ChecksOut: {
-            /** Checked At */
-            checked_at: string | null;
-            /** Took S */
-            took_s: number | null;
-            /** Running */
-            running: boolean;
-            /** Attention */
-            attention: number;
-            /** Services */
-            services: components["schemas"]["ServiceStateOut"][];
-        };
         /** ChoiceIn */
         ChoiceIn: {
             /** Choice */
@@ -7526,9 +7391,7 @@ export interface components {
             /** Verdict */
             verdict: string;
             /** Gaps */
-            gaps: {
-                [key: string]: unknown;
-            }[];
+            gaps: components["schemas"]["FileGap"][];
             /** Peaks */
             peaks: {
                 [key: string]: number[];
@@ -7554,37 +7417,24 @@ export interface components {
             /** Interval */
             interval: number;
         };
-        /** ConnectionOut */
-        ConnectionOut: {
-            /** Id */
-            id: number;
-            /** Provider */
-            provider: string;
-            /** Owner */
-            owner: string | null;
-            /** Account */
-            account: string | null;
-            /** Plan */
-            plan: string | null;
-            /** Shared */
-            shared: boolean;
-            /** Can Manage */
-            can_manage: boolean;
-            /** State */
-            state: string;
-            /** Connected At */
-            connected_at: string | null;
-            /** Checked At */
-            checked_at: string | null;
+        /**
+         * ConnectionCheckOut
+         * @description An account checked: its state now, and what it was asked to read — a playlist's name, or how many liked
+         *     tracks it gives — or why that could not be read.
+         */
+        ConnectionCheckOut: {
+            connection: components["schemas"]["IntegrationConnectionOut"];
+            /** Playlist */
+            playlist: string | null;
+            /** Liked Read */
+            liked_read: number | null;
+            /** Playlist Error */
+            playlist_error: string | null;
         };
-        /** ConnectionsOut */
-        ConnectionsOut: {
-            /** Connections */
-            connections: components["schemas"]["ConnectionOut"][];
-            /** Catalogs */
-            catalogs: components["schemas"]["BuiltInOut"][];
-            /** Sources */
-            sources: components["schemas"]["BuiltInOut"][];
+        /** CountOut */
+        CountOut: {
+            /** Count */
+            count: number;
         };
         /**
          * CoverInfoOut
@@ -7916,7 +7766,7 @@ export interface components {
              * Warnings
              * @default []
              */
-            warnings: unknown[];
+            warnings: string[];
             /** Track Id */
             track_id: number | null;
             /** Attach To Track Id */
@@ -8039,6 +7889,28 @@ export interface components {
              */
             groups: components["schemas"]["DownloadGroupOut"][];
         };
+        /**
+         * EditOut
+         * @description A change somebody made to a track: each field as it was and as it became.
+         */
+        EditOut: {
+            /** Id */
+            id: number;
+            /** By */
+            by: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Changes */
+            changes: {
+                [key: string]: [
+                    unknown,
+                    unknown
+                ];
+            };
+        };
         /** EmailCodeIn */
         EmailCodeIn: {
             /** Email */
@@ -8144,6 +8016,35 @@ export interface components {
             } | null;
         };
         /**
+         * FeedReleaseOut
+         * @description A release of a followed artist.
+         */
+        FeedReleaseOut: {
+            /** Album Ref */
+            album_ref: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Artist Ref */
+            artist_ref: string;
+            /** Record Type */
+            record_type: string;
+            /**
+             * Release Date
+             * Format: date
+             */
+            release_date: string;
+            /** Cover Url */
+            cover_url: string | null;
+            /** Nb Tracks */
+            nb_tracks: number | null;
+            /** New */
+            new: boolean;
+            /** Tracks */
+            tracks: components["schemas"]["TrackOut"][] | null;
+        };
+        /**
          * FileEventOut
          * @description A line of the journal of a track's files: `kind` added / main / trashed / restored / lost; `why` download /
          *     upload / picked / upgrade / listener / revert / missing.
@@ -8175,6 +8076,26 @@ export interface components {
              * @default false
              */
             can_restore: boolean;
+        };
+        /**
+         * FileGap
+         * @description A place where two files of one recording part — what a censor's cut shows as: `at`…`to` in the first file,
+         *     `other_at`…`other_to` in the second (seconds); `quieter` — which of them falls quiet there, if one clearly does
+         *     ("mine" / "other"; laid out as lanes of a page: "upper" / "lower").
+         */
+        FileGap: {
+            /** At */
+            at: number;
+            /** To */
+            to: number;
+            /** Other At */
+            other_at: number;
+            /** Other To */
+            other_to: number;
+            /** Depth */
+            depth: number;
+            /** Quieter */
+            quieter: ("mine" | "other" | "upper" | "lower") | null;
         };
         /**
          * FileOut
@@ -8345,6 +8266,11 @@ export interface components {
              */
             no_album: boolean;
         };
+        /** FindFileOut */
+        FindFileOut: {
+            /** Download Item Id */
+            download_item_id: number;
+        };
         /** FindFileTrackOut */
         FindFileTrackOut: {
             /** Track Id */
@@ -8365,6 +8291,28 @@ export interface components {
             bitrate_kbps: number | null;
             /** Source */
             source: string | null;
+        };
+        /**
+         * FollowOut
+         * @description A followed artist of «Подписки».
+         */
+        FollowOut: {
+            /** Ref */
+            ref: string;
+            /** Name */
+            name: string;
+            /** Like Ref */
+            like_ref: string | null;
+            /** Nd Id */
+            nd_id: string | null;
+            /** Picture Url */
+            picture_url: string | null;
+            /** Last Release Date */
+            last_release_date: string | null;
+            /** Last Release Title */
+            last_release_title: string | null;
+            /** New */
+            new: number;
         };
         /**
          * ForYouItem
@@ -8444,6 +8392,16 @@ export interface components {
             /** Issues */
             issues: components["schemas"]["WeeklyIssueOut"][];
         };
+        /** ForgottenOut */
+        ForgottenOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Removed */
+            removed: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -8504,12 +8462,87 @@ export interface components {
              */
             hidden_at: string;
         };
+        /** HistoryDayOut */
+        HistoryDayOut: {
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+            /**
+             * Ms
+             * @default 0
+             */
+            ms: number;
+        };
+        /**
+         * HistoryItemOut
+         * @description A listen of «История».
+         */
+        HistoryItemOut: {
+            /** Uid */
+            uid: string;
+            /** Ts */
+            ts: string;
+            /** Day */
+            day: string;
+            /** Ms */
+            ms: number;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Finished */
+            finished: boolean;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** From */
+            from: string | null;
+            /** From To */
+            from_to: string | null;
+            /** Origin */
+            origin: string;
+            track: components["schemas"]["NdSongOut"] | null;
+            /** Ref */
+            ref: string | null;
+        };
+        /** HistoryOut */
+        HistoryOut: {
+            /** Items */
+            items: components["schemas"]["HistoryItemOut"][];
+            /** Days */
+            days: {
+                [key: string]: components["schemas"]["HistoryDayOut"];
+            };
+            /** Total */
+            total: number;
+            /** Next Offset */
+            next_offset: number | null;
+        };
+        /** HubReleaseOut */
+        HubReleaseOut: {
+            /** Version */
+            version: string;
+            /** Date */
+            date: string | null;
+            /** Intro */
+            intro: string;
+            /** Sections */
+            sections: components["schemas"]["ReleaseSection"][];
+        };
         /** HubVersionOut */
         HubVersionOut: {
             /** Version */
             version: string;
             /** Releases */
-            releases: components["schemas"]["Release"][];
+            releases: components["schemas"]["HubReleaseOut"][];
+        };
+        /** ImportAccountOut */
+        ImportAccountOut: {
+            /** Id */
+            id: number;
+            /** Account */
+            account: string | null;
         };
         /** ImportActivityOut */
         ImportActivityOut: {
@@ -9718,6 +9751,63 @@ export interface components {
              */
             shared?: boolean;
         };
+        /** IntegrationConnectionOut */
+        IntegrationConnectionOut: {
+            /** Id */
+            id: number;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "spotify" | "yandex" | "lastfm" | "listenbrainz";
+            /** Owner */
+            owner: string | null;
+            /** Account */
+            account: string | null;
+            /** Plan */
+            plan: string | null;
+            /** Shared */
+            shared: boolean;
+            /** Can Manage */
+            can_manage: boolean;
+            /** State */
+            state: string;
+            /** Connected At */
+            connected_at: string | null;
+            /** Checked At */
+            checked_at: string | null;
+        };
+        /**
+         * IntegrationGrantOut
+         * @description A sign-in started: the ticket it is asked about by. Yandex: `user_code` is entered at `verification_url`;
+         *     Spotify: the browser goes to `authorization_url`.
+         */
+        IntegrationGrantOut: {
+            /** Ticket */
+            ticket: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Interval */
+            interval: number;
+            /** User Code */
+            user_code: string | null;
+            /** Verification Url */
+            verification_url: string | null;
+            /** Authorization Url */
+            authorization_url: string | null;
+        };
+        /** IntegrationsOut */
+        IntegrationsOut: {
+            /** Connections */
+            connections: components["schemas"]["IntegrationConnectionOut"][];
+            /** Catalogs */
+            catalogs: components["schemas"]["BuiltInIntegrationOut"][];
+            /** Sources */
+            sources: components["schemas"]["BuiltInIntegrationOut"][];
+        };
         /** InviteIn */
         InviteIn: {
             /**
@@ -9756,6 +9846,29 @@ export interface components {
             /** Used By */
             used_by: string | null;
         };
+        /**
+         * KeepingListOut
+         * @description A list of the asker's own that keeps the track: a playlist, or «Мне нравится».
+         */
+        KeepingListOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Liked */
+            liked: boolean;
+        };
+        /** KeepingOut */
+        KeepingOut: {
+            /** Can Delete */
+            can_delete: boolean;
+            /** Others */
+            others: number;
+            /** Has File */
+            has_file: boolean;
+            /** Mine */
+            mine: components["schemas"]["KeepingListOut"][];
+        };
         /** KeyIn */
         KeyIn: {
             /**
@@ -9763,6 +9876,13 @@ export interface components {
              * Format: password
              */
             key: string;
+        };
+        /** LangOut */
+        LangOut: {
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
         };
         /** LibAlbumOut */
         LibAlbumOut: {
@@ -9842,7 +9962,7 @@ export interface components {
              * Warnings
              * @default []
              */
-            warnings: unknown[];
+            warnings: string[];
             /** Path */
             path: string;
             /**
@@ -9914,6 +10034,29 @@ export interface components {
              */
             token: string;
         };
+        /** ListenBrainzOut */
+        ListenBrainzOut: {
+            /** Connected */
+            connected: boolean;
+            /** User */
+            user: string | null;
+            /** Sent Until */
+            sent_until: string | null;
+        };
+        /** ListenBrainzSentOut */
+        ListenBrainzSentOut: {
+            /** Connected */
+            connected: boolean;
+            /** User */
+            user: string | null;
+            /** Sent Until */
+            sent_until: string | null;
+            /**
+             * Sent
+             * @default 0
+             */
+            sent: number;
+        };
         /**
          * ListenOut
          * @description What plays for a catalog track before it is downloaded (GET /api/listen).
@@ -9979,51 +10122,44 @@ export interface components {
             /** Limit Bytes */
             limit_bytes: number;
         };
+        /** ListeningSummary */
+        ListeningSummary: {
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Timezone */
+            timezone: string;
+            /** Counted Listens */
+            counted_listens: number;
+            /** Measured Listens */
+            measured_listens: number;
+            /** Measured Attempts */
+            measured_attempts: number;
+            /** Measured Ms */
+            measured_ms: number;
+            /** Scrobble Evidence */
+            scrobble_evidence: number;
+            /** Legacy Finish Evidence */
+            legacy_finish_evidence: number;
+            /** First Observed At */
+            first_observed_at: string | null;
+            /** Tracks */
+            tracks: components["schemas"]["SummaryTrack"][];
+            quality: components["schemas"]["SummaryQuality"];
+        };
         /** LoginIn */
         LoginIn: {
             /** Username */
             username: string;
             /** Password */
             password: string;
-        };
-        /** LookOptionOut */
-        LookOptionOut: {
-            /** Choice */
-            choice: string;
-            /** Label */
-            label: string;
-            /**
-             * Note
-             * @default
-             */
-            note: string;
-            /** Url */
-            url: string;
-        };
-        /**
-         * LooksOut
-         * @description The photos and the wide pictures an artist may be shown with, and which is chosen (None: as by itself — the
-         *     photo of the catalog's record the page is of, the wide picture the Hub finds).
-         */
-        LooksOut: {
-            /** Id */
-            id: number;
-            /** Name */
-            name: string;
-            /** Photo */
-            photo: string | null;
-            /** Banner */
-            banner: string | null;
-            /**
-             * Photos
-             * @default []
-             */
-            photos: components["schemas"]["LookOptionOut"][];
-            /**
-             * Banners
-             * @default []
-             */
-            banners: components["schemas"]["LookOptionOut"][];
         };
         /** LyricsCoverageOut */
         LyricsCoverageOut: {
@@ -10046,6 +10182,17 @@ export interface components {
              */
             line: string;
         };
+        /** LyricsLine */
+        LyricsLine: {
+            /** T */
+            t: number;
+            /** Text */
+            text: string;
+            /** End */
+            end: number | null;
+            /** Words */
+            words: components["schemas"]["LyricsWord"][] | null;
+        };
         /** LyricsOut */
         LyricsOut: {
             /** Track Id */
@@ -10055,16 +10202,15 @@ export interface components {
             /**
              * Kind
              * @default none
+             * @enum {string}
              */
-            kind: string;
+            kind: "word" | "synced" | "plain" | "none";
             /** Source */
             source: string | null;
             /** Source Title */
             source_title: string | null;
             /** Lines */
-            lines: {
-                [key: string]: unknown;
-            }[] | null;
+            lines: components["schemas"]["LyricsLine"][] | null;
             /** Plain */
             plain: string | null;
             /**
@@ -10077,10 +10223,7 @@ export interface components {
              * @default false
              */
             pinned: boolean;
-            /** Reading */
-            reading: {
-                [key: string]: unknown;
-            } | null;
+            reading: components["schemas"]["Reading"] | null;
         };
         /**
          * LyricsPairOut
@@ -10093,6 +10236,13 @@ export interface components {
             to: string;
             /** Source */
             source: string | null;
+        };
+        /** LyricsWord */
+        LyricsWord: {
+            /** T */
+            t: number;
+            /** Text */
+            text: string;
         };
         /** MeOut */
         MeOut: {
@@ -10119,6 +10269,11 @@ export interface components {
              * @default false
              */
             artist_map: boolean;
+        };
+        /** MembersOut */
+        MembersOut: {
+            /** Track Ids */
+            track_ids: number[];
         };
         /** MixOut */
         MixOut: {
@@ -10408,6 +10563,20 @@ export interface components {
             /** Cover Url */
             cover_url: string | null;
         };
+        /** NamesakesExcludedOut */
+        NamesakesExcludedOut: {
+            /** Excluded */
+            excluded: number;
+            /** Total */
+            total: number;
+        };
+        /** NamesakesRestoredOut */
+        NamesakesRestoredOut: {
+            /** Restored */
+            restored: number;
+            /** Total */
+            total: number;
+        };
         /** NdAlbumOut */
         NdAlbumOut: {
             /** Id */
@@ -10669,7 +10838,7 @@ export interface components {
             source: string;
             /** Target */
             target: string;
-            snapshot: components["schemas"]["PlaybackSnapshot"];
+            snapshot: components["schemas"]["PlaybackSnapshot-Input"];
         };
         /** OffsetIn */
         OffsetIn: {
@@ -10677,6 +10846,17 @@ export interface components {
             track_id: number;
             /** Offset Ms */
             offset_ms: number;
+        };
+        /**
+         * OkOut
+         * @description An action done: nothing more to say of it.
+         */
+        OkOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
         };
         /**
          * OpenOut
@@ -10700,15 +10880,41 @@ export interface components {
             /** Playlist Id */
             playlist_id: string | null;
         };
-        /**
-         * OtherIn
-         * @description Another artist: one the Hub knows (`other_id`), or a name (one nobody has yet becomes an artist).
-         */
-        OtherIn: {
-            /** Other Id */
-            other_id?: number | null;
-            /** Name */
-            name?: string | null;
+        /** OutboundRequestOut */
+        OutboundRequestOut: {
+            /** Id */
+            id: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Service */
+            service: string;
+            /** Method */
+            method: string;
+            /** Host */
+            host: string;
+            /** Path */
+            path: string;
+            /** Purpose */
+            purpose: string | null;
+            /** Auth */
+            auth: string | null;
+            /** Connection Id */
+            connection_id: number | null;
+            /** Proxy Id */
+            proxy_id: number | null;
+            /** Status */
+            status: number | null;
+            /** Error */
+            error: string | null;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Bytes */
+            bytes: number | null;
+            /** Process */
+            process: string | null;
         };
         /** OutboundServiceOut */
         OutboundServiceOut: {
@@ -10718,6 +10924,34 @@ export interface components {
             name: string;
             /** Proxy Id */
             proxy_id: number | null;
+        };
+        /** OutboundSummaryOut */
+        OutboundSummaryOut: {
+            /** Hours */
+            hours: number;
+            /** Services */
+            services: components["schemas"]["OutboundSummaryRow"][];
+            /** Proxies */
+            proxies: components["schemas"]["OutboundSummaryRow"][];
+            /** Purposes */
+            purposes: components["schemas"]["OutboundSummaryRow"][];
+        };
+        /** OutboundSummaryRow */
+        OutboundSummaryRow: {
+            /** Key */
+            key: string;
+            /** Requests */
+            requests: number;
+            /** Errors */
+            errors: number;
+            /** Limited */
+            limited: number;
+            /** Avg Ms */
+            avg_ms: number;
+            /** P95 Ms */
+            p95_ms: number;
+            /** Last At */
+            last_at: string | null;
         };
         /** Outdated */
         Outdated: {
@@ -10729,6 +10963,25 @@ export interface components {
             latest: string;
             /** Why */
             why: string;
+        };
+        /**
+         * PeaksOut
+         * @description The loudness of the files along their length — the track's own, the one found, the one it had before — where
+         *     the two heard side by side part, and how long each is (seconds).
+         */
+        PeaksOut: {
+            /** Current */
+            current: number[];
+            /** Found */
+            found: number[];
+            /** Was */
+            was: number[];
+            /** Gaps */
+            gaps: components["schemas"]["FileGap"][];
+            /** Length */
+            length: {
+                [key: string]: number | null;
+            };
         };
         /** PickIn */
         PickIn: {
@@ -10757,6 +11010,16 @@ export interface components {
             bitrate_kbps: number | null;
             /** Duration S */
             duration_s: number;
+        };
+        /**
+         * PictureOut
+         * @description A picture of an artist or an album, and the name it is of: where only a ref is known (a player's line).
+         */
+        PictureOut: {
+            /** Url */
+            url: string | null;
+            /** Name */
+            name: string | null;
         };
         /** PlayEventRejected */
         PlayEventRejected: {
@@ -10787,9 +11050,9 @@ export interface components {
             rejected: components["schemas"]["PlayEventRejected"][];
         };
         /** PlaybackSnapshot */
-        PlaybackSnapshot: {
+        "PlaybackSnapshot-Input": {
             /** Queue */
-            queue: components["schemas"]["PlaybackTrack"][];
+            queue: components["schemas"]["PlaybackTrack-Input"][];
             /** Index */
             index: number;
             /** Context */
@@ -10812,8 +11075,34 @@ export interface components {
             /** Originalorder */
             originalOrder?: number[] | null;
         };
+        /** PlaybackSnapshot */
+        "PlaybackSnapshot-Output": {
+            /** Queue */
+            queue: components["schemas"]["PlaybackTrack-Output"][];
+            /** Index */
+            index: number;
+            /** Context */
+            context: string;
+            /** Page */
+            page: string;
+            /** Position */
+            position: number;
+            /** Autoplay */
+            autoplay: boolean;
+            /** Shuffle */
+            shuffle: boolean;
+            /** Smart */
+            smart: boolean;
+            /**
+             * Repeat
+             * @enum {string}
+             */
+            repeat: "off" | "all" | "one";
+            /** Originalorder */
+            originalOrder: number[] | null;
+        };
         /** PlaybackTrack */
-        PlaybackTrack: {
+        "PlaybackTrack-Input": {
             /** Ref */
             ref: string;
             /** Title */
@@ -10856,6 +11145,51 @@ export interface components {
              */
             queued?: boolean;
             rec?: components["schemas"]["Recommendation"] | null;
+        };
+        /** PlaybackTrack */
+        "PlaybackTrack-Output": {
+            /** Ref */
+            ref: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Library Track Id */
+            library_track_id: number | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /** Album */
+            album: string | null;
+            /** Album Ref */
+            album_ref: string | null;
+            /** Release Id */
+            release_id: number | null;
+            /** Artist Ref */
+            artist_ref: string | null;
+            /** Hub Artist Id */
+            hub_artist_id: number | null;
+            /** Artists */
+            artists: components["schemas"]["Credit-Output"][] | null;
+            /** Cover Url */
+            cover_url: string | null;
+            /** Cover Small Url */
+            cover_small_url: string | null;
+            /** Page Url */
+            page_url: string | null;
+            /** Duration S */
+            duration_s: number | null;
+            /** Year */
+            year: number | null;
+            /** Isrc */
+            isrc: string | null;
+            /** Spotify Plays */
+            spotify_plays: number | null;
+            /**
+             * Queued
+             * @default false
+             */
+            queued: boolean;
+            rec: components["schemas"]["Recommendation"] | null;
         };
         /** PlaylistAddIn */
         PlaylistAddIn: {
@@ -11103,18 +11437,28 @@ export interface components {
             /** Mobile */
             mobile: boolean;
         };
+        /** PresenceOut */
+        PresenceOut: {
+            /** Devices */
+            devices: components["schemas"]["Presence"][];
+            /** Transfers */
+            transfers: components["schemas"]["TransferOut"][];
+        };
         /** ProbeOut */
         ProbeOut: {
             /** Source */
             source: string;
             /** Source Title */
             source_title: string;
-            /** Status */
-            status: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "found" | "none" | "timeout" | "error";
             /** Seconds */
             seconds: number;
             /** Kind */
-            kind: string | null;
+            kind: ("word" | "synced" | "plain" | "none") | null;
             /** Preview */
             preview: string | null;
             /** Variant Id */
@@ -11368,6 +11712,50 @@ export interface components {
             /** Spotify Plays */
             spotify_plays: number | null;
         };
+        /** QueuedOut */
+        QueuedOut: {
+            /** Queued */
+            queued: number;
+        };
+        /**
+         * Reading
+         * @description How a Japanese, Chinese or Korean text is read, line for line with it.
+         */
+        Reading: {
+            /** Lang */
+            lang: string;
+            /** Lines */
+            lines: string[];
+            /** Ruby */
+            ruby: [
+                string,
+                string | null
+            ][][] | null;
+        };
+        /**
+         * RecentPlace
+         * @description A list the user played from lately («Продолжить» of the home): where it leads and how it is drawn.
+         */
+        RecentPlace: {
+            /** To */
+            to: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "liked" | "playlist" | "album" | "artist" | "for-you" | "selection";
+            /** Title */
+            title: string;
+            /** Cover Url */
+            cover_url: string | null;
+            /** Icon */
+            icon: string;
+            /**
+             * Round
+             * @default false
+             */
+            round: boolean;
+        };
         /** Recommendation */
         Recommendation: {
             /** Label */
@@ -11384,17 +11772,6 @@ export interface components {
             /** Password */
             password: string;
         };
-        /** Release */
-        Release: {
-            /** Version */
-            version: string;
-            /** Date */
-            date: string | null;
-            /** Intro */
-            intro: string;
-            /** Sections */
-            sections: components["schemas"]["ReleaseSection"][];
-        };
         /** ReleaseDate */
         ReleaseDate: {
             /** Year */
@@ -11404,12 +11781,35 @@ export interface components {
             /** Day */
             day: number | null;
         };
+        /** ReleaseIdOut */
+        ReleaseIdOut: {
+            /** Release Id */
+            release_id: number;
+        };
         /** ReleaseSection */
         ReleaseSection: {
             /** Title */
             title: string;
             /** Items */
             items: string[];
+        };
+        /** ReleasesCountOut */
+        ReleasesCountOut: {
+            /** Unseen */
+            unseen: number;
+            /** Artists */
+            artists: number;
+        };
+        /** ReleasesOut */
+        ReleasesOut: {
+            /** Artists */
+            artists: number;
+            /** Unseen */
+            unseen: number;
+            /** Following */
+            following: components["schemas"]["FollowOut"][];
+            /** Items */
+            items: components["schemas"]["FeedReleaseOut"][];
         };
         /** RemoveIn */
         RemoveIn: {
@@ -11420,46 +11820,15 @@ export interface components {
             /** Source Keys */
             source_keys?: string[];
         };
-        /** RequestOut */
-        RequestOut: {
-            /** Id */
-            id: number;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Service */
-            service: string;
-            /** Method */
-            method: string;
-            /** Host */
-            host: string;
-            /** Path */
-            path: string;
-            /** Purpose */
-            purpose: string | null;
-            /** Auth */
-            auth: string | null;
-            /** Connection Id */
-            connection_id: number | null;
-            /** Proxy Id */
-            proxy_id: number | null;
-            /** Status */
-            status: number | null;
-            /** Error */
-            error: string | null;
-            /** Elapsed Ms */
-            elapsed_ms: number;
-            /** Bytes */
-            bytes: number | null;
-            /** Process */
-            process: string | null;
+        /** RemovedOut */
+        RemovedOut: {
+            /** Removed */
+            removed: number;
         };
         /** RequestsOut */
         RequestsOut: {
             /** Items */
-            items: components["schemas"]["RequestOut"][];
+            items: components["schemas"]["OutboundRequestOut"][];
             /** More */
             more: boolean;
         };
@@ -11768,7 +12137,7 @@ export interface components {
             scope: string;
             /** Filter */
             filter: {
-                [key: string]: string;
+                [key: string]: "yes" | "no";
             };
         };
         /** SelectionOut */
@@ -11779,24 +12148,50 @@ export interface components {
             scope: string;
             /** Filter */
             filter: {
-                [key: string]: string;
+                [key: string]: "yes" | "no";
             };
             /** Id */
             id: number;
         };
-        /** SentOut */
-        SentOut: {
-            /** Connected */
-            connected: boolean;
-            /** User */
-            user: string | null;
-            /** Sent Until */
-            sent_until: string | null;
+        /** ServiceCheckOut */
+        ServiceCheckOut: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
             /**
-             * Sent
-             * @default 0
+             * State
+             * @enum {string}
              */
-            sent: number;
+            state: "ok" | "flaky" | "changed" | "broken" | "off" | "none";
+            /** Source */
+            source: ("live" | "probe") | null;
+            /** At */
+            at: string | null;
+            /** Detail */
+            detail: string | null;
+            /** Elapsed Ms */
+            elapsed_ms: number | null;
+            /**
+             * Missing
+             * @default []
+             */
+            missing: string[];
+            /** Off */
+            off: string | null;
+        };
+        /** ServiceChecksOut */
+        ServiceChecksOut: {
+            /** Checked At */
+            checked_at: string | null;
+            /** Took S */
+            took_s: number | null;
+            /** Running */
+            running: boolean;
+            /** Attention */
+            attention: number;
+            /** Services */
+            services: components["schemas"]["ServiceStateOut"][];
         };
         /**
          * ServiceLinkOut
@@ -11822,7 +12217,7 @@ export interface components {
             /** Nights */
             nights: ("ok" | "flaky" | "broken" | "none")[];
             /** Checks */
-            checks: components["schemas"]["CheckOut"][];
+            checks: components["schemas"]["ServiceCheckOut"][];
         };
         /** SettingsIn */
         SettingsIn: {
@@ -11842,9 +12237,7 @@ export interface components {
         /** SettingsOut */
         SettingsOut: {
             /** Sources */
-            sources: {
-                [key: string]: unknown;
-            }[];
+            sources: components["schemas"]["SourceSwitchOut"][];
             /** Retry Days */
             retry_days: number;
             /** On Add */
@@ -12087,25 +12480,90 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * SourceSwitchOut
+         * @description A source of lyrics or a translator, and whether it is asked.
+         */
+        SourceSwitchOut: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** On */
+            on: boolean;
+        };
+        /** SplitAlbumsOut */
+        SplitAlbumsOut: {
+            /** Title */
+            title: string;
+            /** Target Id */
+            target_id: number;
+            /** Key */
+            key: string;
+            /** Dismissed */
+            dismissed: boolean;
+            /** Albums */
+            albums: components["schemas"]["SplitPartOut"][];
+        };
+        /** SplitCreditOut */
+        SplitCreditOut: {
+            /** Name */
+            name: string;
+            /** Id */
+            id: number | null;
+        };
         /** SplitIn */
         SplitIn: {
             /** Album Ids */
             album_ids: number[];
+        };
+        /** SplitPartOut */
+        SplitPartOut: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
+            /** Album Artist */
+            album_artist: string;
+            /** Year */
+            year: number | null;
+            /** Track Count */
+            track_count: number;
+            /** Track Ids */
+            track_ids: number[];
+            /** Has Cover */
+            has_cover: boolean;
+            /** Artists */
+            artists: components["schemas"]["SplitCreditOut"][];
+            /** Sources */
+            sources: components["schemas"]["SplitSourceOut"][];
+        };
+        /**
+         * SplitSourceOut
+         * @description Where a part came from: a transfer of a service, or the source its files were downloaded from.
+         */
+        SplitSourceOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "import" | "file";
+            /** Service */
+            service: string;
+            /** Count */
+            count: number;
         };
         /** SpotifyFinishIn */
         SpotifyFinishIn: {
             /** Url */
             url: string;
         };
-        /** SqlIn */
-        SqlIn: {
-            /** Sql */
-            sql: string;
-            /**
-             * Limit
-             * @default 500
-             */
-            limit?: number;
+        /** SpotifyPlaysOut */
+        SpotifyPlaysOut: {
+            /** Spotify Id */
+            spotify_id: string | null;
+            /** Spotify Plays */
+            spotify_plays: number | null;
         };
         /** StarIn */
         StarIn: {
@@ -12150,6 +12608,16 @@ export interface components {
             /** Context */
             context?: string | null;
         };
+        /** StarOut */
+        StarOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Event Ids */
+            event_ids: string[];
+        };
         /**
          * StarredOut
          * @description The current user's Navidrome stars (♥ in the Hub and the app's «Любимое»).
@@ -12181,6 +12649,17 @@ export interface components {
              */
             refs: string[];
         };
+        /** StatsHeatmap */
+        StatsHeatmap: {
+            /** From */
+            from: string;
+            /** To */
+            to: string;
+            /** Days */
+            days: {
+                [key: string]: number;
+            };
+        };
         /** StatsImportOut */
         StatsImportOut: {
             /** Found */
@@ -12196,14 +12675,102 @@ export interface components {
             /** Listens */
             listens: number;
         };
-        /** StatusOut */
-        StatusOut: {
-            /** Connected */
-            connected: boolean;
-            /** User */
-            user: string | null;
-            /** Sent Until */
-            sent_until: string | null;
+        /**
+         * StatsItem
+         * @description A line of a top: a track, an artist, an album or a genre, and how much it was listened to.
+         */
+        StatsItem: {
+            /** Name */
+            name: string;
+            /** Sub */
+            sub: string | null;
+            /** Track Id */
+            track_id: number | null;
+            /** Ref */
+            ref: string | null;
+            /** Plays */
+            plays: number;
+            /** Ms */
+            ms: number;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /**
+             * Weeks
+             * @default []
+             */
+            weeks: number[];
+            /** Was */
+            was: number | null;
+            /**
+             * Fresh
+             * @default false
+             */
+            fresh: boolean;
+        };
+        /** StatsOut */
+        StatsOut: {
+            /**
+             * Period
+             * @enum {string}
+             */
+            period: "week" | "month" | "halfyear" | "year" | "all";
+            /**
+             * By
+             * @enum {string}
+             */
+            by: "plays" | "time";
+            summary: components["schemas"]["StatsSums"];
+            tracks: components["schemas"]["StatsTop"];
+            artists: components["schemas"]["StatsTop"];
+            genres: components["schemas"]["StatsTop"];
+            albums: components["schemas"]["StatsTop"];
+            /** Hours */
+            hours: number[];
+            /** Weekdays */
+            weekdays: number[];
+            heatmap: components["schemas"]["StatsHeatmap"];
+            /** First At */
+            first_at: string | null;
+            /** Imported */
+            imported: number;
+        };
+        /** StatsSums */
+        StatsSums: {
+            /** Ms */
+            ms: number;
+            /** Plays */
+            plays: number;
+            /** Tracks */
+            tracks: number;
+            /** Streak */
+            streak: number;
+            /** Skips */
+            skips: number;
+            /** Attempts */
+            attempts: number;
+        };
+        /** StatsTop */
+        StatsTop: {
+            /** Total */
+            total: number;
+            /** Items */
+            items: components["schemas"]["StatsItem"][];
+        };
+        /**
+         * StatsTrackOut
+         * @description One song's listens (the window of the «Прослушивания» column).
+         */
+        StatsTrackOut: {
+            /** Plays */
+            plays: number;
+            /** Ms */
+            ms: number;
+            /** Weeks */
+            weeks: number[];
+            /** First At */
+            first_at: string | null;
+            /** Last At */
+            last_at: string | null;
         };
         /**
          * StepCandidateOut
@@ -12223,33 +12790,52 @@ export interface components {
             /** Page Url */
             page_url: string;
         };
-        /** SummaryOut */
-        SummaryOut: {
-            /** Hours */
-            hours: number;
-            /** Services */
-            services: components["schemas"]["SummaryRow"][];
-            /** Proxies */
-            proxies: components["schemas"]["SummaryRow"][];
-            /** Purposes */
-            purposes: components["schemas"]["SummaryRow"][];
+        /**
+         * SummaryQuality
+         * @description How much of the period is known and how: the counts, and what each kind of evidence is worth.
+         */
+        SummaryQuality: {
+            /** Tracks With Title */
+            tracks_with_title: number;
+            /** Tracks With Artists */
+            tracks_with_artists: number;
+            /** Tracks Total */
+            tracks_total: number;
+            /**
+             * Measured
+             * @default cumulative player checkpoints
+             */
+            measured: string;
+            /**
+             * Scrobble
+             * @default threshold evidence; duration unknown
+             */
+            scrobble: string;
+            /**
+             * Legacy
+             * @default unmeasured; not counted
+             */
+            legacy: string;
+            /**
+             * Period Assignment
+             * @default checkpoint deltas attributed to checkpoint time; offline compaction may delay attribution
+             */
+            period_assignment: string;
         };
-        /** SummaryRow */
-        SummaryRow: {
-            /** Key */
-            key: string;
-            /** Requests */
-            requests: number;
-            /** Errors */
-            errors: number;
-            /** Limited */
-            limited: number;
-            /** Avg Ms */
-            avg_ms: number;
-            /** P95 Ms */
-            p95_ms: number;
-            /** Last At */
-            last_at: string | null;
+        /** SummaryTrack */
+        SummaryTrack: {
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /** Measured Ms */
+            measured_ms: number;
+            /** Listens */
+            listens: number;
+            /** Metadata */
+            metadata: {
+                [key: string]: unknown;
+            };
         };
         /** TagAssignIn */
         TagAssignIn: {
@@ -12265,6 +12851,18 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** TagGroupOut */
+        TagGroupOut: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "lang" | "genre" | "own";
+            /** Title */
+            title: string;
+            /** Tags */
+            tags: components["schemas"]["TagOut"][];
+        };
         /** TagMergeIn */
         TagMergeIn: {
             /** Into */
@@ -12274,8 +12872,11 @@ export interface components {
         TagOut: {
             /** Id */
             id: number;
-            /** Group */
-            group: string;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "lang" | "genre" | "own";
             /** Name */
             name: string;
             /** Code */
@@ -12289,9 +12890,7 @@ export interface components {
         /** TagsOut */
         TagsOut: {
             /** Groups */
-            groups: {
-                [key: string]: unknown;
-            }[];
+            groups: components["schemas"]["TagGroupOut"][];
             /** Map */
             map: {
                 [key: string]: number[];
@@ -13009,6 +13608,11 @@ export interface components {
             /** Trash Days */
             trash_days: number;
         };
+        /** TrackIdOut */
+        TrackIdOut: {
+            /** Track Id */
+            track_id: number;
+        };
         /** TrackOut */
         TrackOut: {
             /** Ref */
@@ -13191,6 +13795,28 @@ export interface components {
             /** Album Id */
             album_id: number;
         };
+        /**
+         * TransferOut
+         * @description A playback being handed between two devices of the user, as one of them sees it.
+         */
+        TransferOut: {
+            /** Id */
+            id: string;
+            /** Incoming */
+            incoming: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "offered" | "completed" | "cancelled";
+            /** Sourcename */
+            sourceName: string;
+            /** Age */
+            age: number;
+            /** Expiresin */
+            expiresIn: number;
+            snapshot: components["schemas"]["PlaybackSnapshot-Output"] | null;
+        };
         /** TranslationLineIn */
         TranslationLineIn: {
             /** Track Id */
@@ -13235,15 +13861,48 @@ export interface components {
         /** TranslatorsOut */
         TranslatorsOut: {
             /** Providers */
-            providers: {
-                [key: string]: unknown;
-            }[];
+            providers: components["schemas"]["SourceSwitchOut"][];
             /** Langs */
-            langs: {
-                [key: string]: string;
-            }[];
+            langs: components["schemas"]["LangOut"][];
             /** Llm */
             llm: boolean;
+        };
+        /** TrashRestoredOut */
+        TrashRestoredOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Track Id */
+            track_id: number;
+        };
+        /**
+         * TrashedOut
+         * @description A track whose file was deleted lately and is still kept («Корзина»).
+         */
+        TrashedOut: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
+            /** Version Label */
+            version_label: string | null;
+            /** Artist */
+            artist: string;
+            /** Album */
+            album: string | null;
+            /** Deleted By */
+            deleted_by: string | null;
+            /**
+             * Deleted At
+             * Format: date-time
+             */
+            deleted_at: string;
+            /** Days Left */
+            days_left: number;
+            /** Playlists */
+            playlists: number;
         };
         /** TwinAlbumMoveOut */
         TwinAlbumMoveOut: {
@@ -13623,6 +14282,11 @@ export interface components {
              */
             better: boolean;
         };
+        /** UrlOut */
+        UrlOut: {
+            /** Url */
+            url: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -13642,12 +14306,15 @@ export interface components {
             source: string;
             /** Source Title */
             source_title: string;
-            /** Kind */
-            kind: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "word" | "synced" | "plain" | "none";
             /** Preview */
             preview: string;
             /** Variant Id */
-            variant_id: number | null;
+            variant_id: number;
             /** Date */
             date: string;
             /** Parent Id */
@@ -14173,7 +14840,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
         };
@@ -14237,9 +14904,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: boolean;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -14270,9 +14935,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: boolean;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -14334,9 +14997,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -14525,9 +15186,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -14556,9 +15215,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -14649,9 +15306,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -14681,9 +15336,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string | null;
-                    };
+                    "application/json": components["schemas"]["PictureOut"];
                 };
             };
             /** @description Validation Error */
@@ -14736,9 +15389,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: number;
-                    };
+                    "application/json": components["schemas"]["NamesakesExcludedOut"];
                 };
             };
             /** @description Validation Error */
@@ -14771,9 +15422,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: number;
-                    };
+                    "application/json": components["schemas"]["NamesakesRestoredOut"];
                 };
             };
             /** @description Validation Error */
@@ -14884,9 +15533,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string | null;
-                    };
+                    "application/json": components["schemas"]["ArtistNamedOut"];
                 };
             };
             /** @description Validation Error */
@@ -14979,9 +15626,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string | null;
-                    };
+                    "application/json": components["schemas"]["PictureOut"];
                 };
             };
             /** @description Validation Error */
@@ -15049,9 +15694,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: number;
-                    };
+                    "application/json": components["schemas"]["ReleaseIdOut"];
                 };
             };
             /** @description Validation Error */
@@ -15407,7 +16050,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RemovedOut"];
                 };
             };
             /** @description Validation Error */
@@ -15440,7 +16083,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["QueuedOut"];
                 };
             };
             /** @description Validation Error */
@@ -15473,7 +16116,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["QueuedOut"];
                 };
             };
             /** @description Validation Error */
@@ -15502,7 +16145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RemovedOut"];
                 };
             };
         };
@@ -15613,9 +16256,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -15749,9 +16390,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["SplitAlbumsOut"][];
                 };
             };
         };
@@ -15775,9 +16414,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -15810,9 +16447,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -16250,9 +16885,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -16482,7 +17115,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -16582,9 +17215,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -16806,9 +17437,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -16838,9 +17467,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["EditOut"][];
                 };
             };
             /** @description Validation Error */
@@ -16869,9 +17496,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["TrashedOut"][];
                 };
             };
         };
@@ -16893,9 +17518,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["TrashRestoredOut"];
                 };
             };
             /** @description Validation Error */
@@ -16926,7 +17549,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["FindFileOut"];
                 };
             };
             /** @description Validation Error */
@@ -16957,9 +17580,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["KeepingOut"];
                 };
             };
             /** @description Validation Error */
@@ -17204,7 +17825,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StarOut"];
                 };
             };
             /** @description Validation Error */
@@ -17490,9 +18111,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -17524,7 +18143,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NdSongOut"][];
                 };
             };
             /** @description Validation Error */
@@ -17797,9 +18416,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -17831,7 +18448,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TrackIdOut"];
                 };
             };
             /** @description Validation Error */
@@ -17896,9 +18513,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -17931,9 +18546,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -18072,7 +18685,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -18166,9 +18779,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -18197,9 +18808,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -18229,9 +18838,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["UrlOut"];
                 };
             };
             /** @description Validation Error */
@@ -18262,9 +18869,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CoverInfoOut"] | null;
                 };
             };
             /** @description Validation Error */
@@ -18330,7 +18935,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -18476,7 +19081,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MembersOut"];
                 };
             };
         };
@@ -18601,7 +19206,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AddedOut"];
                 };
             };
             /** @description Validation Error */
@@ -18698,7 +19303,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -18733,7 +19338,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -18763,9 +19368,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -18896,7 +19499,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ListeningSummary"];
                 };
             };
             /** @description Validation Error */
@@ -18930,9 +19533,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HistoryOut"];
                 };
             };
             /** @description Validation Error */
@@ -18963,9 +19564,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: boolean;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -18994,9 +19593,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["RecentPlace"][];
                 };
             };
         };
@@ -19075,7 +19672,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RemovedOut"];
                 };
             };
             /** @description Validation Error */
@@ -19106,7 +19703,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RemovedOut"];
                 };
             };
             /** @description Validation Error */
@@ -19159,7 +19756,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CountOut"];
                 };
             };
             /** @description Validation Error */
@@ -19192,7 +19789,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CountOut"];
                 };
             };
             /** @description Validation Error */
@@ -19227,7 +19824,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -19262,7 +19859,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -19297,7 +19894,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -19332,7 +19929,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -19365,7 +19962,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PresenceOut"];
                 };
             };
             /** @description Validation Error */
@@ -19535,7 +20132,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["QueuedOut"];
                 };
             };
             /** @description Validation Error */
@@ -19897,7 +20494,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -20016,7 +20613,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ImportAccountOut"][];
                 };
             };
             /** @description Validation Error */
@@ -20047,7 +20644,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -20109,7 +20706,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -20406,7 +21003,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -20434,9 +21031,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
         };
     };
@@ -20490,13 +21085,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            307: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
         };
     };
@@ -20519,9 +21112,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -20554,9 +21145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -20589,9 +21178,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -20624,9 +21211,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -20761,7 +21346,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -20951,7 +21536,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OtherIn"];
+                "application/json": components["schemas"]["ArtistOtherIn"];
             };
         };
         responses: {
@@ -20986,7 +21571,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OtherIn"];
+                "application/json": components["schemas"]["ArtistOtherIn"];
             };
         };
         responses: {
@@ -21053,7 +21638,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OtherIn"];
+                "application/json": components["schemas"]["ArtistOtherIn"];
             };
         };
         responses: {
@@ -21157,7 +21742,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LooksOut"];
+                    "application/json": components["schemas"]["ArtistLooksOut"];
                 };
             };
             /** @description Validation Error */
@@ -21187,9 +21772,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -21223,7 +21806,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LooksOut"];
+                    "application/json": components["schemas"]["ArtistLooksOut"];
                 };
             };
             /** @description Validation Error */
@@ -21258,7 +21841,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LooksOut"];
+                    "application/json": components["schemas"]["ArtistLooksOut"];
                 };
             };
             /** @description Validation Error */
@@ -21288,9 +21871,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -21324,7 +21905,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LooksOut"];
+                    "application/json": components["schemas"]["ArtistLooksOut"];
                 };
             };
             /** @description Validation Error */
@@ -21359,7 +21940,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LooksOut"];
+                    "application/json": components["schemas"]["ArtistLooksOut"];
                 };
             };
             /** @description Validation Error */
@@ -21391,9 +21972,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -21922,9 +22501,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -22557,7 +23134,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SpotifyPlaysOut"];
                 };
             };
             /** @description Validation Error */
@@ -22956,7 +23533,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -22973,7 +23550,7 @@ export interface operations {
     page_api_stats_get: {
         parameters: {
             query?: {
-                period?: string;
+                period?: "week" | "month" | "halfyear" | "year" | "all";
                 by?: string;
                 tz?: string;
                 limit?: number;
@@ -22990,9 +23567,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["StatsOut"];
                 };
             };
             /** @description Validation Error */
@@ -23045,9 +23620,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AutoListOut"];
                 };
             };
             /** @description Validation Error */
@@ -23078,9 +23651,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["StatsTrackOut"];
                 };
             };
             /** @description Validation Error */
@@ -23142,7 +23713,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ForgottenOut"];
                 };
             };
         };
@@ -23162,9 +23733,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ReleasesOut"];
                 };
             };
         };
@@ -23184,9 +23753,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: number;
-                    };
+                    "application/json": components["schemas"]["ReleasesCountOut"];
                 };
             };
         };
@@ -23206,9 +23773,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: boolean;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
         };
@@ -23252,9 +23817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["QueuedOut"];
                 };
             };
             /** @description Validation Error */
@@ -23287,9 +23850,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -23320,9 +23881,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -23353,9 +23912,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -23386,9 +23943,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -23419,9 +23974,7 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -23451,42 +24004,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    page_api_discoveries_get: {
-        parameters: {
-            query?: {
-                issue?: number | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["PeaksOut"];
                 };
             };
             /** @description Validation Error */
@@ -23515,9 +24033,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: boolean;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
         };
@@ -23537,7 +24053,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusOut"];
+                    "application/json": components["schemas"]["ListenBrainzOut"];
                 };
             };
         };
@@ -23557,7 +24073,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusOut"];
+                    "application/json": components["schemas"]["ListenBrainzOut"];
                 };
             };
         };
@@ -23581,7 +24097,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatusOut"];
+                    "application/json": components["schemas"]["ListenBrainzOut"];
                 };
             };
             /** @description Validation Error */
@@ -23612,7 +24128,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SentOut"];
+                    "application/json": components["schemas"]["ListenBrainzSentOut"];
                 };
             };
             /** @description Validation Error */
@@ -23663,9 +24179,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: boolean;
-                    };
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -23728,7 +24242,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConnectionsOut"];
+                    "application/json": components["schemas"]["IntegrationsOut"];
                 };
             };
         };
@@ -23750,7 +24264,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */
@@ -23785,7 +24299,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConnectionOut"];
+                    "application/json": components["schemas"]["IntegrationConnectionOut"];
                 };
             };
             /** @description Validation Error */
@@ -23818,7 +24332,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConnectionOut"];
+                    "application/json": components["schemas"]["IntegrationConnectionOut"];
                 };
             };
             /** @description Validation Error */
@@ -23853,7 +24367,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["IntegrationGrantOut"];
                 };
             };
             /** @description Validation Error */
@@ -23886,7 +24400,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AuthStageOut"];
                 };
             };
             /** @description Validation Error */
@@ -23919,7 +24433,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AuthStageOut"];
                 };
             };
             /** @description Validation Error */
@@ -23954,7 +24468,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ConnectionCheckOut"];
                 };
             };
             /** @description Validation Error */
@@ -24859,7 +25373,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SummaryOut"];
+                    "application/json": components["schemas"]["OutboundSummaryOut"];
                 };
             };
             /** @description Validation Error */
@@ -25005,7 +25519,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChecksOut"];
+                    "application/json": components["schemas"]["ServiceChecksOut"];
                 };
             };
         };
@@ -25025,259 +25539,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChecksOut"];
-                };
-            };
-        };
-    };
-    status_api_diag_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    sql_api_diag_sql_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SqlIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    logs_api_diag_logs_get: {
-        parameters: {
-            query?: {
-                process?: "api" | "worker" | "all" | "both";
-                lines?: number;
-                level?: "DEBUG" | "INFO" | "WARNING" | "ERROR";
-                contains?: string | null;
-                since_minutes?: number | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    timings_api_diag_timings_get: {
-        parameters: {
-            query?: {
-                reset?: boolean;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    tidy_scan_api_diag_tidy_scan_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-        };
-    };
-    tidy_revert_api_diag_tidy_revert__proposal_id__post: {
-        parameters: {
-            query?: {
-                reopen?: boolean;
-            };
-            header?: never;
-            path: {
-                proposal_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    tidy_revert_run_api_diag_tidy_revert_run__run_id__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    releases_compare_api_diag_releases_compare_get: {
-        parameters: {
-            query: {
-                a: string;
-                b: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ServiceChecksOut"];
                 };
             };
         };

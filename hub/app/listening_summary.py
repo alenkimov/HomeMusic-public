@@ -1,12 +1,49 @@
 """Read listening evidence without interpreting a playback position as measured time."""
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import PlayEvent, utcnow
+from app.schema import Schema
+
+
+class SummaryTrack(Schema):
+    ref: str | None
+    nd_song_id: str | None
+    measured_ms: int
+    listens: int
+    metadata: dict[str, Any]  # what the players said of the track, merged (with its `provenance`)
+
+
+class SummaryQuality(Schema):
+    """How much of the period is known and how: the counts, and what each kind of evidence is worth."""
+
+    tracks_with_title: int
+    tracks_with_artists: int
+    tracks_total: int
+    measured: str = "cumulative player checkpoints"
+    scrobble: str = "threshold evidence; duration unknown"
+    legacy: str = "unmeasured; not counted"
+    period_assignment: str = "checkpoint deltas attributed to checkpoint time; offline compaction may delay attribution"
+
+
+class ListeningSummary(Schema):
+    start: date
+    end: date
+    timezone: str
+    counted_listens: int
+    measured_listens: int
+    measured_attempts: int
+    measured_ms: int
+    scrobble_evidence: int
+    legacy_finish_evidence: int
+    first_observed_at: str | None  # ISO, UTC
+    tracks: list[SummaryTrack]  # the most listened first
+    quality: SummaryQuality
 
 
 def listened_threshold_ms(duration_s: float | None) -> int:
@@ -14,7 +51,7 @@ def listened_threshold_ms(duration_s: float | None) -> int:
     return min(30_000, max(1, round(duration_s * 500))) if duration_s and duration_s > 0 else 30_000
 
 
-async def summary(s: AsyncSession, user_id: int, start: date, end: date, timezone: str) -> dict:
+async def summary(s: AsyncSession, user_id: int, start: date, end: date, timezone: str) -> ListeningSummary:
     zone = ZoneInfo(timezone)
     begin = datetime.combine(start, time.min, zone).astimezone(UTC).replace(tzinfo=None)
     stop = datetime.combine(end + timedelta(days=1), time.min, zone).astimezone(UTC).replace(tzinfo=None)
@@ -128,14 +165,12 @@ async def summary(s: AsyncSession, user_id: int, start: date, end: date, timezon
         track["nd_song_id"] = track["nd_song_id"] or row.nd_song_id
         merge_metadata(track["metadata"], row.track_metadata or {})
     observed = min((row.ts for row in rows), default=None)
-    return {"start": start.isoformat(), "end": end.isoformat(), "timezone": timezone,
-            "counted_listens": measured_listens + scrobbles, "measured_listens": measured_listens,
-            "measured_attempts": measured_attempts, "measured_ms": measured_ms,
-            "scrobble_evidence": scrobbles, "legacy_finish_evidence": legacy,
-            "first_observed_at": observed.replace(tzinfo=UTC).isoformat() if observed else None,
-            "tracks": sorted(tracks.values(), key=lambda x: (-x["measured_ms"], x["ref"] or x["nd_song_id"] or "")),
-            "quality": {"tracks_with_title": sum(bool(t["metadata"].get("title")) for t in tracks.values()),
-                        "tracks_with_artists": sum(bool(t["metadata"].get("artists")) for t in tracks.values()),
-                        "tracks_total": len(tracks),
-                        "measured": "cumulative player checkpoints", "scrobble": "threshold evidence; duration unknown",
-                        "legacy": "unmeasured; not counted", "period_assignment": "checkpoint deltas attributed to checkpoint time; offline compaction may delay attribution"}}
+    return ListeningSummary(
+        start=start, end=end, timezone=timezone, counted_listens=measured_listens + scrobbles,
+        measured_listens=measured_listens, measured_attempts=measured_attempts, measured_ms=measured_ms,
+        scrobble_evidence=scrobbles, legacy_finish_evidence=legacy,
+        first_observed_at=observed.replace(tzinfo=UTC).isoformat() if observed else None,
+        tracks=[SummaryTrack(**t) for t in sorted(tracks.values(), key=lambda x: (-x["measured_ms"], x["ref"] or x["nd_song_id"] or ""))],
+        quality=SummaryQuality(tracks_with_title=sum(bool(t["metadata"].get("title")) for t in tracks.values()),
+                               tracks_with_artists=sum(bool(t["metadata"].get("artists")) for t in tracks.values()),
+                               tracks_total=len(tracks)))

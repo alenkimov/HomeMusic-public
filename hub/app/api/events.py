@@ -13,7 +13,7 @@ from app.models import User
 router = APIRouter(tags=["events"])
 
 
-@router.get("/api/events")
+@router.get("/api/events", response_class=EventSourceResponse)
 async def events(request: Request, user: User = Depends(current_user)):
     q = bus.subscribe(user.id)
 

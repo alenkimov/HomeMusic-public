@@ -106,7 +106,7 @@ async def test_sources_in_order_then_the_database(env):
     r = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()
     assert (r["track_id"], r["kind"], r["source"], r["source_title"]) == (track_id, "synced", "netease", "NetEase")
     # the sources that may have the words timed are still asked; one that only has plain texts no longer is
-    assert r["lines"] == [{"t": 1000, "text": "строка"}] and calls == ["file", "lrclib", "lrcred", "lyricsplus", "netease"]
+    assert r["lines"] == [{"t": 1000, "text": "строка", "end": None, "words": None}] and calls == ["file", "lrclib", "lrcred", "lyricsplus", "netease"]
 
     calls.clear()
     assert (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()["kind"] == "synced"
@@ -180,7 +180,7 @@ async def test_saved_lyrics_survive_source_updates_and_can_be_selected_offline(e
     answers["lrclib"] = RuntimeError("offline")
     calls.clear()
     selected = (await c.post("/api/lyrics/choose", json={"track_id": track, "variant_id": first})).json()
-    assert selected["lines"] == [{"t": 1000, "text": "Старый текст"}] and not calls
+    assert selected["lines"] == [{"t": 1000, "text": "Старый текст", "end": None, "words": None}] and not calls
     other = await add_track("nd2")
     assert (await c.post("/api/lyrics/choose", json={"track_id": other, "variant_id": first})).status_code == 404
 
@@ -255,8 +255,8 @@ async def test_one_scan_at_a_time_and_after_a_transfer(env):
 
     from app.db import session_scope
     from app.jobs.queue import PRIORITY_IMPORT, RetryLater
-    from app.models import Job
     from app.lyrics import service
+    from app.models import Job
 
     await add_track("nd1")
     async with session_scope() as s:
@@ -601,11 +601,12 @@ def test_how_a_text_is_read():
     from app.lyrics import reading
 
     ja = reading.of(["名前を呼ぶよ", "Hello 世界", ""], "ja")
-    assert ja["lines"] == ["namae wo yobu yo", "Hello sekai", ""]
-    assert ja["ruby"][0] == [["名前", "なまえ"], ["を", None], ["呼ぶ", "よぶ"], ["よ", None]] and ja["ruby"][2] == []
-    assert reading.of(["月亮代表我的心 forever"], "zh")["lines"] == ["yuè liàng dài biǎo wǒ de xīn forever"]
+    assert ja is not None and ja.lines == ["namae wo yobu yo", "Hello sekai", ""]
+    assert ja.ruby is not None
+    assert ja.ruby[0] == [("名前", "なまえ"), ("を", None), ("呼ぶ", "よぶ"), ("よ", None)] and ja.ruby[2] == []
+    assert (zh := reading.of(["月亮代表我的心 forever"], "zh")) is not None and zh.lines == ["yuè liàng dài biǎo wǒ de xīn forever"]
     # Korean: a consonant is carried over to a following vowel; two ㄹ in a row are «ll»
-    assert reading.of(["사랑해요", "한국어를 읽어요", "빨리 달려"], "ko")["lines"] == ["saranghaeyo", "hangugeoreul ilgeoyo", "ppalli dallyeo"]
+    assert (ko := reading.of(["사랑해요", "한국어를 읽어요", "빨리 달려"], "ko")) is not None and ko.lines == ["saranghaeyo", "hangugeoreul ilgeoyo", "ppalli dallyeo"]
     assert reading.of(["plain english"], "en") is None and reading.of(["", " "], "ja") is None
 
 

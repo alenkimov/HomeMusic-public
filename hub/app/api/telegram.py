@@ -155,7 +155,7 @@ async def refresh_chats(user: User = Depends(current_user), s: AsyncSession = De
     return rows
 
 
-@router.get("/chats/{chat}/photo")
+@router.get("/chats/{chat}/photo", response_class=Response)
 async def chat_photo(chat: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     bot = await _required_bot()
     telegram_id = await _linked_id(s, user, bot)

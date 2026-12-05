@@ -79,7 +79,7 @@ async def refresh(user_id: int) -> int:
             user = await s.get(User, user_id)
             if user is None:
                 return written
-            songs = [x["nd_song_id"] for x in await stats.auto(s, user_id, kind)]
+            songs = [x.nd_song_id for x in await stats.auto(s, user_id, kind)]
             row = await row_of(s, user_id, kind)
             playlist_id, had = row.nd_playlist_id, list(row.songs_json or [])
         if songs == had and (playlist_id or not songs):

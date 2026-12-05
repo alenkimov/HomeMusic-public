@@ -42,7 +42,7 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
         if (r.ready) api.telegramChats().then((c) => alive && setChats(c)).catch(() => alive && setChats([]));
       })
       .catch(() => alive && setSt({ configured: false, ready: false }));
-    if (one) api.links({ nd_song_id: one.nd_song_id, ref: one.ref }).then((r) => alive && setLinks(r)).catch(() => alive && setLinks({ links: [] }));
+    if (one) api.links({ nd_song_id: one.nd_song_id, ref: one.ref }).then((r) => alive && setLinks(r)).catch(() => alive && setLinks({ links: [], homemusic: null }));
     return () => {
       alive = false;
     };

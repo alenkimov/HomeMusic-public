@@ -12,6 +12,27 @@ from app.models import FileEventKind, RecentKind
 from app.providers.base import Candidate
 from app.schema import Schema
 
+# --- answers of an action ------------------------------------------------------------
+
+
+class OkOut(Schema):
+    """An action done: nothing more to say of it."""
+
+    ok: bool = True
+
+
+class CountOut(Schema):
+    count: int  # how many it took
+
+
+class RemovedOut(Schema):
+    removed: int  # how many went
+
+
+class QueuedOut(Schema):
+    queued: int  # how many were put in line
+
+
 # --- auth ------------------------------------------------------------------------------
 
 
@@ -199,7 +220,7 @@ class LibTrackOut(Schema):
     explicit: bool | None
     source: str | None
     locked: bool
-    warnings: list[Any] = []
+    warnings: list[str] = []
     path: str
     # a search found it by these — its other names, its artists' other spellings — not by what the row shows
     found_by: list[str] = []
@@ -850,7 +871,7 @@ class DownloadItemOut(Schema):
     error: str | None = None
     # what the error is, for the page to tell by: not_found / no_catalog_record / rejected / none_fit; none — other
     error_kind: Literal["not_found", "no_catalog_record", "rejected", "none_fit"] | None = None
-    warnings: list[Any] = []
+    warnings: list[str] = []
     track_id: int | None = None
     attach_to_track_id: int | None = None  # a manually selected file goes into this existing recording
     nd_song_id: str | None = None  # Navidrome song once imported and scanned

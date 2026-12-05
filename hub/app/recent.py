@@ -9,7 +9,7 @@ what is not a list of its own (the search, a wave, the history) is not a place t
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Literal
 from urllib.parse import quote, unquote
 
 from sqlalchemy import select
@@ -19,11 +19,25 @@ from app import stats
 from app.catalog import lookup, registry
 from app.catalog.models import CatalogAlbum
 from app.models import PlayEvent, Playlist, PlaylistCover, TagSelection, Track
+from app.schema import Schema
 from app.services import svc
 
 log = logging.getLogger(__name__)
 
 LOOK_BACK = 600  # starts of a track looked through, the newest first
+
+
+class RecentPlace(Schema):
+    """A list the user played from lately («Продолжить» of the home): where it leads and how it is drawn."""
+
+    to: str  # the address of its page, as the web app's router reads it
+    kind: Literal["liked", "playlist", "album", "artist", "for-you", "selection"]
+    title: str
+    cover_url: str | None = None
+    icon: str  # the mark drawn where it has no picture
+    round: bool = False  # an artist: the picture is a circle
+
+
 SHOWN = 8
 
 
@@ -55,7 +69,7 @@ def _path(page: str | None, context: str | None, track: Track | None) -> str | N
     return None
 
 
-async def places(s: AsyncSession, user_id: int, limit: int = SHOWN) -> list[dict[str, Any]]:
+async def places(s: AsyncSession, user_id: int, limit: int = SHOWN) -> list[RecentPlace]:
     rows = (await s.execute(
         select(PlayEvent.page, PlayEvent.context, PlayEvent.track_id).where(
             PlayEvent.user_id == user_id, PlayEvent.kind == "start")
@@ -70,7 +84,7 @@ async def places(s: AsyncSession, user_id: int, limit: int = SHOWN) -> list[dict
         if path and path not in seen:
             seen.add(path)
             order.append((path, track))
-    out: list[dict[str, Any]] = []
+    out: list[RecentPlace] = []
     for path, track in order:
         item = await _place(s, user_id, path, track)
         if item is not None:
@@ -86,20 +100,20 @@ def _to(path: str) -> str:
     return f"{head}/{quote(tail, safe='')}" if head else path
 
 
-async def _place(s: AsyncSession, user_id: int, path: str, track: Track | None) -> dict[str, Any] | None:
+async def _place(s: AsyncSession, user_id: int, path: str, track: Track | None) -> RecentPlace | None:
     """What to call the place and what picture it has; None: it is not there any more (a deleted playlist)."""
     parts = path.strip("/").split("/")
     head, tail = parts[0], parts[-1]
     cat = (track.catalog or {}) if track is not None else {}
     if path == "/liked":
-        return {"to": path, "kind": "liked", "title": "Любимое", "icon": "heart"}
+        return RecentPlace(to=path, kind="liked", title="Любимое", icon="heart")
     if path == "/mix":
-        return {"to": path, "kind": "for-you", "title": "Микс дня", "icon": "sparkle"}
+        return RecentPlace(to=path, kind="for-you", title="Микс дня", icon="sparkle")
     if path == "/discoveries":
-        return {"to": path, "kind": "for-you", "title": "Открытия недели", "icon": "wave"}
+        return RecentPlace(to=path, kind="for-you", title="Открытия недели", icon="wave")
     if head == "auto":
-        return {"to": path, "kind": "for-you", "title": stats.AUTO[tail][0],
-                "icon": "history" if tail == "forgotten" else "chart"} if tail in stats.AUTO else None
+        return RecentPlace(to=path, kind="for-you", title=stats.AUTO[tail][0],
+                icon="history" if tail == "forgotten" else "chart") if tail in stats.AUTO else None
     if head == "playlist":
         p = await s.get(Playlist, int(tail)) if tail.isdigit() else None
         if p is None or p.user_id != user_id:
@@ -107,12 +121,12 @@ async def _place(s: AsyncSession, user_id: int, path: str, track: Track | None) 
         key = (await s.execute(select(PlaylistCover.key).where(PlaylistCover.playlist_id == p.id))).scalar_one_or_none()
         cover = f"/api/playlists/{p.id}/cover?v={key}" if key else (
             f"/api/nd/cover/{quote(p.nd_cover, safe='')}?size=160" if p.nd_cover else None)
-        return {"to": path, "kind": "playlist", "title": p.name, "cover_url": cover, "icon": "playlist"}
+        return RecentPlace(to=path, kind="playlist", title=p.name, cover_url=cover, icon="playlist")
     if head == "selection":
         sel = await s.get(TagSelection, int(tail)) if tail.isdigit() else None
         if sel is None or sel.user_id != user_id:
             return None
-        return {"to": path, "kind": "selection", "title": sel.name, "icon": "filter"}
+        return RecentPlace(to=path, kind="selection", title=sel.name, icon="filter")
     if head == "album":
         title, cover = cat.get("album_title") if cat.get("album_ref") == tail else None, None
         if title:
@@ -128,7 +142,7 @@ async def _place(s: AsyncSession, user_id: int, path: str, track: Track | None) 
             if a is None:
                 return None
             title, cover = a.title, a.cover_small_url or a.cover_url
-        return {"to": _to(path), "kind": "album", "title": title, "cover_url": cover, "icon": "disc"}
+        return RecentPlace(to=_to(path), kind="album", title=title, cover_url=cover, icon="disc")
     if head == "artist":
         from app.library import artists
 
@@ -138,12 +152,12 @@ async def _place(s: AsyncSession, user_id: int, path: str, track: Track | None) 
         if holder is None and page is None:
             return None
         cover = (page.artist.picture_small_url or page.artist.picture_url) if page else None
-        return {"to": _to(path), "kind": "artist", "title": holder.name if holder else page.artist.name,
-                "cover_url": cover, "icon": "user", "round": True}
+        return RecentPlace(to=_to(path), kind="artist", title=holder.name if holder else page.artist.name,
+                cover_url=cover, icon="user", round=True)
     if head == "lib" and track is not None:
         if parts[1] == "album":
-            return {"to": _to(path), "kind": "album", "title": track.album or "Альбом",
-                    "cover_url": f"/api/nd/cover/{quote(tail, safe='')}?size=160", "icon": "disc"}
-        return {"to": _to(path), "kind": "artist", "title": (track.album_artist or track.artist).split(",")[0].strip(),
-                "cover_url": f"/api/nd/cover/{quote('ar-' + tail, safe='')}?size=160", "icon": "user", "round": True}
+            return RecentPlace(to=_to(path), kind="album", title=track.album or "Альбом",
+                    cover_url=f"/api/nd/cover/{quote(tail, safe='')}?size=160", icon="disc")
+        return RecentPlace(to=_to(path), kind="artist", title=(track.album_artist or track.artist).split(",")[0].strip(),
+                cover_url=f"/api/nd/cover/{quote('ar-' + tail, safe='')}?size=160", icon="user", round=True)
     return None

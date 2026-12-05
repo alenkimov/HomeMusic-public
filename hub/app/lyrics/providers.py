@@ -26,6 +26,7 @@ from rapidfuzz import fuzz
 from app.identity.recordings import ROUNDING_S, SAME_RECORDING_S, Recording, compare, version_of
 from app.lyrics import parse
 from app.matching.normalize import normalize_artist, version_kind
+from app.models import LyricsKind
 from app.net import make_client
 
 UA = "HomeMusicHub/0.1 (self-hosted music server; https://github.com/justman-1/HomeMusic-public)"
@@ -63,7 +64,7 @@ class Found:
     variant_id: int | None = None
 
     @property
-    def kind(self) -> str:
+    def kind(self) -> LyricsKind:
         return parse.kind_of(self.lines, self.plain)
 
 

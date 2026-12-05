@@ -20,6 +20,7 @@ from starlette.background import BackgroundTask
 
 from app import listen
 from app.api.quality import _cover
+from app.api.schemas import OkOut
 from app.auth import current_user
 from app.catalog.models import CatalogNotFound
 from app.config import get_settings
@@ -92,7 +93,7 @@ class PickOut(Schema):
 class ComparisonOut(Schema):
     likeness: float | None
     verdict: str
-    gaps: list[dict]
+    gaps: list[acoustic.FileGap]
     peaks: dict[str, list[int]]
     length: dict[str, float]
 
@@ -104,14 +105,18 @@ async def _track(s: AsyncSession, track_id: int) -> Track:
     return track
 
 
+class TrackIdOut(Schema):
+    track_id: int
+
+
 @router.post("/resolve")
 async def resolve_target(body: TargetIn, user: User = Depends(current_user),
-                         s: AsyncSession = Depends(get_session, scope="function")):
+                         s: AsyncSession = Depends(get_session, scope="function")) -> TrackIdOut:
     from app.mixes.resolve import remembered_track
     from app.services import svc
 
     if (existing := await by_ref(s, body.ref)) is not None and existing.artist:
-        return {"track_id": existing.id}
+        return TrackIdOut(track_id=existing.id)
     user_id = user.id
     await s.commit()
     try:
@@ -128,7 +133,7 @@ async def resolve_target(body: TargetIn, user: User = Depends(current_user),
         track = await by_ref(s, catalog.ref)
         if track is None:
             raise
-    return {"track_id": track.id}
+    return TrackIdOut(track_id=track.id)
 
 
 @router.get("/{track_id}", response_model=FindFileTrackOut)
@@ -177,7 +182,7 @@ async def _audio_file(audio: listen.PreparedAudio, start: float | None, end: flo
     return FileResponse(dest, media_type="audio/wav", headers=headers, background=BackgroundTask(cleanup_dir, folder))
 
 
-@router.get("/{track_id}/audio")
+@router.get("/{track_id}/audio", response_class=FileResponse)
 async def track_audio(track_id: int, start: float | None = None, end: float | None = None,
                       file_uid: str | None = None, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
@@ -189,7 +194,7 @@ async def track_audio(track_id: int, start: float | None = None, end: float | No
     return await _audio_file(listen.PreparedAudio(path, path.suffix), start, end)
 
 
-@router.get("/{track_id}/picked/audio")
+@router.get("/{track_id}/picked/audio", response_class=FileResponse)
 async def picked_audio(track_id: int, ref: str, start: float | None = None, end: float | None = None,
                        user: User = Depends(current_user)):
     return await _audio_file(_prepared_file(user.id, track_id, ref), start, end)
@@ -319,7 +324,7 @@ async def compare(track_id: int, body: CompareIn, user: User = Depends(current_u
 
 @router.post("/{track_id}/take")
 async def take(track_id: int, body: TakeIn, user: User = Depends(current_user),
-               s: AsyncSession = Depends(get_session, scope="function")):
+               s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     from app.imports.core import reconcile_filed
 
     track = await _track(s, track_id)
@@ -387,4 +392,4 @@ async def take(track_id: int, body: TakeIn, user: User = Depends(current_user),
     await listen.forget(f"lib:{track_id}")
     if track.ref:
         await listen.forget(track.ref)
-    return {"ok": True}
+    return OkOut()

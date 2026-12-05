@@ -355,9 +355,9 @@ async def take_picked(s: AsyncSession, user_id: int, track: Track, path: Path, *
     return row
 
 
-def places(gaps: list[dict[str, Any]]) -> str:
+def places(gaps: list[acoustic.FileGap]) -> str:
     """Where two files part, in words: «на 1:02», «в 3 местах (0:41, 1:02, 2:10)»."""
-    at = [acoustic.clock(g["at"]) for g in gaps]
+    at = [acoustic.clock(g.at) for g in gaps]
     return f"на {at[0]}" if len(at) == 1 else f"в {len(at)} местах ({', '.join(at[:4])}{'…' if len(at) > 4 else ''})"
 
 

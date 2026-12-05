@@ -20,12 +20,14 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import timings
+from app.api.schemas import TrackOut
 from app.catalog import lookup, registry, release_matches
 from app.catalog.models import CatalogAlbum, CatalogTrack, split_ref
 from app.db import session_scope
 from app.events import bus
 from app.made import Made
 from app.models import ArtistRelease, ArtistReleaseCheck, User, utcnow
+from app.schema import Schema
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -317,7 +319,42 @@ async def fill_tracks(user_id: int, limit: int = FILL_AT_ONCE, *, repair_credits
         return changed
 
 
-async def feed(s: AsyncSession, user_id: int) -> dict[str, Any]:
+class FollowOut(Schema):
+    """A followed artist of «Подписки»."""
+
+    ref: str  # the artist in the catalog
+    name: str
+    like_ref: str | None  # what the follow itself is kept by: to unfollow by
+    nd_id: str | None
+    picture_url: str | None
+    last_release_date: date | None  # the latest thing they released, however long ago
+    last_release_title: str | None
+    new: int  # how many of their releases the user has not seen
+
+
+class FeedReleaseOut(Schema):
+    """A release of a followed artist."""
+
+    album_ref: str
+    title: str
+    artist: str
+    artist_ref: str
+    record_type: str
+    release_date: date
+    cover_url: str | None
+    nb_tracks: int | None
+    new: bool  # not seen before this opening of the feed
+    tracks: list[TrackOut] | None  # its tracks; none: the catalog has not been asked for them yet
+
+
+class ReleasesOut(Schema):
+    artists: int  # how many artists are followed
+    unseen: int
+    following: list[FollowOut]  # the ones with something new first, then by their latest release
+    items: list[FeedReleaseOut]
+
+
+async def feed(s: AsyncSession, user_id: int) -> ReleasesOut:
     """«Подписки»: the followed artists (the ones with something new first, then by their latest release), and what
     they released in the window, newest first, each release with its tracks as the user has them."""
     from app.library.owned import annotate_tracks
@@ -355,23 +392,23 @@ async def feed(s: AsyncSession, user_id: int) -> dict[str, Any]:
         return c.last_release_date if c else None
 
     whom.sort(key=lambda f: (fresh.get(f.ref, 0) > 0, last(f) or date.min), reverse=True)
-    return {
-        "artists": len(whom),
-        "unseen": sum(fresh.values()),
-        "following": [{
-            "ref": f.ref, "name": f.name, "like_ref": f.like_ref, "nd_id": f.nd_id, "picture_url": checks[f.ref].picture_url if f.ref in checks else None,
-            "last_release_date": last(f).isoformat() if last(f) else None,
-            "last_release_title": checks[f.ref].last_release_title if f.ref in checks else None,
-            "new": fresh.get(f.ref, 0),
-        } for f in whom],
-        "items": [{
-            "album_ref": str(addresses.get(r.album_ref, r.album_ref)), "title": r.title, "artist": r.artist,
-            "artist_ref": artists[r.artist_ref].ref,
-            "record_type": r.record_type, "release_date": r.release_date.isoformat(), "cover_url": r.cover_url,
-            "nb_tracks": r.nb_tracks, "new": r.seen_at is None,
-            "tracks": [next(told) for _ in ts] if r.tracks_json is not None else None,
-        } for r, ts in zip(rows, kept, strict=True)],
-    }
+    return ReleasesOut(
+        artists=len(whom),
+        unseen=sum(fresh.values()),
+        following=[FollowOut(
+            ref=f.ref, name=f.name, like_ref=f.like_ref, nd_id=f.nd_id,
+            picture_url=checks[f.ref].picture_url if f.ref in checks else None,
+            last_release_date=last(f), last_release_title=checks[f.ref].last_release_title if f.ref in checks else None,
+            new=fresh.get(f.ref, 0),
+        ) for f in whom],
+        items=[FeedReleaseOut(
+            album_ref=str(addresses.get(r.album_ref, r.album_ref)), title=r.title, artist=r.artist,
+            artist_ref=artists[r.artist_ref].ref,
+            record_type=r.record_type, release_date=r.release_date, cover_url=r.cover_url,
+            nb_tracks=r.nb_tracks, new=r.seen_at is None,
+            tracks=[next(told) for _ in ts] if r.tracks_json is not None else None,
+        ) for r, ts in zip(rows, kept, strict=True)],
+    )
 
 
 async def mark_seen(s: AsyncSession, user_id: int, now: datetime | None = None) -> None:

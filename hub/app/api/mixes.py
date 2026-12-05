@@ -19,6 +19,7 @@ from app.api.schemas import (
     MixSettingsOut,
     MixTodayOut,
     MixTrackOut,
+    QueuedOut,
     TasteArtistsIn,
     TasteOnboardingOut,
 )
@@ -105,7 +106,7 @@ async def put_settings(body: MixSettingsIn, user: User = Depends(current_user),
 
 @router.post("/api/mixes/rebuild")
 async def rebuild(body: MixRebuildIn | None = None, user: User = Depends(current_user),
-                  s: AsyncSession = Depends(get_session, scope="function")):
+                  s: AsyncSession = Depends(get_session, scope="function")) -> QueuedOut:
     """Build the mix again now (admin, debugging): it replaces the current one when ready."""
     if not user.is_admin:
         raise HTTPException(403, "Только для администратора")
@@ -115,7 +116,7 @@ async def rebuild(body: MixRebuildIn | None = None, user: User = Depends(current
     queued = await core.enqueue_build(s, user_id, priority=0)
     await s.commit()
     notify()
-    return {"queued": queued}
+    return QueuedOut(queued=queued)
 
 
 @router.get("/api/mixes/{mix_id}", response_model=MixOut)

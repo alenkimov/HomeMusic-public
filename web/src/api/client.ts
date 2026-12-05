@@ -13,7 +13,6 @@ import type {
   ServiceChecksOut,
   HubVersionOut,
   OutboundFilter,
-  OutboundRequestOut,
   OutboundSummaryOut,
   ProxiesOut,
   ProxyOut,
@@ -35,6 +34,7 @@ import type {
   DislikeOut,
   DownloadBatchOut,
   ListenBrainzOut,
+  ListenBrainzSentOut,
   DownloadIn,
   RecentPlaceOut,
   ReleasesOut,
@@ -92,12 +92,11 @@ import type {
   LiveSearchResult,
   ProgressEvent,
   SearchHistoryOut,
-  SearchRecent,
+  SearchRecentIn,
   SearchScope,
   SearchSnapshot,
   SourceStatus,
   SearchTracksOut,
-  TrackOut,
   StarIn,
   StarOut,
   StarredOut,
@@ -149,6 +148,7 @@ import type {
   ArtistPick,
   TrackArtistsOut,
   CoversOut,
+  Answer,
 } from './types';
 
 export class ApiError extends Error {
@@ -478,9 +478,9 @@ export type TidyDecision = 'accept' | 'duplicate' | 'reject' | 'reopen' | 'rever
 export const api = {
   manualQueue: (signal?: AbortSignal) => request<RemoteQueueEntry[]>('GET', '/api/playback/queue', { signal }),
   appendManualQueue: (tracks: readonly ListenTrack[], expected_user_id: number, request_id: string, finished: number[] = [], signal?: AbortSignal) =>
-    request<{ count: number }>('POST', '/api/playback/queue', { json: { tracks, expected_user_id, request_id, finished }, signal }),
+    request<Answer<'/api/playback/queue', 'post'>>('POST', '/api/playback/queue', { json: { tracks, expected_user_id, request_id, finished }, signal }),
   removeManualQueue: (ids: number[], source_keys: string[], expected_user_id: number, signal?: AbortSignal) =>
-    request<{ count: number }>('POST', '/api/playback/queue/remove', { json: { ids, source_keys, expected_user_id }, signal }),
+    request<Answer<'/api/playback/queue/remove', 'post'>>('POST', '/api/playback/queue/remove', { json: { ids, source_keys, expected_user_id }, signal }),
   moveManualQueue: (id: number, before_id: number | null) =>
     request<OkOut>('POST', `/api/playback/queue/${id}/move`, { json: { before_id } }),
   claimManual: (id: number, token: string, signal?: AbortSignal) =>
@@ -507,12 +507,12 @@ export const api = {
   searchLive,
   spotifyPlaylist: (id: string, signal?: AbortSignal) => cachedGet<CatalogPlaylistOut>(`/api/search/spotify/playlist/${enc(id)}`, signal),
   searchHistory: (signal?: AbortSignal) => request<SearchHistoryOut>('GET', '/api/search/history', { signal }),
-  rememberSearch: (item: Omit<SearchRecent, 'key'>) => request<OkOut>('POST', '/api/search/history', { json: item }),
+  rememberSearch: (item: SearchRecentIn) => request<OkOut>('POST', '/api/search/history', { json: item }),
   forgetSearch: (key: string) => request<OkOut>('DELETE', withQuery('/api/search/history', { key })),
   clearSearchHistory: () => request<OkOut>('DELETE', '/api/search/history'),
   // more tracks of the same search, from `offset` (`SearchOut.tracks_next`, then `next_offset`)
   /** the search of «Библиотека»: the artists the listener follows and the tracks of their playlists and «Любимое» */
-  searchMine: (q: string, signal?: AbortSignal) => request<{ artists: CatalogArtist[]; tracks: TrackOut[] }>('GET', withQuery('/api/search/mine', { q }), { signal }),
+  searchMine: (q: string, signal?: AbortSignal) => request<Answer<'/api/search/mine', 'get'>>('GET', withQuery('/api/search/mine', { q }), { signal }),
   searchTracks: (q: string, offset: number, signal?: AbortSignal) =>
     cachedGet<SearchTracksOut>(withQuery('/api/search/tracks', { q, offset }), signal),
   /** `group`: only the regular sources, or only re-uploads by small channels (slower). */
@@ -553,7 +553,7 @@ export const api = {
   albumEditions: (ref: string, signal?: AbortSignal, compareWith?: number) =>
     request<AlbumEditionOut[]>('GET', withQuery(`/api/catalog/album/${enc(ref)}/editions`, { compare_with: compareWith }), { signal }),
   addAlbumEdition: async (ref: string, sourceRef: string) => {
-    const result = await request<{ release_id: number }>('POST', `/api/catalog/album/${enc(ref)}/editions`, { json: { source_ref: sourceRef } });
+    const result = await request<Answer<'/api/catalog/album/{ref}/editions', 'post'>>('POST', `/api/catalog/album/${enc(ref)}/editions`, { json: { source_ref: sourceRef } });
     invalidateAlbumPages();
     return result;
   },
@@ -570,7 +570,7 @@ export const api = {
   // the catalog tracks on screen, top first: the Hub picks their files in the background (replaces the last list)
   /** these artists' pages are likely opened soon (of what plays now and next): the Hub puts them together beforehand */
   warmArtists: (refs: string[]) => request<void>('POST', '/api/catalog/artists/warm', { json: { refs } }),
-  listenPrefetch: (refs: string[]) => request<{ queued: number }>('POST', '/api/listen/prefetch', { json: { refs } }),
+  listenPrefetch: (refs: string[]) => request<Answer<'/api/listen/prefetch', 'post'>>('POST', '/api/listen/prefetch', { json: { refs } }),
 
   // downloads
   download: (body: DownloadIn, signal?: AbortSignal) => request<DownloadBatchOut>('POST', '/api/downloads', { json: body, signal }),
@@ -582,7 +582,7 @@ export const api = {
   downloadGroup: (group: string, status: string, limit: number, before?: number, signal?: AbortSignal) =>
     request<DownloadItemOut[]>('GET', withQuery('/api/downloads', { group, status, limit, before }), { signal }),
   downloadsOverview: (signal?: AbortSignal) => request<DownloadsOverviewOut>('GET', '/api/downloads/overview', { signal }),
-  retryDownloadGroup: (group: string) => request<{ queued: number }>('POST', '/api/downloads/retry-group', { json: { group } }),
+  retryDownloadGroup: (group: string) => request<Answer<'/api/downloads/retry-group', 'post'>>('POST', '/api/downloads/retry-group', { json: { group } }),
   downloadItem: (id: number, signal?: AbortSignal) =>
     request<DownloadItemOut>('GET', `/api/downloads/${id}`, { signal }),
   checkDownloadLink: (id: number, url: string) =>
@@ -595,8 +595,8 @@ export const api = {
     request<DownloadItemOut>('POST', `/api/downloads/items/${id}/retry`, { json: body }),
   cancel: (id: number) => request<DownloadItemOut>('POST', `/api/downloads/items/${id}/cancel`),
   clearDownloads: () => request<ClearOut>('POST', '/api/downloads/clear'),
-  removeDownloads: (ids: number[]) => request<{ removed: number }>('POST', '/api/downloads/remove', { json: { ids } }),
-  retryDownloads: (ids: number[]) => request<{ queued: number }>('POST', '/api/downloads/retry', { json: { ids } }),
+  removeDownloads: (ids: number[]) => request<Answer<'/api/downloads/remove', 'post'>>('POST', '/api/downloads/remove', { json: { ids } }),
+  retryDownloads: (ids: number[]) => request<Answer<'/api/downloads/retry', 'post'>>('POST', '/api/downloads/retry', { json: { ids } }),
 
   // library
   createAlbum: (body: AlbumCreateIn) => request<LibAlbumOut>('POST', '/api/library/albums', { json: body }),
@@ -660,9 +660,9 @@ export const api = {
   serviceProxy: (service: string, proxyId: number | null) => request<void>('PUT', `/api/admin/proxies/services/${enc(service)}`, { json: { proxy_id: proxyId } }),
   accountProxy: (connectionId: number, proxyId: number | null) => request<void>('PUT', `/api/admin/proxies/accounts/${connectionId}`, { json: { proxy_id: proxyId } }),
   outboundSummary: (hours: number, signal?: AbortSignal) => request<OutboundSummaryOut>('GET', withQuery('/api/admin/outbound/summary', { hours }), { signal }),
-  outboundRequests: (f: OutboundFilter, signal?: AbortSignal) => request<{ items: OutboundRequestOut[]; more: boolean }>('GET', withQuery('/api/admin/outbound/requests', { ...f, limit: 100 }), { signal }),
-  backupConnect: () => request<{ user_code: string; url: string; interval: number }>('POST', '/api/backup/connect'),
-  backupPoll: () => request<{ state: 'pending' | 'connected' | 'failed'; error: string | null; backup: BackupOut }>('POST', '/api/backup/connect/poll'),
+  outboundRequests: (f: OutboundFilter, signal?: AbortSignal) => request<Answer<'/api/admin/outbound/requests', 'get'>>('GET', withQuery('/api/admin/outbound/requests', { ...f, limit: 100 }), { signal }),
+  backupConnect: () => request<Answer<'/api/backup/connect', 'post'>>('POST', '/api/backup/connect'),
+  backupPoll: () => request<Answer<'/api/backup/connect/poll', 'post'>>('POST', '/api/backup/connect/poll'),
   backupDisconnect: () => request<BackupOut>('DELETE', '/api/backup/connect'),
   backupRun: () => request<BackupOut>('POST', '/api/backup/run'),
   /** «Наведение порядка»: the sections and what waits in each, the last look-through, the AI's month. */
@@ -676,9 +676,9 @@ export const api = {
     request<TidyTrustOut>('PUT', '/api/tidy/trust', { json: body }),
   /** the latest look-throughs and what each did by itself */
   tidyRuns: (signal?: AbortSignal) => request<TidyRunOut[]>('GET', '/api/tidy/runs', { signal }),
-  tidyRevertRun: (id: number) => request<{ reverted: number; failed: number }>('POST', `/api/tidy/runs/${id}/revert`),
+  tidyRevertRun: (id: number) => request<Answer<'/api/tidy/runs/{run_id}/revert', 'post'>>('POST', `/api/tidy/runs/${id}/revert`),
   listenStorage: (signal?: AbortSignal) =>
-    request<{ count: number; bytes: number; keep_days: number; limit_bytes: number }>('GET', '/api/listen/storage', { signal }),
+    request<Answer<'/api/listen/storage', 'get'>>('GET', '/api/listen/storage', { signal }),
   tidyMarks: (signal?: AbortSignal) => request<TidyProposalOut[]>('GET', '/api/tidy/marks', { signal }),
   tidyWaiting: (q: string, signal?: AbortSignal) => request<TidyWaitingOut[]>('GET', withQuery('/api/tidy/waiting', { q: q || undefined }), { signal }),
   tidyAlbumEvidence: (q: string, signal?: AbortSignal) =>
@@ -693,12 +693,12 @@ export const api = {
     return result;
   },
   tidyAcceptSure: (tab: TidyTab, fix: string | null) =>
-    request<{ accepted: number; failed: number }>('POST', '/api/tidy/accept-sure', { json: { tab, fix } }),
+    request<Answer<'/api/tidy/accept-sure', 'post'>>('POST', '/api/tidy/accept-sure', { json: { tab, fix } }),
   tidyScan: () => request<TidyOverviewOut>('POST', '/api/tidy/scan'),
   splitAlbums: (signal?: AbortSignal) => request<SplitAlbums[]>('GET', '/api/library/albums/split', { signal }),
   /** «Это разные альбомы» / and back: the group is (not) offered for joining. */
-  splitDismiss: (album_ids: number[]) => request<{ ok: boolean }>('POST', '/api/library/albums/split/dismiss', { json: { album_ids } }),
-  splitRestore: (album_ids: number[]) => request<{ ok: boolean }>('POST', '/api/library/albums/split/restore', { json: { album_ids } }),
+  splitDismiss: (album_ids: number[]) => request<Answer<'/api/library/albums/split/dismiss', 'post'>>('POST', '/api/library/albums/split/dismiss', { json: { album_ids } }),
+  splitRestore: (album_ids: number[]) => request<Answer<'/api/library/albums/split/restore', 'post'>>('POST', '/api/library/albums/split/restore', { json: { album_ids } }),
   patchTrack: (id: number, body: TrackPatchIn) =>
     request<LibTrackOut>('PATCH', `/api/library/tracks/${id}`, { json: body }),
   trackAlbum: (id: number, signal?: AbortSignal) =>
@@ -717,15 +717,15 @@ export const api = {
   /** The files of several tracks, deleted together (`dry`: only counted). `kept`: left alone — somebody else keeps
    * them; `others`, `mine`: of the deleted, the ones other listeners kept and the ones in one's own lists. */
   deleteTracks: (track_ids: number[], dry = false) =>
-    request<{ deleted: number; kept: number; others: number; mine: number }>('POST', '/api/library/tracks/delete', { json: { track_ids, dry } }),
+    request<Answer<'/api/library/tracks/delete', 'post'>>('POST', '/api/library/tracks/delete', { json: { track_ids, dry } }),
   /** What was changed of the track, the latest first. */
   trackEdits: (id: number) => request<TrackEditEntry[]>('GET', `/api/library/tracks/${id}/edits`),
   /** «Корзина»: the tracks deleted lately, and bringing one back. */
   trash: (signal?: AbortSignal) => request<TrashedOut[]>('GET', '/api/library/trash', { signal }),
-  trashRestore: (id: number) => request<{ ok: boolean; track_id: number }>('POST', `/api/library/trash/${id}/restore`),
+  trashRestore: (id: number) => request<Answer<'/api/library/trash/{trashed_id}/restore', 'post'>>('POST', `/api/library/trash/${id}/restore`),
   /** May the file be deleted (nobody else keeps the track), and which of the asker's playlists keep it. */
   trackKeeping: (id: number) =>
-    request<{ can_delete: boolean; others: number; has_file: boolean; mine: { id: string; name: string; liked: boolean }[] }>('GET', `/api/library/tracks/${id}/keeping`),
+    request<Answer<'/api/library/tracks/{track_id}/keeping', 'get'>>('GET', `/api/library/tracks/${id}/keeping`),
   /** A track's names and cover as they are, for the window that puts them right; a catalog song the Hub has not
    * met becomes a track by this. */
   trackEdit: (q: { track_id?: number; ref?: string; nd_song_id?: string }, signal?: AbortSignal) =>
@@ -793,7 +793,7 @@ export const api = {
   dislikes: (signal?: AbortSignal) => request<DislikeOut[]>('GET', '/api/dislikes', { signal }),
   dislike: (body: DislikeIn) => request<DislikeOut>('POST', '/api/dislikes', { json: body }),
   undislike: (q: { track_id?: number | null; ref?: string | null; nd_song_id?: string | null; artist_ref?: string | null }) =>
-    request<{ removed: number }>('DELETE', withQuery('/api/dislikes', q)),
+    request<Answer<'/api/dislikes', 'delete'>>('DELETE', withQuery('/api/dislikes', q)),
 
   // «Микс дня» and the taste onboarding
   /** «История»: the listens, the newest first; and taking one out. */
@@ -817,18 +817,18 @@ export const api = {
   namesakes: (signal?: AbortSignal) => request<NamesakeOut[]>('GET', '/api/catalog/namesakes', { signal }),
   /** «Это другой TAK»: these releases are not this artist's — for everyone on the server. */
   namesakesExclude: async (artist_ref: string, album_refs: string[]) => {
-    const r = await request<{ excluded: number; total: number }>('POST', '/api/catalog/namesakes', { json: { artist_ref, album_refs } });
+    const r = await request<Answer<'/api/catalog/namesakes', 'post'>>('POST', '/api/catalog/namesakes', { json: { artist_ref, album_refs } });
     invalidateCache('/api/catalog');
     return r;
   },
   /** They are the artist's after all (`album_refs` omitted: everything excluded of the artist). */
   namesakesRestore: async (artist_ref: string, album_refs?: string[]) => {
-    const r = await request<{ restored: number; total: number }>('POST', '/api/catalog/namesakes/restore', { json: { artist_ref, album_refs: album_refs ?? null } });
+    const r = await request<Answer<'/api/catalog/namesakes/restore', 'post'>>('POST', '/api/catalog/namesakes/restore', { json: { artist_ref, album_refs: album_refs ?? null } });
     invalidateCache('/api/catalog');
     return r;
   },
   /** The catalog's artist of this very name (`ref` null: nobody is called so). */
-  artistNamed: (name: string, signal?: AbortSignal) => request<{ ref: string | null }>('GET', `/api/catalog/artist-named?name=${enc(name)}`, { signal }),
+  artistNamed: (name: string, signal?: AbortSignal) => request<Answer<'/api/catalog/artist-named', 'get'>>('GET', `/api/catalog/artist-named?name=${enc(name)}`, { signal }),
   /** Every release of an artist with its tracks (the first asking of a long one takes seconds). */
   discography: (ref: string, signal: AbortSignal, onSources: (sources: SourceStatus[]) => void) =>
     progressRequest<DiscographyOut>(`/api/catalog/artist/${enc(ref)}/discography`, signal, {
@@ -853,7 +853,7 @@ export const api = {
     request<ForYouOut>('GET', withQuery(`/api/for-you/${encodeURIComponent(kind)}`, q), { signal }),
   mixToday: (signal?: AbortSignal) => request<MixTodayOut>('GET', '/api/mixes/today', { signal }),
   mixSettings: (body: MixSettingsIn) => request<MixSettingsOut>('PUT', '/api/mixes/settings', { json: body }),
-  rebuildMix: () => request<{ queued: boolean }>('POST', '/api/mixes/rebuild', { json: {} }),
+  rebuildMix: () => request<Answer<'/api/mixes/rebuild', 'post'>>('POST', '/api/mixes/rebuild', { json: {} }),
   tasteOnboarding: (q?: string, signal?: AbortSignal) =>
     request<TasteOnboardingOut>('GET', withQuery('/api/taste/onboarding', { q }), { signal }),
   tasteSimilar: (ref: string, signal?: AbortSignal) => request<CatalogArtist[]>('GET', withQuery('/api/taste/similar', { ref }), { signal }),
@@ -864,7 +864,7 @@ export const api = {
   smartStart: (body: SmartStartIn) => request<SmartOut>('POST', '/api/smart-shuffle/start', { json: body }),
   smartNext: (id: string, body: SmartNextIn) => request<SmartOut>('POST', `/api/smart-shuffle/${encodeURIComponent(id)}/next`, { json: body }),
   smartHide: (id: string, body: { ref?: string | null; nd_song_id?: string | null }) =>
-    request<{ ok: boolean }>('POST', `/api/smart-shuffle/${encodeURIComponent(id)}/hide`, { json: body }),
+    request<Answer<'/api/smart-shuffle/{session_id}/hide', 'post'>>('POST', `/api/smart-shuffle/${encodeURIComponent(id)}/hide`, { json: body }),
   smartAdd: (id: string, body: { ref?: string | null; nd_song_id?: string | null }) =>
     request<SmartAddOut>('POST', `/api/smart-shuffle/${encodeURIComponent(id)}/add`, { json: body }),
   waveStart: (body: WaveStartIn) => request<WaveOut>('POST', '/api/wave/start', { json: body }),
@@ -884,13 +884,13 @@ export const api = {
   commitUploads: (payload: UploadCommitIn, signal?: AbortSignal) =>
     request<UploadCommitOut>('POST', '/api/uploads/commit', { json: payload, signal }),
   /** What the catalog's picture of an uploaded file's record is: its size in pixels, its kind, its weight. */
-  uploadCatalogCover: (id: number) => request<CoverInfo>('GET', `/api/uploads/${id}/catalog-cover`),
+  uploadCatalogCover: (id: number) => request<CoverInfo | null>('GET', `/api/uploads/${id}/catalog-cover`),
   /** Half a minute of the catalog's record an uploaded file was told to be: where it is heard from. */
-  uploadPreview: (id: number) => request<{ url: string }>('GET', `/api/uploads/${id}/preview`),
+  uploadPreview: (id: number) => request<Answer<'/api/uploads/{upload_id}/preview', 'get'>>('GET', `/api/uploads/${id}/preview`),
   /** «Качество звука»: the weak files looked for anew, and how many nothing was looked for yet. */
   quality: (signal?: AbortSignal) => request<QualityOut>('GET', '/api/quality', { signal }),
   /** Look for a better file of these tracks (none: of every weak file one looks after). */
-  qualityStart: (track_ids?: number[]) => request<{ queued: number }>('POST', '/api/quality/start', { json: { track_ids: track_ids ?? null } }),
+  qualityStart: (track_ids?: number[]) => request<Answer<'/api/quality/start', 'post'>>('POST', '/api/quality/start', { json: { track_ids: track_ids ?? null } }),
   /** `file`: «is it that record?» answered yes *and* the file found is to take the place of the track's own */
   qualityAccept: (id: number, file?: boolean) => request<OkOut>('POST', withQuery(`/api/quality/${id}/accept`, { file: file || undefined })),
   qualityDecline: (id: number) => request<OkOut>('POST', `/api/quality/${id}/decline`),
@@ -899,7 +899,7 @@ export const api = {
   /** A track of the library and the file it plays from («Найти другой файл»). */
   trackFile: (id: number, signal?: AbortSignal) => request<FindFileTrackOut>('GET', `/api/quality/track/${id}`, { signal }),
   resolveFilePickerTrack: (ref: string, signal?: AbortSignal) =>
-    request<{ track_id: number }>('POST', '/api/quality/track/resolve', { json: { ref }, signal }),
+    request<Answer<'/api/quality/track/resolve', 'post'>>('POST', '/api/quality/track/resolve', { json: { ref }, signal }),
   filePrepare: (id: number, pick: { ref?: string; url?: string }, signal?: AbortSignal) =>
     request<PickOut>('POST', `/api/quality/track/${id}/prepare`, { json: pick, signal }),
   fileUpload: (id: number, file: File, progress: (fraction: number) => void, signal?: AbortSignal) => {
@@ -922,7 +922,7 @@ export const api = {
   createPlaylist: (name: string) => request<PlaylistOut>('POST', '/api/playlists', { json: { name } }),
   addToPlaylist: (id: string, body: PlaylistAddIn) =>
     request<OkOut>('POST', `/api/playlists/${enc(id)}/add`, { json: body }),
-  playlistMembers: (signal?: AbortSignal) => request<{ track_ids: number[] }>('GET', '/api/playlists/members', { signal }),
+  playlistMembers: (signal?: AbortSignal) => request<Answer<'/api/playlists/members', 'get'>>('GET', '/api/playlists/members', { signal }),
   /** `track`, `tracks` here and below: the Hub's ids of tracks, as the pages keep them (`lib/tags.ts` `tagKey`) */
   playlistsOfTrack: (track: string, signal?: AbortSignal) => request<PlaylistOfSongOut[]>('GET', withQuery('/api/playlists/of-track', { track_id: track }), { signal }),
   playlistMembership: (body: { track: string; add: string[]; remove: string[] }) => request<PlaylistOfSongOut[]>('POST', '/api/playlists/membership', { json: { track_id: Number(body.track), add: body.add, remove: body.remove } }),
@@ -962,7 +962,7 @@ export const api = {
   telegramChats: () => request<TelegramChat[]>('GET', '/api/telegram/chats'),
   telegramChatsRefresh: () => request<TelegramChat[]>('POST', '/api/telegram/chats/refresh'),
   telegramSend: (body: { nd_song_id?: string | null; ref?: string | null; with_lyrics?: boolean | null; chat?: number | null; with_link?: boolean; anonymous?: boolean }) =>
-    request<{ ok: boolean; title: string; version_label?: string | null; light: boolean; lyrics: boolean }>('POST', '/api/telegram/send', { json: body }),
+    request<Answer<'/api/telegram/send', 'post'>>('POST', '/api/telegram/send', { json: body }),
   // tags of tracks (lib/tags.ts)
   tags: () => request<TagsData>('GET', '/api/tags'),
   tagGenreSources: () => request<GenreSourcesData>('GET', '/api/tags/genre-sources'),
@@ -981,21 +981,21 @@ export const api = {
   // ListenBrainz
   listenbrainz: (signal?: AbortSignal) => request<ListenBrainzOut>('GET', '/api/listenbrainz', { signal }),
   listenbrainzConnect: (token: string) => request<ListenBrainzOut>('POST', '/api/listenbrainz/connect', { json: { token } }),
-  listenbrainzSend: (again: boolean) => request<ListenBrainzOut>('POST', withQuery('/api/listenbrainz/send', { again: again || undefined })),
+  listenbrainzSend: (again: boolean) => request<ListenBrainzSentOut>('POST', withQuery('/api/listenbrainz/send', { again: again || undefined })),
   integrations: (signal?: AbortSignal) => request<IntegrationsOut>('GET', '/api/integrations', { signal }),
   integrationConnect: (provider: 'spotify' | 'yandex', shared: boolean) => request<IntegrationGrant>('POST', `/api/integrations/${provider}/connect`, { json: { shared } }),
   /** The sign-in to Spotify finished on a phone: the address the browser was sent to after it (127.0.0.1…), pasted. */
-  spotifyFinish: (url: string) => request<{ stage: string }>('POST', '/api/integrations/spotify/finish', { json: { url } }),
-  integrationPoll: (ticket: string, signal?: AbortSignal) => request<{ stage: string }>('POST', '/api/integrations/auth/poll', { json: { ticket }, signal }),
+  spotifyFinish: (url: string) => request<Answer<'/api/integrations/spotify/finish', 'post'>>('POST', '/api/integrations/spotify/finish', { json: { url } }),
+  integrationPoll: (ticket: string, signal?: AbortSignal) => request<Answer<'/api/integrations/auth/poll', 'post'>>('POST', '/api/integrations/auth/poll', { json: { ticket }, signal }),
   integrationAccess: (id: number, shared: boolean) => request<IntegrationConnection>('PATCH', `/api/integrations/${id}`, { json: { shared } }),
-  integrationDisconnect: (id: number) => request<{ ok: boolean }>('DELETE', `/api/integrations/${id}`),
-  integrationCheck: (id: number, playlist: string) => request<{ connection: IntegrationConnection; playlist?: string; liked_read?: number; playlist_error?: string }>('POST', `/api/integrations/${id}/check`, { json: { playlist } }),
+  integrationDisconnect: (id: number) => request<Answer<'/api/integrations/{connection_id}', 'delete'>>('DELETE', `/api/integrations/${id}`),
+  integrationCheck: (id: number, playlist: string) => request<Answer<'/api/integrations/{connection_id}/check', 'post'>>('POST', `/api/integrations/${id}/check`, { json: { playlist } }),
   lastfmConnect: (key: string) => request<IntegrationConnection>('POST', '/api/integrations/lastfm', { json: { key } }),
   // «Открытия недели»
   discoveriesBuild: () => request<OkOut>('POST', '/api/discoveries/build'),
   // «Релизы» (lib/releases.ts)
   releases: (signal?: AbortSignal) => request<ReleasesOut>('GET', '/api/releases', { signal }),
-  releasesCount: () => request<{ unseen: number; artists: number }>('GET', '/api/releases/count'),
+  releasesCount: () => request<Answer<'/api/releases/count', 'get'>>('GET', '/api/releases/count'),
   releasesSeen: () => request<OkOut>('POST', '/api/releases/seen'),
   // «Статистика» (lib/stats.ts)
   stats: (q: { period: StatsPeriod; by: StatsBy; limit: number }, signal?: AbortSignal) => request<StatsOut>('GET', withQuery('/api/stats', { ...q, tz: timeZone() }), { signal }),
@@ -1009,11 +1009,11 @@ export const api = {
   statsForget: () => request<OkOut>('DELETE', '/api/stats/import'),
   // a track on music services («Поделиться ссылкой»)
   links: (q: { nd_song_id?: string | null; ref?: string | null }) =>
-    request<{ links: { service: string; title: string; url: string }[]; homemusic?: string | null }>(
+    request<Answer<'/api/links', 'get'>>(
       'GET', withQuery('/api/links', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined })),
   /** a «HomeMusic» link opened here: the library's track, the catalog's, or the words to search by */
   openLink: (q: { dz?: string | null; isrc?: string | null; sp?: string | null; a?: string | null; t?: string | null; url?: string | null }, signal?: AbortSignal) =>
-    request<{ nd_song_id?: string | null; ref?: string | null; album_ref?: string | null; title?: string | null; artist?: string | null; query?: string | null; artist_ref?: string | null; playlist_id?: string | null }>(
+    request<Answer<'/api/links/open', 'get'>>(
       'GET', withQuery('/api/links/open', { dz: q.dz ?? undefined, isrc: q.isrc ?? undefined, sp: q.sp ?? undefined, a: q.a ?? undefined, t: q.t ?? undefined, url: q.url ?? undefined }), { signal }),
   spotifyTrack: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
     cachedGet<{ spotify_plays?: number | null; spotify_id?: string | null }>(
@@ -1024,7 +1024,7 @@ export const api = {
   lyrics: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
     request<LyricsOut>('GET', withQuery('/api/lyrics', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), { signal }),
   lyricsSearch: (q: string) =>
-    request<{ track_id: number; nd_song_id?: string | null; ref?: string | null; line: string }[]>('GET', withQuery('/api/lyrics/search', { q })),
+    request<Answer<'/api/lyrics/search', 'get'>>('GET', withQuery('/api/lyrics/search', { q })),
   lyricsVariants: (track_id: number) => request<LyricsVariant[]>('GET', withQuery('/api/lyrics/variants', { track_id })),
   // the lyrics in another language (lib/lyrics.ts): made on the first ask, then from the Hub's database
   lyricsTranslation: (track_id: number, lang: string, skip: readonly string[] = [], force = false, variant_id?: number | null) =>
@@ -1035,9 +1035,9 @@ export const api = {
     request<LyricsTranslation>('PUT', '/api/lyrics/translation/line', { json: { track_id, lang, index, text, variant_id } }),
   lyricsTranslators: (signal?: AbortSignal) => request<LyricsTranslators>('GET', '/api/lyrics/translators', { signal }),
   lyricsSaveTranslators: (providers: { id: string; on: boolean }[]) => request<LyricsTranslators>('PUT', '/api/lyrics/translators', { json: { providers } }),
-  lyricsSources: () => request<{ id: string; title: string }[]>('GET', '/api/lyrics/sources'),
+  lyricsSources: () => request<Answer<'/api/lyrics/sources', 'get'>>('GET', '/api/lyrics/sources'),
   lyricsProbe: (track_id: number, source: string, refresh = false) =>
-    request<{ source: string; source_title: string; status: 'found' | 'none' | 'timeout' | 'error'; seconds: number; kind?: LyricsOut['kind'] | null; preview?: string | null; variant_id?: number | null; cached?: boolean }>(
+    request<Answer<'/api/lyrics/probe', 'get'>>(
       'GET', withQuery('/api/lyrics/probe', { track_id, source, refresh: refresh || undefined })),
   lyricsReset: (track_id: number) => request<LyricsOut>('POST', '/api/lyrics/reset', { json: { track_id } }),
   lyricsChoose: (track_id: number, variant_id: number | null) => request<LyricsOut>('POST', '/api/lyrics/choose', { json: { track_id, variant_id } }),
@@ -1047,7 +1047,7 @@ export const api = {
     request<LyricsSettings>('PUT', '/api/lyrics/settings', { json: body }),
   lyricsScan: () => request<LyricsSettings>('POST', '/api/lyrics/scan'),
   imports: (signal?: AbortSignal) => request<ImportOut[]>('GET', '/api/imports', { signal }),
-  importAccounts: (source: ImportSource, signal?: AbortSignal) => request<{ id: number; account: string | null }[]>('GET', `/api/imports/accounts/${source}`, { signal }),
+  importAccounts: (source: ImportSource, signal?: AbortSignal) => request<Answer<'/api/imports/accounts/{source}', 'get'>>('GET', `/api/imports/accounts/${source}`, { signal }),
   disconnectVk: (id: number) => request<OkOut>('DELETE', `/api/imports/accounts/${id}`),
   createImport: (body: ImportIn) => request<ImportOut>('POST', '/api/imports', { json: body }),
   /** What VK asked for at the sign-in: the code it sent, or what its captcha page answered with. */

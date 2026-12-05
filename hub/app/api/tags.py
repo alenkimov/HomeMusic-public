@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
@@ -12,10 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import tags
+from app.api.schemas import OkOut
 from app.auth import current_user
 from app.db import get_session
 from app.made import Made
-from app.models import TagSelection, User
+from app.models import TagGroup, TagMark, TagSelection, User
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/tags", tags=["tags"])
@@ -23,14 +23,20 @@ router = APIRouter(prefix="/api/tags", tags=["tags"])
 
 class TagOut(Schema):
     id: int
-    group: str  # lang / genre / own
+    group: TagGroup
     name: str
     code: str | None = None  # of a language («ja»), «instrumental»
     count: int = 0  # library tracks that have it
 
 
+class TagGroupOut(Schema):
+    id: TagGroup
+    title: str
+    tags: list[TagOut]
+
+
 class TagsOut(Schema):
-    groups: list[dict[str, Any]]  # {id, title, tags: [TagOut]}
+    groups: list[TagGroupOut]  # written as `tags.catalog` makes them
     map: dict[int, list[int]]  # track (the Hub's id) -> its tags
 
 
@@ -168,7 +174,7 @@ async def delete(tag_id: int, user: User = Depends(current_user),
 class SelectionIn(Schema):
     name: str = Field(min_length=1, max_length=128)
     scope: str = Field(pattern=r"^(liked|library|playlist:.{1,64})$")
-    filter: dict[str, str]  # tag id / "untagged" -> yes / no
+    filter: dict[str, TagMark]  # tag id / "untagged" -> its mark
 
 
 class SelectionOut(SelectionIn):
@@ -179,8 +185,8 @@ def _selection(row: TagSelection) -> SelectionOut:
     return SelectionOut(id=row.id, name=row.name, scope=row.scope, filter=dict(row.filter_json or {}))
 
 
-def _filter(value: dict[str, str]) -> dict[str, str]:
-    out = {k: v for k, v in value.items() if v in ("yes", "no") and (k == "untagged" or k.isdigit())}
+def _filter(value: dict[str, TagMark]) -> dict[str, TagMark]:
+    out = {k: v for k, v in value.items() if k == "untagged" or k.isdigit()}
     if not out:
         raise HTTPException(400, "В подборке должен быть хотя бы один тег")
     return out
@@ -219,7 +225,7 @@ async def save_selection(selection_id: int, body: SelectionIn, user: User = Depe
 
 @router.delete("/selections/{selection_id}")
 async def delete_selection(selection_id: int, user: User = Depends(current_user),
-                           s: AsyncSession = Depends(get_session, scope="function")):
+                           s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     await s.delete(await _own_selection(s, user, selection_id))
     await s.commit()
-    return {"ok": True}
+    return OkOut()

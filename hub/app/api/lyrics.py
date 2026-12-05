@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
@@ -14,36 +14,51 @@ from app.db import get_session
 from app.jobs.queue import notify
 from app.lyrics import archive, service, translate, translations
 from app.lyrics.providers import TITLES
-from app.models import Lyrics, LyricsVariant, Track, User
+from app.lyrics.reading import Reading
+from app.models import Lyrics, LyricsKind, LyricsVariant, Track, User
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/lyrics", tags=["lyrics"])
 
 
+class LyricsWord(Schema):
+    t: int  # ms from the start of the track
+    text: str
+
+
+class LyricsLine(Schema):
+    t: int
+    text: str
+    end: int | None = None
+    words: list[LyricsWord] | None = None  # only where the source times the parts of the line
+
+
 class LyricsOut(Schema):
     track_id: int | None = None  # None: the track is not in the Hub's library (no lyrics for it)
     variant_id: int | None = None
-    kind: str = "none"  # word / synced / plain / none
+    kind: LyricsKind = "none"
     source: str | None = None
     source_title: str | None = None
-    lines: list[dict[str, Any]] | None = None
+    lines: list[LyricsLine] | None = None
     plain: str | None = None
     offset_ms: int = 0
     pinned: bool = False
-    # how the text is read (app/lyrics/reading.py), for a Japanese, Chinese or Korean one: `{"lang", "lines":
-    # [Latin letters, line for line with `lines` or with the lines of `plain`], "ruby"?: [[[piece, kana or null]…]…]}`
-    reading: dict[str, Any] | None = None
+    reading: Reading | None = None  # how the text is read, for a Japanese, Chinese or Korean one
 
 
-class CandidateOut(Schema):
+class _LyricsText(Schema):
     source: str
     source_title: str
-    kind: str
+    kind: LyricsKind
     preview: str
-    variant_id: int | None = None
 
 
-class VariantOut(CandidateOut):
+class CandidateOut(_LyricsText):
+    variant_id: int | None = None  # a saved variant it is
+
+
+class VariantOut(_LyricsText):
+    variant_id: int
     date: str
     parent_id: int | None = None
     coverage: dict[str, int] | None = None
@@ -78,8 +93,21 @@ class SettingsIn(Schema):
     on_add: bool = True
 
 
+class SourceSwitchOut(Schema):
+    """A source of lyrics or a translator, and whether it is asked."""
+
+    id: str
+    title: str
+    on: bool
+
+
+class LangOut(Schema):
+    code: str
+    title: str
+
+
 class SettingsOut(Schema):
-    sources: list[dict[str, Any]]  # {id, title, on}
+    sources: list[SourceSwitchOut]  # in the order they are asked
     retry_days: int
     on_add: bool
     stats: dict[str, int]
@@ -158,9 +186,9 @@ class SourceOut(Schema):
 class ProbeOut(Schema):
     source: str
     source_title: str
-    status: str  # found / none / timeout / error
+    status: Literal["found", "none", "timeout", "error"]
     seconds: float
-    kind: str | None = None
+    kind: LyricsKind | None = None
     preview: str | None = None
     variant_id: int | None = None
     cached: bool = False
@@ -261,8 +289,8 @@ class TranslationLineIn(Schema):
 
 
 class TranslatorsOut(Schema):
-    providers: list[dict[str, Any]]  # {id, title, on}, in the order they are tried
-    langs: list[dict[str, str]]  # {code, title}
+    providers: list[SourceSwitchOut]  # in the order they are tried
+    langs: list[LangOut]
     llm: bool  # the Hub's LLM is set up
 
 
@@ -331,8 +359,8 @@ async def _translators_out(s: AsyncSession) -> TranslatorsOut:
     from app.ai.llm import configured
 
     v = await translations.get_settings(s)
-    return TranslatorsOut(providers=[{**x, "title": translate.TITLES[x["id"]]} for x in v["providers"]],
-                          langs=[{"code": code, "title": names[0]} for code, names in translate.LANGS.items()],
+    return TranslatorsOut(providers=[SourceSwitchOut(**x, title=translate.TITLES[x["id"]]) for x in v["providers"]],
+                          langs=[LangOut(code=code, title=names[0]) for code, names in translate.LANGS.items()],
                           llm=configured())
 
 
@@ -351,7 +379,7 @@ async def save_translators(body: TranslatorsIn, user: User = Depends(admin_user)
 
 async def _settings_out(s: AsyncSession) -> SettingsOut:
     v = await service.get_settings_row(s)
-    return SettingsOut(sources=[{**x, "title": TITLES[x["id"]]} for x in v["sources"]], retry_days=v["retry_days"],
+    return SettingsOut(sources=[SourceSwitchOut(**x, title=TITLES[x["id"]]) for x in v["sources"]], retry_days=v["retry_days"],
                        on_add=v["on_add"], stats=await service.stats(s))
 
 

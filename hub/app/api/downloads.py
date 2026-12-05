@@ -21,6 +21,8 @@ from app.api.schemas import (
     DownloadLinkIn,
     DownloadsOverviewOut,
     DownloadTrackIn,
+    QueuedOut,
+    RemovedOut,
     RetryIn,
 )
 from app.auth import current_user
@@ -453,7 +455,7 @@ async def _own_items(s: AsyncSession, user: User, ids: list[int]) -> list[Downlo
 
 @router.post("/remove")
 async def remove(body: DownloadIdsIn, user: User = Depends(current_user),
-                 s: AsyncSession = Depends(get_session, scope="function")):
+                 s: AsyncSession = Depends(get_session, scope="function")) -> RemovedOut:
     """«Убрать»: the downloads leave the list. One that is not finished is cancelled first — it will not be
     downloaded, and a playlist that waited for it goes on without it; a finished one's track stays in the library.
     The rows are kept: a playlist's order, an import and a mix lean on them."""
@@ -465,12 +467,12 @@ async def remove(body: DownloadIdsIn, user: User = Depends(current_user),
     await s.commit()
     for item in items:
         bus.publish(user.id, "download", item_out(item).model_dump(mode="json"))
-    return {"removed": len(items)}
+    return RemovedOut(removed=len(items))
 
 
 @router.post("/retry")
 async def retry_many(body: DownloadIdsIn, user: User = Depends(current_user),
-                     s: AsyncSession = Depends(get_session, scope="function")):
+                     s: AsyncSession = Depends(get_session, scope="function")) -> QueuedOut:
     """«Повторить» for several downloads at once: each is looked for again, as with its own ↻."""
     items = [x for x in await _own_items(s, user, body.ids) if x.status in RETRIABLE]
     owned = 0
@@ -488,25 +490,25 @@ async def retry_many(body: DownloadIdsIn, user: User = Depends(current_user),
     notify()
     for item in items:
         bus.publish(user.id, "download", item_out(item).model_dump(mode="json"))
-    return {"queued": len(items) - owned}
+    return QueuedOut(queued=len(items) - owned)
 
 
 @router.post("/retry-group")
 async def retry_group(body: DownloadGroupIn, user: User = Depends(current_user),
-                      s: AsyncSession = Depends(get_session, scope="function")):
+                      s: AsyncSession = Depends(get_session, scope="function")) -> QueuedOut:
     """«Повторить все» of a group: each of its downloads that failed or waits for a file is looked for again."""
     ids = list((await s.execute(select(DownloadItem.id).where(
         DownloadItem.user_id == user.id, DownloadItem.hidden.is_(False), DownloadItem.status.in_(RETRIABLE[:2]),
         _group_where(body.group)))).scalars())
     if not ids:
-        return {"queued": 0}
+        return QueuedOut(queued=0)
     return await retry_many(DownloadIdsIn(ids=ids[:5000]), user, s)
 
 
 @router.post("/clear")
-async def clear(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def clear(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> RemovedOut:
     """The finished and the cancelled ones leave the list (the tracks stay in the library)."""
     res = await s.execute(update(DownloadItem).where(
         DownloadItem.user_id == user.id, DownloadItem.hidden.is_(False),
         DownloadItem.status.in_(("done", "cancelled"))).values(hidden=True))
-    return {"removed": res.rowcount or 0}
+    return RemovedOut(removed=res.rowcount or 0)

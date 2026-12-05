@@ -118,7 +118,7 @@ def accel_path(request: Request, path: Path) -> str | None:
     return None
 
 
-@router.get("/stream")
+@router.get("/stream", response_class=Response)
 async def stream(ref: str, request: Request, q: str | None = None, cant: str | None = None, can: str | None = None,
                  user: User = Depends(current_user)):
     """Audio of the chosen file (Range → 206): the library file, the server copy of the picked file (read while

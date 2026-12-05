@@ -14,13 +14,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import playlists
 from app.api.schemas import (
     NdSongOut,
+    OkOut,
     PlaylistAddIn,
     PlaylistCreateIn,
     PlaylistMembershipIn,
     PlaylistMembershipManyIn,
     PlaylistOfSongOut,
     PlaylistOfSongsOut,
-    PlaylistOut, PlaylistOwnerOut,
+    PlaylistOut,
+    PlaylistOwnerOut,
     PlaylistPageOut,
     PlaylistRemoveIn,
     PlaylistRenameIn,
@@ -32,6 +34,7 @@ from app.events import bus
 from app.jobs.queue import notify
 from app.models import Playlist, PlaylistCover, Track, User
 from app.playlists_mirror import MIX, drop_mirror, enqueue_mirror
+from app.schema import Schema
 from app.tags import known_tracks
 
 router = APIRouter(prefix="/api/playlists", tags=["playlists"])
@@ -131,12 +134,16 @@ async def of_track(track_id: int, user: User = Depends(current_user),
     return [PlaylistOfSongOut(**o.model_dump(), has=p.id in has) for p, o in zip(rows, await _outs(s, rows), strict=True)]
 
 
+class MembersOut(Schema):
+    track_ids: list[int]
+
+
 @router.get("/members")
-async def members(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def members(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> MembersOut:
     """The tracks that are in some playlist of the user's — what the «+ / ✓» of a track row goes by. «Микс дня» is
     not counted: the Hub fills it, the user did not put the tracks there."""
     _liked, listed = await playlists.kept(s, user.id)
-    return {"track_ids": sorted(listed)}
+    return MembersOut(track_ids=sorted(listed))
 
 
 async def _set_membership(s: AsyncSession, user: User, track_ids: list[int], add: list[str], remove: list[str]) -> None:
@@ -197,16 +204,21 @@ async def create_playlist(body: PlaylistCreateIn, user: User = Depends(current_u
     return await _out(s, p)
 
 
+class AddedOut(Schema):
+    ok: bool = True
+    added: int  # tracks that were not in it yet
+
+
 @router.post("/{playlist_id}/add")
 async def add(playlist_id: str, body: PlaylistAddIn, user: User = Depends(current_user),
-              s: AsyncSession = Depends(get_session, scope="function")):
+              s: AsyncSession = Depends(get_session, scope="function")) -> AddedOut:
     p = await _own(s, user, playlist_id, change=True)
     ids = await known_tracks(s, body.track_ids)
     if not ids:
         raise HTTPException(400, "Хаб не знает эти треки")
     added = await playlists.add(s, p, ids)
     await _changed(s, p)
-    return {"ok": True, "added": len(added)}
+    return AddedOut(added=len(added))
 
 
 @router.get("/{playlist_id}", response_model=PlaylistPageOut)
@@ -230,24 +242,24 @@ async def get_playlist(playlist_id: str, request: Request, user: User = Depends(
 
 @router.post("/{playlist_id}/remove")
 async def remove(playlist_id: str, body: PlaylistRemoveIn, user: User = Depends(current_user),
-                 s: AsyncSession = Depends(get_session, scope="function")):
+                 s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Takes these tracks out (a playlist holds a track once: the track is its place)."""
     p = await _own(s, user, playlist_id, change=True)
     await playlists.remove_tracks(s, p, body.track_ids)
     await _changed(s, p)
-    return {"ok": True}
+    return OkOut()
 
 
 @router.delete("/{playlist_id}")
 async def delete(playlist_id: str, user: User = Depends(current_user),
-                 s: AsyncSession = Depends(get_session, scope="function")):
+                 s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     p = await _own(s, user, playlist_id, change=True)
     nd_id, gone = p.nd_playlist_id, p.id
     await s.delete(p)  # its places and its picture go with it
     await s.commit()
     _say(user.id, gone)
     await drop_mirror(user, nd_id)
-    return {"ok": True}
+    return OkOut()
 
 
 @router.put("/{playlist_id}", response_model=PlaylistOut)
@@ -311,7 +323,7 @@ async def drop_cover(playlist_id: str, user: User = Depends(current_user),
     return await _out(s, p)
 
 
-@router.get("/{playlist_id}/cover")
+@router.get("/{playlist_id}/cover", response_class=Response)
 async def get_cover(playlist_id: str, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
     p = await _own(s, user, playlist_id)

@@ -6,7 +6,7 @@ import logging
 import re
 from datetime import datetime, timedelta
 from secrets import token_urlsafe
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -16,6 +16,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import integrations, security
+from app.api.schemas import OkOut
 from app.auth import admin_user, current_user
 from app.catalog import spotify_session
 from app.catalog.spotify import resource
@@ -25,7 +26,7 @@ from app.db import get_session
 from app.imports.sources import yandex
 from app.imports.sources.base import AuthPending, SourceError
 from app.mixes.sources import SourceDown, _lastfm
-from app.models import IntegrationAuthAttempt, IntegrationConnection, User, utcnow
+from app.models import AuthStage, IntegrationAuthAttempt, IntegrationConnection, IntegrationProvider, User, utcnow
 from app.schema import Schema
 from app.services import svc
 
@@ -50,9 +51,9 @@ class CheckIn(Schema):
     playlist: str = Field(default="", max_length=512)
 
 
-class ConnectionOut(Schema):
+class IntegrationConnectionOut(Schema):
     id: int
-    provider: str
+    provider: IntegrationProvider
     owner: str | None
     account: str | None
     plan: str | None
@@ -63,28 +64,28 @@ class ConnectionOut(Schema):
     checked_at: datetime | None
 
 
-class BuiltInOut(Schema):
+class BuiltInIntegrationOut(Schema):
     service: str
     available: bool
 
 
-class ConnectionsOut(Schema):
-    connections: list[ConnectionOut]
-    catalogs: list[BuiltInOut]
-    sources: list[BuiltInOut]
+class IntegrationsOut(Schema):
+    connections: list[IntegrationConnectionOut]
+    catalogs: list[BuiltInIntegrationOut]
+    sources: list[BuiltInIntegrationOut]
 
 
-def _out(row: IntegrationConnection, user: User, name: str | None = None) -> ConnectionOut:
+def _out(row: IntegrationConnection, user: User, name: str | None = None) -> IntegrationConnectionOut:
     mine = row.owner_user_id == user.id
     manageable = mine or (row.provider == "lastfm" and user.is_admin)
-    return ConnectionOut(
+    return IntegrationConnectionOut(
         id=row.id, provider=row.provider, owner=name or (user.nd_username if mine else None),
         account=row.account if mine else None, plan=row.plan, shared=row.shared,
         can_manage=manageable, state=row.state, connected_at=row.connected_at, checked_at=row.checked_at,
     )
 
 
-@router.get("", response_model=ConnectionsOut)
+@router.get("", response_model=IntegrationsOut)
 async def list_connections(user: User = Depends(current_user),
                            s: AsyncSession = Depends(get_session, scope="function")):
     row = IntegrationConnection
@@ -94,13 +95,13 @@ async def list_connections(user: User = Depends(current_user),
                or_(row.owner_user_id == user.id, row.shared.is_(True)))
         .order_by(row.provider, row.connected_at.desc(), row.id.desc())
     )).all()
-    catalogs = [BuiltInOut(service=key, available=client is not None) for key, client in (
+    catalogs = [BuiltInIntegrationOut(service=key, available=client is not None) for key, client in (
         ("deezer", svc.deezer), ("spotify", svc.spotify), ("yandex", svc.yandex), ("musicbrainz", svc.musicbrainz),
     )]
-    sources = [BuiltInOut(service=key, available=name in svc.providers) for key, name in (
+    sources = [BuiltInIntegrationOut(service=key, available=name in svc.providers) for key, name in (
         ("hitmoz", "hitmoz"), ("hitmos_fm", "hitmos_fm"), ("youtube", "ytdlp"), ("soundcloud", "soundcloud"),
     )]
-    return ConnectionsOut(connections=[_out(entry, user, owner) for entry, owner in connections],
+    return IntegrationsOut(connections=[_out(entry, user, owner) for entry, owner in connections],
                           catalogs=catalogs, sources=sources)
 
 
@@ -113,7 +114,7 @@ async def _editable(s: AsyncSession, user: User, connection_id: int) -> Integrat
     raise HTTPException(404, "Подключение не найдено")
 
 
-@router.patch("/{connection_id:int}", response_model=ConnectionOut)
+@router.patch("/{connection_id:int}", response_model=IntegrationConnectionOut)
 async def change_access(connection_id: int, body: IntegrationConnectIn, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")):
     row = await _editable(s, user, connection_id)
@@ -129,13 +130,13 @@ async def change_access(connection_id: int, body: IntegrationConnectIn, user: Us
 
 @router.delete("/{connection_id:int}")
 async def disconnect(connection_id: int, user: User = Depends(current_user),
-                     s: AsyncSession = Depends(get_session, scope="function")):
+                     s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     row = await _editable(s, user, connection_id)
     await integrations.remove(s, row)
-    return {"ok": True}
+    return OkOut()
 
 
-@router.post("/lastfm", response_model=ConnectionOut)
+@router.post("/lastfm", response_model=IntegrationConnectionOut)
 async def connect_lastfm(body: KeyIn, user: User = Depends(admin_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
     key = body.key.get_secret_value().strip()
@@ -149,9 +150,26 @@ async def connect_lastfm(body: KeyIn, user: User = Depends(admin_user),
     return _out(row, user)
 
 
+class IntegrationGrantOut(Schema):
+    """A sign-in started: the ticket it is asked about by. Yandex: `user_code` is entered at `verification_url`;
+    Spotify: the browser goes to `authorization_url`."""
+
+    ticket: str
+    expires_at: datetime
+    interval: int  # seconds between two asks
+    user_code: str | None
+    verification_url: str | None
+    authorization_url: str | None
+
+
+class AuthStageOut(Schema):
+    stage: AuthStage
+
+
 @router.post("/{provider}/connect")
 async def start_auth(provider: Literal["spotify", "yandex"], body: IntegrationConnectIn,
-                     user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+                     user: User = Depends(current_user),
+                     s: AsyncSession = Depends(get_session, scope="function")) -> IntegrationGrantOut:
     payload: dict = {}
     seconds = 300
     ticket, digest = security.new_token()
@@ -182,9 +200,9 @@ async def start_auth(provider: Literal["spotify", "yandex"], body: IntegrationCo
         expires_at=now + timedelta(seconds=seconds), next_poll_at=now + timedelta(seconds=payload.get("interval", 0)),
         payload=payload)
     s.add(attempt)
-    return {"ticket": ticket, "expires_at": attempt.expires_at, "interval": payload.get("interval", 3),
-            "user_code": payload.get("user_code"), "verification_url": payload.get("url"),
-            "authorization_url": authorization_url}
+    return IntegrationGrantOut(ticket=ticket, expires_at=attempt.expires_at, interval=payload.get("interval", 3),
+                               user_code=payload.get("user_code"), verification_url=payload.get("url"),
+                               authorization_url=authorization_url)
 
 
 async def _auth(s: AsyncSession, ticket: str, *, owner_id: int | None = None,
@@ -222,12 +240,12 @@ async def _yandex_identity(token: str) -> tuple[str, str | None, str | None]:
 
 @router.post("/auth/poll")
 async def poll_auth(body: TicketIn, user: User = Depends(current_user),
-                    s: AsyncSession = Depends(get_session, scope="function")):
+                    s: AsyncSession = Depends(get_session, scope="function")) -> AuthStageOut:
     row = await _auth(s, body.ticket, owner_id=user.id)
     if row.provider == "spotify" or row.stage != "waiting" or (row.next_poll_at and row.next_poll_at > utcnow()):
-        return {"stage": row.stage}
+        return AuthStageOut(stage=row.stage)
     if not await _advance(s, row, "waiting", "validating"):
-        return {"stage": "validating"}
+        return AuthStageOut(stage="validating")
     pending = None
     try:
         token = await yandex.device_poll(security.decrypt(row.payload["device_code"]))
@@ -237,7 +255,7 @@ async def poll_auth(body: TicketIn, user: User = Depends(current_user),
     except Exception:
         if current := await _pending_result(s, row.digest):
             current.stage, current.payload = "failed", {}
-        return {"stage": "failed"}
+        return AuthStageOut(stage="failed")
     if (current := await _pending_result(s, row.digest)) is None:
         raise HTTPException(404, "Код входа устарел")
     if pending is not None:
@@ -248,7 +266,7 @@ async def poll_auth(body: TicketIn, user: User = Depends(current_user),
         await integrations.save(s, provider="yandex", owner_id=user.id, secret=token, subject=subject,
                                 account=name, plan=plan, shared=current.shared)
         current.stage, current.payload = "connected", {}
-    return {"stage": current.stage}
+    return AuthStageOut(stage=current.stage)
 
 
 async def _finish_spotify(s: AsyncSession, state: str, code: str, owner_id: int | None = None) -> bool:
@@ -302,7 +320,7 @@ class SpotifyFinishIn(Schema):
 
 @router.post("/spotify/finish")
 async def spotify_finish(body: SpotifyFinishIn, user: User = Depends(current_user),
-                         s: AsyncSession = Depends(get_session, scope="function")):
+                         s: AsyncSession = Depends(get_session, scope="function")) -> AuthStageOut:
     """The sign-in finished elsewhere than on the Hub's computer: the address the browser was sent to after it
     («http://127.0.0.1:4381/login?code=…&state=…», which a phone cannot open), pasted."""
     from urllib.parse import parse_qs, urlsplit
@@ -317,12 +335,22 @@ async def spotify_finish(body: SpotifyFinishIn, user: User = Depends(current_use
     if not code:
         raise HTTPException(422, "В адресе нет кода входа — скопируйте его целиком")
     ok = await _finish_spotify(s, state, code, owner_id=user.id)
-    return {"stage": "connected" if ok else "failed"}
+    return AuthStageOut(stage="connected" if ok else "failed")
+
+
+class ConnectionCheckOut(Schema):
+    """An account checked: its state now, and what it was asked to read — a playlist's name, or how many liked
+    tracks it gives — or why that could not be read."""
+
+    connection: IntegrationConnectionOut
+    playlist: str | None = None
+    liked_read: int | None = None
+    playlist_error: str | None = None
 
 
 @router.post("/{connection_id:int}/check")
 async def check_connection(connection_id: int, body: CheckIn, user: User = Depends(current_user),
-                           s: AsyncSession = Depends(get_session, scope="function")):
+                           s: AsyncSession = Depends(get_session, scope="function")) -> ConnectionCheckOut:
     row = await _editable(s, user, connection_id)
     if row.owner_user_id != user.id or row.provider not in integrations.SHAREABLE:
         raise HTTPException(409, "Проверка доступна владельцу аккаунта")
@@ -330,11 +358,11 @@ async def check_connection(connection_id: int, body: CheckIn, user: User = Depen
     target = resource(link) if link and row.provider == "spotify" else None
     if link and (target is None or target[0] != "playlist"):
         raise HTTPException(422, "Вставьте ссылку на плейлист Spotify")
-    result: dict = {}
+    result: dict[str, Any] = {}
     token = await integrations.credential(s, row.id)
     if not token:
         row.state, row.checked_at = "reauth", utcnow()
-        return {"connection": _out(row, user)}
+        return ConnectionCheckOut(connection=_out(row, user))
     try:
         if row.provider == "spotify":
             checked = await spotify_session.check(token, target[1] if target else None)
@@ -364,4 +392,4 @@ async def check_connection(connection_id: int, body: CheckIn, user: User = Depen
     except Exception:
         row.state = "unavailable"
     row.checked_at = utcnow()
-    return {"connection": _out(row, user), **result}
+    return ConnectionCheckOut(connection=_out(row, user), **result)

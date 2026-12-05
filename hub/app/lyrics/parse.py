@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.models import LyricsKind
+
 Line = dict[str, Any]
 
 _TAG_RE = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
@@ -128,7 +130,7 @@ def parse_lyricsplus(rows: Any) -> list[Line]:
     return out
 
 
-def kind_of(lines: list[Line] | None, plain: str | None) -> str:
+def kind_of(lines: list[Line] | None, plain: str | None) -> LyricsKind:
     if lines:
         return "word" if any(ln.get("words") for ln in lines) else "synced"
     return "plain" if (plain or "").strip() else "none"
