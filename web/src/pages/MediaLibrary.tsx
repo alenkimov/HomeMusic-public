@@ -97,9 +97,9 @@ export function ListActions({ children }: { children?: ReactNode }) {
  * Tracks of one moment (an import) keep the list's order, undated ones go last. */
 function byAdded<T extends { t: TrackOut; i: number }>(list: T[], sort: ListSort): T[] {
   if (!sort) return list;
-  if (sort === 'most' || sort === 'least') return [...list].sort((a, b) => (playCount(b.t.nd_song_id) - playCount(a.t.nd_song_id)) * (sort === 'most' ? 1 : -1) || a.i - b.i);
+  if (sort === 'most' || sort === 'least') return list.toSorted((a, b) => (playCount(b.t.nd_song_id) - playCount(a.t.nd_song_id)) * (sort === 'most' ? 1 : -1) || a.i - b.i);
   const at = (t: TrackOut) => (t.added_at ? parseTime(t.added_at).getTime() : NaN);
-  return [...list].sort((a, b) => {
+  return list.toSorted((a, b) => {
     const x = at(a.t);
     const y = at(b.t);
     if (Number.isNaN(x) || Number.isNaN(y)) return Number.isNaN(x) === Number.isNaN(y) ? a.i - b.i : Number.isNaN(x) ? 1 : -1;

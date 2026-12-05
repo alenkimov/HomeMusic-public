@@ -164,8 +164,8 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
       quality: (a, b) => quality(a) - quality(b),
     };
     // the doubles stand next to each other, whatever the order of the rest
-    if (only === 'doubles') return [...rows].sort((a, b) => (doubleOf.get(a.library_track_id ?? -1) ?? 0) - (doubleOf.get(b.library_track_id ?? -1) ?? 0) || quality(b) - quality(a));
-    return [...rows].sort(cmp[sort]);
+    if (only === 'doubles') return rows.toSorted((a, b) => (doubleOf.get(a.library_track_id ?? -1) ?? 0) - (doubleOf.get(b.library_track_id ?? -1) ?? 0) || quality(b) - quality(a));
+    return rows.toSorted(cmp[sort]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all, only, sort, doubleOf]);
 

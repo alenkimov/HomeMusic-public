@@ -43,7 +43,7 @@ function Listening({ d, userId }: { d: ListeningOut; userId: number }) {
     for (const [src, n] of Object.entries(day.by_source)) values[sourceGroup(src)] = (values[sourceGroup(src)] ?? 0) + n;
     return { date: day.date, values };
   });
-  const sources = [...d.by_source].sort((a, b) => b.heard - a.heard);
+  const sources = d.by_source.toSorted((a, b) => b.heard - a.heard);
 
   return (
     <>

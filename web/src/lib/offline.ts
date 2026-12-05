@@ -232,7 +232,7 @@ async function refetchUnplayable() {
 
 /** How the player asks for a translation: of this text, into this language, without these sources. */
 export const translationKey = (trackId: number, lang: string, skip: readonly string[], variantId?: number | null) =>
-  `${trackId}|${lang}|${[...skip].sort().join(',')}|${variantId ?? ''}`;
+  `${trackId}|${lang}|${skip.toSorted().join(',')}|${variantId ?? ''}`;
 
 const textBySong = new Map<string, KeptTrack>(); // a kept track by its Navidrome song (the player asks by it)
 const textByTrack = new Map<number, KeptTrack>(); // … by the Hub's track the text is of

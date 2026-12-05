@@ -128,7 +128,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
   // every song of the artist once: a single that went into an album later is the album's track
   const songs = useMemo(() => {
     const first = new Map<string, Row>();
-    const byWeight = [...(d?.albums ?? [])].sort((x, y) => KIND_RANK[kindOf(x)] - KIND_RANK[kindOf(y)] || dayOf(x).localeCompare(dayOf(y)));
+    const byWeight = (d?.albums ?? []).toSorted((x, y) => KIND_RANK[kindOf(x)] - KIND_RANK[kindOf(y)] || dayOf(x).localeCompare(dayOf(y)));
     for (const a of byWeight) for (const t of a.tracks ?? []) if (!first.has(songKey(t))) first.set(songKey(t), { t, a });
     return [...first.values()];
   }, [d]);

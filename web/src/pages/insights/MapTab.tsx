@@ -140,7 +140,7 @@ function TasteMap({ d, userId, layout, layers }: { d: MapOut; userId: number; la
     : [];
   const explained = d.explained.reduce((a, b) => a + b, 0);
   const point = picked ? d.points.find((p) => p.key === picked) : undefined;
-  const sorted = [...visible].sort((a, b) => (b.s ?? -99) - (a.s ?? -99));
+  const sorted = visible.toSorted((a, b) => (b.s ?? -99) - (a.s ?? -99));
 
   return (
     <div className="px-4">

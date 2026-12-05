@@ -102,7 +102,7 @@ export function ScatterMap({
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  const order = useMemo(() => [...dots].sort((a, b) => b.r - a.r), [dots]);
+  const order = useMemo(() => dots.toSorted((a, b) => b.r - a.r), [dots]);
 
   const pick = (clientX: number, clientY: number) => {
     const r = svgRef.current!.getBoundingClientRect();

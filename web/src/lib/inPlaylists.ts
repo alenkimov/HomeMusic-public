@@ -90,7 +90,7 @@ export async function changeMembership(tracks: readonly string[], add: readonly 
     noteInPlaylists(tracks, inSome);
     return { waits: false, inSome };
   } catch (e) {
-    if (waits(e) && keepChange({ kind: 'membership', key: [...tracks].sort().join(','), tracks: [...tracks], add: [...add], remove: [...remove] })) {
+    if (waits(e) && keepChange({ kind: 'membership', key: tracks.toSorted().join(','), tracks: [...tracks], add: [...add], remove: [...remove] })) {
       if (add.length) noteInPlaylists(tracks, true);
       return { waits: true, inSome: add.length ? true : null };
     }

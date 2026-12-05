@@ -80,7 +80,7 @@ export function GenreCell({ genres, trackKey, title }: { genres: Tag[]; trackKey
   const [open, setOpen] = useState(false);
   const sources: TrackGenreSources = useGenreSources()[trackKey ?? ''] ?? EMPTY;
   const priority = (genre: Tag) => GENRE_SOURCES.indexOf(sourcesOf(sources, genre.id)[0]);
-  const list = [...genres].sort((a, b) => priority(a) - priority(b));
+  const list = genres.toSorted((a, b) => priority(a) - priority(b));
   const first = list[0];
   if (!first) return <span />;
   const origins = sourcesOf(sources, first.id);

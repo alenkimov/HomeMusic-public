@@ -121,7 +121,7 @@ function GroupView({ group, mergedInto, onMerged, onDismissed }: { group: Group;
   const first = group.albums.find((a) => a.id === group.target_id) ?? group.albums[0];
   const titles = useMemo(() => unique([first.title, ...group.albums.map((a) => a.title)]), [group, first]);
   // the album's artist: the shortest credit first — a guest's part names the album's artist and the guest
-  const artists = useMemo(() => unique([...group.albums.map((a) => a.album_artist)].sort((x, y) => x.length - y.length)), [group]);
+  const artists = useMemo(() => unique(group.albums.map((a) => a.album_artist).toSorted((x, y) => x.length - y.length)), [group]);
   const withCover = group.albums.filter((a) => a.has_cover);
   const [title, setTitle] = useState(0); // an index of `titles`; -1: the user's own
   const [own, setOwn] = useState('');

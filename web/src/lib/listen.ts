@@ -317,7 +317,9 @@ function lockTab() {
     }
     recover(OPEN_PLAY_KEY);
     scanAbandoned();
-    await new Promise<void>((resolve) => { releaseTabLock = resolve; });
+    const held = Promise.withResolvers<void>();
+    releaseTabLock = held.resolve;
+    await held.promise;
   });
 }
 lockTab();
