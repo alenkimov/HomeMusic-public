@@ -11,8 +11,8 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app import tags
 from app.catalog import release_matches
-from app.catalog.models import CatalogAlbum
 from app.catalog.identity import matched_track
+from app.catalog.models import CatalogAlbum
 from app.catalog.spotify import ID
 from app.db import session_scope
 from app.events import bus

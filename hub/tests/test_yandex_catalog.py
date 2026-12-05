@@ -90,7 +90,7 @@ async def test_search_groups_confirmed_yandex_matches_and_keeps_distinct_hits(db
 def test_release_comparison_keeps_different_editions_separate():
     from datetime import date
 
-    from app.api.catalog import same_release
+    from app.catalog.release_records import same_release
 
     def rel(src, title, artist="GONE.Fludd", year=2026, n=10, day=None):
         return CatalogAlbum(ref=f"{src}:1", source=src, id="1", title=title, artist=artist, year=year, nb_tracks=n, release_date=day)

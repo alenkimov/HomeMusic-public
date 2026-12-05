@@ -8,8 +8,6 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Iterable
-from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -26,6 +24,7 @@ from app.library import artists as artist_names
 from app.library import cards
 from app.library import tracks as registry
 from app.library.artwork import album_cover_url
+from app.library.cards import cover_url, with_artist_links
 from app.library.credits import split_artists
 from app.library.navidrome import NavidromeClient, SubsonicError
 from app.library.owned import HAS_FILE, put_right, with_cover_fallbacks, with_files
@@ -38,12 +37,6 @@ router = APIRouter(prefix="/api/nd", tags=["medialib"])
 ALBUM_LISTS = ("recent", "frequent", "newest", "starred", "alphabeticalByName", "alphabeticalByArtist", "random")
 HOME_ROW = 15
 HOME_RADIO = 30
-SMALL_COVER = 300
-BIG_COVER = 1000
-
-
-def cover_url(cover_id: str | None, size: int = SMALL_COVER) -> str | None:
-    return f"/api/nd/cover/{quote(cover_id, safe='')}?size={size}" if cover_id else None
 
 
 def album_out(a: dict) -> NdAlbumOut:
@@ -56,35 +49,6 @@ def album_out(a: dict) -> NdAlbumOut:
 def artist_out(a: dict) -> NdArtistOut:
     return NdArtistOut(id=a["id"], name=a.get("name") or "", album_count=a.get("albumCount") or 0,
                        cover_url=cover_url(a.get("coverArt")), starred=bool(a.get("starred")))
-
-
-async def with_artist_links(s: AsyncSession, pairs: Iterable[tuple[NdSongOut, Track | None]]) -> None:
-    """Resolve each displayed credit using its own spelling and any catalog record for that spelling; a track
-    without a file is named by the artists' names here."""
-    entries = [(out, track, artist_names.refs_of(track.catalog if track is not None else None)) for out, track in pairs]
-    credits = await artist_names.track_credits(s, (track.id for _, track, _ in entries if track is not None))
-    reader = await artist_names.reader(s, (name for out, _, _ in entries for name in [out.artist, *out.artists]),
-                                      (ref for _, _, refs in entries for ref in refs.values()))
-
-    for out, track, refs in entries:
-        def address(name: str) -> tuple[int | None, str | None]:
-            ref = refs.get(artist_names.key(name))
-            local = reader.artist(name)
-            linked = reader.artist(name, ref)
-            if out.owned and local and linked != local:
-                return local[0], None
-            return linked[0] if linked else None, ref
-
-        out.hub_artist_id, out.artist_ref = address(out.artist)
-        links = [address(name) for name in out.artists]
-        out.hub_artist_ids = [ident for ident, _ in links]
-        out.artist_refs = [ref for _, ref in links]
-        if not out.owned:
-            # a track without a file speaks as the catalog spoke («Mikhail Krug»): in the names of the artists here
-            # («Михаил Круг», the one that spelling is of), as a file's tags are written once the artists are joined
-            artist_names.put_right(out, reader)
-        if track is not None:
-            artist_names.put_track_credits(out, track, credits.get(track.id, []))
 
 
 async def nd_call(user: User, fn, not_found: str = "Не найдено в библиотеке"):

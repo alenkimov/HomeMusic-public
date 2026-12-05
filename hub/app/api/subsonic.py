@@ -157,7 +157,7 @@ def artist(a: CatalogArtist) -> dict[str, Any]:
 async def _album(ref: str, user: User, fmt: str | None) -> Response:
     """The album with its tracks: the ones the library has go under Navidrome's ids — they play from the library,
     and a ♥ on them is Navidrome's."""
-    from app.api.catalog import get_album
+    from app.catalog.release_records import get_album
 
     try:
         a = await get_album(ref)
@@ -176,7 +176,7 @@ async def _album(ref: str, user: User, fmt: str | None) -> Response:
 
 
 async def _artist(ref: str, fmt: str | None) -> Response:
-    from app.api.catalog import get_artist_page
+    from app.catalog.artist_page import get_artist_page
 
     try:
         page = await get_artist_page(ref)
@@ -411,7 +411,7 @@ async def _cover(kind: str, ref: str, params: list[tuple[str, str]]) -> Response
     else:
         r = _artists.get(ref)
         if r is None:
-            from app.api.catalog import get_artist_page
+            from app.catalog.artist_page import get_artist_page
 
             try:
                 r = (await get_artist_page(ref)).artist

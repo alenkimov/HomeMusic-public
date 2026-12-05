@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app import artist_pages
-from app.api import catalog
+from app.catalog import artist_page
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist
 from app.db import session_scope
 from app.library import artists
@@ -23,9 +23,9 @@ async def _artist_with_page(monkeypatch, name="Кино"):
     async def none(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(catalog, "get_artist_page", page)
-    monkeypatch.setattr(catalog, "spotify_profile", none)
-    monkeypatch.setattr(catalog, "_tie_yandex", none)
+    monkeypatch.setattr(artist_page, "get_artist_page", page)
+    monkeypatch.setattr(artist_page, "spotify_profile", none)
+    monkeypatch.setattr(artist_page, "_tie_yandex", none)
     async with session_scope() as s:
         who = Artist(name=name)
         s.add(who)
@@ -63,13 +63,13 @@ async def test_a_page_not_theirs_any_more_is_put_together_again(env, monkeypatch
 async def test_with_the_warming_the_first_page_does_not_wait_for_the_search_and_is_completed(env, monkeypatch):
     ident, asked = await _artist_with_page(monkeypatch)
     searched: list[bool] = []
-    whole = catalog.whole_artist
+    whole = artist_page.whole_artist
 
     async def watched(s, ref, **kwargs):
         searched.append(kwargs.get("tie", True))
         return await whole(s, ref, **kwargs)
 
-    monkeypatch.setattr(catalog, "whole_artist", watched)
+    monkeypatch.setattr(artist_page, "whole_artist", watched)
     monkeypatch.setattr(artist_pages, "_running", True)
     told: list[dict] = []
     from app.events import bus

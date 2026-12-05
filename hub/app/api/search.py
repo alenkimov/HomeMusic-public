@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import listen
 from app.api.library import track_out
-from app.api.progress import EmitProgress, progress_stream
+from app.api.progress import progress_stream
 from app.api.schemas import (
     AlbumOut,
     CatalogPlaylistOut,
@@ -38,6 +38,7 @@ from app.api.schemas import (
 )
 from app.auth import current_user
 from app.catalog import lookup, profiles, release_matches
+from app.catalog.asking import EmitProgress
 from app.catalog.cache import cache_get, cache_set_many
 from app.catalog.identity import same_recording
 from app.catalog.models import CATALOG_SERVICES, CatalogAlbum, CatalogArtist, CatalogTrack, SearchResults
@@ -137,8 +138,8 @@ async def search(q: str = Query(min_length=1), user: User = Depends(current_user
 
 
 async def _library_results(q: str, user: User) -> SearchOut:
-    from app.api.playlists import tracks_out
     from app.library import versions
+    from app.library.cards import tracks_out
 
     async with session_scope() as s:
         owned = await artist_names.found(s, q)
@@ -332,7 +333,8 @@ def _with_confirmed[T: (CatalogAlbum, CatalogTrack)](
 async def _catalog_matches(s: AsyncSession, catalogs: list[SearchResults], user_id: int, query: str, *, complete: bool) -> tuple[
     list[SearchArtistOut], list[AlbumOut], list[SearchTrackOut],
 ]:
-    from app.api.catalog import collapse_editions, get_album, same_release
+    from app.catalog.release_editions import collapse_editions
+    from app.catalog.release_records import get_album, same_release
 
     cached = await release_matches.search(s, query) if complete else SearchResults()
     track_rows = [*(t for c in catalogs for t in c.tracks), *cached.tracks]
@@ -468,7 +470,7 @@ async def search_mine(q: str = Query(min_length=1), user: User = Depends(current
     search of the library reads them (Cyrillic and Latin as one, other names of a track). No releases: a release
     is not kept as such."""
     from app import playlists, releases
-    from app.api.playlists import tracks_out
+    from app.library.cards import tracks_out
     from app.models import Playlist, PlaylistItem
 
     words = artist_names.fold(q).split()

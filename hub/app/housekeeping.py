@@ -62,9 +62,9 @@ async def smoke_test_providers() -> dict[str, str]:
 
 async def run_daily() -> None:
     from app.accounts import purge_email_codes
-    from app.api.uploads import purge_stale_uploads
     from app.catalog.cache import cache_purge_expired
     from app.library.editor import purge_trash
+    from app.library.uploads import purge_stale
 
     cfg = get_settings().cfg
     try:
@@ -105,7 +105,7 @@ async def run_daily() -> None:
         async with session_scope() as s:  # «Наведение порядка» looks through the library after the night's work
             await tidy.request(s)
         notify()
-        m = await asyncio.to_thread(purge_stale_uploads)
+        m = await asyncio.to_thread(purge_stale)
         c = await cache_purge_expired()
         e = await purge_email_codes()
         log.info("housekeeping: trash dirs %s, stale uploads %s, cache rows %s, email codes %s removed", n, m, c, e)

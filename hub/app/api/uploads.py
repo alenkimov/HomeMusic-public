@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
 import uuid
 from pathlib import Path
 
@@ -32,7 +31,7 @@ from app.events import bus
 from app.identity.recordings import SAME_AUDIO
 from app.jobs.downloads import enqueue_scan, owe_cover
 from app.jobs.queue import notify
-from app.library import acoustic, artists, probe, quality, recognize, tagger
+from app.library import acoustic, artists, probe, quality, recognize, tagger, uploads
 from app.library.artwork import cover_info
 from app.library.credits import split_artists
 from app.library.files import main_of
@@ -150,7 +149,7 @@ _catalog_covers: dict[str, dict | None] = {}
 
 
 def _upload_dir(user_id: int) -> Path:
-    d = get_settings().staging_dir / "uploads" / str(user_id)
+    d = uploads.staging(user_id)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -507,18 +506,3 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
     return UploadCommitOut(album_ids=album_ids, imported=imported, track_ids=track_ids, weak=weak, unsure=unsure)
 
 
-def purge_stale_uploads(days: int = 7) -> int:
-    """Remove staged upload files never committed (called by the daily housekeeping)."""
-    import time
-
-    root = get_settings().staging_dir / "uploads"
-    if not root.is_dir():
-        return 0
-    cutoff = time.time() - days * 86400
-    n = 0
-    for p in root.rglob("*"):
-        if p.is_file() and p.stat().st_mtime < cutoff:
-            p.unlink(missing_ok=True)
-            n += 1
-    shutil.rmtree(root / "_tmp", ignore_errors=True)
-    return n

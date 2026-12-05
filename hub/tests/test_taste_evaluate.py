@@ -1,14 +1,13 @@
 """Readonly replay contracts: no application startup and no current-state leakage."""
 import json
-import psycopg
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
 from app.db import get_database_url
-
 from app.mixes.evaluate import auc, bootstrap_days, evaluate, main, outcomes, read_snapshot, readonly_db
 from app.mixes.taste_math import calculate_baseline, calculate_profile
 from app.mixes.taste_snapshot import TasteEvent, TasteSnapshot

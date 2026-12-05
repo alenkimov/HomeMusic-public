@@ -6,8 +6,7 @@ from alembic import command
 from sqlalchemy import create_engine, select, text
 
 from app import integrations
-from app.api import catalog
-from app.catalog import discographies, registry, release_links
+from app.catalog import artist_page, discographies, registry, release_links, release_records
 from app.catalog.cache import cache_delete, cache_set
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack
 from app.db import get_database_url, migration_config, run_migrations, session_scope
@@ -79,7 +78,7 @@ async def test_discography_survives_cache_cleanup_and_provider_outage(env, monke
     basic = release("album", "Album", ("One", "Two"))
     deluxe = release("deluxe", "Album Deluxe", ("One", "Two", "Bonus"))
 
-    async def artist_page(ref):
+    async def page(ref):
         return ArtistPage(artist=PROFILE, albums=[basic])
 
     replies = [[basic, deluxe]]
@@ -87,7 +86,7 @@ async def test_discography_survives_cache_cleanup_and_provider_outage(env, monke
     async def spotify_discography(id_, *, wait=False):
         return replies[0], not wait, not wait
 
-    monkeypatch.setattr(catalog, "get_artist_page", artist_page)
+    monkeypatch.setattr(artist_page, "get_artist_page", page)
     monkeypatch.setattr(svc.spotify, "discography", spotify_discography)
     c = env["client"]
     path = "/api/catalog/artist/sp:artist/discography"
@@ -109,7 +108,7 @@ async def test_discography_survives_cache_cleanup_and_provider_outage(env, monke
     async def album_unavailable(ref, **kwargs):
         raise OSError("no album details")
 
-    monkeypatch.setattr(catalog, "get_album", album_unavailable)
+    monkeypatch.setattr(release_records, "get_album", album_unavailable)
     await discographies.refresh(job)
     async with session_scope() as s:
         row = await s.get(CatalogReleaseRef, deluxe.ref)
@@ -120,7 +119,7 @@ async def test_discography_survives_cache_cleanup_and_provider_outage(env, monke
     await cache_set("sp:discography:artist", {"albums": []}, 0)
     await cache_delete("sp:discography:artist")
     monkeypatch.setattr(svc, "spotify", None)
-    monkeypatch.setattr(catalog, "get_artist_page", album_unavailable)
+    monkeypatch.setattr(artist_page, "get_artist_page", album_unavailable)
     saved = await c.get(f"/api/catalog/artist/{artists_id}/discography")
     assert saved.status_code == 200 and not saved.json()["refreshing"], saved.text
     assert saved.json()["observed_at"]
@@ -128,9 +127,9 @@ async def test_discography_survives_cache_cleanup_and_provider_outage(env, monke
     assert {a["title"]: [t["title"] for t in a["tracks"]] for a in saved.json()["albums"]} == {
         "Album": ["One", "Two"], "Album Deluxe": ["One", "Two", "Bonus"],
     }
-    artist_page = await c.get(f"/api/catalog/artist/{artists_id}")
-    assert artist_page.status_code == 200, artist_page.text
-    assert {a["title"] for a in artist_page.json()["albums"]} == {"Album", "Album Deluxe"}
+    opened = await c.get(f"/api/catalog/artist/{artists_id}")
+    assert opened.status_code == 200, opened.text
+    assert {a["title"] for a in opened.json()["albums"]} == {"Album", "Album Deluxe"}
 
 
 async def test_discography_changes_coalesce_and_only_recheck_related_releases(env):

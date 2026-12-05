@@ -82,8 +82,7 @@ class Services:
     # --- a record of a catalog, read from the catalog it is of (`CatalogNotFound`: no such record, or catalog) ---
 
     async def artist_page(self, ref: str) -> ArtistPage:
-        from app.catalog.models import CatalogNotFound
-        from app.catalog.models import split_ref
+        from app.catalog.models import CatalogNotFound, split_ref
 
         src, id_ = split_ref(ref)
         if src == "dz" and self.deezer is not None:
@@ -98,8 +97,7 @@ class Services:
 
     async def album(self, ref: str, *, credited: bool = False) -> CatalogAlbum:
         """`credited`: with everyone credited on each track (Deezer says so only track by track)."""
-        from app.catalog.models import CatalogNotFound
-        from app.catalog.models import split_ref
+        from app.catalog.models import CatalogNotFound, split_ref
 
         src, id_ = split_ref(ref)
         if src == "dz" and self.deezer is not None:
@@ -113,8 +111,7 @@ class Services:
         raise CatalogNotFound(ref)
 
     async def track(self, ref: str) -> CatalogTrack:
-        from app.catalog.models import CatalogNotFound
-        from app.catalog.models import split_ref
+        from app.catalog.models import CatalogNotFound, split_ref
 
         src, id_ = split_ref(ref)
         if src == "dz" and self.deezer is not None:

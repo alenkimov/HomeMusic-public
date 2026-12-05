@@ -7,9 +7,9 @@ from types import SimpleNamespace as NS
 import pytest
 
 from app.db import session_scope
+from app.library import artists
 from app.matching import russian
 from app.matching.select import needs_uncensored, trusted_original
-from app.library import artists
 from app.models import ArtistRef, Track, TrackArtist
 from app.providers import yandex
 from app.providers.base import Candidate, TrackQuery

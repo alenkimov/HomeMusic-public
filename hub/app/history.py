@@ -132,7 +132,7 @@ class HistoryOut(Schema):
 
 
 async def page(s: AsyncSession, user: Any, *, offset: int, limit: int, show: str, q: str) -> HistoryOut:
-    from app.api.playlists import tracks_out
+    from app.library.cards import tracks_out
 
     plays, lib = await entries(s, user.id, show=show, q=q)
     part = plays[offset:offset + limit]

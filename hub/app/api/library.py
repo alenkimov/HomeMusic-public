@@ -155,7 +155,7 @@ async def list_albums(q: str | None = None, offset: int = 0, limit: int = Query(
 async def list_files(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[FileRowOut]:
     """«Все файлы» / «Мои файлы»: every track with a file that the asker looks after, the newest file first."""
     from app import playlists
-    from app.api.playlists import tracks_out
+    from app.library.cards import tracks_out
 
     rows = (await s.execute(
         select(Track, func.max(TrackFile.acquired_at)).join(TrackFile, TrackFile.track_id == Track.id)
@@ -379,7 +379,7 @@ async def _album_edit_target(
         raise HTTPException(422, "Укажи альбом или ссылку на каталог")
     if album_id is not None:
         return await _album(s, album_id), None
-    from app.api.catalog import editable_release
+    from app.catalog.release_editions import editable_release
 
     assert ref is not None
     release, local = await editable_release(s, ref)
@@ -423,7 +423,7 @@ async def _ensure_album_edit(
     s: AsyncSession, user: User, local: Album | None, release: CatalogAlbum | None,
 ) -> Album:
     if local is None:
-        from app.api.catalog import release_spec
+        from app.catalog.release_editions import release_spec
 
         assert release is not None
         await lock_library(s)
@@ -733,8 +733,8 @@ async def set_track_album(track_id: int, body: TrackAlbumIn, user: User = Depend
     (track,) = await album_assignment.check_tracks(s, user, [track_id])
     target = None
     if body.release_id:
-        from app.api.catalog import release_spec
         from app.catalog import registry
+        from app.catalog.release_editions import release_spec
 
         if body.album_id:
             raise HTTPException(422, "Выберите один альбом")

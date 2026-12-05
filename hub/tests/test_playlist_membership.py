@@ -4,12 +4,11 @@ their places, and the mirror Navidrome gets (app/playlists_mirror.py)."""
 from __future__ import annotations
 
 import pytest
-
-from tests.support import tids
 from sqlalchemy import select
 
 from app.catalog.models import CatalogTrack
 from app.library.navidrome import SubsonicError
+from tests.support import tids
 from tests.test_plays import add_track
 from tests.test_plays import env as env  # the fixture: «Кино — Группа крови» (ndK, dz:100) and «Кто-то — Своё» (ndX)
 

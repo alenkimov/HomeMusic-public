@@ -62,7 +62,7 @@ async def test_detaching_a_profile_keeps_two_namesakes_separate(env, monkeypatch
     from sqlalchemy import select
 
     from app.api import artists as api_artists
-    from app.api import catalog
+    from app.catalog import artist_page
     from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist
     from app.db import session_scope
     from app.models import Artist, Edit
@@ -83,7 +83,7 @@ async def test_detaching_a_profile_keeps_two_namesakes_separate(env, monkeypatch
         ])
 
     monkeypatch.setattr(api_artists, "profile_card", profile_card)
-    monkeypatch.setattr(catalog, "get_artist_page", get_artist_page)
+    monkeypatch.setattr(artist_page, "get_artist_page", get_artist_page)
     c = env["client"]
     main = (await c.get("/api/artists/of", params={"name": "TAK", "ref": "dz:50"})).json()
     namesake = (await c.get("/api/artists/of", params={"name": "TAK", "ref": "dz:51"})).json()
@@ -118,7 +118,7 @@ async def test_discography_stream_reports_active_catalogs_and_pending_spotify(en
     import httpx
     from fastapi import HTTPException
 
-    from app.api import catalog
+    from app.catalog import artist_page, release_records
     from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist
     from app.db import session_scope
     from app.library import artists
@@ -154,8 +154,8 @@ async def test_discography_stream_reports_active_catalogs_and_pending_spotify(en
     async def spotify_discography(id_):
         return pages["sp"].albums, background_pending, background_pending
 
-    monkeypatch.setattr(catalog, "get_artist_page", get_artist_page)
-    monkeypatch.setattr(catalog, "get_album", get_album)
+    monkeypatch.setattr(artist_page, "get_artist_page", get_artist_page)
+    monkeypatch.setattr(release_records, "get_album", get_album)
     monkeypatch.setattr(svc.spotify, "discography", spotify_discography)
     monkeypatch.setattr(svc, "yandex", object())
 
@@ -280,7 +280,7 @@ async def test_a_catalog_keeps_several_records_of_one_artist_and_a_namesake_is_s
     a listener joins the two — then the page is drawn of both records, and the namesake's music stays theirs."""
     from datetime import date
 
-    from app.api import catalog
+    from app.catalog import artist_page
     from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack
     from app.db import session_scope
     from app.library import artists
@@ -300,7 +300,7 @@ async def test_a_catalog_keeps_several_records_of_one_artist_and_a_namesake_is_s
     async def get_artist_page(ref):
         return pages[ref]
 
-    monkeypatch.setattr(catalog, "get_artist_page", get_artist_page)
+    monkeypatch.setattr(artist_page, "get_artist_page", get_artist_page)
     c = env["client"]
     one = (await c.get("/api/catalog/artist/dz:1")).json()
     two = (await c.get("/api/catalog/artist/dz:2")).json()  # «LSP»: nobody's spelling yet — an artist of its own
@@ -365,8 +365,7 @@ async def test_how_an_artist_looks_is_chosen_for_everyone(env, monkeypatch):
 
     from PIL import Image
 
-    from app.api import catalog
-    from app.catalog import banners
+    from app.catalog import artist_page, banners
     from app.catalog.models import ArtistPage, CatalogArtist
 
     def picture(size):
@@ -386,7 +385,7 @@ async def test_how_an_artist_looks_is_chosen_for_everyone(env, monkeypatch):
     async def url_of(artist, titles, wait_s=3.0):
         return "/found-by-itself"
 
-    monkeypatch.setattr(catalog, "get_artist_page", get_artist_page)
+    monkeypatch.setattr(artist_page, "get_artist_page", get_artist_page)
     monkeypatch.setattr(banners, "find", find)
     monkeypatch.setattr(banners, "url_of", url_of)
     c = env["client"]
@@ -434,7 +433,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
     replace the leading catalog's word. Its releases join the page — one the page has already, once."""
     from datetime import date
 
-    from app.api import catalog
+    from app.catalog import artist_page, release_records
     from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogTrack
     from app.services import svc
 
@@ -464,7 +463,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
     async def get_artist_page(ref):
         return pages[ref]
 
-    monkeypatch.setattr(catalog, "get_artist_page", get_artist_page)
+    monkeypatch.setattr(artist_page, "get_artist_page", get_artist_page)
     monkeypatch.setattr(svc, "yandex", Yandex())
     got = (await env["client"].get("/api/catalog/artist/dz:1")).json()
     assert got["profiles"] == ["dz:1", "ym:7"]  # tied: the same name, a release in common; Deezer's record leads
@@ -495,7 +494,7 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
         return next(a for p in pages.values() for a in p.albums if a.ref == ref)
 
     monkeypatch.setattr(svc.spotify, "discography", spotify_discography)
-    monkeypatch.setattr(catalog, "get_album", get_album)
+    monkeypatch.setattr(release_records, "get_album", get_album)
     path = "/api/catalog/artist/dz:1/discography"
     saved = await env["client"].get(path)
     assert saved.status_code == 200 and saved.json()["refreshing"]
@@ -512,7 +511,7 @@ async def test_popular_tracks_fill_missing_covers_from_the_library_and_catalog(e
     from uuid import uuid4
 
     from app import artist_pages
-    from app.api.catalog import ArtistAssembly, RankedTrack
+    from app.catalog.artist_page import ArtistAssembly, RankedTrack
     from app.catalog.cache import cache_purge_expired, cache_set
     from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack
     from app.db import session_scope

@@ -15,22 +15,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from itertools import zip_longest
-
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from itertools import zip_longest
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CATALOGS, CatalogTrack
+from app.library import artists as artist_names
 from app.library.owned import quiet
 from app.matching.normalize import fingerprint, normalize_artist
 from app.mixes.embedder import song_key
 from app.models import Dislike, DownloadItem, MixSettings, Track, User, utcnow
 from app.plays import Ids, user_events
-from app.library import artists as artist_names
 
 log = logging.getLogger(__name__)
 

@@ -277,9 +277,9 @@ async def releases_compare(a: str = Query(min_length=3), b: str = Query(min_leng
     (tracks fetched), what they say of themselves, every pair of their tracks, the covers, and each rule's answer."""
     import asyncio
 
-    from app.api.catalog import get_album
     from app.catalog import release_matches as rm
     from app.catalog.identity import recording_evidence
+    from app.catalog.release_records import get_album
     from app.identity.tracklists import TOLERANCE
     from app.library import artists
 

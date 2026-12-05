@@ -26,10 +26,10 @@ from pydantic import BaseModel
 from app.catalog import namesakes
 from app.catalog.cache import cache_delete, cached
 from app.catalog.models import (
-    CatalogNotFound,
     ArtistPage,
     CatalogAlbum,
     CatalogArtist,
+    CatalogNotFound,
     CatalogTrack,
     SearchResults,
     make_ref,

@@ -289,7 +289,6 @@ async def test_economy_import_likes_and_playlists_in_order(env):
 
     # the user takes the ♥ off Город золотой in the app: the import leaves it alone from then on
     from app.imports.apply import sync_likes
-
     from app.library.importer import library_abs
     from app.models import TrackFile
 
@@ -616,8 +615,8 @@ async def test_matching_holds_no_connection_while_the_catalog_answers(env, monke
 
 
 async def test_matching_verdicts(env):
-    from app.catalog.models import CatalogTrack
     from app.catalog.lookup import CatalogUnavailable
+    from app.catalog.models import CatalogTrack
     from app.imports.resolve import resolve_track
     from app.services import svc
 
@@ -1031,7 +1030,6 @@ async def test_a_transfers_doubt_is_a_question_of_tidy(env):
         assert not any((x.raw_json or {}).get("match_reviewed") for x in got)
     # answered elsewhere (a file picked for it, which confirms the match): no question any more
     from app.imports import review
-
     from app.models import Import
 
     async with session_scope() as s:

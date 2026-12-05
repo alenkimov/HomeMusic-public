@@ -2,8 +2,8 @@ from datetime import date
 
 import pytest
 
-from app.api import catalog, search
-from app.catalog import release_matches
+from app.api import search
+from app.catalog import artist_page, release_matches, release_records
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.db import dispose, session_scope
 from app.library import album_names, artists
@@ -175,7 +175,7 @@ async def test_localized_release_and_track_names_survive_catalog_results(db, mon
         pytest.fail(f"Already have details of {ref}")
 
     monkeypatch.setattr(release_matches, "_cover", cover)
-    monkeypatch.setattr(catalog, "get_album", unexpected_details)
+    monkeypatch.setattr(release_records, "get_album", unexpected_details)
 
     async with session_scope() as s:
         local = await of_catalog(s, spotify.tracks[0])
@@ -185,7 +185,7 @@ async def test_localized_release_and_track_names_survive_catalog_results(db, mon
         local.album_id = album.id
         local_id, album_id = local.id, album.id
     async with session_scope() as s:
-        discography = await catalog._artist_albums(s, [spotify, deezer])
+        discography = await artist_page.artist_albums(s, [spotify, deezer])
         assert list(discography) == [spotify.ref]
         combined = discography[spotify.ref][0]
         # the names that read best (Deezer's) are shown, Spotify's Japanese ones are their other names
@@ -273,8 +273,8 @@ async def test_catalog_album_names_can_be_edited_before_it_has_files(env, monkey
     async def album_links(release, progress=None):
         return []
 
-    monkeypatch.setattr(catalog, "get_album", get_album)
-    monkeypatch.setattr(catalog, "album_links", album_links)
+    monkeypatch.setattr(release_records, "get_album", get_album)
+    monkeypatch.setattr(release_records, "album_links", album_links)
     client = env["client"]
     edit_path = "/api/library/album-edit"
     target = {"ref": spotify.ref}

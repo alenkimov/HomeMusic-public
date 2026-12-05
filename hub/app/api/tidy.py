@@ -439,8 +439,8 @@ async def _case(s: AsyncSession, user: User, p: TidyProposal) -> dict[str, Any]:
 
 
 async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[TidyProposalOut]:
-    from app.api.catalog import _edition_links, _edition_sources
     from app.catalog import registry
+    from app.catalog.release_editions import edition_links, edition_sources
     from app.models import Track
 
     who = {}
@@ -479,8 +479,8 @@ async def _out(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[Ti
         elif p.kind == "album_edition":
             for key, ident in (("source_edition", p.subject_id), ("target_edition", p.to_json["into"])):
                 records = refs.get(ident, [])
-                show[key] = {**show[key], "sources": _edition_sources(records),
-                             "links": [link.model_dump() for link in _edition_links(records)]}
+                show[key] = {**show[key], "sources": edition_sources(records),
+                             "links": [link.model_dump() for link in edition_links(records)]}
         elif p.kind in ("double", "listen"):
             show["keep_id"] = p.to_json.get("keep")  # the copy that stays: its own row beside the one that goes
             if p.subject_id in moves:
@@ -687,8 +687,8 @@ async def _waiting_for_codes(s: AsyncSession) -> dict[tuple[str, int], WaitingOu
 @router.get("/album-evidence", response_model=list[AlbumEvidenceOut])
 async def album_evidence(q: str = Query(min_length=2, max_length=160), user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
-    from app.api.catalog import _edition_links, _edition_sources
     from app.catalog import corrections, registry
+    from app.catalog.release_editions import edition_links, edition_sources
     from app.models import CatalogRelease, CatalogReleaseRef
 
     parent = func.coalesce(CatalogRelease.edition_of_id, CatalogRelease.id)
@@ -716,8 +716,8 @@ async def album_evidence(q: str = Query(min_length=2, max_length=160), user: Use
             cover=album.cover_small_url or album.cover_url, track_count=len(album.tracks) if album.tracks else album.nb_tracks,
             editions=[{"id": r.id, "title": a.title, "artist": a.artist, "cover": a.cover_small_url or a.cover_url,
                        "tracks": a.nb_tracks, "date": a.release_date.isoformat() if a.release_date else None,
-                       "sources": _edition_sources(refs.get(r.id, [])),
-                       "links": [link.model_dump() for link in _edition_links(refs.get(r.id, []))]}
+                       "sources": edition_sources(refs.get(r.id, [])),
+                       "links": [link.model_dump() for link in edition_links(refs.get(r.id, []))]}
                       for r, a in zip(members, fixed, strict=True)], corrections=list(edits.values())))
     return sorted(out, key=lambda a: (len(a.editions) == 1, a.title.casefold() != q.casefold(), a.id))
 

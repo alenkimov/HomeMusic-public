@@ -2,7 +2,7 @@
 
 An artist's page is put together of what the catalogs say (Spotify, Deezer, Yandex, Last.fm: their records of the
 artist, releases, the most listened tracks) — some seconds of their answers. So it is kept (`catalog_cache`, key
-`artistpage:<artist>`, as `app.api.catalog.ArtistAssembly`): an opening shows the kept page at once, with what is of
+`artistpage:<artist>`, as `app.catalog.artist_page.ArtistAssembly`): an opening shows the kept page at once, with what is of
 the listener put on it (♥, the library's copies: the database only), and a page older than `FRESH_S` is put
 together again behind it — the apps are told (`artist` event) and draw it again without a spinner.
 
@@ -134,10 +134,11 @@ def _relayed(msg: dict[str, Any]) -> None:
 async def refresh(ref: str) -> set[str]:
     """Puts the page of `ref` together (the search of the artist's records included), keeps it and tells the apps.
     Returns the catalogs that failed."""
-    from app.api.catalog import _SourceTimer, assemble_artist
+    from app.catalog.artist_page import assemble_artist
+    from app.catalog.asking import SourceTimer
     from app.events import bus
 
-    timer = _SourceTimer()
+    timer = SourceTimer()
     async with session_scope() as s:
         page = await assemble_artist(s, ref, tie=True, timer=timer)
     await write(page.who_id, page.model_dump(mode="json"), complete=True)

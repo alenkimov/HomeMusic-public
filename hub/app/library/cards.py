@@ -4,7 +4,7 @@ sources (the track, its files, its album's cover, the artists its credits name, 
 its recording, Navidrome's song), on every read, and again after every event of a transfer.
 
 A card is what is the same for everybody. What is somebody's of a track — what their transfers say of it, when they
-put it in a list — is laid over it by the list (`app.api.playlists.tracks_out`).
+put it in a list — is laid over it by the list (`tracks_out`).
 
 Drawing (`draw`) is one: the kept cards are drawn by it and so is a card read before it is kept. What a card was made
 of is known to the database, which marks a card stale itself when any of it changes (`migrations`, `track_cards`
@@ -14,13 +14,24 @@ background too (`keep_fresh`)."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+from collections.abc import Iterable
+from urllib.parse import quote
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import NdSongOut
+from app import playlists
+from app.api.schemas import (
+    NdSongOut,
+)
 from app.catalog.models import CATALOGS
-from app.models import Track
+from app.events import bus
+from app.library import artists as artist_names
+from app.library.owned import put_right, with_cover_fallbacks, with_files
+from app.models import Track, User
 
 log = logging.getLogger(__name__)
 
@@ -55,11 +66,7 @@ async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     Lists of Navidrome songs normally read persisted cards through `of_songs`."""
     from datetime import datetime
 
-    from sqlalchemy import select
-
-    from app.api.medialib import BIG_COVER, cover_url, with_artist_links
     from app.api.schemas import NdSongOut
-    from app.library.owned import put_right, with_cover_fallbacks, with_files
     from app.mixes.resolve import library_track
     from app.models import Track, TrackFile
 
@@ -112,7 +119,6 @@ async def of_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     """Navidrome's songs (an album of the library, all its songs, a star of a song) as a list shows them, in their
     order: the kept card of the Hub's track of each, drawn here only where the Hub has no track of the song (a file
     put into the library by hand) or its card is of another file of the track."""
-    from sqlalchemy import select
 
     from app.api.schemas import NdSongOut
     from app.models import TrackFile
@@ -132,11 +138,8 @@ async def of_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
 async def draw(s: AsyncSession, rows: list[Track], *, songs: dict[str, dict] | None = None) -> list[NdSongOut]:
     """Tracks as a list shows them, in their order: one with a file as Navidrome's song of it (`songs`: Navidrome's
     songs by id, else its kept index), one without as the catalog's."""
-    from sqlalchemy import select
-
-    from app.api.medialib import with_artist_links
     from app.library import songs as library_songs
-    from app.library.owned import with_cover_fallbacks, with_files, with_recording_availability
+    from app.library.owned import with_recording_availability
     from app.models import ImportItem
 
     index: dict[str, dict] = songs if songs is not None else {}
@@ -173,7 +176,6 @@ BATCH = 400
 
 def _digest(song: dict | None) -> str | None:
     import hashlib
-    import json
 
     return hashlib.md5(json.dumps(song, sort_keys=True, default=str).encode()).hexdigest() if song else None
 
@@ -188,7 +190,6 @@ async def build(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
     that commit, and the caller waits for it: neither ever went on."""
     from datetime import timedelta
 
-    from sqlalchemy import select
     from sqlalchemy.dialects.postgresql import insert
 
     from app.library import artists as artist_names
@@ -259,7 +260,6 @@ def _tell_when_committed(s: AsyncSession, ids: list[int]) -> None:
     after the commit (a rollback, and there is nothing to tell)."""
     from sqlalchemy import event
 
-    from app.events import bus
 
     waiting: list[int] | None = s.info.get("cards_changed")
     if waiting is not None:
@@ -281,7 +281,7 @@ def _tell_when_committed(s: AsyncSession, ids: list[int]) -> None:
 
 async def read(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
     """The cards of these tracks by track: the kept ones, and those missing, marked stale or run out drawn now."""
-    from sqlalchemy import or_, select
+    from sqlalchemy import or_
 
     from app.models import TrackCard, utcnow
 
@@ -301,7 +301,7 @@ async def read(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
 async def ensure(s: AsyncSession, track_ids: list[int]) -> None:
     """The cards of these tracks kept and fresh: those missing, marked stale or run out drawn now (the fresh ones
     are not read — a list that the database draws from them, `list_json`, needs them there, not here)."""
-    from sqlalchemy import or_, select
+    from sqlalchemy import or_
 
     from app.models import TrackCard, utcnow
 
@@ -323,11 +323,9 @@ async def list_json(s: AsyncSession, playlist_id: int, user_id: int, *, extra: l
     the list, and whether the user's transfers found no file of it (`imports.review.unfound`). `extra`: tracks the list has beside
     the playlist (drawn already, each with its `added_at`); with them the list is ordered by when each was added.
     `track_ids` restricts the Hub playlist rows to a previously selected subset."""
-    import json
 
     from sqlalchemy import text
 
-    from app import playlists
     from app.imports.review import unfound
 
     ids = track_ids if track_ids is not None else await playlists.track_ids(s, playlist_id)
@@ -364,11 +362,9 @@ async def list_tag(s: AsyncSession, playlist_id: int, user_id: int, *more: str) 
     the user's transfers' unfound ones — told by one aggregate, without making the list. `more`: what else the answer
     holds (the tracks beside the playlist, Navidrome's stars)."""
     import hashlib
-    import json
 
     from sqlalchemy import text
 
-    from app import playlists
     from app.imports.review import unfound
 
     ids = await playlists.track_ids(s, playlist_id)
@@ -408,7 +404,7 @@ async def _compare_songs() -> int:
     """Mark the cards whose Navidrome song is not what they were drawn from (one it has now, or has no more), once
     for each reading of its songs."""
     global _compared_at
-    from sqlalchemy import select, update
+    from sqlalchemy import update
 
     from app.db import session_scope
     from app.library import songs as library_songs
@@ -435,7 +431,7 @@ async def _compare_songs() -> int:
 
 async def refresh_some(limit: int = BATCH) -> int:
     """Draw some of the cards that are stale, run out or missing; returns how many."""
-    from sqlalchemy import or_, select
+    from sqlalchemy import or_
 
     from app.db import session_scope
     from app.models import TrackCard, utcnow
@@ -454,7 +450,6 @@ async def refresh_some(limit: int = BATCH) -> int:
 
 async def keep_fresh() -> None:
     """The Hub's loop: stale and missing cards drawn as they come, Navidrome's songs compared after its scans."""
-    import asyncio
 
     while True:
         try:
@@ -466,3 +461,54 @@ async def keep_fresh() -> None:
             await asyncio.sleep(30)
             continue
         await asyncio.sleep(0.2 if busy else 2)
+
+
+async def tracks_out(s: AsyncSession, user: User, rows: list[Track], *, import_state: bool = False) -> list[NdSongOut]:
+    """Tracks as a list shows them — their kept cards — with what is the user's of them: their transfers' word on
+    each."""
+    kept = await read(s, [t.id for t in rows])
+    out = [NdSongOut.model_validate(kept[t.id]) for t in rows]
+    if import_state:
+        from app.imports.review import mark_unavailable
+
+        await mark_unavailable(s, user.id, out)
+    return out
+
+
+SMALL_COVER = 300
+
+
+BIG_COVER = 1000
+
+
+def cover_url(cover_id: str | None, size: int = SMALL_COVER) -> str | None:
+    return f"/api/nd/cover/{quote(cover_id, safe='')}?size={size}" if cover_id else None
+
+
+async def with_artist_links(s: AsyncSession, pairs: Iterable[tuple[NdSongOut, Track | None]]) -> None:
+    """Resolve each displayed credit using its own spelling and any catalog record for that spelling; a track
+    without a file is named by the artists' names here."""
+    entries = [(out, track, artist_names.refs_of(track.catalog if track is not None else None)) for out, track in pairs]
+    credits = await artist_names.track_credits(s, (track.id for _, track, _ in entries if track is not None))
+    reader = await artist_names.reader(s, (name for out, _, _ in entries for name in [out.artist, *out.artists]),
+                                      (ref for _, _, refs in entries for ref in refs.values()))
+
+    for out, track, refs in entries:
+        def address(name: str) -> tuple[int | None, str | None]:
+            ref = refs.get(artist_names.key(name))
+            local = reader.artist(name)
+            linked = reader.artist(name, ref)
+            if out.owned and local and linked != local:
+                return local[0], None
+            return linked[0] if linked else None, ref
+
+        out.hub_artist_id, out.artist_ref = address(out.artist)
+        links = [address(name) for name in out.artists]
+        out.hub_artist_ids = [ident for ident, _ in links]
+        out.artist_refs = [ref for _, ref in links]
+        if not out.owned:
+            # a track without a file speaks as the catalog spoke («Mikhail Krug»): in the names of the artists here
+            # («Михаил Круг», the one that spelling is of), as a file's tags are written once the artists are joined
+            artist_names.put_right(out, reader)
+        if track is not None:
+            artist_names.put_track_credits(out, track, credits.get(track.id, []))

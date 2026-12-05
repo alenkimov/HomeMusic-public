@@ -4,8 +4,8 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
-from app.api import catalog, search
-from app.catalog import registry, release_matches
+from app.api import search
+from app.catalog import artist_page, registry, release_editions, release_matches, release_records
 from app.catalog.models import ArtistPage, CatalogArtist, SearchResults
 from app.db import session_scope
 from app.library import artists
@@ -36,7 +36,7 @@ async def test_album_artwork_prefers_the_library_cover_and_reuses_saved_catalog_
         requested.append((ref, credited))
         return saved
 
-    monkeypatch.setattr(catalog, "get_album", get_album)
+    monkeypatch.setattr(release_records, "get_album", get_album)
     client = env["client"]
     for address in (str(local_release_id), f"lib:{local_album_id}", saved.ref):
         result = await client.get(f"/api/catalog/album/{address}/artwork")
@@ -73,8 +73,8 @@ async def test_search_then_open_artist_and_keep_its_address_without_deezer(env, 
     async def no_new_spotify(*args):
         return None
 
-    monkeypatch.setattr(catalog, "get_artist_page", provider_page)
-    monkeypatch.setattr(catalog, "spotify_profile", no_new_spotify)
+    monkeypatch.setattr(artist_page, "get_artist_page", provider_page)
+    monkeypatch.setattr(artist_page, "spotify_profile", no_new_spotify)
     async with session_scope() as s:
         before = await s.scalar(select(func.count(Artist.id)))
         found, _, _ = await search._catalog_matches(s, [SearchResults(artists=[dz])], 1, dz.name, complete=True)
@@ -115,8 +115,8 @@ async def test_releases_keep_addresses_after_confirmation_and_catalog_shutdown(e
         return bytes(768)
 
     client = env["client"]
-    monkeypatch.setattr(catalog, "get_album", provider_album)
-    monkeypatch.setattr(catalog, "album_links", no_links)
+    monkeypatch.setattr(release_records, "get_album", provider_album)
+    monkeypatch.setattr(release_records, "album_links", no_links)
     monkeypatch.setattr(release_matches, "_cover", cover)
     monkeypatch.setattr(svc, "yandex", object())
     async with session_scope() as s:
@@ -197,9 +197,9 @@ async def test_manual_catalog_editions_keep_sources_and_distinct_recordings(env,
 
         await lock_library(s)
         user = await s.scalar(select(User).where(User.is_admin.is_(True)).limit(1))
-        local = await get_or_create_album(s, catalog.release_spec(sped, user))
+        local = await get_or_create_album(s, release_editions.release_spec(sped, user))
         assert local.title == head.title
-        assert (await get_or_create_album(s, catalog.release_spec(deluxe, user))).id == local.id
+        assert (await get_or_create_album(s, release_editions.release_spec(deluxe, user))).id == local.id
 
 
 async def test_library_merge_is_visible_in_the_same_editions_panel(env):

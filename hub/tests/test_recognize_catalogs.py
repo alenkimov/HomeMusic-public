@@ -8,7 +8,6 @@ from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogT
 from app.library import recognize
 from app.services import svc
 
-
 TAGS = {"artist": "Исполнитель", "title": "Песня", "album": "Пластинка"}
 
 

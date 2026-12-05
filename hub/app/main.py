@@ -258,14 +258,14 @@ def create_app() -> FastAPI:
         uploads,
         wave,
     )
+    from app.api import checks as checks_api
+    from app.api import diag as diag_api
     from app.api import (
         outbound as outbound_api,
     )
     from app.api import (
         version as version_api,
     )
-    from app.api import checks as checks_api
-    from app.api import diag as diag_api
 
     # no page that lists the Hub's commands: it is reached from the internet, and nobody but a guesser reads it
     from app.version import version as hub_version

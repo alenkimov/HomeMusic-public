@@ -134,7 +134,7 @@ async def _weekly(s: AsyncSession, user: User, issue_id: int | None) -> ForYouOu
 
 
 async def _auto(s: AsyncSession, user: User, kind: str) -> ForYouOut:
-    from app.api.playlists import tracks_out
+    from app.library.cards import tracks_out
 
     items = await stats.auto(s, user.id, kind)
     ids = [x.nd_song_id for x in items]

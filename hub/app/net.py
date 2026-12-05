@@ -12,7 +12,6 @@ from collections import deque
 
 import httpx
 
-
 log = logging.getLogger(__name__)
 
 DEFAULT_UA = (

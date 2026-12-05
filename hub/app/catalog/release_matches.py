@@ -316,8 +316,8 @@ async def _with_tracklists(s: AsyncSession, pairs: list[tuple[CatalogAlbum, Cata
     """The pairs, each copy with its tracklist whole: one given without it is asked of its catalog (a few at a time,
     a few in all) and kept with the copy (`CatalogReleaseRef.album_json`), so it is asked once. A copy whose
     tracklist cannot be had is left out — its pairs wait for another look."""
-    from app.api.catalog import get_album
     from app.catalog.discographies import _snapshot
+    from app.catalog.release_records import get_album
 
     whole = lambda a: bool(a.tracks) and len(a.tracks) == _count(a)  # noqa: E731
     wanted = list(dict.fromkeys(a.ref for pair in pairs for a in pair if not whole(a)))[:TRACKLIST_FETCHES]

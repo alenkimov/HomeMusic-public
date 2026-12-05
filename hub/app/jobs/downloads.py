@@ -19,8 +19,8 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.progress import SourceState
 from app.api.schemas import DownloadItemOut
+from app.catalog.asking import SourceState
 from app.catalog.identity import edition_version
 from app.catalog.models import CATALOGS, CatalogAlbum, CatalogNotFound, CatalogTrack, split_ref
 from app.catalog.yandex import russian_original
@@ -1173,12 +1173,12 @@ def query_from_track(t: CatalogTrack) -> TrackQuery:
 async def get_catalog_album(ref: str) -> CatalogAlbum:
     from fastapi import HTTPException
 
-    from app.api.catalog import _release_record
     from app.catalog import corrections
+    from app.catalog.release_records import release_record
 
     try:
         async with session_scope() as s:
-            album, _, _, _ = await _release_record(s, ref, credited=False)
+            album, _, _, _ = await release_record(s, ref, credited=False)
             return (await corrections.albums(s, [album]))[0]
     except HTTPException as error:
         if error.status_code == 404:
@@ -1193,7 +1193,7 @@ async def handle_expand_batch(job: Job) -> None:
     p = job.payload_json
     album_refs: list[str] = list(p.get("album_refs") or [])
     if p.get("artist_ref"):
-        from app.api.catalog import whole_artist
+        from app.catalog.artist_page import whole_artist
 
         types = set(p.get("record_types") or ["album", "single", "ep"])
         async with session_scope() as s:

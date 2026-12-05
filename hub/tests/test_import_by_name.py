@@ -5,10 +5,10 @@ import pytest
 from sqlalchemy import select
 
 from app import db, playlists
-from app.library.cards import track_without_file
 from app.favorites import project_liked
 from app.imports import apply
 from app.library import tracks as registry
+from app.library.cards import track_without_file
 from app.matching.normalize import fingerprint
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, Track, User
 from app.security import encrypt

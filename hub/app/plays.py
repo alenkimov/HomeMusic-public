@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
 from pydantic import ValidationError
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert

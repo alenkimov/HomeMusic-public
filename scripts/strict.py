@@ -134,6 +134,22 @@ def _cycles(graph: dict[str, set[str]]) -> list[list[str]]:
     return out
 
 
+def py_domain_api() -> int:
+    """Imports of `app.api` by the Hub's own modules outside it (`app.main` puts the routers together): the domain
+    does not lean on the routers."""
+    root = ROOT / "hub" / "app"
+    n = 0
+    for p in py_files([root]):
+        if p.is_relative_to(root / "api") or p == root / "main.py":
+            continue
+        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                n += node.module == "app.api" or node.module.startswith("app.api.")
+            elif isinstance(node, ast.Import):
+                n += sum(a.name == "app.api" or a.name.startswith("app.api.") for a in node.names)
+    return n
+
+
 def big_excess() -> int:
     """Lines past `BIG` in the source files that have more."""
     files = [*py_files(PY_CODE), *web_files()]
@@ -168,6 +184,8 @@ CHECKS: dict[str, tuple[Callable[[], int], str]] = {
                                                   "import at the top; a cycle that forbids it is to be cut, not hidden"),
     "py.cycle_modules": (lambda: py_imports()[1], "an import cycle grew: a module of the domain does not import "
                                                   "`app.api`, and two modules do not import each other"),
+    "py.domain_imports_api": (py_domain_api, "a module of the domain imports `app.api`: what both need lives in the "
+                                             "domain (logic, the shapes it works with), the router imports it"),
     "big.excess_lines": (big_excess, f"a source file grew past {BIG} lines: split it by what its parts are about"),
     "ts.suppressions": (lambda: grep(web_files(), r"(?:eslint|oxlint)-disable|@ts-ignore|@ts-expect-error|@ts-nocheck"),
                         "a lint or type suppression was added: fix what the tool found instead of silencing it"),

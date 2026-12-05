@@ -1,0 +1,212 @@
+"""Editions of one release: the catalogs' records of the same album shown as one (its editions under it), and
+the Hub's own record of which records are one release — joined and parted by the user or by «Наведение порядка»."""
+
+from __future__ import annotations
+
+from fastapi import HTTPException
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.schemas import (
+    AlbumOut,
+    ServiceLinkOut,
+)
+from app.catalog import (
+    registry,
+    release_links,
+    release_records,
+)
+from app.catalog.models import (
+    CATALOG_SERVICES,
+    CatalogAlbum,
+)
+from app.library import access, editor
+from app.library.importer import ImportSpec, find_album, get_or_create_album, lock_library
+from app.library.owned import annotate_albums
+from app.models import (
+    Album,
+    CatalogRelease,
+    User,
+)
+
+
+def edition_links(refs: list[str]) -> list[ServiceLinkOut]:
+    return [ServiceLinkOut(service=CATALOG_SERVICES[source], url=release_records.ALBUM_URLS[source].format(ident))
+            for ref in dict.fromkeys(refs) if (source := ref.partition(":")[0]) in release_records.ALBUM_URLS
+            and (ident := ref.partition(":")[2])]
+
+
+def edition_out(out: AlbumOut, root: CatalogRelease, refs: list[str], count: int) -> AlbumOut:
+    out.release_id = root.id
+    out.library_album_id = root.album_id
+    out.edition_count = count
+    out.links = edition_links(refs)
+    out.found_in = edition_sources(refs)
+    return out
+
+
+def edition_sources(refs: list[str]) -> list[str]:
+    return list(dict.fromkeys(CATALOG_SERVICES[source] for ref in refs
+                              if (source := ref.partition(":")[0]) in CATALOG_SERVICES))
+
+
+async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: int) -> list[AlbumOut]:
+    ids = {album.release_id for album in albums if album.release_id is not None}
+    if not ids:
+        return albums
+    children = list(await s.scalars(select(CatalogRelease).where(
+        CatalogRelease.edition_of_id.in_(ids),
+    ).order_by(CatalogRelease.id)))
+    if not children:
+        return albums
+    members: dict[int, list[CatalogRelease]] = {}
+    for row in children:
+        members.setdefault(row.edition_of_id, []).append(row)
+    roots = list(await s.scalars(select(CatalogRelease).where(CatalogRelease.id.in_(members))))
+    refs = await registry.edition_refs(s, [row.id for row in [*roots, *children]])
+    attached = await release_links.links(s, [row.id for row in children])
+    with_tracks = {album.release_id for album in albums if album.tracks is not None}
+    combined = []
+    for root in roots:
+        group = [root, *members[root.id]]
+        album = await registry.combined_edition(s, group)
+        if root.id not in with_tracks:
+            album.tracks = None
+        combined.append(album)
+    annotated = await annotate_albums(s, combined, user_id)
+    cards = {
+        root.id: edition_out(out, root, [ref for row in (root, *members[root.id]) if row.id not in attached
+                                         for ref in refs.get(row.id, [])],
+                              1 + len(members[root.id]))
+        for root, out in zip(roots, annotated, strict=True)
+    }
+    active = {album.release_id for album in albums if not album.catalog_unlisted}
+    for ident, card in cards.items():
+        card.catalog_unlisted = ident not in active
+    out = []
+    seen = set()
+    for album in albums:
+        if album.release_id in cards:
+            if album.release_id not in seen:
+                out.append(cards[album.release_id])
+                seen.add(album.release_id)
+        else:
+            out.append(album)
+    return out
+
+
+async def registered_edition(s: AsyncSession, ref: str, user_id: int) -> CatalogRelease:
+    album, _, row, refs = await release_records.release_record(s, ref)
+    if row and len(await registry.editions(s, row)) > 1:
+        return row
+    library_id = row.album_id if row and row.album_id else (await annotate_albums(s, [album], user_id))[0].library_album_id
+    return await registry.opened(s, album, refs, library_id)
+
+
+async def merge_release_editions(s: AsyncSession, user: User, target_id: int, source_id: int, *,
+                                 require_confirmed_attachment: bool = False) -> tuple[int, dict]:
+    await lock_library(s)
+    await registry.lock_editions(s)
+    target = await registry.primary(s, await s.get_one(CatalogRelease, target_id, populate_existing=True))
+    selected = await s.get_one(CatalogRelease, source_id, populate_existing=True)
+    if selected.edition_of_id is not None and selected.edition_of_id != target.id and await release_links.links(s, [selected.id]):
+        raise HTTPException(422, "Этот релиз уже связан с другим альбомом")
+    source = await registry.primary(s, selected)
+    if target.id == source.id:
+        return target.id, {}
+    if ((target.album_json or {}).get("record_type") == "album"
+            and (source.album_json or {}).get("record_type") in release_links.SHORT_RELEASES):
+        if target.album_id is not None:
+            await access.need_own_album(s, user, target.album_id)
+        children = await registry.editions(s, source)
+        primary = await registry.combined_edition(s, await registry.editions(s, target), include_attached=False)
+        primary = (await registry.with_copy_codes(s, {target.id: primary}))[target.id]
+        if not (pairs := await release_links.match_editions(s, primary, children)):
+            raise HTTPException(422, "Не у всех треков сингла есть подтверждённая связь с этим альбомом")
+        if require_confirmed_attachment and not (await release_links.attachment_evidence(s, primary, children, pairs)).confirmed:
+            raise HTTPException(422, "Записи релиза больше не подтверждены для автоматической привязки")
+        for row in children:
+            if row.album_id is not None:
+                await access.need_own_album(s, user, row.album_id)
+        for row, matches in zip(children, pairs, strict=True):
+            try:
+                await release_links.store(s, row.id, matches)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from error
+        for row in children:
+            row.edition_of_id = target.id
+        await s.flush()
+        return target.id, {"source": source.id, "target": target.id, "children": [row.id for row in children[1:]],
+                           "source_album_id": source.album_id, "attached": True}
+    if require_confirmed_attachment:
+        raise HTTPException(422, "Автоматическая привязка требует сингл или EP и основной альбом")
+    target_album = await access.need_own_album(s, user, target.album_id) if target.album_id is not None else None
+    source_album = await access.need_own_album(s, user, source.album_id) if source.album_id is not None else None
+    if source_album and target_album is None:
+        target_album = await get_or_create_album(s, release_spec(registry.edition_snapshot(target), user))
+        target.album_id = target_album.id
+    if source_album and target_album and source_album.id != target_album.id:
+        record = await editor.join_albums(s, source_album, target_album)
+        _, local = await registry.addresses(s, (), [target_album.id])
+        return local[target_album.id], {"library": record, "album_id": target_album.id}
+    old_album_id = source.album_id
+    children = await registry.join_editions(s, source, target)
+    return target.id, {"source": source.id, "target": target.id, "children": children, "source_album_id": old_album_id}
+
+
+async def part_release_editions(s: AsyncSession, user: User, undo: dict) -> bool:
+    await lock_library(s)
+    await registry.lock_editions(s)
+    if record := undo.get("library"):
+        expected = record["editions"]
+        row = await s.get(CatalogRelease, expected["source"], populate_existing=True)
+        if row is None or row.edition_of_id != expected["target"]:
+            raise ValueError("Слияние уже изменилось")
+        target = await access.need_own_album(s, user, undo["album_id"])
+        await editor.part_albums(s, target, record)
+        return True
+    target = await s.get(CatalogRelease, undo["target"], populate_existing=True)
+    source = await s.get(CatalogRelease, undo["source"], populate_existing=True)
+    if not target or not source or source.edition_of_id != target.id:
+        raise ValueError("Слияние уже изменилось")
+    if target.album_id is not None:
+        await access.need_own_album(s, user, target.album_id)
+    if undo["source_album_id"] is not None:
+        await access.need_own_album(s, user, undo["source_album_id"])
+    if undo.get("attached"):
+        from app.models import CatalogReleaseTrackLink
+
+        await s.execute(delete(CatalogReleaseTrackLink).where(
+            CatalogReleaseTrackLink.release_id.in_([source.id, *undo["children"]]),
+        ))
+    source.edition_of_id, source.album_id = None, undo["source_album_id"]
+    await s.execute(update(CatalogRelease).where(
+        CatalogRelease.id.in_(undo["children"]), CatalogRelease.edition_of_id == target.id,
+    ).values(edition_of_id=source.id))
+    return False
+
+
+async def editable_release(s: AsyncSession, ref: str) -> tuple[CatalogAlbum, Album | None]:
+    release, group, registered, _ = await release_records.release_record(s, ref, credited=False)
+    if registered and registered.album_id is not None:
+        return release, await s.get(Album, registered.album_id)
+    if release.ref.startswith("lib:"):
+        return release, await s.get(Album, int(release.id))
+    records = group or [release]
+    local = await find_album(
+        s, title=release.title, album_artist=release.artist,
+        deezer_album_id=release.id if release.source == "dz" else None,
+        upc=release.upc, year=release.year or (release.release_date.year if release.release_date else None),
+        catalog_refs=tuple(a.ref for a in records), track_refs=tuple(t.ref for a in records for t in a.tracks or []),
+    )
+    return release, local
+
+
+def release_spec(release: CatalogAlbum, user: User) -> ImportSpec:
+    return ImportSpec(
+        title=release.title, artist=release.artist, album=release.title, album_artist=release.artist,
+        catalog_album_ref=release.ref, year=release.year, release_date=release.release_date,
+        deezer_album_id=release.id if release.source == "dz" else None,
+        release_type={"compile": "compilation"}.get(release.record_type, release.record_type),
+        genre=release.genre, upc=release.upc, added_by=user.id,
+    )

@@ -110,7 +110,7 @@ async def check_refresh(job: Job) -> None:
             for ref, field in corrected:
                 if field == "track_title":
                     await listen.forget(ref)
-            from app.api.catalog import get_album
+            from app.catalog.release_records import get_album
 
             await release_matches.discover(s, albums, lambda a: get_album(a.ref), affected=refs)
         await offer_for_artist(s, artist_id, changes=changes)
@@ -504,7 +504,7 @@ async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: Afte
                 automatic: bool = False) -> dict:
     from fastapi import HTTPException
 
-    from app.api.catalog import merge_release_editions
+    from app.catalog.release_editions import merge_release_editions
     from app.tidy.kinds import Changed, NeedsReview
 
     try:
@@ -521,6 +521,6 @@ async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: Afte
 
 
 async def revert(s: AsyncSession, user: User, proposal: TidyProposal, after: After) -> None:
-    from app.api.catalog import part_release_editions
+    from app.catalog.release_editions import part_release_editions
 
     after.scan = await part_release_editions(s, user, proposal.undo_json)

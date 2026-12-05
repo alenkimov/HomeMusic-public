@@ -28,13 +28,14 @@ async def test_tracks_marked_explicit_by_one_catalog_only_are_one_release():
 
 async def test_the_diag_endpoint_tells_why(hub_env, monkeypatch):
     from app import db
-    from app.api import catalog, diag
+    from app.api import diag
     from app.catalog import release_matches as rm
+    from app.catalog import release_records
 
     async def album(ref, **kw):
         return COPIES[ref]
 
-    monkeypatch.setattr(catalog, "get_album", album)
+    monkeypatch.setattr(release_records, "get_album", album)
     monkeypatch.setattr(rm, "_cover", no_cover)
     db.init_engine()
     try:
@@ -77,8 +78,8 @@ async def test_a_copy_given_without_its_tracklist_is_compared_with_the_one_it_as
     """Yandex lists «Sensitive» on its artist's page without its tracks: the nightly look asks for them once a copy
     of the same name waits to be compared with it, keeps them, and the two are one."""
     from app import db
-    from app.api import catalog
     from app.catalog import release_matches as rm
+    from app.catalog import release_records
 
     spotify = _single("sp", "1vdX", "Sensitive", ["Sensitive"])
     listed = _single("ym", "45355897", "Sensitive", ["Sensitive"], tracks=False)
@@ -88,7 +89,7 @@ async def test_a_copy_given_without_its_tracklist_is_compared_with_the_one_it_as
         asked.append(ref)
         return _single("ym", "45355897", "Sensitive", ["Sensitive"])
 
-    monkeypatch.setattr(catalog, "get_album", album)
+    monkeypatch.setattr(release_records, "get_album", album)
     db.init_engine()
     try:
         async with db.session_scope() as s:

@@ -205,7 +205,7 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
             except Exception as e:  # the photo it had stays
                 log.info("releases: no photo of %s: %r", ref, e)
             if ref in unlinked and unlinked[ref] not in found_profiles and svc.spotify is not None:
-                from app.api.catalog import spotify_profile
+                from app.catalog.artist_page import spotify_profile
 
                 try:
                     page = await svc.artist_page(ref)

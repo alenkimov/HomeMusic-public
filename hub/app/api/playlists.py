@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
 from app.api.schemas import (
-    NdSongOut,
     OkOut,
     PlaylistAddIn,
     PlaylistCreateIn,
@@ -32,7 +31,7 @@ from app.auth import current_user
 from app.db import get_session
 from app.events import bus
 from app.jobs.queue import notify
-from app.models import Playlist, PlaylistCover, Track, User
+from app.models import Playlist, PlaylistCover, User
 from app.playlists_mirror import MIX, drop_mirror, enqueue_mirror
 from app.schema import Schema
 from app.tags import known_tracks
@@ -102,20 +101,6 @@ async def _changed(s: AsyncSession, *rows: Playlist) -> None:
     notify()
     for user_id, playlist_id in said:
         _say(user_id, playlist_id)
-
-
-async def tracks_out(s: AsyncSession, user: User, rows: list[Track], *, import_state: bool = False) -> list[NdSongOut]:
-    """Tracks as a list shows them — their kept cards (`app.library.cards`) — with what is the user's of them: their
-    transfers' word on each."""
-    from app.library import cards
-
-    kept = await cards.read(s, [t.id for t in rows])
-    out = [NdSongOut.model_validate(kept[t.id]) for t in rows]
-    if import_state:
-        from app.imports.review import mark_unavailable
-
-        await mark_unavailable(s, user.id, out)
-    return out
 
 
 @router.get("", response_model=list[PlaylistOut])

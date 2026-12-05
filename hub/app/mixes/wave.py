@@ -983,7 +983,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
                 log.info("wave artist %s unavailable from Deezer: %r", ref, e)
         from fastapi import HTTPException
 
-        from app.api.catalog import whole_artist
+        from app.catalog.artist_page import whole_artist
         from app.catalog.registry import library_track as registered_track
         from app.models import TrackArtist
 

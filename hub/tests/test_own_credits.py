@@ -62,7 +62,7 @@ async def test_an_album_of_one_s_own_has_every_name_put_right_and_its_artists_ch
 
 
 async def test_a_catalog_s_release_keeps_the_catalog_s_names_and_artists(env, monkeypatch):
-    from app.api import catalog
+    from app.catalog import release_records
     from tests.test_release_matches import release
 
     spotify = release("sp", "album", "Dummy Romance", "Dummy Romance")
@@ -73,8 +73,8 @@ async def test_a_catalog_s_release_keeps_the_catalog_s_names_and_artists(env, mo
     async def album_links(release, progress=None):
         return []
 
-    monkeypatch.setattr(catalog, "get_album", get_album)
-    monkeypatch.setattr(catalog, "album_links", album_links)
+    monkeypatch.setattr(release_records, "get_album", get_album)
+    monkeypatch.setattr(release_records, "album_links", album_links)
     c = env["client"]
     target = {"ref": spotify.ref}
     assert (await c.get("/api/library/album-edit", params=target)).json()["from_catalog"] is True
