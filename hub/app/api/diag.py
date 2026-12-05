@@ -265,3 +265,47 @@ async def tidy_revert_run(run_id: int, s: AsyncSession = Depends(get_session, sc
     await s.commit()
     notify()
     return {"reverted": back, "failed": failed}
+
+
+@router.get("/releases/compare")
+async def releases_compare(a: str = Query(min_length=3), b: str = Query(min_length=3),
+                           s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
+    """Why two copies of a release are one or two (`catalog.release_matches`): both as their catalogs give them now
+    (tracks fetched), what they say of themselves, every pair of their tracks, the covers, and each rule's answer."""
+    import asyncio
+
+    from app.api.catalog import get_album
+    from app.catalog import release_matches as rm
+    from app.catalog.identity import recording_evidence
+    from app.identity.tracklists import TOLERANCE
+    from app.library import artists
+
+    left, right = await asyncio.gather(get_album(a), get_album(b))
+    people = await artists.reader_of(s, [left, right])
+    covers = await asyncio.gather(rm._cover(left), rm._cover(right))
+
+    async def cover(album):
+        return covers[0] if album is left else covers[1]
+
+    def side(x) -> dict[str, Any]:
+        return {"ref": x.ref, "title": x.title, "artist": x.artist, "artists": x.artists, "artist_refs": x.artist_refs,
+                "type": x.record_type, "date": str(x.release_date), "explicit": x.explicit, "count": rm._count(x),
+                "tracks": len(x.tracks or []), "upc": x.upc}
+
+    pairs = []
+    for x, y in zip(rm._ordered(left), rm._ordered(right), strict=False):
+        e = recording_evidence(x, y, tolerance=TOLERANCE, people=people)
+        pairs.append({"a": [x.title, x.duration_s, x.explicit, x.isrc, x.artists or x.artist],
+                      "b": [y.title, y.duration_s, y.explicit, y.isrc, y.artists or y.artist],
+                      "conflicts": list(e.conflicts), "same_recording": e.same_recording, "delta": e.duration_delta})
+    judged = await rm.judged(left, right, cover)
+    return {
+        "a": side(left), "b": side(right),
+        "same_artist": rm._same_artist(left, right, people),
+        "metadata": [[c.kind, c.veto, c.text] for c in rm._metadata(left, right)],
+        "tracklist": [[c.kind, c.veto, c.text] for c in rm._tracklist(left, right, people)],
+        "same_cover": rm.same_picture(*covers),
+        "judged": {"one": judged.one, "vetoed": judged.vetoed, "score": judged.score, "clues": [[c.kind, c.weight, c.veto] for c in judged.clues]},
+        "same_numbered_edition": await rm._same_numbered_edition(left, right, cover, people),
+        "track_pairs": pairs,
+    }

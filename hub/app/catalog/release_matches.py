@@ -122,7 +122,11 @@ def _tracklist(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None =
         return [veto("tracks", "Трек-листы расходятся")]
     pairs = [recording_evidence(x, y, tolerance=TOLERANCE, people=people or artists.NOBODY_KNOWN)
              for x, y in zip(left, right, strict=True)]
-    if any(pair.conflicts or (pair.duration_delta is None and not pair.same_recording) for pair in pairs):
+    # both catalogs say the same of the whole release («explicit»): one marking a track of it so and the other not is
+    # their own way of marking (Deezer and Yandex part on «Любовь и Ракеты, Ч.1»), not a clean cut of the release
+    marked_alike = a.explicit is not None and a.explicit == b.explicit
+    noise = {"explicit"} if marked_alike else set()
+    if any(set(pair.conflicts) - noise or (pair.duration_delta is None and not pair.same_recording) for pair in pairs):
         return [veto("tracks", "Трек-листы расходятся")]
     n = len(left)
     out = [Clue("tracks", 3, f"{count(n, 'трек', 'трека', 'треков')} той же длины, в том же порядке")]

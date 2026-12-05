@@ -75,6 +75,9 @@ def main() -> None:
     lg.add_argument("--contains")
     lg.add_argument("--lines", type=int, default=200)
     lg.add_argument("--since", type=int, help="minutes")
+    rc = sub.add_parser("releases-compare", help="why two copies of a release are one or two")
+    rc.add_argument("a")
+    rc.add_argument("b")
     sub.add_parser("scan")
     tm = sub.add_parser("timings", help="how long the Hub answers, by kind of question, the costliest first")
     tm.add_argument("--reset", action="store_true", help="and count from now on")
@@ -114,6 +117,9 @@ def main() -> None:
         for r in got["rows"]:
             if r.get("worst_sql_ms", 0) >= 300:
                 print(f"\n{r['what']}: the slowest statement {r['worst_sql_ms']} ms\n  {r['worst_sql']}")
+    elif a.cmd == "releases-compare":
+        print(json.dumps(_call("GET", "/releases/compare?a=" + urllib.parse.quote(a.a) + "&b=" + urllib.parse.quote(a.b)),
+                         ensure_ascii=False, indent=1))
     elif a.cmd == "scan":
         print(json.dumps(_call("POST", "/tidy/scan"), ensure_ascii=False))
     elif a.cmd == "revert":
