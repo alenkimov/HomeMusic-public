@@ -6,7 +6,8 @@ from app.catalog.models import CatalogTrack
 from app.db import session_scope
 from app.mixes import build, core
 from app.models import DownloadItem, Track, User
-from tests.test_mixes import add_track, env, mix_rows  # noqa: F401
+from tests.test_mixes import add_track, mix_rows
+from tests.test_mixes import env as env  # the fixture
 
 
 @pytest.mark.parametrize("weekly", [False, True], ids=["daily", "weekly"])

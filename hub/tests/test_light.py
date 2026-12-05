@@ -14,7 +14,8 @@ import pytest
 
 from app import light
 from tests.support import cand, filed_track
-from tests.test_listen import AUDIO, env, ranged, search_files  # noqa: F401  (the fixture)
+from tests.test_listen import AUDIO, ranged, search_files
+from tests.test_listen import env as env  # the fixture
 
 VARIANT = "x-homemusic-variant"
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is needed")

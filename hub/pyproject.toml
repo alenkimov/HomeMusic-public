@@ -50,6 +50,8 @@ markers = ["network: hits real external services (set HUB_NETWORK_TESTS=1)"]
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+# protoc output: its names are made at import time
+extend-exclude = ["app/catalog/*_pb2.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "UP", "RUF", "I", "ASYNC"]

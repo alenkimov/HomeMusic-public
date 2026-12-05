@@ -1,4 +1,5 @@
-from tests.test_imports import NONE, env, jobs, playlist_tracks, prepared, run_imports, snapshot  # noqa: F401
+from tests.test_imports import NONE, jobs, playlist_tracks, prepared, run_imports, snapshot
+from tests.test_imports import env as env  # the fixture
 
 
 async def test_source_likes_can_be_imported_as_a_playlist_and_rescanned(env):
