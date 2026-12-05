@@ -8,6 +8,7 @@ import logging
 import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
 from itertools import chain, combinations, product
 
 from PIL import Image, ImageOps
@@ -21,14 +22,12 @@ from app.catalog.credits import preferred as preferred_credits
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.identity import names
-from app.identity.clues import Bands, Clue, Judgement, judge, veto
 from app.identity.recordings import ROUNDING_S
 from app.identity.tracklists import TOLERANCE
 from app.library import album_names, artists
 from app.matching import versions
 from app.matching.normalize import has_cyrillic, normalize_title
 from app.models import Album, CatalogRelease, CatalogReleaseMatch, CatalogReleaseRef
-from app.words import count
 
 log = logging.getLogger(__name__)
 _ORDER = {"sp": 0, "dz": 1, "ym": 2}
@@ -82,68 +81,85 @@ def _count(a: CatalogAlbum) -> int | None:
     return a.nb_tracks or (len(a.tracks) if a.tracks else None)
 
 
-# One release in two catalogs is joined, or not: nobody is asked. Sure at a barcode both carry, or the recording codes of
-# every track and the day, or — without codes, a catalog writing the song names in its own language — the day, every
-# track as long as its pair and the same cover.
-BANDS = Bands(sure=9, ask=9)
+# One release in two catalogs is one, or not: nobody is asked. What decides is a list of rules, read in order — first
+# what rules a match out (`_veto`), then what makes it one (`same_release`); the verdict names the rule that decided,
+# in the listener's words (the journal, `scripts/diag.py releases-compare`).
 
 
-def _metadata(a: CatalogAlbum, b: CatalogAlbum) -> list[Clue]:
-    """What two releases say of themselves, before their tracks are read: the vetoes that rule a match out even under
-    one title, and the barcode and the day they agree on."""
-    out: list[Clue] = []
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    one: bool
+    rule: str  # what decided: a veto («count») or a rule of one release («barcode»); «none» — nothing did
+    why: str
+
+
+def _dates_told(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None) -> bool:
+    """The days the two give may be one release's: near enough between catalogs, or not believed at all where they
+    hold the same recordings (a reissue dated by its new day)."""
+    return _catalog_dates(a, b) or _same_content(a, b, people)
+
+
+def _veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None) -> Verdict | None:
+    """What rules out that the two are one release, the first of it: what they say of themselves, then their
+    tracklists where both are given whole."""
+    def no(rule: str, why: str) -> Verdict:
+        return Verdict(False, rule, why)
+
     if _kind(a) != _kind(b):
-        out.append(veto("kind", "Разный вид релиза"))
+        return no("kind", "Разный вид релиза")
     if _count(a) and _count(b) and _count(a) != _count(b):
-        out.append(veto("count", "Разное число треков"))
-    if _upc(a) and _upc(b):
-        out.append(Clue("upc", 10, "Один штрихкод") if _upc(a) == _upc(b) else veto("upc", "Разные штрихкоды"))
-    if a.release_date and b.release_date:
-        out.append(Clue("day", 2, "Вышли в один день") if a.release_date == b.release_date else veto("day", "Вышли в разные дни"))
+        return no("count", "Разное число треков")
+    if _upc(a) and _upc(b) and _upc(a) != _upc(b):
+        return no("upc", "Разные штрихкоды")
+    dated = _dates_told(a, b, people)
+    if a.release_date and b.release_date and a.release_date != b.release_date and not dated:
+        return no("day", "Вышли в разные дни")
     year_a, year_b = a.release_date.year if a.release_date else a.year, b.release_date.year if b.release_date else b.year
-    if year_a and year_b and year_a != year_b:
-        out.append(veto("year", "Вышли в разные годы"))
+    if year_a and year_b and year_a != year_b and not dated:
+        return no("year", "Вышли в разные годы")
     if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
-        out.append(veto("explicit", "Один с цензурой, другой без"))
+        return no("explicit", "Один с цензурой, другой без")
     if (versions.edition_marks(a.title) != versions.edition_marks(b.title)
             or names.version(versions.release_title(a.title)) != names.version(versions.release_title(b.title))):
-        out.append(veto("edition", "Разные издания"))
-    return out
+        return no("edition", "Разные издания")
+    if a.tracks and b.tracks and len(a.tracks) == _count(a) and len(b.tracks) == _count(b):
+        return _tracklist_veto(a, b, people)
+    return None
 
 
-def _tracklist(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None) -> list[Clue]:
-    """What the two tracklists say, both of them whole: every track paired with one of the other in order — by its
-    recording code, else by its length (`identity.tracklists`) — or a veto."""
+def _tracklist_veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None) -> Verdict | None:
+    """The two tracklists, both whole: every track paired with one of the other in order — by its recording code,
+    else by its length (`identity.tracklists`) — or what parts them."""
     left, right = _ordered(a), _ordered(b)
     if (not left or len(left) != _count(a) or len(right) != _count(b)
             or len({t.ref for t in left}) != len(left) or len({t.ref for t in right}) != len(right)):
-        return [veto("tracks", "Трек-лист неполный")]
+        return Verdict(False, "tracks", "Трек-лист неполный")
     if len(left) != len(right):
-        return [veto("tracks", "Трек-листы расходятся")]
-    pairs = [recording_evidence(x, y, tolerance=TOLERANCE, people=people or artists.NOBODY_KNOWN)
-             for x, y in zip(left, right, strict=True)]
+        return Verdict(False, "tracks", "Трек-листы расходятся")
     # both catalogs say the same of the whole release («explicit»): one marking a track of it so and the other not is
     # their own way of marking (Deezer and Yandex part on «Любовь и Ракеты, Ч.1»), not a clean cut of the release
-    marked_alike = a.explicit is not None and a.explicit == b.explicit
-    noise = {"explicit"} if marked_alike else set()
-    if any(set(pair.conflicts) - noise or (pair.duration_delta is None and not pair.same_recording) for pair in pairs):
-        return [veto("tracks", "Трек-листы расходятся")]
-    n = len(left)
-    out = [Clue("tracks", 3, f"{count(n, 'трек', 'трека', 'треков')} той же длины, в том же порядке")]
-    if all(pair.same_code and pair.artist_similarity == 1 for pair in pairs):
-        out.append(Clue("isrc", 5, "У всех треков те же ISRC"))
-    return out
+    noise = {"explicit"} if a.explicit is not None and a.explicit == b.explicit else set()
+    for x, y in zip(left, right, strict=True):
+        pair = recording_evidence(x, y, tolerance=TOLERANCE, people=people or artists.NOBODY_KNOWN)
+        if set(pair.conflicts) - noise or (pair.duration_delta is None and not pair.same_recording):
+            return Verdict(False, "tracks", f"Трек-листы расходятся: «{x.title}» и «{y.title}»")
+    return None
 
 
-def compatible(a: CatalogAlbum, b: CatalogAlbum, *, linked_profiles: bool = False) -> bool:
-    """Nothing rules out that the two are one release — what they say of themselves, and their tracklists where
-    both are given whole."""
+def _all_codes(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None) -> bool:
+    """Every track of the one has the recording code of its pair in the other, of the same artist."""
+    pairs = list(zip(_ordered(a), _ordered(b), strict=False))
+    return bool(pairs) and all(
+        (e := recording_evidence(x, y, tolerance=TOLERANCE, people=people or artists.NOBODY_KNOWN)).same_code
+        and e.artist_similarity == 1 for x, y in pairs)
+
+
+def compatible(a: CatalogAlbum, b: CatalogAlbum, *, linked_profiles: bool = False,
+               people: artists.Reader | None = None) -> bool:
+    """Nothing rules out that the two are one release (`_veto`)."""
     if a.source == b.source and not linked_profiles:
         return False
-    clues = _metadata(a, b)
-    if a.tracks and b.tracks and len(a.tracks) == _count(a) and len(b.tracks) == _count(b):
-        clues += _tracklist(a, b)
-    return not any(c.veto for c in clues)
+    return _veto(a, b, people) is None
 
 
 def _same_artist(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader) -> bool:
@@ -207,23 +223,6 @@ async def _cover(album: CatalogAlbum) -> bytes | None:
     return small
 
 
-async def judged(a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]]) -> Judgement:
-    """Whether the two are one release (`BANDS`), from what they say, their tracklists and — where that is not
-    sure yet — their covers."""
-    clues = _metadata(a, b) + _tracklist(a, b)
-    found = judge(clues, BANDS)
-    if found.one or found.vetoed:
-        return found
-    left, right = await asyncio.gather(cover(a), cover(b))
-    if same_picture(left, right):
-        clues.append(Clue("cover", 4, "Та же обложка"))
-    return judge(clues, BANDS)
-
-
-async def _confirmed(a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]]) -> bool:
-    return (await judged(a, b, cover)).one
-
-
 async def _kept_cover(album: CatalogAlbum) -> bytes | None:
     from app.catalog.cache import cache_get
     from app.covers import allowed, kept_path
@@ -268,42 +267,45 @@ def _same_content(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | Non
         and abs(x.duration_s - y.duration_s) <= ROUNDING_S for x, y in pairs)
 
 
-async def _same_numbered_edition(
+async def same_release(
     a: CatalogAlbum, b: CatalogAlbum, cover: Callable[[CatalogAlbum], Awaitable[bytes | None]],
     people: artists.Reader | None = None,
-) -> bool:
-    metadata = _metadata(a, b)
-    dates_told = _catalog_dates(a, b) or _same_content(a, b, people)
-    if any(clue.veto and (clue.kind not in ("day", "year") or not dates_told) for clue in metadata):
-        return False
-    tracks = _tracklist(a, b, people)
-    if any(clue.veto for clue in tracks):
-        return False
-    if judge(metadata + tracks, BANDS).one:
-        return True
-    pairs = list(zip(_ordered(a), _ordered(b), strict=True))
-    titles = [normalize_title(left.title).text for left, _ in pairs]
-    same_titles = titles == [normalize_title(right.title).text for _, right in pairs]
+) -> Verdict:
+    """Whether the two copies are one release, and by which rule — the first that holds, after the vetoes
+    (`_veto`): one barcode; every track's code and the day; else, the tracks named alike or the day the same, one
+    cover (as an address, as a picture: two pictures apart rule it out), a file heard as the other's track, the
+    same recordings (dates not believed), the same names and lengths at near days."""
+    if veto := _veto(a, b, people) or _tracklist_veto(a, b, people):  # the tracklists are wanted whole here
+        return veto
+    if _upc(a) and _upc(a) == _upc(b):
+        return Verdict(True, "barcode", "Один штрихкод")
     same_day = a.release_date is not None and a.release_date == b.release_date
-    near_day = same_day or _catalog_dates(a, b)
+    if same_day and _all_codes(a, b, people):
+        return Verdict(True, "codes", "У всех треков те же коды записи, вышли в один день")
+    pairs = list(zip(_ordered(a), _ordered(b), strict=True))
+    same_titles = all(normalize_title(x.title).text == normalize_title(y.title).text for x, y in pairs)
     if not same_titles and not same_day:
-        return False
-    if a.cover_small_url and a.cover_small_url == b.cover_small_url:
-        return True
-    if a.cover_url and a.cover_url == b.cover_url:
-        return True
+        return Verdict(False, "none", "Треки названы иначе, и вышли в разные дни")
+    if (a.cover_small_url and a.cover_small_url == b.cover_small_url) or (a.cover_url and a.cover_url == b.cover_url):
+        return Verdict(True, "cover", "Та же обложка")
     left_cover, right_cover = await asyncio.gather(cover(a), cover(b))
     if left_cover and right_cover:
-        return same_picture(left_cover, right_cover)
-    if same_titles and any(left.verified_audio_ref == right.ref or right.verified_audio_ref == left.ref
-                           for left, right in pairs):
-        return True
+        if same_picture(left_cover, right_cover):
+            return Verdict(True, "cover", "Та же обложка")
+        return Verdict(False, "cover", "Разные обложки")
+    if same_titles and any(x.verified_audio_ref == y.ref or y.verified_audio_ref == x.ref for x, y in pairs):
+        return Verdict(True, "heard", "Файл одного услышан как трек другого")
     # no cover to compare (the nightly look-through does not fetch them): the same tracks, named so and as long to
-    # a second, the same days — of one artist's page, under one name — are one release, however few the tracks
+    # a second — of one artist's page, under one name — are one release, however few the tracks
+    near_day = same_day or _catalog_dates(a, b)
     if not near_day or any(d and d.month == d.day == 1 for d in (a.release_date, b.release_date)):
-        return _same_content(a, b, people) and same_titles
-    return same_titles and all(left.duration_s and right.duration_s and abs(left.duration_s - right.duration_s) <= ROUNDING_S
-                               for left, right in pairs)
+        if same_titles and _same_content(a, b, people):
+            return Verdict(True, "recordings", "Те же записи; даты каталогов не в счёт")
+        return Verdict(False, "none", "Даты далеко друг от друга, а записи не те же")
+    if same_titles and all(x.duration_s and y.duration_s and abs(x.duration_s - y.duration_s) <= ROUNDING_S
+                           for x, y in pairs):
+        return Verdict(True, "tracklist", "Те же названия и длины треков, близкие даты")
+    return Verdict(False, "none", "Ни одно правило не подошло")
 
 
 async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False,
@@ -346,7 +348,9 @@ async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogA
             return None
         if owners.get(a.ref) and owners.get(b.ref) and owners[a.ref] != owners[b.ref]:
             return None
-        if await _same_numbered_edition(a, b, cover, people):
+        verdict = await same_release(a, b, cover, people)
+        if verdict.one:
+            log.info("releases %s and %s are one: %s", a.ref, b.ref, verdict.why)
             return a, b
         return None
 
@@ -532,9 +536,11 @@ async def discover(
     async def check(a: CatalogAlbum, b: CatalogAlbum) -> tuple[CatalogAlbum, CatalogAlbum] | None:
         try:
             left, right = await asyncio.gather(details[a.ref], details[b.ref])
-            if (left and right and _same_artist(left, right, people)
-                    and compatible(left, right) and await _confirmed(left, right, picture)):
-                return left, right
+            if left and right and _same_artist(left, right, people) and left.source != right.source:
+                verdict = await same_release(left, right, picture, people)
+                if verdict.one:
+                    log.info("releases %s and %s are one: %s", left.ref, right.ref, verdict.why)
+                    return left, right
         except Exception as error:
             log.info("Could not compare releases %s and %s: %r", a.ref, b.ref, error)
         return None

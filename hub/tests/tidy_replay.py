@@ -121,7 +121,7 @@ async def _edition_report(
 
     current_pairs, experimental_pairs = [], []
     for a, b in combinations(albums, 2):
-        current_pairs.append(await release_matches._same_numbered_edition(a, b, cover))
+        current_pairs.append((await release_matches.same_release(a, b, cover)).one)
         experimental_pairs.append(_edition(a, b, verified_artist=verified_artist))
     if all(current_pairs):
         current = "same_edition"
@@ -137,14 +137,14 @@ async def _edition_report(
 
 def _recording_report(case: Case) -> tuple[dict, dict]:
     a, b = [_track(raw) for raw in case["tracks"]]
-    catalog_clues = release_matches._tracklist(
+    catalog_veto = release_matches._tracklist_veto(
         CatalogAlbum(ref=a.ref, source=a.source, id=a.id, title="Album", artist=a.artist, tracks=[a]),
         CatalogAlbum(ref=b.ref, source=b.source, id=b.id, title="Album", artist=b.artist, tracks=[b]),
     )
     return {
         "album_tracks": "same_recording" if identity.edition_weight(a, b) else "unlinked",
         "single_tracks": "same_recording" if release_links.recording_weight(a, b) else "unlinked",
-        "catalog_tracks": "unlinked" if any(c.veto for c in catalog_clues) else "same_recording",
+        "catalog_tracks": "unlinked" if catalog_veto else "same_recording",
     }, {"decision": _recording(a, b)}
 
 

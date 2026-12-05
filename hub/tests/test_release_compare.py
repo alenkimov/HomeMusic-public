@@ -20,10 +20,10 @@ async def no_cover(album):
 async def test_tracks_marked_explicit_by_one_catalog_only_are_one_release():
     from app.catalog import release_matches as rm
 
-    assert not any(c.veto for c in rm._tracklist(DZ, YM))
-    assert await rm._same_numbered_edition(DZ, YM, no_cover)
+    assert rm._tracklist_veto(DZ, YM) is None
+    assert (await rm.same_release(DZ, YM, no_cover)).one
     clean = YM.model_copy(update={"explicit": False})  # a clean edition says so of itself: not one
-    assert any(c.veto for c in rm._metadata(DZ, clean) + rm._tracklist(DZ, clean))
+    assert (await rm.same_release(DZ, clean, no_cover)).rule == "explicit"
 
 
 async def test_the_diag_endpoint_tells_why(hub_env, monkeypatch):
@@ -42,5 +42,6 @@ async def test_the_diag_endpoint_tells_why(hub_env, monkeypatch):
             out = await diag.releases_compare(a=DZ.ref, b=YM.ref, s=s)
     finally:
         await db.dispose()
-    assert out["same_numbered_edition"] and not any(v for _, v, _ in out["tracklist"])
+    assert out["verdict"] == {"one": True, "rule": "tracklist", "why": "Те же названия и длины треков, близкие даты"}
+    assert out["veto"] is None
     assert len(out["track_pairs"]) == 10 and out["a"]["explicit"] is True

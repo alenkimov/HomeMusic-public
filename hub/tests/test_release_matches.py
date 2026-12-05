@@ -229,15 +229,15 @@ async def test_a_release_named_in_two_languages_is_one_by_its_lengths_and_cover(
         return covers[a.ref]
 
     assert release_matches.compatible(deezer, spotify)
-    assert await release_matches._confirmed(deezer, spotify, cover)
+    assert (await release_matches.same_release(deezer, spotify, cover)).rule == "cover"
 
     covers[spotify.ref] = bytes([30] * 768)  # another picture
-    assert not await release_matches._confirmed(deezer, spotify, cover)
+    assert not (await release_matches.same_release(deezer, spotify, cover)).one
 
     covers[spotify.ref] = bytes([121] * 768)
     longer = album("sp", "other", spotify.title, [t.title for t in spotify.tracks], [78, 240, 210])
     covers[longer.ref] = covers[spotify.ref]
-    assert not await release_matches._confirmed(deezer, longer, cover)
+    assert not (await release_matches.same_release(deezer, longer, cover)).one
 
 
 async def test_distinct_editions_and_conflicting_recording_codes(db, monkeypatch):
@@ -329,11 +329,11 @@ async def test_copies_of_a_single_from_three_catalogs_are_one_without_their_cove
     yandex = release("ym", "2", "Wake Me Up (Single Version)", "Wake Me Up", day=date(2025, 1, 29), duration=162)
     deezer = release("dz", "3", "Wake Me Up (Single Version)", "Wake Me Up", day=date(2025, 2, 5))
     late = release("dz", "4", "Wake Me Up", "Wake Me Up", day=date(2025, 4, 5))
-    assert await release_matches._same_numbered_edition(spotify, yandex, no_cover)
-    assert await release_matches._same_numbered_edition(yandex, deezer, no_cover)
-    assert not await release_matches._same_numbered_edition(spotify, late, no_cover)  # months apart: not told
+    assert (await release_matches.same_release(spotify, yandex, no_cover)).one
+    assert (await release_matches.same_release(yandex, deezer, no_cover)).one
+    assert not (await release_matches.same_release(spotify, late, no_cover)).one  # months apart: not told
     remix = release("ym", "5", "Wake Me Up (Remix)", "Wake Me Up (Remix)", day=date(2025, 1, 29))
-    assert not await release_matches._same_numbered_edition(spotify, remix, no_cover)
+    assert not (await release_matches.same_release(spotify, remix, no_cover)).one
 
 
 async def test_a_reissue_dated_by_its_new_day_is_its_release_by_its_recordings():
@@ -342,10 +342,10 @@ async def test_a_reissue_dated_by_its_new_day_is_its_release_by_its_recordings()
                     day=date(2011, 8, 18), isrc=True)
     deezer = album("dz", "2", "Thursday (Original)", ["Lonely Star", "Life Of The Party", "Thursday"], [276, 290, 315],
                    day=date(2021, 8, 18), isrc=True)
-    assert await release_matches._same_numbered_edition(spotify, deezer, no_cover)
+    assert (await release_matches.same_release(spotify, deezer, no_cover)).one
     other = album("dz", "3", "Thursday (Original)", ["Lonely Star", "Life Of The Party", "Thursday"], [250, 290, 315],
                   day=date(2021, 8, 18))
-    assert not await release_matches._same_numbered_edition(spotify, other, no_cover)
+    assert not (await release_matches.same_release(spotify, other, no_cover)).one
 
 
 def test_a_joint_release_a_catalog_lists_under_the_other_artist_is_theirs_alike():

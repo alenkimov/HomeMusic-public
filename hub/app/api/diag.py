@@ -298,14 +298,13 @@ async def releases_compare(a: str = Query(min_length=3), b: str = Query(min_leng
         pairs.append({"a": [x.title, x.duration_s, x.explicit, x.isrc, x.artists or x.artist],
                       "b": [y.title, y.duration_s, y.explicit, y.isrc, y.artists or y.artist],
                       "conflicts": list(e.conflicts), "same_recording": e.same_recording, "delta": e.duration_delta})
-    judged = await rm.judged(left, right, cover)
+    verdict = await rm.same_release(left, right, cover, people)
+    veto = rm._veto(left, right, people) or rm._tracklist_veto(left, right, people)
     return {
         "a": side(left), "b": side(right),
         "same_artist": rm._same_artist(left, right, people),
-        "metadata": [[c.kind, c.veto, c.text] for c in rm._metadata(left, right)],
-        "tracklist": [[c.kind, c.veto, c.text] for c in rm._tracklist(left, right, people)],
+        "veto": [veto.rule, veto.why] if veto else None,
         "same_cover": rm.same_picture(*covers),
-        "judged": {"one": judged.one, "vetoed": judged.vetoed, "score": judged.score, "clues": [[c.kind, c.weight, c.veto] for c in judged.clues]},
-        "same_numbered_edition": await rm._same_numbered_edition(left, right, cover, people),
+        "verdict": {"one": verdict.one, "rule": verdict.rule, "why": verdict.why},
         "track_pairs": pairs,
     }

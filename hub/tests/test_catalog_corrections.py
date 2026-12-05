@@ -97,5 +97,5 @@ async def test_confirmed_edition_allows_a_second_of_rounding_without_cover():
         return None
 
     spotify = edition("sp", 221)
-    assert await release_matches._same_numbered_edition(spotify, edition("ym", 222), no_cover)
-    assert not await release_matches._same_numbered_edition(spotify, edition("ym", 223), no_cover)
+    assert (await release_matches.same_release(spotify, edition("ym", 222), no_cover)).one
+    assert not (await release_matches.same_release(spotify, edition("ym", 223), no_cover)).one
