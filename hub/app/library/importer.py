@@ -21,8 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import tags
 from app.catalog import registry, release_links, release_matches
 from app.config import get_settings
-from app.library import acoustic, album_names, files, importer, tagger, titles
+from app.library import acoustic, album_names, artists, covers_kept, files, importer, tagger, titles
 from app.library.album_names import catalog_uid
+from app.library.artists import key
 from app.library.files import kept, main_of, trash
 from app.library.layout import (
     album_dirname,
@@ -95,8 +96,6 @@ def track_reldir(track: Track, album: Album | None) -> PurePosixPath:
 async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_album_id: str | None,
                      upc: str | None = None, year: int | None = None, catalog_refs: tuple[str, ...] = (),
                      track_refs: tuple[str, ...] = ()) -> Album | None:
-    from app.library.artists import key
-
     if catalog_refs:
         registered = (select(func.coalesce(CatalogRelease.edition_of_id, CatalogRelease.id))
                       .join(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(catalog_refs)))
@@ -122,8 +121,6 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
         if a := await s.scalar(select(Album).where(Album.id.in_(album_ids)).order_by(Album.id).limit(1)):
             return a
     nt = normalize_title(title)
-    from app.library import artists
-
     rows = (await s.execute(select(Album).where(Album.title == title))).scalars().all()
     if not rows:
         # same album typed with a different case/ё/punctuation
@@ -265,8 +262,6 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
                       fallback_cover: bytes | None = None) -> Track:
     """Tag `src` (a file in staging/), move it into the library and make its track and file rows (caller
     commits). `fallback_cover` is a prepared JPEG used when the track and album have no saved cover."""
-    from app.library import artists, covers_kept, titles
-
     # the name is the name: a guest written into it is one of the artists, the producer has a field of their own
     spec.title, guests, producers = titles.clean(spec.title)
     if guests:

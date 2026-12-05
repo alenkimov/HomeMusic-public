@@ -26,6 +26,7 @@ from app.catalog.schemas import TrackOut
 from app.db import session_scope
 from app.events import bus
 from app.favorites import snapshot
+from app.library import artists
 from app.library import artists as artist_names
 from app.library.owned import annotate_tracks
 from app.made import Made
@@ -124,8 +125,6 @@ async def _make_follows(s: AsyncSession, user_id: int) -> list[Follow]:
         name = str((st.data or {}).get("name") or "")
         ref = st.ref if st.ref and st.ref.startswith(("dz:", "sp:", "ym:")) else None
         if ref is None:
-            from app.library import artists
-
             holder = await artists.by_ref(s, st.ref) if st.ref else None
             if holder is not None:
                 refs = await artists.profiles(s, holder.id)

@@ -13,6 +13,7 @@ from app.catalog import corrections
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.identity.recordings import ROUNDING_S
+from app.library import tracks
 from app.library.artists import NOBODY_KNOWN, reader_of
 from app.matching import versions
 from app.matching.normalize import clean_isrc, same_version, version_kind
@@ -246,8 +247,6 @@ async def recording_aliases(s: AsyncSession, refs: Set[str]) -> dict[str, list[s
 
 
 async def bound_tracks(s: AsyncSession, pairs: Sequence[Match]) -> dict[str, Track]:
-    from app.library import tracks
-
     bound = await tracks.tracks_by_refs(s, [ref for p in pairs for ref in (p.track.ref, p.album_track.ref)])
     for ref in {ref for p in pairs for ref in (p.track.ref, p.album_track.ref) if ref.startswith("lib:")}:
         if track := await tracks.by_ref(s, ref):

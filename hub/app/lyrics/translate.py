@@ -17,6 +17,7 @@ import unicodedata
 from typing import Any
 
 from app import checks
+from app.ai import llm as ai_llm
 from app.net import make_client
 
 log = logging.getLogger(__name__)
@@ -220,15 +221,13 @@ async def llm(lines: list[str], target: str, *, artist: str = "", title: str = "
     answer, where the plain translation takes seconds and reads the same."""
     import openai
 
-    from app.ai.llm import LLMClient, completion_limit, configured, extract_json_object, is_local
-
-    if not configured():
+    if not ai_llm.configured():
         raise TranslateError("ИИ не настроен в Хабе (LLM_BASE_URL / LLM_API_KEY в .env)")
     language = LANGS[target][1]
     out: list[str] = []
     try:
-        async with LLMClient() as client:
-            extra = {"reasoning_effort": "none"} if is_local(client.base_url) else None
+        async with ai_llm.LLMClient() as client:
+            extra = {"reasoning_effort": "none"} if ai_llm.is_local(client.base_url) else None
             async def ask(start: int, count: int) -> list[str]:
                 """`count` lines from `start`, translated. An answer that is not line for line with them — a
                 wrong number of lines, a line left empty — is asked for once more; still wrong, the lines are
@@ -243,11 +242,11 @@ async def llm(lines: list[str], target: str, *, artist: str = "", title: str = "
                 got: Any = None
                 for _ in range(2):  # a miscount is usually a one-off
                     resp = await client._client.chat.completions.create(
-                        model=client.model, extra_body=extra, **completion_limit(client.base_url, 4000),
+                        model=client.model, extra_body=extra, **ai_llm.completion_limit(client.base_url, 4000),
                         response_format={"type": "json_object"},
                         messages=[{"role": "system", "content": SYSTEM.format(language=language)},
                                   {"role": "user", "content": user}])
-                    got = (extract_json_object(resp.choices[0].message.content or "") or {}).get("lines")
+                    got = (ai_llm.extract_json_object(resp.choices[0].message.content or "") or {}).get("lines")
                     if _same_shape(got, len(batch)) and all(x.strip() for x in got):
                         return [re.sub(r"^\d+\.\s*", "", x).strip() for x in got]
                 if count == 1:

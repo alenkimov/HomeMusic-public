@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import listen
+from app import listen, playlists
 from app.api.schemas import (
     DownloadBatchOut,
     DownloadGroupIn,
@@ -52,8 +52,6 @@ async def resolve_playlist(s: AsyncSession, user: User, playlist_id: str | None,
         return playlist_id
     if not new_name or not new_name.strip():
         return None
-    from app import playlists
-
     return str((await playlists.create(s, user.id, new_name)).id)
 
 

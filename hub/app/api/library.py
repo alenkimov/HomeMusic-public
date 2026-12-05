@@ -89,6 +89,7 @@ from app.library.importer import album_reldir, get_or_create_album
 from app.library.layout import library_abs, lock_library
 from app.library.owned import file_out
 from app.library.schemas import NdSongOut
+from app.library.tracks import has_file
 from app.listen import forget
 from app.lyrics.service import track_for
 from app.matching.normalize import normalize_title
@@ -580,8 +581,6 @@ async def _catalog_artists(s: AsyncSession, t: Track) -> list[int]:
     one may only be added beside them (a co-author, a guest the catalog left in «[Prod. …]»)."""
     if not edits.from_catalog(t):
         return []
-    from app.library import artists
-
     _, theirs = await artists.credits(s, edits.catalog_artist(t) or t.artist, artists.refs_of(t.catalog))
     return list(dict.fromkeys(a.id for a in theirs))
 
@@ -1023,8 +1022,6 @@ async def find_file(track_id: int, user: User = Depends(current_user),
     """A track there is nothing to play of — known by its name alone, no file: a visible download by its names. The
     user picks the file on its page (`/api/downloads/{id}`), and the file is this track's: it stays where it stands
     and plays from then on."""
-    from app.library.tracks import has_file
-
     track = await s.get(Track, track_id)
     if track is None:
         raise HTTPException(404, "Хаб не знает этот трек")
@@ -1320,8 +1317,6 @@ async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession
 async def add_track_name(track_id: int, body: AlternateNameIn, user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
     """One more name the track is known by («Марафоны» for «Спорт»): the search finds it by that too."""
-    from app.library import artists
-
     t = await s.get(Track, track_id)
     if t is None:
         raise HTTPException(404, "Трек не найден")
@@ -1334,8 +1329,6 @@ async def add_track_name(track_id: int, body: AlternateNameIn, user: User = Depe
 @router.delete("/api/library/tracks/{track_id}/names/{name_id}", response_model=TrackEditOut)
 async def drop_track_name(track_id: int, name_id: int, user: User = Depends(current_user),
                           s: AsyncSession = Depends(get_session, scope="function")):
-    from app.library import artists
-
     t = await s.get(Track, track_id)
     if t is None:
         raise HTTPException(404, "Трек не найден")

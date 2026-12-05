@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.library import split_waiting
 from app.auth import admin_user, current_user
-from app.catalog import discographies, registry, release_links
+from app.catalog import corrections, discographies, registry, release_links
 from app.catalog.models import CatalogCorrectionOut, Source
 from app.catalog.release_editions import edition_links, edition_sources
 from app.catalog.schemas import ServiceLinkOut
@@ -61,6 +61,7 @@ from app.tidy import (
     kinds,
     lyric_requests,
     outcome,
+    progress,
     recheck,
     scan,
     twins,
@@ -583,8 +584,6 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
         .group_by(TidyProposal.kind))).all())
     done_areas = [TidyAreaDoneOut(id=area, title=title, count=n) for area, (title, area_kinds) in areas.AREAS.items()
                   if (n := sum(done_by_kind.get(k, 0) for k in area_kinds))]
-    from app.tidy import progress
-
     status = await scan.status(s)
     is_running = await scan.running(s)
     now = await progress.now(s) if is_running else None
@@ -704,8 +703,6 @@ async def _waiting_for_codes(s: AsyncSession) -> dict[tuple[str, int], WaitingOu
 @router.get("/album-evidence", response_model=list[AlbumEvidenceOut])
 async def album_evidence(q: str = Query(min_length=2, max_length=160), user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
-    from app.catalog import corrections, registry
-
     parent = func.coalesce(CatalogRelease.edition_of_id, CatalogRelease.id)
     here = CatalogRelease.album_json["title"].as_string().icontains(q, autoescape=True)
     aliases = select(CatalogReleaseRef.release_id).where(CatalogReleaseRef.album_json["title"].as_string().icontains(q, autoescape=True))

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
+from app import tags as track_tags
 from app.api.schemas import (
     CoverInfoOut,
     OkOut,
@@ -466,9 +467,7 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
         await owe_cover(s, album_id, url)
     await enqueue_scan(s)
     if body.tag_ids and track_ids:
-        from app import tags
-
-        await tags.assign_tracks(s, user.id, track_ids, body.tag_ids)
+        await track_tags.assign_tracks(s, user.id, track_ids, body.tag_ids)
     playlist_ids = list(dict.fromkeys(body.playlist_ids))
     if (playlist_ids or body.keep_in) and track_ids:  # the playlists are the Hub's: the tracks are in them at once
 

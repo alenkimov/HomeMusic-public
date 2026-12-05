@@ -11,14 +11,15 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import checks, db, outbound, relay, staging
+from app import checks, db, listen, outbound, playlists_mirror, relay, staging, telegram_chats
 from app import tags as track_tags
-from app.api import checks as checks_api
-from app.api import diag as diag_api
-from app.api import outbound as outbound_api
-from app.api import version as version_api
+from app import version as hub_version
+from app.api.routers import ROUTERS
 from app.artist_pages import loop as artist_pages_loop
-from app.catalog import namesakes
+from app.backup import restore as backup_restore
+from app.backup import service as backup_service
+from app.catalog import discography_pages, namesakes
+from app.checks import probes
 from app.checks.probes import loop as checks_loop
 from app.config import get_settings
 from app.db import session_scope
@@ -26,7 +27,10 @@ from app.etag import ETagMiddleware
 from app.for_you import loop as for_you_loop
 from app.genres import loop as genres_loop
 from app.housekeeping import scheduler_loop
+from app.imports import core as imports_core
 from app.imports.core import recovery_loop, resume_orphaned
+from app.jobs import artists as artist_jobs
+from app.jobs import downloads
 from app.jobs.downloads import owe_missing_covers, recover_interrupted
 from app.jobs.queue import WorkerPool, recover_stale
 from app.library import artists as artist_names
@@ -35,6 +39,8 @@ from app.library.cards import keep_fresh
 from app.library.tracks import fold_known
 from app.listenbrainz import loop as listenbrainz_loop
 from app.logging_setup import log_file, setup_logging
+from app.mixes import core as mixes_core
+from app.mixes import discover, smart, wave
 from app.mixes.core import schedule_loop
 from app.mixes.discover import loop as discoveries_loop
 from app.outbound import PurposeMiddleware, set_purpose
@@ -42,28 +48,16 @@ from app.playlists_mirror import loop as playlists_loop
 from app.plays import scrobbles_loop
 from app.releases import loop as releases_loop
 from app.services import svc
+from app.tidy import lyric_sources, recordings, spotify_isrc
 from app.timings import TimingMiddleware
 from app.updates import loop as updates_loop
 from app.watchdog import watchdog
 
 log = logging.getLogger("app")
 
-
-def _import_handlers() -> None:
-    # registering job handlers is a side effect of importing these modules
-    import app.backup.restore
-    import app.backup.service
-    import app.catalog.discography_pages
-    import app.checks.probes  # noqa: F401  (its job)
-    import app.imports.core
-    import app.jobs.artists
-    import app.jobs.downloads
-    import app.mixes.core
-    import app.mixes.discover
-    import app.playlists_mirror
-    import app.tidy.lyric_sources
-    import app.tidy.recordings  # noqa: F401
-    import app.tidy.spotify_isrc  # noqa: F401
+# the modules whose jobs the workers do: importing one registers its handlers (`app.jobs.queue.handler`)
+JOB_MODULES = (backup_restore, backup_service, discography_pages, probes, imports_core, artist_jobs, downloads,
+               mixes_core, discover, playlists_mirror, lyric_sources, recordings, spotify_isrc)
 
 
 @asynccontextmanager
@@ -86,9 +80,6 @@ async def lifespan(app: FastAPI):
     checks.start()  # what the work says of each outside service (`app.checks`), written down every minute
     worker = s.hub_role != "api"  # the jobs and the scheduled loops; the api only answers
 
-    from app import listen, telegram_chats
-    from app.mixes import smart, wave
-
     svc.start()
 
     await namesakes.load()  # what the catalog's client leaves out of an artist's releases
@@ -96,7 +87,6 @@ async def lifespan(app: FastAPI):
     if worker:
         async with session_scope() as names_s:  # every artist the library names is one the Hub knows
             await artist_names.seed(names_s)
-    _import_handlers()
     pool = WorkerPool(s.cfg.jobs.workers)
     tasks: list[asyncio.Task] = []
     if worker and not s.disable_background:
@@ -147,9 +137,7 @@ async def lifespan(app: FastAPI):
         tasks.append(_loop_task(updates_loop(), "updates"))
 
         tasks.append(_loop_task(checks_loop(), "service-checks"))
-    from app.version import build, version
-
-    log.info("hub %s (%s) started (%s)", version(), build()["commit"] or "?", s.hub_role)
+    log.info("hub %s (%s) started (%s)", hub_version.version(), hub_version.build()["commit"] or "?", s.hub_role)
     try:
         yield
     finally:
@@ -222,55 +210,11 @@ class HubMark:
 
 
 def create_app() -> FastAPI:
-    from app.api import (
-        admin,
-        artists,
-        auth,
-        backup,
-        catalog,
-        discoveries,
-        downloads,
-        events,
-        file_picker,
-        for_you,
-        imports,
-        insights,
-        integrations,
-        library,
-        links,
-        listen,
-        listenbrainz,
-        lyrics,
-        medialib,
-        mixes,
-        playback_devices,
-        playback_queue,
-        playlists,
-        plays,
-        quality,
-        releases,
-        search,
-        smart_shuffle,
-        stats,
-        subsonic,
-        system,
-        tags,
-        telegram,
-        tidy,
-        uploads,
-        wave,
-    )
-
     # no page that lists the Hub's commands: it is reached from the internet, and nobody but a guesser reads it
-    from app.version import version as hub_version
-
-    app = FastAPI(title="HomeMusic Hub", version=hub_version(), lifespan=lifespan, docs_url=None, openapi_url=None,
+    app = FastAPI(title="HomeMusic Hub", version=hub_version.version(), lifespan=lifespan, docs_url=None, openapi_url=None,
                   redoc_url=None)
-    for r in (auth.router, search.router, catalog.router, downloads.router, listen.router, library.router, medialib.router, file_picker.router,
-              uploads.router, playlists.router, plays.router, playback_queue.router, playback_devices.router, mixes.router, wave.router, smart_shuffle.router, imports.router, events.router, system.router, admin.router,
-              artists.router, insights.router, telegram.router, lyrics.router, links.router, tags.router, stats.router, releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router, subsonic.router, integrations.router, tidy.router, backup.router, outbound_api.router, version_api.router, checks_api.router, diag_api.router):
+    for r in ROUTERS:
         app.include_router(r)
-    app.include_router(integrations.callback_router)
 
 
     app.add_middleware(ETagMiddleware)  # a list read again unchanged does not cross the network again

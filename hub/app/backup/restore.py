@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import db as hub_db
 from app.backup import drive, service
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
@@ -94,8 +95,6 @@ async def _find_folder(d: drive.Drive, name: str, parent: str | None) -> str | N
 
 def load_dump(path: Path) -> None:
     """The database wiped and the copy put in its place; then the Hub's migrations bring it to this version."""
-    from app.db import run_migrations
-
     database = get_database_url().set(drivername="postgresql")
     target = database._replace(password=None).render_as_string()
     env = os.environ | {"PGPASSWORD": database.password or ""}
@@ -104,7 +103,7 @@ def load_dump(path: Path) -> None:
                    capture_output=True)
     subprocess.run(["pg_restore", "--no-owner", "--no-privileges", "--exit-on-error", f"--dbname={target}", str(path)],
                    env=env, check=True, timeout=3600, capture_output=True)
-    run_migrations()
+    hub_db.run_migrations()
 
 
 # ---------------------------------------------------------------- the files
@@ -211,8 +210,6 @@ async def handle_accounts(job: Job) -> None:
 
 
 async def restore(day: str | None = None, *, yes: bool = False) -> None:
-    from app.db import init_engine, session_scope
-
     if not drive.configured():
         raise SystemExit("В .env нет GOOGLE_DRIVE_CLIENT_ID и GOOGLE_DRIVE_CLIENT_SECRET — "
                          "перенесите .env со старого сервера (README, «Резервные копии»)")
@@ -242,7 +239,7 @@ async def restore(day: str | None = None, *, yes: bool = False) -> None:
             await asyncio.to_thread(load_dump, dump)
         except subprocess.CalledProcessError as e:
             raise SystemExit(f"База не восстановилась: {(e.stderr or b'').decode(errors='replace')[-800:]}") from e
-        init_engine()
+        hub_db.init_engine()
         say("Возвращаю загруженные файлы и обложки…")
         async with session_scope() as s:
             done, missing = await put_back_files(s, d)

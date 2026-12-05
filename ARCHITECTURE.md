@@ -172,8 +172,11 @@ number and a date, `VERSION` follows, a tag `v<version>`.
 
 ## Easy to get wrong
 
-- `main._import_handlers` imports modules only for their side effects (job handlers); `ruff --fix` of F401 strips
-  them — fix imports with `--select I001` or by hand.
+- A module with jobs registers its handlers when imported (`app.jobs.queue.handler`): a new one goes into
+  `main.JOB_MODULES`, or its jobs wait in the queue with nobody to do them.
+- The Hub's modules import each other at the top and form no cycle (`scripts/strict.py`: `py.cycle_modules`,
+  `py.local_imports` are 0). A name a test stands in for is called through its module (`auth.user_navidrome(…)`),
+  so the stand-in is seen.
 - A new outside HTTP client made with `httpx.AsyncClient(...)` directly bypasses the proxies and the journal.
 - A long computation or a blocking call on the event loop holds up every request: `asyncio.to_thread`, or the
   worker.

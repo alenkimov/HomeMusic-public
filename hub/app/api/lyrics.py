@@ -9,10 +9,11 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai import llm
 from app.auth import admin_user, current_user
 from app.db import get_session
 from app.jobs.queue import notify
-from app.lyrics import archive, service, translate, translations
+from app.lyrics import archive, reading, service, translate, translations
 from app.lyrics.providers import TITLES
 from app.lyrics.reading import Reading
 from app.models import Lyrics, LyricsKind, LyricsVariant, Track, User
@@ -114,8 +115,6 @@ class SettingsOut(Schema):
 
 
 def _out(row: Lyrics) -> LyricsOut:
-    from app.lyrics import reading, translate, translations
-
     text = translations.source_lines(row)
     return LyricsOut(track_id=row.track_id, variant_id=row.variant_id, kind=row.kind, source=row.source,
                      source_title=_source_title(row.source) if row.source else None,
@@ -356,12 +355,10 @@ async def edit_translation(body: TranslationLineIn, user: User = Depends(current
 
 
 async def _translators_out(s: AsyncSession) -> TranslatorsOut:
-    from app.ai.llm import configured
-
     v = await translations.get_settings(s)
     return TranslatorsOut(providers=[SourceSwitchOut(**x, title=translate.TITLES[x["id"]]) for x in v["providers"]],
                           langs=[LangOut(code=code, title=names[0]) for code, names in translate.LANGS.items()],
-                          llm=configured())
+                          llm=llm.configured())
 
 
 @router.get("/translators", response_model=TranslatorsOut)

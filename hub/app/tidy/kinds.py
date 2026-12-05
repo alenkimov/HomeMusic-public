@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import artist_pages
 from app.catalog.profiles import apart_in_a_catalog
 from app.catalog.registry import lock_editions
+from app.imports import review as import_review
 from app.library import access, acoustic, artists, edits, track_joins, trash, versions
 from app.library.files import mains
 from app.library.layout import lock_library
@@ -624,10 +625,8 @@ async def _lyrics_revert(s: AsyncSession, user: User, p: TidyProposal, after: Af
 async def _import_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
     """The song of a listener's transfer (a playlist, the likes of Spotify, Yandex, VK) was matched with this track
     probably, not surely: still so, and not looked over."""
-    from app.imports import review
-
     item_id = int(p.was_json.get("item") or 0)
-    row = (await s.execute(review.pending().where(ImportItem.id == item_id))).first()
+    row = (await s.execute(import_review.pending().where(ImportItem.id == item_id))).first()
     if row is None or row[0].track_id != p.subject_id:
         return None
     return {"item": item_id, "probable": True}
@@ -635,27 +634,21 @@ async def _import_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None
 
 async def _import_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     """«Совпадает»: the match is the song — for every transfer of the listener that has it from the same service."""
-    from app.imports import review
-
-    marked = await review.acknowledge(s, p.user_id or user.id, int(p.was_json["item"]), track_id=p.subject_id)
+    marked = await import_review.acknowledge(s, p.user_id or user.id, int(p.was_json["item"]), track_id=p.subject_id)
     if not marked:
         raise Changed("Это совпадение уже проверили")
     return {"items": marked}
 
 
 async def _import_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from app.imports import review
-
-    await review.unacknowledge(s, [int(i) for i in (p.undo_json or {}).get("items") or []])
+    await import_review.unacknowledge(s, [int(i) for i in (p.undo_json or {}).get("items") or []])
 
 
 async def offer_imports(s: AsyncSession, user_id: int) -> int:
     """The matches of the listener's transfers to look over, as proposals of theirs (`import_match`): asked as their
     lists of «Наведение порядка» open, so a transfer's doubt is there at once. One question a track (a song in
     several playlists of a transfer is one); one asked and answered is not asked again."""
-    from app.imports import review
-
-    rows = (await s.execute(review.pending().where(Import.user_id == user_id).order_by(ImportItem.id))).all()
+    rows = (await s.execute(import_review.pending().where(Import.user_id == user_id).order_by(ImportItem.id))).all()
     if not rows:
         return 0
     have = set((await s.execute(select(TidyProposal.subject_id).where(
@@ -754,9 +747,7 @@ async def reject(s: AsyncSession, user: User, p: TidyProposal) -> None:
         if other is not None and into is not None:
             await artists.apart(s, into, other)
     elif p.kind == "import_match":
-        from app.imports import review
-
-        target = await review.separate(s, user.id, int(p.was_json["item"]), p.subject_id)
+        target = await import_review.separate(s, user.id, int(p.was_json["item"]), p.subject_id)
         if target is None:
             raise Changed("Это совпадение уже проверили")
         p.show_json = {**p.show_json, "separated_track_id": target}
@@ -897,10 +888,8 @@ async def offer(s: AsyncSession, *, kind: str, subject_type: str, subject_id: in
 
 
 def _current_import_match():
-    from app.imports import review
-
     p = TidyProposal
-    return review.pending().with_only_columns(ImportItem.id).where(
+    return import_review.pending().with_only_columns(ImportItem.id).where(
         ImportItem.id == p.was_json["item"].as_integer(), ImportItem.track_id == p.subject_id,
         Import.user_id == p.user_id,
     ).exists()
