@@ -176,7 +176,8 @@ def mix_item(mix_id, position, *, ref=None, nd=None, state="active", generator="
     features = {"track": {"ref": ref, "artist": artist, "title": title}, "generators": {generator: 0}, "sim": .5,
                 "rank": 10, "familiar": familiar}
     if parts:
-        features |= {"score_parts": {"generators": 1.0, "sound": .3, "total": 1.3}, "profile": None}
+        features |= {"score_parts": {"generators": 1.0, "sound": .3, "popularity": 0.0, "track_penalty": 0.0,
+                                    "artist_penalty": 0.0, "maturity": None, "total": 1.3}, "profile": None}
     return MixItem(mix_id=mix_id, position=position, state=state, familiar=familiar, ref=ref, nd_song_id=nd,
                    generator=generator, score=1.3, features_json=features)
 
@@ -432,7 +433,7 @@ async def test_taste_endpoints_explain_each_weight(hub):
     assert [c["kind"] for c in track["contributions"]][:2] == ["like", "finish"] or \
         {c["kind"] for c in track["contributions"]} >= {"like", "finish", "start"}
     assert [(x["mix_id"], x["state"], x["outcome"]) for x in track["mixes"]] == [(1, "active", "liked")]
-    assert track["artist"]["name"] == "Кино" and track["facet_cos"] is None
+    assert track["artist_taste"]["name"] == "Кино" and track["facet_cos"] is None
     assert track["rest"]["favorites_after"] is not None
 
 

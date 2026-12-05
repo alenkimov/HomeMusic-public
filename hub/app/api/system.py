@@ -13,7 +13,7 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import HealthOut, OkOut
+from app.api.schemas import HealthOut, HealthProvidersOut, HitmozHealthOut, OkOut
 from app.auth import admin_user, current_user
 from app.config import get_settings
 from app.db import get_session
@@ -71,14 +71,14 @@ async def healthz():
 async def health(user: User = Depends(admin_user)):
     from app.housekeeping import smoke_test_providers
 
-    providers: dict = {}
+    providers = HealthProvidersOut()
     hitmoz = svc.providers.get("hitmoz")
     if hitmoz is not None and hasattr(hitmoz, "health"):
         try:
-            providers["hitmoz_domain"] = await hitmoz.health()
+            providers.hitmoz_domain = HitmozHealthOut.model_validate(await hitmoz.health())
         except Exception as e:
-            providers["hitmoz_domain"] = {"ok": False, "error": repr(e)}
-    providers["search"] = await smoke_test_providers()
+            providers.hitmoz_domain = HitmozHealthOut(ok=False, error=repr(e))
+    providers.search = await smoke_test_providers()
     return HealthOut(ok=True, navidrome=await _navidrome_ok(), providers=providers,
                      web_build=web_build(get_settings().static_dir))
 

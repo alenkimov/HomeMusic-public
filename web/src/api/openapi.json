@@ -23676,9 +23676,14 @@
       "title": "Navidrome"
      },
      "providers": {
-      "additionalProperties": true,
-      "type": "object",
-      "title": "Providers"
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/HealthProvidersOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "version": {
       "type": "string",
@@ -23735,6 +23740,34 @@
      "capabilities"
     ],
     "title": "HealthOut"
+   },
+   "HealthProvidersOut": {
+    "properties": {
+     "hitmoz_domain": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/HitmozHealthOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "search": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Search",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "hitmoz_domain",
+     "search"
+    ],
+    "title": "HealthProvidersOut"
    },
    "HiddenArtistIn": {
     "properties": {
@@ -23975,6 +24008,105 @@
      "next_offset"
     ],
     "title": "HistoryOut"
+   },
+   "HitmozHealthOut": {
+    "properties": {
+     "ok": {
+      "type": "boolean",
+      "title": "Ok"
+     },
+     "provider": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Provider"
+     },
+     "domain": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Domain"
+     },
+     "base_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Url"
+     },
+     "configured": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Configured"
+     },
+     "latency_ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Latency Ms"
+     },
+     "checked_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Checked At"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ok",
+     "provider",
+     "domain",
+     "base_url",
+     "configured",
+     "latency_ms",
+     "checked_at",
+     "error"
+    ],
+    "title": "HitmozHealthOut",
+    "description": "The domain of hitmoz the Hub uses, as last checked (`HitmozProvider.health`)."
    },
    "HubReleaseOut": {
     "properties": {
@@ -25024,6 +25156,47 @@
     ],
     "title": "ImportStatsOut"
    },
+   "InsightsClientRow": {
+    "properties": {
+     "client": {
+      "type": "string",
+      "title": "Client"
+     },
+     "devices": {
+      "type": "integer",
+      "title": "Devices"
+     },
+     "starts": {
+      "type": "integer",
+      "title": "Starts"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "last_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "client",
+     "devices",
+     "starts",
+     "heard",
+     "last_at"
+    ],
+    "title": "InsightsClientRow"
+   },
    "InsightsContribution": {
     "properties": {
      "kind": {
@@ -25159,6 +25332,652 @@
     ],
     "title": "InsightsContribution"
    },
+   "InsightsDay": {
+    "properties": {
+     "date": {
+      "type": "string",
+      "title": "Date"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "listened_ms": {
+      "type": "integer",
+      "title": "Listened Ms"
+     },
+     "by_source": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "By Source"
+     }
+    },
+    "type": "object",
+    "required": [
+     "date",
+     "heard",
+     "listened_ms",
+     "by_source"
+    ],
+    "title": "InsightsDay"
+   },
+   "InsightsDiscovery": {
+    "properties": {
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "default": ""
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
+     },
+     "first_heard_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "First Heard At"
+     },
+     "source": {
+      "type": "string",
+      "title": "Source"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "nd_song_id",
+     "artist",
+     "title",
+     "owned",
+     "key",
+     "first_heard_at",
+     "source"
+    ],
+    "title": "InsightsDiscovery"
+   },
+   "InsightsEmbedderSnapshot": {
+    "properties": {
+     "space_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Space Id"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "scored": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scored"
+     },
+     "embedded": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Embedded"
+     },
+     "seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seconds"
+     }
+    },
+    "type": "object",
+    "required": [
+     "space_id",
+     "model",
+     "scored",
+     "embedded",
+     "seconds"
+    ],
+    "title": "InsightsEmbedderSnapshot",
+    "description": "The embedder as it answered: the space it is in; for a mix, also what it scored and how long it took."
+   },
+   "InsightsFacetMember": {
+    "properties": {
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "default": ""
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "s": {
+      "type": "number",
+      "title": "S"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "nd_song_id",
+     "artist",
+     "title",
+     "owned",
+     "key",
+     "s"
+    ],
+    "title": "InsightsFacetMember"
+   },
+   "InsightsFunnel": {
+    "properties": {
+     "generators": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/InsightsGeneratorRun"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Generators"
+     },
+     "candidates": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Candidates"
+     },
+     "rejected": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "integer"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rejected"
+     },
+     "kept": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kept"
+     },
+     "sound_scored": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sound Scored"
+     },
+     "active": {
+      "type": "integer",
+      "title": "Active"
+     },
+     "familiar": {
+      "type": "integer",
+      "title": "Familiar"
+     },
+     "new": {
+      "type": "integer",
+      "title": "New"
+     },
+     "reserve": {
+      "type": "integer",
+      "title": "Reserve"
+     },
+     "failed": {
+      "type": "integer",
+      "title": "Failed"
+     },
+     "launches": {
+      "type": "integer",
+      "title": "Launches"
+     },
+     "started": {
+      "type": "integer",
+      "title": "Started"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "finished": {
+      "type": "integer",
+      "title": "Finished"
+     },
+     "early_skips": {
+      "type": "integer",
+      "title": "Early Skips"
+     },
+     "liked": {
+      "type": "integer",
+      "title": "Liked"
+     },
+     "disliked": {
+      "type": "integer",
+      "title": "Disliked"
+     }
+    },
+    "type": "object",
+    "required": [
+     "generators",
+     "candidates",
+     "rejected",
+     "kept",
+     "sound_scored",
+     "active",
+     "familiar",
+     "new",
+     "reserve",
+     "failed",
+     "launches",
+     "started",
+     "heard",
+     "finished",
+     "early_skips",
+     "liked",
+     "disliked"
+    ],
+    "title": "InsightsFunnel"
+   },
+   "InsightsGeneratorRun": {
+    "properties": {
+     "generator": {
+      "type": "string",
+      "title": "Generator"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "tracks": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tracks"
+     },
+     "used": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Used"
+     },
+     "seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seconds"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "off": {
+      "type": "boolean",
+      "title": "Off",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "generator",
+     "title",
+     "tracks",
+     "used",
+     "seconds",
+     "error",
+     "off"
+    ],
+    "title": "InsightsGeneratorRun"
+   },
+   "InsightsGeneratorStats": {
+    "properties": {
+     "generator": {
+      "type": "string",
+      "title": "Generator"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "offered": {
+      "type": "integer",
+      "title": "Offered"
+     },
+     "started": {
+      "type": "integer",
+      "title": "Started"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "finished": {
+      "type": "integer",
+      "title": "Finished"
+     },
+     "early_skips": {
+      "type": "integer",
+      "title": "Early Skips"
+     },
+     "liked": {
+      "type": "integer",
+      "title": "Liked"
+     }
+    },
+    "type": "object",
+    "required": [
+     "generator",
+     "title",
+     "offered",
+     "started",
+     "heard",
+     "finished",
+     "early_skips",
+     "liked"
+    ],
+    "title": "InsightsGeneratorStats"
+   },
+   "InsightsItemProfile": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "s": {
+      "type": "number",
+      "title": "S"
+     },
+     "positive": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Positive"
+     },
+     "negative": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Negative"
+     },
+     "artist_score": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist Score"
+     },
+     "familiar": {
+      "type": "boolean",
+      "title": "Familiar"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "s",
+     "positive",
+     "negative",
+     "artist_score",
+     "familiar"
+    ],
+    "title": "InsightsItemProfile"
+   },
+   "InsightsLaunch": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Started At"
+     },
+     "attribution": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Attribution"
+     },
+     "origin": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Origin"
+     },
+     "client": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client"
+     },
+     "tracks_started": {
+      "type": "integer",
+      "title": "Tracks Started"
+     },
+     "started": {
+      "type": "integer",
+      "title": "Started"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "finished": {
+      "type": "integer",
+      "title": "Finished"
+     },
+     "early_skips": {
+      "type": "integer",
+      "title": "Early Skips"
+     },
+     "late_skips": {
+      "type": "integer",
+      "title": "Late Skips"
+     },
+     "likes": {
+      "type": "integer",
+      "title": "Likes"
+     },
+     "dislikes": {
+      "type": "integer",
+      "title": "Dislikes"
+     },
+     "listened_ms": {
+      "type": "integer",
+      "title": "Listened Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "started_at",
+     "attribution",
+     "origin",
+     "client",
+     "tracks_started",
+     "started",
+     "heard",
+     "finished",
+     "early_skips",
+     "late_skips",
+     "likes",
+     "dislikes",
+     "listened_ms"
+    ],
+    "title": "InsightsLaunch"
+   },
    "InsightsListeningOut": {
     "properties": {
      "user_id": {
@@ -25166,31 +25985,21 @@
       "title": "User Id"
      },
      "period": {
-      "additionalProperties": {
-       "type": "string"
-      },
-      "type": "object",
-      "title": "Period"
+      "$ref": "#/components/schemas/InsightsPeriod"
      },
      "totals": {
-      "additionalProperties": {
-       "type": "integer"
-      },
-      "type": "object",
-      "title": "Totals"
+      "$ref": "#/components/schemas/InsightsListeningTotals"
      },
      "by_day": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsDay"
       },
       "type": "array",
       "title": "By Day"
      },
      "by_source": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsSourceRow"
       },
       "type": "array",
       "title": "By Source"
@@ -25207,45 +26016,37 @@
      },
      "clients": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsClientRow"
       },
       "type": "array",
       "title": "Clients"
      },
      "top_tracks": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsTopTrack"
       },
       "type": "array",
       "title": "Top Tracks"
      },
      "top_artists": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsTopArtist"
       },
       "type": "array",
       "title": "Top Artists"
      },
      "discoveries": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsDiscovery"
       },
       "type": "array",
       "title": "Discoveries"
      },
      "recommendations": {
-      "additionalProperties": true,
-      "type": "object",
-      "title": "Recommendations"
+      "$ref": "#/components/schemas/InsightsRecommendations"
      },
      "quality": {
-      "additionalProperties": true,
-      "type": "object",
-      "title": "Quality"
+      "$ref": "#/components/schemas/InsightsQuality"
      }
     },
     "type": "object",
@@ -25264,6 +26065,99 @@
      "quality"
     ],
     "title": "InsightsListeningOut"
+   },
+   "InsightsListeningTotals": {
+    "properties": {
+     "counted_listens": {
+      "type": "integer",
+      "title": "Counted Listens"
+     },
+     "heard_events": {
+      "type": "integer",
+      "title": "Heard Events"
+     },
+     "starts": {
+      "type": "integer",
+      "title": "Starts"
+     },
+     "finished": {
+      "type": "integer",
+      "title": "Finished"
+     },
+     "early_skips": {
+      "type": "integer",
+      "title": "Early Skips"
+     },
+     "late_skips": {
+      "type": "integer",
+      "title": "Late Skips"
+     },
+     "listened_ms": {
+      "type": "integer",
+      "title": "Listened Ms"
+     },
+     "unique_tracks": {
+      "type": "integer",
+      "title": "Unique Tracks"
+     },
+     "unique_artists": {
+      "type": "integer",
+      "title": "Unique Artists"
+     },
+     "new_tracks": {
+      "type": "integer",
+      "title": "New Tracks"
+     },
+     "new_artists": {
+      "type": "integer",
+      "title": "New Artists"
+     },
+     "active_days": {
+      "type": "integer",
+      "title": "Active Days"
+     },
+     "likes": {
+      "type": "integer",
+      "title": "Likes"
+     },
+     "unlikes": {
+      "type": "integer",
+      "title": "Unlikes"
+     },
+     "dislikes_track": {
+      "type": "integer",
+      "title": "Dislikes Track"
+     },
+     "dislikes_artist": {
+      "type": "integer",
+      "title": "Dislikes Artist"
+     },
+     "downloads": {
+      "type": "integer",
+      "title": "Downloads"
+     }
+    },
+    "type": "object",
+    "required": [
+     "counted_listens",
+     "heard_events",
+     "starts",
+     "finished",
+     "early_skips",
+     "late_skips",
+     "listened_ms",
+     "unique_tracks",
+     "unique_artists",
+     "new_tracks",
+     "new_artists",
+     "active_days",
+     "likes",
+     "unlikes",
+     "dislikes_track",
+     "dislikes_artist",
+     "downloads"
+    ],
+    "title": "InsightsListeningTotals"
    },
    "InsightsMapFacet": {
     "properties": {
@@ -25634,7 +26528,16 @@
      "outcome": {
       "anyOf": [
        {
-        "type": "string"
+        "type": "string",
+        "enum": [
+         "not_played",
+         "started",
+         "heard",
+         "finished",
+         "early_skip",
+         "liked",
+         "disliked"
+        ]
        },
        {
         "type": "null"
@@ -25671,6 +26574,58 @@
     ],
     "title": "InsightsMapPoint"
    },
+   "InsightsMatrixCell": {
+    "properties": {
+     "s": {
+      "type": "number",
+      "title": "S"
+     },
+     "p": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "P"
+     },
+     "n": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "N"
+     },
+     "liked": {
+      "type": "boolean",
+      "title": "Liked"
+     },
+     "disliked": {
+      "type": "boolean",
+      "title": "Disliked"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     }
+    },
+    "type": "object",
+    "required": [
+     "s",
+     "p",
+     "n",
+     "liked",
+     "disliked",
+     "heard"
+    ],
+    "title": "InsightsMatrixCell"
+   },
    "InsightsMatrixOut": {
     "properties": {
      "model": {
@@ -25696,16 +26651,14 @@
      },
      "users": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsMatrixUser"
       },
       "type": "array",
       "title": "Users"
      },
      "rows": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsMatrixRow"
       },
       "type": "array",
       "title": "Rows"
@@ -25730,6 +26683,357 @@
      "offset"
     ],
     "title": "InsightsMatrixOut"
+   },
+   "InsightsMatrixRow": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "owned": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Owned"
+     },
+     "cells": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/InsightsMatrixCell"
+      },
+      "type": "object",
+      "title": "Cells"
+     },
+     "sum_pos": {
+      "type": "number",
+      "title": "Sum Pos"
+     },
+     "min": {
+      "type": "number",
+      "title": "Min"
+     },
+     "max": {
+      "type": "number",
+      "title": "Max"
+     },
+     "users_positive": {
+      "type": "integer",
+      "title": "Users Positive"
+     },
+     "users_negative": {
+      "type": "integer",
+      "title": "Users Negative"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "artist",
+     "title",
+     "owned",
+     "cells",
+     "sum_pos",
+     "min",
+     "max",
+     "users_positive",
+     "users_negative"
+    ],
+    "title": "InsightsMatrixRow"
+   },
+   "InsightsMatrixUser": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "username": {
+      "type": "string",
+      "title": "Username"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "username"
+    ],
+    "title": "InsightsMatrixUser"
+   },
+   "InsightsMixFacet": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "weight": {
+      "type": "number",
+      "title": "Weight"
+     },
+     "artists": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Artists"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "weight",
+     "artists",
+     "size"
+    ],
+    "title": "InsightsMixFacet"
+   },
+   "InsightsMixItem": {
+    "properties": {
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "not_played",
+       "started",
+       "heard",
+       "finished",
+       "early_skip",
+       "liked",
+       "disliked"
+      ],
+      "title": "Outcome"
+     },
+     "early_skip_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Early Skip At"
+     },
+     "listened_ms": {
+      "type": "integer",
+      "title": "Listened Ms"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "default": ""
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
+     },
+     "position": {
+      "type": "integer",
+      "title": "Position"
+     },
+     "state": {
+      "type": "string",
+      "title": "State"
+     },
+     "familiar": {
+      "type": "boolean",
+      "title": "Familiar"
+     },
+     "generator": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Generator"
+     },
+     "generator_title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Generator Title"
+     },
+     "gens": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "number"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Gens"
+     },
+     "score": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Score"
+     },
+     "score_parts": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/InsightsScoreParts"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "sim": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sim"
+     },
+     "rank": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rank"
+     },
+     "profile": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/InsightsItemProfile"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "downloaded_for_mix": {
+      "type": "boolean",
+      "title": "Downloaded For Mix"
+     },
+     "cleanup": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cleanup"
+     },
+     "heard_outside": {
+      "type": "boolean",
+      "title": "Heard Outside"
+     }
+    },
+    "type": "object",
+    "required": [
+     "outcome",
+     "early_skip_at",
+     "listened_ms",
+     "ref",
+     "nd_song_id",
+     "artist",
+     "title",
+     "owned",
+     "key",
+     "position",
+     "state",
+     "familiar",
+     "generator",
+     "generator_title",
+     "gens",
+     "score",
+     "score_parts",
+     "sim",
+     "rank",
+     "profile",
+     "downloaded_for_mix",
+     "cleanup",
+     "heard_outside"
+    ],
+    "title": "InsightsMixItem"
    },
    "InsightsMixOut": {
     "properties": {
@@ -25819,8 +27123,7 @@
      },
      "top_generators": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsTopGenerator"
       },
       "type": "array",
       "title": "Top Generators"
@@ -25841,14 +27144,11 @@
       "title": "Nd Playlist Id"
      },
      "funnel": {
-      "additionalProperties": true,
-      "type": "object",
-      "title": "Funnel"
+      "$ref": "#/components/schemas/InsightsFunnel"
      },
      "seeds": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsMixSeed"
       },
       "type": "array",
       "title": "Seeds"
@@ -25871,8 +27171,7 @@
       "anyOf": [
        {
         "items": {
-         "additionalProperties": true,
-         "type": "object"
+         "$ref": "#/components/schemas/InsightsMixFacet"
         },
         "type": "array"
        },
@@ -25894,6 +27193,17 @@
       "title": "Maturity"
      },
      "embedder": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/InsightsEmbedderSnapshot"
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Embedder"
      },
      "build_seconds": {
@@ -25909,16 +27219,14 @@
      },
      "items": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsMixItem"
       },
       "type": "array",
       "title": "Items"
      },
      "launch_list": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsLaunch"
       },
       "type": "array",
       "title": "Launch List"
@@ -26051,8 +27359,7 @@
      },
      "top_generators": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsTopGenerator"
       },
       "type": "array",
       "title": "Top Generators"
@@ -26081,14 +27388,169 @@
     ],
     "title": "InsightsMixRow"
    },
+   "InsightsMixSeed": {
+    "properties": {
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "default": ""
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "facet_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Facet Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "nd_song_id",
+     "artist",
+     "title",
+     "owned",
+     "key",
+     "facet_id"
+    ],
+    "title": "InsightsMixSeed"
+   },
+   "InsightsMixTotals": {
+    "properties": {
+     "built": {
+      "type": "integer",
+      "title": "Built"
+     },
+     "launched_mixes": {
+      "type": "integer",
+      "title": "Launched Mixes"
+     },
+     "launches": {
+      "type": "integer",
+      "title": "Launches"
+     },
+     "started": {
+      "type": "integer",
+      "title": "Started"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "finished": {
+      "type": "integer",
+      "title": "Finished"
+     },
+     "early_skips": {
+      "type": "integer",
+      "title": "Early Skips"
+     },
+     "likes": {
+      "type": "integer",
+      "title": "Likes"
+     },
+     "dislikes": {
+      "type": "integer",
+      "title": "Dislikes"
+     },
+     "familiar": {
+      "$ref": "#/components/schemas/InsightsStartedHeard"
+     },
+     "new": {
+      "$ref": "#/components/schemas/InsightsStartedHeard"
+     },
+     "by_generator": {
+      "items": {
+       "$ref": "#/components/schemas/InsightsGeneratorStats"
+      },
+      "type": "array",
+      "title": "By Generator"
+     },
+     "adopted": {
+      "type": "integer",
+      "title": "Adopted"
+     }
+    },
+    "type": "object",
+    "required": [
+     "built",
+     "launched_mixes",
+     "launches",
+     "started",
+     "heard",
+     "finished",
+     "early_skips",
+     "likes",
+     "dislikes",
+     "familiar",
+     "new",
+     "by_generator",
+     "adopted"
+    ],
+    "title": "InsightsMixTotals"
+   },
+   "InsightsOnboardingArtist": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "title": "Ref"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "name"
+    ],
+    "title": "InsightsOnboardingArtist"
+   },
    "InsightsOverviewOut": {
     "properties": {
      "period": {
-      "additionalProperties": {
-       "type": "string"
-      },
-      "type": "object",
-      "title": "Period"
+      "$ref": "#/components/schemas/InsightsPeriod"
      },
      "users": {
       "items": {
@@ -26223,6 +27685,415 @@
     ],
     "title": "InsightsOverviewRow"
    },
+   "InsightsPeriod": {
+    "properties": {
+     "from": {
+      "type": "string",
+      "title": "From"
+     },
+     "to": {
+      "type": "string",
+      "title": "To"
+     },
+     "timezone": {
+      "type": "string",
+      "title": "Timezone"
+     }
+    },
+    "type": "object",
+    "required": [
+     "from",
+     "to",
+     "timezone"
+    ],
+    "title": "InsightsPeriod"
+   },
+   "InsightsQuality": {
+    "properties": {
+     "events_without_context": {
+      "type": "integer",
+      "title": "Events Without Context"
+     },
+     "events_without_playback": {
+      "type": "integer",
+      "title": "Events Without Playback"
+     },
+     "scrobbles": {
+      "type": "integer",
+      "title": "Scrobbles"
+     },
+     "legacy_finishes": {
+      "type": "integer",
+      "title": "Legacy Finishes"
+     },
+     "inferred_launches": {
+      "type": "integer",
+      "title": "Inferred Launches"
+     },
+     "inferred_playlist_mixes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Inferred Playlist Mixes"
+     },
+     "reconstructed_waves": {
+      "type": "integer",
+      "title": "Reconstructed Waves"
+     },
+     "first_event_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Event At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "events_without_context",
+     "events_without_playback",
+     "scrobbles",
+     "legacy_finishes",
+     "inferred_launches",
+     "inferred_playlist_mixes",
+     "reconstructed_waves",
+     "first_event_at"
+    ],
+    "title": "InsightsQuality"
+   },
+   "InsightsRecommendations": {
+    "properties": {
+     "mix": {
+      "$ref": "#/components/schemas/InsightsMixTotals"
+     },
+     "wave": {
+      "$ref": "#/components/schemas/InsightsWaveTotals"
+     }
+    },
+    "type": "object",
+    "required": [
+     "mix",
+     "wave"
+    ],
+    "title": "InsightsRecommendations"
+   },
+   "InsightsRest": {
+    "properties": {
+     "recent_until": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Recent Until"
+     },
+     "favorites_after": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Favorites After"
+     },
+     "stash_after": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stash After"
+     }
+    },
+    "type": "object",
+    "required": [
+     "recent_until",
+     "favorites_after",
+     "stash_after"
+    ],
+    "title": "InsightsRest"
+   },
+   "InsightsScoreParts": {
+    "properties": {
+     "generators": {
+      "type": "number",
+      "title": "Generators"
+     },
+     "sound": {
+      "type": "number",
+      "title": "Sound"
+     },
+     "popularity": {
+      "type": "number",
+      "title": "Popularity"
+     },
+     "track_penalty": {
+      "type": "number",
+      "title": "Track Penalty"
+     },
+     "artist_penalty": {
+      "type": "number",
+      "title": "Artist Penalty"
+     },
+     "maturity": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Maturity"
+     },
+     "total": {
+      "type": "number",
+      "title": "Total"
+     }
+    },
+    "type": "object",
+    "required": [
+     "generators",
+     "sound",
+     "popularity",
+     "track_penalty",
+     "artist_penalty",
+     "maturity",
+     "total"
+    ],
+    "title": "InsightsScoreParts"
+   },
+   "InsightsSeed": {
+    "properties": {
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "default": ""
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "s": {
+      "type": "number",
+      "title": "S"
+     },
+     "facet_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Facet Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "nd_song_id",
+     "artist",
+     "title",
+     "owned",
+     "key",
+     "s",
+     "facet_id"
+    ],
+    "title": "InsightsSeed"
+   },
+   "InsightsSourceRow": {
+    "properties": {
+     "source": {
+      "type": "string",
+      "title": "Source"
+     },
+     "launches": {
+      "type": "integer",
+      "title": "Launches"
+     },
+     "starts": {
+      "type": "integer",
+      "title": "Starts"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "finished": {
+      "type": "integer",
+      "title": "Finished"
+     },
+     "early_skips": {
+      "type": "integer",
+      "title": "Early Skips"
+     },
+     "listened_ms": {
+      "type": "integer",
+      "title": "Listened Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "launches",
+     "starts",
+     "heard",
+     "finished",
+     "early_skips",
+     "listened_ms"
+    ],
+    "title": "InsightsSourceRow"
+   },
+   "InsightsStartedHeard": {
+    "properties": {
+     "started": {
+      "type": "integer",
+      "title": "Started"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     }
+    },
+    "type": "object",
+    "required": [
+     "started",
+     "heard"
+    ],
+    "title": "InsightsStartedHeard"
+   },
+   "InsightsTasteArtist": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "score": {
+      "type": "number",
+      "title": "Score"
+     },
+     "listens": {
+      "type": "integer",
+      "title": "Listens"
+     },
+     "liked": {
+      "type": "boolean",
+      "title": "Liked"
+     },
+     "disliked": {
+      "type": "boolean",
+      "title": "Disliked"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "name",
+     "score",
+     "listens",
+     "liked",
+     "disliked"
+    ],
+    "title": "InsightsTasteArtist"
+   },
+   "InsightsTasteFacet": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "weight": {
+      "type": "number",
+      "title": "Weight"
+     },
+     "artists": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Artists"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size"
+     },
+     "top_members": {
+      "items": {
+       "$ref": "#/components/schemas/InsightsFacetMember"
+      },
+      "type": "array",
+      "title": "Top Members"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "weight",
+     "artists",
+     "size",
+     "top_members"
+    ],
+    "title": "InsightsTasteFacet"
+   },
    "InsightsTasteOut": {
     "properties": {
      "user_id": {
@@ -26305,8 +28176,7 @@
       "anyOf": [
        {
         "items": {
-         "additionalProperties": true,
-         "type": "object"
+         "$ref": "#/components/schemas/InsightsTasteFacet"
         },
         "type": "array"
        },
@@ -26317,12 +28187,22 @@
       "title": "Facets"
      },
      "embedder": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/InsightsEmbedderSnapshot"
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Embedder"
      },
      "seeds_today": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsSeed"
       },
       "type": "array",
       "title": "Seeds Today"
@@ -26333,8 +28213,7 @@
      },
      "onboarding_artists": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsOnboardingArtist"
       },
       "type": "array",
       "title": "Onboarding Artists"
@@ -26345,8 +28224,7 @@
      },
      "top_artists": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsTasteArtist"
       },
       "type": "array",
       "title": "Top Artists"
@@ -26384,17 +28262,6 @@
    },
    "InsightsTasteTrackOut": {
     "properties": {
-     "key": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Key"
-     },
      "ref": {
       "anyOf": [
        {
@@ -26418,16 +28285,9 @@
       "title": "Nd Song Id"
      },
      "artist": {
-      "anyOf": [
-       {
-        "additionalProperties": true,
-        "type": "object"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Artist"
+      "type": "string",
+      "title": "Artist",
+      "default": ""
      },
      "title": {
       "type": "string",
@@ -26438,6 +28298,17 @@
       "type": "boolean",
       "title": "Owned",
       "default": false
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
      },
      "s": {
       "type": "number",
@@ -26573,20 +28444,18 @@
       "type": "string",
       "title": "Formula"
      },
+     "artist_taste": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/InsightsTrackArtist"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "rest": {
-      "additionalProperties": {
-       "anyOf": [
-        {
-         "type": "string",
-         "format": "date-time"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "type": "object",
-      "title": "Rest"
+      "$ref": "#/components/schemas/InsightsRest"
      },
      "facet_cos": {
       "anyOf": [
@@ -26604,16 +28473,14 @@
      },
      "mixes": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsTrackInMix"
       },
       "type": "array",
       "title": "Mixes"
      },
      "waves": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsTrackInWave"
       },
       "type": "array",
       "title": "Waves"
@@ -26621,12 +28488,12 @@
     },
     "type": "object",
     "required": [
-     "key",
      "ref",
      "nd_song_id",
      "artist",
      "title",
      "owned",
+     "key",
      "s",
      "p",
      "sat_p",
@@ -26651,6 +28518,7 @@
      "late_skips",
      "contributions",
      "formula",
+     "artist_taste",
      "rest",
      "facet_cos",
      "mixes",
@@ -26660,17 +28528,6 @@
    },
    "InsightsTasteTrackRow": {
     "properties": {
-     "key": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Key"
-     },
      "ref": {
       "anyOf": [
        {
@@ -26707,6 +28564,17 @@
       "type": "boolean",
       "title": "Owned",
       "default": false
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
      },
      "s": {
       "type": "number",
@@ -26809,12 +28677,12 @@
     },
     "type": "object",
     "required": [
-     "key",
      "ref",
      "nd_song_id",
      "artist",
      "title",
      "owned",
+     "key",
      "s",
      "p",
      "sat_p",
@@ -26851,6 +28719,17 @@
       "title": "Now"
      },
      "embedder": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "$ref": "#/components/schemas/InsightsEmbedderSnapshot"
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Embedder"
      },
      "total": {
@@ -26879,6 +28758,447 @@
      "rows"
     ],
     "title": "InsightsTasteTracksOut"
+   },
+   "InsightsTopArtist": {
+    "properties": {
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "tracks": {
+      "type": "integer",
+      "title": "Tracks"
+     }
+    },
+    "type": "object",
+    "required": [
+     "artist",
+     "heard",
+     "tracks"
+    ],
+    "title": "InsightsTopArtist"
+   },
+   "InsightsTopGenerator": {
+    "properties": {
+     "generator": {
+      "type": "string",
+      "title": "Generator"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "songs": {
+      "type": "integer",
+      "title": "Songs"
+     }
+    },
+    "type": "object",
+    "required": [
+     "generator",
+     "title",
+     "songs"
+    ],
+    "title": "InsightsTopGenerator"
+   },
+   "InsightsTopTrack": {
+    "properties": {
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "default": ""
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "listened_ms": {
+      "type": "integer",
+      "title": "Listened Ms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "nd_song_id",
+     "artist",
+     "title",
+     "owned",
+     "key",
+     "heard",
+     "listened_ms"
+    ],
+    "title": "InsightsTopTrack"
+   },
+   "InsightsTrackArtist": {
+    "properties": {
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "score": {
+      "type": "number",
+      "title": "Score"
+     },
+     "listens": {
+      "type": "integer",
+      "title": "Listens"
+     },
+     "liked": {
+      "type": "boolean",
+      "title": "Liked"
+     },
+     "disliked": {
+      "type": "boolean",
+      "title": "Disliked"
+     },
+     "positive_sum": {
+      "type": "number",
+      "title": "Positive Sum"
+     },
+     "negative_sum": {
+      "type": "number",
+      "title": "Negative Sum"
+     },
+     "tracks_part": {
+      "type": "number",
+      "title": "Tracks Part"
+     },
+     "likes_part": {
+      "type": "number",
+      "title": "Likes Part"
+     },
+     "tracks": {
+      "type": "integer",
+      "title": "Tracks"
+     },
+     "this_track": {
+      "type": "number",
+      "title": "This Track"
+     },
+     "formula": {
+      "type": "string",
+      "title": "Formula"
+     }
+    },
+    "type": "object",
+    "required": [
+     "key",
+     "name",
+     "score",
+     "listens",
+     "liked",
+     "disliked",
+     "positive_sum",
+     "negative_sum",
+     "tracks_part",
+     "likes_part",
+     "tracks",
+     "this_track",
+     "formula"
+    ],
+    "title": "InsightsTrackArtist",
+    "description": "The artist of a track in the taste: what its score is made of."
+   },
+   "InsightsTrackInMix": {
+    "properties": {
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "not_played",
+       "started",
+       "heard",
+       "finished",
+       "early_skip",
+       "liked",
+       "disliked"
+      ],
+      "title": "Outcome"
+     },
+     "early_skip_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Early Skip At"
+     },
+     "listened_ms": {
+      "type": "integer",
+      "title": "Listened Ms"
+     },
+     "mix_id": {
+      "type": "integer",
+      "title": "Mix Id"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "state": {
+      "type": "string",
+      "title": "State"
+     },
+     "position": {
+      "type": "integer",
+      "title": "Position"
+     },
+     "generator": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Generator"
+     },
+     "generator_title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Generator Title"
+     },
+     "score": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Score"
+     }
+    },
+    "type": "object",
+    "required": [
+     "outcome",
+     "early_skip_at",
+     "listened_ms",
+     "mix_id",
+     "created_at",
+     "state",
+     "position",
+     "generator",
+     "generator_title",
+     "score"
+    ],
+    "title": "InsightsTrackInMix"
+   },
+   "InsightsTrackInWave": {
+    "properties": {
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "not_played",
+       "started",
+       "heard",
+       "finished",
+       "early_skip",
+       "liked",
+       "disliked"
+      ],
+      "title": "Outcome"
+     },
+     "early_skip_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Early Skip At"
+     },
+     "listened_ms": {
+      "type": "integer",
+      "title": "Listened Ms"
+     },
+     "session_id": {
+      "type": "string",
+      "title": "Session Id"
+     },
+     "first_handed_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "First Handed At"
+     },
+     "position": {
+      "type": "integer",
+      "title": "Position"
+     },
+     "generator": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Generator"
+     },
+     "score": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Score"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "type": "object",
+    "required": [
+     "outcome",
+     "early_skip_at",
+     "listened_ms",
+     "session_id",
+     "first_handed_at",
+     "position",
+     "generator",
+     "score",
+     "value"
+    ],
+    "title": "InsightsTrackInWave"
+   },
+   "InsightsTrackName": {
+    "properties": {
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "default": ""
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "nd_song_id",
+     "artist",
+     "title",
+     "owned",
+     "key"
+    ],
+    "title": "InsightsTrackName"
    },
    "InsightsUser": {
     "properties": {
@@ -26909,6 +29229,310 @@
      "excluded"
     ],
     "title": "InsightsUser"
+   },
+   "InsightsWaveEvent": {
+    "properties": {
+     "ts": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Ts"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "track": {
+      "$ref": "#/components/schemas/InsightsTrackName"
+     },
+     "position_s": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Position S"
+     },
+     "client": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ts",
+     "kind",
+     "track",
+     "position_s",
+     "client"
+    ],
+    "title": "InsightsWaveEvent"
+   },
+   "InsightsWaveGenerator": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "tracks": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tracks"
+     },
+     "seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seconds"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "off": {
+      "type": "boolean",
+      "title": "Off",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "title",
+     "tracks",
+     "seconds",
+     "error",
+     "off"
+    ],
+    "title": "InsightsWaveGenerator"
+   },
+   "InsightsWaveItem": {
+    "properties": {
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "not_played",
+       "started",
+       "heard",
+       "finished",
+       "early_skip",
+       "liked",
+       "disliked"
+      ],
+      "title": "Outcome"
+     },
+     "early_skip_at": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Early Skip At"
+     },
+     "listened_ms": {
+      "type": "integer",
+      "title": "Listened Ms"
+     },
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist",
+      "default": ""
+     },
+     "title": {
+      "type": "string",
+      "title": "Title",
+      "default": ""
+     },
+     "owned": {
+      "type": "boolean",
+      "title": "Owned",
+      "default": false
+     },
+     "key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Key"
+     },
+     "position": {
+      "type": "integer",
+      "title": "Position"
+     },
+     "first_handed_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "First Handed At"
+     },
+     "last_handed_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Last Handed At"
+     },
+     "handed_count": {
+      "type": "integer",
+      "title": "Handed Count"
+     },
+     "generator": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Generator"
+     },
+     "generator_title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Generator Title"
+     },
+     "gens": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "number"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Gens"
+     },
+     "familiar": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Familiar"
+     },
+     "score": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Score"
+     },
+     "sim": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sim"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "type": "object",
+    "required": [
+     "outcome",
+     "early_skip_at",
+     "listened_ms",
+     "ref",
+     "nd_song_id",
+     "artist",
+     "title",
+     "owned",
+     "key",
+     "position",
+     "first_handed_at",
+     "last_handed_at",
+     "handed_count",
+     "generator",
+     "generator_title",
+     "gens",
+     "familiar",
+     "score",
+     "sim",
+     "value"
+    ],
+    "title": "InsightsWaveItem"
    },
    "InsightsWaveOut": {
     "properties": {
@@ -26970,14 +29594,12 @@
      "seed": {
       "anyOf": [
        {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/components/schemas/WaveSeedOut"
        },
        {
         "type": "null"
        }
-      ],
-      "title": "Seed"
+      ]
      },
      "mode": {
       "anyOf": [
@@ -27079,7 +29701,9 @@
       "title": "Reconstructed"
      },
      "gens": {
-      "additionalProperties": true,
+      "additionalProperties": {
+       "$ref": "#/components/schemas/InsightsWaveGenerator"
+      },
       "type": "object",
       "title": "Gens"
      },
@@ -27099,16 +29723,14 @@
      },
      "items": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsWaveItem"
       },
       "type": "array",
       "title": "Items"
      },
      "events": {
       "items": {
-       "additionalProperties": true,
-       "type": "object"
+       "$ref": "#/components/schemas/InsightsWaveEvent"
       },
       "type": "array",
       "title": "Events"
@@ -27208,14 +29830,12 @@
      "seed": {
       "anyOf": [
        {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/components/schemas/WaveSeedOut"
        },
        {
         "type": "null"
        }
-      ],
-      "title": "Seed"
+      ]
      },
      "mode": {
       "anyOf": [
@@ -27346,6 +29966,83 @@
      "reconstructed"
     ],
     "title": "InsightsWaveRow"
+   },
+   "InsightsWaveTotals": {
+    "properties": {
+     "launches": {
+      "type": "integer",
+      "title": "Launches"
+     },
+     "restarts": {
+      "type": "integer",
+      "title": "Restarts"
+     },
+     "by_origin": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "By Origin"
+     },
+     "by_seed_kind": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "By Seed Kind"
+     },
+     "started": {
+      "type": "integer",
+      "title": "Started"
+     },
+     "heard": {
+      "type": "integer",
+      "title": "Heard"
+     },
+     "finished": {
+      "type": "integer",
+      "title": "Finished"
+     },
+     "early_skips": {
+      "type": "integer",
+      "title": "Early Skips"
+     },
+     "likes": {
+      "type": "integer",
+      "title": "Likes"
+     },
+     "dislikes": {
+      "type": "integer",
+      "title": "Dislikes"
+     },
+     "by_generator": {
+      "items": {
+       "$ref": "#/components/schemas/InsightsGeneratorStats"
+      },
+      "type": "array",
+      "title": "By Generator"
+     },
+     "adopted": {
+      "type": "integer",
+      "title": "Adopted"
+     }
+    },
+    "type": "object",
+    "required": [
+     "launches",
+     "restarts",
+     "by_origin",
+     "by_seed_kind",
+     "started",
+     "heard",
+     "finished",
+     "early_skips",
+     "likes",
+     "dislikes",
+     "by_generator",
+     "adopted"
+    ],
+    "title": "InsightsWaveTotals"
    },
    "InsightsWavesOut": {
     "properties": {
@@ -29018,6 +31715,55 @@
     ],
     "title": "MembersOut"
    },
+   "MixGeneratorRunOut": {
+    "properties": {
+     "tracks": {
+      "type": "integer",
+      "title": "Tracks"
+     },
+     "used": {
+      "type": "integer",
+      "title": "Used"
+     },
+     "seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seconds"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "off": {
+      "type": "boolean",
+      "title": "Off",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "tracks",
+     "used",
+     "seconds",
+     "error",
+     "off"
+    ],
+    "title": "MixGeneratorRunOut",
+    "description": "How a generator of the mix did: what it found, how much of it went in, how long it took."
+   },
    "MixOut": {
     "properties": {
      "id": {
@@ -29078,7 +31824,9 @@
       "default": []
      },
      "generators": {
-      "additionalProperties": true,
+      "additionalProperties": {
+       "$ref": "#/components/schemas/MixGeneratorRunOut"
+      },
       "type": "object",
       "title": "Generators",
       "default": {}
@@ -41991,14 +44739,12 @@
      "seed": {
       "anyOf": [
        {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/components/schemas/WaveSeedOut"
        },
        {
         "type": "null"
        }
-      ],
-      "title": "Seed"
+      ]
      },
      "tracks": {
       "items": {
@@ -42131,6 +44877,87 @@
     "type": "object",
     "title": "WaveSeedIn",
     "description": "What a wave starts from: a catalog track, a known search file, a library song or an artist."
+   },
+   "WaveSeedOut": {
+    "properties": {
+     "ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref"
+     },
+     "nd_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Song Id"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "artist": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist"
+     },
+     "artist_ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Artist Ref"
+     },
+     "nd_artist_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Nd Artist Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "nd_song_id",
+     "title",
+     "artist",
+     "artist_ref",
+     "nd_artist_id"
+    ],
+    "title": "WaveSeedOut",
+    "description": "What a wave started from: a track (`ref`, `title`) or an artist (`artist_ref` / `nd_artist_id`)."
    },
    "WaveStartIn": {
     "properties": {

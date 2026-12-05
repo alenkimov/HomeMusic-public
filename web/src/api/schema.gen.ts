@@ -8413,10 +8413,7 @@ export interface components {
             ok: boolean;
             /** Navidrome */
             navidrome: boolean;
-            /** Providers */
-            providers: {
-                [key: string]: unknown;
-            };
+            providers: components["schemas"]["HealthProvidersOut"] | null;
             /**
              * Version
              * @default 0.1.0
@@ -8438,6 +8435,17 @@ export interface components {
              *     ]
              */
             capabilities: string[];
+        };
+        /** HealthProvidersOut */
+        HealthProvidersOut: {
+            hitmoz_domain: components["schemas"]["HitmozHealthOut"] | null;
+            /**
+             * Search
+             * @default {}
+             */
+            search: {
+                [key: string]: string;
+            };
         };
         /** HiddenArtistIn */
         HiddenArtistIn: {
@@ -8518,6 +8526,28 @@ export interface components {
             total: number;
             /** Next Offset */
             next_offset: number | null;
+        };
+        /**
+         * HitmozHealthOut
+         * @description The domain of hitmoz the Hub uses, as last checked (`HitmozProvider.health`).
+         */
+        HitmozHealthOut: {
+            /** Ok */
+            ok: boolean;
+            /** Provider */
+            provider: string | null;
+            /** Domain */
+            domain: string | null;
+            /** Base Url */
+            base_url: string | null;
+            /** Configured */
+            configured: string | null;
+            /** Latency Ms */
+            latency_ms: number | null;
+            /** Checked At */
+            checked_at: string | null;
+            /** Error */
+            error: string | null;
         };
         /** HubReleaseOut */
         HubReleaseOut: {
@@ -8931,6 +8961,19 @@ export interface components {
              */
             failed: number;
         };
+        /** InsightsClientRow */
+        InsightsClientRow: {
+            /** Client */
+            client: string;
+            /** Devices */
+            devices: number;
+            /** Starts */
+            starts: number;
+            /** Heard */
+            heard: number;
+            /** Last At */
+            last_at: string | null;
+        };
         /** InsightsContribution */
         InsightsContribution: {
             /** Kind */
@@ -8963,52 +9006,278 @@ export interface components {
             /** Note */
             note: string | null;
         };
+        /** InsightsDay */
+        InsightsDay: {
+            /** Date */
+            date: string;
+            /** Heard */
+            heard: number;
+            /** Listened Ms */
+            listened_ms: number;
+            /** By Source */
+            by_source: {
+                [key: string]: number;
+            };
+        };
+        /** InsightsDiscovery */
+        InsightsDiscovery: {
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Key */
+            key: string | null;
+            /**
+             * First Heard At
+             * Format: date-time
+             */
+            first_heard_at: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * InsightsEmbedderSnapshot
+         * @description The embedder as it answered: the space it is in; for a mix, also what it scored and how long it took.
+         */
+        InsightsEmbedderSnapshot: {
+            /** Space Id */
+            space_id: string | null;
+            /** Model */
+            model: string | null;
+            /** Scored */
+            scored: number | null;
+            /** Embedded */
+            embedded: number | null;
+            /** Seconds */
+            seconds: number | null;
+        };
+        /** InsightsFacetMember */
+        InsightsFacetMember: {
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Key */
+            key: string;
+            /** S */
+            s: number;
+        };
+        /** InsightsFunnel */
+        InsightsFunnel: {
+            /** Generators */
+            generators: components["schemas"]["InsightsGeneratorRun"][] | null;
+            /** Candidates */
+            candidates: number | null;
+            /** Rejected */
+            rejected: {
+                [key: string]: number;
+            } | null;
+            /** Kept */
+            kept: number | null;
+            /** Sound Scored */
+            sound_scored: number | null;
+            /** Active */
+            active: number;
+            /** Familiar */
+            familiar: number;
+            /** New */
+            new: number;
+            /** Reserve */
+            reserve: number;
+            /** Failed */
+            failed: number;
+            /** Launches */
+            launches: number;
+            /** Started */
+            started: number;
+            /** Heard */
+            heard: number;
+            /** Finished */
+            finished: number;
+            /** Early Skips */
+            early_skips: number;
+            /** Liked */
+            liked: number;
+            /** Disliked */
+            disliked: number;
+        };
+        /** InsightsGeneratorRun */
+        InsightsGeneratorRun: {
+            /** Generator */
+            generator: string;
+            /** Title */
+            title: string;
+            /** Tracks */
+            tracks: number | null;
+            /** Used */
+            used: number | null;
+            /** Seconds */
+            seconds: number | null;
+            /** Error */
+            error: string | null;
+            /**
+             * Off
+             * @default false
+             */
+            off: boolean;
+        };
+        /** InsightsGeneratorStats */
+        InsightsGeneratorStats: {
+            /** Generator */
+            generator: string;
+            /** Title */
+            title: string;
+            /** Offered */
+            offered: number;
+            /** Started */
+            started: number;
+            /** Heard */
+            heard: number;
+            /** Finished */
+            finished: number;
+            /** Early Skips */
+            early_skips: number;
+            /** Liked */
+            liked: number;
+        };
+        /** InsightsItemProfile */
+        InsightsItemProfile: {
+            /** Key */
+            key: string;
+            /** S */
+            s: number;
+            /** Positive */
+            positive: number | null;
+            /** Negative */
+            negative: number | null;
+            /** Artist Score */
+            artist_score: number | null;
+            /** Familiar */
+            familiar: boolean;
+        };
+        /** InsightsLaunch */
+        InsightsLaunch: {
+            /** Id */
+            id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Attribution */
+            attribution: string | null;
+            /** Origin */
+            origin: string | null;
+            /** Client */
+            client: string | null;
+            /** Tracks Started */
+            tracks_started: number;
+            /** Started */
+            started: number;
+            /** Heard */
+            heard: number;
+            /** Finished */
+            finished: number;
+            /** Early Skips */
+            early_skips: number;
+            /** Late Skips */
+            late_skips: number;
+            /** Likes */
+            likes: number;
+            /** Dislikes */
+            dislikes: number;
+            /** Listened Ms */
+            listened_ms: number;
+        };
         /** InsightsListeningOut */
         InsightsListeningOut: {
             /** User Id */
             user_id: number;
-            /** Period */
-            period: {
-                [key: string]: string;
-            };
-            /** Totals */
-            totals: {
-                [key: string]: number;
-            };
+            period: components["schemas"]["InsightsPeriod"];
+            totals: components["schemas"]["InsightsListeningTotals"];
             /** By Day */
-            by_day: {
-                [key: string]: unknown;
-            }[];
+            by_day: components["schemas"]["InsightsDay"][];
             /** By Source */
-            by_source: {
-                [key: string]: unknown;
-            }[];
+            by_source: components["schemas"]["InsightsSourceRow"][];
             /** Heatmap */
             heatmap: number[][];
             /** Clients */
-            clients: {
-                [key: string]: unknown;
-            }[];
+            clients: components["schemas"]["InsightsClientRow"][];
             /** Top Tracks */
-            top_tracks: {
-                [key: string]: unknown;
-            }[];
+            top_tracks: components["schemas"]["InsightsTopTrack"][];
             /** Top Artists */
-            top_artists: {
-                [key: string]: unknown;
-            }[];
+            top_artists: components["schemas"]["InsightsTopArtist"][];
             /** Discoveries */
-            discoveries: {
-                [key: string]: unknown;
-            }[];
-            /** Recommendations */
-            recommendations: {
-                [key: string]: unknown;
-            };
-            /** Quality */
-            quality: {
-                [key: string]: unknown;
-            };
+            discoveries: components["schemas"]["InsightsDiscovery"][];
+            recommendations: components["schemas"]["InsightsRecommendations"];
+            quality: components["schemas"]["InsightsQuality"];
+        };
+        /** InsightsListeningTotals */
+        InsightsListeningTotals: {
+            /** Counted Listens */
+            counted_listens: number;
+            /** Heard Events */
+            heard_events: number;
+            /** Starts */
+            starts: number;
+            /** Finished */
+            finished: number;
+            /** Early Skips */
+            early_skips: number;
+            /** Late Skips */
+            late_skips: number;
+            /** Listened Ms */
+            listened_ms: number;
+            /** Unique Tracks */
+            unique_tracks: number;
+            /** Unique Artists */
+            unique_artists: number;
+            /** New Tracks */
+            new_tracks: number;
+            /** New Artists */
+            new_artists: number;
+            /** Active Days */
+            active_days: number;
+            /** Likes */
+            likes: number;
+            /** Unlikes */
+            unlikes: number;
+            /** Dislikes Track */
+            dislikes_track: number;
+            /** Dislikes Artist */
+            dislikes_artist: number;
+            /** Downloads */
+            downloads: number;
         };
         /** InsightsMapFacet */
         InsightsMapFacet: {
@@ -9141,7 +9410,22 @@ export interface components {
             /** Wave Position */
             wave_position: number | null;
             /** Outcome */
-            outcome: string | null;
+            outcome: ("not_played" | "started" | "heard" | "finished" | "early_skip" | "liked" | "disliked") | null;
+        };
+        /** InsightsMatrixCell */
+        InsightsMatrixCell: {
+            /** S */
+            s: number;
+            /** P */
+            p: number | null;
+            /** N */
+            n: number | null;
+            /** Liked */
+            liked: boolean;
+            /** Disliked */
+            disliked: boolean;
+            /** Heard */
+            heard: number;
         };
         /** InsightsMatrixOut */
         InsightsMatrixOut: {
@@ -9161,17 +9445,117 @@ export interface components {
              */
             now: string;
             /** Users */
-            users: {
-                [key: string]: unknown;
-            }[];
+            users: components["schemas"]["InsightsMatrixUser"][];
             /** Rows */
-            rows: {
-                [key: string]: unknown;
-            }[];
+            rows: components["schemas"]["InsightsMatrixRow"][];
             /** Total */
             total: number;
             /** Offset */
             offset: number;
+        };
+        /** InsightsMatrixRow */
+        InsightsMatrixRow: {
+            /** Key */
+            key: string;
+            /** Artist */
+            artist: string;
+            /** Title */
+            title: string | null;
+            /** Owned */
+            owned: boolean | null;
+            /** Cells */
+            cells: {
+                [key: string]: components["schemas"]["InsightsMatrixCell"];
+            };
+            /** Sum Pos */
+            sum_pos: number;
+            /** Min */
+            min: number;
+            /** Max */
+            max: number;
+            /** Users Positive */
+            users_positive: number;
+            /** Users Negative */
+            users_negative: number;
+        };
+        /** InsightsMatrixUser */
+        InsightsMatrixUser: {
+            /** Id */
+            id: number;
+            /** Username */
+            username: string;
+        };
+        /** InsightsMixFacet */
+        InsightsMixFacet: {
+            /** Id */
+            id: string;
+            /** Weight */
+            weight: number;
+            /** Artists */
+            artists: string[];
+            /** Size */
+            size: number;
+        };
+        /** InsightsMixItem */
+        InsightsMixItem: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "not_played" | "started" | "heard" | "finished" | "early_skip" | "liked" | "disliked";
+            /** Early Skip At */
+            early_skip_at: number | null;
+            /** Listened Ms */
+            listened_ms: number;
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Key */
+            key: string | null;
+            /** Position */
+            position: number;
+            /** State */
+            state: string;
+            /** Familiar */
+            familiar: boolean;
+            /** Generator */
+            generator: string | null;
+            /** Generator Title */
+            generator_title: string | null;
+            /** Gens */
+            gens: {
+                [key: string]: number;
+            } | null;
+            /** Score */
+            score: number | null;
+            score_parts: components["schemas"]["InsightsScoreParts"] | null;
+            /** Sim */
+            sim: number | null;
+            /** Rank */
+            rank: number | null;
+            profile: components["schemas"]["InsightsItemProfile"] | null;
+            /** Downloaded For Mix */
+            downloaded_for_mix: boolean;
+            /** Cleanup */
+            cleanup: string | null;
+            /** Heard Outside */
+            heard_outside: boolean;
         };
         /** InsightsMixOut */
         InsightsMixOut: {
@@ -9213,41 +9597,28 @@ export interface components {
             /** Dislikes */
             dislikes: number;
             /** Top Generators */
-            top_generators: {
-                [key: string]: unknown;
-            }[];
+            top_generators: components["schemas"]["InsightsTopGenerator"][];
             /** Description */
             description: string;
             /** Nd Playlist Id */
             nd_playlist_id: string | null;
-            /** Funnel */
-            funnel: {
-                [key: string]: unknown;
-            };
+            funnel: components["schemas"]["InsightsFunnel"];
             /** Seeds */
-            seeds: {
-                [key: string]: unknown;
-            }[];
+            seeds: components["schemas"]["InsightsMixSeed"][];
             /** Seed Labels */
             seed_labels: string[] | null;
             /** Facets */
-            facets: {
-                [key: string]: unknown;
-            }[] | null;
+            facets: components["schemas"]["InsightsMixFacet"][] | null;
             /** Maturity */
             maturity: number | null;
             /** Embedder */
-            embedder: unknown;
+            embedder: string | components["schemas"]["InsightsEmbedderSnapshot"] | null;
             /** Build Seconds */
             build_seconds: number | null;
             /** Items */
-            items: {
-                [key: string]: unknown;
-            }[];
+            items: components["schemas"]["InsightsMixItem"][];
             /** Launch List */
-            launch_list: {
-                [key: string]: unknown;
-            }[];
+            launch_list: components["schemas"]["InsightsLaunch"][];
             /** Artists */
             artists: number;
         };
@@ -9291,16 +9662,71 @@ export interface components {
             /** Dislikes */
             dislikes: number;
             /** Top Generators */
-            top_generators: {
-                [key: string]: unknown;
-            }[];
+            top_generators: components["schemas"]["InsightsTopGenerator"][];
+        };
+        /** InsightsMixSeed */
+        InsightsMixSeed: {
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Key */
+            key: string;
+            /** Facet Id */
+            facet_id: string | null;
+        };
+        /** InsightsMixTotals */
+        InsightsMixTotals: {
+            /** Built */
+            built: number;
+            /** Launched Mixes */
+            launched_mixes: number;
+            /** Launches */
+            launches: number;
+            /** Started */
+            started: number;
+            /** Heard */
+            heard: number;
+            /** Finished */
+            finished: number;
+            /** Early Skips */
+            early_skips: number;
+            /** Likes */
+            likes: number;
+            /** Dislikes */
+            dislikes: number;
+            familiar: components["schemas"]["InsightsStartedHeard"];
+            new: components["schemas"]["InsightsStartedHeard"];
+            /** By Generator */
+            by_generator: components["schemas"]["InsightsGeneratorStats"][];
+            /** Adopted */
+            adopted: number;
+        };
+        /** InsightsOnboardingArtist */
+        InsightsOnboardingArtist: {
+            /** Ref */
+            ref: string;
+            /** Name */
+            name: string;
         };
         /** InsightsOverviewOut */
         InsightsOverviewOut: {
-            /** Period */
-            period: {
-                [key: string]: string;
-            };
+            period: components["schemas"]["InsightsPeriod"];
             /** Users */
             users: components["schemas"]["InsightsOverviewRow"][];
             /** Totals */
@@ -9342,6 +9768,145 @@ export interface components {
             /** Last Seen At */
             last_seen_at: string | null;
         };
+        /** InsightsPeriod */
+        InsightsPeriod: {
+            /** From */
+            from: string;
+            /** To */
+            to: string;
+            /** Timezone */
+            timezone: string;
+        };
+        /** InsightsQuality */
+        InsightsQuality: {
+            /** Events Without Context */
+            events_without_context: number;
+            /** Events Without Playback */
+            events_without_playback: number;
+            /** Scrobbles */
+            scrobbles: number;
+            /** Legacy Finishes */
+            legacy_finishes: number;
+            /** Inferred Launches */
+            inferred_launches: number;
+            /** Inferred Playlist Mixes */
+            inferred_playlist_mixes: number | null;
+            /** Reconstructed Waves */
+            reconstructed_waves: number;
+            /** First Event At */
+            first_event_at: string | null;
+        };
+        /** InsightsRecommendations */
+        InsightsRecommendations: {
+            mix: components["schemas"]["InsightsMixTotals"];
+            wave: components["schemas"]["InsightsWaveTotals"];
+        };
+        /** InsightsRest */
+        InsightsRest: {
+            /** Recent Until */
+            recent_until: string | null;
+            /** Favorites After */
+            favorites_after: string | null;
+            /** Stash After */
+            stash_after: string | null;
+        };
+        /** InsightsScoreParts */
+        InsightsScoreParts: {
+            /** Generators */
+            generators: number;
+            /** Sound */
+            sound: number;
+            /** Popularity */
+            popularity: number;
+            /** Track Penalty */
+            track_penalty: number;
+            /** Artist Penalty */
+            artist_penalty: number;
+            /** Maturity */
+            maturity: number | null;
+            /** Total */
+            total: number;
+        };
+        /** InsightsSeed */
+        InsightsSeed: {
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Key */
+            key: string;
+            /** S */
+            s: number;
+            /** Facet Id */
+            facet_id: string | null;
+        };
+        /** InsightsSourceRow */
+        InsightsSourceRow: {
+            /** Source */
+            source: string;
+            /** Launches */
+            launches: number;
+            /** Starts */
+            starts: number;
+            /** Heard */
+            heard: number;
+            /** Finished */
+            finished: number;
+            /** Early Skips */
+            early_skips: number;
+            /** Listened Ms */
+            listened_ms: number;
+        };
+        /** InsightsStartedHeard */
+        InsightsStartedHeard: {
+            /** Started */
+            started: number;
+            /** Heard */
+            heard: number;
+        };
+        /** InsightsTasteArtist */
+        InsightsTasteArtist: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Score */
+            score: number;
+            /** Listens */
+            listens: number;
+            /** Liked */
+            liked: boolean;
+            /** Disliked */
+            disliked: boolean;
+        };
+        /** InsightsTasteFacet */
+        InsightsTasteFacet: {
+            /** Id */
+            id: string;
+            /** Weight */
+            weight: number;
+            /** Artists */
+            artists: string[];
+            /** Size */
+            size: number;
+            /** Top Members */
+            top_members: components["schemas"]["InsightsFacetMember"][];
+        };
         /** InsightsTasteOut */
         InsightsTasteOut: {
             /** User Id */
@@ -9373,42 +9938,33 @@ export interface components {
                 [key: string]: number;
             };
             /** Facets */
-            facets: {
-                [key: string]: unknown;
-            }[] | null;
+            facets: components["schemas"]["InsightsTasteFacet"][] | null;
             /** Embedder */
-            embedder: unknown;
+            embedder: string | components["schemas"]["InsightsEmbedderSnapshot"] | null;
             /** Seeds Today */
-            seeds_today: {
-                [key: string]: unknown;
-            }[];
+            seeds_today: components["schemas"]["InsightsSeed"][];
             /** Onboarding Reserve */
             onboarding_reserve: number;
             /** Onboarding Artists */
-            onboarding_artists: {
-                [key: string]: unknown;
-            }[];
+            onboarding_artists: components["schemas"]["InsightsOnboardingArtist"][];
             /** Seeds Note */
             seeds_note: string;
             /** Top Artists */
-            top_artists: {
-                [key: string]: unknown;
-            }[];
+            top_artists: components["schemas"]["InsightsTasteArtist"][];
             /** Limitations */
             limitations: string[];
         };
         /** InsightsTasteTrackOut */
         InsightsTasteTrackOut: {
-            /** Key */
-            key: string | null;
             /** Ref */
             ref: string | null;
             /** Nd Song Id */
             nd_song_id: string | null;
-            /** Artist */
-            artist: {
-                [key: string]: unknown;
-            } | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
             /**
              * Title
              * @default
@@ -9419,6 +9975,8 @@ export interface components {
              * @default false
              */
             owned: boolean;
+            /** Key */
+            key: string | null;
             /** S */
             s: number;
             /** P */
@@ -9473,27 +10031,19 @@ export interface components {
             contributions: components["schemas"]["InsightsContribution"][];
             /** Formula */
             formula: string;
-            /** Rest */
-            rest: {
-                [key: string]: string | null;
-            };
+            artist_taste: components["schemas"]["InsightsTrackArtist"] | null;
+            rest: components["schemas"]["InsightsRest"];
             /** Facet Cos */
             facet_cos: {
                 [key: string]: number;
             } | null;
             /** Mixes */
-            mixes: {
-                [key: string]: unknown;
-            }[];
+            mixes: components["schemas"]["InsightsTrackInMix"][];
             /** Waves */
-            waves: {
-                [key: string]: unknown;
-            }[];
+            waves: components["schemas"]["InsightsTrackInWave"][];
         };
         /** InsightsTasteTrackRow */
         InsightsTasteTrackRow: {
-            /** Key */
-            key: string | null;
             /** Ref */
             ref: string | null;
             /** Nd Song Id */
@@ -9513,6 +10063,8 @@ export interface components {
              * @default false
              */
             owned: boolean;
+            /** Key */
+            key: string | null;
             /** S */
             s: number;
             /** P */
@@ -9561,13 +10113,171 @@ export interface components {
              */
             now: string;
             /** Embedder */
-            embedder: unknown;
+            embedder: string | components["schemas"]["InsightsEmbedderSnapshot"] | null;
             /** Total */
             total: number;
             /** Offset */
             offset: number;
             /** Rows */
             rows: components["schemas"]["InsightsTasteTrackRow"][];
+        };
+        /** InsightsTopArtist */
+        InsightsTopArtist: {
+            /** Artist */
+            artist: string;
+            /** Heard */
+            heard: number;
+            /** Tracks */
+            tracks: number;
+        };
+        /** InsightsTopGenerator */
+        InsightsTopGenerator: {
+            /** Generator */
+            generator: string;
+            /** Title */
+            title: string;
+            /** Songs */
+            songs: number;
+        };
+        /** InsightsTopTrack */
+        InsightsTopTrack: {
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Key */
+            key: string | null;
+            /** Heard */
+            heard: number;
+            /** Listened Ms */
+            listened_ms: number;
+        };
+        /**
+         * InsightsTrackArtist
+         * @description The artist of a track in the taste: what its score is made of.
+         */
+        InsightsTrackArtist: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Score */
+            score: number;
+            /** Listens */
+            listens: number;
+            /** Liked */
+            liked: boolean;
+            /** Disliked */
+            disliked: boolean;
+            /** Positive Sum */
+            positive_sum: number;
+            /** Negative Sum */
+            negative_sum: number;
+            /** Tracks Part */
+            tracks_part: number;
+            /** Likes Part */
+            likes_part: number;
+            /** Tracks */
+            tracks: number;
+            /** This Track */
+            this_track: number;
+            /** Formula */
+            formula: string;
+        };
+        /** InsightsTrackInMix */
+        InsightsTrackInMix: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "not_played" | "started" | "heard" | "finished" | "early_skip" | "liked" | "disliked";
+            /** Early Skip At */
+            early_skip_at: number | null;
+            /** Listened Ms */
+            listened_ms: number;
+            /** Mix Id */
+            mix_id: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** State */
+            state: string;
+            /** Position */
+            position: number;
+            /** Generator */
+            generator: string | null;
+            /** Generator Title */
+            generator_title: string | null;
+            /** Score */
+            score: number | null;
+        };
+        /** InsightsTrackInWave */
+        InsightsTrackInWave: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "not_played" | "started" | "heard" | "finished" | "early_skip" | "liked" | "disliked";
+            /** Early Skip At */
+            early_skip_at: number | null;
+            /** Listened Ms */
+            listened_ms: number;
+            /** Session Id */
+            session_id: string;
+            /**
+             * First Handed At
+             * Format: date-time
+             */
+            first_handed_at: string;
+            /** Position */
+            position: number;
+            /** Generator */
+            generator: string | null;
+            /** Score */
+            score: number | null;
+            /** Value */
+            value: number | null;
+        };
+        /** InsightsTrackName */
+        InsightsTrackName: {
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Key */
+            key: string | null;
         };
         /** InsightsUser */
         InsightsUser: {
@@ -9585,6 +10295,100 @@ export interface components {
              * @default false
              */
             excluded: boolean;
+        };
+        /** InsightsWaveEvent */
+        InsightsWaveEvent: {
+            /**
+             * Ts
+             * Format: date-time
+             */
+            ts: string;
+            /** Kind */
+            kind: string;
+            track: components["schemas"]["InsightsTrackName"];
+            /** Position S */
+            position_s: number | null;
+            /** Client */
+            client: string | null;
+        };
+        /** InsightsWaveGenerator */
+        InsightsWaveGenerator: {
+            /** Title */
+            title: string;
+            /** Tracks */
+            tracks: number | null;
+            /** Seconds */
+            seconds: number | null;
+            /** Error */
+            error: string | null;
+            /**
+             * Off
+             * @default false
+             */
+            off: boolean;
+        };
+        /** InsightsWaveItem */
+        InsightsWaveItem: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "not_played" | "started" | "heard" | "finished" | "early_skip" | "liked" | "disliked";
+            /** Early Skip At */
+            early_skip_at: number | null;
+            /** Listened Ms */
+            listened_ms: number;
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /**
+             * Artist
+             * @default
+             */
+            artist: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Owned
+             * @default false
+             */
+            owned: boolean;
+            /** Key */
+            key: string | null;
+            /** Position */
+            position: number;
+            /**
+             * First Handed At
+             * Format: date-time
+             */
+            first_handed_at: string;
+            /**
+             * Last Handed At
+             * Format: date-time
+             */
+            last_handed_at: string;
+            /** Handed Count */
+            handed_count: number;
+            /** Generator */
+            generator: string | null;
+            /** Generator Title */
+            generator_title: string | null;
+            /** Gens */
+            gens: {
+                [key: string]: number;
+            } | null;
+            /** Familiar */
+            familiar: boolean | null;
+            /** Score */
+            score: number | null;
+            /** Sim */
+            sim: number | null;
+            /** Value */
+            value: number | null;
         };
         /** InsightsWaveOut */
         InsightsWaveOut: {
@@ -9610,10 +10414,7 @@ export interface components {
             restart: boolean;
             /** Seed Kind */
             seed_kind: string;
-            /** Seed */
-            seed: {
-                [key: string]: unknown;
-            } | null;
+            seed: components["schemas"]["WaveSeedOut"] | null;
             /** Mode */
             mode: string | null;
             /** Taste Model */
@@ -9648,18 +10449,14 @@ export interface components {
             reconstructed: boolean;
             /** Gens */
             gens: {
-                [key: string]: unknown;
+                [key: string]: components["schemas"]["InsightsWaveGenerator"];
             };
             /** Seeds Used */
             seeds_used: string[] | null;
             /** Items */
-            items: {
-                [key: string]: unknown;
-            }[];
+            items: components["schemas"]["InsightsWaveItem"][];
             /** Events */
-            events: {
-                [key: string]: unknown;
-            }[];
+            events: components["schemas"]["InsightsWaveEvent"][];
         };
         /** InsightsWaveRow */
         InsightsWaveRow: {
@@ -9685,10 +10482,7 @@ export interface components {
             restart: boolean;
             /** Seed Kind */
             seed_kind: string;
-            /** Seed */
-            seed: {
-                [key: string]: unknown;
-            } | null;
+            seed: components["schemas"]["WaveSeedOut"] | null;
             /** Mode */
             mode: string | null;
             /** Taste Model */
@@ -9721,6 +10515,37 @@ export interface components {
             cleared: boolean;
             /** Reconstructed */
             reconstructed: boolean;
+        };
+        /** InsightsWaveTotals */
+        InsightsWaveTotals: {
+            /** Launches */
+            launches: number;
+            /** Restarts */
+            restarts: number;
+            /** By Origin */
+            by_origin: {
+                [key: string]: number;
+            };
+            /** By Seed Kind */
+            by_seed_kind: {
+                [key: string]: number;
+            };
+            /** Started */
+            started: number;
+            /** Heard */
+            heard: number;
+            /** Finished */
+            finished: number;
+            /** Early Skips */
+            early_skips: number;
+            /** Likes */
+            likes: number;
+            /** Dislikes */
+            dislikes: number;
+            /** By Generator */
+            by_generator: components["schemas"]["InsightsGeneratorStats"][];
+            /** Adopted */
+            adopted: number;
         };
         /** InsightsWavesOut */
         InsightsWavesOut: {
@@ -10275,6 +11100,25 @@ export interface components {
             /** Track Ids */
             track_ids: number[];
         };
+        /**
+         * MixGeneratorRunOut
+         * @description How a generator of the mix did: what it found, how much of it went in, how long it took.
+         */
+        MixGeneratorRunOut: {
+            /** Tracks */
+            tracks: number;
+            /** Used */
+            used: number;
+            /** Seconds */
+            seconds: number | null;
+            /** Error */
+            error: string | null;
+            /**
+             * Off
+             * @default false
+             */
+            off: boolean;
+        };
         /** MixOut */
         MixOut: {
             /** Id */
@@ -10311,7 +11155,7 @@ export interface components {
              * @default {}
              */
             generators: {
-                [key: string]: unknown;
+                [key: string]: components["schemas"]["MixGeneratorRunOut"];
             };
         };
         /** MixRebuildIn */
@@ -14462,10 +15306,7 @@ export interface components {
              * @enum {string}
              */
             mode: "normal" | "favorites" | "discover";
-            /** Seed */
-            seed: {
-                [key: string]: unknown;
-            } | null;
+            seed: components["schemas"]["WaveSeedOut"] | null;
             /**
              * Tracks
              * @default []
@@ -14505,6 +15346,24 @@ export interface components {
              * @default false
              */
             by_artist?: boolean;
+        };
+        /**
+         * WaveSeedOut
+         * @description What a wave started from: a track (`ref`, `title`) or an artist (`artist_ref` / `nd_artist_id`).
+         */
+        WaveSeedOut: {
+            /** Ref */
+            ref: string | null;
+            /** Nd Song Id */
+            nd_song_id: string | null;
+            /** Title */
+            title: string | null;
+            /** Artist */
+            artist: string | null;
+            /** Artist Ref */
+            artist_ref: string | null;
+            /** Nd Artist Id */
+            nd_artist_id: string | null;
         };
         /** WaveStartIn */
         WaveStartIn: {

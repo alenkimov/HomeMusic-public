@@ -135,12 +135,17 @@ async def pick(p: Profile, cands: list[Cand], *, known_artists: set[str], past: 
         if n is not None and n < MIN_FANS:
             rejected["nobody"] = rejected.get("nobody", 0) + 1
             continue
-        c.score += builder.SIM_WEIGHT * (c.sim or 0.0) + OBSCURE_WEIGHT * obscurity(n, c.track.rank)
-        c.parts = {"fans": n}
+        # the parts of the score as a mix has them: the obscurity of the artist stands for the popularity
+        gens, sound, rare = c.score, builder.SIM_WEIGHT * (c.sim or 0.0), OBSCURE_WEIGHT * obscurity(n, c.track.rank)
+        c.score = gens + sound + rare
+        c.parts = {"generators": gens, "sound": sound, "popularity": rare, "track_penalty": 0, "artist_penalty": 0,
+                   "maturity": None, "total": c.score}
         out.append(c)
     out.sort(key=lambda c: -c.score)
     stats["rejected"], stats["kept"], stats["candidates"] = rejected, len(out), len(cands)
-    return builder.order(builder._take(out, SIZE, {}, 1), vectors)
+    picked = builder.order(builder._take(out, SIZE, {}, 1), vectors)
+    stats["fans"] = [fans.get(c.track.artist_ref) if c.track.artist_ref else None for c in picked]
+    return picked
 
 
 async def listenbrainz_tracks(user_id: int) -> list[CatalogTrack]:
@@ -215,7 +220,6 @@ async def build_for(user_id: int, now: datetime | None = None) -> DiscoveryIssue
     stats["generators"] = {r.name: {"tracks": len(r.tracks), "used": used.get(r.name, 0), "seconds": r.seconds,
                                     **({"error": r.error} if r.error else {}), **({"off": True} if r.off else {})}
                            for r in results}
-    stats["fans"] = [(c.parts or {}).get("fans") for c in picked]
     stats["build_seconds"] = round(time.monotonic() - t0, 1)
     if not picked:
         log.info("discover: nothing new found for user %s: %s", user_id, stats.get("rejected"))

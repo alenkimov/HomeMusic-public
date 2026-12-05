@@ -1401,10 +1401,28 @@ class ImportPickOut(Schema):
 # --- misc ---------------------------------------------------------------------------------
 
 
+class HitmozHealthOut(Schema):
+    """The domain of hitmoz the Hub uses, as last checked (`HitmozProvider.health`)."""
+
+    ok: bool
+    provider: str | None = None
+    domain: str | None = None
+    base_url: str | None = None
+    configured: str | None = None
+    latency_ms: float | None = None
+    checked_at: datetime | None = None
+    error: str | None = None
+
+
+class HealthProvidersOut(Schema):
+    hitmoz_domain: HitmozHealthOut | None = None
+    search: dict[str, str] = {}  # provider -> "ok (n)" / "EMPTY …" / "error: …" (`smoke_test_providers`)
+
+
 class HealthOut(Schema):
     ok: bool
     navidrome: bool
-    providers: dict[str, Any] = Field(default_factory=dict)
+    providers: HealthProvidersOut | None = None  # the admin's full check only
     version: str = "0.1.0"
     today: date | None = None
     # id of the PWA build the Hub serves (index.html <meta name="hm-build">); pages compare it with their own
@@ -1558,6 +1576,16 @@ class MixTrackOut(TrackOut):
     sim: float | None = None  # closeness to the taste by sound (the embedder), None — not known
 
 
+class MixGeneratorRunOut(Schema):
+    """How a generator of the mix did: what it found, how much of it went in, how long it took."""
+
+    tracks: int
+    used: int
+    seconds: float | None = None
+    error: str | None = None
+    off: bool = False  # turned off: not asked
+
+
 class MixOut(Schema):
     id: int
     title: str
@@ -1569,7 +1597,7 @@ class MixOut(Schema):
     ready: int  # songs in the library already (in the playlist)
     total: int
     tracks: list[MixTrackOut] = []
-    generators: dict[str, Any] = {}  # generator -> {tracks, used, seconds, error?, off?}
+    generators: dict[str, MixGeneratorRunOut] = {}
 
 
 class ArtistRefOut(Schema):
@@ -1734,11 +1762,22 @@ class WaveTrackOut(TrackOut):
     sim: float | None = None
 
 
+class WaveSeedOut(Schema):
+    """What a wave started from: a track (`ref`, `title`) or an artist (`artist_ref` / `nd_artist_id`)."""
+
+    ref: str | None = None
+    nd_song_id: str | None = None
+    title: str | None = None
+    artist: str | None = None
+    artist_ref: str | None = None
+    nd_artist_id: str | None = None
+
+
 class WaveOut(Schema):
     session_id: str
     title: str  # «Моя волна», «Волна по треку «…»», «Волна: <артист>»
     mode: MixMode
-    seed: dict[str, Any] | None = None  # {ref, artist, title} or {artist_ref, artist, nd_artist_id?}
+    seed: WaveSeedOut | None = None  # null: «Моя волна»
     tracks: list[WaveTrackOut] = []  # the next ones (up to 5): they replace the client's `queued`
     pending: bool = False  # sources still answer: the pool grows (an empty `tracks` — ask again in a few seconds)
     recorded: PlayEventsOut | None = None  # what became of `played` (next only)
@@ -1811,13 +1850,35 @@ class SmartAddOut(Schema):
 # --- admin insights (read-only, admin only). Aggregate blocks stay dicts: their keys are in API.md.
 
 
-class InsightsTrackName(Schema):
-    key: str | None = None  # nd:<song>, else the catalog ref
+class InsightsNamed(Schema):
+    """The name of a track: local only, else «Неизвестный трек»."""
+
     ref: str | None = None
     nd_song_id: str | None = None
     artist: str = ""
     title: str = ""
     owned: bool = False  # the song is in the library
+
+
+class InsightsTrackName(InsightsNamed):
+    key: str | None = None  # nd:<song>, else the catalog ref
+
+
+InsightsOutcome = Literal["not_played", "started", "heard", "finished", "early_skip", "liked", "disliked"]
+
+
+class InsightsOutcomeFields(Schema):
+    """What became of one offered track: the strongest, by that mix's or session's own launches."""
+
+    outcome: InsightsOutcome
+    early_skip_at: float | None = None
+    listened_ms: int
+
+
+class InsightsPeriod(Schema):
+    from_: str = Field(alias="from")  # local dates, inclusive
+    to: str
+    timezone: str
 
 
 class InsightsUser(Schema):
@@ -1847,24 +1908,148 @@ class InsightsOverviewRow(Schema):
 
 
 class InsightsOverviewOut(Schema):
-    period: dict[str, str]
+    period: InsightsPeriod
     users: list[InsightsOverviewRow]
     totals: dict[str, int]
 
 
+class InsightsListeningTotals(Schema):
+    counted_listens: int
+    heard_events: int
+    starts: int
+    finished: int
+    early_skips: int
+    late_skips: int
+    listened_ms: int
+    unique_tracks: int
+    unique_artists: int
+    new_tracks: int
+    new_artists: int
+    active_days: int
+    likes: int
+    unlikes: int
+    dislikes_track: int
+    dislikes_artist: int
+    downloads: int
+
+
+class InsightsDay(Schema):
+    date: str
+    heard: int
+    listened_ms: int
+    by_source: dict[str, int]
+
+
+class InsightsSourceRow(Schema):
+    source: str
+    launches: int
+    starts: int
+    heard: int
+    finished: int
+    early_skips: int
+    listened_ms: int
+
+
+class InsightsClientRow(Schema):
+    client: str
+    devices: int
+    starts: int
+    heard: int
+    last_at: datetime | None = None
+
+
+class InsightsTopTrack(InsightsTrackName):
+    heard: int
+    listened_ms: int
+
+
+class InsightsTopArtist(Schema):
+    artist: str
+    heard: int
+    tracks: int
+
+
+class InsightsDiscovery(InsightsTrackName):
+    first_heard_at: datetime
+    source: str
+
+
+class InsightsGeneratorStats(Schema):
+    generator: str
+    title: str
+    offered: int
+    started: int
+    heard: int
+    finished: int
+    early_skips: int
+    liked: int
+
+
+class InsightsStartedHeard(Schema):
+    started: int
+    heard: int
+
+
+class InsightsMixTotals(Schema):
+    built: int
+    launched_mixes: int
+    launches: int
+    started: int
+    heard: int
+    finished: int
+    early_skips: int
+    likes: int
+    dislikes: int
+    familiar: InsightsStartedHeard
+    new: InsightsStartedHeard
+    by_generator: list[InsightsGeneratorStats]
+    adopted: int
+
+
+class InsightsWaveTotals(Schema):
+    launches: int
+    restarts: int
+    by_origin: dict[str, int]
+    by_seed_kind: dict[str, int]
+    started: int
+    heard: int
+    finished: int
+    early_skips: int
+    likes: int
+    dislikes: int
+    by_generator: list[InsightsGeneratorStats]
+    adopted: int
+
+
+class InsightsRecommendations(Schema):
+    mix: InsightsMixTotals
+    wave: InsightsWaveTotals
+
+
+class InsightsQuality(Schema):
+    events_without_context: int
+    events_without_playback: int
+    scrobbles: int
+    legacy_finishes: int
+    inferred_launches: int
+    inferred_playlist_mixes: int | None = None
+    reconstructed_waves: int
+    first_event_at: datetime | None = None
+
+
 class InsightsListeningOut(Schema):
     user_id: int
-    period: dict[str, str]  # from, to (local dates, inclusive), timezone
-    totals: dict[str, int]
-    by_day: list[dict[str, Any]]
-    by_source: list[dict[str, Any]]
+    period: InsightsPeriod
+    totals: InsightsListeningTotals
+    by_day: list[InsightsDay]
+    by_source: list[InsightsSourceRow]
     heatmap: list[list[int]]  # 7 rows (Monday first) × 24 local hours: counted listens
-    clients: list[dict[str, Any]]
-    top_tracks: list[dict[str, Any]]
-    top_artists: list[dict[str, Any]]
-    discoveries: list[dict[str, Any]]
-    recommendations: dict[str, Any]  # mix, wave
-    quality: dict[str, Any]
+    clients: list[InsightsClientRow]
+    top_tracks: list[InsightsTopTrack]
+    top_artists: list[InsightsTopArtist]
+    discoveries: list[InsightsDiscovery]
+    recommendations: InsightsRecommendations
+    quality: InsightsQuality
 
 
 class InsightsTasteTrackRow(InsightsTrackName):
@@ -1887,6 +2072,53 @@ class InsightsTasteTrackRow(InsightsTrackName):
     facet_id: str | None = None
 
 
+class InsightsEmbedderSnapshot(Schema):
+    """The embedder as it answered: the space it is in; for a mix, also what it scored and how long it took."""
+
+    space_id: str | None = None
+    model: str | None = None
+    scored: int | None = None
+    embedded: int | None = None
+    seconds: float | None = None
+
+
+# why there was no embedder, in words: "off", "down", "timeout", "v1", "down/off", "down: <error>"
+InsightsEmbedder = str | InsightsEmbedderSnapshot | None
+
+
+class InsightsFacetMember(InsightsNamed):
+    key: str
+    s: float
+
+
+class InsightsTasteFacet(Schema):
+    id: str
+    weight: float
+    artists: list[str]
+    size: int
+    top_members: list[InsightsFacetMember]
+
+
+class InsightsSeed(InsightsNamed):
+    key: str
+    s: float
+    facet_id: str | None = None
+
+
+class InsightsOnboardingArtist(Schema):
+    ref: str
+    name: str
+
+
+class InsightsTasteArtist(Schema):
+    key: str
+    name: str
+    score: float
+    listens: int
+    liked: bool
+    disliked: bool
+
+
 class InsightsTasteOut(Schema):
     user_id: int
     model: Literal["v1", "v2"]
@@ -1898,20 +2130,20 @@ class InsightsTasteOut(Schema):
     active_units: float | None = None
     active_days: int | None = None
     counts: dict[str, int]
-    facets: list[dict[str, Any]] | None = None  # null: the embedder is off/down (see `embedder`)
-    embedder: Any = None  # "off" / "down" / "timeout" / "v1" / {space_id, model}
-    seeds_today: list[dict[str, Any]]
+    facets: list[InsightsTasteFacet] | None = None  # null: the embedder is off/down (see `embedder`)
+    embedder: InsightsEmbedder = None
+    seeds_today: list[InsightsSeed]
     onboarding_reserve: int
-    onboarding_artists: list[dict[str, Any]]
+    onboarding_artists: list[InsightsOnboardingArtist]
     seeds_note: str
-    top_artists: list[dict[str, Any]]
+    top_artists: list[InsightsTasteArtist]
     limitations: list[str]
 
 
 class InsightsTasteTracksOut(Schema):
     model: Literal["v1", "v2"]
     now: datetime
-    embedder: Any = None
+    embedder: InsightsEmbedder = None
     total: int
     offset: int
     rows: list[InsightsTasteTrackRow]
@@ -1933,6 +2165,43 @@ class InsightsContribution(Schema):
     note: str | None = None
 
 
+class InsightsTrackArtist(InsightsTasteArtist):
+    """The artist of a track in the taste: what its score is made of."""
+
+    positive_sum: float
+    negative_sum: float
+    tracks_part: float
+    likes_part: float
+    tracks: int
+    this_track: float
+    formula: str
+
+
+class InsightsRest(Schema):
+    recent_until: datetime | None = None
+    favorites_after: datetime | None = None
+    stash_after: datetime | None = None
+
+
+class InsightsTrackInMix(InsightsOutcomeFields):
+    mix_id: int
+    created_at: datetime
+    state: str
+    position: int
+    generator: str | None = None
+    generator_title: str | None = None
+    score: float | None = None
+
+
+class InsightsTrackInWave(InsightsOutcomeFields):
+    session_id: str
+    first_handed_at: datetime
+    position: int
+    generator: str | None = None
+    score: float | None = None
+    value: float | None = None
+
+
 class InsightsTasteTrackOut(InsightsTasteTrackRow):
     model: Literal["v1", "v2"]
     now: datetime
@@ -1941,11 +2210,11 @@ class InsightsTasteTrackOut(InsightsTasteTrackRow):
     late_skips: int
     contributions: list[InsightsContribution]
     formula: str
-    artist: dict[str, Any] | None = None
-    rest: dict[str, datetime | None]
+    artist_taste: InsightsTrackArtist | None = None  # the track's artist in the taste
+    rest: InsightsRest
     facet_cos: dict[str, float] | None = None  # facet id -> cosine; None without the embedder
-    mixes: list[dict[str, Any]]
-    waves: list[dict[str, Any]]
+    mixes: list[InsightsTrackInMix]
+    waves: list[InsightsTrackInWave]
 
 
 class InsightsMapFacet(Schema):
@@ -1982,7 +2251,7 @@ class InsightsMapPoint(Schema):
     generator_title: str | None = None
     mix_position: int | None = None
     wave_position: int | None = None
-    outcome: str | None = None
+    outcome: InsightsOutcome | None = None
 
 
 class InsightsMapMissing(Schema):
@@ -2007,14 +2276,47 @@ class InsightsMapOut(Schema):
     layout_note: str
 
 
+class InsightsMatrixUser(Schema):
+    id: int
+    username: str
+
+
+class InsightsMatrixCell(Schema):
+    s: float
+    p: float | None = None
+    n: float | None = None
+    liked: bool
+    disliked: bool
+    heard: int
+
+
+class InsightsMatrixRow(Schema):
+    key: str
+    artist: str
+    title: str | None = None
+    owned: bool | None = None
+    cells: dict[str, InsightsMatrixCell]  # user id ->
+    sum_pos: float
+    min: float
+    max: float
+    users_positive: int
+    users_negative: int
+
+
 class InsightsMatrixOut(Schema):
     model: Literal["v1", "v2"]
     by: Literal["track", "artist"]
     now: datetime
-    users: list[dict[str, Any]]
-    rows: list[dict[str, Any]]  # key, artist, title, owned, cells{user id: {s, p, n, liked, disliked, heard}}...
+    users: list[InsightsMatrixUser]
+    rows: list[InsightsMatrixRow]
     total: int
     offset: int
+
+
+class InsightsTopGenerator(Schema):
+    generator: str
+    title: str
+    songs: int
 
 
 class InsightsMixRow(Schema):
@@ -2035,21 +2337,116 @@ class InsightsMixRow(Schema):
     early_skips: int
     likes: int
     dislikes: int
-    top_generators: list[dict[str, Any]]
+    top_generators: list[InsightsTopGenerator]
+
+
+class InsightsGeneratorRun(Schema):
+    generator: str
+    title: str
+    tracks: int | None = None
+    used: int | None = None
+    seconds: float | None = None
+    error: str | None = None
+    off: bool = False
+
+
+class InsightsFunnel(Schema):
+    generators: list[InsightsGeneratorRun] | None = None
+    candidates: int | None = None
+    rejected: dict[str, int] | None = None
+    kept: int | None = None
+    sound_scored: int | None = None
+    active: int
+    familiar: int
+    new: int
+    reserve: int
+    failed: int
+    launches: int
+    started: int
+    heard: int
+    finished: int
+    early_skips: int
+    liked: int
+    disliked: int
+
+
+class InsightsMixSeed(InsightsNamed):
+    key: str
+    facet_id: str | None = None
+
+
+class InsightsMixFacet(Schema):
+    id: str
+    weight: float
+    artists: list[str]
+    size: int
+
+
+class InsightsScoreParts(Schema):
+    generators: float
+    sound: float
+    popularity: float
+    track_penalty: float
+    artist_penalty: float
+    maturity: float | None = None
+    total: float
+
+
+class InsightsItemProfile(Schema):
+    key: str
+    s: float
+    positive: float | None = None
+    negative: float | None = None
+    artist_score: float | None = None
+    familiar: bool
+
+
+class InsightsMixItem(InsightsTrackName, InsightsOutcomeFields):
+    position: int
+    state: str  # active / reserve / failed
+    familiar: bool
+    generator: str | None = None
+    generator_title: str | None = None
+    gens: dict[str, float] | None = None
+    score: float | None = None
+    score_parts: InsightsScoreParts | None = None
+    sim: float | None = None
+    rank: int | None = None
+    profile: InsightsItemProfile | None = None
+    downloaded_for_mix: bool
+    cleanup: str | None = None
+    heard_outside: bool
+
+
+class InsightsLaunch(Schema):
+    id: str
+    started_at: datetime
+    attribution: str | None = None
+    origin: str | None = None
+    client: str | None = None
+    tracks_started: int
+    started: int
+    heard: int
+    finished: int
+    early_skips: int
+    late_skips: int
+    likes: int
+    dislikes: int
+    listened_ms: int
 
 
 class InsightsMixOut(InsightsMixRow):
     description: str
     nd_playlist_id: str | None = None
-    funnel: dict[str, Any]
-    seeds: list[dict[str, Any]]
+    funnel: InsightsFunnel
+    seeds: list[InsightsMixSeed]
     seed_labels: list[str] | None = None
-    facets: list[dict[str, Any]] | None = None
+    facets: list[InsightsMixFacet] | None = None
     maturity: float | None = None
-    embedder: Any = None
+    embedder: InsightsEmbedder = None
     build_seconds: float | None = None
-    items: list[dict[str, Any]]
-    launch_list: list[dict[str, Any]]
+    items: list[InsightsMixItem]
+    launch_list: list[InsightsLaunch]
     artists: int
 
 
@@ -2062,7 +2459,7 @@ class InsightsWaveRow(Schema):
     restart_of: str | None = None
     restart: bool
     seed_kind: str  # own/track/track_artist/artist/library_artist/file/unknown
-    seed: dict[str, Any] | None = None
+    seed: WaveSeedOut | None = None
     mode: str | None = None
     taste_model: str | None = None
     next_calls: int | None = None
@@ -2091,8 +2488,38 @@ class InsightsWavesOut(Schema):
     by_seed_kind: dict[str, int]
 
 
+class InsightsWaveGenerator(Schema):
+    title: str
+    tracks: int | None = None
+    seconds: float | None = None
+    error: str | None = None
+    off: bool = False
+
+
+class InsightsWaveItem(InsightsTrackName, InsightsOutcomeFields):
+    position: int
+    first_handed_at: datetime
+    last_handed_at: datetime
+    handed_count: int
+    generator: str | None = None
+    generator_title: str | None = None
+    gens: dict[str, float] | None = None
+    familiar: bool | None = None
+    score: float | None = None
+    sim: float | None = None
+    value: float | None = None
+
+
+class InsightsWaveEvent(Schema):
+    ts: datetime
+    kind: str
+    track: InsightsTrackName
+    position_s: float | None = None
+    client: str | None = None
+
+
 class InsightsWaveOut(InsightsWaveRow):
-    gens: dict[str, Any]
+    gens: dict[str, InsightsWaveGenerator]
     seeds_used: list[str] | None = None
-    items: list[dict[str, Any]]
-    events: list[dict[str, Any]]
+    items: list[InsightsWaveItem]
+    events: list[InsightsWaveEvent]

@@ -21,7 +21,7 @@ export function TrackWeightPage({ userId }: { userId: number }) {
   const t = res.data;
   return (
     <div className="pb-6">
-      <PageHeader title={t ? trackName({ ...t, artist: t.artist?.name }) : 'Вес песни'} back={`/admin/user/${userId}?tab=taste`} />
+      <PageHeader title={t ? trackName(t) : 'Вес песни'} back={`/admin/user/${userId}?tab=taste`} />
       <div className="px-4 pb-2">
         <Segmented<TasteModel> label="Модель" value={model} options={MODELS} onChange={(v) => setQuery({ model: v === 'v2' ? null : v })} />
       </div>
@@ -51,7 +51,7 @@ function Body({ t, facets }: { t: TasteTrackOut; facets: Array<{ id: string; art
     t.downloaded && 'скачан',
     t.album_liked && '♥ альбома',
   ].filter(Boolean);
-  const a = t.artist;
+  const a = t.artist_taste;
   return (
     <>
       <div className="px-4">

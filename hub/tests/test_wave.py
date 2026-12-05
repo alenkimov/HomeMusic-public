@@ -495,7 +495,8 @@ async def test_a_wave_by_a_navidrome_artist_takes_its_songs_and_its_deezer_artis
 
     assert r.status_code == 200, r.text
     w = r.json()
-    assert w["title"] == "Волна: Кино" and w["seed"] == {"artist_ref": "dz:1", "artist": "Кино", "nd_artist_id": "ar1"}
+    assert w["title"] == "Волна: Кино" and w["seed"] == {"artist_ref": "dz:1", "artist": "Кино", "nd_artist_id": "ar1",
+                                                         "ref": None, "nd_song_id": None, "title": None}
     assert got[0]["ref"] == "dz:1"  # the exact name among Deezer's artists
     assert {t.ref for t in got[0]["songs"]} == {"dz:100", "nd:s2", "nd:s4"}  # not the compilation's other artist
     st = wave._rt[w["session_id"]].state

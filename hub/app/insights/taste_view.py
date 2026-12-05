@@ -266,7 +266,7 @@ async def track(s: AsyncSession, user: User, *, key: str, model: str | None, now
 
     cos = await maps.track_facet_cos(p, t.key)
     return {**track_row(p, t, trace, name, facet_index(found), seeds), **c, "model": model_of(model), "now": now,
-            "contributions": [asdict(x) for x in contribs], "formula": formula(p, t), "artist": artist_block(p, t),
+            "contributions": [asdict(x) for x in contribs], "formula": formula(p, t), "artist_taste": artist_block(p, t),
             "rest": {"recent_until": t.last_heard + timedelta(days=RECENT_DAYS) if t.last_heard else None,
                      "favorites_after": t.last_heard + timedelta(days=FAVORITE_REST_DAYS) if t.last_heard else None,
                      "stash_after": t.last_heard + timedelta(days=STASH_REST_DAYS) if t.last_heard else None},
