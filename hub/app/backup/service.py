@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import subprocess
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from sqlalchemy import func, select, update
@@ -14,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.backup import drive
 from app.config import get_settings
-from app.db import session_scope
+from app.db import get_database_url, session_scope
 from app.jobs.queue import PermanentError, enqueue, handler
 from app.library.importer import album_reldir
 from app.library.layout import library_abs
@@ -187,8 +190,6 @@ async def _wanted(s: AsyncSession) -> dict[str, tuple[Path, str]]:
 async def run(*, dump: bool = False) -> dict[str, Any]:
     """Send the copy: the database's dump of the day, the files not sent yet, config.yaml; then drop the copies
     and the files no longer kept. Returns what the page shows."""
-    from app.housekeeping import backup_hub_db
-
     async with session_scope() as s:
         st = await state(s)
         token = refresh_token(st)
@@ -296,3 +297,32 @@ async def status(s: AsyncSession) -> dict[str, Any]:
         "pending": ({"user_code": st["pending"]["user_code"], "url": st["pending"]["url"]}
                     if st.get("pending") else None),
     }
+
+
+KEEP_BACKUPS = 7
+
+
+# what a dump leaves out, the tables themselves kept: the sign-ins (after a restore everybody signs in again — a
+# copy that leaks lets nobody in), the codes in letters, the catalogs' cache and the queue of jobs (both made anew)
+NOT_KEPT = ("sessions", "email_codes", "catalog_cache", "jobs", "integration_auth_attempts")
+
+
+def backup_hub_db() -> Path:
+    dest_dir = get_settings().backups_dir / "hub"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"hub-{datetime.now():%Y%m%d}.dump"
+    database = get_database_url().set(drivername="postgresql")
+    target = database._replace(password=None).render_as_string()
+    env = os.environ | {"PGPASSWORD": database.password or ""}
+    with NamedTemporaryFile(dir=dest_dir, prefix=".hub-backup-", suffix=".part", delete=False) as file:
+        tmp = Path(file.name)
+    try:
+        subprocess.run(["pg_dump", "--format=custom", f"--dbname={target}", f"--file={tmp}",
+                        *(f"--exclude-table-data={t}" for t in NOT_KEPT)],
+                       env=env, check=True, timeout=3600)
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+    for old in sorted(dest_dir.glob("hub-*.dump"))[:-KEEP_BACKUPS]:
+        old.unlink(missing_ok=True)
+    return dest

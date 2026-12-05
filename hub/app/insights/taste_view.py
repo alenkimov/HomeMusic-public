@@ -262,9 +262,9 @@ async def track(s: AsyncSession, user: User, *, key: str, model: str | None, now
     seeds = seed_pool(p)
     c = counters(contribs)
     found, _ = await facets(p)
-    from app.insights import maps  # the map needs this module's profile helpers
+    from app.insights import projection
 
-    cos = await maps.track_facet_cos(p, t.key)
+    cos = await projection.track_facet_cos(p, t.key)
     return {**track_row(p, t, trace, name, facet_index(found), seeds), **c, "model": model_of(model), "now": now,
             "contributions": [asdict(x) for x in contribs], "formula": formula(p, t), "artist_taste": artist_block(p, t),
             "rest": {"recent_until": t.last_heard + timedelta(days=RECENT_DAYS) if t.last_heard else None,

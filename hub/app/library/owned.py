@@ -24,6 +24,7 @@ from app.library.credits import split_artists
 from app.library.files import mains
 from app.library.tracks import by_ref as track_by_ref
 from app.library.tracks import tracks_by_refs
+from app.listen_picks import recording_checks
 from app.matching.normalize import (
     clean_isrc,
     fingerprint,
@@ -93,7 +94,6 @@ async def _track_variants(s: AsyncSession, tracks: Iterable[CatalogTrack]) -> di
 async def with_recording_availability(s: AsyncSession, tracks: Iterable[TrackOut],
                                       aliases: dict[str, list[str]] | None = None) -> None:
     """Show the same recording check for a catalog row and the Hub track it resolves to."""
-    from app.listen import recording_checks
 
     pending = [track for track in tracks if not track.owned and not track.unknown]
     if aliases is None:

@@ -53,14 +53,12 @@ import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import mkdtemp
 from typing import Any, Literal
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import light, relay
 from app.catalog import corrections
@@ -80,9 +78,10 @@ from app.jobs.downloads import (
 from app.library.owned import find_owned
 from app.library.probe import ProbeError, remux_webm
 from app.library.tracks import by_ref
+from app.listen_picks import MISSING_RECORDING, pick_key
 from app.matching.normalize import explicit_marker, is_russian_query
 from app.matching.select import needs_uncensored, same_recording, trusted_original
-from app.models import CatalogCache, Track, Upload, utcnow
+from app.models import Track, Upload
 from app.net import Priority, in_background, make_client, priority_context
 from app.providers.base import FILE_REF, Candidate, StreamSource, TrackQuery, file_ref
 from app.services import svc
@@ -93,7 +92,6 @@ MEM_TTL_S = 3 * 3600  # a pick in memory (with the upstream link it opened), sin
 MEM_MAX = 2000
 KEEP_S = 30 * 86400  # a remembered pick
 MISSING_RECORDING_S = 86400
-MISSING_RECORDING = "unavailable"
 MISS_TTL_S = 30 * 60  # the prefetch skips a track that was not found for this long
 # Retry background searches sooner if a source failed (network, site down).
 TRANSIENT_TTL_S = 60
@@ -551,7 +549,7 @@ async def forget(ref: str) -> None:
         return
     for key in await _track_addresses(ref):
         _choices.pop(key, None)
-        await cache_delete(_key(key))
+        await cache_delete(pick_key(key))
 
     if relay.role() == "worker":
         relay.send("forget", ref=ref)
@@ -583,7 +581,7 @@ async def remember_files(cands: list[Candidate]) -> None:
         fresh.append(c)
     if fresh:
         _prune()
-        await cache_set_many({_key(c.ref): _payload(c) for c in fresh}, KEEP_S)
+        await cache_set_many({pick_key(c.ref): _payload(c) for c in fresh}, KEEP_S)
 
 
 async def file_candidate(ref: str) -> Candidate | None:
@@ -810,12 +808,12 @@ async def _resolve(ref: str, *, probe: bool, remembered: bool) -> Choice:
         choice = None  # the remembered file is gone
     if choice is None:
         if not remembered:
-            await cache_delete(_key(ref))
+            await cache_delete(pick_key(ref))
         try:
             choice = await (_resolve_hitmoz(ref, id_, probe) if src == "hm" else
                             _resolve_catalog(ref, probe, prefer_original=not remembered))
         except RecordingUnavailable:
-            await cache_set(_key(ref), {"kind": MISSING_RECORDING}, MISSING_RECORDING_S)
+            await cache_set(pick_key(ref), {"kind": MISSING_RECORDING}, MISSING_RECORDING_S)
             raise
         how = "probed" if probe else "searched"
         await _save(choice)
@@ -1776,7 +1774,7 @@ async def _repick(c: Choice, provider) -> None:
     cands, err = await search_provider(provider, TrackQuery(**c.pquery), 0, limit=SEARCH_LIMIT)
     cands = [cand for cand in cands if _still_fits(c, cand)]
     if err or not cands:
-        await cache_delete(_key(c.ref))
+        await cache_delete(pick_key(c.ref))
         return
     best = cands[0]
     await _save(replace(c, candidate=best, alternates=cands[1:MAX_TRIES_PER_PROVIDER], source=None, heard=False,
@@ -1786,32 +1784,11 @@ async def _repick(c: Choice, provider) -> None:
 # --- remembered picks ------------------------------------------------------------------------------------------
 
 
-def _key(ref: str) -> str:
-    return f"listen:{ref}"
-
-
-async def recording_checks(s: AsyncSession, refs: list[str]) -> dict[str, tuple[datetime, bool]]:
-    """The time and availability from each address's last unexpired recording search."""
-    keys = {_key(ref): ref for ref in refs}
-    batch = list(keys)
-    now = utcnow()
-    kind = CatalogCache.payload_json["v"]["kind"].as_string()
-    checks = {}
-    for i in range(0, len(batch), 500):
-        rows = await s.execute(select(CatalogCache.key, CatalogCache.fetched_at, CatalogCache.ttl_s, kind).where(
-            CatalogCache.key.in_(batch[i:i + 500]),
-            kind.in_(("full", MISSING_RECORDING)),
-        ))
-        checks.update({keys[key]: (at, result == "full") for key, at, ttl, result in rows
-                       if at + timedelta(seconds=ttl) >= now})
-    return checks
-
-
 async def _save(c: Choice) -> None:
     if c.kind == "library":
-        await cache_delete(_key(c.ref))
+        await cache_delete(pick_key(c.ref))
         return
-    await cache_set(_key(c.ref), _payload(c), KEEP_S)
+    await cache_set(pick_key(c.ref), _payload(c), KEEP_S)
 
 
 def _payload(c: Choice) -> dict:
@@ -1848,7 +1825,7 @@ def _outranked(provider: str, pquery: dict, sources: list[str]) -> bool:
 async def _remembered(ref: str, *, library: bool = True) -> Choice | None:
     """The remembered pick (without an opened link); an owned track plays from the library instead."""
     try:
-        d = await cache_get(_key(ref))
+        d = await cache_get(pick_key(ref))
         if not d or d.get("kind") != "full":
             return None
         cand = Candidate(**d["candidate"]) if d.get("candidate") else None

@@ -21,27 +21,8 @@ from __future__ import annotations
 
 import re
 
-# (kind, pattern) in priority order; the kind is what counts when comparing versions
-KINDS: list[tuple[str, str]] = [
-    ("karaoke", r"karaoke|караоке"),
-    ("instrumental", r"instrumental\w*|инструментал\w*|минус\w*|minus\s?one|backing\s+track|a\s?cappella|acapella"),
-    ("cover", r"cover|covered\s+by|кавер\w*"),
-    ("slowed", r"slowed|reverb|замедл\w*"),
-    ("sped up", r"sped\s?up|speed\s?up|nightcore|ускор\w*"),
-    ("8d", r"8d(?:\s+audio)?"),
-    ("bass boosted", r"bass\s?boost\w*"),
-    ("remix", r"remix\w*|rmx|ремикс\w*|bootleg|rework|flip|(?<!original )(?<!album )mix|vip|dub"),
-    ("acoustic", r"acoustic\w*|акустик\w*|акустич\w*|unplugged|piano\s+version"),
-    ("live", r"live|лайв|концерт\w*|concert|живой|живьем"),
-    ("demo", r"demo|демо"),
-    ("extended", r"extended"),
-    ("edit", r"(?<!radio )(?<!clean )edit"),
-]
-# version-ish words that change no recording (no penalty when compared to the plain title)
-BENIGN = (
-    r"remaster\w*|ремастер\w*|version|versión|версия|ver|mono|stereo|original\s+mix|album\s+version|soundtrack|ost|"
-    r"deluxe|bonus\s+track|anniversary|single\s+version|сингл|edition"
-)
+from app.matching.normalize import normalize_title, version_kind
+
 # the kinds a track of a single may be, set apart from the album's recording of the song
 TRACK_KINDS = {"remix", "live", "acoustic", "instrumental", "extended", "edit", "demo", "sped up", "slowed"}
 # a track's own cut of the recording: another track, told by its length
@@ -93,7 +74,6 @@ TAIL_WORDS = re.compile(rf"(?<![\w])(?:{TAIL_WORDS_PATTERN})(?![\w])", re.IGNORE
 def track_version(title: str) -> tuple[str, str | None]:
     """A track's name as compared, and the version it says, if it says another recording or a cut of it (`None`:
     the recording the name alone is)."""
-    from app.matching.normalize import normalize_title, version_kind
 
     if marker := _A_CAPPELLA.search(title):
         return normalize_title(title[:marker.start()]).text, "a cappella"
@@ -135,7 +115,6 @@ def without_expanded(title: str) -> str:
 
 def speed(title: str) -> tuple[str, str | None]:
     """A single's name and its speed, if its name says it («Song Sped Up» → «song», «sped up»)."""
-    from app.matching.normalize import normalize_title, version_kind
 
     if match := _SPEED.search(title):
         return normalize_title(title[:match.start()]).text, version_kind(match[1])

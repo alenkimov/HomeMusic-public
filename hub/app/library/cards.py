@@ -30,8 +30,10 @@ from app.events import bus
 from app.library import artists as artist_names
 from app.library import songs as library_songs
 from app.library import versions
-from app.library.owned import put_right, with_cover_fallbacks, with_files
+from app.library.owned import _track_variants, put_right, with_cover_fallbacks, with_files, with_recording_availability
 from app.library.schemas import NdSongOut
+from app.listen_picks import pick_key as check_key
+from app.mixes.resolve import library_track
 from app.models import CatalogCache, ImportItem, Track, TrackCard, TrackFile, User, utcnow
 
 log = logging.getLogger(__name__)
@@ -67,7 +69,6 @@ async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     Lists of Navidrome songs normally read persisted cards through `of_songs`."""
     from datetime import datetime
 
-    from app.mixes.resolve import library_track
 
     ids = [x["id"] for x in songs if x.get("id")]
     rows: dict[str, Track] = {}
@@ -134,7 +135,6 @@ async def of_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
 async def draw(s: AsyncSession, rows: list[Track], *, songs: dict[str, dict] | None = None) -> list[NdSongOut]:
     """Tracks as a list shows them, in their order: one with a file as Navidrome's song of it (`songs`: Navidrome's
     songs by id, else its kept index), one without as the catalog's."""
-    from app.library.owned import with_recording_availability
 
     index: dict[str, dict] = songs if songs is not None else {}
     if songs is None and any(t.nd_song_id for t in rows):
@@ -186,8 +186,6 @@ async def build(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
 
     from sqlalchemy.dialects.postgresql import insert
 
-    from app.library.owned import _track_variants
-    from app.listen import _key as check_key
 
     out: dict[int, dict] = {}
     changed: list[int] = []

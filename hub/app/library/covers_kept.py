@@ -15,10 +15,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import secrets
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
@@ -27,7 +28,16 @@ from app.catalog.models import CatalogAlbum
 from app.catalog.release_matches import pixels, same_picture
 from app.config import get_settings
 from app.library.artwork import cover_info
-from app.models import Album, CatalogRelease, CatalogReleaseRef, CoverVariant, Track, TrackCatalogRef, utcnow
+from app.models import (
+    Album,
+    CatalogRelease,
+    CatalogReleaseRef,
+    CoverVariant,
+    Track,
+    TrackCatalogRef,
+    TrackCover,
+    utcnow,
+)
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -179,3 +189,19 @@ async def drop(s: AsyncSession, v: CoverVariant) -> None:
     if not await s.scalar(select(CoverVariant.id).where(CoverVariant.sha == sha).limit(1)):
         path = _dir() / f"{sha}.jpg"
         await asyncio.to_thread(path.unlink, True)
+
+
+async def track_cover(s: AsyncSession, track_id: int) -> bytes | None:
+    return (await s.execute(select(TrackCover.image).where(TrackCover.track_id == track_id))).scalar_one_or_none()
+
+
+async def keep_track_cover(s: AsyncSession, track: Track, image: bytes | None, prepared: bytes | None,
+                           source: dict[str, Any] | None, user_id: int | None) -> None:
+    if image is not None:
+        await add(s, "track", track.id, image, source, main=True, user_id=user_id)
+    else:
+        await unmain(s, "track", track.id)
+    await s.execute(delete(TrackCover).where(TrackCover.track_id == track.id))
+    track.cover_key = secrets.token_hex(4) if prepared is not None else None
+    if prepared is not None:
+        s.add(TrackCover(track_id=track.id, image=prepared))

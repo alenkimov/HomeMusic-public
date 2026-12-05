@@ -895,7 +895,7 @@ async def covers_of(album_id: int | None = None, track_id: int | None = None, us
     if kind == "album":
         await covers_kept.gather_album(s, subject, await _cover_bytes(s, subject))
     else:
-        await covers_kept.gather_track(s, subject, await edits.track_cover(s, subject.id))
+        await covers_kept.gather_track(s, subject, await covers_kept.track_cover(s, subject.id))
     await s.commit()
     return await _covers_out(s, kind, subject)
 
@@ -972,7 +972,7 @@ async def get_track_cover(track_id: int, size: int | None = Query(None, ge=32, l
         raise HTTPException(404, "Нет обложки")
 
     async def load() -> bytes | None:
-        return await edits.track_cover(s, track_id)
+        return await covers_kept.track_cover(s, track_id)
     data = await (covers.sized(f"track:{track_id}:{key}", size, load) if size else load())
     if data is None:
         raise HTTPException(404, "Нет обложки")

@@ -3,7 +3,6 @@ sound space (MuQ-MuLan), flattened by the embedder (`/v2/project`: no model load
 PCA coordinates `x, y` and the «Грани» layout `fx, fy` that the Hub draws from the cosines to the facets."""
 from __future__ import annotations
 
-import asyncio
 import math
 from datetime import datetime
 from typing import Any
@@ -12,15 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.insights import launches, names
+from app.insights.projection import project
 from app.insights.taste_view import admin_profile, disliked_track, facet_index, facets
-from app.mixes import embedder
 from app.mixes.build import GENERATOR_TITLES
 from app.mixes.taste import Profile, TasteTrack
 from app.mixes.taste_math import V2Profile
-from app.mixes.taste_select import facet_names, prepare, source_weights
+from app.mixes.taste_select import facet_names, source_weights
 from app.models import User
 
-PROJECT_TIMEOUT_S = 12
 DEFAULT_LIMIT = 600
 # «Грани» layout: a point is pulled to the anchor of every facet it is close to. The anchors sit on the unit circle
 # (the heaviest facet at 12 o'clock, then clockwise); the pull of a facet is the square of its positive cosine, so
@@ -46,37 +44,6 @@ def facet_layout(cos: list[float]) -> tuple[float, float]:
     points = anchors(len(cos))
     return (sum(u * a[0] for u, a in zip(pull, points, strict=True)) / total * r,
             sum(u * a[1] for u, a in zip(pull, points, strict=True)) / total * r)
-
-
-async def project(p: V2Profile, keys: list[str], *, basis: str = "global",
-                  fit_keys: list[str] | None = None) -> tuple[embedder.GeometryProjection | None, str | None]:
-    """`/v2/project` of `keys` against the profile's facets. The profile's geometry must be prepared; an expired space
-    is rebuilt once (`/v2/profile`), then the answer is (None, reason)."""
-    for attempt in range(2):
-        if p.geometry is None:
-            return None, "down"
-        try:
-            async with embedder.EmbedderClient() as client:
-                return await asyncio.wait_for(client.project_v2(keys, p.geometry, basis=basis, fit_keys=fit_keys),
-                                              PROJECT_TIMEOUT_S), None
-        except embedder.EmbedderSpaceExpired:
-            if attempt:
-                return None, "stale_space"
-            await prepare(p)
-        except embedder.EmbedderDown:
-            return None, "down"
-        except TimeoutError:
-            return None, "timeout"
-    return None, "down"
-
-
-async def track_facet_cos(p: Profile, key: str) -> dict[str, float] | None:
-    """The cosine of one track to every facet of the profile (facet id -> cos), or None without sound or a v2 profile."""
-    if not isinstance(p, V2Profile) or p.geometry is None or not p.geometry.facets:
-        return None
-    result, _ = await project(p, [key])
-    got = result.facet_cos.get(key) if result else None
-    return dict(zip((f.id for f in p.geometry.facets), got, strict=True)) if got else None
 
 
 def _canonical(p: Profile, key: str) -> TasteTrack | None:

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.library import artists
+from app.library.owned import quiet
 from app.models import Album, Dislike, DownloadItem, MixSettings, PlayEvent, Track
 
 
@@ -100,7 +101,6 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
     from sqlalchemy import or_, select
 
     from app.favorites import AliasIndex, aliases, subjects_of
-    from app.library.owned import quiet
     from app.plays import Ids
 
     now = utc(now)

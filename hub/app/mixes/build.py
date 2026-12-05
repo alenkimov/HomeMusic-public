@@ -37,6 +37,7 @@ from app.catalog.registry import library_track
 from app.config import get_settings
 from app.db import session_scope
 from app.library import versions
+from app.library.owned import annotate_tracks
 from app.matching.normalize import fingerprint, split_version, version_kind
 from app.mixes import embedder, sources
 from app.mixes.resolve import resolve_hits
@@ -393,7 +394,6 @@ def merge(results: list[GenResult]) -> dict[str, Cand]:
 
 async def link_library(cands: dict[str, Cand]) -> None:
     """Which candidates the library has (its Navidrome song): those need no download."""
-    from app.library.owned import annotate_tracks
 
     tracks = [c for c in cands.values() if c.track.source in CATALOGS or c.track.ref.startswith("lib:")]
     async with session_scope() as s:

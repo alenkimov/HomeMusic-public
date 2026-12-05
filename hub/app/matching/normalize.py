@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 from unidecode import unidecode
 
+from app.matching.version_words import BENIGN, KINDS
 from app.providers.base import TrackQuery
 
 
@@ -114,12 +115,9 @@ _CLEAN_RE = re.compile(
 )
 _MARKER_FILLER_RE = re.compile(r"(?<!\w)(?:version|versión|версия|ver|edition|content|lyrics|mix)(?!\w)", re.IGNORECASE)
 
-# the kinds of version and the words that change no recording: the one vocabulary (`app/matching/versions.py`)
-from app.matching.versions import BENIGN as _BENIGN  # noqa: E402
-from app.matching.versions import KINDS as _KIND_PATTERNS  # noqa: E402
 
-_KIND_RES = [(kind, re.compile(rf"(?<!\w)(?:{pat})(?!\w)", re.IGNORECASE)) for kind, pat in _KIND_PATTERNS]
-_VERSION_RE = re.compile(rf"(?<!\w)(?:{'|'.join(p for _, p in _KIND_PATTERNS)}|{_BENIGN})(?!\w)", re.IGNORECASE)
+_KIND_RES = [(kind, re.compile(rf"(?<!\w)(?:{pat})(?!\w)", re.IGNORECASE)) for kind, pat in KINDS]
+_VERSION_RE = re.compile(rf"(?<!\w)(?:{'|'.join(p for _, p in KINDS)}|{BENIGN})(?!\w)", re.IGNORECASE)
 
 _BRACKET_FEAT_RE = re.compile(
     r"^\s*(?:featuring|feat|ft|при\s+участии|при\s+уч|with|vs|versus)(?:\.|(?=\s))\s*(.*)$", re.IGNORECASE | re.DOTALL

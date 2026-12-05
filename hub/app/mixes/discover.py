@@ -31,9 +31,11 @@ from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import enqueue, handler, notify
+from app.library.owned import annotate_tracks
 from app.matching.normalize import fingerprint
 from app.mixes import build as builder
 from app.mixes.build import Cand
+from app.mixes.resolve import resolve_hits
 from app.mixes.taste import Profile, artist_key
 from app.models import DiscoveryIssue, Job, ListenHistory, Mix, Track, User, utcnow
 from app.services import svc
@@ -150,8 +152,6 @@ async def pick(p: Profile, cands: list[Cand], *, known_artists: set[str], past: 
 
 
 async def listenbrainz_tracks(user_id: int) -> list[CatalogTrack]:
-    from app.mixes.resolve import resolve_hits
-
     async with session_scope() as s:
         if await integrations.latest_owned(s, user_id, "listenbrainz") is None:
             raise builder.Off("ListenBrainz не подключён")
@@ -289,7 +289,6 @@ async def ensure_playlist(user_id: int) -> bool:
     issues were kept so, or whose keeping failed. True: it was made now."""
     from types import SimpleNamespace
 
-    from app.library.owned import annotate_tracks
     from app.mixes.core import WEEKLY, save_weekly
 
     async with session_scope() as s:

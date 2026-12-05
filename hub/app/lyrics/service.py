@@ -22,7 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import checks
+from app import checks, tags
 from app.catalog import track_records
 from app.catalog.models import split_ref
 from app.config import get_settings
@@ -155,25 +155,6 @@ AT_BEST = {"ovh": "plain"}  # the best kind of text a source ever has, where tha
 INSTRUMENTAL = "instrumental"  # `Lyrics.source` of a track a source called an instrumental
 
 
-async def set_no_words(s: AsyncSession, track_ids: list[int], on: bool) -> None:
-    """«Без слов» put on tracks by hand, or taken off (app/tags.py). On: they have no text and none is looked for,
-    as if the listener said so in the lyrics window. Off: a track without a text is looked for again, as a new one."""
-    for i in range(0, len(track_ids), 300):
-        part = track_ids[i:i + 300]
-        rows = {r.track_id: r for r in (await s.execute(select(Lyrics).where(Lyrics.track_id.in_(part)))).scalars()}
-        for tid in part:
-            row = rows.get(tid)
-            if on:
-                if row is None:
-                    row = Lyrics(track_id=tid, offset_ms=0, pinned=False)
-                    s.add(row)
-                archive.activate(row, None)
-                row.pinned, row.offset_ms = True, 0
-            elif row is not None and row.kind == "none":
-                await s.delete(row)  # the scan takes a track without a row as a new one
-    await s.flush()
-
-
 async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyrics:
     """The track's lyrics row: from the database, or found now and stored."""
 
@@ -201,7 +182,6 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
 
 async def _retag(s: AsyncSession, track_id: int) -> None:
     """The text of a track changed: its language tags follow it (app/tags.py)."""
-    from app import tags
 
     try:
         await tags.sync(s, [track_id])
@@ -349,7 +329,6 @@ async def choose(s: AsyncSession, track: Track, source: str | None, *, variant_i
     row.pinned = True
     await s.flush()
     if variant is None:  # «no lyrics» said here outweighs a «без слов» tag taken off before
-        from app import tags
 
         await tags.forgive_no_words(s, [track.id])
     await _retag(s, track.id)

@@ -16,7 +16,7 @@ from sqlalchemy import text as sql
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.lyrics import translate
+from app.lyrics import archive, translate
 from app.models import Lyrics, Tag, TagRemoved, TagSelection, Track, TrackTag
 
 GROUPS = {"lang": "Язык", "genre": "Жанр", "own": "Теги"}
@@ -208,15 +208,13 @@ async def assign_tracks(s: AsyncSession, user_id: int, track_ids: list[int], add
     # «без слов» is not a mere mark: with it a track has no text and none is looked for (app/lyrics)
     no_words = next((t.id for t in allowed.values() if t.group == "lang" and t.code == NO_WORDS[0]), None)
     if no_words is not None and track_ids:
-        from app.lyrics import service as lyrics
-
         if no_words in add:
             add = [t for t in add if t != no_words]
-            await lyrics.set_no_words(s, track_ids, True)
+            await archive.set_no_words(s, track_ids, True)
             await forgive_no_words(s, track_ids)
             await sync(s, track_ids)  # the tag itself, and the languages of the text that is gone
         elif no_words in remove:
-            await lyrics.set_no_words(s, track_ids, False)
+            await archive.set_no_words(s, track_ids, False)
     for tid in dict.fromkeys(add):
         if tid not in allowed:
             continue

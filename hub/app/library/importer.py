@@ -265,7 +265,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
                       fallback_cover: bytes | None = None) -> Track:
     """Tag `src` (a file in staging/), move it into the library and make its track and file rows (caller
     commits). `fallback_cover` is a prepared JPEG used when the track and album have no saved cover."""
-    from app.library import artists, edits, titles
+    from app.library import artists, covers_kept, titles
 
     # the name is the name: a guest written into it is one of the artists, the producer has a field of their own
     spec.title, guests, producers = titles.clean(spec.title)
@@ -355,7 +355,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
             known.isrc = known.isrc or (spec.isrc.upper() if spec.isrc else None)
     album_dir_rel = track_reldir(track, album)
     album_dir = library_abs(album_dir_rel)
-    own = await edits.track_cover(s, track.id) if track.cover_key else None
+    own = await covers_kept.track_cover(s, track.id) if track.cover_key else None
     image = spec.cover
     embedded = None
     if album is None:
@@ -428,7 +428,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     s.add(track)
     await s.flush()
     if album is None and cover and own is None:
-        await edits.keep_track_cover(s, track, image or cover, cover, {"source": spec.source or "file"}, spec.added_by)
+        await covers_kept.keep_track_cover(s, track, image or cover, cover, {"source": spec.source or "file"}, spec.added_by)
     await bind_refs(s, track, [ref])
     catalog_album = spec.catalog_album_ref or dz_ref(spec.deezer_album_id) or (track.catalog or {}).get("album_ref")
     if catalog_album:

@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import playlists
 from app.catalog.models import CatalogTrack
 from app.catalog.schemas import TrackOut
+from app.imports.resolve import Resolution, _remember, track_query
+from app.library.owned import ACTIVE_STATUSES
 from app.models import DownloadItem, Import, ImportCollection, ImportItem, TrackApart, utcnow
 from app.playlists_mirror import enqueue_mirror
 from app.tidy.recheck import request as check_recordings
@@ -73,9 +75,7 @@ async def separate(s: AsyncSession, user_id: int, item_id: int, old_id: int) -> 
     """Keep the original import entry and the mistaken library track as separate recordings."""
     from app.favorites import project_liked
     from app.imports.core import PLAYLIST_UPDATE_LOCK, enqueue_once
-    from app.imports.resolve import Resolution, _remember, track_query
     from app.library import catalog_tracks, tracks
-    from app.library.owned import ACTIVE_STATUSES
 
     query = _items(user_id).where(ImportItem.match == "probable", ImportItem.track_id == old_id,
                                  ImportItem.status.in_(_REVIEWABLE),

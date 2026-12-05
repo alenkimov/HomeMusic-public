@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog import release_links, release_matches
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum
-from app.library import access, editor, edits, tagger
+from app.library import access, covers_kept, editor, tagger
 from app.library import artists as artists_
 from app.library.artwork import album_cover_url
 from app.library.importer import album_reldir
@@ -52,7 +52,7 @@ async def check_tracks(s: AsyncSession, user: User, ids: list[int]) -> list[Trac
 
 
 async def _track_picture(s: AsyncSession, track: Track) -> bytes | None:
-    if own := await edits.track_cover(s, track.id):
+    if own := await covers_kept.track_cover(s, track.id):
         return own
     if track.path:
         try:
@@ -74,7 +74,7 @@ async def assign(s: AsyncSession, user: User, tracks: list[Track], target: Album
             except ValueError:
                 pass
             else:
-                await edits.keep_track_cover(s, track, image, prepared, {"source": "file"}, user.id)
+                await covers_kept.keep_track_cover(s, track, image, prepared, {"source": "file"}, user.id)
         track.track_no = track.disc_no = None
         await editor.relocate_track(s, track, target, cover=cover, clean_source=before is None)
         s.add(Edit(target_type="track", target_id=track.id, user_id=user.id,

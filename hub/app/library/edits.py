@@ -14,19 +14,19 @@ not its — a single put into a collection, a file that came without a picture; 
 from __future__ import annotations
 
 import asyncio
-import secrets
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library import album_names, artists, covers_kept, editor, tagger
 from app.library.artwork import album_cover_url, track_cover_url
+from app.library.covers_kept import keep_track_cover
 from app.library.credits import line_of, main_count
 from app.library.files import main_of
 from app.library.layout import library_abs
-from app.models import Album, AlbumArtist, Artist, Edit, Track, TrackArtist, TrackCover, User, utcnow
+from app.models import Album, AlbumArtist, Artist, Edit, Track, TrackArtist, User, utcnow
 from app.schema import Schema
 
 NAMES = ("title", "artist")
@@ -89,22 +89,6 @@ async def set_album_cover(s: AsyncSession, user: User, album: Album, image: byte
     _journal(s, user.id, "album", album.id, {"cover": [None, "new"]})
     await s.flush()
     return album
-
-
-async def track_cover(s: AsyncSession, track_id: int) -> bytes | None:
-    return (await s.execute(select(TrackCover.image).where(TrackCover.track_id == track_id))).scalar_one_or_none()
-
-
-async def keep_track_cover(s: AsyncSession, track: Track, image: bytes | None, prepared: bytes | None,
-                           source: dict[str, Any] | None, user_id: int | None) -> None:
-    if image is not None:
-        await covers_kept.add(s, "track", track.id, image, source, main=True, user_id=user_id)
-    else:
-        await covers_kept.unmain(s, "track", track.id)
-    await s.execute(delete(TrackCover).where(TrackCover.track_id == track.id))
-    track.cover_key = secrets.token_hex(4) if prepared is not None else None
-    if prepared is not None:
-        s.add(TrackCover(track_id=track.id, image=prepared))
 
 
 async def set_track_cover(s: AsyncSession, user: User, track: Track, image: bytes | None,

@@ -49,7 +49,7 @@ from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import get_session, session_scope
 from app.events import bus
-from app.library import artist_cards, edits, song_search, tagger, versions
+from app.library import artist_cards, covers_kept, song_search, tagger, versions
 from app.library import artists as artist_names
 from app.library.artwork import cover_info
 from app.library.cards import tracks_out
@@ -657,7 +657,7 @@ async def search_covers(q: str = Query(min_length=1, max_length=512), album: boo
 async def _library_cover(location: dict) -> bytes | None:
     async with session_scope() as s:
         t = await s.get(Track, location["track_id"]) if "track_id" in location else None
-        if t and t.cover_key and (image := await edits.track_cover(s, t.id)):
+        if t and t.cover_key and (image := await covers_kept.track_cover(s, t.id)):
             return image
         album_id = t.album_id if t else location.get("album_id")
         a = await s.get(Album, album_id) if album_id is not None else None

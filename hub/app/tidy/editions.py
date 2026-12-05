@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog import corrections, namesakes, registry, release_consolidation, release_links, release_matches
 from app.catalog.identity import edition_pairs, edition_version, edition_weight
 from app.catalog.models import CatalogAlbum, CatalogTrack
+from app.catalog.release_editions import merge_release_editions, part_release_editions
 from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import enqueue, handler
@@ -504,7 +505,6 @@ async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: Afte
                 automatic: bool = False) -> dict:
     from fastapi import HTTPException
 
-    from app.catalog.release_editions import merge_release_editions
     from app.tidy.kinds import Changed, NeedsReview
 
     try:
@@ -521,6 +521,4 @@ async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: Afte
 
 
 async def revert(s: AsyncSession, user: User, proposal: TidyProposal, after: After) -> None:
-    from app.catalog.release_editions import part_release_editions
-
     after.scan = await part_release_editions(s, user, proposal.undo_json)

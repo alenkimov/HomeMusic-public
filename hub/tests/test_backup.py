@@ -108,7 +108,7 @@ class FakeDrive:
 
 @pytest.fixture
 def gdrive(env, monkeypatch, tmp_path):
-    from app import housekeeping
+    from app.backup import service
     from app.config import get_settings
 
     s = get_settings()
@@ -125,7 +125,7 @@ def gdrive(env, monkeypatch, tmp_path):
         p.write_bytes(b"PGDMP fake dump")
         return p
 
-    monkeypatch.setattr(housekeeping, "backup_hub_db", backup_hub_db)
+    monkeypatch.setattr(service, "backup_hub_db", backup_hub_db)
     with respx.mock(assert_all_called=False) as mock:
         mock.route(host="navidrome.test").pass_through()
         for host in ("oauth2.googleapis.com", "www.googleapis.com"):
