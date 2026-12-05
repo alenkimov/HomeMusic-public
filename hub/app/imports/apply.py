@@ -53,6 +53,7 @@ from app.models import (
     utcnow,
 )
 from app.playlists_mirror import enqueue_mirror
+from app.plays import add_dislike
 from app.tidy.recheck import request as check_recordings
 
 log = logging.getLogger(__name__)
@@ -76,8 +77,6 @@ async def decide(s: AsyncSession, imp: Import, it: ImportItem, kind: str, r: Res
         it.status = "skipped"  # never downloaded, never ♥: «Не нравится» for mixes and «Моя волна»
         track = await s.get(Track, it.track_id) if it.track_id else None
         if it.match != "not_found" and (it.ref or (track and track.nd_song_id)):
-            from app.plays import add_dislike
-
             raw = it.raw_json or {}
             await add_dislike(s, imp.user_id, ref=it.ref, nd_song_id=track.nd_song_id if track else None,
                               artist=raw.get("artist"), title=raw.get("title"), source="yandex_import")

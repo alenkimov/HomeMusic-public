@@ -281,8 +281,8 @@ async def test_skip_after_30_s_takes_the_length_of_the_event(env) -> None:
 
 async def test_cold_start_seeds_from_picked_artists(env) -> None:
     from app.db import session_scope
-    from app.mixes.build import cold_seeds
     from app.mixes.taste_build import build_profile
+    from app.mixes.taste_select import cold_seeds
     from app.models import MixSettings, User
 
     async with session_scope() as s:

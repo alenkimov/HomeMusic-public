@@ -326,3 +326,10 @@ async def yandex_wave(token: str, rounds: int = 6) -> list[Hit]:
         return await _yandex_wave(token, rounds)
     except Exception as e:
         raise SourceDown(f"Yandex wave: {e!r}") from e
+
+
+def interleave(lists: list[list[Any]]) -> list[Any]:
+    out: list[Any] = []
+    for i in range(max((len(x) for x in lists), default=0)):
+        out += [x[i] for x in lists if i < len(x)]
+    return out

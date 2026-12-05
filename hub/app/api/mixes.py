@@ -32,6 +32,7 @@ from app.library import artist_cards, artists
 from app.library.owned import annotate_tracks
 from app.mixes import core, sources
 from app.mixes.build import GENERATOR_TITLES, MODE_TITLES
+from app.mixes.sources import interleave
 from app.models import Job, Mix, MixItem, PlayEvent, TrackArtist, User
 from app.play_events import FavoriteTarget
 from app.services import svc
@@ -143,10 +144,6 @@ async def server_artists(s: AsyncSession, limit: int = 30) -> list[CatalogArtist
     return await artist_cards.shown(s, cards)
 
 
-def _interleave(lists: list[list]) -> list:
-    return [x[i] for i in range(max((len(x) for x in lists), default=0)) for x in lists if i < len(x)]
-
-
 async def _artist(s: AsyncSession, ref: str) -> CatalogArtist | None:
     refs, _ = await artists.whole(s, ref)
     if page := await lookup.artist_page(refs):
@@ -202,7 +199,7 @@ async def similar(ref: str = Query(max_length=64), user: User = Depends(current_
         if src == "ym" and svc.yandex is not None:
             calls.append(svc.yandex.similar(ident))
     lists = await asyncio.gather(*calls, return_exceptions=True)
-    found = _interleave([x for x in lists if not isinstance(x, BaseException)])
+    found = interleave([x for x in lists if not isinstance(x, BaseException)])
     seen: set[str] = set()  # whom several of the records are like, once — by the name: two catalogs, one artist
     found = [a for a in found if not (artists.key(a.name) in seen or seen.add(artists.key(a.name)))]
     return [a for a in await artist_cards.shown(s, found) if a.ref not in theirs]

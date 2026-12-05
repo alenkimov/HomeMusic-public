@@ -50,7 +50,7 @@ from app.jobs.queue import enqueue, notify
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.library.tracks import by_ref
 from app.matching.normalize import fingerprint
-from app.mixes import build, candidates, embedder, sources
+from app.mixes import build, candidates, embedder, sources, taste_select
 from app.mixes.core import settings_of
 from app.mixes.resolve import library_track
 from app.mixes.taste import EARLY_SKIP_S, Profile, TasteTrack, artist_key, skip_weight
@@ -1049,7 +1049,7 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
         if isinstance(profile, V2Profile):
             seeds = await select_seeds(profile, cfg.seeds)
         else:
-            seeds = profile.seeds(cfg.seeds) or await build.cold_seeds(profile, cfg.seeds)
+            seeds = profile.seeds(cfg.seeds) or await taste_select.cold_seeds(profile, cfg.seeds)
         if profile.empty or not seeds:
             raise WaveError(409, "Волне не от чего оттолкнуться: послушайте что-нибудь или выберите исполнителей")
     sid = uuid.uuid4().hex[:16]

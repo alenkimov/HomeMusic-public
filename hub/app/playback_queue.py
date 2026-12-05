@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.events import bus
+from app.library.cards import track_with_file
 from app.models import PlaybackQueueItem, Track, utcnow
 from app.schema import Schema
 
@@ -53,8 +54,6 @@ class QueueEntry(Schema):
 
 
 def from_track(track: Track) -> QueueTrack:
-    from app.library.cards import track_with_file
-
     drawn = track_with_file(track)
     data = drawn.model_dump()
     data.update(ref=f"lib:{track.id}", album=drawn.album_title, artists=[

@@ -27,6 +27,7 @@ from app import playlists
 from app.catalog.models import CATALOGS
 from app.db import session_scope
 from app.events import bus
+from app.imports.row_tracks import mark_unavailable, unfound
 from app.library import artists as artist_names
 from app.library import songs as library_songs
 from app.library import versions
@@ -313,7 +314,6 @@ async def list_json(s: AsyncSession, playlist_id: int, user_id: int, *, extra: l
 
     from sqlalchemy import text
 
-    from app.imports.review import unfound
 
     ids = track_ids if track_ids is not None else await playlists.track_ids(s, playlist_id)
     await ensure(s, ids)
@@ -352,7 +352,6 @@ async def list_tag(s: AsyncSession, playlist_id: int, user_id: int, *more: str) 
 
     from sqlalchemy import text
 
-    from app.imports.review import unfound
 
     ids = await playlists.track_ids(s, playlist_id)
     await ensure(s, ids)
@@ -451,8 +450,6 @@ async def tracks_out(s: AsyncSession, user: User, rows: list[Track], *, import_s
     kept = await read(s, [t.id for t in rows])
     out = [NdSongOut.model_validate(kept[t.id]) for t in rows]
     if import_state:
-        from app.imports.review import mark_unavailable
-
         await mark_unavailable(s, user.id, out)
     return out
 

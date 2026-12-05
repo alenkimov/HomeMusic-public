@@ -43,7 +43,7 @@ def model_of(model: str | None) -> Model:
 async def admin_profile(s: AsyncSession, user_id: int, *, model: str | None, now: datetime,
                         trace: Trace | None = None) -> Profile:
     """The profile for the admin, without side effects: never `taste.build_profile(model="v1")` (the network,
-    a reconcile), `taste_select.seeds()` / `build.cold_seeds` (the network) or anything of the wave's memory."""
+    a reconcile), `taste_select.seeds()` / `taste_select.cold_seeds` (the network) or anything of the wave's memory."""
     snapshot = await load_snapshot(s, user_id, now=now)
     tz = get_settings().timezone
     if model_of(model) == "v2":

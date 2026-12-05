@@ -32,7 +32,6 @@ from app import integrations
 from app.catalog import lookup
 from app.catalog.cache import cached
 from app.catalog.models import CATALOGS, CatalogTrack, split_ref
-from app.catalog.registry import library_track
 from app.config import get_settings
 from app.db import session_scope
 from app.library import artists, versions
@@ -42,9 +41,12 @@ from app.mixes import embedder, sources
 from app.mixes.candidates import Cand
 from app.mixes.naming import name_mix
 from app.mixes.resolve import resolve_hits
+from app.mixes.sources import interleave
 from app.mixes.taste import Profile, TasteTrack, artist_key
 from app.mixes.taste_math import V2Profile, facet_names
-from app.models import Track, TrackArtist, utcnow
+from app.mixes.taste_select import cold_seeds, geometry_scores, prepare
+from app.mixes.taste_select import seeds as select_seeds
+from app.models import Track, utcnow
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -149,15 +151,8 @@ async def _by_seeds(seeds: list[TasteTrack], fetch: Callable[[TasteTrack], Await
     ok = [x for x in lists if not isinstance(x, BaseException)]
     if errors and not ok:
         raise errors[0]
-    resolved = await resolve_hits(source, _interleave(ok))
+    resolved = await resolve_hits(source, interleave(ok))
     return [t for t in resolved if t is not None]
-
-
-def _interleave(lists: list[list[Any]]) -> list[Any]:
-    out: list[Any] = []
-    for i in range(max((len(x) for x in lists), default=0)):
-        out += [x[i] for x in lists if i < len(x)]
-    return out
 
 
 async def artist_ref(p: Profile, key: str) -> str | None:
@@ -207,7 +202,7 @@ async def deezer_radio(p: Profile) -> list[CatalogTrack]:
         raise Off("Deezer")
     refs = await _artist_refs(p, 3, "dz")
     lists = await asyncio.gather(*(svc.deezer.get_artist_radio(split_ref(r)[1]) for r in refs))
-    return _interleave(list(lists))
+    return interleave(list(lists))
 
 
 async def similar_artists(p: Profile) -> list[CatalogTrack]:
@@ -221,12 +216,12 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
         elif source == "ym" and svc.yandex is not None:
             related.append(svc.yandex.similar(ident))
     shelves = await asyncio.gather(*related, return_exceptions=True)
-    names = [a.name for a in _interleave([shelf for shelf in shelves if isinstance(shelf, list)])]
+    names = [a.name for a in interleave([shelf for shelf in shelves if isinstance(shelf, list)])]
     if await sources.lastfm_configured():
         top = [p.artist_names.get(k, k) for k in p.top_artists(3)]
         try:
             more = await asyncio.gather(*(sources.lastfm_similar_artists(a) for a in top))
-            names = _interleave([names, _interleave(list(more))])
+            names = interleave([names, interleave(list(more))])
         except sources.SourceDown as e:
             log.info("mix: last.fm similar artists: %s", e)
     picked: list[str] = []
@@ -241,7 +236,7 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
             break
     found = await asyncio.gather(*(artist_by_name(n) for n in picked), return_exceptions=True)
     pages = await asyncio.gather(*(lookup.artist_page([ref]) for ref in found if isinstance(ref, str)))
-    return _interleave([page.top_tracks[:3] for page in pages if page])
+    return interleave([page.top_tracks[:3] for page in pages if page])
 
 
 async def new_releases(p: Profile) -> list[CatalogTrack]:
@@ -252,7 +247,7 @@ async def new_releases(p: Profile) -> list[CatalogTrack]:
     fresh = sorted((album for page in pages if page for album in page.albums
                     if album.release_date and album.release_date >= since), key=lambda a: a.release_date, reverse=True)
     albums = await asyncio.gather(*(svc.album(a.ref) for a in fresh[:10]), return_exceptions=True)
-    return _interleave([list(a.tracks or [])[:3] for a in albums if not isinstance(a, BaseException)])
+    return interleave([list(a.tracks or [])[:3] for a in albums if not isinstance(a, BaseException)])
 
 
 async def yandex_token(user_id: int) -> str | None:
@@ -308,31 +303,6 @@ async def run_generators(gens: dict[str, Gen]) -> list[GenResult]:
         return out
 
     return list(await asyncio.gather(*(one(n, f) for n, f in gens.items())))
-
-
-async def cold_seeds(p: Profile, n: int) -> list[TasteTrack]:
-    """A new user: the top tracks of the artists picked on «Что вы слушаете?»."""
-    if not p.picked_artists:
-        return []
-
-    refs = [a["ref"] for a in p.picked_artists if a.get("ref")]
-    async with session_scope() as s:
-        theirs = [(await artists.whole(s, ref))[0] for ref in refs]
-    pages = await asyncio.gather(*(lookup.artist_page(group) for group in theirs))
-    shelves = []
-    async with session_scope() as s:
-        for ref, page in zip(refs, pages, strict=True):
-            if page and page.top_tracks:
-                shelves.append(page.top_tracks[:2])
-                continue
-            if artist := await artists.by_ref(s, ref):
-                local = await s.scalars(select(Track).join(TrackArtist).where(
-                    TrackArtist.artist_id == artist.id, Track.path.is_not(None),
-                ).order_by(Track.id.desc()).limit(2))
-                shelves.append([library_track(track) for track in local])
-    tracks = _interleave(shelves)
-    return [TasteTrack(key=t.ref, ref=t.ref, artist=t.artist, title=t.title, duration_s=t.duration_s, track=t)
-            for t in tracks][:n]
 
 
 # --- candidates ---------------------------------------------------------------------------------------------------
@@ -520,8 +490,6 @@ async def sound(p: Profile, cands: list[Cand], stats: dict[str, Any]) -> dict[st
 
 
 async def _sound_v2(p: V2Profile, cands: list[Cand], stats: dict[str, Any]) -> dict[str, list[float]]:
-    from app.mixes.taste_select import geometry_scores
-
     if embedder.configured():
         try:
             async with embedder.EmbedderClient() as client:
@@ -649,8 +617,6 @@ async def build(p: Profile, mode: str, gens: dict[str, Gen] | None = None,
     t0 = time.monotonic()
     stats: dict[str, Any] = {"mode": mode, "taste_model": "v2" if isinstance(p, V2Profile) else "v1"}
     if isinstance(p, V2Profile):
-        from app.mixes.taste_select import prepare
-        from app.mixes.taste_select import seeds as select_seeds
         await prepare(p)
         seeds = await select_seeds(p, cfg.seeds)
     else:

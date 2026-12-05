@@ -36,7 +36,7 @@ from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
 from app.matching.normalize import fingerprint
-from app.mixes import build, candidates, embedder, smart_order, wave
+from app.mixes import build, candidates, embedder, smart_order, sources, wave
 from app.mixes.resolve import library_track
 from app.mixes.taste import TasteTrack, artist_key
 from app.mixes.taste_build import build_profile
@@ -250,7 +250,7 @@ def generators(p, seeds: list[TasteTrack]) -> dict[str, build.Gen]:
             raise build.Off("Deezer")
         refs = [r for r in [await build.artist_by_name(a) for a in top] if r]
         lists = await asyncio.gather(*(wave.artist_radio(r) for r in refs))
-        return build._interleave(list(lists))
+        return sources.interleave(list(lists))
 
     if top:
         out["deezer_radio"] = radio

@@ -118,7 +118,7 @@ async def test_cold_start_reserves_onboarding_and_redistributes_empty_slots(monk
 
     async def cold_seeds(p, n):
         return cold[:n]
-    monkeypatch.setattr(build, "cold_seeds", cold_seeds)
+    monkeypatch.setattr(taste_select, "cold_seeds", cold_seeds)
     result = await taste_select.seeds(p, 8)
     assert len(result) == 8 and len([t for t in result if t.key.startswith("dz:10")]) == 4
     p.picked_artists = []
@@ -143,7 +143,7 @@ async def test_saved_album_and_own_artist_can_seed_without_fabricated_track_scor
     async def cold(p, n):
         assert p.picked_artists == [{"ref": "dz:artist", "name": "Own artist"}]
         return [seed_track(2)]
-    monkeypatch.setattr(build, "cold_seeds", cold)
+    monkeypatch.setattr(taste_select, "cold_seeds", cold)
     assert [t.key for t in await taste_select.seeds(p, 8)] == ["dz:2"]
     assert not p.tracks and not p.picked_artists
 

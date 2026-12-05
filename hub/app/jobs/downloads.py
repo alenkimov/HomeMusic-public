@@ -66,6 +66,7 @@ from app.models import (
 )
 from app.net import in_background
 from app.playlists_mirror import enqueue_mirror, enqueue_stale
+from app.plays import attach_tracks
 from app.providers.base import Candidate, Provider, ProviderError, TrackQuery, file_ref
 from app.services import svc
 from app.tags import RELEASE_GENRE_SOURCES
@@ -962,7 +963,6 @@ async def handle_scan(job: Job) -> None:
                 done_items.append(item)
         await s.flush()
         from app.imports.core import reconcile_filed
-        from app.plays import attach_tracks
 
         await attach_tracks(s)  # what was listened to from the catalog is this track's history now
         await deliver_pending(s)

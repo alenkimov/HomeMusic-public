@@ -1,12 +1,21 @@
 """V2 consumer helpers: bounded geometry operations and deterministic facet-aware seed selection."""
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from dataclasses import replace
 
+from sqlalchemy import select
+
+from app.catalog import lookup
+from app.catalog.registry import library_track
+from app.db import session_scope
+from app.library import artists
 from app.mixes import embedder
-from app.mixes.taste import TasteTrack, artist_key
+from app.mixes.sources import interleave
+from app.mixes.taste import Profile, TasteTrack, artist_key
 from app.mixes.taste_math import V2Profile, select_profile_seeds
+from app.models import Track, TrackArtist
 
 
 def source_weights(p: V2Profile):
@@ -73,7 +82,6 @@ async def enrich_selected(p: V2Profile, selected: list[TasteTrack]) -> list[Tast
 
 
 async def seeds(p: V2Profile, n: int) -> list[TasteTrack]:
-    from app.mixes.build import cold_seeds
 
     n = min(8, max(0, n))
     reserve = round((1 - p.maturity) * n)
@@ -109,3 +117,28 @@ async def seeds(p: V2Profile, n: int) -> list[TasteTrack]:
         if len(out) < n:
             append(t)
     return out
+
+
+async def cold_seeds(p: Profile, n: int) -> list[TasteTrack]:
+    """A new user: the top tracks of the artists picked on «Что вы слушаете?»."""
+    if not p.picked_artists:
+        return []
+
+    refs = [a["ref"] for a in p.picked_artists if a.get("ref")]
+    async with session_scope() as s:
+        theirs = [(await artists.whole(s, ref))[0] for ref in refs]
+    pages = await asyncio.gather(*(lookup.artist_page(group) for group in theirs))
+    shelves = []
+    async with session_scope() as s:
+        for ref, page in zip(refs, pages, strict=True):
+            if page and page.top_tracks:
+                shelves.append(page.top_tracks[:2])
+                continue
+            if artist := await artists.by_ref(s, ref):
+                local = await s.scalars(select(Track).join(TrackArtist).where(
+                    TrackArtist.artist_id == artist.id, Track.path.is_not(None),
+                ).order_by(Track.id.desc()).limit(2))
+                shelves.append([library_track(track) for track in local])
+    tracks = interleave(shelves)
+    return [TasteTrack(key=t.ref, ref=t.ref, artist=t.artist, title=t.title, duration_s=t.duration_s, track=t)
+            for t in tracks][:n]

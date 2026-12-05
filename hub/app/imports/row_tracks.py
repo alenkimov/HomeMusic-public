@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CATALOGS, CatalogTrack
+from app.catalog.schemas import TrackOut
 from app.catalog.track_records import remembered_track
 from app.imports.resolve import track_query
 from app.library import catalog_tracks
@@ -86,3 +87,28 @@ async def unlike_refs(s: AsyncSession, user_id: int, refs: list[str]) -> None:
                 dl.status = "cancelled"
         it.status = "skipped"
     await s.flush()
+
+
+def user_rows(user_id: int):
+    return (select(ImportItem, Import.source)
+            .join(Import, Import.id == ImportItem.import_id)
+            .join(ImportCollection, ImportCollection.id == ImportItem.collection_id)
+            .where(Import.user_id == user_id, ImportCollection.selected.is_(True),
+                   ImportCollection.kind.in_(("playlist", "likes")), ImportItem.status != "skipped"))
+
+
+async def mark_unavailable(s: AsyncSession, user_id: int, tracks: list[TrackOut]) -> None:
+    """A track without a file a transfer of the user's did not find a file of: not to be had (`unfound`)."""
+    failed = await unfound(s, user_id, {t.library_track_id for t in tracks if t.library_track_id is not None})
+    for track in tracks:
+        if not track.owned and track.library_track_id in failed:
+            track.unavailable = True
+
+
+async def unfound(s: AsyncSession, user_id: int, ids: set[int]) -> set[int]:
+    """The tracks a transfer of the user's did not find a file of. (Its matches to look over are questions of
+    «Наведение порядка»: `app.tidy.kinds`, «import_match».)"""
+    if not ids:
+        return set()
+    return set((await s.execute(user_rows(user_id).with_only_columns(ImportItem.track_id).where(
+        ImportItem.track_id.in_(ids), ImportItem.status == "failed"))).scalars())
