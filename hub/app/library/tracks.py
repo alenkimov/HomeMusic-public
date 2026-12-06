@@ -88,6 +88,15 @@ async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None
     return track
 
 
+async def by_songs(s: AsyncSession, nd_song_ids: list[str]) -> dict[str, Track]:
+    """The tracks Navidrome knows by these songs (the first, of a song two tracks share)."""
+    rows: dict[str, Track] = {}
+    if nd_song_ids:
+        for t in (await s.execute(select(Track).where(Track.nd_song_id.in_(nd_song_ids)))).scalars():
+            rows.setdefault(t.nd_song_id, t)
+    return rows
+
+
 async def has_file(s: AsyncSession, track_id: int) -> bool:
     return (await s.execute(select(TrackFile.id).where(TrackFile.track_id == track_id).limit(1))).first() is not None
 

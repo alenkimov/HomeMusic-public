@@ -10,7 +10,6 @@ changes a list (a mix's settings and rebuild, building an issue) stays where it 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import for_you, stats
@@ -19,12 +18,12 @@ from app.api.schemas.common import OkOut
 from app.api.schemas.listening import ForYouItem, ForYouMixOut, ForYouOut, ForYouWeeklyOut, WeeklyIssueOut
 from app.auth import current_user
 from app.db import get_session
+from app.library import tracks as registry
 from app.library.cards import tracks_out
 from app.library.owned import annotate_tracks
 from app.mixes import core, discover
 from app.models.accounts import User
-from app.models.library import Track
-from app.models.mixes import DiscoveryIssue, ForYouList, ForYouSeen, Mix
+from app.models.mixes import ForYouSeen, Mix
 
 router = APIRouter(prefix="/api/for-you", tags=["for-you"])
 
@@ -36,27 +35,21 @@ COLUMNS = {"top-month": "За месяц", "top-year": "За год", "top-all":
 BUILD_POLL_S, READY_POLL_S, ISSUE_POLL_S = 4, 8, 20
 
 
-async def _latest_issue(s: AsyncSession, user_id: int) -> DiscoveryIssue | None:
-    return (await s.execute(select(DiscoveryIssue).where(DiscoveryIssue.user_id == user_id)
-                            .order_by(DiscoveryIssue.week.desc()).limit(1))).scalar_one_or_none()
-
-
 @router.get("", response_model=list[ForYouItem])
 async def index(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """The lists, in their order, with how many tracks each has now (None: not known — nothing was made yet)."""
     counts: dict[str, int | None] = {}
     mix = await core.current_mix(s, user.id)
-    counts[MIX] = None if mix is None else sum(1 for _ in (await s.execute(select(core.MixItem.id).where(
-        core.MixItem.mix_id == mix.id, core.MixItem.state == "active"))).scalars())
-    issue = await _latest_issue(s, user.id)
+    counts[MIX] = None if mix is None else await core.active_count(s, mix)
+    issue = await for_you.latest_issue(s, user.id)
     counts[for_you.WEEKLY] = len(issue.tracks_json or []) if issue else None
-    kept = {r.kind: r for r in (await s.execute(select(ForYouList).where(ForYouList.user_id == user.id))).scalars()}
+    kept = await for_you.lists(s, user.id)
     for kind in stats.AUTO:
         # as the playlist was last written (rewritten now and then); a list never written yet is counted now
         counts[kind] = len(kept[kind].songs_json or []) if kind in kept else len(await stats.auto(s, user.id, kind))
     # what was made since the list was last opened: today's mix, this week's issue
     now = {MIX: str(mix.id) if mix is not None else None, for_you.WEEKLY: str(issue.id) if issue is not None else None}
-    seen = dict((await s.execute(select(ForYouSeen.kind, ForYouSeen.issue).where(ForYouSeen.user_id == user.id))).all())
+    seen = await for_you.seen(s, user.id)
     return [ForYouItem(kind=k, title=TITLES[k], count=counts[k], fresh=bool(now.get(k)) and seen.get(k) != now.get(k))
             for k in ORDER]
 
@@ -68,7 +61,7 @@ async def seen(kind: str, user: User = Depends(current_user), s: AsyncSession = 
         mix = await core.current_mix(s, user.id)
         issue = str(mix.id) if mix is not None else None
     elif kind == for_you.WEEKLY:
-        latest = await _latest_issue(s, user.id)
+        latest = await for_you.latest_issue(s, user.id)
         issue = str(latest.id) if latest is not None else None
     else:
         raise HTTPException(404, "Такого списка нет")
@@ -121,8 +114,7 @@ async def _mix(s: AsyncSession, user: User, mix_id: int | None) -> ForYouOut:
 
 
 async def _weekly(s: AsyncSession, user: User, issue_id: int | None) -> ForYouOut:
-    issues = list((await s.execute(select(DiscoveryIssue).where(DiscoveryIssue.user_id == user.id)
-                                   .order_by(DiscoveryIssue.week.desc()))).scalars())
+    issues = await for_you.issues(s, user.id)
     shown = next((x for x in issues if x.id == issue_id), None) if issue_id is not None else (issues[0] if issues else None)
     if issue_id is not None and shown is None:
         raise HTTPException(404, "Такого выпуска нет")
@@ -139,10 +131,7 @@ async def _weekly(s: AsyncSession, user: User, issue_id: int | None) -> ForYouOu
 async def _auto(s: AsyncSession, user: User, kind: str) -> ForYouOut:
     items = await stats.auto(s, user.id, kind)
     ids = [x.nd_song_id for x in items]
-    rows: dict[str, Track] = {}
-    if ids:
-        for t in (await s.execute(select(Track).where(Track.nd_song_id.in_(ids)))).scalars():
-            rows.setdefault(t.nd_song_id, t)
+    rows = await registry.by_songs(s, ids)
     order = [rows[i] for i in ids if i in rows]
     # when it came into the library is no part of a top
     tracks = [t.model_copy(update={"added_at": None}) for t in await tracks_out(s, user, order)]

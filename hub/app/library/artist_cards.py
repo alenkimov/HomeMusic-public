@@ -3,15 +3,23 @@ page — names, records, projects, who looks like the same artist."""
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import Any
 
-from sqlalchemy import select
+from pydantic import ValidationError
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.library import looks
+from app.catalog import release_matches
+from app.catalog.artist_page import artist_profile_url
+from app.catalog.models import CATALOG_SERVICES, CatalogArtist
+from app.catalog.schemas import ArtistSourceOut
+from app.library import artists, looks
 from app.library.artists import addresses, holder, key, linked_ids, profiles, reader, suggestions
 from app.library.looks import profile_card
-from app.models.artists import Artist, ArtistLook, ArtistName
+from app.library.schemas import ArtistFindOut
+from app.models.artists import Artist, ArtistLook, ArtistName, ArtistRef, TrackArtist
+from app.models.catalog import CatalogCache
 from app.models.tidy import TidyProposal
 
 
@@ -112,3 +120,81 @@ async def proposed_name(s: AsyncSession, artist_id: int) -> dict[str, Any] | Non
     if p is None or not (name := str(p.to_json.get("name") or "")):
         return None
     return {"proposal_id": p.id, "name": name, "why": p.why or "", "by": p.by}
+
+
+def _album_counts(albums: list[dict], matches: dict) -> tuple[int | None, bool]:
+    sizes = []
+    for album in albums:
+        count = album.get("nb_tracks")
+        if count is None and isinstance(album.get("tracks"), list):
+            count = len(album["tracks"])
+        if count is None:
+            group = matches.get(album.get("ref"), [])
+            count = next((a.nb_tracks for a in group if a.nb_tracks is not None), None)
+        if count is not None:
+            sizes.append(count)
+    return (sum(sizes) if sizes else None, len(sizes) < len(albums))
+
+
+async def found(s: AsyncSession, q: str) -> list[ArtistFindOut]:
+    """The library's artists a search by spelling finds, each described by the catalog data already saved: its
+    records, its tracks here, its discography's size."""
+    hits = await artists.find(s, q)
+    if not hits:
+        return []
+    ids = [hit["id"] for hit in hits]
+    found = {a.id: a for a in await s.scalars(select(Artist).where(Artist.id.in_(ids)))}
+    counts = dict((await s.execute(
+        select(TrackArtist.artist_id, func.count(TrackArtist.track_id.distinct()))
+        .where(TrackArtist.artist_id.in_(ids)).group_by(TrackArtist.artist_id))).all())
+    records = defaultdict(dict)
+    for row in await s.scalars(select(ArtistRef).where(ArtistRef.artist_id.in_(ids)).order_by(ArtistRef.tied_at, ArtistRef.ref)):
+        records[row.artist_id][row.ref] = row.page_json or {}
+    keys = {f"artistpage:{id_}": id_ for id_ in ids}
+    pages = {keys[key]: data for key, data in (await s.execute(
+        select(CatalogCache.key, CatalogCache.payload_json["page"]).where(CatalogCache.key.in_(keys)))).all()
+        if data and set(data.get("profile_refs") or ()) == records[keys[key]].keys()}
+    releases = {
+        id_: pages[id_].get("albums") or [] if id_ in pages else
+        max((profile.get("albums") or [] for profile in records[id_].values()), key=len, default=[])
+        for id_ in ids
+    }
+    matches = await release_matches.groups_for(s, {
+        a["ref"] for albums in releases.values() for a in albums if a.get("ref") and a.get("nb_tracks") is None
+    })
+    out = []
+    for hit in hits:
+        id_ = hit["id"]
+        if (who := found.get(id_)) is None:
+            continue
+        page = pages.get(id_, {})
+        saved_sources = {source.get("ref"): source for source in page.get("sources") or ()}
+        cards = {}
+        sources = []
+        for ref, record in records[id_].items():
+            saved = saved_sources.get(ref, {})
+            try:
+                card = CatalogArtist.model_validate(record.get("artist"))
+            except ValidationError:
+                card = None
+            if card:
+                cards[ref] = card
+            url = artist_profile_url(ref)
+            if url:
+                src = ref.partition(":")[0]
+                sources.append(ArtistSourceOut(service=CATALOG_SERVICES[src], ref=ref, url=url,
+                    name=saved.get("name") or (card.name if card else who.name),
+                    picture_url=saved.get("picture_url") or (card.picture_small_url or card.picture_url if card else None)))
+        if raw := page.get("artist"):
+            if raw.get("ref") in records[id_] and raw.get("ref") not in cards:
+                try:
+                    cards[raw["ref"]] = CatalogArtist.model_validate(raw)
+                except ValidationError:
+                    pass
+        photo = await looks.photo(s, who, cached_profiles=cards)
+        albums = releases[id_]
+        discography, partial = _album_counts(albums, matches)
+        out.append(ArtistFindOut(**hit, picture_url=photo[1] if photo else None, sources=sources,
+                                 library_tracks=counts.get(id_, 0), discography_releases=len(albums),
+                                 discography_tracks=discography, discography_partial=partial or id_ not in pages))
+    return out

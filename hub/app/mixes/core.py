@@ -21,7 +21,7 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import JSON, literal, or_, select
+from sqlalchemy import JSON, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -457,6 +457,11 @@ async def remove_unheard(mix_ids: list[int]) -> int:
 
 
 # --- schedule ---------------------------------------------------------------------------------------------------
+
+
+async def active_count(s: AsyncSession, mix: Mix) -> int:
+    """How many of the mix's tracks are in it still."""
+    return await s.scalar(select(func.count(MixItem.id)).where(MixItem.mix_id == mix.id, MixItem.state == "active")) or 0
 
 
 async def has_history(s: AsyncSession, user_id: int) -> bool:

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from app.catalog.schemas import TrackOut
+from app.catalog.schemas import ArtistSourceOut, TrackOut
 from app.schema import Schema
 
 
@@ -49,3 +49,17 @@ class SplitAlbumsOut(Schema):
     key: str
     dismissed: bool  # someone said they are separate releases
     albums: list[SplitPartOut]
+
+
+class ArtistPickOut(Schema):
+    id: int
+    name: str
+
+
+class ArtistFindOut(ArtistPickOut):
+    picture_url: str | None = None
+    sources: list[ArtistSourceOut] = []
+    library_tracks: int = 0
+    discography_releases: int = 0
+    discography_tracks: int | None = None
+    discography_partial: bool = False

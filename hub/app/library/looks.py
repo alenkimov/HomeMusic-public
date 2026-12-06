@@ -21,7 +21,7 @@ import io
 import secrets
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from PIL import Image, ImageOps
@@ -47,6 +47,12 @@ _found: dict[tuple[int, str], tuple[float, bytes | None]] = {}
 
 async def of(s: AsyncSession, artist_id: int) -> ArtistLook | None:
     return await s.get(ArtistLook, artist_id)
+
+
+async def image(s: AsyncSession, artist_id: int, which: Literal["photo", "banner"]) -> bytes | None:
+    """The picture chosen for the artist, read alone (the images are not loaded with their row)."""
+    column = ArtistLook.photo_image if which == "photo" else ArtistLook.banner_image
+    return (await s.execute(select(column).where(ArtistLook.artist_id == artist_id))).scalar_one_or_none()
 
 
 async def profile_card(ref: str | None) -> CatalogArtist | None:

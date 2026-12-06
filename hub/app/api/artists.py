@@ -3,28 +3,24 @@
 from __future__ import annotations
 
 import asyncio
-from collections import defaultdict
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import Field, ValidationError
-from sqlalchemy import func, select
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import current_user
-from app.catalog import release_matches
 from app.catalog.artist_page import artist_profile_url
 from app.catalog.models import CATALOG_SERVICES, CatalogArtist
-from app.catalog.schemas import ArtistSourceOut
 from app.db import get_session
 from app.events import bus
 from app.jobs.queue import enqueue, notify
 from app.library import artist_cards, artists, looks
 from app.library.looks import profile_card
+from app.library.schemas import ArtistFindOut, ArtistPickOut
 from app.models.accounts import User
-from app.models.artists import Artist, ArtistLook, ArtistRef, TrackArtist
-from app.models.catalog import CatalogCache
+from app.models.artists import Artist
 from app.schema import Schema
 from app.services import svc
 from app.tidy import kinds, outcome
@@ -37,20 +33,6 @@ class ArtistNameOut(Schema):
     name: str
     source: str  # catalog / library / manual
     main: bool = False
-
-
-class ArtistPickOut(Schema):
-    id: int
-    name: str
-
-
-class ArtistFindOut(ArtistPickOut):
-    picture_url: str | None = None
-    sources: list[ArtistSourceOut] = []
-    library_tracks: int = 0
-    discography_releases: int = 0
-    discography_tracks: int | None = None
-    discography_partial: bool = False
 
 
 class ArtistBriefOut(ArtistPickOut):
@@ -149,83 +131,11 @@ async def of(name: str | None = None, ref: str | None = None, user: User = Depen
     return out
 
 
-def _pick_album_counts(albums: list[dict], matches: dict) -> tuple[int | None, bool]:
-    sizes = []
-    for album in albums:
-        count = album.get("nb_tracks")
-        if count is None and isinstance(album.get("tracks"), list):
-            count = len(album["tracks"])
-        if count is None:
-            group = matches.get(album.get("ref"), [])
-            count = next((a.nb_tracks for a in group if a.nb_tracks is not None), None)
-        if count is not None:
-            sizes.append(count)
-    return (sum(sizes) if sizes else None, len(sizes) < len(albums))
-
-
 @router.get("/find", response_model=list[ArtistFindOut])
 async def find(q: str = Query(min_length=1), user: User = Depends(current_user),
                s: AsyncSession = Depends(get_session, scope="function")):
     """Search spellings and describe those exact library artists using already saved catalog data."""
-    hits = await artists.find(s, q)
-    if not hits:
-        return []
-    ids = [hit["id"] for hit in hits]
-    found = {a.id: a for a in await s.scalars(select(Artist).where(Artist.id.in_(ids)))}
-    counts = dict((await s.execute(
-        select(TrackArtist.artist_id, func.count(TrackArtist.track_id.distinct()))
-        .where(TrackArtist.artist_id.in_(ids)).group_by(TrackArtist.artist_id))).all())
-    records = defaultdict(dict)
-    for row in await s.scalars(select(ArtistRef).where(ArtistRef.artist_id.in_(ids)).order_by(ArtistRef.tied_at, ArtistRef.ref)):
-        records[row.artist_id][row.ref] = row.page_json or {}
-    keys = {f"artistpage:{id_}": id_ for id_ in ids}
-    pages = {keys[key]: data for key, data in (await s.execute(
-        select(CatalogCache.key, CatalogCache.payload_json["page"]).where(CatalogCache.key.in_(keys)))).all()
-        if data and set(data.get("profile_refs") or ()) == records[keys[key]].keys()}
-    releases = {
-        id_: pages[id_].get("albums") or [] if id_ in pages else
-        max((profile.get("albums") or [] for profile in records[id_].values()), key=len, default=[])
-        for id_ in ids
-    }
-    matches = await release_matches.groups_for(s, {
-        a["ref"] for albums in releases.values() for a in albums if a.get("ref") and a.get("nb_tracks") is None
-    })
-    out = []
-    for hit in hits:
-        id_ = hit["id"]
-        if (who := found.get(id_)) is None:
-            continue
-        page = pages.get(id_, {})
-        saved_sources = {source.get("ref"): source for source in page.get("sources") or ()}
-        cards = {}
-        sources = []
-        for ref, record in records[id_].items():
-            saved = saved_sources.get(ref, {})
-            try:
-                card = CatalogArtist.model_validate(record.get("artist"))
-            except ValidationError:
-                card = None
-            if card:
-                cards[ref] = card
-            url = artist_profile_url(ref)
-            if url:
-                src = ref.partition(":")[0]
-                sources.append(ArtistSourceOut(service=CATALOG_SERVICES[src], ref=ref, url=url,
-                    name=saved.get("name") or (card.name if card else who.name),
-                    picture_url=saved.get("picture_url") or (card.picture_small_url or card.picture_url if card else None)))
-        if raw := page.get("artist"):
-            if raw.get("ref") in records[id_] and raw.get("ref") not in cards:
-                try:
-                    cards[raw["ref"]] = CatalogArtist.model_validate(raw)
-                except ValidationError:
-                    pass
-        photo = await looks.photo(s, who, cached_profiles=cards)
-        albums = releases[id_]
-        discography, partial = _pick_album_counts(albums, matches)
-        out.append(ArtistFindOut(**hit, picture_url=photo[1] if photo else None, sources=sources,
-                                 library_tracks=counts.get(id_, 0), discography_releases=len(albums),
-                                 discography_tracks=discography, discography_partial=partial or id_ not in pages))
-    return out
+    return await artist_cards.found(s, q)
 
 
 @router.post("/{artist_id}/names", response_model=ArtistCardOut)
@@ -465,12 +375,12 @@ def _picture(image: bytes | None) -> Response:
 
 @router.get("/{artist_id}/photo", response_class=Response)
 async def photo(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    return _picture((await s.execute(select(ArtistLook.photo_image).where(ArtistLook.artist_id == artist_id))).scalar_one_or_none())
+    return _picture(await looks.image(s, artist_id, "photo"))
 
 
 @router.get("/{artist_id}/banner", response_class=Response)
 async def banner(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    return _picture((await s.execute(select(ArtistLook.banner_image).where(ArtistLook.artist_id == artist_id))).scalar_one_or_none())
+    return _picture(await looks.image(s, artist_id, "banner"))
 
 
 @router.get("/{artist_id}/banner-found", response_class=Response)

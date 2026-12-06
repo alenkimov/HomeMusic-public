@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import auth, stats
 from app.db import session_scope
 from app.models.accounts import User
-from app.models.mixes import ForYouList
+from app.models.mixes import DiscoveryIssue, ForYouList, ForYouSeen
 
 log = logging.getLogger(__name__)
 
@@ -105,3 +105,24 @@ async def loop() -> None:
         except Exception:
             log.exception("for you: the refresh failed")
         await asyncio.sleep(REFRESH_S)
+
+
+async def lists(s: AsyncSession, user_id: int) -> dict[str, ForYouList]:
+    """The user's lists as last written, by kind."""
+    return {r.kind: r for r in (await s.execute(select(ForYouList).where(ForYouList.user_id == user_id))).scalars()}
+
+
+async def seen(s: AsyncSession, user_id: int) -> dict[str, str]:
+    """The mix or issue of each list the user opened last."""
+    return dict((await s.execute(select(ForYouSeen.kind, ForYouSeen.issue).where(ForYouSeen.user_id == user_id))).all())
+
+
+async def issues(s: AsyncSession, user_id: int) -> list[DiscoveryIssue]:
+    """The user's issues of discoveries, the latest week first."""
+    return list((await s.execute(select(DiscoveryIssue).where(DiscoveryIssue.user_id == user_id)
+                                 .order_by(DiscoveryIssue.week.desc()))).scalars())
+
+
+async def latest_issue(s: AsyncSession, user_id: int) -> DiscoveryIssue | None:
+    return (await s.execute(select(DiscoveryIssue).where(DiscoveryIssue.user_id == user_id)
+                            .order_by(DiscoveryIssue.week.desc()).limit(1))).scalar_one_or_none()
