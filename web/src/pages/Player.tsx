@@ -1,8 +1,7 @@
 import { openTagsSheet, tagKey, useTrackTags, type Tag } from '../lib/tags';
 import { PlayerLight } from '../components/PlayerLight';
 import { FileRow, PlayLine } from '../components/FileInfo';
-import { ChoosePlaybackFile } from '../components/FindFile';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
@@ -283,9 +282,6 @@ export function PlayerPage() {
         <input {...range} className="hm-range w-full" disabled={!duration || phase === 'resolving' || phase === 'error'} />
         <div className="flex justify-between pt-1 text-xs tabular-nums text-muted">
           <span>{fmtDuration(shownPos) || '0:00'}</span>
-          <span className="min-w-0 truncate px-2">
-            {(phase === 'error' || shownWaiting) && <PlayLine phase={phase} info={info} error={error} local={local} className="max-w-full truncate" />}
-          </span>
           <span>{fmtDuration(duration) || '–:––'}</span>
         </div>
       </div>
@@ -326,14 +322,14 @@ export function PlayerPage() {
 
       <div className="flex items-center justify-between px-4 pt-2">
         {isUpload(track) ? <span /> : <TrackMenuButton track={menuTrackOf(track, info)} inPlayer />}
-        <ChoosePlaybackFile />
         <div className="flex items-center">
           {!isUpload(track) && <IconButton icon="share" label="Поделиться" onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id })} className="text-muted" />}
           <PlaybackDevicesButton />
           <IconButton icon="queue" label={queueOpen ? 'Скрыть очередь' : 'Очередь'} aria-pressed={queueOpen} onClick={() => setQueueOpen((v) => !v)} className={queueOpen ? '!text-accent' : 'text-muted'} />
         </div>
       </div>
-      <Credits track={track} info={info} />
+      <Credits track={track} info={info}
+        status={phase === 'error' || shownWaiting ? <PlayLine phase={phase} info={info} error={error} local={local} className="text-[13px] text-muted" /> : null} />
       <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} />
       {!isUpload(track) && <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} />}
       {!isUpload(track) && (versionTrackId != null || versionSongId) && (
@@ -388,7 +384,9 @@ function SpotifyTrackPlays({ track, songId }: { track: ListenTrack; songId?: str
 
 /** Under the buttons, one card with no heading: who plays the track — each a link to their page, with their ♥ (to
  * follow them) —, the album it is of, and the file that plays (a tap: «Как скачан»). */
-function Credits({ track, info }: { track: ListenTrack; info: ListenOut | null | undefined }) {
+/** Who is credited, the album, the file that plays — and, while it is being looked for or does not play, what goes on
+ * with it (`status`), with the search for another file beside it when no file is shown. */
+function Credits({ track, info, status }: { track: ListenTrack; info: ListenOut | null | undefined; status: ReactNode }) {
   const people = creditedOf(track);
   const albumTo = track.album_ref || track.release_id ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id })
     : track.nd_album_id ? `/lib/album/${enc(track.nd_album_id)}` : null;
@@ -416,6 +414,12 @@ function Credits({ track, info }: { track: ListenTrack; info: ListenOut | null |
       </ul>
       {album && (albumTo ? <Link to={albumTo} className={albumRow}>{album}</Link> : <div className={albumRow}>{album}</div>)}
       <FileRow info={info} file={track.file} trackId={libraryId} onFind={findFile} />
+      {status && (
+        <div className="flex min-h-12 items-center gap-2 py-2">
+          <span className="min-w-0 flex-1 break-words">{status}</span>
+          {findFile && !(info?.source || track.file?.source) && <IconButton icon="search" label="Выбрать файл" onClick={findFile} className="-mr-2 shrink-0" />}
+        </div>
+      )}
     </section>
   );
 }
