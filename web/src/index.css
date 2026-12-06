@@ -59,6 +59,12 @@
   label {
     touch-action: manipulation;
   }
+  /* a picture (a cover, a photo) is no text: it is never selected (painted over blue) nor dragged off */
+  img {
+    -webkit-user-select: none; /* Safari reads the prefixed one */
+    user-select: none;
+    -webkit-user-drag: none;
+  }
   input,
   textarea,
   select {
