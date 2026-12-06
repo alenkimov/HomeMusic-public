@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import for_you, stats
-from app.api.mixes import _building, mix_out, settings_out
+from app.api.mixes import mix_out, settings_out
 from app.api.schemas.common import OkOut
 from app.api.schemas.listening import ForYouItem, ForYouMixOut, ForYouOut, ForYouWeeklyOut, WeeklyIssueOut
 from app.auth import current_user
@@ -95,7 +95,7 @@ async def _mix(s: AsyncSession, user: User, mix_id: int | None) -> ForYouOut:
         shown = await s.get(Mix, mix_id)
         if shown is None or shown.kind != core.DAILY or (shown.user_id != user.id and not user.is_admin):
             shown = current  # an old link: today's
-    building = await _building(s, user.id)
+    building = await core.building(s, user.id)
     settings = await settings_out(s, user.id)
     out = await mix_out(s, shown, shown.user_id) if shown else None
     is_current = bool(shown and current and shown.id == current.id)

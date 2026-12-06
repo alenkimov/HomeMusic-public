@@ -428,3 +428,9 @@ async def scrobbles_loop() -> None:
     while True:
         await sync_navidrome()
         await asyncio.sleep(SYNC_EVERY_S)
+
+
+async def dislikes(s: AsyncSession, user_id: int) -> list[Dislike]:
+    """The user's «Не нравится», the latest first."""
+    return list((await s.execute(select(Dislike).where(Dislike.user_id == user_id)
+                                 .order_by(Dislike.created_at.desc(), Dislike.id.desc()))).scalars())

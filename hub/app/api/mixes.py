@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import favorites
@@ -35,10 +34,7 @@ from app.mixes import build, core, sources
 from app.mixes.build import GENERATOR_TITLES, MODE_TITLES
 from app.mixes.sources import interleave
 from app.models.accounts import User
-from app.models.artists import TrackArtist
-from app.models.mixes import Mix, MixItem
-from app.models.plays import PlayEvent
-from app.models.system import Job
+from app.models.mixes import Mix
 from app.play_events import FavoriteTarget
 from app.services import svc
 
@@ -46,8 +42,7 @@ router = APIRouter(tags=["mixes"])
 
 
 async def mix_out(s: AsyncSession, mix: Mix, user_id: int) -> MixOut:
-    items = list((await s.execute(select(MixItem).where(MixItem.mix_id == mix.id, MixItem.state == "active")
-                                  .order_by(MixItem.position))).scalars())
+    items = await core.active_items(s, mix)
     tracks = [CatalogTrack.model_validate((i.features_json or {}).get("track")) for i in items]
     annotated = await annotate_tracks(s, [t for t in tracks if t.source != "nd"], user_id)
     by_ref = {t.ref: t for t in annotated}
@@ -76,19 +71,13 @@ async def settings_out(s: AsyncSession, user_id: int) -> MixSettingsOut:
                           artists=list(st.artists_json or []))
 
 
-async def _building(s: AsyncSession, user_id: int) -> bool:
-    return (await s.execute(select(Job.id).where(
-        Job.kind == "mix_build", Job.status.in_(("queued", "running")),
-        Job.payload_json["user_id"].as_integer() == user_id).limit(1))).scalar_one_or_none() is not None
-
-
 @router.get("/api/mixes/today", response_model=MixTodayOut)
 async def today(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """The user's current mix (lives until the next one), or None with the settings and whether to onboard."""
     mix = await core.current_mix(s, user.id)
     st = await settings_out(s, user.id)
     onboarding = mix is None and not st.artists and not await core.has_history(s, user.id)
-    return MixTodayOut(mix=await mix_out(s, mix, user.id) if mix else None, building=await _building(s, user.id),
+    return MixTodayOut(mix=await mix_out(s, mix, user.id) if mix else None, building=await core.building(s, user.id),
                        settings=st, onboarding=onboarding)
 
 
@@ -137,12 +126,7 @@ async def get_mix(mix_id: int, user: User = Depends(current_user),
 async def server_artists(s: AsyncSession, limit: int = 30) -> list[CatalogArtist]:
     """The artists of this server as catalog cards: the most listened to first (everyone's finished listens), then
     those the library has most tracks of."""
-    heard = (await s.execute(select(TrackArtist.artist_id).join(PlayEvent, PlayEvent.track_id == TrackArtist.track_id)
-                             .where(PlayEvent.kind == "finish").group_by(TrackArtist.artist_id)
-                             .order_by(func.count(PlayEvent.id).desc()).limit(limit))).scalars().all()
-    kept = (await s.execute(select(TrackArtist.artist_id).group_by(TrackArtist.artist_id)
-                            .order_by(func.count().desc()).limit(limit))).scalars().all()
-    place = {id_: i for i, id_ in enumerate(dict.fromkeys([*heard, *kept]))}
+    place = {id_: i for i, id_ in enumerate(await artist_cards.heard_and_kept(s, limit))}
     if not place:
         return []
     cards = [card for id_ in list(place)[:limit] if (card := await _artist(s, f"artist:{id_}"))]

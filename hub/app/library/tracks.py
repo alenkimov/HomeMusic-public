@@ -272,3 +272,18 @@ async def fold_known() -> int:
                 await enqueue_mirror(s, p.id)
         await s.commit()
     return n
+
+
+async def ids_by_songs(s: AsyncSession, nd_song_ids: set[str]) -> dict[str, int]:
+    """The track of each of these Navidrome songs, by its file."""
+    if not nd_song_ids:
+        return {}
+    return dict((await s.execute(select(TrackFile.nd_song_id, TrackFile.track_id)
+                                 .where(TrackFile.nd_song_id.in_(nd_song_ids)))).all())
+
+
+async def ids_by_refs(s: AsyncSession, refs: set[str]) -> dict[str, int]:
+    """The track of each of these catalog refs."""
+    if not refs:
+        return {}
+    return dict((await s.execute(select(Track.ref, Track.id).where(Track.ref.in_(refs)))).all())

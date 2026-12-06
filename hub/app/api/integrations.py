@@ -12,7 +12,6 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import Field, SecretStr
-from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import integrations, security
@@ -91,13 +90,7 @@ def _out(row: IntegrationConnection, user: User, name: str | None = None) -> Int
 @router.get("", response_model=IntegrationsOut)
 async def list_connections(user: User = Depends(current_user),
                            s: AsyncSession = Depends(get_session, scope="function")):
-    row = IntegrationConnection
-    connections = (await s.execute(
-        select(row, User.nd_username).outerjoin(User, User.id == row.owner_user_id)
-        .where(row.retained.is_(True), row.provider != "vk",
-               or_(row.owner_user_id == user.id, row.shared.is_(True)))
-        .order_by(row.provider, row.connected_at.desc(), row.id.desc())
-    )).all()
+    connections = await integrations.visible(s, user)
     catalogs = [BuiltInIntegrationOut(service=key, available=client is not None) for key, client in (
         ("deezer", svc.deezer), ("spotify", svc.spotify), ("yandex", svc.yandex), ("musicbrainz", svc.musicbrainz),
     )]
@@ -192,10 +185,7 @@ async def start_auth(provider: Literal["spotify", "yandex"], body: IntegrationCo
         payload = {"verifier": security.encrypt(verifier)}
         authorization_url = spotify_session.authorize(ticket, verifier)
     now = utcnow()
-    await s.execute(delete(IntegrationAuthAttempt).where(or_(
-        IntegrationAuthAttempt.expires_at <= now,
-        (IntegrationAuthAttempt.owner_user_id == user.id) & (IntegrationAuthAttempt.provider == provider),
-    )))
+    await integrations.forget_attempts(s, user, provider, now)
     attempt = IntegrationAuthAttempt(
         digest=digest, provider=provider, owner_user_id=user.id, shared=body.shared,
         expires_at=now + timedelta(seconds=seconds), next_poll_at=now + timedelta(seconds=payload.get("interval", 0)),
@@ -215,23 +205,6 @@ async def _auth(s: AsyncSession, ticket: str, *, owner_id: int | None = None,
     return row
 
 
-async def _advance(s: AsyncSession, row: IntegrationAuthAttempt, before: str, after: str) -> bool:
-    result = await s.execute(update(IntegrationAuthAttempt).where(
-        IntegrationAuthAttempt.digest == row.digest, IntegrationAuthAttempt.stage == before,
-        IntegrationAuthAttempt.expires_at > utcnow(),
-    ).values(stage=after))
-    await s.commit()
-    return result.rowcount == 1
-
-
-async def _pending_result(s: AsyncSession, digest: str) -> IntegrationAuthAttempt | None:
-    # The user may have started a fresh sign-in while the network request was in flight.
-    return await s.scalar(select(IntegrationAuthAttempt).where(
-        IntegrationAuthAttempt.digest == digest, IntegrationAuthAttempt.stage == "validating",
-        IntegrationAuthAttempt.expires_at > utcnow(),
-    ).execution_options(populate_existing=True))
-
-
 async def _yandex_identity(token: str) -> tuple[str, str | None, str | None]:
     subject, account, plan = yandex.account_details(await yandex_client(token).init())
     if not subject:
@@ -245,7 +218,7 @@ async def poll_auth(body: TicketIn, user: User = Depends(current_user),
     row = await _auth(s, body.ticket, owner_id=user.id)
     if row.provider == "spotify" or row.stage != "waiting" or (row.next_poll_at and row.next_poll_at > utcnow()):
         return AuthStageOut(stage=row.stage)
-    if not await _advance(s, row, "waiting", "validating"):
+    if not await integrations.advance(s, row, "waiting", "validating"):
         return AuthStageOut(stage="validating")
     pending = None
     try:
@@ -254,10 +227,10 @@ async def poll_auth(body: TicketIn, user: User = Depends(current_user),
     except AuthPending as error:
         pending = error
     except Exception:
-        if current := await _pending_result(s, row.digest):
+        if current := await integrations.pending_result(s, row.digest):
             current.stage, current.payload = "failed", {}
         return AuthStageOut(stage="failed")
-    if (current := await _pending_result(s, row.digest)) is None:
+    if (current := await integrations.pending_result(s, row.digest)) is None:
         raise HTTPException(404, "Код входа устарел")
     if pending is not None:
         interval = current.payload["interval"] + (5 if str(pending) == "slow_down" else 0)
@@ -275,7 +248,7 @@ async def _finish_spotify(s: AsyncSession, state: str, code: str, owner_id: int 
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", state):
         raise HTTPException(400, "Ссылка для входа недействительна")
     row = await _auth(s, state, provider="spotify", owner_id=owner_id)
-    if not await _advance(s, row, "waiting", "validating"):
+    if not await integrations.advance(s, row, "waiting", "validating"):
         raise HTTPException(403, "Ссылка для входа уже использована")
     identity = None
     try:
@@ -283,7 +256,7 @@ async def _finish_spotify(s: AsyncSession, state: str, code: str, owner_id: int 
             identity = await spotify_session.exchange(code, security.decrypt(row.payload["verifier"]))
     except Exception as error:
         log.info("Spotify sign-in failed (%s)", type(error).__name__)
-    if (current := await _pending_result(s, row.digest)) is None:
+    if (current := await integrations.pending_result(s, row.digest)) is None:
         raise HTTPException(404, "Ссылка для подключения истекла")
     if identity:
         await integrations.save(s, provider="spotify", owner_id=current.owner_user_id, subject=identity["subject"],

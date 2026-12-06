@@ -20,6 +20,7 @@ from app.library.looks import profile_card
 from app.library.schemas import ArtistFindOut
 from app.models.artists import Artist, ArtistLook, ArtistName, ArtistRef, TrackArtist
 from app.models.catalog import CatalogCache
+from app.models.plays import PlayEvent
 from app.models.tidy import TidyProposal
 
 
@@ -198,3 +199,14 @@ async def found(s: AsyncSession, q: str) -> list[ArtistFindOut]:
                                  library_tracks=counts.get(id_, 0), discography_releases=len(albums),
                                  discography_tracks=discography, discography_partial=partial or id_ not in pages))
     return out
+
+
+async def heard_and_kept(s: AsyncSession, limit: int) -> list[int]:
+    """The server's artists: the most listened to first (everyone's finished listens), then those the library has
+    most tracks of — `limit` of each, once."""
+    heard = (await s.execute(select(TrackArtist.artist_id).join(PlayEvent, PlayEvent.track_id == TrackArtist.track_id)
+                             .where(PlayEvent.kind == "finish").group_by(TrackArtist.artist_id)
+                             .order_by(func.count(PlayEvent.id).desc()).limit(limit))).scalars().all()
+    kept = (await s.execute(select(TrackArtist.artist_id).group_by(TrackArtist.artist_id)
+                            .order_by(func.count().desc()).limit(limit))).scalars().all()
+    return list(dict.fromkeys([*heard, *kept]))

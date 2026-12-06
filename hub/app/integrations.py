@@ -1,6 +1,8 @@
 """Storage and ownership rules for the Hub's service credentials."""
 
-from sqlalchemy import delete, select
+from datetime import datetime
+
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,7 +10,7 @@ from app.db import session_scope
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.imports import Import
-from app.models.integrations import IntegrationConnection, IntegrationCredential
+from app.models.integrations import IntegrationAuthAttempt, IntegrationConnection, IntegrationCredential
 from app.outbound import use_account
 from app.security import decrypt, encrypt
 
@@ -130,3 +132,41 @@ async def retained(s: AsyncSession, user: User, source: str) -> list[Integration
         IntegrationConnection.provider == source, IntegrationConnection.owner_user_id == user.id,
         IntegrationConnection.retained.is_(True), IntegrationConnection.state != "reauth",
     ).order_by(IntegrationConnection.id.desc()))).all())
+
+
+async def visible(s: AsyncSession, user: User) -> list[tuple[IntegrationConnection, str | None]]:
+    """The kept sign-ins a user sees (their own, and the ones shared with everybody; VK's are a transfer's own),
+    with their owners' names."""
+    row = IntegrationConnection
+    return [(c, owner) for c, owner in (await s.execute(
+        select(row, User.nd_username).outerjoin(User, User.id == row.owner_user_id)
+        .where(row.retained.is_(True), row.provider != "vk",
+               or_(row.owner_user_id == user.id, row.shared.is_(True)))
+        .order_by(row.provider, row.connected_at.desc(), row.id.desc())
+    )).all()]
+
+
+async def forget_attempts(s: AsyncSession, user: User, provider: str, now: datetime) -> None:
+    """The sign-ins under way that expired, and the user's earlier one to this provider."""
+    await s.execute(delete(IntegrationAuthAttempt).where(or_(
+        IntegrationAuthAttempt.expires_at <= now,
+        (IntegrationAuthAttempt.owner_user_id == user.id) & (IntegrationAuthAttempt.provider == provider),
+    )))
+
+
+async def advance(s: AsyncSession, row: IntegrationAuthAttempt, before: str, after: str) -> bool:
+    """The sign-in moves from `before` to `after`, unless another request moved it first or it expired."""
+    result = await s.execute(update(IntegrationAuthAttempt).where(
+        IntegrationAuthAttempt.digest == row.digest, IntegrationAuthAttempt.stage == before,
+        IntegrationAuthAttempt.expires_at > utcnow(),
+    ).values(stage=after))
+    await s.commit()
+    return result.rowcount == 1
+
+
+async def pending_result(s: AsyncSession, digest: str) -> IntegrationAuthAttempt | None:
+    # The user may have started a fresh sign-in while the network request was in flight.
+    return await s.scalar(select(IntegrationAuthAttempt).where(
+        IntegrationAuthAttempt.digest == digest, IntegrationAuthAttempt.stage == "validating",
+        IntegrationAuthAttempt.expires_at > utcnow(),
+    ).execution_options(populate_existing=True))

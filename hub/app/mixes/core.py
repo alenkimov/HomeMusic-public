@@ -515,3 +515,16 @@ def next_build_at(mix_hour: int, now: datetime | None = None) -> datetime:
 
 __all__ = ["PLAYLIST_NAME", "build_for", "current_mix", "downloads_changed", "due_users", "enqueue_build",
            "remove_unheard", "schedule_loop", "settings_of", "sync"]
+
+
+async def active_items(s: AsyncSession, mix: Mix) -> list[MixItem]:
+    """The mix's tracks in it still, in order."""
+    return list((await s.execute(select(MixItem).where(MixItem.mix_id == mix.id, MixItem.state == "active")
+                                 .order_by(MixItem.position))).scalars())
+
+
+async def building(s: AsyncSession, user_id: int) -> bool:
+    """A mix of the user is being made, or waits to be."""
+    return (await s.execute(select(Job.id).where(
+        Job.kind == "mix_build", Job.status.in_(("queued", "running")),
+        Job.payload_json["user_id"].as_integer() == user_id).limit(1))).scalar_one_or_none() is not None

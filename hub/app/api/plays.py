@@ -7,7 +7,6 @@ from typing import Literal
 from zoneinfo import ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import history, playback_queue, plays, recent
@@ -20,7 +19,6 @@ from app.library import artists
 from app.library import tracks as registry
 from app.listening_summary import ListeningSummary, summary
 from app.models.accounts import User
-from app.models.library import Track, TrackFile
 from app.models.plays import Dislike
 
 router = APIRouter(tags=["plays"])
@@ -61,9 +59,7 @@ async def listening_summary(start: date, end: date, timezone: str = "UTC", user:
 async def _outs(s: AsyncSession, rows: list[Dislike]) -> list[DislikeOut]:
     songs = {d.nd_song_id for d in rows if d.nd_song_id}
     refs = {d.ref for d in rows if d.ref}
-    by_song = dict((await s.execute(select(TrackFile.nd_song_id, TrackFile.track_id)
-                                    .where(TrackFile.nd_song_id.in_(songs)))).all()) if songs else {}
-    by_ref = dict((await s.execute(select(Track.ref, Track.id).where(Track.ref.in_(refs)))).all()) if refs else {}
+    by_song, by_ref = await registry.ids_by_songs(s, songs), await registry.ids_by_refs(s, refs)
 
     # a mark on an artist is of the whole artist: every record a catalog keeps of them, every spelling
     whole = {d.id: await artists.whole(s, d.artist_ref, d.artist) for d in rows if d.artist_ref}
@@ -112,9 +108,7 @@ async def forget_listen(uid: str = Query(min_length=3, max_length=200), user: Us
 
 @router.get("/api/dislikes", response_model=list[DislikeOut])
 async def list_dislikes(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    rows = (await s.execute(select(Dislike).where(Dislike.user_id == user.id)
-                            .order_by(Dislike.created_at.desc(), Dislike.id.desc()))).scalars()
-    return await _outs(s, list(rows))
+    return await _outs(s, await plays.dislikes(s, user.id))
 
 
 @router.post("/api/dislikes", response_model=DislikeOut)
