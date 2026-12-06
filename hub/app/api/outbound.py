@@ -10,17 +10,16 @@ from urllib.parse import unquote, urlsplit
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
-from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import outbound
+from app import outbound, outbound_journal
 from app.auth import admin_user
 from app.db import get_session
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.integrations import IntegrationConnection
-from app.models.outbound import OutboundRequest, Proxy, ServiceProxy
+from app.models.outbound import Proxy, ServiceProxy
 from app.schema import Schema
 from app.security import decrypt, encrypt
 
@@ -102,12 +101,9 @@ def parse_url(url: str) -> tuple[str, str, int, str | None, str | None]:
 
 @router.get("/proxies", response_model=ProxiesOut)
 async def proxies(_: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
-    rows = list(await s.scalars(select(Proxy).order_by(Proxy.id)))
-    bound = dict((await s.execute(select(ServiceProxy.service, ServiceProxy.proxy_id))).all())
-    accounts = (await s.execute(
-        select(IntegrationConnection, User.nd_username).outerjoin(User, User.id == IntegrationConnection.owner_user_id)
-        .where(IntegrationConnection.retained.is_(True), IntegrationConnection.provider != "lastfm")
-        .order_by(IntegrationConnection.provider, IntegrationConnection.id))).all()
+    rows = await outbound_journal.proxies(s)
+    bound = await outbound_journal.bound(s)
+    accounts = await outbound_journal.accounts(s)
     return ProxiesOut(
         proxies=[_out(p) for p in rows],
         services=[OutboundServiceOut(service=k, name=n, proxy_id=bound.get(k)) for k, n in outbound.SERVICE_NAMES.items()],
@@ -152,7 +148,7 @@ async def change_proxy(proxy_id: int, body: ProxyIn, _: User = Depends(admin_use
 
 @router.delete("/proxies/{proxy_id}", status_code=204)
 async def drop_proxy(proxy_id: int, _: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
-    await s.execute(delete(Proxy).where(Proxy.id == proxy_id))
+    await outbound_journal.drop_proxy(s, proxy_id)
     await s.commit()
     outbound.changed()
 
@@ -188,7 +184,7 @@ async def service_proxy(service: str, body: ProxyChoice, _: User = Depends(admin
                         s: AsyncSession = Depends(get_session, scope="function")):
     if service not in outbound.SERVICE_NAMES:
         raise HTTPException(404, "Нет такого сервиса")
-    await s.execute(delete(ServiceProxy).where(ServiceProxy.service == service))
+    await outbound_journal.unbind(s, service)
     if body.proxy_id is not None:
         if await s.get(Proxy, body.proxy_id) is None:
             raise HTTPException(404, "Прокси не найден")
@@ -229,19 +225,9 @@ class OutboundSummaryOut(Schema):
     purposes: list[OutboundSummaryRow]
 
 
-async def _grouped(s: AsyncSession, column: str, since: datetime, limit: int) -> list[OutboundSummaryRow]:
-    rows = (await s.execute(text(f"""
-        SELECT COALESCE({column}::text, '') AS key, count(*) AS n,
-               count(*) FILTER (WHERE error IS NOT NULL OR status >= 400) AS errors,
-               count(*) FILTER (WHERE status = 429) AS limited,
-               COALESCE(avg(elapsed_ms), 0)::int AS avg_ms,
-               COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY elapsed_ms), 0)::int AS p95_ms,
-               max(started_at) AS last_at
-        FROM outbound_requests WHERE started_at >= :since
-        GROUP BY 1 ORDER BY n DESC LIMIT :limit
-    """), {"since": since, "limit": limit})).all()  # `column` is one of ours
+async def _grouped(s: AsyncSession, column: Literal["service", "proxy_id", "purpose"], since: datetime, limit: int) -> list[OutboundSummaryRow]:
     return [OutboundSummaryRow(key=r.key, requests=r.n, errors=r.errors, limited=r.limited, avg_ms=r.avg_ms, p95_ms=r.p95_ms,
-                       last_at=r.last_at) for r in rows]
+                               last_at=r.last_at) for r in await outbound_journal.grouped(s, column, since, limit)]
 
 
 @router.get("/outbound/summary", response_model=OutboundSummaryOut)
@@ -285,24 +271,7 @@ async def requests_list(
     _: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function"),
 ):
     await outbound.flush()
-    q = select(OutboundRequest)
-    if service:
-        q = q.where(OutboundRequest.service == service)
-    if outcome == "ok":
-        q = q.where(OutboundRequest.error.is_(None), func.coalesce(OutboundRequest.status, 0) < 400)
-    elif outcome == "error":
-        q = q.where((OutboundRequest.error.is_not(None)) | (OutboundRequest.status >= 400))
-    elif outcome == "limited":
-        q = q.where(OutboundRequest.status == 429)
-    if proxy_id is not None:
-        # 0: the ones made direct
-        q = q.where(OutboundRequest.proxy_id == proxy_id) if proxy_id else q.where(OutboundRequest.proxy_id.is_(None))
-    if connection_id is not None:
-        q = q.where(OutboundRequest.connection_id == connection_id)
-    if purpose:
-        q = q.where(OutboundRequest.purpose == purpose)
-    if before is not None:
-        q = q.where(OutboundRequest.id < before)
-    rows = list(await s.scalars(q.order_by(OutboundRequest.id.desc()).limit(limit + 1)))
+    rows = await outbound_journal.requests(s, service=service, outcome=outcome, proxy_id=proxy_id,
+                                           connection_id=connection_id, purpose=purpose, before=before, limit=limit + 1)
     return RequestsOut(items=[OutboundRequestOut.model_validate(r, from_attributes=True) for r in rows[:limit]],
                        more=len(rows) > limit)

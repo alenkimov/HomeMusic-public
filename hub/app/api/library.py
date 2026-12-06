@@ -11,7 +11,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field, StringConstraints
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.common import OkOut
@@ -36,15 +35,14 @@ from app.db import get_session
 from app.events import bus
 from app.jobs.queue import notify
 from app.jobs.scan_schedule import enqueue_scan
-from app.library import access, album_names, album_splits, artists, editor, edits, tagger
+from app.library import access, album_names, album_splits, albums, artists, editor, edits, tagger
 from app.library.artwork import album_cover_url
 from app.library.files import mains
 from app.library.importer import album_reldir, get_or_create_album, has_cover
 from app.library.layout import library_abs, lock_library
 from app.library.schemas import SplitAlbumsOut
 from app.models.accounts import User
-from app.models.catalog import CatalogRelease, CatalogReleaseRef
-from app.models.library import Album, AlbumName, Track, TrackFile
+from app.models.library import Album, Track, TrackFile
 from app.schema import Schema
 
 router = APIRouter(tags=["library"])
@@ -63,10 +61,7 @@ def track_out(t: Track, f: TrackFile | None) -> LibTrackOut:
 
 async def album_out(s: AsyncSession, a: Album, user: User, *, with_tracks: bool = False) -> LibAlbumOut:
     """The album as `user` sees it among their files: their own tracks of it (an admin: all)."""
-    tracks = (
-        await s.execute(select(Track).where(Track.album_id == a.id, access.tracks_of(user))
-                        .order_by(Track.disc_no, Track.track_no, Track.id))
-    ).scalars().all()
+    tracks = await albums.tracks_seen(s, user, a)
     files = await mains(s, [t.id for t in tracks]) if with_tracks else {}
     return LibAlbumOut(
         id=a.id, uid=a.uid, title=a.title, album_artist=a.album_artist, year=a.year, release_type=a.release_type,
@@ -102,18 +97,8 @@ async def _after_edit(s: AsyncSession, user: User, album_id: int | None) -> None
 @router.get("/api/library/albums", response_model=list[LibAlbumOut])
 async def list_albums(q: str | None = None, offset: int = 0, limit: int = Query(50, le=200),
                       user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    rows = (await s.execute(select(Album).where(access.albums_of(user)).order_by(Album.updated_at.desc()))).scalars().all()
-    if q:
-        titles = await album_names.listed(s)
-        words = artists.fold(q).split()
-        rows = [a for a in rows if all(w in artists.fold(" ".join(
-            [a.album_artist, a.title, *(row.name for row in titles.get(a.id, []))]
-        )) for w in words)]
-    rows = rows[offset: offset + limit]
-    counts = dict((await s.execute(
-        select(Track.album_id, func.count(Track.id)).where(Track.album_id.in_([a.id for a in rows]), access.tracks_of(user))
-        .group_by(Track.album_id)
-    )).all())
+    rows = await albums.found(s, user, q, offset=offset, limit=limit)
+    counts = await albums.tracks_counted(s, user, rows)
     return [
         LibAlbumOut(id=a.id, uid=a.uid, title=a.title, album_artist=a.album_artist, year=a.year,
                     release_type=a.release_type, genre=a.genre, deezer_album_id=a.deezer_album_id,
@@ -223,13 +208,8 @@ async def _of_catalog(s: AsyncSession, local: Album | None, release: CatalogAlbu
     is given as a «release» too when opened by its address (`lib:…`): what it is, its album tells."""
     if (release is not None and not release.ref.startswith("lib:")) or local is None:
         return True
-
-    # a catalog's id, a catalog's record of the release the registry ties to it (the registry keeps one of an album
-    # of one's own too, with no record), or a name a catalog gave it
-    return local.deezer_album_id is not None or bool(await s.scalar(
-        select(CatalogReleaseRef.ref).join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
-        .where(CatalogRelease.album_id == local.id).limit(1))) or bool(await s.scalar(
-        select(AlbumName.id).where(AlbumName.album_id == local.id, AlbumName.source == "catalog").limit(1)))
+    # a catalog's id, a catalog's record of the release the registry ties to it, or a name a catalog gave it
+    return local.deezer_album_id is not None or await albums.named_by_catalog(s, local)
 
 
 async def _ensure_album_edit(
@@ -320,7 +300,7 @@ async def _own_album(s: AsyncSession, user: User, album_id: int) -> Album:
 async def _album_artists_out(s: AsyncSession, a: Album) -> AlbumArtistsOut:
     theirs = await edits.artists_of_album(s, a)
     ids = [x.id for x in theirs]
-    tracks = (await s.execute(select(Track).where(Track.album_id == a.id))).scalars().all()
+    tracks = await albums.tracks_of(s, a)
     same = 0
     for t in tracks:
         same += [x.id for x in (await edits.artists_of_track(s, t))[0]] == ids
@@ -366,7 +346,7 @@ async def _cover_bytes(s: AsyncSession, a: Album | None) -> bytes | None:
     p = library_abs(album_reldir(a)) / "cover.jpg"
     if p.is_file():
         return await asyncio.to_thread(p.read_bytes)
-    t = (await s.execute(select(Track).where(Track.album_id == a.id, Track.path.is_not(None)).limit(1))).scalar_one_or_none()
+    t = await albums.first_with_file(s, a)
     f = library_abs(t.path) if t is not None else None
     return await asyncio.to_thread(tagger.read_cover, f) if f is not None and f.is_file() else None
 

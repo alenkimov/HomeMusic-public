@@ -1,0 +1,56 @@
+"""The library's albums as a listener finds them: the ones among the files they look after, by words of their
+names (other names and spellings too), with their tracks."""
+
+from __future__ import annotations
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.library import access, album_names, artists
+from app.models.accounts import User
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
+from app.models.library import Album, AlbumName, Track
+
+
+async def found(s: AsyncSession, user: User, q: str | None, *, offset: int, limit: int) -> list[Album]:
+    """The user's albums, the latest changed first; `q`: those whose artist, title or another name has every word
+    of it, Cyrillic and Latin read as one (`artists.fold`)."""
+    rows = (await s.execute(select(Album).where(access.albums_of(user)).order_by(Album.updated_at.desc()))).scalars().all()
+    if q:
+        titles = await album_names.listed(s)
+        words = artists.fold(q).split()
+        rows = [a for a in rows if all(w in artists.fold(" ".join(
+            [a.album_artist, a.title, *(row.name for row in titles.get(a.id, []))]
+        )) for w in words)]
+    return list(rows[offset: offset + limit])
+
+
+async def tracks_counted(s: AsyncSession, user: User, rows: list[Album]) -> dict[int, int]:
+    """How many tracks of each album the user looks after."""
+    return dict((await s.execute(
+        select(Track.album_id, func.count(Track.id)).where(Track.album_id.in_([a.id for a in rows]), access.tracks_of(user))
+        .group_by(Track.album_id)
+    )).all())
+
+
+async def tracks_seen(s: AsyncSession, user: User, a: Album) -> list[Track]:
+    """The album's tracks the user looks after (an admin: all), in order."""
+    return list((await s.execute(select(Track).where(Track.album_id == a.id, access.tracks_of(user))
+                                 .order_by(Track.disc_no, Track.track_no, Track.id))).scalars())
+
+
+async def tracks_of(s: AsyncSession, a: Album) -> list[Track]:
+    return list((await s.execute(select(Track).where(Track.album_id == a.id))).scalars())
+
+
+async def first_with_file(s: AsyncSession, a: Album) -> Track | None:
+    return (await s.execute(select(Track).where(Track.album_id == a.id, Track.path.is_not(None)).limit(1))).scalar_one_or_none()
+
+
+async def named_by_catalog(s: AsyncSession, a: Album) -> bool:
+    """A catalog's record of the release the registry ties to the album (it keeps one of an album of one's own too,
+    with no record), or a name a catalog gave it."""
+    return bool(await s.scalar(
+        select(CatalogReleaseRef.ref).join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
+        .where(CatalogRelease.album_id == a.id).limit(1))) or bool(await s.scalar(
+        select(AlbumName.id).where(AlbumName.album_id == a.id, AlbumName.source == "catalog").limit(1)))
