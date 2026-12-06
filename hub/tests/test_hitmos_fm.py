@@ -91,7 +91,7 @@ async def test_search_and_fetch(provider, tmp_path):
 
 @respx.mock
 async def test_manual_link_uses_the_providers_song_details(provider, monkeypatch):
-    from app.api.downloads import candidate_from_url
+    from app.providers.page_links import candidate_from_url
     from app.services import svc
 
     monkeypatch.setattr(svc, "providers", {"hitmos_fm": provider})

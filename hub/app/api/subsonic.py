@@ -39,15 +39,15 @@ from sqlalchemy import select
 from starlette.background import BackgroundTask
 
 from app import guard, listen, playlists
-from app.api.downloads import create_batch
-from app.api.schemas.downloads import DownloadIn
 from app.catalog import artist_page, lookup, release_records
 from app.catalog.identity import same_recording
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
 from app.imports import core
+from app.jobs.download_requests import create_batch
 from app.jobs.queue import notify
+from app.jobs.schemas import DownloadIn
 from app.library.owned import annotate_albums, annotate_tracks
 from app.listen import state
 from app.models.accounts import ND_USERNAME_KEY, User, nd_username_key

@@ -5,9 +5,9 @@ import pytest
 from sqlalchemy import select
 
 from app import db, playlists
-from app.api.downloads import create_batch
-from app.api.schemas.downloads import DownloadIn, DownloadTrackIn
 from app.jobs.download_items import update_item
+from app.jobs.download_requests import create_batch
+from app.jobs.schemas import DownloadIn, DownloadTrackIn
 from app.matching.normalize import fingerprint
 from app.models.accounts import User
 from app.models.downloads import DownloadItem

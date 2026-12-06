@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from app import listen
-from app.api.downloads import candidate_from_url
 from app.api.quality import _cover
 from app.api.schemas.common import OkOut
 from app.auth import current_user
@@ -45,6 +44,7 @@ from app.listen import ahead, copies, state
 from app.models.accounts import User
 from app.models.library import Track
 from app.providers.base import Candidate, TrackQuery, file_ref
+from app.providers.page_links import candidate_from_url
 from app.schema import Schema
 from app.services import svc
 

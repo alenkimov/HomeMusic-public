@@ -72,6 +72,18 @@ async def create_invite(s: AsyncSession, admin: User, note: str, days: int | Non
     return inv
 
 
+async def recent_invites(s: AsyncSession) -> list[Invite]:
+    # used and expired codes stay in the list for a month, then only the user list remembers the invite
+    since = utcnow() - timedelta(days=30)
+    return list((await s.execute(select(Invite).where((Invite.used_at.is_(None) & (Invite.expires_at >= since))
+                                                      | (Invite.used_at >= since))
+                                 .order_by(Invite.id.desc()))).scalars())
+
+
+async def delete_invite(s: AsyncSession, inv: Invite) -> None:
+    await s.execute(delete(Invite).where(Invite.id == inv.id))
+
+
 def _check_rate() -> None:
     now = time.monotonic()
     while _failures and now - _failures[0] > _FAIL_WINDOW_S:

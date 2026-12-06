@@ -138,7 +138,7 @@ async def update_item(item_id: int, **fields: Any) -> DownloadItem | None:
         if item is None:
             return None
         if "query_json" in fields:
-            # an explicit download may have joined this item meanwhile (`api.downloads.join_active`): the job's
+            # an explicit download may have joined this item meanwhile (`download_requests.join_active`): the job's
             # copy of query_json predates it
             cur = item.query_json or {}
             fields["query_json"] = {**fields["query_json"], **{k: cur[k] for k in USER_FLAGS if k in cur}}
