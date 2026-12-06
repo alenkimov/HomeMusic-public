@@ -274,3 +274,8 @@ async def all_users(s: AsyncSession) -> list[User]:
 async def by_username(s: AsyncSession, name: str) -> User | None:
     """The account a sign-in names (the name as Navidrome compares it)."""
     return (await s.execute(select(User).where(ND_USERNAME_KEY == nd_username_key(name)))).scalar_one_or_none()
+
+
+async def first_admin(s: AsyncSession) -> User | None:
+    """The admin who came first: whose hands what is done from outside (the diag endpoints) is done by."""
+    return (await s.execute(select(User).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()

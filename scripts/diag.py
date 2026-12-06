@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Looking into a running Hub from outside (its `/api/diag` endpoints, `hub/app/api/diag.py`).
+"""Looking into a running Hub from outside (its `/api/diag` endpoints, `hub/app/api/diag.py`; the reports are made
+in `hub/app/diag.py`).
 
 The address and the token are read from `.env.dev` at the root of the repository (or the environment):
 `DIAG_URL` — the Hub's public address (https://…), `DIAG_TOKEN` — the server's `DIAG_TOKEN`. Neither is printed.
