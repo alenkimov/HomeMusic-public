@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSS
 import { createPortal } from 'react-dom';
 import { useDesktop } from '../lib/desktop';
 import { imageUrl } from '../lib/img';
+import { useKeptImage } from '../lib/deviceFiles';
 import { goBack } from '../lib/router';
 import { downloadStatusLabel, percent } from '../lib/format';
 import { useBackDismiss } from '../lib/backDismiss';
@@ -321,7 +322,8 @@ export function Cover({
   className?: string;
   icon?: IconName;
 }) {
-  src = imageUrl(src);
+  const kept = useKeptImage(src); // a cover kept on the device shows from its file, with the network and without
+  src = kept === src ? imageUrl(src) : kept;
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   const style = size ? { width: size, height: size } : undefined;

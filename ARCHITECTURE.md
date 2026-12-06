@@ -108,10 +108,15 @@ audio is sent by **Caddy**, not by Python: the Hub checks who asks and answers w
 seek asks for. A browser that does not play a file's format gets a copy (`light.py`): Safari gets Opus put into MP4
 as it is (iOS 17+), else AAC — Safari is never trusted with Ogg.
 
-On the device (`web/src/lib/offline.ts`, `heard.ts`, `public/sw.js`): lists kept for offline (`hm-audio-v1`, kept
-up to date by themselves, as subscriptions) and what was heard lately (`hm-heard-v1`, LRU within a size the user
-sets). The service worker answers the stream address from them; a copy of another file than the track's now
-(`file_uid`), or in a format this browser does not play, is fetched anew.
+On the device: lists kept for offline (`web/src/lib/offline.ts`, kept up to date by themselves, as subscriptions)
+are files of the site's own file system (OPFS, `lib/deviceFiles.ts`, written in a worker, `public/file-writer.js`):
+a track's light copy and its cover, written down in IndexedDB with what the Hub said of the file. The player plays
+a kept track from its file (an object URL), a page shows a kept cover from its file; each kept track is checked
+against its file as the app opens, and one gone is fetched again. Not iOS's cache of a site (`caches`): with
+thousands of tracks it failed to list them and to read the entries it had let go of. What was heard lately
+(`hm-heard-v1`, `heard.ts`, LRU within a size the user sets) stays in the cache, answered by the service worker
+(`public/sw.js`). A copy of another file than the track's now (`file_uid`), or in a format this browser does not
+play, is fetched anew.
 
 The player prepares a selected track while the current one plays and switches the audio and queue together. See [ADR 0003](docs/adr/0003-prepare-playback-before-switching-tracks.md).
 

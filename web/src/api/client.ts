@@ -1,4 +1,4 @@
-import type { ListenTrack } from '../lib/listen';
+import type { ListenTrack } from '../lib/listenTrack';
 import type { RemoteQueueEntry } from '../lib/manualQueue';
 import { formats, type Formats } from '../lib/formats';
 import type { LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators, LyricsVariant } from '../lib/lyrics';

@@ -1,5 +1,5 @@
 import { api, errorMessage } from '../api/client';
-import type { ListenTrack } from './listen';
+import type { ListenTrack } from './listenTrack';
 import { loadManualQueue, saveManualQueue } from './listenStore';
 import { flushOutbox, keep, onChange, onSettled, queueSourceKey, waiting } from './outbox';
 import { newEventId } from './plays';

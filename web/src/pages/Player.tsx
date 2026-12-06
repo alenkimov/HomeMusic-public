@@ -22,20 +22,8 @@ import { lyricsAsked, queueAsked } from '../lib/playerQueue';
 import { useSeek } from '../lib/seek';
 import { SeekLine } from '../components/SeekLine';
 import { listenTopPull } from '../lib/topPull';
-import { isUpload,
-  cycleRepeat,
-  cycleShuffle,
-  downloadRef,
-  hasNext,
-  hasPrev,
-  next,
-  prev,
-  toggle,
-  useListen,
-  type ListenTrack,
-  artistTo,
-  creditedOf,
-} from '../lib/listen';
+import { cycleRepeat, cycleShuffle, downloadRef, hasNext, hasPrev, next, prev, toggle, useListen } from '../lib/listen';
+import { isUpload, type ListenTrack, artistTo, creditedOf } from '../lib/listenTrack';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { Link, albumPath, enc, goBack } from '../lib/router';
 import type { ListenOut } from '../api/types';

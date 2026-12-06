@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { manualQueueKey, unqueue, useListen, type ListenTrack } from '../lib/listen';
+import { manualQueueKey, unqueue, useListen } from '../lib/listen';
+import { type ListenTrack } from '../lib/listenTrack';
 import { addToQueue } from '../lib/manualQueue';
 import { IconButton, cx } from './ui';
 

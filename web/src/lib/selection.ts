@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { ListenTrack } from './listen';
+import type { ListenTrack } from './listenTrack';
 
 /** Tracks picked in a list to act on together (`components/SelectionBar.tsx`: ♥, playlists, queue, share). On a
  * computer a click on a row's number picks it and a drag from the number down or up picks the rows passed; Ctrl+click

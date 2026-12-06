@@ -1,6 +1,6 @@
 import { ApiError, api } from '../api/client';
 import type { DislikeIn, StarIn } from '../api/types';
-import type { ListenTrack } from './listen';
+import type { ListenTrack } from './listenTrack';
 import { listeningAccount } from './plays';
 import { hubReachable, onHubBack } from './reach';
 import { toast } from './ui';

@@ -13,7 +13,8 @@ import { Empty, ErrorState, IconButton, Segmented, SkeletonRows, Spinner, cx } f
 import { useDesktop } from '../lib/desktop';
 import { fmtDuration, fmtLength, tracksWord } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
-import { listen, useListen, type ListenTrack } from '../lib/listen';
+import { listen, useListen } from '../lib/listen';
+import { type ListenTrack } from '../lib/listenTrack';
 import { Link } from '../lib/router';
 import { tagKey } from '../lib/tags';
 import { attempt, toast } from '../lib/ui';

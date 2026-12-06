@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { tracksWord } from '../lib/format';
-import { getListenState, isUpload, moveInQueue, moveManualQueue, playManualQueueAt, playQueueAt, removeFromQueue, useListen, type ListenTrack } from '../lib/listen';
+import { getListenState, moveInQueue, moveManualQueue, playManualQueueAt, playQueueAt, removeFromQueue, useListen } from '../lib/listen';
+import { isUpload, type ListenTrack } from '../lib/listenTrack';
 import { removeManualQueue } from '../lib/manualQueue';
 import { useHubReachable } from '../lib/reach';
 import { trackMenuAt } from '../lib/trackMenu';

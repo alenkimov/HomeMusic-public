@@ -1,5 +1,5 @@
 import type { ListenOut } from '../api/types';
-import { artistTo, creditedOf, type ListenTrack } from '../lib/listen';
+import { artistTo, creditedOf, type ListenTrack } from '../lib/listenTrack';
 import { Link, albumPath } from '../lib/router';
 import type { VersionIdentity } from '../lib/versionLabels';
 import { Icon } from './Icon';

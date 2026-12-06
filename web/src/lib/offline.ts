@@ -1,22 +1,25 @@
 import { useSyncExternalStore } from 'react';
 import { api, listenStreamUrl } from '../api/client';
 import type { ListenOut, TrackOut } from '../api/types';
-import { AS_IT_IS, cantPlayType } from './formats';
+import { cantPlayType } from './formats';
 import { hubEvents } from './events';
 import { needsTrackFile } from './findFile';
-import type { ListenTrack } from './listen';
+import type { ListenTrack } from './listenTrack';
 import { hubFetch, hubReachable, onHubBack } from './reach';
 import { translatePrefs, type LyricsOut, type LyricsTranslation } from './lyrics';
 import { startupFacts } from './startup';
 import { setDeviceLyrics } from './trackLyrics';
+import { filesSupported, holdImage, readFile, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
+import { dropOldCache, moveFromCache } from './offlineCache';
+import { imageUrl } from './img';
 
 /** «Офлайн»: lists kept on the device — a playlist, «Любимое», a list of «Для вас» — so they play without the network.
  *
  * A list kept is written down here (IndexedDB: the list and each of its tracks, with what the Hub said of its file),
- * and the audio of its tracks is fetched one after another into the browser's cache (`hm-audio-v1`), under the very
- * address the player asks for. The service worker (`public/sw.js`) answers that address from the cache, so the
- * player plays a kept track without knowing it is kept — with the network and without. The lists and covers a page
- * reads are kept by the service worker as well, so the pages open offline.
+ * and the audio of its tracks is fetched one after another into files of the device (`lib/deviceFiles.ts`), a track's
+ * cover with it. The player plays a kept track from its file (`keptAudioUrl`) — with the network and without; a page
+ * shows a kept cover from its file. The lists a page reads are kept by the service worker, so the pages open offline.
+ * What was kept before in the browser's cache (`hm-audio-v1`) is moved into files once (`moveFromCache`).
  *
  * A kept list is kept up to date by itself (`syncKept`), as a subscription: when the app opens, when the library
  * changes (a ♥, a track added to a playlist or taken out of it), when the Hub is back and when the app is looked at
@@ -48,8 +51,10 @@ interface KeptTrack {
   track: TrackOut;
   size: number;
   at: number;
-  /** the copy's `Content-Type` (missing in what was kept before it was written down: read from the cache once) */
+  /** the copy's `Content-Type` */
   type?: string;
+  /** its cover is kept as well (`keepCover`) */
+  covered?: boolean;
   /** its text was asked for (`keepText`) */
   texted?: boolean;
   /** the text itself, kept with the track: shown at once, the Hub asked only to bring it up to date
@@ -67,13 +72,10 @@ interface KeptList {
 }
 
 const DB = 'homemusic-offline';
-const AUDIO = 'hm-audio-v1';
 const PARALLEL = 2;
 const CHECKED_AT_ONCE = 32; // kept tracks looked up in the cache together (`reconcile`)
 
-export const offlineSupported = (): boolean => typeof caches !== 'undefined' && typeof indexedDB !== 'undefined' && 'serviceWorker' in navigator && window.isSecureContext;
-// the key is the address without `cant` (as `public/sw.js` looks it up); the bytes are what this browser plays
-const audioKey = (ref: string) => new URL(listenStreamUrl(ref, AS_IT_IS), window.location.origin).href;
+export const offlineSupported = (): boolean => typeof indexedDB !== 'undefined' && filesSupported() && 'serviceWorker' in navigator && window.isSecureContext;
 
 /** The key a track is kept under: the Hub's track (`lib:<id>`) — it stays when the list's `ref` of it changes — else
  * its ref (a catalog's record, an upload, a file of the device). The Hub plays `lib:<id>` as its main file. */
@@ -84,6 +86,7 @@ function keptKey(t: { ref: string; library_track_id?: number | null }): string {
 // --- state --------------------------------------------------------------------------------------------------
 
 const tracks = new Map<string, KeptTrack>();
+const audioUrls = new Map<string, string>(); // a kept track's key -> its file, as the player plays it (an object URL)
 const byRef = new Map<string, string>(); // a list's ref of a kept track -> its key: a row knows a track by its ref
 
 function hold(kept: KeptTrack) {
@@ -95,6 +98,9 @@ function hold(kept: KeptTrack) {
 }
 
 function release(key: string) {
+  const url = audioUrls.get(key);
+  if (url) URL.revokeObjectURL(url);
+  audioUrls.delete(key);
   const had = tracks.get(key);
   if (had && byRef.get(had.track.ref) === key) byRef.delete(had.track.ref);
   tracks.delete(key);
@@ -155,46 +161,61 @@ async function tx<T>(store: 'tracks' | 'lists', mode: IDBTransactionMode, run: (
   }
 }
 
-/** Reads what is kept (once), and goes on with what was not fetched to the end. */
+/** Reads what is kept (once), and goes on with what was not fetched to the end. What the device has of it is checked
+ * after, apart (`settle`): the lists show at once. */
 export function initOffline(): Promise<void> {
   if (!offlineSupported()) return Promise.resolve();
   ready ??= (async () => {
-    let step = 'read';
     try {
       for (const t of ((await tx<KeptTrack[]>('tracks', 'readonly', (s) => s.getAll())) ?? [])) hold(t);
       for (const l of ((await tx<KeptList[]>('lists', 'readonly', (s) => s.getAll())) ?? [])) lists.set(l.key, l);
-      step = 'rekey';
-      await rekey();
-      step = 'reconcile';
-      await reconcile();
     } catch (e) {
-      console.warn(`offline: what is kept could not be read (${step})`, e);
-      startupFacts({ offline_failed: `${step}: ${e instanceof Error ? `${e.name} ${e.message}` : String(e)}`.slice(0, 200) });
+      console.warn('offline: what is kept could not be read', e);
+      startupFacts({ offline_failed: `read: ${e instanceof Error ? `${e.name} ${e.message}` : String(e)}`.slice(0, 200) });
     }
     emit();
-    void refetchUnplayable();
+    void settle();
   })();
   return ready;
 }
 
+let settled: Promise<void> | null = null;
+/** As the app opens: the browser asked not to clear what is kept when the device runs short (asked each time — iOS
+ * decides by how the app is used); what the browser's cache held moved into files; then each kept track checked
+ * against its file. A step that fails is told, and the next goes on. */
+function settle(): Promise<void> {
+  settled ??= (async () => {
+    const persisted = await navigator.storage?.persist?.().catch(() => undefined);
+    if (persisted !== undefined) startupFacts({ offline_persisted: persisted });
+    for (const [step, run] of [['rekey', rekey], ['move', moveOld], ['reconcile', reconcile]] as const) {
+      try {
+        await run();
+      } catch (e) {
+        console.warn(`offline: ${step} failed`, e);
+        startupFacts({ offline_failed: `${step}: ${e instanceof Error ? `${e.name} ${e.message}` : String(e)}`.slice(0, 200) });
+      }
+    }
+    void refetchUnplayable();
+  })();
+  return settled;
+}
+
 /** What was kept under a list's ref before the tracks were kept by their keys (`keptKey`): moved under its key, its
- * audio with it, and the lists say the key — nothing is fetched again. A second copy of one track (two refs of it
- * kept apart) leaves. */
+ * file with it — not fetched again. A second copy of one track (two refs of it kept apart) leaves. */
 async function rekey() {
   const moved = new Map<string, string>(); // the old key -> the new one
-  const cache = await caches.open(AUDIO);
   for (const kept of [...tracks.values()]) {
     const key = keptKey(kept.track);
     if (key === kept.ref) continue;
     moved.set(kept.ref, key);
-    const audio = await cache.match(audioKey(kept.ref));
-    if (!tracks.has(key) && audio) {
-      await cache.put(audioKey(key), audio);
+    const file = await readFile('audio', kept.ref);
+    if (!tracks.has(key) && file) {
+      await writeFile('audio', key, file);
       const now = { ...kept, ref: key };
       await tx('tracks', 'readwrite', (s) => s.put(now));
       hold(now);
     }
-    await cache.delete(audioKey(kept.ref));
+    await removeFile('audio', kept.ref);
     await tx('tracks', 'readwrite', (s) => s.delete(kept.ref));
     if (tracks.get(kept.ref) === kept) release(kept.ref);
   }
@@ -208,18 +229,22 @@ async function rekey() {
   }
 }
 
+/** What the browser's cache held before the tracks were files, moved into files (`lib/offlineCache.ts`). */
+async function moveOld() {
+  const done = await moveFromCache([...tracks.values()], async (ref, size) => {
+    const kept = tracks.get(ref);
+    if (!kept) return;
+    kept.size = size;
+    await tx('tracks', 'readwrite', (s) => s.put(kept));
+  });
+  if (done) startupFacts({ offline_moved: done.moved, offline_broken: done.broken });
+}
+
 /** Copies in a format this browser does not play are fetched anew. What was kept without its type said, its type
  * is read from the cache and written down (once). */
 async function refetchUnplayable() {
   try {
-    const cache = await caches.open(AUDIO);
     for (const kept of [...tracks.values()]) {
-      if (kept.type === undefined) {
-        const hit = await cache.match(audioKey(kept.ref));
-        if (!hit) continue;
-        kept.type = hit.headers.get('content-type') || 'audio/mpeg';
-        await tx('tracks', 'readwrite', (s) => s.put(kept));
-      }
       if (!cantPlayType(kept.type)) continue;
       stale.add(kept.ref);
       if (!wanted.has(kept.ref)) wanted.set(kept.ref, kept.track);
@@ -263,7 +288,6 @@ setDeviceLyrics(keptLyrics, keptTranslation);
 
 let full = false; // the browser said there is no more room (`QuotaExceededError`)
 let lost = 0; // kept tracks whose audio the browser no longer had (`reconcile`), since the app opened
-const isFull = (e: unknown) => e instanceof DOMException && (e.name === 'QuotaExceededError' || e.code === 22);
 
 /** What the list of kept tracks says against what the browser has: a browser may clear a site's caches by itself
  * (iOS, when they grow large), the list staying. A track whose audio is gone is kept no more — it is fetched again
@@ -271,15 +295,18 @@ const isFull = (e: unknown) => e instanceof DOMException && (e.name === 'QuotaEx
  * looked at again after a while. */
 async function reconcile() {
   const started = performance.now();
-  // each track looked up by its own key: the whole list of the cache (`keys()`) fails on iOS once it holds thousands
-  // of tracks («TypeError: Internal error»), while one is found at once
-  const cache = await caches.open(AUDIO);
   const all = [...tracks.values()];
   const gone: KeptTrack[] = [];
   for (let i = 0; i < all.length; i += CHECKED_AT_ONCE) {
     const part = all.slice(i, i + CHECKED_AT_ONCE);
-    const found = await Promise.all(part.map((k) => cache.match(audioKey(k.ref))));
-    part.forEach((k, j) => { if (!found[j]) gone.push(k); });
+    const files = await Promise.all(part.map((k) => readFile('audio', k.ref)));
+    part.forEach((k, j) => {
+      const file = files[j];
+      // a file cut short (the app closed as it was written) is no copy either
+      if (!file || file.size !== k.size) gone.push(k);
+      else if (!audioUrls.has(k.ref)) audioUrls.set(k.ref, URL.createObjectURL(file.slice(0, file.size, k.type || 'audio/mpeg')));
+    });
+    await Promise.all(part.filter((k) => k.covered).map((k) => showCover(k)));
   }
   for (const kept of gone) {
     if (!wanted.has(kept.ref)) wanted.set(kept.ref, kept.track);
@@ -294,15 +321,73 @@ async function reconcile() {
     ...(room?.usage != null ? { offline_usage_mb: Math.round(room.usage / 2 ** 20) } : {}),
     ...(room?.quota != null ? { offline_quota_mb: Math.round(room.quota / 2 ** 20) } : {}),
   });
+  emit();
   if (gone.length) {
-    console.warn(`offline: ${gone.length} kept tracks had no audio on the device any more: fetched again`);
-    emit();
+    console.warn(`offline: ${gone.length} kept tracks had no file on the device any more: fetched again`);
     pump();
   }
 }
 
-/** A kept track whose copy the service worker did not find as it was played (`public/sw.js`): the device has it no
- * more — kept no more, fetched again. What `reconcile` finds as the app opens, found as it is played. */
+/** The file a kept track plays from (an object URL), once the device has been read for it (`reconcile`); a track
+ * not read yet: `openKept`. */
+export const keptAudioUrl = (key: string): string | undefined => audioUrls.get(key);
+
+/** A kept track's file opened now: its URL, or null — the device has it no more (kept no more, fetched again). */
+export async function openKept(key: string): Promise<string | null> {
+  const had = audioUrls.get(key);
+  if (had) return had;
+  const kept = tracks.get(key);
+  if (!kept) return null;
+  const file = await readFile('audio', key);
+  if (!file || file.size !== kept.size) {
+    await lose(key);
+    return null;
+  }
+  const url = URL.createObjectURL(file.slice(0, file.size, kept.type || 'audio/mpeg'));
+  audioUrls.set(key, url);
+  return url;
+}
+
+/** A kept track's cover, from its file. */
+async function showCover(kept: KeptTrack) {
+  const url = kept.track.cover_small_url ?? kept.track.cover_url;
+  if (!url) return;
+  const file = await readFile('covers', url);
+  if (file) holdImage(url, file, [kept.track.cover_url]);
+  else kept.covered = false; // asked again by the next `keepCovers`
+}
+
+/** A kept track's cover kept with it, as small as the lists show it (the player shows it too when the Hub cannot be
+ * reached); a cover several tracks share, once. */
+async function keepCover(kept: KeptTrack): Promise<void> {
+  const url = kept.track.cover_small_url ?? kept.track.cover_url;
+  if (!url) return;
+  if (!(await readFile('covers', url))) {
+    const res = await hubFetch(imageUrl(url), { credentials: 'include' });
+    if (!res.ok) throw new Error(`обложка: ${res.status}`);
+    await writeFile('covers', url, await res.blob());
+  }
+  if (tracks.get(kept.ref) !== kept) return;
+  kept.covered = true;
+  await tx('tracks', 'readwrite', (s) => s.put(kept));
+  await showCover(kept);
+}
+
+/** Covers of the tracks kept before covers were kept with them, a few at a time. */
+async function keepCovers(): Promise<void> {
+  for (const kept of tracks.values()) {
+    if (kept.covered || !hubReachable()) continue;
+    try {
+      await keepCover(kept);
+    } catch (e) {
+      console.info('offline: a kept track\'s cover was not kept', kept.ref, e);
+    }
+  }
+}
+
+/** A kept track whose file was not found, or did not play: the device has it no more — kept no more, fetched again.
+ * What `reconcile` finds as the app opens, found as it is played. */
+export const dropKept = (key: string): Promise<void> => lose(key);
 async function lose(key: string) {
   const kept = tracks.get(key);
   if (!kept) return;
@@ -314,9 +399,6 @@ async function lose(key: string) {
   pump();
   await tx('tracks', 'readwrite', (s) => s.delete(key));
 }
-if (typeof navigator !== 'undefined') navigator.serviceWorker?.addEventListener('message', (e: MessageEvent<{ type?: string; ref?: string }>) => {
-  if (e.data?.type === 'hm-audio-missing' && e.data.ref) void lose(e.data.ref);
-});
 
 let reconciledAt = Date.now();
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
@@ -382,19 +464,20 @@ async function fetchOne(ref: string): Promise<void> {
   if (!needed().has(ref)) return; // its list was let go meanwhile
   const type = res.headers.get('content-type') || 'audio/mpeg';
   const audioRef = res.headers.get('x-homemusic-audio-ref');
-  const headers = { 'content-type': type, 'content-length': String(blob.size), 'x-homemusic-audio-ref': audioRef ?? '' };
   try {
-    await (await caches.open(AUDIO)).put(audioKey(ref), new Response(blob, { headers }));
+    await writeFile('audio', ref, blob);
   } catch (e) {
-    if (isFull(e)) full = true; // the browser gives no more room: nothing more is fetched (`pump`), and it is said
+    if (roomRanOut(e)) full = true; // the browser gives no more room: nothing more is fetched (`pump`), and it is said
     throw e;
   }
   const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: blob.size, at: Date.now(), type };
   await tx('tracks', 'readwrite', (s) => s.put(kept));
+  const old = audioUrls.get(ref);
+  if (old) URL.revokeObjectURL(old);
+  audioUrls.set(ref, URL.createObjectURL(blob.slice(0, blob.size, type)));
   hold(kept);
   stale.delete(ref);
-  // its covers go through the service worker, which keeps them
-  for (const url of new Set([track.cover_small_url, track.cover_url])) if (url?.startsWith('/')) void hubFetch(url, { credentials: 'include' }).catch(() => undefined);
+  void keepCover(kept).catch((e: unknown) => console.info('offline: a kept track\'s cover was not kept', ref, e));
   void keepText(kept);
 }
 
@@ -508,13 +591,10 @@ export const keptRef = (t: Pick<ListenTrack, 'ref' | 'library_track_id'>): strin
 async function sweep() {
   const keep = needed();
   const gone = [...tracks.keys()].filter((r) => !keep.has(r));
-  if (gone.length) {
-    const cache = await caches.open(AUDIO);
-    for (const ref of gone) {
-      await cache.delete(audioKey(ref));
-      await tx('tracks', 'readwrite', (s) => s.delete(ref));
-      release(ref);
-    }
+  for (const ref of gone) {
+    await removeFile('audio', ref);
+    await tx('tracks', 'readwrite', (s) => s.delete(ref));
+    release(ref);
   }
   for (let i = waiting.length - 1; i >= 0; i--) if (!keep.has(waiting[i])) waiting.splice(i, 1);
   if (gone.length && full) {
@@ -565,6 +645,8 @@ export async function dropList(key: string) {
 /** Everything kept leaves the device (and what the pages read for this account: `forget` of the service worker). */
 export async function clearOffline() {
   lists.clear();
+  for (const url of audioUrls.values()) URL.revokeObjectURL(url);
+  audioUrls.clear();
   tracks.clear();
   byRef.clear();
   failed.clear();
@@ -573,7 +655,9 @@ export async function clearOffline() {
   try {
     await tx('lists', 'readwrite', (s) => s.clear());
     await tx('tracks', 'readwrite', (s) => s.clear());
-    await caches.delete(AUDIO);
+    await removeFolder('audio');
+    await removeFolder('covers');
+    await dropOldCache();
   } catch (e) {
     console.warn('offline: could not clear', e);
   }
@@ -695,6 +779,7 @@ export function syncKept(): Promise<void> {
       }
     }
     await keepTexts();
+    await keepCovers();
   })().finally(() => { syncing = null; });
   return syncing;
 }

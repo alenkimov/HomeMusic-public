@@ -14,7 +14,7 @@ let opened = null;
 const SHELL = `hm-shell-${BUILD_ID}`;
 const ASSETS = 'hm-assets-v1'; // hashed file names: safe to keep across builds
 // Kept across builds, and filled by the page (`src/lib/offline.ts`) as well as here:
-const AUDIO = 'hm-audio-v1'; // tracks kept for offline, by `/api/listen/stream?ref=<ref>`
+const AUDIO = 'hm-audio-v1'; // tracks kept for offline before they were files: left for the page to move (`src/lib/offline.ts`)
 const WAVE_AUDIO = 'hm-wave-audio-v1'; // separate from manually saved lists
 const HEARD = 'hm-heard-v1'; // tracks heard lately (`src/lib/heard.ts`): played from here when the page says so (`heard=1`)
 const API = 'hm-api-v1'; // the last answer of the Hub to what a page reads: shown when the Hub cannot be reached
@@ -84,7 +84,7 @@ self.addEventListener('fetch', (event) => {
   }
   if (req.method !== 'GET') return;
   if (url.pathname === '/api/listen/stream') {
-    event.respondWith(audio(req, url, event.clientId));
+    event.respondWith(audio(req, url));
     return;
   }
   if (url.pathname.startsWith('/api/')) {
@@ -174,10 +174,10 @@ async function staleWhileRevalidate(req, cacheName) {
   return hit || net;
 }
 
-/* A track kept for offline plays from this device, with or without the network; so does one heard lately, when the
-   page asks for it (`heard=1`: it knows the copy is still the track's file); any other goes to the Hub. A player
-   asks for a part of the file (`Range`): it gets that part (206), cut from the copy kept whole. */
-async function audio(req, url, clientId) {
+/* A track heard lately plays from this device when the page asks for it (`heard=1`: it knows the copy is still the
+   track's file), and a wave's reserve; any other goes to the Hub. (A track kept for offline the page plays from its
+   file.) A player asks for a part of the file (`Range`): it gets that part (206), cut from the copy kept whole. */
+async function audio(req, url) {
   // After a decode error the player needs the Hub's compatible stream, including for every Range request.
   if (url.searchParams.get('fresh') === '1' || req.headers.get('x-homemusic-prefetch') === '1') return fetch(req);
   const ref = url.searchParams.get('ref');
@@ -185,19 +185,15 @@ async function audio(req, url, clientId) {
   const valid = (res) => res && (!expectedAudio || res.headers.get('x-homemusic-audio-ref') === expectedAudio);
   const wave = url.searchParams.get('wave');
   const reserved = wave ? await caches.match(url.href, { cacheName: WAVE_AUDIO }) : null;
-  const kept = reserved || (ref ? await (await caches.open(AUDIO)).match(audioKey(ref)) : null);
+  // a track kept for offline the page plays from its file (`src/lib/deviceFiles.ts`), not by this address
+  const kept = reserved;
   const heard = !valid(kept) && ref && url.searchParams.get('heard') === '1'
     ? await (await caches.open(HEARD)).match(audioKey(ref)) : null;
   const found = valid(kept) ? kept : valid(heard) ? heard : null;
   // a copy in a format the page says it cannot play (`cant`: Ogg Opus kept on an iPhone before the Hub served it
   // otherwise) is not played: the Hub's answer is, in a format it plays
   const hit = found && !cantPlay(found, url) ? found : null;
-  if (!hit) {
-    // the page took it for kept (it asks a kept track by its key): the copy is not there — the browser cleared it, or
-    // it is of another file. Told, the page fetches it again and stops saying «on the device» of it.
-    if (ref && !kept && !reserved) void tellMissing(clientId, ref);
-    return fetch(req);
-  }
+  if (!hit) return fetch(req);
   const blob = await hit.blob();
   const size = blob.size;
   const type = hit.headers.get('content-type') || 'audio/mpeg';
@@ -211,11 +207,6 @@ async function audio(req, url, clientId) {
     status: 206,
     headers: { ...base, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) },
   });
-}
-
-async function tellMissing(clientId, ref) {
-  const client = clientId ? await self.clients.get(clientId) : null;
-  for (const c of client ? [client] : await self.clients.matchAll({ type: 'window' })) c.postMessage({ type: 'hm-audio-missing', ref });
 }
 
 function cantPlay(copy, url) {

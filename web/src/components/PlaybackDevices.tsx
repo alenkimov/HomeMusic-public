@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { isUpload, useListen } from '../lib/listen';
+import { useListen } from '../lib/listen';
+import { isUpload } from '../lib/listenTrack';
 import { OFFLINE_WAVE } from '../lib/offlineWave';
 import { answerPlaybackTransfer, transferPlayback, usePlaybackDevices } from '../lib/playbackDevices';
 import { Icon } from './Icon';

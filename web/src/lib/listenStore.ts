@@ -1,4 +1,4 @@
-import type { ListenTrack } from './listen';
+import type { ListenTrack } from './listenTrack';
 import type { RemoteQueueEntry } from './manualQueue';
 
 /** The page player's queue kept on the device for the next start (`lib/listen.ts`, `persistListening`). In

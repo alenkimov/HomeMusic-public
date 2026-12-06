@@ -2,19 +2,8 @@ import { titleWithVersion } from './versionLabels';
 import { useEffect, useSyncExternalStore } from 'react';
 import { ApiError, api, errorMessage } from '../api/client';
 import type { PlayEventIn, SmartOut, SmartRecOut } from '../api/types';
-import {
-  endSmart,
-  getListenState,
-  idOf,
-  insertAfterOwn,
-  markOwn,
-  next,
-  registerSmart,
-  removeFromQueue,
-  replaceUpcoming,
-  useSmartChosen,
-  type ListenTrack,
-} from './listen';
+import { endSmart, getListenState, idOf, insertAfterOwn, markOwn, next, registerSmart, removeFromQueue, replaceUpcoming, useSmartChosen } from './listen';
+import { type ListenTrack } from './listenTrack';
 import { onPlayEvent } from './plays';
 import { toggleLike } from './stars';
 import { toast, toastError } from './ui';

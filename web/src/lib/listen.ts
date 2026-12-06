@@ -2,12 +2,12 @@ import { useSyncExternalStore } from 'react';
 import { subscribeVersionLabels, titleWithVersion } from './versionLabels';
 import { imageUrl } from './img';
 import { ofHiddenArtist } from './dislikes';
-import { initOffline, keptInfo, keptPlays, keptRef } from './offline';
+import { dropKept, initOffline, keptAudioUrl, keptInfo, keptPlays, keptRef, openKept } from './offline';
 import { heardInfo, heardPlays, heardRef, initHeard, noteHeard } from './heard';
 import { OFFLINE_WAVE, waveAudio } from './offlineWave';
 import { ApiError, api, errorMessage, isAbort, listenStreamUrl } from '../api/client';
 import { ANY_FORMAT } from './formats';
-import type { FileOut, LaunchOrigin, ListenOut } from '../api/types';
+import type { LaunchOrigin, ListenOut } from '../api/types';
 import { startDownload } from './actions';
 import { hubEvents } from './events';
 import { listeningAccount, newEventId, newLaunch, playEvent, routeContext, type Launch } from './plays';
@@ -17,6 +17,7 @@ import { dropQueue, loadQueue, saveQueue } from './listenStore';
 import { onManualQueueChange, pendingManualQueue, refreshManualQueue, removeManualQueue, restoreManualQueue,
   type ManualQueueEntry } from './manualQueue';
 import { flushOutbox, waits } from './outbox';
+import { isUpload, type ListenTrack } from './listenTrack';
 
 /** Listening to catalog tracks before downloading them, in the page itself: the Hub picks the
  * file a download would take and streams it (GET /api/listen).
@@ -32,65 +33,6 @@ import { flushOutbox, waits } from './outbox';
  * What plays here is reported to the Hub for mixes (`lib/plays.ts`): `start` once sound plays, then
  * `finish` (played to its end, or left after ≥ 90 %) or `skip` (left earlier: another track, the player closed),
  * with the screen the list was started from. */
-
-export interface ListenTrack {
-  ref: string;
-  /** the library song, when the track is one: the Hub knows a playlist's song by this id (`idOf`) */
-  nd_song_id?: string | null;
-  /** the Hub's track, if the Hub knows the song: what tags and playlists go by (`lib/tags.ts` `tagKey`) */
-  library_track_id?: number | null;
-  /** a recommendation of the smart shuffle (`lib/smartShuffle.ts`): ✨ in the player and the queue; `label` — «Рекомендация
-   * на основе …», `session` — the Hub's session (its events carry the context `smart:<session>`) */
-  rec?: { label: string; session: string; liked?: boolean } | null;
-  /** The current track came from the manual queue. Pending manual entries are kept separately. */
-  queued?: boolean;
-  /** an owned track: its file as the list knows it — which one (`FileOut.uid`: a kept copy of another file is not
-   * played, `keptPlays`), where it came from, what it is (shown until the Hub says what plays) */
-  file?: FileOut | null;
-  verified_audio_ref?: string | null;
-  title: string;
-  artist: string;
-  cover_url?: string | null;
-  page_url?: string | null;
-  /** the small cover for the mini player (the system notification keeps the big one) */
-  cover_small_url?: string | null;
-  album_ref?: string | null;
-  release_id?: number | null;
-  artist_ref?: string | null;
-  /** the library's album and artist of the song (Navidrome's): where «Перейти к альбому» goes when the catalog has none */
-  nd_album_id?: string | null;
-  nd_artist_id?: string | null;
-  hub_artist_id?: number | null;
-  /** every credited artist, with the page each opens: the catalog's (`ref`) when the Hub knows it, else the library's
-   * (`nd`: Navidrome's artist) — `artistTo` */
-  artists?: { name: string; ref?: string | null; nd?: string | null; id?: number | null }[] | null;
-  album?: string | null;
-  isrc?: string | null;
-  year?: number | null;
-  duration_s?: number | null;
-  spotify_plays?: number | null;
-}
-
-/** A file on «Загрузить файлы» that is played before it is brought in (`up:<upload>`): it is no track of the library
- * or of the catalog yet, so nothing is done with it but listening — the players show none of a track's buttons (keep,
- * tags, share, the menu). */
-export const isUpload = (t: { ref: string } | null | undefined): boolean => !!t?.ref.startsWith('up:');
-
-/** The page of a credited artist of a playing track: the catalog's when the track says which (`ref`), the library's
- * (`nd`), else the one found by the name (`pages/Artist.tsx`, `ArtistNamedPage`) — a wave, a recommendation or a
- * line of the history names its artists and nothing more. Null: there is not even a name. */
-export const artistTo = (a: { name?: string | null; ref?: string | null; nd?: string | null; id?: number | null }): string | null =>
-  a.id || a.ref ? `/artist/${encodeURIComponent(a.id ?? a.ref ?? '')}` : a.nd ? `/lib/artist/${encodeURIComponent(a.nd)}` : a.name?.trim() ? `/artist-named/${encodeURIComponent(a.name.trim())}` : null;
-
-/** Everyone credited on a playing track, each with what opens their page (`artistTo`). A track that names its
- * artists one by one says so itself; one that has only a line of them («Eliminate, fussy» — a wave's, a line of the
- * history) is read by its commas, the first being the one its `artist_ref` is of. */
-export function creditedOf(t: Pick<ListenTrack, 'artist' | 'artist_ref' | 'artists' | 'hub_artist_id'>): NonNullable<ListenTrack['artists']> {
-  if (t.artists?.length) return t.artists;
-  const names = t.artist.split(',').map((x) => x.trim()).filter(Boolean);
-  return (names.length ? names : [t.artist]).map((name, i) => ({ name, ...(i === 0 && t.artist_ref ? { ref: t.artist_ref } : {}),
-    ...(i === 0 && t.hub_artist_id ? { id: t.hub_artist_id } : {}) }));
-}
 
 /** off; all: the queue starts over after its end; one: the track plays again. */
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -132,7 +74,7 @@ interface ListenState {
 export const idOf = (t: Pick<ListenTrack, 'ref' | 'nd_song_id'>) => t.nd_song_id || t.ref;
 
 function playbackRef(t: ListenTrack) {
-  if (keptPlays(t)) return keptRef(t); // the address the device keeps it by: the service worker answers it
+  if (keptPlays(t)) return keptRef(t); // the key the device keeps it by
   return t.library_track_id && !t.ref.startsWith('file:') && !isUpload(t) ? `lib:${t.library_track_id}` : t.ref;
 }
 
@@ -553,6 +495,19 @@ function aacFallback(a: HTMLAudioElement): string | null {
 function mediaFailed(a: HTMLAudioElement) {
   // The audio element has no HTTP status. Let the parallel lookup report the cause and decide whether to retry.
   if (!a.getAttribute('src') || resolving?.pending) return;
+  // a kept file the browser cannot play (cut short, spoilt): kept no more — fetched again — and the Hub's copy
+  // played where it is reached
+  const track = state.track;
+  if (a.src.startsWith('blob:') && track && keptPlays(track)) {
+    void dropKept(keptRef(track));
+    if (hubReachable()) {
+      set({ local: false });
+      a.src = sourceOf(track, state.context).url;
+      srcSetAt = performance.now();
+      if (state.phase !== 'paused') play(a);
+      return;
+    }
+  }
   const fallback = aacFallback(a);
   if (fallback) {
     const paused = state.phase === 'paused';
@@ -682,13 +637,18 @@ function sourceOf(track: ListenTrack, context: string) {
   const ref = reserve ? track.ref : deviceRef ?? playbackRef(track);
   const heard = heardPlays(ref, track.file, track.verified_audio_ref) ? '&heard=1' : '';
   const recording = expectedAudio ? `&audio_ref=${encodeURIComponent(expectedAudio)}` : '';
-  const url = reserve?.url ?? (listenStreamUrl(ref) + heard + recording);
+  // a track kept for offline plays from its file on the device (`lib/offline.ts`), with the network and without;
+  // a file not opened yet is opened as the track starts (`file`)
+  const keptKey = !reserve && keptPlays(track) ? keptRef(track) : null;
+  const keptUrl = keptKey ? keptAudioUrl(keptKey) : undefined;
+  const network = listenStreamUrl(ref) + heard + recording;
+  const url = reserve?.url ?? keptUrl ?? network;
   const info = reserve?.info ?? (deviceRef ? keptInfo(deviceRef) ?? heardInfo(deviceRef) : null);
   // on the device, with the network too: what the Hub said of its file when it was kept is shown at once (the Hub is
   // asked all the same, and its answer takes its place)
   const onDevice = online ? onDeviceRef(track) : undefined;
   const kept = onDevice ? keptInfo(onDevice) ?? heardInfo(onDevice) : null;
-  return { ref, url, info, reserve, kept };
+  return { ref, url, info, reserve, kept, file: keptKey && !keptUrl ? keptKey : null, network };
 }
 
 function clearAudio(a: HTMLAudioElement) {
@@ -719,7 +679,7 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
   const source = sourceOf(track, context);
   // iOS keeps one audio element playing at a time: a second one opened beside it (to switch only once it sounds)
   // came out «ended» a moment after it began — the next track then took its place. There a track starts at once.
-  const canKeepPlaying = !IOS && audio && !audio.paused && !audio.ended &&
+  const canKeepPlaying = !IOS && !source.file && audio && !audio.paused && !audio.ended &&
     (state.phase === 'playing' || (state.phase === 'loading' && played?.started));
   if (options.immediate || options.autoplay === false || !canKeepPlaying) {
     startNow(queue, index, options, source);
@@ -875,7 +835,18 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     ...(claim ? { manualQueue: state.manualQueue.filter((entry) => entry.key !== claim.key) } : {}) });
   const { reserve, ref, url, info: deviceInfo } = source;
   a.muted = false;
-  if (!prepared) {
+  if (!prepared && source.file) {
+    // its file opened first: the device's own copy, or — gone from the device — the Hub's, where it is reached
+    const opening = resolution;
+    void openKept(source.file).then((local) => {
+      if (resolving !== opening) return;
+      if (!local) set({ local: false });
+      a.src = local ?? source.network;
+      srcSetAt = performance.now();
+      if (autoplay) play(a);
+      else a.load();
+    });
+  } else if (!prepared) {
     a.src = url;
     srcSetAt = performance.now();
     if (autoplay) play(a);
@@ -964,8 +935,10 @@ function prefetchNext() {
     const first = state.queue.find((track) => !track.queued);
     if (first) ahead.push(first);
   }
+  // a kept track has its file opened, nothing asked of the Hub for it
+  for (const t of ahead) if (keptPlays(t)) void openKept(keptRef(t));
   const want = new Map(ahead.flatMap((t, k) =>
-    state.context.startsWith('wave:') && waveAudio(t.ref) ? [] : [[playbackRef(t), k === 0 ? 'whole' : 'head'] as const]));
+    (state.context.startsWith('wave:') && waveAudio(t.ref)) || keptPlays(t) ? [] : [[playbackRef(t), k === 0 ? 'whole' : 'head'] as const]));
   for (const [ref, p] of prefetching) {
     if (want.get(ref) === p.how) want.delete(ref); // asked for already, and for as much
     else if (!want.has(ref)) {
@@ -974,7 +947,7 @@ function prefetchNext() {
     }
   }
   // the next two are fetched to the device as well: a switch then starts at once, with the network or without
-  for (const t of ahead.slice(0, 2)) if (!(state.context.startsWith('wave:') && waveAudio(t.ref))) heard(t, playbackRef(t), t.file, true);
+  for (const t of ahead.slice(0, 2)) if (!(state.context.startsWith('wave:') && waveAudio(t.ref)) && !keptPlays(t)) heard(t, playbackRef(t), t.file, true);
   for (const [ref, how] of want) {
     prefetching.get(ref)?.ctl.abort(); // it was a start, it is the next track now
     const ctl = new AbortController();
