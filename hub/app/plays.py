@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,8 +70,6 @@ async def attach_tracks(s: AsyncSession, user_id: int | None = None) -> int:
     else by its catalog ref. Run when events come in and when the library learns something (a scan linked files, a
     catalog track became a track). An event keeps its track from then on — a file replaced, a song Navidrome gave
     a new id, none of it loses the listening history."""
-    from sqlalchemy import text
-
     sql = ATTACH_TRACKS + (" AND user_id = :user_id" if user_id is not None else "")
     return (await s.execute(text(sql), {"user_id": user_id} if user_id is not None else {})).rowcount or 0
 

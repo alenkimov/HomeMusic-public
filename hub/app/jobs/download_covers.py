@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.covers import fetch_cover
@@ -23,8 +24,6 @@ async def owe_missing_covers() -> int:
     """The albums of the library with no picture though a track of theirs has the catalog's (its download did not
     get it then, and nothing asked again): the picture is asked for again (`owe_cover`). At the worker's start; an
     album already owed one is left to it."""
-    from sqlalchemy import text
-
     async with session_scope() as s:
         rows = (await s.execute(text("""
             SELECT DISTINCT ON (a.id) a.id, coalesce(t.catalog->>'cover_url', t.catalog->>'cover_small_url')

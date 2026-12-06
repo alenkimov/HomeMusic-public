@@ -15,12 +15,15 @@ background too (`keep_fresh`)."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 from urllib.parse import quote
 
-from sqlalchemy import select
+from sqlalchemy import event, or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
@@ -72,9 +75,6 @@ def track_with_file(t: Track) -> NdSongOut:
 async def draw_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     """Use the Hub track's reference for a linked Navidrome song and `nd:<song>` for an unlinked one.
     Lists of Navidrome songs normally read persisted cards through `of_songs`."""
-    from datetime import datetime
-
-
     ids = [x["id"] for x in songs if x.get("id")]
     rows: dict[str, Track] = {}
     acquired: dict[str, datetime] = {}
@@ -123,7 +123,6 @@ async def of_songs(s: AsyncSession, songs: list[dict]) -> list[NdSongOut]:
     """Navidrome's songs (an album of the library, all its songs, a star of a song) as a list shows them, in their
     order: the kept card of the Hub's track of each, drawn here only where the Hub has no track of the song (a file
     put into the library by hand) or its card is of another file of the track."""
-
 
     ids = [x["id"] for x in songs if x.get("id")]
     owner: dict[str, int] = {}
@@ -174,8 +173,6 @@ BATCH = 400
 
 
 def _digest(song: dict | None) -> str | None:
-    import hashlib
-
     return hashlib.md5(json.dumps(song, sort_keys=True, default=str).encode()).hexdigest() if song else None
 
 
@@ -187,11 +184,6 @@ async def build(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
     In the caller's transaction, not in a session of its own: what the caller has written marks cards stale (the
     triggers of `track_cards`) and holds those rows until it commits — a session of its own writing them waits for
     that commit, and the caller waits for it: neither ever went on."""
-    from datetime import timedelta
-
-    from sqlalchemy.dialects.postgresql import insert
-
-
     out: dict[int, dict] = {}
     changed: list[int] = []
     ids = sorted(set(track_ids))
@@ -252,9 +244,6 @@ async def build(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
 def _tell_when_committed(s: AsyncSession, ids: list[int]) -> None:
     """Whoever shows these tracks takes their new cards (`POST /api/tracks/cards`) — once they are there to take:
     after the commit (a rollback, and there is nothing to tell)."""
-    from sqlalchemy import event
-
-
     waiting: list[int] | None = s.info.get("cards_changed")
     if waiting is not None:
         waiting.extend(ids)
@@ -275,9 +264,6 @@ def _tell_when_committed(s: AsyncSession, ids: list[int]) -> None:
 
 async def read(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
     """The cards of these tracks by track: the kept ones, and those missing, marked stale or run out drawn now."""
-    from sqlalchemy import or_
-
-
     ids = list(dict.fromkeys(i for i in track_ids if i))
     out: dict[int, dict] = {}
     now = utcnow()
@@ -294,9 +280,6 @@ async def read(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
 async def ensure(s: AsyncSession, track_ids: list[int]) -> None:
     """The cards of these tracks kept and fresh: those missing, marked stale or run out drawn now (the fresh ones
     are not read — a list that the database draws from them, `list_json`, needs them there, not here)."""
-    from sqlalchemy import or_
-
-
     ids = list(dict.fromkeys(i for i in track_ids if i))
     fresh: set[int] = set()
     now = utcnow()
@@ -315,9 +298,6 @@ async def list_json(s: AsyncSession, playlist_id: int, user_id: int, *, extra: l
     the list, and whether the user's transfers found no file of it (`imports.review.unfound`). `extra`: tracks the list has beside
     the playlist (drawn already, each with its `added_at`); with them the list is ordered by when each was added.
     `track_ids` restricts the Hub playlist rows to a previously selected subset."""
-
-    from sqlalchemy import text
-
 
     ids = track_ids if track_ids is not None else await playlists.track_ids(s, playlist_id)
     await ensure(s, ids)
@@ -352,11 +332,6 @@ async def list_tag(s: AsyncSession, playlist_id: int, user_id: int, *more: str) 
     """The version of what `list_json` gives for the playlist (an ETag): its rows and their cards as kept, and what
     the user's transfers' unfound ones — told by one aggregate, without making the list. `more`: what else the answer
     holds (the tracks beside the playlist, Navidrome's stars)."""
-    import hashlib
-
-    from sqlalchemy import text
-
-
     ids = await playlists.track_ids(s, playlist_id)
     await ensure(s, ids)
     failed = await unfound(s, user_id, set(ids))
@@ -394,8 +369,6 @@ async def _compare_songs() -> int:
     """Mark the cards whose Navidrome song is not what they were drawn from (one it has now, or has no more), once
     for each reading of its songs."""
     global _compared_at
-    from sqlalchemy import update
-
 
     index = await library_songs.index()
     if library_songs.loaded_at() == _compared_at:
@@ -418,9 +391,6 @@ async def _compare_songs() -> int:
 
 async def refresh_some(limit: int = BATCH) -> int:
     """Draw some of the cards that are stale, run out or missing; returns how many."""
-    from sqlalchemy import or_
-
-
     async with session_scope() as s:
         due = list((await s.execute(select(TrackCard.track_id).where(
             or_(TrackCard.dirty.is_(True), TrackCard.valid_until < utcnow())).limit(limit))).scalars())

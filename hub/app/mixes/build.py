@@ -21,8 +21,9 @@ import logging
 import math
 import time
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -131,7 +132,6 @@ def stash(p: Profile) -> list[CatalogTrack]:
     """Own ♥ and downloads not heard for 60 days or never, in an order of the day."""
     rest = p.now - timedelta(days=STASH_REST_DAYS)
     if isinstance(p, V2Profile):
-        from datetime import UTC
         day = p.now.replace(tzinfo=UTC).astimezone(ZoneInfo(p.timezone)).date().isoformat()
     else:
         day = p.now.date().isoformat()
@@ -603,8 +603,6 @@ def order(songs: list[Cand], vectors: dict[str, list[float]]) -> list[Cand]:
 
 def local_now(now: datetime | None = None) -> datetime:
     """Users' local time (`Settings.timezone`), naive."""
-    from datetime import UTC
-
     utc = (now or utcnow()).replace(tzinfo=UTC)
     try:
         return utc.astimezone(ZoneInfo(get_settings().timezone)).replace(tzinfo=None)
@@ -629,7 +627,6 @@ async def build(p: Profile, mode: str, gens: dict[str, Gen] | None = None,
     await link_library(cands)
     if shadow_pool is not None:
         try:
-            from copy import deepcopy
             shadow_pool.extend(deepcopy(list(cands.values())[:500]))
         except Exception:
             shadow_pool.append(None)  # comparison reports failure without affecting the build

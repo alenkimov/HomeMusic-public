@@ -21,6 +21,7 @@ import logging
 import math
 import time
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
@@ -290,9 +291,6 @@ _tried: dict[int, date] = {}
 async def ensure_playlist(user_id: int) -> bool:
     """The user's latest issue is kept as a mix of the week (`core.save_weekly`) — made here for an issue built before
     issues were kept so, or whose keeping failed. True: it was made now."""
-    from types import SimpleNamespace
-
-
     async with session_scope() as s:
         issue = (await s.execute(select(DiscoveryIssue).where(DiscoveryIssue.user_id == user_id)
                                  .order_by(DiscoveryIssue.week.desc()).limit(1))).scalar_one_or_none()

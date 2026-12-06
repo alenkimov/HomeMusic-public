@@ -8,6 +8,7 @@ and then the track is re-linked after the scan by path).
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
 import shutil
@@ -157,9 +158,6 @@ async def join_albums(s: AsyncSession, source: Album, target: Album) -> dict:
     """`source` is `target`: one album in two (a release whose artist was written two ways). Its tracks move into
     `target` (their files into its folder, under its tags and cover), its names are `target`'s, and it is no more.
     Returns what `part_albums` needs to make it again as it was — its row, credits, names, cover and tracks."""
-    import base64
-
-
     await lock_library(s)
     cover = await _album_cover(source)
     source_release = await registry.remember_library(s, source)
@@ -192,9 +190,6 @@ async def join_albums(s: AsyncSession, source: Album, target: Album) -> dict:
 async def part_albums(s: AsyncSession, target: Album, record: dict) -> Album:
     """`join_albums` taken back: the album is again — under its old id while nothing has taken it — with its
     credits, names and cover, and its tracks that are still in `target` go back into it."""
-    import base64
-
-
     await lock_library(s)
     cols = trash.back_of(Album, record["album"])
     if await s.get(Album, cols.get("id")) is not None:

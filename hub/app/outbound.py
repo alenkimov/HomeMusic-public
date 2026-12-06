@@ -34,6 +34,9 @@ from typing import Any
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
+import requests
+from spotapi.connection.http import HTTPClient
+from sqlalchemy import insert, select, text
 
 from app import relay
 from app.config import get_settings
@@ -201,8 +204,6 @@ def address(protocol: str, host: str, port: int, login: str | None, password: st
 async def refresh() -> None:
     """What is set, read anew."""
     global _set, _refreshed_at
-    from sqlalchemy import select
-
 
     async with session_scope() as s:
         proxies = list(await s.scalars(select(Proxy)))
@@ -310,7 +311,6 @@ def install_requests_hook() -> None:
     global _requests_hooked
     if _requests_hooked:
         return
-    import requests
 
     send = requests.Session.send
 
@@ -348,10 +348,6 @@ def install_spotapi_hook() -> None:
     global _spotapi_hooked
     if _spotapi_hooked:
         return
-    try:
-        from spotapi.connection.http import HTTPClient
-    except ImportError:
-        return
     request = HTTPClient.request
 
     async def journaled(self, method, url, *args, **kwargs):
@@ -385,8 +381,6 @@ async def flush() -> int:
     rows = []
     while _buffer and len(rows) < 2000:
         rows.append(_buffer.popleft())
-    from sqlalchemy import insert
-
 
     try:
         async with session_scope() as s:
@@ -398,9 +392,6 @@ async def flush() -> int:
 
 
 async def sweep() -> int:
-    from sqlalchemy import text
-
-
     async with session_scope() as s:
         r = await s.execute(text("DELETE FROM outbound_requests WHERE started_at < :old"),
                             {"old": utcnow() - timedelta(days=KEEP_DAYS)})

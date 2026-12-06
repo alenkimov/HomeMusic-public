@@ -174,6 +174,5 @@ async def match_track(q: TrackQuery, *, credited: list[str] | None = None) -> Tr
     if best is None or best.verdict != "auto":
         return best
 
-
     peers = [m.track for m in matches if m is not best and same_recording(best.track, m.track)]
     return TrackMatch(best.verdict, combined_track([best.track, *peers]), best.score) if peers else best

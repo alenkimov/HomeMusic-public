@@ -16,6 +16,8 @@ import time
 import unicodedata
 from typing import Any
 
+import openai
+
 from app import checks
 from app.ai import llm as ai_llm
 from app.net import make_client
@@ -219,8 +221,6 @@ async def llm(lines: list[str], target: str, *, artist: str = "", title: str = "
     """The Hub's LLM, a batch of lines at a time; each batch knows the song and the lines just before it.
     A local reasoning model is told not to reason: thinking a translation over takes it minutes and the whole
     answer, where the plain translation takes seconds and reads the same."""
-    import openai
-
     if not ai_llm.configured():
         raise TranslateError("ИИ не настроен в Хабе (LLM_BASE_URL / LLM_API_KEY в .env)")
     language = LANGS[target][1]

@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -207,8 +208,6 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
                 return None, {"ref": a.ref, "name": a.name}
             except Exception as e:
                 log.info("wave artist %s unavailable from Deezer: %r", ref, e)
-        from fastapi import HTTPException
-
 
         try:
             async with session_scope() as s:

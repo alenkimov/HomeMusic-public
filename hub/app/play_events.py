@@ -4,6 +4,7 @@ transfers."""
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -26,8 +27,6 @@ class FavoriteTarget(Schema):
 
     @model_validator(mode="after")
     def _names_target(self):
-        import json
-
         ids = {"track": self.nd_song_id, "album": self.nd_album_id, "artist": self.nd_artist_id}
         named = self.ref or ids[self.target_type] or (self.target_type == "track" and self.track_id)
         if not named or any(v for k, v in ids.items() if k != self.target_type) or \

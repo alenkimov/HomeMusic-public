@@ -12,9 +12,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
+import tempfile
 import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -95,10 +98,6 @@ async def _first_bytes(source: Any) -> int:
 async def _audio(inner: Any, c: Any) -> tuple[int, str]:
     """The audio of a found file: its first `FIRST_BYTES` where the source opens it for listening, else the whole
     file downloaded into a folder of its own and thrown away (SoundCloud gives its sound only so)."""
-    import shutil
-    import tempfile
-    from pathlib import Path
-
     try:
         source = await inner.stream(c)
     except Exception:
@@ -454,9 +453,6 @@ def next_night(now: datetime, zone: ZoneInfo) -> float:
 
 async def loop() -> None:
     """The worker: every night at `HOUR`, a run of what the day did not show."""
-    from datetime import UTC
-
-
     zone = ZoneInfo(get_settings().timezone)
     while True:
         await asyncio.sleep(next_night(datetime.now(UTC), zone))

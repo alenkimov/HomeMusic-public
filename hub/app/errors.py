@@ -18,6 +18,9 @@ from __future__ import annotations
 import asyncio
 from typing import Literal
 
+import httpx
+from fastapi import HTTPException
+
 from app.catalog.models import CatalogNotFound
 
 Kind = Literal["unavailable", "limited", "not_found", "auth", "bad_answer", "refused"]
@@ -76,8 +79,6 @@ def _status_kind(status: int) -> Kind:
 
 def explain(e: BaseException, service: str | None = None) -> ServiceError:
     """`e`, whatever raised it, as an error of `service`."""
-    import httpx
-
     if isinstance(e, ServiceError):
         if service and not e.service:
             e.service = service
@@ -117,8 +118,6 @@ def service_of_ref(ref: str | None) -> str | None:
 def http_error(e: BaseException, ref_or_service: str | None, missing: str = "Не найдено"):
     """An error of a service as the answer of the Hub's API: 404 with `missing` when the record is not there, 503
     when it is of the moment (and when to ask again), else 502 — with words for the user."""
-    from fastapi import HTTPException
-
     service = ref_or_service if ref_or_service in NAMES else service_of_ref(ref_or_service)
     err = explain(e, service)
     if err.kind == "not_found":

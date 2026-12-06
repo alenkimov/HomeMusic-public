@@ -25,6 +25,7 @@ from aiogram.exceptions import (
 )
 from aiogram.types import BufferedInputFile, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.token import TokenValidationError, validate_token
+from PIL import Image
 
 from app import outbound
 from app.config import get_settings
@@ -135,8 +136,6 @@ def thumbnail(cover: bytes | None) -> bytes | None:
     if not cover:
         return None
     try:
-        from PIL import Image
-
         im = Image.open(io.BytesIO(cover)).convert("RGB")
         im.thumbnail((THUMB_PX, THUMB_PX))
         out = io.BytesIO()

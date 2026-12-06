@@ -8,11 +8,12 @@ and an accepted one can be taken back while the subject is what it made of it (`
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -204,9 +205,6 @@ async def project(s: AsyncSession, user: User, p: TidyProposal) -> None:
 
 async def _unreject(s: AsyncSession, p: TidyProposal) -> None:
     """A rejection of two artists or two tracks taken back: they may be offered to be joined again (`reject`)."""
-    from sqlalchemy import delete
-
-
     if p.kind == "import_match" and p.show_json.get("separated_track_id"):
         raise Changed("Записи уже разделены")
     if p.kind in ("artist", "twin"):
@@ -245,8 +243,6 @@ async def reopen(s: AsyncSession, p: TidyProposal) -> None:
 async def answered(s: AsyncSession, a: int, b: int) -> TidyProposal | None:
     """The open question of joining these two artists, whichever way it was asked (the window of an artist answers
     it: `app.api.artists`)."""
-    from sqlalchemy import or_
-
     return (await s.execute(select(TidyProposal).where(
         TidyProposal.kind == "artist", TidyProposal.state == "open",
         or_((TidyProposal.subject_id == a) & (TidyProposal.to_json["into"].as_integer() == b),
@@ -294,8 +290,6 @@ async def offer(s: AsyncSession, *, kind: str, subject_type: str, subject_id: in
                 to: dict[str, Any], show: dict[str, Any], by: str, sure: bool, why: str, user_id: int | None = None) -> bool:
     """Write a proposal down, unless the same question was asked before (whatever the answer). Returns whether it
     is new. `user_id`: a listener's own question (shown to them alone); none — the library's, everybody's."""
-    import json
-
     key = hashlib.sha1(json.dumps([kind, subject_type, subject_id, was, to], sort_keys=True, ensure_ascii=False)
                        .encode()).hexdigest()
     res = await s.execute(insert(TidyProposal).values(

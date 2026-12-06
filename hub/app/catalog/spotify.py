@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -223,8 +224,6 @@ def _drop(data: Any, path: str) -> bool:
 def lenient[T](cls: type[T], raw: Any, tries: int = 20) -> T:
     """`from_dict` of spotapi, which refuses the whole answer for one field of a shape it does not expect (an
     artist's biography of another form): such a field is left out — the optional ones only — and it is read again."""
-    import copy
-
     data = copy.deepcopy(raw)
     for _ in range(tries):
         try:

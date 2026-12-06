@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -96,7 +96,6 @@ async def connect_poll(s: AsyncSession) -> str:
     await save(s, token=encrypt(grant.refresh_token), email=grant.email, error=None, root=None, db=None, files=None)
     if st.get("email") and grant.email and st["email"] != grant.email:
         # another account: the files sent to the old one are not on this Drive
-        from sqlalchemy import delete
 
         await s.execute(delete(BackupFile))
     await request(s)

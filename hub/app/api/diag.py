@@ -7,6 +7,7 @@ the person running the server.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
@@ -155,9 +156,6 @@ async def logs(process: Literal["api", "worker", "all", "both"] = "both", lines:
                since_minutes: int | None = Query(None, ge=1)) -> dict[str, Any]:
     """The latest lines of the Hub's logs (`logs/<role>.log` on the data volume, rotated): of the api, the worker or
     both, from `level` up, with `contains` in them, of the last `since_minutes` — the newest last."""
-    import asyncio
-
-
     cfg = get_settings()
     roles = {"both": ("api", "worker", "all"), "api": ("api",), "worker": ("worker",), "all": ("all",)}[process]
     rank = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40, "CRITICAL": 50}
@@ -266,9 +264,6 @@ async def releases_compare(a: str = Query(min_length=3), b: str = Query(min_leng
                            s: AsyncSession = Depends(get_session, scope="function")) -> dict[str, Any]:
     """Why two copies of a release are one or two (`catalog.release_matches`): both as their catalogs give them now
     (tracks fetched), what they say of themselves, every pair of their tracks, the covers, and each rule's answer."""
-    import asyncio
-
-
     left, right = await asyncio.gather(release_records.get_album(a), release_records.get_album(b))
     people = await artists.reader_of(s, [left, right])
     covers = await asyncio.gather(rm.cover_of(left), rm.cover_of(right))

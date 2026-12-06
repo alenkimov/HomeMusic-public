@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta
 from typing import Literal
 from urllib.parse import unquote, urlsplit
@@ -159,8 +160,6 @@ async def drop_proxy(proxy_id: int, _: User = Depends(admin_user), s: AsyncSessi
 @router.post("/proxies/{proxy_id}/check", response_model=ProxyOut)
 async def check_proxy(proxy_id: int, _: User = Depends(admin_user), s: AsyncSession = Depends(get_session, scope="function")):
     """The proxy asked for the address the services see through it, and its country."""
-    import time
-
     p = await s.get(Proxy, proxy_id)
     if p is None:
         raise HTTPException(404, "Прокси не найден")

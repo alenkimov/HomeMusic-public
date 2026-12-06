@@ -24,6 +24,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
+
 from app import integrations
 from app.catalog import yandex
 from app.catalog.ym import YandexError
@@ -43,9 +45,6 @@ CODECS = ["flac", "mp3"]  # what the library keeps as it is: no MP4 container, n
 
 async def plus_token() -> tuple[int, str] | None:
     """(the account, its token) of a connected Yandex account with Plus: a shared one first, then the newest."""
-    from sqlalchemy import select
-
-
     async with session_scope() as s:
         rows = list(await s.scalars(select(C).where(
             C.provider == "yandex", C.state == "connected", C.plan == "plus", C.retained.is_(True),

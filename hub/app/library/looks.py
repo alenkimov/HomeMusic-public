@@ -24,6 +24,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
+from PIL import Image, ImageOps
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -199,8 +200,6 @@ async def options(s: AsyncSession, artist: Artist) -> dict[str, Any]:
 
 
 def _jpeg(data: bytes, max_px: int) -> bytes:
-    from PIL import Image, ImageOps
-
     try:
         im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
     except Exception as e:

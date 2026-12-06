@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timedelta
 from secrets import token_urlsafe
 from typing import Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
@@ -322,8 +322,6 @@ async def spotify_finish(body: SpotifyFinishIn, user: User = Depends(current_use
                          s: AsyncSession = Depends(get_session, scope="function")) -> AuthStageOut:
     """The sign-in finished elsewhere than on the Hub's computer: the address the browser was sent to after it
     («http://127.0.0.1:4381/login?code=…&state=…», which a phone cannot open), pasted."""
-    from urllib.parse import parse_qs, urlsplit
-
     parts = urlsplit(body.url.strip())
     if parts.path.rstrip("/") != "/login":
         raise HTTPException(422, "Это не адрес страницы после входа в Spotify")

@@ -3,11 +3,13 @@
 
 import asyncio
 import io
+import json
 import logging
 import uuid
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -212,9 +214,6 @@ async def get_playlist(playlist_id: str, request: Request, user: User = Depends(
                        s: AsyncSession = Depends(get_session, scope="function")):
     """The playlist and its tracks — as the database makes them of their kept cards (`cards.list_json`). Asked
     again unchanged (`If-None-Match`): 304, the list not made at all."""
-    import json
-
-
     p = await _own(s, user, playlist_id)
     head = json.dumps((await _out(s, p)).model_dump(mode="json"))
     tag = await cards.list_tag(s, p.id, user.id, head)
@@ -260,8 +259,6 @@ async def rename(playlist_id: str, body: PlaylistRenameIn, user: User = Depends(
 
 
 def _square_jpeg(data: bytes) -> bytes:
-    from PIL import Image, ImageOps
-
     im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
     side = min(im.size)
     left, top = (im.width - side) // 2, (im.height - side) // 2

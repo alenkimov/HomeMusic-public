@@ -15,6 +15,7 @@ whole.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import json
 import logging
 import shutil
@@ -23,7 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
@@ -280,8 +282,6 @@ def _pairs(new: list[tuple[int, int, int, bytes]], every: list[tuple[int, int, i
     first — each of a new file and another of about its length (`every` is sorted by length): (file id, track id,
     seconds, picture) each. A new file is compared with the ones compared before (`known`) and the new ones before
     it — so a pair is compared once."""
-    import bisect
-
     lengths = [d for _, _, d, _ in every]
     fresh = {f for f, _, _, _ in new}
     out = []
@@ -299,10 +299,6 @@ async def compare_new(budget: int | None = API_BUDGET) -> int:
     """Compare the files not compared yet with the files of about their length, and keep what is alike
     (`RecordingLikeness`). `budget`: at most so many new files now (a page's request: a few; the worker's pass:
     all, by batches) — none at all if there are more, the rest wait for the pass. Returns how many were compared."""
-    from sqlalchemy import update
-    from sqlalchemy.dialects.postgresql import insert
-
-
     async with _lock:  # one comparing at a time
         async with session_scope() as db:
             files = (await db.execute(select(TrackFile.id, TrackFile.track_id, Track.duration_s, TrackFile.compared)

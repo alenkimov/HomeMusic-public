@@ -92,6 +92,18 @@ def py_imports() -> tuple[int, int]:
     return local, sum(len(c) for c in _cycles(graph))
 
 
+def py_lazy_imports() -> int:
+    """Imports of the stdlib and other packages made inside the Hub's functions: a package loaded only when a rare
+    path needs it (a heavy one the Hub does not load at start), not an import put where it is first used."""
+    n = 0
+    for path in py_files([ROOT / "hub" / "app"]):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        n += len({id(x) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef)
+                  for x in ast.walk(f) if isinstance(x, ast.Import) or (
+                      isinstance(x, ast.ImportFrom) and not x.level and x.module and not x.module.startswith("app"))})
+    return n
+
+
 def _cycles(graph: dict[str, set[str]]) -> list[list[str]]:
     """Strongly connected components of more than one module (Tarjan, without recursion)."""
     index: dict[str, int] = {}
@@ -182,6 +194,8 @@ CHECKS: dict[str, tuple[Callable[[], int], str]] = {
                                                                  "SQLAlchemy expressions"),
     "py.local_imports": (lambda: py_imports()[0], "an import of the Hub's own module was put inside a function: "
                                                   "import at the top; a cycle that forbids it is to be cut, not hidden"),
+    "py.lazy_imports": (py_lazy_imports, "a package was imported inside a function: import it at the top; only a "
+                                         "heavy package the Hub does not load at start and a rare path needs is lazy"),
     "py.cycle_modules": (lambda: py_imports()[1], "an import cycle grew: a module of the domain does not import "
                                                   "`app.api`, and two modules do not import each other"),
     "py.domain_imports_api": (py_domain_api, "a module of the domain imports `app.api`: what both need lives in the "

@@ -6,7 +6,8 @@ import hashlib
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Text, func, literal_column, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
@@ -178,10 +179,6 @@ async def _liked_inputs(s: AsyncSession, user_id: int, starred: list[dict] | Non
     library's tracks and files (a liked name comes to be a track, a file to have its Navidrome song), the verified
     names and Navidrome's stars as given. The same answer: the same list — reading «Любимое» does not make it anew,
     which took a second and a half of a 4000 tracks' list on every read."""
-    from sqlalchemy import Text, func, literal_column
-    from sqlalchemy.dialects.postgresql import aggregate_order_by
-
-
     now = utcnow()
     likes = (await s.execute(select(func.max(PlayEvent.id), func.count()).where(
         PlayEvent.user_id == user_id, PlayEvent.kind.in_(("like", "unlike")), PlayEvent.ts <= now))).one()

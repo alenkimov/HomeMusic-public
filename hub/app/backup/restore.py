@@ -16,6 +16,7 @@ Everybody signs in again: the sign-ins are not in the copies.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
 import os
@@ -259,8 +260,6 @@ async def restore(day: str | None = None, *, yes: bool = False) -> None:
 
 
 def main(argv: list[str]) -> None:
-    import argparse
-
     p = argparse.ArgumentParser(prog="python -m app.backup", description="Резервные копии HomeMusic в Google Drive")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("restore", help="восстановить сервер из копии")

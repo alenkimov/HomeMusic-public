@@ -16,9 +16,14 @@ import asyncio
 import logging
 import re
 import subprocess
+import sys
+import time
 from functools import cache
 from pathlib import Path
 from typing import Any
+
+from sqlalchemy import text
+from yt_dlp.version import __version__ as ytdlp_version
 
 from app.db import session_scope
 from app.library.navidrome import admin_client
@@ -117,9 +122,6 @@ async def _first_line(*cmd: str) -> str | None:
 
 async def components() -> list[dict[str, str | None]]:
     """Navidrome, PostgreSQL, yt-dlp, ffmpeg, Python, Deno: the ones a failure is first looked for in."""
-    import sys
-    import time
-
     global _components
     if _components and time.monotonic() - _components[0] < COMPONENTS_TTL_S:
         return _components[1]
@@ -136,20 +138,13 @@ async def components() -> list[dict[str, str | None]]:
 
     postgres = None
     try:
-        from sqlalchemy import text
-
-
         async with session_scope() as s:
             postgres = (await s.execute(text("SHOW server_version"))).scalar()
     except Exception as e:
         log.info("version: PostgreSQL not asked: %r", e)
     out.append({"name": "PostgreSQL", "version": postgres})
 
-    try:
-        from yt_dlp.version import __version__ as ytdlp
-    except Exception:
-        ytdlp = None
-    out.append({"name": "yt-dlp", "version": ytdlp})
+    out.append({"name": "yt-dlp", "version": ytdlp_version})
 
     ffmpeg = await _first_line("ffmpeg", "-version")
     m = re.match(r"ffmpeg version (\S+)", ffmpeg or "")

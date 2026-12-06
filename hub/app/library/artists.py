@@ -29,7 +29,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -119,8 +119,6 @@ async def forget_unused(s: AsyncSession) -> list[str]:
     of them, no artist joined into them. Their last tracks were deleted, folded into others or credited otherwise
     (or a credit was read whole once — «Shibayan feat.3L» — and read apart since): they are gone, with their names
     and pictures, and no longer offered as somebody to join («Это он — объединить», 0 треков). Returns their names."""
-    from sqlalchemy import text
-
     gone = (await s.execute(text(f"""
         DELETE FROM artists a
         WHERE a.merged_into_id IS NULL AND a.created_at < now() - interval '{UNUSED_AFTER}'

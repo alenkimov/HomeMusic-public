@@ -9,11 +9,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -108,8 +110,6 @@ def causal_activity(rows: list[PlayEvent], index: AliasIndex):
     Only chains ending at a same-user, same-subject independent decision have an effect.
     A node is active iff none of its active retractors remain; parallel retractors are OR.
     """
-    from collections import deque
-
     by_id = {(e.user_id, e.event_id): e for e in rows}
     parents = {}
     for key, e in by_id.items():
@@ -331,9 +331,6 @@ async def _track_subjects(s: AsyncSession, events: Iterable[Any] = (), *, refs: 
 async def name_track(s: AsyncSession, target: FavoriteTarget) -> None:
     """Fill in what the target does not say of its track: given the Hub's id — the catalog ref and the Navidrome
     song it has; given those — the Hub's id, if the Hub knows the track."""
-    from fastapi import HTTPException
-
-
     if target.track_id:
         names = await registry.names_of(s, target.track_id)
         if names is None:

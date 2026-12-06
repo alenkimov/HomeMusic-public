@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -332,8 +333,6 @@ async def still_confirmed(s: AsyncSession, proposal: TidyProposal) -> bool:
 
 async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: After, skip: frozenset[str], *,
                 automatic: bool = False) -> dict:
-    from fastapi import HTTPException
-
     try:
         target, undo = await merge_release_editions(s, user, proposal.to_json["into"], proposal.subject_id,
                                                    require_confirmed_attachment=automatic and bool(proposal.was_json.get("attachment")))

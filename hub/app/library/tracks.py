@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -153,9 +153,6 @@ async def merge_into(s: AsyncSession, gone: Track, keep: Track) -> dict[str, Any
     - its catalog records — written down here; they are `keep`'s once `gone` is no more (`bind_merged`).
 
     The caller then deletes `gone` (or puts it in the trash) and calls `bind_merged`."""
-    from sqlalchemy import update
-
-
     record: dict[str, Any] = {"moved": [], "shifted": [], "tags": [], "events": [], "imports": [], "downloads": [],
                               "ref": gone.ref, "refs": [], "playlists": []}
     mine = {i.playlist_id: i for i in (await s.execute(select(PlaylistItem).where(PlaylistItem.track_id == keep.id))).scalars()}
@@ -199,9 +196,6 @@ async def bind_merged(s: AsyncSession, keep: Track, record: dict[str, Any]) -> N
 async def unmerge(s: AsyncSession, back: Track, keep: Track, record: dict[str, Any]) -> set[int]:
     """`merge_into` taken back: `back` (the track that went, brought back) has its own again — its places in the
     playlists (`keep`'s moved back to theirs), tags, listens, rows and catalog records. Returns the playlists."""
-    from sqlalchemy import delete, update
-
-
     for item in (await s.execute(select(PlaylistItem).where(PlaylistItem.id.in_(record.get("moved") or []),
                                                             PlaylistItem.track_id == keep.id))).scalars():
         item.track_id = back.id
@@ -247,9 +241,6 @@ async def fold_known() -> int:
     """The tracks without a file whose song a download or a transfer's row found in the library under another track
     (before `fold` was done there): folded into it. Quick — by the rows that say so — and safe to run again: at the
     worker's start."""
-    from sqlalchemy import text
-
-
     async with session_scope() as s:
         pairs = (await s.execute(text("""
             SELECT DISTINCT ON (stub.id) stub.id, x.track_id FROM tracks stub

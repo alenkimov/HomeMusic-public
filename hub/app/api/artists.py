@@ -465,17 +465,11 @@ def _picture(image: bytes | None) -> Response:
 
 @router.get("/{artist_id}/photo", response_class=Response)
 async def photo(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    from sqlalchemy import select
-
-
     return _picture((await s.execute(select(ArtistLook.photo_image).where(ArtistLook.artist_id == artist_id))).scalar_one_or_none())
 
 
 @router.get("/{artist_id}/banner", response_class=Response)
 async def banner(artist_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    from sqlalchemy import select
-
-
     return _picture((await s.execute(select(ArtistLook.banner_image).where(ArtistLook.artist_id == artist_id))).scalar_one_or_none())
 
 

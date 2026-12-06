@@ -258,7 +258,6 @@ async def annotate_tracks(
         if q.get("query"):
             downloading_fps.add(fingerprint(q["query"]["artist"], q["query"]["title"]))
 
-
     spelt = await artists.reader(s, [n for t in tracks for n in (t.artist, t.album_artist, *(t.artists or []))],
                                  [r for t in tracks for r in (t.artist_ref, *(t.artist_refs or []))])
     credits = await artists.track_credits(s, by_id)
@@ -357,7 +356,6 @@ async def annotate_albums(
             by_deezer.setdefault(local.deezer_album_id, local)
         else:
             unnamed.setdefault(k, local)
-
 
     confirmed = await release_matches.groups_for(s, (a.ref for a in albums))
     peers = {a.ref: a for group in confirmed.values() for a in group}

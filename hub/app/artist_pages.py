@@ -26,7 +26,7 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -75,7 +75,6 @@ async def read(artist_id: int) -> Kept | None:
     v = row.payload_json or {}
     if not isinstance(v.get("page"), dict):
         return None
-    from datetime import UTC
 
     return Kept(data=v["page"], at=row.fetched_at.replace(tzinfo=UTC).timestamp(), complete=bool(v.get("complete")))
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library import files, trash
@@ -25,9 +25,6 @@ async def join(s: AsyncSession, gone: Track, keep: Track, *, user_id: int | None
     so and brings one back from there, `app.library.files`); the journal of its files is `keep`'s; its own picture is
     `keep`'s where `keep` has none. Then the row of `gone` is no more — its album with it, when it was the album's
     last track. Returns what `part` takes back."""
-    from sqlalchemy import func, update
-
-
     merged = await merge_into(s, gone, keep)
     record: dict[str, Any] = {"merged": merged, "track": trash.row_of(gone), "album": None, "cover": False}
     record["journal"] = list((await s.execute(update(TrackFileEvent).where(TrackFileEvent.track_id == gone.id)
@@ -69,9 +66,6 @@ async def part(s: AsyncSession, keep: Track, record: dict[str, Any], *, user_id:
     """`join` taken back: the track that went is again, its files back from the trash folder, its journal and all
     that was its own its again (`unmerge`). `Parted`: a file of it is not in the trash folder any more (brought back
     to `keep` from its journal, or stirred out). Returns the track and the playlists that changed."""
-    from sqlalchemy import delete, update
-
-
     events = [await s.get(TrackFileEvent, i) for i in record["files"]]
     if any(e is None or e.track_id != keep.id or files.kept(e) is None for e in events):
         raise Parted("Файла копии уже нет в корзине: его вернули к этому треку или он стёрт")

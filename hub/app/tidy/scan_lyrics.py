@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
+from rapidfuzz import fuzz
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,8 +34,6 @@ def _said(text: str) -> str:
 
 
 def _found_lyric_line(line: str, other_lines: list[str], whole: str) -> bool:
-    from rapidfuzz import fuzz
-
     return bool(line and (f" {line} " in whole or (
         len(line.split()) >= 4 and any(fuzz.ratio(line, other, score_cutoff=91) for other in other_lines)
     )))

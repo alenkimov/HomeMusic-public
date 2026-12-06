@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from array import array
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -466,9 +467,6 @@ async def peaks(path: Path, n: int = 160) -> list[int]:
 
 async def purge(s: AsyncSession, days: int = 7) -> int:
     """Files found that nobody said anything about in a week are thrown away: the track keeps its own."""
-    from datetime import timedelta
-
-
     rows = list((await s.execute(select(Upgrade).where(Upgrade.state == "found", Upgrade.updated_at < utcnow() - timedelta(days=days)))).scalars())
     for row in rows:
         await decline(s, row)

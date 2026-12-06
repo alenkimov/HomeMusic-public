@@ -16,6 +16,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.base import utcnow
 
 KEEP = 300  # the latest answers of a kind whose times the median and the slowest in twenty are told by
@@ -157,8 +159,6 @@ class TimingMiddleware:
 def timed_session():
     """The session class whose waits for the database count as the time of the answer they are made for (`spend`):
     what it is asked to run is waited for here, the statement told only when it is the slowest yet."""
-    from sqlalchemy.ext.asyncio import AsyncSession
-
     def timed(name: str):
         plain = getattr(AsyncSession, name)
 

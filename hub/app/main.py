@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 from contextlib import asynccontextmanager
 from typing import Any
@@ -161,9 +162,6 @@ async def lifespan(app: FastAPI):
 
 def _loop_task(coro, name: str) -> asyncio.Task:
     """A scheduled loop, its outside requests journaled as made for it (`app.outbound`)."""
-    import contextvars
-
-
     ctx = contextvars.copy_context()
     ctx.run(set_purpose, f"loop {name}")
     return asyncio.create_task(coro, name=name, context=ctx)
@@ -218,7 +216,6 @@ def create_app() -> FastAPI:
                   redoc_url=None)
     for r in ROUTERS:
         app.include_router(r)
-
 
     app.add_middleware(ETagMiddleware)  # a list read again unchanged does not cross the network again
 

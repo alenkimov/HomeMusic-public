@@ -203,7 +203,6 @@ def no_code_key(ref: str) -> str:
 async def no_code(s: AsyncSession, refs: Set[str]) -> set[str]:
     """Of these Spotify recordings, those Spotify said it has no code of (lately: it is asked again later)."""
 
-
     if not refs:
         return set()
     keys = {no_code_key(ref): ref for ref in refs}

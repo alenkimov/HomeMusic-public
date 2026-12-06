@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
+from PIL import Image
 
 from app.config import get_settings
 from app.net import make_client
@@ -152,8 +153,6 @@ async def sized(key: str, size: int, load: Callable[[], Awaitable[bytes | None]]
 
 
 def _resize(data: bytes, size: int) -> bytes:
-    from PIL import Image
-
     im = Image.open(io.BytesIO(data)).convert("RGB")
     im.thumbnail((size, size))
     buf = io.BytesIO()

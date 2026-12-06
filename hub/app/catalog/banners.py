@@ -21,6 +21,7 @@ import secrets
 from datetime import timedelta
 from typing import Any
 
+from PIL import Image
 from sqlalchemy import select
 
 from app.catalog.models import CatalogArtist
@@ -103,8 +104,6 @@ def _wide(pics: list[dict]) -> dict | None:
 
 
 def _jpeg(data: bytes) -> bytes:
-    from PIL import Image
-
     im = Image.open(io.BytesIO(data)).convert("RGB")
     if im.width > WIDTH:
         im = im.resize((WIDTH, round(im.height * WIDTH / im.width)))

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import mutagen
 import yaml
 from rapidfuzz import fuzz
 
@@ -83,8 +84,6 @@ def _from_text(source: str, text: str | None) -> Found | None:
 
 
 def _read_tags(path: Path) -> str | None:
-    import mutagen
-
     f = mutagen.File(path)
     if f is None or f.tags is None:
         return None

@@ -6,8 +6,10 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import re
 import sys
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -100,9 +102,6 @@ async def _run(operation: str, payload: dict[str, Any], *, seconds: int = 25) ->
     # Librespot manages its own sockets and threads. A timed-out request needs to release them all.
     # The session is another process: its web requests go through the proxy set for Spotify or the account
     # (`app.outbound`, by the environment `requests` reads), and the call is one row of the journal.
-    import os
-    import time
-
 
     pid, proxy = outbound.proxy_url("spotify")
     env = {**os.environ, **({"HTTPS_PROXY": proxy, "HTTP_PROXY": proxy} if proxy else {})}

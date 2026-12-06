@@ -9,11 +9,14 @@ song takes milliseconds — so nothing of it is kept.
 
 from __future__ import annotations
 
+import logging
 import re
 from functools import lru_cache
 from typing import Any
 
 from app.schema import Schema
+
+log = logging.getLogger(__name__)
 
 LANGS = ("ja", "zh", "ko")
 
@@ -127,7 +130,5 @@ def of(lines: list[str], lang: str | None) -> Reading | None:
         latin = [fn(x) if x.strip() else "" for x in lines]
         return Reading(lang=lang, lines=[a if a != x.strip() else "" for a, x in zip(latin, lines, strict=True)])
     except Exception:  # a text is shown without its reading rather than not at all
-        import logging
-
-        logging.getLogger(__name__).exception("lyrics: reading of a %s text failed", lang)
+        log.exception("lyrics: reading of a %s text failed", lang)
         return None

@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
@@ -264,9 +264,6 @@ async def liked(request: Request, user: User = Depends(current_user),
     """«Любимое»: the tracks are the Hub's playlist of them (`favorites_liked.project_liked`) — the newest like on top,
     one the library has no file of among the rest — given as the database makes them of their kept cards
     (`cards.list_json`). The albums and artists are Navidrome's stars."""
-    from sqlalchemy import text
-
-
     try:
         body = await nd_call(user, lambda nd: nd.get_starred2(shared=True))
     except HTTPException:  # Navidrome is away: the tracks are the Hub's own, the rest waits

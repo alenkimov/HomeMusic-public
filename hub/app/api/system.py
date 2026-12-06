@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from pathlib import Path
@@ -120,8 +121,6 @@ class ClientStartupIn(Schema):
 async def client_startup(body: ClientStartupIn, request: Request, user: User = Depends(current_user)) -> OkOut:
     """Written to the Hub's log, as a client error is: what a phone shows that a computer does not (the app opening
     slowly there), read with `scripts/diag.py logs --contains "opened on"`. Nothing else is done with it."""
-    import json
-
     log.info("opened on %s: %s | slow: %s | %s", user.nd_username, json.dumps(body.steps, ensure_ascii=False),
              json.dumps(body.slow, ensure_ascii=False)[:1500], (request.headers.get("user-agent") or "")[:160],
              extra={"user_id": user.id})
@@ -137,8 +136,6 @@ class ClientPagesIn(Schema):
 @router.post("/api/system/client-pages")
 async def client_pages(body: ClientPagesIn, request: Request, user: User = Depends(current_user)) -> OkOut:
     """Written to the Hub's log: read with `scripts/diag.py logs --contains "pages on"`. Nothing else is done."""
-    import json
-
     log.info("pages on %s: %s | %s", user.nd_username, json.dumps(body.pages, ensure_ascii=False)[:4000],
              (request.headers.get("user-agent") or "")[:120], extra={"user_id": user.id})
     return OkOut()
@@ -153,8 +150,6 @@ class ClientPlayerIn(Schema):
 @router.post("/api/system/client-player")
 async def client_player(body: ClientPlayerIn, request: Request, user: User = Depends(current_user)) -> OkOut:
     """Written to the Hub's log: read with `scripts/diag.py logs --contains "player on"`. Nothing else is done."""
-    import json
-
     log.info("player on %s: %s | %s", user.nd_username, json.dumps(body.note, ensure_ascii=False)[:2000],
              (request.headers.get("user-agent") or "")[:120], extra={"user_id": user.id})
     return OkOut()

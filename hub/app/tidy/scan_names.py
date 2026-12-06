@@ -9,6 +9,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from typing import Any
 
+from rapidfuzz import fuzz
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,8 +68,6 @@ _NOT_RUSSIAN = re.compile(r"[A-Za-z]|[Ѐ-ӿ](?<![А-Яа-яЁёІіЇїЄєҐґ�
 def _cyrillic_answer(item: dict[str, Any], was: str) -> str | None:
     """The AI's Cyrillic for a name, if it is that name written so: the two read alike in Latin letters
     (`SAME_READING`). The AI has answered a track with its artist's name, sure of it — a rule holds it to the task."""
-    from rapidfuzz import fuzz
-
     name = " ".join(str(item.get("name") or "").split())
     if not name or not has_cyrillic(name) or name == was:
         return None

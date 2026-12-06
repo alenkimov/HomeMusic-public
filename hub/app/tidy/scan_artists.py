@@ -6,7 +6,7 @@ import difflib
 from collections import defaultdict
 from collections.abc import Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.profiles import apart_in_a_catalog
@@ -55,9 +55,6 @@ async def find_twins(s: AsyncSession, budget: ai.Budget | None) -> int:
     and albums of each — sure, it is the AI's sure answer (done by itself where «Доверие» lets it); else a person is
     asked, the AI's word beside. A case found before the AI could be asked is judged so too while it is open. The
     plain question of joining the two (section «Исполнители»), where it was open, is the case's now."""
-    from sqlalchemy import delete, or_
-
-
     busy = await with_open_proposal(s, "twins")
     music = await music_counts(s)
     cases = []

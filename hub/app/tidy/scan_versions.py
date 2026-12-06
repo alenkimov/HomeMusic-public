@@ -4,6 +4,7 @@ a name's tail says."""
 from __future__ import annotations
 
 from collections import defaultdict
+from itertools import combinations
 from typing import Any
 
 from sqlalchemy import select
@@ -138,9 +139,6 @@ async def _apart(s: AsyncSession, track_id: int | None = None) -> set[tuple[int,
 
 
 async def find_doubles(s: AsyncSession, track_id: int | None = None, *, related_ids: set[int] | None = None) -> int:
-    from itertools import combinations
-
-
     observed = {}
     if track_id is None:
         sound = await acoustic.main_file_pairs()

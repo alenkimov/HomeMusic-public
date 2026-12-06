@@ -22,6 +22,7 @@ written down, and taken back the other way round (`revert`). The listener may le
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import defaultdict
 from typing import Any
@@ -103,9 +104,6 @@ async def _recordings(s: AsyncSession, sound: dict[tuple[int, int], float]) -> d
 
 async def _cover(album: Album) -> bytes | None:
     """The album's cover as covers are compared (`release_matches.pixels`); None: it has none."""
-    import asyncio
-
-
     p = library_abs(album_reldir(album)) / "cover.jpg"
     if not await asyncio.to_thread(p.is_file):
         return None

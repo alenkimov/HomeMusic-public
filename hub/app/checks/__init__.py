@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
+from sqlalchemy import select
+
 from app.db import session_scope
 from app.models.base import utcnow
 from app.models.outbound import ServiceCheck, ServiceShape
@@ -218,9 +220,6 @@ def error_words(e: BaseException) -> str:
 
 async def flush() -> None:
     """What was gathered, into the database."""
-    from sqlalchemy import select
-
-
     oks, fails, shapes = dict(_oks), list(_fails), dict(_shapes)
     _oks.clear()
     _fails.clear()

@@ -8,7 +8,7 @@ admins start it.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -125,9 +125,6 @@ async def _pictures(s: AsyncSession, artist_id: int | None) -> str | None:
 async def _moves(s: AsyncSession, user: User, track_ids: set[int]) -> dict[int, dict[str, Any]]:
     """What of a copy's is the listener's and goes to the track it is joined with: whether it is in their «Любимое»,
     in how many playlists (anybody's, «Любимое» not counted) it stands, how many times it was listened to."""
-    from sqlalchemy import func
-
-
     out = {i: {"liked": False, "playlists": 0, "plays": 0} for i in track_ids}
     for track_id, kind, owner, n in (await s.execute(
             select(PlaylistItem.track_id, Playlist.kind, Playlist.user_id, func.count())
@@ -279,8 +276,6 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
                  for what, (n, sure) in sorted(counts[at].items(), key=lambda x: -x[1][0])]
         sections.append(TidySectionOut(id=at, title=kind_common.TAB_TITLES[at], count=sum(f.count for f in fixes) + (albums if at == "albums" else 0),
                                        sure=sum(f.sure for f in fixes), fixes=fixes))
-    from datetime import timedelta
-
 
     done_by_kind = dict((await s.execute(
         select(TidyProposal.kind, func.count(TidyProposal.id)).where(
@@ -308,9 +303,6 @@ async def overview(user: User = Depends(current_user), s: AsyncSession = Depends
 @router.get("/waiting", response_model=list[WaitingOut])
 async def waiting(q: str | None = Query(None, min_length=2, max_length=160), user: User = Depends(current_user),
                   s: AsyncSession = Depends(get_session, scope="function")):
-    from datetime import timedelta
-
-
     snapshot = CatalogReleaseRef.album_json
     track_count = case((func.jsonb_typeof(snapshot["tracks"]) == "array", func.jsonb_array_length(snapshot["tracks"])), else_=0)
     expected = snapshot["nb_tracks"].as_integer()

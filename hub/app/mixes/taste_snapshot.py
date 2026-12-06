@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import or_, select
+
 from app.favorites import AliasIndex, aliases, subjects_of
 from app.library import artists
 from app.library.owned import quiet
@@ -103,9 +105,6 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
     Historical evaluation uses evaluate.read_snapshot instead: mutable current tables are
     suitable for an online read only. No profile cache or ORM mutation is introduced here.
     """
-    from sqlalchemy import or_, select
-
-
     now = utc(now)
     rows = list((await session.execute(select(PlayEvent).where(
         PlayEvent.user_id == user_id, PlayEvent.superseded_scrobble.is_(False), PlayEvent.ts <= now,

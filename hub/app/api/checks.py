@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select, text
@@ -115,8 +116,6 @@ async def overview(s: AsyncSession) -> ServiceChecksOut:
         days.setdefault(check, {})[day] = (bool(any_fail), bool(last_ok))
     shapes = {r.check: r for r in (await s.execute(select(ServiceShape))).scalars()}
     off = await probes.unavailable()
-
-    from zoneinfo import ZoneInfo
 
     today = now.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo(zone)).date()
     span = [(today - timedelta(days=DAYS - 1 - i)).isoformat() for i in range(DAYS)]

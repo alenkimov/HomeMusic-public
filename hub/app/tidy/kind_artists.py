@@ -3,6 +3,7 @@ person under two names with their music."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -73,9 +74,6 @@ async def profile_apply(s: AsyncSession, user: User, p: TidyProposal, after: Aft
 
 
 async def profile_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
-    from datetime import datetime
-
-
     ref, undo = p.was_json["tied"], p.undo_json or {}
     if await s.get(ArtistRef, ref) is not None:
         raise Changed("Эту страницу каталога с тех пор привязали к исполнителю")

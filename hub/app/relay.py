@@ -19,6 +19,9 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+import psycopg
+from sqlalchemy import text
+
 from app.config import get_settings
 from app.db import get_database_url, session_scope
 
@@ -67,8 +70,6 @@ def _conninfo() -> str:
 
 
 async def _sender() -> None:
-    import psycopg
-
     assert _out is not None
     while True:
         try:
@@ -97,9 +98,6 @@ def _handle(msg: dict[str, Any]) -> None:
 
 
 async def _read_stored(message_id: int) -> None:
-    from sqlalchemy import text
-
-
     try:
         async with session_scope() as s:
             body = (await s.execute(text("SELECT body FROM relay_messages WHERE id = :id"), {"id": message_id})).scalar()
@@ -110,8 +108,6 @@ async def _read_stored(message_id: int) -> None:
 
 
 async def _listener() -> None:
-    import psycopg
-
     while True:
         try:
             async with await psycopg.AsyncConnection.connect(_conninfo(), autocommit=True) as conn:
@@ -141,9 +137,6 @@ async def _listener() -> None:
 
 async def _sweep() -> None:
     """Long messages are read at once; an hour later they go."""
-    from sqlalchemy import text
-
-
     while True:
         await asyncio.sleep(600)
         try:

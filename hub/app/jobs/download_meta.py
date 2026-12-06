@@ -7,6 +7,8 @@ import logging
 from datetime import date
 from typing import Any
 
+from fastapi import HTTPException
+
 from app.catalog import corrections, lookup
 from app.catalog.merged_records import combined_track
 from app.catalog.models import CatalogAlbum, CatalogNotFound, CatalogTrack, split_ref
@@ -123,9 +125,6 @@ def query_from_track(t: CatalogTrack) -> TrackQuery:
 
 
 async def get_catalog_album(ref: str) -> CatalogAlbum:
-    from fastapi import HTTPException
-
-
     try:
         async with session_scope() as s:
             album, _, _, _ = await release_record(s, ref, credited=False)

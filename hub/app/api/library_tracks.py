@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import Field
@@ -365,9 +367,6 @@ async def track_cards(body: CardsIn, user: User = Depends(current_user),
     """The cards of these tracks as a list shows them (`app.library.cards`), with what the user's transfers say of
     each — what a page takes in place of the rows it shows when the Hub says their cards changed (event `cards`),
     instead of reading its whole list again. A track the Hub has no more is left out."""
-    import json
-
-
     ids = list(dict.fromkeys(body.ids))
     kept = await cards.read(s, ids)
     failed = await unfound(s, user.id, set(kept))

@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.common import OkOut
@@ -264,9 +264,6 @@ async def dismiss_split(body: SplitIn, user: User = Depends(current_user),
 async def restore_split(body: SplitIn, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """The group called separate releases is offered for joining again."""
-    from sqlalchemy import delete
-
-
     for album_id in body.album_ids:
         await access.need_album(s, user, album_id)
     await s.execute(delete(AlbumSplitDismissal).where(AlbumSplitDismissal.key == _split_key(body.album_ids)))
