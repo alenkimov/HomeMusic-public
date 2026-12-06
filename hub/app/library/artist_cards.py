@@ -6,13 +6,12 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import release_matches
 from app.catalog.artist_page import artist_profile_url
-from app.catalog.models import CATALOG_SERVICES, CatalogArtist
+from app.catalog.models import CATALOG_SERVICES
 from app.catalog.schemas import ArtistSourceOut
 from app.library import artists, looks
 from app.library.artists import addresses, holder, key, linked_ids, profiles, reader, suggestions
@@ -174,11 +173,7 @@ async def found(s: AsyncSession, q: str) -> list[ArtistFindOut]:
         sources = []
         for ref, record in records[id_].items():
             saved = saved_sources.get(ref, {})
-            try:
-                card = CatalogArtist.model_validate(record.get("artist"))
-            except ValidationError:
-                card = None
-            if card:
+            if (card := looks.kept_card(record.get("artist"))) is not None:
                 cards[ref] = card
             url = artist_profile_url(ref)
             if url:
@@ -186,12 +181,9 @@ async def found(s: AsyncSession, q: str) -> list[ArtistFindOut]:
                 sources.append(ArtistSourceOut(service=CATALOG_SERVICES[src], ref=ref, url=url,
                     name=saved.get("name") or (card.name if card else who.name),
                     picture_url=saved.get("picture_url") or (card.picture_small_url or card.picture_url if card else None)))
-        if raw := page.get("artist"):
-            if raw.get("ref") in records[id_] and raw.get("ref") not in cards:
-                try:
-                    cards[raw["ref"]] = CatalogArtist.model_validate(raw)
-                except ValidationError:
-                    pass
+        raw = page.get("artist") or {}
+        if raw.get("ref") in records[id_] and raw.get("ref") not in cards and (card := looks.kept_card(raw)) is not None:
+            cards[raw["ref"]] = card
         photo = await looks.photo(s, who, cached_profiles=cards)
         albums = releases[id_]
         discography, partial = _album_counts(albums, matches)

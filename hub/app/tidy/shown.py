@@ -15,7 +15,6 @@ from app.library import acoustic, looks
 from app.library.artwork import album_cover_url
 from app.library.files import mains
 from app.models.accounts import User
-from app.models.artists import Artist
 from app.models.library import Album, Track
 from app.models.playlists import Playlist, PlaylistItem
 from app.models.plays import PlayEvent
@@ -59,19 +58,6 @@ def _words(p: TidyProposal, show: dict[str, Any]) -> tuple[str, str]:
         n = len(p.to_json.get("drop") or [])
         return "", f"Убрать {n} {'строку' if n % 10 == 1 and n % 100 != 11 else 'строки' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 'строк'}"
     return "", ""
-
-
-async def _pictures(s: AsyncSession, artist_id: int | None) -> str | None:
-    """An artist's small photo for a card of joining two (`app/library/looks.py`); None: none, or it could not be had."""
-
-    a = await s.get(Artist, artist_id) if artist_id else None
-    if a is None:
-        return None
-    try:
-        found = await looks.photo(s, a)
-    except Exception:
-        return None
-    return found[1] if found else None
 
 
 async def _moves(s: AsyncSession, user: User, track_ids: set[int]) -> dict[int, dict[str, Any]]:
@@ -135,6 +121,8 @@ async def shown(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[T
     moves = await _moves(s, user, {p.subject_id for p in rows if p.kind in ("double", "listen") and p.state == "open"})
     edition_ids = {ident for p in rows if p.kind == "album_edition" for ident in (p.subject_id, p.to_json["into"])}
     refs = await registry.edition_refs(s, edition_ids) if edition_ids else {}
+    pictures = await looks.kept_photos(s, {ident for p in rows if p.kind in ("artist", "twin")
+                                           for ident in (p.subject_id, p.to_json.get("into"))})
     out = []
     for p in rows:
         show = dict(p.show_json or {})
@@ -147,12 +135,12 @@ async def shown(s: AsyncSession, user: User, rows: list[TidyProposal]) -> list[T
             show["fix_at"] = sorted(int(k) for k in (p.to_json.get("replace") or {}))
         elif p.kind == "artist":
             show["into_id"] = p.to_json.get("into")
-            show["picture"], show["into_picture"] = await _pictures(s, p.subject_id), await _pictures(s, p.to_json.get("into"))
+            show["picture"], show["into_picture"] = pictures.get(p.subject_id), pictures.get(p.to_json.get("into"))
             if p.state == "accepted" and (p.undo_json or {}).get("project"):
                 show["answer"] = "project"  # «Это его проект», not joined
         elif p.kind == "twin":
             show["into_id"] = p.to_json.get("into")
-            show["picture"], show["into_picture"] = await _pictures(s, p.subject_id), await _pictures(s, p.to_json.get("into"))
+            show["picture"], show["into_picture"] = pictures.get(p.subject_id), pictures.get(p.to_json.get("into"))
             if p.state == "open":
                 show["case"] = await _case(s, user, p)
             elif p.state == "accepted" and (p.undo_json or {}).get("project"):
