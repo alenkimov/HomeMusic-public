@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field, StringConstraints
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.common import OkOut
@@ -36,17 +36,15 @@ from app.db import get_session
 from app.events import bus
 from app.jobs.queue import notify
 from app.jobs.scan_schedule import enqueue_scan
-from app.library import access, album_names, artists, editor, edits, tagger
+from app.library import access, album_names, album_splits, artists, editor, edits, tagger
 from app.library.artwork import album_cover_url
-from app.library.credits import main_artist, split_artists
 from app.library.files import mains
-from app.library.importer import album_reldir, get_or_create_album
+from app.library.importer import album_reldir, get_or_create_album, has_cover
 from app.library.layout import library_abs, lock_library
-from app.matching.normalize import normalize_title
+from app.library.schemas import SplitAlbumsOut
 from app.models.accounts import User
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
-from app.models.imports import Import, ImportItem
-from app.models.library import Album, AlbumName, AlbumSplitDismissal, Track, TrackFile
+from app.models.library import Album, AlbumName, Track, TrackFile
 from app.schema import Schema
 
 router = APIRouter(tags=["library"])
@@ -63,10 +61,6 @@ def track_out(t: Track, f: TrackFile | None) -> LibTrackOut:
     )
 
 
-def _has_cover(a: Album) -> bool:
-    return (library_abs(album_reldir(a)) / "cover.jpg").is_file()
-
-
 async def album_out(s: AsyncSession, a: Album, user: User, *, with_tracks: bool = False) -> LibAlbumOut:
     """The album as `user` sees it among their files: their own tracks of it (an admin: all)."""
     tracks = (
@@ -76,7 +70,7 @@ async def album_out(s: AsyncSession, a: Album, user: User, *, with_tracks: bool 
     files = await mains(s, [t.id for t in tracks]) if with_tracks else {}
     return LibAlbumOut(
         id=a.id, uid=a.uid, title=a.title, album_artist=a.album_artist, year=a.year, release_type=a.release_type,
-        genre=a.genre, deezer_album_id=a.deezer_album_id, track_count=len(tracks), has_cover=_has_cover(a),
+        genre=a.genre, deezer_album_id=a.deezer_album_id, track_count=len(tracks), has_cover=has_cover(a),
         cover_url=album_cover_url(a),
         can_edit=await access.owns_album(s, user, a),
         tracks=[track_out(t, files.get(t.id)) for t in tracks] if with_tracks else None,
@@ -123,66 +117,10 @@ async def list_albums(q: str | None = None, offset: int = 0, limit: int = Query(
     return [
         LibAlbumOut(id=a.id, uid=a.uid, title=a.title, album_artist=a.album_artist, year=a.year,
                     release_type=a.release_type, genre=a.genre, deezer_album_id=a.deezer_album_id,
-                    track_count=counts.get(a.id, 0), has_cover=_has_cover(a),
+                    track_count=counts.get(a.id, 0), has_cover=has_cover(a),
                     can_edit=await access.owns_album(s, user, a))
         for a in rows
     ]
-
-
-def _split_key(ids) -> str:
-    return ",".join(str(i) for i in sorted(set(ids)))
-
-
-async def split_groups(s: AsyncSession, user: User) -> list[list[Album]]:
-    """The albums in pieces among the files `user` looks after: groups of one name and one main artist."""
-
-    rows = (await s.execute(select(Album).where(access.albums_of(user)))).scalars().all()
-    groups: dict[tuple[str, str], list[Album]] = {}
-    for a in rows:
-        key = (normalize_title(a.title).text, main_artist(a.album_artist).casefold())
-        if key[0] and key[1]:
-            groups.setdefault(key, []).append(a)
-    return [albums for albums in groups.values() if len(albums) >= 2]
-
-
-async def split_waiting(s: AsyncSession, user: User) -> int:
-    """How many of those groups wait for an answer (none called separate releases)."""
-
-    dismissed = set((await s.execute(select(AlbumSplitDismissal.key))).scalars().all())
-    return sum(_split_key(a.id for a in g) not in dismissed for g in await split_groups(s, user))
-
-
-class SplitCreditOut(Schema):
-    name: str
-    id: int | None  # the Hub's artist; none: nobody known by the name
-
-
-class SplitSourceOut(Schema):
-    """Where a part came from: a transfer of a service, or the source its files were downloaded from."""
-
-    kind: Literal["import", "file"]
-    service: str
-    count: int  # its tracks that came so
-
-
-class SplitPartOut(Schema):
-    id: int
-    title: str
-    album_artist: str
-    year: int | None
-    track_count: int
-    track_ids: list[int]  # in order: their cards are `POST /api/tracks/cards`
-    has_cover: bool
-    artists: list[SplitCreditOut]  # the part's credits, each with its page
-    sources: list[SplitSourceOut]
-
-
-class SplitAlbumsOut(Schema):
-    title: str
-    target_id: int  # the part the rest are joined into: the one with the most tracks
-    key: str
-    dismissed: bool  # someone said they are separate releases
-    albums: list[SplitPartOut]
 
 
 @router.get("/api/library/albums/split")
@@ -193,53 +131,7 @@ async def split_albums(user: User = Depends(current_user),
     group with the one to join the rest into (the one with the most tracks), each album with its tracks in order
     (their cards: `POST /api/tracks/cards`). Among the files the asker looks after. A group someone called separate
     releases («Это разные альбомы») is `dismissed`: «Объединение альбомов» shows it apart and does not count it."""
-
-    split = await split_groups(s, user)
-    ids = [a.id for albums in split for a in albums]
-    tracks: dict[int, list[int]] = {}
-    if ids:
-        for album_id, track_id in (await s.execute(
-                select(Track.album_id, Track.id).where(Track.album_id.in_(ids))
-                .order_by(Track.album_id, Track.disc_no.nulls_last(), Track.track_no.nulls_last(), Track.id))).all():
-            tracks.setdefault(album_id, []).append(track_id)
-    dismissed = set((await s.execute(select(AlbumSplitDismissal.key))).scalars().all())
-    # each credit of a part with its page, as on the album's own page
-
-    credits = {a.id: split_artists(a.album_artist) or [a.album_artist] for albums in split for a in albums}
-    names = await artists.reader(s, (n for ns in credits.values() for n in ns))
-
-    # where each part came from: a transfer of which service, the sources its files were downloaded from, an upload
-
-    came: dict[int, list[SplitSourceOut]] = {}
-    if ids:
-        for album_id, service, n in (await s.execute(
-                select(Track.album_id, Import.source, func.count(func.distinct(Track.id)))
-                .join(ImportItem, ImportItem.track_id == Track.id).join(Import, Import.id == ImportItem.import_id)
-                .where(Track.album_id.in_(ids)).group_by(Track.album_id, Import.source)
-                .order_by(func.count(func.distinct(Track.id)).desc()))).all():
-            came.setdefault(album_id, []).append(SplitSourceOut(kind="import", service=service, count=n))
-        for album_id, service, n in (await s.execute(
-                select(Track.album_id, TrackFile.source, func.count(func.distinct(Track.id)))
-                .join(TrackFile, TrackFile.track_id == Track.id)
-                .where(Track.album_id.in_(ids)).group_by(Track.album_id, TrackFile.source)
-                .order_by(func.count(func.distinct(Track.id)).desc()))).all():
-            if service is not None:  # the files whose source is not known say nothing of where the part came from
-                came.setdefault(album_id, []).append(SplitSourceOut(kind="file", service=service, count=n))
-
-    def linked(album_id: int) -> list[SplitCreditOut]:
-        return [SplitCreditOut(name=n, id=hit[0] if (hit := names.artist(n)) else None) for n in credits[album_id]]
-
-    out = []
-    for albums in split:
-        albums.sort(key=lambda a: (-len(tracks.get(a.id, [])), a.id))
-        key = _split_key(a.id for a in albums)
-        out.append(SplitAlbumsOut(
-            title=albums[0].title, target_id=albums[0].id, key=key, dismissed=key in dismissed,
-            albums=[SplitPartOut(id=a.id, title=a.title, album_artist=a.album_artist, year=a.year,
-                                 track_count=len(tracks.get(a.id, [])), track_ids=tracks.get(a.id, []),
-                                 has_cover=_has_cover(a), artists=linked(a.id), sources=came.get(a.id, []))
-                    for a in albums]))
-    return sorted(out, key=lambda g: g.title.casefold())
+    return await album_splits.parts(s, user)
 
 
 class SplitIn(Schema):
@@ -250,12 +142,9 @@ class SplitIn(Schema):
 async def dismiss_split(body: SplitIn, user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """«Это разные альбомы»: this group is not offered for joining again (until it gains or loses an album)."""
-
     for album_id in body.album_ids:
         await access.need_album(s, user, album_id)
-    key = _split_key(body.album_ids)
-    if (await s.execute(select(AlbumSplitDismissal.id).where(AlbumSplitDismissal.key == key))).first() is None:
-        s.add(AlbumSplitDismissal(key=key, album_ids=sorted(set(body.album_ids)), user_id=user.id))
+    await album_splits.dismiss(s, user, body.album_ids)
     await s.commit()
     return OkOut()
 
@@ -266,7 +155,7 @@ async def restore_split(body: SplitIn, user: User = Depends(current_user),
     """The group called separate releases is offered for joining again."""
     for album_id in body.album_ids:
         await access.need_album(s, user, album_id)
-    await s.execute(delete(AlbumSplitDismissal).where(AlbumSplitDismissal.key == _split_key(body.album_ids)))
+    await album_splits.restore(s, body.album_ids)
     await s.commit()
     return OkOut()
 

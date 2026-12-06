@@ -98,8 +98,8 @@ def _clear_caches() -> None:
     NavidromeAdmin.forget_token()
     from app import playlists_mirror, releases, stats
     from app.api import tags as tags_api
-    from app.api import tidy as tidy_api
     from app.library import navidrome
+    from app.tidy import page as tidy_page
 
     navidrome._starred.clear()
     playlists_mirror._seen.clear()
@@ -107,7 +107,7 @@ def _clear_caches() -> None:
     releases._follows.clear()
     tags_api._made.clear()
     tags_api._sources_made.clear()
-    tidy_api._marks.clear()
+    tidy_page._marks.clear()
     NavidromeHistory.forget_tokens()
     ytdlp_media._media_hosts.clear()
     sources._lastfm_limiter = None

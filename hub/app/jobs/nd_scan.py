@@ -62,7 +62,6 @@ async def handle_scan(job: Job) -> None:
         await enqueue_stale(s)  # playlists whose tracks have got a file: their mirrors follow
     async with session_scope() as s:
         # new music: its lyrics are looked for in the background, so the player has them at once
-
         await enqueue_scan_once(s, delay_s=20)
         # items whose track is now visible in Navidrome are done
         rows = (

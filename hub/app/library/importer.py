@@ -91,6 +91,10 @@ def album_reldir(album: Album) -> PurePosixPath:
     return PurePosixPath(sanitize_component(album.album_artist), album_dirname(album.year, album.title))
 
 
+def has_cover(a: Album) -> bool:
+    return (library_abs(album_reldir(a)) / "cover.jpg").is_file()
+
+
 def track_reldir(track: Track, album: Album | None) -> PurePosixPath:
     return album_reldir(album) if album else PurePosixPath("_Без альбома", sanitize_component(track.artist))
 

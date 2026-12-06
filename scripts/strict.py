@@ -162,6 +162,22 @@ def py_domain_api() -> int:
     return n
 
 
+STATEMENTS = {"select", "update", "delete", "insert", "text", "exists", "union", "union_all"}
+
+
+def py_router_queries() -> int:
+    """The SQL statements the routers build themselves (`select(…)`, `update(…)`…, of `sqlalchemy` and its
+    PostgreSQL dialect): a router takes the request, calls the domain and answers; what to read and write is the
+    domain's."""
+    n = 0
+    for p in py_files([ROOT / "hub" / "app" / "api"]):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        names = {a.asname or a.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module
+                 in ("sqlalchemy", "sqlalchemy.dialects.postgresql") for a in node.names if a.name in STATEMENTS}
+        n += sum(isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id in names for c in ast.walk(tree))
+    return n
+
+
 def big_excess() -> int:
     """Lines past `BIG` in the source files that have more."""
     files = [*py_files(PY_CODE), *web_files()]
@@ -200,6 +216,8 @@ CHECKS: dict[str, tuple[Callable[[], int], str]] = {
                                                   "`app.api`, and two modules do not import each other"),
     "py.domain_imports_api": (py_domain_api, "a module of the domain imports `app.api`: what both need lives in the "
                                              "domain (logic, the shapes it works with), the router imports it"),
+    "py.router_queries": (py_router_queries, "a router builds an SQL statement: what is read or written goes to the "
+                                             "domain's module, the router calls it"),
     "big.excess_lines": (big_excess, f"a source file grew past {BIG} lines: split it by what its parts are about"),
     "ts.suppressions": (lambda: grep(web_files(), r"(?:eslint|oxlint)-disable|@ts-ignore|@ts-expect-error|@ts-nocheck"),
                         "a lint or type suppression was added: fix what the tool found instead of silencing it"),

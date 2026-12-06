@@ -96,7 +96,6 @@ async def connect_poll(s: AsyncSession) -> str:
     await save(s, token=encrypt(grant.refresh_token), email=grant.email, error=None, root=None, db=None, files=None)
     if st.get("email") and grant.email and st["email"] != grant.email:
         # another account: the files sent to the old one are not on this Drive
-
         await s.execute(delete(BackupFile))
     await request(s)
     return "connected"
