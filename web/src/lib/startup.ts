@@ -46,7 +46,7 @@ async function storeSizes(): Promise<Record<string, number>> {
 // the worker's steps read at once — cheap, and the report may be sent as the page is put away, with no time to ask;
 // the stores counted apart, and told in a line of their own when done: counting them took longer than the app was
 // open on a phone, and the report waited for it in vain
-let extra: Record<string, number | boolean> = {};
+let extra: Record<string, number | boolean | string> = {};
 void workerSteps().then((sw) => { extra = { ...extra, ...sw }; });
 
 /** A line of its own in the Hub's log, beside the report (`/api/system/client-startup`). */
@@ -59,13 +59,16 @@ function tell(steps: Record<string, number | boolean | string>) {
 
 /** What the app found as it opened, told with the steps (what is on the device: `lib/offline.ts`); found after the
  * report was sent (a phone takes its time going through thousands of kept tracks), told in a line of its own. */
-export function startupFacts(facts: Record<string, number | boolean>) {
+export function startupFacts(facts: Record<string, number | boolean | string>) {
   if (sent) tell(facts);
   else extra = { ...extra, ...facts };
 }
 window.setTimeout(() => {
   const started = performance.now();
-  void storeSizes().then((sizes) => tell({ ...sizes, stores_counted_in: Math.round(performance.now() - started) }));
+  storeSizes().then(
+    (sizes) => tell({ ...sizes, stores_counted_in: Math.round(performance.now() - started) }),
+    (e: unknown) => tell({ stores_failed: (e instanceof Error ? `${e.name} ${e.message}` : String(e)).slice(0, 200) }),
+  );
 }, 1000);
 
 function report() {

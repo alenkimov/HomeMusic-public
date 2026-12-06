@@ -22,6 +22,9 @@ const API = 'hm-api-v1'; // the last answer of the Hub to what a page reads: sho
    them. Kept here they came to ten thousand on a phone, and a worker woken with that many waited seconds on Safari
    before it gave the app its page. The old store goes (`housekeeping`). */
 const IMG_GONE = 'hm-img-v1';
+/* A network that is there but does not carry (a VPN that does not connect, a train): what a page lists is shown as it
+   was last answered after this long, the network's answer still taken when it comes. */
+const SLOW_NETWORK_MS = 3000;
 /* The answers of the Hub kept, at the most: the newest (a copy is put anew each time it is read). */
 const API_MAX = 400;
 /* What a page reads to draw the library: kept as last answered, for when there is no network. Not what must be live
@@ -81,7 +84,7 @@ self.addEventListener('fetch', (event) => {
   }
   if (req.method !== 'GET') return;
   if (url.pathname === '/api/listen/stream') {
-    event.respondWith(audio(req, url));
+    event.respondWith(audio(req, url, event.clientId));
     return;
   }
   if (url.pathname.startsWith('/api/')) {
@@ -89,7 +92,7 @@ self.addEventListener('fetch', (event) => {
     // covers: the browser's own cache (see `IMG_GONE`)
     if (url.pathname === '/api/covers' || /\/cover(\/|$)/.test(url.pathname)) return;
     if (KEPT.some((x) => url.pathname.startsWith(x)) && !NOT_KEPT.some((x) => url.pathname.startsWith(x)))
-      networkFirst(event, API, req.url, (res) => (res.headers.get('content-type') || '').includes('json'));
+      networkFirst(event, API, req.url, (res) => (res.headers.get('content-type') || '').includes('json'), SLOW_NETWORK_MS);
     return;
   }
   if (url.pathname === '/healthz') return;
@@ -174,7 +177,7 @@ async function staleWhileRevalidate(req, cacheName) {
 /* A track kept for offline plays from this device, with or without the network; so does one heard lately, when the
    page asks for it (`heard=1`: it knows the copy is still the track's file); any other goes to the Hub. A player
    asks for a part of the file (`Range`): it gets that part (206), cut from the copy kept whole. */
-async function audio(req, url) {
+async function audio(req, url, clientId) {
   // After a decode error the player needs the Hub's compatible stream, including for every Range request.
   if (url.searchParams.get('fresh') === '1' || req.headers.get('x-homemusic-prefetch') === '1') return fetch(req);
   const ref = url.searchParams.get('ref');
@@ -189,7 +192,12 @@ async function audio(req, url) {
   // a copy in a format the page says it cannot play (`cant`: Ogg Opus kept on an iPhone before the Hub served it
   // otherwise) is not played: the Hub's answer is, in a format it plays
   const hit = found && !cantPlay(found, url) ? found : null;
-  if (!hit) return fetch(req);
+  if (!hit) {
+    // the page took it for kept (it asks a kept track by its key): the copy is not there — the browser cleared it, or
+    // it is of another file. Told, the page fetches it again and stops saying «on the device» of it.
+    if (ref && !kept && !reserved) void tellMissing(clientId, ref);
+    return fetch(req);
+  }
   const blob = await hit.blob();
   const size = blob.size;
   const type = hit.headers.get('content-type') || 'audio/mpeg';
@@ -203,6 +211,11 @@ async function audio(req, url) {
     status: 206,
     headers: { ...base, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) },
   });
+}
+
+async function tellMissing(clientId, ref) {
+  const client = clientId ? await self.clients.get(clientId) : null;
+  for (const c of client ? [client] : await self.clients.matchAll({ type: 'window' })) c.postMessage({ type: 'hm-audio-missing', ref });
 }
 
 function cantPlay(copy, url) {

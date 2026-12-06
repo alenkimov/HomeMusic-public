@@ -158,14 +158,17 @@ async function tx<T>(store: 'tracks' | 'lists', mode: IDBTransactionMode, run: (
 export function initOffline(): Promise<void> {
   if (!offlineSupported()) return Promise.resolve();
   ready ??= (async () => {
+    let step = 'read';
     try {
       for (const t of ((await tx<KeptTrack[]>('tracks', 'readonly', (s) => s.getAll())) ?? [])) hold(t);
       for (const l of ((await tx<KeptList[]>('lists', 'readonly', (s) => s.getAll())) ?? [])) lists.set(l.key, l);
+      step = 'rekey';
       await rekey();
+      step = 'reconcile';
       await reconcile();
     } catch (e) {
-      console.warn('offline: what is kept could not be read', e);
-      startupFacts({ offline_failed: true });
+      console.warn(`offline: what is kept could not be read (${step})`, e);
+      startupFacts({ offline_failed: `${step}: ${e instanceof Error ? `${e.name} ${e.message}` : String(e)}`.slice(0, 200) });
     }
     emit();
     void refetchUnplayable();
@@ -288,6 +291,23 @@ async function reconcile() {
     pump();
   }
 }
+
+/** A kept track whose copy the service worker did not find as it was played (`public/sw.js`): the device has it no
+ * more — kept no more, fetched again. What `reconcile` finds as the app opens, found as it is played. */
+async function lose(key: string) {
+  const kept = tracks.get(key);
+  if (!kept) return;
+  if (!wanted.has(key)) wanted.set(key, kept.track);
+  release(key);
+  lost += 1;
+  if (!busy.has(key) && !waiting.includes(key)) waiting.push(key);
+  emit();
+  pump();
+  await tx('tracks', 'readwrite', (s) => s.delete(key));
+}
+if (typeof navigator !== 'undefined') navigator.serviceWorker?.addEventListener('message', (e: MessageEvent<{ type?: string; ref?: string }>) => {
+  if (e.data?.type === 'hm-audio-missing' && e.data.ref) void lose(e.data.ref);
+});
 
 let reconciledAt = Date.now();
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
