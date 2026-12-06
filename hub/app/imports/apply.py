@@ -23,6 +23,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+import httpx
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +39,7 @@ from app.jobs.download_meta import get_catalog_album, meta_from_catalog, query_f
 from app.jobs.queue import PRIORITY_IMPORT, PermanentError, enqueue
 from app.library import catalog_tracks, presence
 from app.library.album_names import catalog_uid
+from app.library.navidrome import SubsonicError
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.library.tracks import has_file
 from app.lyrics.service import enqueue_scan_once
@@ -496,42 +498,57 @@ async def _library_album_id(s: AsyncSession, ref: str | None) -> int | None:
 
 
 async def star_albums_artists(s: AsyncSession, imp: Import) -> None:
-    """★ liked albums and artists the library has (Navidrome stars only what it knows)."""
+    """★ liked albums and artists the library has (Navidrome stars only what it knows). One it has not yet is kept
+    waiting (a `FavoriteSubject` with no Navidrome id): it is tied once it comes (`enrich_pending_subjects`), so a
+    star of it is known as the transfer's, not as the listener's own."""
     rows = (await s.execute(
         select(ImportItem, ImportCollection.kind).join(ImportCollection, ImportCollection.id == ImportItem.collection_id)
         .where(ImportItem.import_id == imp.id, ImportCollection.kind.in_(("albums", "artists")),
-               ImportCollection.selected.is_(True), ImportItem.status.in_(("done", "waiting", "queued"))))).all()
+               ImportCollection.selected.is_(True), ImportItem.ref.is_not(None)))).all()
     user = await s.get(User, imp.user_id)
     if not rows or user is None:
         return
+    # each waits first, with no Navidrome asked: what Navidrome cannot answer now is tied later all the same
+    for it, kind in rows:
+        await remember(s, _liked_target(it, kind))
     nd = _nd(user)
     album_ids: list[str] = []
     artist_ids: list[str] = []
     try:
         for it, kind in rows:
+            starred = it.status in ("done", "waiting", "queued")  # one the transfer skipped is tied, not starred
             if kind == "albums" and (album_id := await _library_album_id(s, it.ref)) is not None:
                 song = await s.scalar(select(Track.nd_song_id).where(
                     Track.album_id == album_id, Track.nd_song_id.is_not(None)).limit(1))
                 if song and (nd_album := (await nd.get_song(song)).get("albumId")):
-                    album_ids.append(nd_album)
-                    await remember(s, FavoriteTarget(target_type="album", ref=it.ref, nd_album_id=nd_album,
-                                                      target_data=it.raw_json))
+                    if starred:
+                        album_ids.append(nd_album)
+                    await remember(s, _liked_target(it, kind, nd_album))
             elif kind == "artists":
                 name = (it.raw_json or {}).get("name") or ""
                 if hit := await nd_artist_id(s, nd, name, it.ref):
-                    artist_ids.append(hit)
-                    await remember(s, FavoriteTarget(target_type="artist", ref=it.ref, nd_artist_id=hit,
-                                                      target_data={"name": name}))
+                    if starred:
+                        artist_ids.append(hit)
+                    await remember(s, _liked_target(it, kind, hit))
         if album_ids or artist_ids:
             await nd.star(album_ids=album_ids, artist_ids=artist_ids)
             opts = imp.options_json or {}
             imp.options_json = {**opts,
                 "liked_album_ids": list(dict.fromkeys([*(opts.get("liked_album_ids") or []), *album_ids])),
                 "liked_artist_ids": list(dict.fromkeys([*(opts.get("liked_artist_ids") or []), *artist_ids]))}
-    except Exception as e:
+    except (SubsonicError, httpx.HTTPError) as e:  # the waiting ones are tied by the next ♥ sync
         log.warning("import %s: star albums/artists: %r", imp.id, e)
     finally:
         await nd.aclose()
+
+
+def _liked_target(it: ImportItem, kind: str, nd_id: str | None = None) -> FavoriteTarget:
+    """A transfer's album or artist as a target, with what is kept to tie it later: an artist is found in Navidrome
+    by name."""
+    if kind == "albums":
+        return FavoriteTarget(target_type="album", ref=it.ref, nd_album_id=nd_id, target_data=it.raw_json)
+    return FavoriteTarget(target_type="artist", ref=it.ref, nd_artist_id=nd_id,
+                          target_data={"name": (it.raw_json or {}).get("name") or ""})
 
 
 async def cancel_downloads(s: AsyncSession, imp: Import) -> int:

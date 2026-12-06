@@ -428,19 +428,22 @@ async def test_pending_album_is_delivered_after_verified_library_binding(ledger)
         assert state.liked and not state.event.mirror_pending
 
 
-async def test_legacy_import_album_artist_provenance_is_recovered_without_restarring(ledger):
+async def test_a_transfers_album_and_artist_are_tied_once_they_come_without_restarring(ledger, monkeypatch):
+    """What a transfer liked that Navidrome did not know then waits, and the ♥ sync ties it once it comes: its star
+    is the transfer's then — not the listener's own like, and not starred again."""
     from app.db import session_scope
-    from app.favorites_navidrome import recover_import_subjects
+    from app.favorites_navidrome import enrich_pending_subjects
+    from app.imports import apply
     from app.models.imports import ImportCollection, ImportItem
     from app.models.library import Album
     user, _ = ledger
+    nd = AsyncMock()
+    nd.search3.return_value = {"artist": []}  # the artist is not in Navidrome yet
+    monkeypatch.setattr(apply, "_nd", lambda _user: nd)
     async with session_scope() as s:
-        album = Album(uid="a9", title="Album", album_artist="A", deezer_album_id="9")
         imp = Import(user_id=user.id, source="yandex", method="token")
-        s.add_all([album, imp])
+        s.add(imp)
         await s.flush()
-        s.add(filed_track(uid="t9", path="a/t.mp3", nd_song_id="song9", album_id=album.id,
-                    artist="A", title="T", fingerprint="a|t"))
         collections = [ImportCollection(import_id=imp.id, kind=k, external_id=k, title=k) for k in ("albums", "artists")]
         s.add_all(collections)
         await s.flush()
@@ -448,12 +451,25 @@ async def test_legacy_import_album_artist_provenance_is_recovered_without_restar
             s.add(ImportItem(import_id=imp.id, collection_id=coll.id, external_id="9", ref="dz:9",
                              raw_json={"name": "A"}, status="done"))
         await s.flush()
-        nd = AsyncMock()
+        await apply.star_albums_artists(s, imp)
+        nd.star.assert_not_awaited()
+        waiting = list((await s.execute(select(FavoriteSubject))).scalars())
+        assert sorted((x.target_type, x.ref, x.nd_id) for x in waiting) == [("album", "dz:9", None), ("artist", "dz:9", None)]
+
+        # the album and the artist come into the library and Navidrome
+        album = Album(uid="a9", title="Album", album_artist="A", deezer_album_id="9")
+        s.add(album)
+        await s.flush()
+        s.add(filed_track(uid="t9", path="a/t.mp3", nd_song_id="song9", album_id=album.id,
+                    artist="A", title="T", fingerprint="a|t"))
+        await s.flush()
         nd.get_song.return_value = {"id": "song9", "albumId": "album9"}
         nd.search3.return_value = {"artist": [{"id": "artist9", "name": "A"}]}
+        await enrich_pending_subjects(s, nd)
+        tied = list((await s.execute(select(FavoriteSubject))).scalars())
+        assert sorted((x.target_type, x.nd_id) for x in tied) == [("album", "album9"), ("artist", "artist9")]
+
         body = {"album": [{"id": "album9"}], "artist": [{"id": "artist9"}, {"id": "outside"}]}
-        await recover_import_subjects(s, user.id, body, nd)
-        assert imp.options_json == {"liked_album_ids": ["album9"], "liked_artist_ids": ["artist9"]}
         assert await reconcile(s, user, body, now=NOW) == 1
         states = list((await snapshot(s, user.id)).values())
         assert len(states) == 1 and states[0].target_type == "artist" and states[0].nd_id == "outside"

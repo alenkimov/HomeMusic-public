@@ -35,7 +35,6 @@ from app.library import presence
 from app.library.navidrome import SubsonicError
 from app.models.accounts import User
 from app.models.base import utcnow
-from app.models.imports import Import, ImportCollection, ImportItem
 from app.models.library import Album, Track, TrackFileEvent
 from app.models.plays import FavoriteSubject, NavidromeSync, PlayEvent
 from app.play_events import FavoriteTarget
@@ -214,7 +213,6 @@ async def sync_user(user: User) -> int:
         body = await nd.get_starred2()
         async with session_scope() as s:
             await enrich_pending_subjects(s, nd)
-            await recover_import_subjects(s, user.id, body, nd)
             return await reconcile(s, user, body, nd=nd)
     finally:
         await nd.aclose()
@@ -241,48 +239,5 @@ async def enrich_pending_subjects(s: AsyncSession, nd) -> None:
             if nd_id:
                 await remember(s, FavoriteTarget(target_type=row.target_type, ref=row.ref,
                     **{ND_FIELDS[row.target_type]: nd_id}, target_data=row.data))
-        except Exception as exc:
+        except (SubsonicError, httpx.HTTPError) as exc:  # asked again at the next sync
             log.info("favorite subject %s/%s deferred: %r", row.target_type, row.ref, exc)
-
-
-async def recover_import_subjects(s: AsyncSession, user_id: int, body: dict, nd) -> None:
-    """Recover legacy import provenance through verified ND responses, never a guessed song-derived id."""
-
-    rows = (await s.execute(select(Import, ImportItem, ImportCollection.kind).join(
-        ImportItem, ImportItem.import_id == Import.id).join(ImportCollection,
-        ImportCollection.id == ImportItem.collection_id).where(Import.user_id == user_id,
-        ImportCollection.selected.is_(True), ImportCollection.kind.in_(("albums", "artists")),
-        ImportItem.ref.is_not(None)))).all()
-    subjects = list((await s.execute(select(FavoriteSubject))).scalars())
-    verified = {(x.target_type, x.ref) for x in subjects if x.ref and x.nd_id}
-    for imp, item, kind in rows:
-        typ = "album" if kind == "albums" else "artist"
-        if (typ, item.ref) in verified:
-            continue
-        nd_id = None
-        try:
-            if typ == "album":
-                src, catalog_id = split_ref(item.ref)
-                if src != "dz":
-                    continue
-                song = (await s.execute(select(Track.nd_song_id).join(Album, Album.id == Track.album_id).where(
-                    Album.deezer_album_id == catalog_id, Track.nd_song_id.is_not(None)).limit(1))).scalar_one_or_none()
-                if song:
-                    nd_id = (await nd.get_song(song)).get("albumId")
-            else:
-                name = (item.raw_json or {}).get("name")
-                if not name:
-                    continue
-                nd_id = await nd_artist_id(s, nd, name, item.ref)
-            if not nd_id:
-                continue
-            await remember(s, FavoriteTarget(target_type=typ, ref=item.ref, **{ND_FIELDS[typ]: nd_id},
-                                              target_data=item.raw_json))
-            verified.add((typ, item.ref))
-            # A verified relationship is metadata even when the imported star has already been removed.
-            if any(obj.get("id") == nd_id for obj in body.get(ND_LISTS[typ], [])):
-                opt = "liked_album_ids" if typ == "album" else "liked_artist_ids"
-                opts = imp.options_json or {}
-                imp.options_json = {**opts, opt: list(dict.fromkeys([*(opts.get(opt) or []), nd_id]))}
-        except Exception as exc:
-            log.info("favorite import metadata %s/%s deferred: %r", typ, item.ref, exc)
