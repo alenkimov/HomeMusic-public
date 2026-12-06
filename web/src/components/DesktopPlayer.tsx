@@ -165,7 +165,7 @@ export function DesktopPlayer() {
           {/* the full player, opened with the text of the song */}
           {noWords ? (
             <span role="img" aria-label="Без слов" title="Без слов" className="flex h-9 w-9 items-center justify-center text-dim">
-              <Icon name="balalaika" size={19} />
+              <Icon name="domra" size={19} />
             </span>
           ) : (
             <Link to="/player" onClick={askForLyrics} title="Текст песни" aria-label="Текст песни" className={cx('flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg', !track && 'pointer-events-none opacity-40')}>

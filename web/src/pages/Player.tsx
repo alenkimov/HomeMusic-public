@@ -124,7 +124,7 @@ export function PlayerPage() {
       return false;
     }
   });
-  // a track tagged «Без слов» has no text to show: its button is a balalaika, grey, not pressed
+  // a track tagged «Без слов» has no text to show: its button is a domra, grey, not pressed
   const libraryId = info?.track_id ?? track?.library_track_id;
   const { tags: trackTags, noWords } = useTrackTags(libraryId);
   const lyrics = lyricsOn && !noWords;
@@ -216,7 +216,7 @@ export function PlayerPage() {
         {wide && canFull && <span className="w-11 shrink-0" />}
         {noWords ? (
           <span role="img" aria-label="Без слов" title="Без слов" className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-dim">
-            <Icon name="balalaika" size={22} />
+            <Icon name="domra" size={22} />
           </span>
         ) : (
           <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />
@@ -352,7 +352,7 @@ export function PlayerPage() {
 const GENRES_SHOWN = 8;
 
 /** The track's genres and the listener's own tags, under the credits (its language is not said: «Без слов» is the
- * balalaika on top). A tap: the tags of the track, to change. */
+ * domra on top). A tap: the tags of the track, to change. */
 function PlayerTags({ tags, tagsKey, title }: { tags: Tag[]; tagsKey: string | null; title: string }) {
   // the own tags first, then the genres — the most of the library's first (a track may have twenty)
   const genres = tags.filter((t) => t.group === 'genre').sort((a, b) => b.count - a.count);

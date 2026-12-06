@@ -71,8 +71,9 @@ const PATHS = {
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z',
   expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
-  // a balalaika: the triangle of its body, the sound hole, the neck and its head — a track without words
-  balalaika: 'M12 10.5 4.5 20h15L12 10.5ZM12 10.5V3.5m-1.75 0h3.5M12 14.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5Z',
+  // a domra, lying aslant: its round body with the sound hole and the bridge, the neck, the head with its pegs —
+  // a track without words
+  domra: 'M12.08 13.9A5.5 5.5 0 1 1 10.1 11.92M8.96 13.06L10.94 15.04L18.86 7.12M8.96 13.06L16.88 5.14M16.88 5.14L18.86 7.12L21.4 4.58L19.42 2.6ZM20.13 5.85L21.26 6.98M18.15 3.87L17.02 2.74M3.94 17.24L6.76 20.06M7.97 16.03h.01',
 } as const;
 
 export type IconName = keyof typeof PATHS;
