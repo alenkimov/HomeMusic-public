@@ -36,10 +36,18 @@ function workerSteps(): Promise<Record<string, number | boolean>> {
 
 /** How many entries each of the app's stores on the device holds (`public/sw.js`): covers, the Hub's answers, the
  * tracks kept. */
-async function storeSizes(): Promise<Record<string, number>> {
+async function storeSizes(): Promise<Record<string, number | string>> {
   if (typeof caches === 'undefined') return {};
-  const out: Record<string, number> = {};
-  for (const name of await caches.keys()) out[`store ${name.replace(/^hm-/, '')}`] = (await (await caches.open(name)).keys()).length;
+  const out: Record<string, number | string> = {};
+  for (const name of await caches.keys()) {
+    const key = `store ${name.replace(/^hm-/, '')}`;
+    // a store of thousands of tracks is not listed by iOS («TypeError: Internal error»): said so, the others counted
+    try {
+      out[key] = (await (await caches.open(name)).keys()).length;
+    } catch (e) {
+      out[key] = e instanceof Error ? `${e.name} ${e.message}`.slice(0, 80) : String(e);
+    }
+  }
   return out;
 }
 

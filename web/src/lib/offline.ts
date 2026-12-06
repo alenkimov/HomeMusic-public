@@ -69,6 +69,7 @@ interface KeptList {
 const DB = 'homemusic-offline';
 const AUDIO = 'hm-audio-v1';
 const PARALLEL = 2;
+const CHECKED_AT_ONCE = 32; // kept tracks looked up in the cache together (`reconcile`)
 
 export const offlineSupported = (): boolean => typeof caches !== 'undefined' && typeof indexedDB !== 'undefined' && 'serviceWorker' in navigator && window.isSecureContext;
 // the key is the address without `cant` (as `public/sw.js` looks it up); the bytes are what this browser plays
@@ -270,8 +271,16 @@ const isFull = (e: unknown) => e instanceof DOMException && (e.name === 'QuotaEx
  * looked at again after a while. */
 async function reconcile() {
   const started = performance.now();
-  const have = new Set((await (await caches.open(AUDIO)).keys()).map((r) => r.url));
-  const gone = [...tracks.values()].filter((k) => !have.has(audioKey(k.ref)));
+  // each track looked up by its own key: the whole list of the cache (`keys()`) fails on iOS once it holds thousands
+  // of tracks («TypeError: Internal error»), while one is found at once
+  const cache = await caches.open(AUDIO);
+  const all = [...tracks.values()];
+  const gone: KeptTrack[] = [];
+  for (let i = 0; i < all.length; i += CHECKED_AT_ONCE) {
+    const part = all.slice(i, i + CHECKED_AT_ONCE);
+    const found = await Promise.all(part.map((k) => cache.match(audioKey(k.ref))));
+    part.forEach((k, j) => { if (!found[j]) gone.push(k); });
+  }
   for (const kept of gone) {
     if (!wanted.has(kept.ref)) wanted.set(kept.ref, kept.track);
     await tx('tracks', 'readwrite', (s) => s.delete(kept.ref));
