@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from app.imports.schemas import ImportItemOut, ImportMode, ImportSource
+from app.imports.schemas import ImportMode, ImportSource
 from app.schema import Schema
 
 ImportMethod = Literal["device", "token", "profile", "password", "link", "saved"]
@@ -30,23 +30,6 @@ class ImportAuthIn(Schema):
     captcha: str | None = None
 
 
-class ImportDownloadActivityOut(Schema):
-    id: int
-    title: str
-    artist: str
-    cover_url: str | None = None
-    status: Literal["searching", "downloading", "tagging", "importing"]
-    progress: float
-    provider: str | None = None
-    searching: list[str]
-    file_saved: bool
-
-
-class ImportActivityOut(Schema):
-    items: list[ImportDownloadActivityOut]
-    more: int = 0
-
-
 class ImportStartIn(Schema):
     collection_ids: list[int]  # what to move; the rest is left out
     mode: ImportMode = "economy"
@@ -57,11 +40,6 @@ class ImportStartIn(Schema):
     star: bool = False  # … a ♥
     playlist_ids: list[str] = Field(default_factory=list, max_length=50)  # … a place in these playlists
     tag_ids: list[int] = Field(default_factory=list, max_length=50)  # … these tags
-
-
-class ImportItemsOut(Schema):
-    items: list[ImportItemOut]
-    total: int
 
 
 class ImportPickOut(Schema):

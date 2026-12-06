@@ -115,8 +115,8 @@ async def test_pause_holds_matching_and_preserves_the_download_queue(env, monkey
 async def test_activity_shows_current_downloads_and_indexing_for_this_transfer(env):
     from sqlalchemy import select
 
-    from app.api.imports import ACTIVITY_LIMIT
     from app.db import session_scope
+    from app.imports.import_rows import ACTIVITY_LIMIT
     from app.models.accounts import User
     from app.models.downloads import DownloadBatch, DownloadItem
     from app.models.imports import Import

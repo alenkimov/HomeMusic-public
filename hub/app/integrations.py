@@ -5,6 +5,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
+from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.imports import Import
 from app.models.integrations import IntegrationConnection, IntegrationCredential
@@ -121,3 +122,11 @@ async def lastfm_key() -> str | None:
 
 async def remove(s: AsyncSession, connection: IntegrationConnection) -> None:
     await s.execute(delete(IntegrationConnection).where(IntegrationConnection.id == connection.id))
+
+
+async def retained(s: AsyncSession, user: User, source: str) -> list[IntegrationConnection]:
+    """The sign-ins to `source` the user kept for the next transfer, still good, the latest first."""
+    return list((await s.scalars(select(IntegrationConnection).where(
+        IntegrationConnection.provider == source, IntegrationConnection.owner_user_id == user.id,
+        IntegrationConnection.retained.is_(True), IntegrationConnection.state != "reauth",
+    ).order_by(IntegrationConnection.id.desc()))).all())

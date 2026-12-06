@@ -115,3 +115,25 @@ class ImportItemOut(Schema):
     download_item_id: int | None = None
     download_status: str | None = None
     error: str | None = None
+
+
+class ImportDownloadActivityOut(Schema):
+    id: int
+    title: str
+    artist: str
+    cover_url: str | None = None
+    status: Literal["searching", "downloading", "tagging", "importing"]
+    progress: float
+    provider: str | None = None
+    searching: list[str]
+    file_saved: bool
+
+
+class ImportActivityOut(Schema):
+    items: list[ImportDownloadActivityOut]
+    more: int = 0
+
+
+class ImportItemsOut(Schema):
+    items: list[ImportItemOut]
+    total: int
