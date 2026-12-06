@@ -13,7 +13,6 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import Field
-from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
@@ -26,18 +25,18 @@ from app.favorites_liked import project_liked
 from app.library import artists as artist_names
 from app.library import cards, catalog_tracks
 from app.library import songs as library_songs
+from app.library import tracks as registry
 from app.library.artists import key
 from app.library.artwork import album_cover_url
 from app.library.cards import cover_url, track_with_file, with_artist_links
 from app.library.credits import split_artists
 from app.library.looks import spotify_photos
 from app.library.navidrome import NavidromeClient, SubsonicError
-from app.library.owned import HAS_FILE, put_right, with_cover_fallbacks, with_files
+from app.library.owned import filed_with_artist_words, put_right, with_cover_fallbacks, with_files
 from app.library.schemas import NdSongOut
 from app.models.accounts import User
 from app.models.base import naive
 from app.models.library import Album, Track
-from app.models.playlists import Playlist
 from app.schema import Schema
 from app.services import svc
 
@@ -113,10 +112,7 @@ async def album(album_id: str, user: User = Depends(current_user), s: AsyncSessi
     out = album_out(a)
     out.tracks = await cards.of_songs(s, a.get("song") or [])
     ids = [t.library_track_id for t in out.tracks if t.library_track_id is not None]
-    library_albums: set[int] = set()
-    for i in range(0, len(ids), 500):
-        library_albums.update((await s.execute(select(Track.album_id).where(
-            Track.id.in_(ids[i:i + 500]), Track.album_id.is_not(None)).distinct())).scalars())
+    library_albums = await registry.album_ids(s, ids)
     if len(library_albums) == 1 and (local := await s.get(Album, library_albums.pop())):
         out.library_album_id = local.id
         _, ids = await releases.addresses(s, (), [local.id])
@@ -151,8 +147,7 @@ async def _artist_tracks(s: AsyncSession, name: str) -> list[Track]:
     want = artist_names.key(name)
     if not want:
         return []
-    rows = (await s.execute(select(Track).where(HAS_FILE, Track.artist.ilike(f"%{name.strip()}%"))
-                            .order_by(Track.id.desc()))).scalars().all()
+    rows = await filed_with_artist_words(s, name.strip())
     return [t for t in rows if want in _credited(t)]
 
 
@@ -278,9 +273,7 @@ async def liked(request: Request, user: User = Depends(current_user),
                  for st in (await snapshot(s, user.id, only=kind)).values() for alias in st.aliases}
     # a song starred in Navidrome that the Hub has no track of (a file put into the library by hand) is no part
     # of the playlist: it is listed as Navidrome gives it
-    have = set((await s.execute(text(
-        "SELECT DISTINCT f.nd_song_id FROM playlist_items pi JOIN track_files f ON f.track_id = pi.track_id "
-        "WHERE pi.playlist_id = :pid AND f.nd_song_id IS NOT NULL"), {"pid": pid})).scalars())
+    have = await playlists.song_ids(s, pid)
     foreign = [x for x in body.get("song") or [] if x.get("id") and x["id"] not in have]
     if foreign:
         decisions |= {(st.target_type, alias): st for st in (await snapshot(s, user.id, only="track")).values()
@@ -315,7 +308,7 @@ async def liked_artist(artist_id: int, summary: bool = False, user: User = Depen
     artist = await artist_names.by_id(s, artist_id)
     if artist is None:
         raise HTTPException(404, "Исполнитель не найден")
-    pid = await s.scalar(select(Playlist.id).where(Playlist.user_id == user.id, Playlist.kind == playlists.LIKED))
+    pid = await playlists.liked_id(s, user.id)
     if pid is None:
         return LikedArtistOut(artist_id=artist.id, artist_name=artist.name, count=0)
     ids = await playlists.track_ids(s, pid, artist_id=artist.id)

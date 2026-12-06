@@ -6,6 +6,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.models import split_ref
 from app.library import access, album_names, artists
 from app.models.accounts import User
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
@@ -54,3 +55,12 @@ async def named_by_catalog(s: AsyncSession, a: Album) -> bool:
         select(CatalogReleaseRef.ref).join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
         .where(CatalogRelease.album_id == a.id).limit(1))) or bool(await s.scalar(
         select(AlbumName.id).where(AlbumName.album_id == a.id, AlbumName.source == "catalog").limit(1)))
+
+
+async def song_of_catalog_album(s: AsyncSession, ref: str) -> str | None:
+    """A Navidrome song of the library's album a catalog's album is (only Deezer's are tied by id)."""
+    src, id_ = split_ref(ref)
+    if src != "dz":
+        return None
+    return (await s.execute(select(Track.nd_song_id).join(Album, Album.id == Track.album_id)
+                            .where(Track.nd_song_id.is_not(None), Album.deezer_album_id == id_).limit(1))).scalar_one_or_none()

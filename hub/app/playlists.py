@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.artists import TrackArtist
 from app.models.base import utcnow
 from app.models.library import Track, TrackFile
-from app.models.playlists import Playlist, PlaylistItem
+from app.models.playlists import Playlist, PlaylistCover, PlaylistItem
 
 LIKED = "liked"
 USER = "user"
@@ -167,3 +167,24 @@ async def kept(s: AsyncSession, user_id: int) -> tuple[set[int], set[int]]:
         select(Playlist.kind, PlaylistItem.track_id).join(Playlist, Playlist.id == PlaylistItem.playlist_id)
         .where(Playlist.user_id == user_id, Playlist.kind.in_((USER, LIKED))).distinct())).all()
     return {t for kind, t in rows if kind == LIKED}, {t for kind, t in rows if kind == USER}
+
+
+async def cover_keys(s: AsyncSession, playlist_ids: list[int]) -> dict[int, str]:
+    """What the playlists' own pictures are kept by."""
+    if not playlist_ids:
+        return {}
+    return dict((await s.execute(select(PlaylistCover.playlist_id, PlaylistCover.key).where(
+        PlaylistCover.playlist_id.in_(playlist_ids)))).all())
+
+
+async def liked_id(s: AsyncSession, user_id: int) -> int | None:
+    """«Любимое» of the user, if it was made (`liked` makes it)."""
+    return await s.scalar(select(Playlist.id).where(Playlist.user_id == user_id, Playlist.kind == LIKED)
+                          .order_by(Playlist.id).limit(1))
+
+
+async def song_ids(s: AsyncSession, playlist_id: int) -> set[str]:
+    """The Navidrome songs of the playlist's tracks."""
+    return {song for song in (await s.execute(
+        select(TrackFile.nd_song_id).join(PlaylistItem, PlaylistItem.track_id == TrackFile.track_id)
+        .where(PlaylistItem.playlist_id == playlist_id).distinct())).scalars() if song}

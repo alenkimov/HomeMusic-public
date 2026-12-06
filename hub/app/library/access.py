@@ -19,7 +19,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.accounts import User
-from app.models.library import Album, Track
+from app.models.library import Album, Track, TrackFile
 from app.models.playlists import Playlist, PlaylistItem
 
 
@@ -120,3 +120,9 @@ async def need_own_track(s: AsyncSession, user: User, track_id: int) -> Track:
 async def own_track_ids(s: AsyncSession, user: User) -> set[int]:
     """The tracks whose files the user looks after (`tracks_of`)."""
     return set((await s.execute(select(Track.id).where(tracks_of(user)))).scalars())
+
+
+async def filed_track_ids(s: AsyncSession, user: User) -> list[int]:
+    """The tracks the user looks after that have a file."""
+    return list((await s.execute(select(Track.id).join(TrackFile, TrackFile.track_id == Track.id)
+                                 .where(tracks_of(user)).distinct())).scalars())

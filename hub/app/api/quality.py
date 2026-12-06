@@ -9,7 +9,6 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.common import OkOut, QueuedOut
@@ -25,8 +24,8 @@ from app.library import access, acoustic, files, quality, upgrade
 from app.library.files import main_of, mains
 from app.library.layout import library_abs
 from app.models.accounts import User
-from app.models.downloads import DownloadItem, Upgrade
-from app.models.library import Track, TrackFile
+from app.models.downloads import Upgrade
+from app.models.library import Track
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/quality", tags=["quality"])
@@ -86,18 +85,14 @@ def _cover(t: Track) -> str | None:
 
 
 async def _weak_ids(s: AsyncSession, user: User) -> list[int]:
-    ids = list((await s.execute(select(Track.id).join(TrackFile, TrackFile.track_id == Track.id).where(access.tracks_of(user)).distinct())).scalars())
+    ids = await access.filed_track_ids(s, user)
     files = await mains(s, ids)
     return [i for i in ids if upgrade.wanted(files.get(i))]
 
 
 @router.get("", response_model=QualityOut)
 async def listed(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    rows = (await s.execute(
-        select(Upgrade, Track, DownloadItem.status, DownloadItem.progress, DownloadItem.provider,
-               DownloadItem.search_sources_json).join(Track, Track.id == Upgrade.track_id)
-        .join(DownloadItem, DownloadItem.id == Upgrade.item_id, isouter=True)
-        .where(Upgrade.user_id == user.id).order_by(Upgrade.updated_at.desc(), Upgrade.id.desc()))).all()
+    rows = await upgrade.of_user(s, user.id)
 
     files = await mains(s, [t.id for row, t, *_ in rows if row.state == "found"])
     seen: set[int] = set()

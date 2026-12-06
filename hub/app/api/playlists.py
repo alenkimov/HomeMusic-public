@@ -10,10 +10,9 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from PIL import Image, ImageOps
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists
+from app import accounts, playlists
 from app.api.schemas.common import OkOut
 from app.api.schemas.medialib import PlaylistAddIn, PlaylistPageOut
 from app.api.schemas.playlists import (
@@ -64,10 +63,8 @@ async def _own(s: AsyncSession, user: User, playlist_id: str, *, change: bool = 
 
 async def _outs(s: AsyncSession, rows: list[Playlist]) -> list[PlaylistOut]:
     numbers = await playlists.counts(s, [p.id for p in rows])
-    keys = dict((await s.execute(select(PlaylistCover.playlist_id, PlaylistCover.key).where(
-        PlaylistCover.playlist_id.in_([p.id for p in rows])))).all()) if rows else {}
-    names = dict((await s.execute(select(User.id, User.nd_username).where(User.id.in_({p.user_id for p in rows}))))
-                 .all()) if rows else {}
+    keys = await playlists.cover_keys(s, [p.id for p in rows])
+    names = await accounts.usernames(s, {p.user_id for p in rows}) if rows else {}
     out = []
     for p in rows:
         total, filed, seconds = numbers.get(p.id, (0, 0, 0))

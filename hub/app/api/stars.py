@@ -5,20 +5,17 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists
+from app import playlists, plays
 from app.api.schemas.library import StarIn, StarredOut
 from app.auth import current_user, user_navidrome
-from app.catalog.models import split_ref
 from app.db import get_session
 from app.events import bus
 from app.favorites import ND_FIELDS, AliasIndex, clear_pending, command, imported_targets, snapshot, subjects_of
 from app.favorites_liked import project_liked
+from app.library import albums
 from app.models.accounts import User
-from app.models.library import Album, Track
-from app.models.plays import PlayEvent
 from app.play_events import FavoriteTarget
 from app.schema import Schema
 
@@ -87,13 +84,9 @@ async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession
     try:
         duplicate_unlike = False
         if body.unstar and body.event_id and len(targets) == 1:
-            duplicate_unlike = (await s.execute(select(PlayEvent.id).where(
-                PlayEvent.user_id == user.id, PlayEvent.event_id == body.event_id))).first() is not None
+            duplicate_unlike = await plays.event_known(s, user.id, body.event_id)
         if body.catalog_album_ref:
-            src, id_ = split_ref(body.catalog_album_ref)
-            q = select(Track.nd_song_id).join(Album, Album.id == Track.album_id).where(Track.nd_song_id.is_not(None))
-            q = q.where(Album.deezer_album_id == id_) if src == "dz" else q.where(Album.id == -1)
-            song_id = (await s.execute(q.limit(1))).scalar_one_or_none()
+            song_id = await albums.song_of_catalog_album(s, body.catalog_album_ref)
             if song_id is None:
                 raise HTTPException(409, "Этого альбома ещё нет в библиотеке — сначала скачайте его")
             song = await nd.get_song(song_id)

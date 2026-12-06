@@ -455,3 +455,9 @@ async def annotate_albums(
 
 
 __all__ = ["ACTIVE_STATUSES", "annotate_albums", "annotate_tracks", "find_owned", "quiet"]
+
+
+async def filed_with_artist_words(s: AsyncSession, words: str) -> list[Track]:
+    """The tracks with a file whose artist line holds these words, the newest first (to be sorted out by credits)."""
+    return list((await s.execute(select(Track).where(HAS_FILE, Track.artist.ilike(f"%{words}%"))
+                                 .order_by(Track.id.desc()))).scalars())

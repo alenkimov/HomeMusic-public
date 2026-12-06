@@ -34,7 +34,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
@@ -473,3 +473,14 @@ async def purge(s: AsyncSession, days: int = 7) -> int:
     return len(rows)
 
 
+Searched = Row[Upgrade, Track, str, float, str | None, dict[str, str] | None]
+
+
+async def of_user(s: AsyncSession, user_id: int) -> list[Searched]:
+    """The user's searches for better files, the latest first, with their tracks and the download under way:
+    its status, progress, provider and the sources it asks."""
+    return list((await s.execute(
+        select(Upgrade, Track, DownloadItem.status, DownloadItem.progress, DownloadItem.provider,
+               DownloadItem.search_sources_json).join(Track, Track.id == Upgrade.track_id)
+        .join(DownloadItem, DownloadItem.id == Upgrade.item_id, isouter=True)
+        .where(Upgrade.user_id == user_id).order_by(Upgrade.updated_at.desc(), Upgrade.id.desc()))).all())

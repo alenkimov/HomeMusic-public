@@ -434,3 +434,9 @@ async def dislikes(s: AsyncSession, user_id: int) -> list[Dislike]:
     """The user's «Не нравится», the latest first."""
     return list((await s.execute(select(Dislike).where(Dislike.user_id == user_id)
                                  .order_by(Dislike.created_at.desc(), Dislike.id.desc()))).scalars())
+
+
+async def event_known(s: AsyncSession, user_id: int, event_id: str) -> bool:
+    """The user's action was recorded already (a client sends it again when unsure it arrived)."""
+    return (await s.execute(select(PlayEvent.id).where(
+        PlayEvent.user_id == user_id, PlayEvent.event_id == event_id))).first() is not None

@@ -287,3 +287,12 @@ async def ids_by_refs(s: AsyncSession, refs: set[str]) -> dict[str, int]:
     if not refs:
         return {}
     return dict((await s.execute(select(Track.ref, Track.id).where(Track.ref.in_(refs)))).all())
+
+
+async def album_ids(s: AsyncSession, track_ids: list[int]) -> set[int]:
+    """The albums of these tracks (asked 500 at a time: a long album's list is long)."""
+    out: set[int] = set()
+    for i in range(0, len(track_ids), 500):
+        out.update((await s.execute(select(Track.album_id).where(
+            Track.id.in_(track_ids[i:i + 500]), Track.album_id.is_not(None)).distinct())).scalars())
+    return out
