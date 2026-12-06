@@ -9,7 +9,7 @@
   "py.lazy_imports": 3,
   "py.cycle_modules": 0,
   "py.domain_imports_api": 0,
-  "py.router_queries": 86,
+  "py.router_queries": 70,
   "big.excess_lines": 2518,
   "ts.suppressions": 15,
   "ts.any": 5,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
@@ -169,3 +169,11 @@ async def update_item(item_id: int, **fields: Any) -> DownloadItem | None:
 async def mixes_done(s: AsyncSession, items: list[DownloadItem]) -> None:
     if any((i.query_json or {}).get("mix") for i in items):
         await downloads_changed(s, items)
+
+
+async def with_steps(s: AsyncSession, ids: set[int]) -> set[int]:
+    """Of these downloads, the ones whose journal of steps has something in it."""
+    if not ids:
+        return set()
+    return set((await s.execute(select(DownloadItem.id).where(
+        DownloadItem.id.in_(ids), func.jsonb_array_length(DownloadItem.log_json) > 0))).scalars())

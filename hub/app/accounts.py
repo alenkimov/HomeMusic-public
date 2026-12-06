@@ -256,3 +256,12 @@ async def username_for_login(s: AsyncSession, login: str) -> str:
             return name
     return login
 
+
+async def usernames(s: AsyncSession, ids: set[int] | None = None) -> dict[int, str]:
+    """The users' names by id: of `ids`, or of everybody."""
+    q = select(User.id, User.nd_username)
+    if ids is not None:
+        if not ids:
+            return {}
+        q = q.where(User.id.in_(ids))
+    return dict((await s.execute(q)).all())

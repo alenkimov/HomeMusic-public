@@ -5,10 +5,9 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists
+from app import accounts, playlists
 from app.api.library import _after_edit, _track
 from app.api.schemas.catalog import DownloadStepsOut, FileEventOut, TrackFileOut, TrackFilesOut
 from app.api.schemas.library import TrackSourceOut
@@ -18,8 +17,8 @@ from app.catalog.schemas import FileOut
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
-from app.imports import apply
-from app.jobs.queue import enqueue, notify
+from app.jobs import download_items, download_requests
+from app.jobs.queue import notify
 from app.jobs.scan_schedule import enqueue_scan
 from app.library import access, acoustic, trash
 from app.library import files as library_files
@@ -29,10 +28,7 @@ from app.library.owned import file_out
 from app.library.tracks import has_file
 from app.listen import forget
 from app.models.accounts import User
-from app.models.downloads import DownloadBatch, DownloadItem
-from app.models.imports import Import, ImportItem
 from app.models.library import Track, TrackFile, TrackFileEvent, TrashedTrack
-from app.providers.base import TrackQuery
 from app.schema import Schema
 
 router = APIRouter(tags=["library"])
@@ -42,11 +38,8 @@ router = APIRouter(tags=["library"])
 async def list_files(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[FileRowOut]:
     """«Все файлы» / «Мои файлы»: every track with a file that the asker looks after, the newest file first."""
 
-    rows = (await s.execute(
-        select(Track, func.max(TrackFile.acquired_at)).join(TrackFile, TrackFile.track_id == Track.id)
-        .where(access.tracks_of(user)).group_by(Track.id).order_by(func.max(TrackFile.acquired_at).desc(), Track.id.desc())
-    )).all()
-    names = dict((await s.execute(select(User.id, User.nd_username))).all())
+    rows = await library_files.newest(s, user)
+    names = await accounts.usernames(s)
     liked, listed = await playlists.kept(s, user.id)
     drawn = await tracks_out(s, user, [t for t, _ in rows])
     out = []
@@ -64,14 +57,14 @@ async def file_doubles(user: User = Depends(current_user), s: AsyncSession = Dep
     groups = await acoustic.doubles(s)
     if user.is_admin:
         return groups
-    own = set((await s.execute(select(Track.id).where(access.tracks_of(user)))).scalars())
+    own = await access.own_track_ids(s, user)
     return [g for g in groups if any(t in own for t in g)]
 
 
 @router.get("/api/library/track-source", response_model=TrackSourceOut)
 async def track_source(nd_song_id: str, user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")):
-    f = (await s.execute(select(TrackFile).where(TrackFile.nd_song_id == nd_song_id).limit(1))).scalar_one_or_none()
+    f = await library_files.of_song(s, nd_song_id)
     if f is None:
         raise HTTPException(404, "Трек не найден")
     return TrackSourceOut(source=f.source, source_url=f.source_url, acquired_at=f.acquired_at)
@@ -117,26 +110,7 @@ async def find_file(track_id: int, user: User = Depends(current_user),
         raise HTTPException(404, "Хаб не знает этот трек")
     if await has_file(s, track.id):
         raise HTTPException(400, "У трека уже есть файл")
-    # a transfer brought it: the transfer's row follows the download, as when the file is picked on its page
-    row = (await s.execute(
-        select(ImportItem, Import).join(Import, Import.id == ImportItem.import_id)
-        .where(Import.user_id == user.id, ImportItem.track_id == track.id, ImportItem.match == "not_found",
-               ImportItem.status.in_(("not_found", "failed")))
-        .order_by(ImportItem.id.desc()).limit(1))).first()
-    if row is not None:
-        dl = await apply.pick(s, row[1], row[0])
-    else:
-        batch = DownloadBatch(user_id=user.id, origin="hub", title=f"{track.artist} — {track.title}")
-        s.add(batch)
-        await s.flush()
-        q = TrackQuery(artist=track.artist, title=track.title, album=track.album, duration_s=track.duration_s,
-                       isrc=track.isrc)
-        dl = DownloadItem(batch_id=batch.id, user_id=user.id,
-                          query_json={"query": q.model_dump(), "meta": {"track_id": track.id}, "requested": True,
-                                      "pick_only": True})
-        s.add(dl)
-        await s.flush()
-        await enqueue(s, "download_item", {"item_id": dl.id})
+    dl = await download_requests.find_file(s, user, track)
     await s.commit()
     notify()
     return FindFileOut(download_item_id=dl.id)
@@ -172,10 +146,8 @@ async def _files_out(s: AsyncSession, t: Track) -> TrackFilesOut:
     have = await library_files.of_track(s, t.id)
     events = await library_files.history(s, t.id)
     came = {e.file_id: e.download_item_id for e in events if e.kind == "added" and e.file_id and e.download_item_id}
-    told = set((await s.execute(select(DownloadItem.id).where(
-        DownloadItem.id.in_(set(came.values())), func.jsonb_array_length(DownloadItem.log_json) > 0))).scalars()) if came else set()
-    people = dict((await s.execute(select(User.id, User.nd_username).where(
-        User.id.in_({e.user_id for e in events if e.user_id})))).all()) if events else {}
+    told = await download_items.with_steps(s, set(came.values()))
+    people = await accounts.usernames(s, {e.user_id for e in events if e.user_id})
     out = []
     for f in have:
         row = file_out(f)
@@ -206,10 +178,7 @@ async def track_files(track_id: int, user: User = Depends(current_user),
 async def file_steps(track_id: int, file_id: int, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
     """How a file of the track came: the journal of the download that brought it."""
-    item = (await s.execute(select(DownloadItem).join(TrackFileEvent, TrackFileEvent.download_item_id == DownloadItem.id)
-                            .where(TrackFileEvent.track_id == track_id, TrackFileEvent.file_id == file_id,
-                                   TrackFileEvent.kind == "added")
-                            .order_by(TrackFileEvent.id.desc()).limit(1))).scalar_one_or_none()
+    item = await library_files.came_by(s, track_id, file_id)
     if item is None:
         raise HTTPException(404, "Журнала загрузки нет")
     return DownloadStepsOut(steps=list(item.log_json or []),

@@ -13,11 +13,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from mutagen import MutagenError
 from PIL import Image
-from sqlalchemy import delete, func, select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists, releases
+from app import playlists, recent_searches, releases
 from app.api.library import track_out
 from app.api.progress import progress_stream
 from app.api.schemas.auth import SearchHistoryOut, SearchRecentIn, SearchRecentOut
@@ -47,7 +45,7 @@ from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import get_session, session_scope
 from app.events import bus
-from app.library import artist_cards, covers_kept, song_search, tagger, versions
+from app.library import album_names, artist_cards, covers_kept, song_search, tagger, versions
 from app.library import artists as artist_names
 from app.library.artwork import cover_info
 from app.library.cards import tracks_out
@@ -59,9 +57,7 @@ from app.listen import state
 from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title
 from app.matching.select import rank_candidates
 from app.models.accounts import SearchHistory, User
-from app.models.base import utcnow
 from app.models.library import Album, Track
-from app.models.playlists import Playlist, PlaylistItem
 from app.providers.base import TrackQuery
 from app.releases import followed
 from app.services import svc
@@ -72,14 +68,7 @@ router = APIRouter(prefix="/api/search", tags=["search"])
 ROW_LIMIT = 12  # artists and albums: one horizontal row each
 TRACK_PAGE = 25  # tracks: the first page, then more as the list is scrolled (GET /api/search/tracks)
 HISTORY_LIMIT = 30  # the lines of «Недавнее» that are shown
-HISTORY_KEPT = 300
 SearchScope = Literal["catalog", "sources", "reuploads"]
-
-
-def _recent_queries(user_id: int):
-    return select(SearchHistory).where(SearchHistory.user_id == user_id).order_by(
-        SearchHistory.searched_at.desc(), SearchHistory.key
-    )
 
 
 def _recent_out(r: SearchHistory) -> SearchRecentOut:
@@ -91,8 +80,7 @@ def _recent_out(r: SearchHistory) -> SearchRecentOut:
 async def search_history(response: Response, user: User = Depends(current_user),
                          s: AsyncSession = Depends(get_session, scope="function")):
     response.headers["Cache-Control"] = "no-store"
-    rows = (await s.execute(_recent_queries(user.id).limit(HISTORY_LIMIT))).scalars()
-    return SearchHistoryOut(items=[_recent_out(r) for r in rows])
+    return SearchHistoryOut(items=[_recent_out(r) for r in await recent_searches.recent(s, user.id, HISTORY_LIMIT)])
 
 
 @router.post("/history")
@@ -100,20 +88,8 @@ async def remember_search(body: SearchRecentIn, user: User = Depends(current_use
                           s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """A result was opened, or a query asked for with Enter: it goes to the top of «Недавнее» (once — the same
     thing again only moves up)."""
-    key = f"q:{body.title.casefold()}" if body.kind == "query" else f"{body.kind}:{body.ref}"
-    await s.execute(select(func.pg_advisory_xact_lock(7013424, user.id)))
-    stmt = insert(SearchHistory).values(
-        user_id=user.id, key=key, kind=body.kind, title=body.title, subtitle=body.subtitle or None, ref=body.ref,
-        cover_url=body.cover_url, link=body.link, searched_at=utcnow()
-    )
-    await s.execute(stmt.on_conflict_do_update(
-        index_elements=[SearchHistory.user_id, SearchHistory.key],
-        set_={c: stmt.excluded[c] for c in ("kind", "title", "subtitle", "ref", "cover_url", "link", "searched_at")},
-    ))
-    keep = _recent_queries(user.id).limit(HISTORY_KEPT).with_only_columns(SearchHistory.key)
-    await s.execute(delete(SearchHistory).where(
-        SearchHistory.user_id == user.id, SearchHistory.key.not_in(keep)
-    ))
+    await recent_searches.remember(s, user.id, kind=body.kind, title=body.title, subtitle=body.subtitle, ref=body.ref,
+                                  cover_url=body.cover_url, link=body.link)
     await s.commit()
     bus.publish(user.id, "search_history", {})
     return OkOut()
@@ -123,9 +99,7 @@ async def remember_search(body: SearchRecentIn, user: User = Depends(current_use
 async def clear_search_history(key: str | None = Query(None, max_length=1024), user: User = Depends(current_user),
                                s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """All of «Недавнее», or the one line `key`."""
-    await s.execute(select(func.pg_advisory_xact_lock(7013424, user.id)))
-    gone = delete(SearchHistory).where(SearchHistory.user_id == user.id)
-    await s.execute(gone if key is None else gone.where(SearchHistory.key == key))
+    await recent_searches.forget(s, user.id, key)
     await s.commit()
     bus.publish(user.id, "search_history", {})
     return OkOut()
@@ -467,9 +441,8 @@ async def search_mine(q: str = Query(min_length=1), user: User = Depends(current
     words = artist_names.fold(q).split()
     if not words:
         return SearchMineOut()
-    kept = (await s.execute(
-        select(PlaylistItem.track_id).join(Playlist, Playlist.id == PlaylistItem.playlist_id)
-        .where(Playlist.user_id == user.id, Playlist.kind.in_((playlists.USER, playlists.LIKED))).distinct())).scalars().all()
+    liked, listed = await playlists.kept(s, user.id)
+    kept = list(liked | listed)
     tracks = await tracks_out(s, user, [t for t, _ in await song_search.found(s, q, MINE_LIMIT, among=kept)])
     follows = [f for f in await releases.follows(s, user.id) if all(w in artist_names.fold(f.name) for w in words)][:20]
 
@@ -591,8 +564,7 @@ async def search_covers(q: str = Query(min_length=1, max_length=512), album: boo
     query = q.replace(" - ", " ")
     async with session_scope() as s:
         tracks = await search_library(s, query, limit=6)
-        albums = list((await s.execute(select(Album).where(
-            Album.title.icontains(query, autoescape=True), Album.cover_path.is_not(None)).limit(6))).scalars()) if album else []
+        albums = await album_names.with_cover(s, query, limit=6) if album else []
 
     async def catalog_results():
         requests = []

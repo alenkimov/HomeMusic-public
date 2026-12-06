@@ -63,3 +63,9 @@ async def edit(s: AsyncSession, album: Album, name_id: int, name: str) -> None:
         raise ValueError("Такое название у альбома уже есть")
     row.name, row.key = name, k
     await s.flush()
+
+
+async def with_cover(s: AsyncSession, query: str, *, limit: int) -> list[Album]:
+    """Albums with a cover whose title has `query` in it."""
+    return list((await s.execute(select(Album).where(
+        Album.title.icontains(query, autoescape=True), Album.cover_path.is_not(None)).limit(limit))).scalars())

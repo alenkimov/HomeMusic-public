@@ -27,15 +27,17 @@ from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth, playlists
 from app.config import get_settings
 from app.events import bus
+from app.library import access
 from app.library.layout import library_abs, lock_library, move_file, remove_empty_dirs, unique_path
 from app.models.accounts import User
 from app.models.base import utcnow
+from app.models.downloads import DownloadItem
 from app.models.library import Track, TrackFile, TrackFileEvent
 from app.models.playlists import Playlist, PlaylistItem
 from app.tidy.recheck import request
@@ -272,3 +274,24 @@ async def move_stars(s: AsyncSession) -> int:
             done += 1
     await s.flush()
     return done
+
+
+async def newest(s: AsyncSession, user: User) -> list[tuple[Track, datetime]]:
+    """Every track with a file that the user looks after, with its newest file's time, the newest first."""
+    return [(t, at) for t, at in (await s.execute(
+        select(Track, func.max(TrackFile.acquired_at)).join(TrackFile, TrackFile.track_id == Track.id)
+        .where(access.tracks_of(user)).group_by(Track.id).order_by(func.max(TrackFile.acquired_at).desc(), Track.id.desc())
+    )).all()]
+
+
+async def of_song(s: AsyncSession, nd_song_id: str) -> TrackFile | None:
+    """The file Navidrome knows as this song."""
+    return (await s.execute(select(TrackFile).where(TrackFile.nd_song_id == nd_song_id).limit(1))).scalar_one_or_none()
+
+
+async def came_by(s: AsyncSession, track_id: int, file_id: int) -> DownloadItem | None:
+    """The download that brought this file of the track."""
+    return (await s.execute(select(DownloadItem).join(TrackFileEvent, TrackFileEvent.download_item_id == DownloadItem.id)
+                            .where(TrackFileEvent.track_id == track_id, TrackFileEvent.file_id == file_id,
+                                   TrackFileEvent.kind == "added")
+                            .order_by(TrackFileEvent.id.desc()).limit(1))).scalar_one_or_none()

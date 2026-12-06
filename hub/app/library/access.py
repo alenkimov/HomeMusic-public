@@ -115,3 +115,8 @@ async def need_own_track(s: AsyncSession, user: User, track_id: int) -> Track:
     if t is None or not owns_track(user, t):
         raise HTTPException(404, "Трек не найден")
     return t
+
+
+async def own_track_ids(s: AsyncSession, user: User) -> set[int]:
+    """The tracks whose files the user looks after (`tracks_of`)."""
+    return set((await s.execute(select(Track.id).where(tracks_of(user)))).scalars())

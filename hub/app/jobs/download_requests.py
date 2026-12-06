@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import listen, playlists
 from app.catalog.models import split_ref
 from app.events import bus
+from app.imports import apply
 from app.jobs.download_items import item_links, item_out, item_ref
 from app.jobs.nd_scan import create_items
 from app.jobs.queue import enqueue
@@ -24,6 +25,8 @@ from app.library.owned import ACTIVE_STATUSES, find_owned, quiet
 from app.listen import state
 from app.models.accounts import User
 from app.models.downloads import DownloadBatch, DownloadItem
+from app.models.imports import Import, ImportItem
+from app.models.library import Track
 from app.models.system import Job
 from app.playlists_mirror import into_playlists
 from app.providers.base import TrackQuery
@@ -138,3 +141,28 @@ async def create_batch(
         })
     return DownloadBatchOut(batch_id=batch.id, queued=queued + len(joined), already_owned=owned, playlist_id=playlist_id,
                             expanding=expanding)
+
+
+async def find_file(s: AsyncSession, user: User, track: Track) -> DownloadItem:
+    """A visible download of a track that has no file, by its names: its file is picked on the download's page."""
+    # a transfer brought it: the transfer's row follows the download, as when the file is picked on its page
+    row = (await s.execute(
+        select(ImportItem, Import).join(Import, Import.id == ImportItem.import_id)
+        .where(Import.user_id == user.id, ImportItem.track_id == track.id, ImportItem.match == "not_found",
+               ImportItem.status.in_(("not_found", "failed")))
+        .order_by(ImportItem.id.desc()).limit(1))).first()
+    if row is not None:
+        dl = await apply.pick(s, row[1], row[0])
+    else:
+        batch = DownloadBatch(user_id=user.id, origin="hub", title=f"{track.artist} — {track.title}")
+        s.add(batch)
+        await s.flush()
+        q = TrackQuery(artist=track.artist, title=track.title, album=track.album, duration_s=track.duration_s,
+                       isrc=track.isrc)
+        dl = DownloadItem(batch_id=batch.id, user_id=user.id,
+                          query_json={"query": q.model_dump(), "meta": {"track_id": track.id}, "requested": True,
+                                      "pick_only": True})
+        s.add(dl)
+        await s.flush()
+        await enqueue(s, "download_item", {"item_id": dl.id})
+    return dl
