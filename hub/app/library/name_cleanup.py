@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.library import album_names, artists, editor
+from app.library import album_names, artists, editor, track_names
 from app.library.titles import clean, with_guests
 from app.matching.normalize import fingerprint
 from app.models.library import Album, Edit, Track
@@ -70,7 +70,7 @@ async def apply(s: AsyncSession, user_id: int | None = None) -> int:
         if "artist" in fields:
             await artists.credit_track(s, t)
         if "title" in fields:
-            await artists.add_title(s, t, row["was"], "renamed")
+            await track_names.add_title(s, t, row["was"], "renamed")
         s.add(Edit(target_type="track", target_id=t.id, user_id=user_id, changes_json=changes))
         n += 1
     for album_id, was, name in await pending_albums(s):

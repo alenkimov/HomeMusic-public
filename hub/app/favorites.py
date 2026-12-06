@@ -265,22 +265,42 @@ async def favorite_events(s: AsyncSession, user_id: int, now: datetime, only: st
 
 
 async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iterable[str] = (),
-                      songs: Iterable[str] = ()) -> list[FavoriteSubject]:
+                      songs: Iterable[str] = (), names: Iterable[tuple[str, str]] = ()) -> list[FavoriteSubject]:
     """What ties the names of one thing together, for `AliasIndex`.
 
     An album or an artist: the verified pairs kept in `favorite_subjects` (a catalog ref and a Navidrome id that
     were seen to be one). The several records a catalog keeps of one artist are one artist too — read from the
-    library (`artists.records`), so a follow by any of them is the artist's, at their one address, and stays
-    so whatever is tied or merged later. A track needs no such table: it is the Hub's own track — its id, its catalog ref and
-    the Navidrome song of every file it has — so its names are read from the library, for the tracks these
-    events, `refs` and `songs` speak of. An event that knows its track (`PlayEvent.track_id`) ties whatever
-    else it called it (a provider's file, say) to that track by itself."""
-
+    library (`artists.records`), so a follow by any of them is the artist's, at their one address, and stays so
+    whatever is tied or merged later: the records of the artists these events and `names` (a kind and a name, as
+    `AliasIndex` keys them: what the caller will look up) come to, through the kept pairs too. A track needs no such
+    table: it is the Hub's own track — its id, its catalog ref and the Navidrome song of every file it has — so its
+    names are read from the library, for the tracks these events, `refs` and `songs` speak of. An event that knows
+    its track (`PlayEvent.track_id`) ties whatever else it called it (a provider's file, say) to that track by
+    itself."""
+    events = list(events)
     out = list((await s.execute(select(FavoriteSubject).where(FavoriteSubject.target_type != "track"))).scalars())
     # after the kept ones: the address of an artist is what their state is told by (`fold`)
-    out += [FavoriteSubject(target_type="artist", canonical_key=f"ref:{refs[0]}", ref=refs[0],
-                            aliases=sorted(f"ref:{r}" for r in refs), data={}) for refs in await artists.records(s)]
+    out += [FavoriteSubject(target_type="artist", canonical_key=f"ref:{group[0]}", ref=group[0],
+                            aliases=sorted(f"ref:{r}" for r in group), data={})
+            for group in await _artist_records(s, out, {*(a for e in events if e.target_type == "artist"
+                                                          for a in aliases(e)),
+                                                        *(name for typ, name in names if typ == "artist")})]
     return out + await _track_subjects(s, events, refs=refs, songs=songs)
+
+
+async def _artist_records(s: AsyncSession, kept: list[FavoriteSubject], seen: set[str]) -> list[list[str]]:
+    """The records of the artists these names come to (`artists.records`): a name a kept pair ties to another is
+    followed too, and a record of an artist found leads on in turn, until nothing new comes. Given at the end in
+    one reading, in the order the library keeps them (the last subject of a thing is what `fold` tells it by)."""
+    pairs = [set(x.aliases or ()) for x in kept if x.target_type == "artist"]
+    asked: set[str] = set()
+    while True:
+        seen |= {a for pair in pairs if pair & seen for a in pair}
+        new = {a[4:] for a in seen if a.startswith("ref:")} - asked
+        if not new:
+            return await artists.records(s, asked)
+        asked |= new
+        seen |= {f"ref:{r}" for group in await artists.records(s, new) for r in group}
 
 
 async def _track_subjects(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iterable[str] = (),

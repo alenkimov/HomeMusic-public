@@ -20,7 +20,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.library import album_names, artists, covers_kept, editor, tagger
+from app.library import album_names, artists, covers_kept, editor, tagger, track_names
 from app.library.artwork import album_cover_url, track_cover_url
 from app.library.covers_kept import keep_track_cover
 from app.library.credits import line_of, main_count
@@ -64,7 +64,7 @@ async def update_track(s: AsyncSession, user: User, track: Track, **fields: Any)
     if any(k in NAMES for k in changes):
         track.renamed_at = utcnow()
     if "title" in changes:  # the name it had is one it is still found by
-        await artists.renamed(s, track, changes["title"][0])
+        await track_names.renamed(s, track, changes["title"][0])
     _journal(s, user.id, "track", track.id, changes)
     await s.flush()
     return track
@@ -172,7 +172,7 @@ async def info(s: AsyncSession, track: Track) -> dict[str, Any]:
 
 
 async def _other_names(s: AsyncSession, track: Track) -> list[dict[str, Any]]:
-    return await artists.titles(s, track)
+    return await track_names.titles(s, track)
 
 
 # ---------------------------------------------------------------- who an album or a track of one's own is by

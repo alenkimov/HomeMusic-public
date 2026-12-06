@@ -1,5 +1,4 @@
-"""Who an artist is — whatever the name is written as, whichever page of a catalog it is — and what else a song is
-called.
+"""Who an artist is — whatever the name is written as, whichever page of a catalog it is.
 
 An artist (`Artist`) is somebody the Hub knows, with one name everyone sees. Who a track or an album is by is said
 by links to artists (`TrackArtist`, `AlbumArtist`), in the order of the credits; the lines written in the rows and
@@ -20,8 +19,7 @@ An artist is told in two ways, and they are kept apart:
 A side project is not a spelling: «M00NCHILD» has releases of its own and stays an artist of its own — the two are
 only linked (`ArtistLink`), and the projects of one person are one group.
 
-A track, too, has one name and others it is known by (`TrackName`): the name it had before it was put right, what
-its file called it, one a listener adds («Марафоны» for «Спорт»). The search reads them all (`song_search.found`).
+What else a track is called (`TrackName`) is `app/library/track_names.py`.
 """
 
 from __future__ import annotations
@@ -29,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import delete, or_, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,7 +37,7 @@ from app.library.credits import composite, split_artists
 from app.matching.normalize import _clean, _prep, normalize_title, to_latin
 from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, ArtistRef, TrackArtist
 from app.models.base import utcnow
-from app.models.library import Album, Edit, Track, TrackCard, TrackCatalogRef, TrackName
+from app.models.library import Album, Edit, Track, TrackCard, TrackCatalogRef
 
 
 class Taken(Exception):
@@ -154,12 +152,25 @@ async def addresses(s: AsyncSession, refs: Iterable[str | None]) -> dict[str, st
     return {r: first[(whose[r], r.partition(":")[0])] if r in whose else r for r in refs}
 
 
-async def records(s: AsyncSession) -> list[list[str]]:
-    """Each artist's verified catalog records, followed by their Hub addresses."""
+async def records(s: AsyncSession, names: set[str]) -> list[list[str]]:
+    """The verified catalog records of the artists these names — catalog records or Hub addresses (`artist:N`) —
+    are of, each artist's followed by their Hub addresses (theirs and of those merged into them). An artist with
+    one name only is left out: there is nothing to tie."""
+    if not names:
+        return []
+    ids = {int(n.removeprefix("artist:")) for n in names if n.startswith("artist:") and n[7:].isdigit()}
+    whose = set((await s.execute(select(ArtistRef.artist_id).where(ArtistRef.ref.in_(names)))).scalars())
+    if ids:
+        whose |= set((await s.execute(select(func.coalesce(Artist.merged_into_id, Artist.id))
+                                      .where(Artist.id.in_(ids)))).scalars())
+    if not whose:
+        return []
     by: dict[int, list[str]] = {}
-    for id_, ref in (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).order_by(ArtistRef.tied_at, ArtistRef.ref))).all():
+    for id_, ref in (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).where(ArtistRef.artist_id.in_(whose))
+                                     .order_by(ArtistRef.tied_at, ArtistRef.ref))).all():
         by.setdefault(id_, []).append(ref)
-    for ident, merged in (await s.execute(select(Artist.id, Artist.merged_into_id).order_by(Artist.id))).all():
+    for ident, merged in (await s.execute(select(Artist.id, Artist.merged_into_id).where(
+            or_(Artist.id.in_(whose), Artist.merged_into_id.in_(whose))).order_by(Artist.id))).all():
         by.setdefault(merged or ident, []).append(f"artist:{ident}")
     return [refs for refs in by.values() if len(refs) > 1]
 
@@ -756,42 +767,3 @@ async def detach_profile(s: AsyncSession, user_id: int, artist: Artist, ref: str
     await apart(s, artist, detached)
     _journal(s, user_id, artist.id, {"profile": [ref, None], "detached_artist": [None, detached.id]})
     return True
-
-
-# ---------------------------------------------------------------- what else a track is called
-
-
-async def titles(s: AsyncSession, track: Track) -> list[dict[str, Any]]:
-    """The other names of a track: the ones kept, and what the catalog calls it where that is not its name."""
-    rows = (await s.execute(select(TrackName).where(TrackName.track_id == track.id).order_by(TrackName.id))).scalars().all()
-    out = [{"id": r.id, "name": r.name, "source": r.source} for r in rows if r.key != key(track.title)]
-    cat = (track.catalog or {}).get("title")
-    if cat and key(cat) != key(track.title) and key(cat) not in {key(o["name"]) for o in out}:
-        out.append({"id": None, "name": cat, "source": "catalog"})
-    return out
-
-
-async def add_title(s: AsyncSession, track: Track, name: str | None, source: str = "manual") -> bool:
-    name = " ".join((name or "").split())
-    if not name or key(name) == key(track.title):
-        return False
-    if (await s.execute(select(TrackName.id).where(TrackName.track_id == track.id, TrackName.key == key(name)))).first():
-        return False
-    s.add(TrackName(track_id=track.id, name=name, key=key(name), source=source))
-    await s.flush()
-    return True
-
-
-async def drop_title(s: AsyncSession, track: Track, name_id: int) -> None:
-    await s.execute(delete(TrackName).where(TrackName.track_id == track.id, TrackName.id == name_id))
-
-
-async def renamed(s: AsyncSession, track: Track, was: str | None) -> None:
-    """The track was given another name: the one it had is kept among the others, the new one is not one of them."""
-    await s.execute(delete(TrackName).where(TrackName.track_id == track.id, TrackName.key == key(track.title)))
-    await add_title(s, track, was, "renamed")
-
-
-# ---------------------------------------------------------------- the library's search
-
-

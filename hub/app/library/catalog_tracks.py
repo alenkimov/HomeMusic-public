@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import merged_records, release_matches, track_records
 from app.catalog.models import CATALOGS, CatalogTrack
-from app.library import artists, titles
+from app.library import artists, titles, track_names
 from app.library.tracks import bind_refs, by_ref, has_file, tracks_by_refs, unnamed_match
 from app.matching.normalize import fingerprint, isrc_conflicts
 from app.models.library import Track
@@ -65,7 +65,7 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
                 track.catalog = said
             await artists.complete_track_credits(s, track)
         for other in variants:
-            await artists.add_title(s, track, other.title, "catalog")
+            await track_names.add_title(s, track, other.title, "catalog")
         return track
     track = await unnamed_match(s, artist=c.artist, title=c.title, duration_s=c.duration_s, isrc=c.isrc, exclude_id=exclude_id)
     if track is not None:
@@ -82,7 +82,7 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
     await bind_refs(s, track, [ref, *(t.ref for t in variants)])
     await artists.credit_track(s, track, credited=c.artists)
     for other in variants:
-        await artists.add_title(s, track, other.title, "catalog")
+        await track_names.add_title(s, track, other.title, "catalog")
     return track
 
 

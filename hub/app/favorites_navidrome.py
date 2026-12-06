@@ -85,7 +85,9 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
     provenance = await imported_targets(s, user.id)
     # Old imports did not persist verified ND album/artist ids. Unknown objects of such
     # a type are quarantined until verified enrichment or a real own decision, never guessed.
-    subjects = await subjects_of(s, events, songs=[str(x["id"]) for x in body.get("song", [])])
+    starred = {(typ, f"nd:{obj['id']}") for typ in ("album", "artist") for obj in body.get(ND_LISTS[typ], [])}
+    subjects = await subjects_of(s, events, songs=[str(x["id"]) for x in body.get("song", [])],
+                                 names=provenance | starred)
     # The journal and Navidrome must share the same identity map, including names from older events.
     before, index = fold_with_aliases(events, subjects, now)
     verified_refs = {(x.target_type, f"ref:{x.ref}") for x in subjects if x.ref and x.nd_id}

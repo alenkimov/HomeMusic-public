@@ -136,6 +136,34 @@ async def test_reconcile_bootstrap_import_provenance_restart_empty_and_grace(led
         assert (await s.get(NavidromeSync, user.id)).favorites_bootstrapped_at == NOW
 
 
+async def test_a_follow_by_any_record_of_an_artist_is_the_artists(ledger):
+    """An artist's records and the addresses of those merged into them are one artist: a follow by a Navidrome id is
+    tied to their record by a kept pair, and from it to the rest — and an artist nobody follows is not read."""
+    from sqlalchemy import update
+
+    from app.db import session_scope
+    from app.models.artists import Artist, ArtistRef
+    user, _ = ledger
+    async with session_scope() as s:
+        kept, merged, stranger = Artist(name="Аукцыон"), Artist(name="Auktyon"), Artist(name="Чужой")
+        s.add_all([kept, merged, stranger])
+        await s.flush()
+        await s.execute(update(Artist).where(Artist.id == merged.id).values(merged_into_id=kept.id))
+        s.add_all([ArtistRef(ref="dz:11", artist_id=kept.id), ArtistRef(ref="sp:22", artist_id=kept.id),
+                   ArtistRef(ref="dz:99", artist_id=stranger.id), ArtistRef(ref="sp:98", artist_id=stranger.id),
+                   FavoriteSubject(target_type="artist", canonical_key="ref:dz:11", ref="dz:11", nd_id="nd-a",
+                                   aliases=["nd:nd-a", "ref:dz:11"])])
+        s.add_all([event(901, "like", NOW - timedelta(days=2), typ="artist", ref=None, nd="nd-a", user=user.id),
+                   event(902, "unlike", NOW - timedelta(days=1), typ="artist", ref="sp:22", user=user.id)])
+        await s.flush()
+        states = await snapshot(s, user.id, NOW, only="artist")
+        assert len(states) == 1  # the two events are of one artist: the unlike by another record ends the follow
+        st = next(iter(states.values()))
+        assert not st.liked
+        assert set(st.aliases) == {"nd:nd-a", "ref:dz:11", "ref:sp:22", f"ref:artist:{kept.id}",
+                                   f"ref:artist:{merged.id}"}
+
+
 async def test_linking_a_mirrored_star_keeps_the_imported_like_date(ledger):
     from app import playlists
     from app.db import session_scope

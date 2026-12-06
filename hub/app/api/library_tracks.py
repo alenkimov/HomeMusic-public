@@ -35,7 +35,7 @@ from app.catalog.release_editions import release_spec
 from app.db import get_session
 from app.events import bus
 from app.imports.row_tracks import unfound
-from app.library import access, album_assignment, artists, cards, editor, edits, versions
+from app.library import access, album_assignment, artists, cards, editor, edits, track_names, versions
 from app.library.files import main_of
 from app.library.importer import get_or_create_album
 from app.library.layout import lock_library
@@ -238,7 +238,7 @@ async def add_track_name(track_id: int, body: AlternateNameIn, user: User = Depe
     t = await s.get(Track, track_id)
     if t is None:
         raise HTTPException(404, "Трек не найден")
-    await artists.add_title(s, t, body.name)
+    await track_names.add_title(s, t, body.name)
     out = await edits.info(s, t)
     await s.commit()
     return out
@@ -250,7 +250,7 @@ async def drop_track_name(track_id: int, name_id: int, user: User = Depends(curr
     t = await s.get(Track, track_id)
     if t is None:
         raise HTTPException(404, "Трек не найден")
-    await artists.drop_title(s, t, name_id)
+    await track_names.drop_title(s, t, name_id)
     out = await edits.info(s, t)
     await s.commit()
     return out

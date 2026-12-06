@@ -44,10 +44,13 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
     subjects = [dict(target_type=x.target_type, key=x.key, ref=x.ref, nd_id=x.nd_id,
                      liked=x.liked, liked_since=x.since, target_data=x.data,
                      event_id=x.event.event_id, aliases=x.aliases, provenance="own") for x in states.values()]
-    index = AliasIndex([x.event for x in states.values()], await subjects_of(s))  # albums and artists
+    provenance = await imported_targets(s, user.id)
+    looked_up = {*provenance, *((typ, f"nd:{obj['id']}") for typ in ("album", "artist") for obj in body.get(typ, [])
+                                if obj.get("id")), *((x.target_type, a) for x in states.values() for a in x.aliases)}
+    index = AliasIndex([x.event for x in states.values()], await subjects_of(s, names=looked_up))  # albums and artists
     for state in states.values():
         index.join(state.target_type, set(state.aliases))
-    imported = {index.root(k) for k in await imported_targets(s, user.id)}
+    imported = {index.root(k) for k in provenance}
     for typ, field in (("album", "album"), ("artist", "artist")):
         for obj in body.get(field, []):
             if not obj.get("id"):

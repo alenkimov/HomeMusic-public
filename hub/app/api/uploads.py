@@ -37,7 +37,18 @@ from app.jobs.download_covers import owe_cover
 from app.jobs.download_meta import parse_date
 from app.jobs.queue import notify
 from app.jobs.scan_schedule import enqueue_scan
-from app.library import acoustic, artists, probe, quality, recognize, tagger, titles, upgrade, uploads, versions
+from app.library import (
+    acoustic,
+    probe,
+    quality,
+    recognize,
+    tagger,
+    titles,
+    track_names,
+    upgrade,
+    uploads,
+    versions,
+)
 from app.library.artwork import cover_info
 from app.library.credits import split_artists
 from app.library.files import main_of
@@ -444,7 +455,7 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
         u.status, u.track_id = "imported", track.id
         imported += 1
         if tr.also_title:  # the name the file had is one the song is known by, the listener says
-            await artists.add_title(s, track, tr.also_title, "file")
+            await track_names.add_title(s, track, tr.also_title, "file")
         weak += quality.weak(spec.codec, spec.bitrate_kbps)
         track_ids.append(track.id)
         if track.album_id and track.album_id not in album_ids:

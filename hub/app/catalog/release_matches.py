@@ -24,7 +24,7 @@ from app.covers import allowed, fetch_cover, kept_path
 from app.identity import names
 from app.identity.recordings import ROUNDING_S
 from app.identity.tracklists import TOLERANCE
-from app.library import album_names, artists
+from app.library import album_names, artists, track_names
 from app.library.tracks import bind_refs, tracks_by_refs
 from app.matching import versions
 from app.matching.normalize import normalize_title
@@ -336,7 +336,7 @@ async def _copy_names(s: AsyncSession, group: list[CatalogAlbum]) -> None:
             await bind_refs(s, next(iter(linked.values())), (t.ref for t in rows))
         for track in linked.values():
             for item in rows:
-                await artists.add_title(s, track, item.title, "catalog")
+                await track_names.add_title(s, track, item.title, "catalog")
 
 
 async def save_pairs(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlbum]]) -> None:

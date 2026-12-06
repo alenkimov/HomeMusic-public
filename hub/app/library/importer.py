@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import tags
 from app.catalog import registry, release_links, release_matches
 from app.config import get_settings
-from app.library import acoustic, album_names, artists, covers_kept, files, importer, tagger, titles
+from app.library import acoustic, album_names, artists, covers_kept, files, importer, tagger, titles, track_names
 from app.library.album_names import catalog_uid
 from app.library.artists import key
 from app.library.files import kept, main_of, trash
@@ -438,7 +438,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
             versions = release_matches.track_versions(group, ref or track.ref)
             await bind_refs(s, track, [other.ref for other in versions])
             for other in versions:
-                await artists.add_title(s, track, other.title, "catalog")
+                await track_names.add_title(s, track, other.title, "catalog")
     await artists.credit_track(s, track, by if track.artist == spec.artist or theirs else None)
     if album and album_by and album.album_artist == spec.album_artist:
         await artists.credit_album(s, album, album_by)
