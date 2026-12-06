@@ -7,7 +7,6 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import checks
@@ -99,22 +98,13 @@ async def overview(s: AsyncSession) -> ServiceChecksOut:
     now = utcnow()
     zone = get_settings().timezone
     latest: dict[str, list[tuple[bool, str, datetime, str | None, int | None]]] = {}
-    rows = await s.execute(text("""
-        SELECT "check", ok, source, at, detail, elapsed_ms FROM (
-          SELECT *, row_number() OVER (PARTITION BY "check" ORDER BY at DESC, id DESC) AS n
-          FROM service_checks WHERE at >= :since) x
-        WHERE n <= :last ORDER BY "check", at DESC, id DESC"""), {"since": now - timedelta(days=checks.KEEP_DAYS), "last": LAST})
-    for check, ok, source, at, detail, elapsed in rows:
+    for check, ok, source, at, detail, elapsed in await checks.latest(s, now - timedelta(days=checks.KEEP_DAYS), LAST):
         latest.setdefault(check, []).append((ok, source, at, detail, elapsed))
     # each check's days: whether it failed that day, and whether its last result of the day did
     days: dict[str, dict[str, tuple[bool, bool]]] = {}
-    rows = await s.execute(text("""
-        SELECT "check", to_char((at AT TIME ZONE 'UTC') AT TIME ZONE :zone, 'YYYY-MM-DD') AS day,
-               bool_or(NOT ok) AS any_fail, (array_agg(ok ORDER BY at DESC, id DESC))[1] AS last_ok
-        FROM service_checks WHERE at >= :since GROUP BY 1, 2"""), {"zone": zone, "since": now - timedelta(days=DAYS + 1)})
-    for check, day, any_fail, last_ok in rows:
+    for check, day, any_fail, last_ok in await checks.by_day(s, zone, now - timedelta(days=DAYS + 1)):
         days.setdefault(check, {})[day] = (bool(any_fail), bool(last_ok))
-    shapes = {r.check: r for r in (await s.execute(select(ServiceShape))).scalars()}
+    shapes = await checks.shapes(s)
     off = await probes.unavailable()
 
     today = now.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo(zone)).date()

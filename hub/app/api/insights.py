@@ -7,9 +7,9 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import accounts
 from app.api.schemas.insights import (
     InsightsListeningOut,
     InsightsMapOut,
@@ -30,7 +30,6 @@ from app.insights import analytics, launches, maps, mixes_view, taste_view, wave
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.mixes import Mix, WaveSession
-from app.models.plays import PlayEvent
 
 
 def _no_store(response: Response) -> None:
@@ -59,7 +58,7 @@ def _period(start: date | None, end: date | None) -> tuple[date, date]:
 
 async def _users(s: AsyncSession, include_excluded: bool) -> list[tuple[User, bool]]:
     excluded = set(get_settings().cfg.analytics.exclude_users)
-    users = (await s.execute(select(User).order_by(User.id))).scalars()
+    users = await accounts.all_users(s)
     return [(u, u.nd_username in excluded) for u in users if include_excluded or u.nd_username not in excluded]
 
 
@@ -166,8 +165,7 @@ async def waves(user_id: int, start: date | None = Query(None, alias="from"),
 async def wave(session_id: str, _: User = Depends(admin_user),
                s: AsyncSession = Depends(get_session, scope="function")):
     row = await s.get(WaveSession, session_id)
-    user_id = row.user_id if row else (await s.execute(select(PlayEvent.user_id).where(
-        PlayEvent.context == f"wave:{session_id}").limit(1))).scalar_one_or_none()
+    user_id = row.user_id if row else await launches.wave_listener(s, session_id)
     out = await waves_view.detail(s, await launches.load(s, user_id, utcnow()), session_id) \
         if user_id is not None else None
     if out is None:

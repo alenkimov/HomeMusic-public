@@ -35,10 +35,9 @@ from xml.sax.saxutils import escape, quoteattr
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from sqlalchemy import select
 from starlette.background import BackgroundTask
 
-from app import guard, listen, playlists
+from app import accounts, guard, listen, playlists
 from app.catalog import artist_page, lookup, release_records
 from app.catalog.identity import same_recording
 from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack, split_ref
@@ -50,7 +49,7 @@ from app.jobs.queue import notify
 from app.jobs.schemas import DownloadIn
 from app.library.owned import annotate_albums, annotate_tracks
 from app.listen import state
-from app.models.accounts import ND_USERNAME_KEY, User, nd_username_key
+from app.models.accounts import User
 from app.net import make_client
 from app.security import decrypt
 from app.services import svc
@@ -220,7 +219,7 @@ async def _listener(params: list[tuple[str, str]]) -> User | None:
     if not name:
         return None
     async with session_scope() as s:
-        user = (await s.execute(select(User).where(ND_USERNAME_KEY == nd_username_key(name)))).scalar_one_or_none()
+        user = await accounts.by_username(s, name)
     if user is None or not user.nd_password_enc:
         return None
     try:

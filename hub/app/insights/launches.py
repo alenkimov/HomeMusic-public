@@ -408,3 +408,9 @@ def outcome(attempts: list[Attempt], marks: list[PlayEvent], aliases: set[str]) 
 
 __all__ = ["LAUNCH_GAP", "SELF_SELECTED", "Attempt", "History", "Launch", "attempt_stats", "load", "mark_stats",
            "outcome", "source_of", "test_traffic"]
+
+
+async def wave_listener(s: AsyncSession, session_id: str) -> int | None:
+    """Whose wave it was, by its listens (a session forgotten since is known by them alone)."""
+    return (await s.execute(select(PlayEvent.user_id).where(
+        PlayEvent.context == f"wave:{session_id}").limit(1))).scalar_one_or_none()

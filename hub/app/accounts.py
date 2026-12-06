@@ -265,3 +265,12 @@ async def usernames(s: AsyncSession, ids: set[int] | None = None) -> dict[int, s
             return {}
         q = q.where(User.id.in_(ids))
     return dict((await s.execute(q)).all())
+
+
+async def all_users(s: AsyncSession) -> list[User]:
+    return list((await s.execute(select(User).order_by(User.id))).scalars())
+
+
+async def by_username(s: AsyncSession, name: str) -> User | None:
+    """The account a sign-in names (the name as Navidrome compares it)."""
+    return (await s.execute(select(User).where(ND_USERNAME_KEY == nd_username_key(name)))).scalar_one_or_none()

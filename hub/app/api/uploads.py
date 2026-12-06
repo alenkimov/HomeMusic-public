@@ -10,7 +10,6 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
@@ -84,7 +83,7 @@ async def _find_twin(s: AsyncSession, u: Upload) -> dict | None:
     """Look for the library's track this file is of already: by its sound; where the sound finds nothing — by the
     same names and length, as a download is told to be owned. {track_id, by, likeness}."""
     tags = u.probed_tags_json or {}
-    hit = await acoustic.twin(s, await _chroma(s, u), u.duration_s)
+    hit = await acoustic.twin(s, await uploads.chroma(s, u), u.duration_s)
     if hit is not None:
         return {"track_id": hit[0].id, "by": "sound", "likeness": round(hit[2], 3)}
     if tags.get("artist") and tags.get("title"):
@@ -101,7 +100,7 @@ async def _twin(s: AsyncSession, u: Upload) -> UploadTwin | None:
     library again. An upload from before that is looked for when it is first shown."""
     tags = dict(u.probed_tags_json or {})
     if "_twin" not in tags:
-        if await _chroma(s, u) is None and _abs(u).is_file():
+        if await uploads.chroma(s, u) is None and _abs(u).is_file():
             sound = await acoustic.of_file(_abs(u))
             if sound:
                 u.chroma, u.duration_s = sound[0], u.duration_s or sound[1]
@@ -121,9 +120,6 @@ async def _twin(s: AsyncSession, u: Upload) -> UploadTwin | None:
                       codec=f.codec, bitrate_kbps=f.bitrate_kbps, by=found["by"], sure=sure,
                       better=sure and _better(tags.get("codec"), tags.get("bitrate_kbps"), f.codec, f.bitrate_kbps))
 
-
-async def _chroma(s: AsyncSession, u: Upload) -> bytes | None:
-    return (await s.execute(select(Upload.chroma).where(Upload.id == u.id))).scalar_one_or_none()
 
 
 async def _as_here(s: AsyncSession, m: UploadMatch | None) -> UploadMatch | None:
@@ -219,11 +215,7 @@ async def upload(files: list[UploadFile] = File(...), user: User = Depends(curre
 @router.get("", response_model=list[UploadOut])
 async def list_uploads(status: str | None = "uploaded", user: User = Depends(current_user),
                        s: AsyncSession = Depends(get_session, scope="function")):
-    stmt = select(Upload).where(Upload.user_id == user.id)
-    if status:
-        stmt = stmt.where(Upload.status == status)
-    rows = list((await s.execute(stmt.order_by(Upload.id).limit(5000))).scalars())
-    return [await upload_out(s, u) for u in rows]
+    return [await upload_out(s, u) for u in await uploads.of_user(s, user, status)]
 
 
 async def _own(s: AsyncSession, user: User, upload_id: int) -> Upload:
@@ -439,7 +431,7 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
         # the one it had kept beside it (`library.files`)
         replaced = await s.get(Track, tr.replace_track_id) if tr.replace_track_id else None
         spec.track_id = replaced.id if replaced is not None else None
-        spec.chroma = await _chroma(s, u)
+        spec.chroma = await uploads.chroma(s, u)
         spec.source, spec.source_url, spec.added_by, spec.why = "upload", u.orig_name, user.id, "upload"
         spec.duration_s = round(info.duration_s) if info and info.duration_s else None
         spec.bitrate_kbps, spec.codec = (info.bitrate_kbps, info.codec) if info else (None, None)

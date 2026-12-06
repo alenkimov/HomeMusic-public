@@ -6,7 +6,6 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import llm
@@ -172,8 +171,7 @@ def _source_title(source: str | None) -> str:
 async def variants(track_id: int, user: User = Depends(current_user),
                    s: AsyncSession = Depends(get_session, scope="function")):
     await _own(s, track_id)
-    rows = await s.scalars(select(LyricsVariant).where(LyricsVariant.track_id == track_id)
-                           .order_by(LyricsVariant.created_at.desc(), LyricsVariant.id.desc()))
+    rows = await service.variants(s, track_id)
     return [VariantOut(variant_id=v.id, source=v.source, source_title=_source_title(v.source), kind=v.kind,
                        preview=_preview_variant(v), date=v.created_at.date().isoformat(), parent_id=v.parent_id,
                        coverage=(v.details or {}).get("coverage")) for v in rows]

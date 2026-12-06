@@ -296,3 +296,9 @@ async def remove(s: AsyncSession, user_id: int, tag_id: int) -> None:
     await _refilter(s, user_id, tag.id, None)
     await s.execute(delete(TrackTag).where(TrackTag.tag_id == tag.id))
     await s.delete(tag)
+
+
+async def selections(s: AsyncSession, user_id: int) -> list[TagSelection]:
+    """The user's saved selections by tags, by name."""
+    return list((await s.execute(select(TagSelection).where(TagSelection.user_id == user_id)
+                                 .order_by(TagSelection.name))).scalars())

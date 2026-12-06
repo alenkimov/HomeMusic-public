@@ -9,7 +9,6 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from sqlalchemy import select
 from starlette.background import BackgroundTask
 
 from app import activity, listen
@@ -19,6 +18,7 @@ from app.config import get_settings
 from app.db import session_scope
 from app.events import bus
 from app.imports import core
+from app.library import tracks as registry
 from app.library.files import main_of
 from app.library.owned import file_out
 from app.library.tracks import by_ref
@@ -26,7 +26,6 @@ from app.listen import ahead as listen_ahead
 from app.listen import copies, state
 from app.listen import resolve as listen_resolve
 from app.models.accounts import User
-from app.models.library import TrackFile
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/listen", tags=["listen"])
@@ -52,8 +51,7 @@ async def resolve(ref: str, ahead: Literal["whole", "head"] | None = None, cant:
     async with session_scope() as s:
         track_id = None
         if c.nd_song_id:
-            track_id = (await s.execute(select(TrackFile.track_id).where(TrackFile.nd_song_id == c.nd_song_id)
-                                        .limit(1))).scalar_one_or_none()
+            track_id = (await registry.ids_by_songs(s, {c.nd_song_id})).get(c.nd_song_id)
         if track_id is None and (track := await by_ref(s, c.ref)) is not None:
             track_id = track.id
         # an own file: what it is and where it came from (a file picked at a source says only its source)

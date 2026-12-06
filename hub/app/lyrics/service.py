@@ -406,3 +406,9 @@ async def handle_scan(job: Job) -> None:
     if len(ids) == SCAN_BATCH:
         async with session_scope() as s:
             await enqueue_scan_once(s, forced=forced)
+
+
+async def variants(s: AsyncSession, track_id: int) -> list[LyricsVariant]:
+    """The texts the track had, the latest first."""
+    return list(await s.scalars(select(LyricsVariant).where(LyricsVariant.track_id == track_id)
+                                .order_by(LyricsVariant.created_at.desc(), LyricsVariant.id.desc())))

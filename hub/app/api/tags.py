@@ -7,7 +7,6 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import tags
@@ -202,8 +201,7 @@ async def _own_selection(s: AsyncSession, user: User, selection_id: int) -> TagS
 
 @router.get("/selections/all", response_model=list[SelectionOut])
 async def selections(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    rows = (await s.execute(select(TagSelection).where(TagSelection.user_id == user.id).order_by(TagSelection.name))).scalars()
-    return [_selection(r) for r in rows]
+    return [_selection(r) for r in await tags.selections(s, user.id)]
 
 
 @router.post("/selections", response_model=SelectionOut)

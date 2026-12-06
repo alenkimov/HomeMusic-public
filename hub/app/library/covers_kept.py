@@ -184,6 +184,11 @@ async def drop(s: AsyncSession, v: CoverVariant) -> None:
         await asyncio.to_thread(path.unlink, True)
 
 
+async def track_cover_key(s: AsyncSession, track_id: int) -> str | None:
+    """What the track's own cover is kept by; none: the track shows its album's."""
+    return (await s.execute(select(Track.cover_key).where(Track.id == track_id))).scalar_one_or_none()
+
+
 async def track_cover(s: AsyncSession, track_id: int) -> bytes | None:
     return (await s.execute(select(TrackCover.image).where(TrackCover.track_id == track_id))).scalar_one_or_none()
 

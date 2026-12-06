@@ -7,7 +7,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
@@ -15,12 +14,12 @@ from app.api.library import _after_edit, _album, _cover_bytes, _track, album_out
 from app.api.schemas.library import LibAlbumOut, TrackEditOut
 from app.auth import current_user
 from app.db import get_session
-from app.library import covers_kept, edits, tagger
+from app.library import albums, covers_kept, edits, tagger
 from app.library.artwork import album_cover_url
 from app.library.importer import album_reldir
 from app.library.layout import library_abs
 from app.models.accounts import User
-from app.models.library import Album, CoverVariant, Track
+from app.models.library import Album, CoverVariant
 from app.schema import Schema
 
 router = APIRouter(tags=["library"])
@@ -70,7 +69,7 @@ async def get_cover(album_id: int, size: int | None = Query(None, ge=32, le=1000
         async def load() -> bytes | None:
             return await asyncio.to_thread(p.read_bytes)
     else:
-        t = (await s.execute(select(Track).where(Track.album_id == a.id, Track.path.is_not(None)).limit(1))).scalar_one_or_none()
+        t = await albums.first_with_file(s, a)
         f = library_abs(t.path) if t is not None else None
         if f is None or not f.is_file():
             raise HTTPException(404, "Нет обложки")
@@ -240,7 +239,7 @@ async def cover_image(variant_id: int, size: int | None = Query(None, ge=32, le=
 @router.get("/api/library/tracks/{track_id}/cover", response_class=Response)
 async def get_track_cover(track_id: int, size: int | None = Query(None, ge=32, le=1000), user: User = Depends(current_user),
                           s: AsyncSession = Depends(get_session, scope="function")):
-    key = (await s.execute(select(Track.cover_key).where(Track.id == track_id))).scalar_one_or_none()
+    key = await covers_kept.track_cover_key(s, track_id)
     if not key:
         raise HTTPException(404, "Нет обложки")
 

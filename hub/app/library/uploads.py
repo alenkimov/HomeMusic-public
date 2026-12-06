@@ -7,7 +7,12 @@ import shutil
 import time
 from pathlib import Path
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.config import get_settings
+from app.models.accounts import User
+from app.models.downloads import Upload
 
 
 def staging(user_id: int | None = None) -> Path:
@@ -29,3 +34,16 @@ def purge_stale(days: int = 7) -> int:
             n += 1
     shutil.rmtree(root / "_tmp", ignore_errors=True)
     return n
+
+
+async def of_user(s: AsyncSession, user: User, status: str | None) -> list[Upload]:
+    """The user's uploads (with this status, if one is given), in the order they came."""
+    q = select(Upload).where(Upload.user_id == user.id)
+    if status:
+        q = q.where(Upload.status == status)
+    return list((await s.execute(q.order_by(Upload.id).limit(5000))).scalars())
+
+
+async def chroma(s: AsyncSession, u: Upload) -> bytes | None:
+    """The upload's acoustic fingerprint, read alone (it is not loaded with its row)."""
+    return (await s.execute(select(Upload.chroma).where(Upload.id == u.id))).scalar_one_or_none()
