@@ -62,6 +62,14 @@ case "${1:-}" in
   test)
     shift
     load_env
+    if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]]; then
+      WIN_ROOT="$(cygpath -w "$ROOT")"
+      exec env MSYS_NO_PATHCONV=1 docker run --rm --network homemusic-dev_default \
+        -v "$WIN_ROOT:/repo" -v homemusic-dev-uv-cache:/root/.cache/uv -w /repo/hub \
+        -e TEST_DATABASE_URL=postgresql://homemusic:homemusic@postgres:5432/postgres \
+        -e UV_PROJECT_ENVIRONMENT=/opt/venv \
+        homemusic-hub:local bash -c 'uv sync --frozen --no-install-project -q && exec uv run --no-sync pytest -q -n 8 "$@"' -- "$@"
+    fi
     cd hub
     uv sync -q
     exec uv run --no-sync pytest -q -n auto "$@"

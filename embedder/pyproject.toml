@@ -81,3 +81,4 @@ DEP002 = ["uvicorn", "torchaudio", "torchvision"]
 # its own project for ty: the root's editor setup (ty.toml) resolves `app` as the Hub's
 [tool.ty.environment]
 python = ".venv"
+python-platform = "linux"

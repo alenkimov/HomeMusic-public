@@ -28,7 +28,7 @@ step() {
 }
 
 hub_tests() { scripts/dev.sh test -q -p no:warnings; }
-embedder_tests() { (cd embedder && uv sync -q && uv run --no-sync pytest -q -n auto -p no:warnings); }
+embedder_tests() { (cd embedder && { [[ "$(uname -s)" != Linux* && -d .venv ]] || uv sync -q; } && uv run --no-sync pytest -q -n auto -p no:warnings); }
 web_build() { (cd web && npm run build); }
 deptry_all() { (cd hub && uv run --no-sync deptry .) && (cd embedder && uv run --no-sync deptry .); }
 vulture_all() {

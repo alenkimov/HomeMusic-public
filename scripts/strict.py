@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -185,7 +186,8 @@ def big_excess() -> int:
 
 
 def tool(cmd: list[str], cwd: Path, pattern: str) -> int:
-    run = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+    resolved = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]]
+    run = subprocess.run(resolved, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     return len(re.findall(pattern, run.stdout + run.stderr, re.M))
 
 
