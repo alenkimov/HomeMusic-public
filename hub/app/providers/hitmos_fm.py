@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import json
 import logging
 import re
@@ -49,7 +50,8 @@ def rsc_payload(html: str) -> str:
     for m in _PUSH_RE.finditer(html):
         try:
             arr, _ = dec.raw_decode(html, m.end())
-        except ValueError:
+        except ValueError as e:
+            log.debug("hitmos_fm: skipping malformed RSC chunk: %r", e)
             continue
         if isinstance(arr, list) and len(arr) > 1 and isinstance(arr[1], str):
             out.append(arr[1])
@@ -64,7 +66,8 @@ def parse_rsc_tracks(html: str) -> dict[str, dict]:
     for m in _TRACK_OBJ_RE.finditer(payload):
         try:
             obj, _ = dec.raw_decode(payload, m.start())
-        except ValueError:
+        except ValueError as e:
+            log.debug("hitmos_fm: skipping malformed track JSON: %r", e)
             continue
         if isinstance(obj, dict) and isinstance(obj.get("download"), str) and obj["download"]:
             tracks.setdefault(str(obj["id"]), obj)
@@ -213,10 +216,8 @@ class HitmosFmProvider:
 
     async def health(self, force: bool = False) -> dict:
         """{provider, domain, base_url, ok, latency_ms, checked_at, error}."""
-        try:
+        with contextlib.suppress(ProviderUnavailable):
             await self.base_url(force=force)
-        except ProviderUnavailable:
-            pass
         return dict(self._health)
 
     async def fetch_page(self, path: str, params: dict | None = None) -> tuple[str, str]:

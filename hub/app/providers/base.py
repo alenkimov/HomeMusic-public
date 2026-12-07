@@ -11,6 +11,7 @@ from typing import Protocol, runtime_checkable
 import httpx
 from pydantic import BaseModel
 
+from app.errors import ExternalError
 from app.schema import Schema
 
 
@@ -65,7 +66,7 @@ class StreamSource:
     media_type: str = "audio/mpeg"  # used when the upstream sends a generic content type
 
 
-class ProviderError(Exception):
+class ProviderError(ExternalError):
     """Provider failed (site down, layout changed, blocked). The resolver moves on to the next provider."""
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -22,6 +23,7 @@ from app.models.outbound import ServiceShape
 from app.models.system import AppSetting
 from app.schema import Schema
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/checks", tags=["checks"])
 
 State = Literal["ok", "flaky", "changed", "broken", "off", "none"]
@@ -86,7 +88,8 @@ def missing_of(shape: ServiceShape | None, now: datetime) -> list[str]:
     for path, (last, seen_then) in (shape.paths or {}).items():
         try:
             when = datetime.fromisoformat(last)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as e:
+            log.debug("checks: invalid shape timestamp %r for %s: %r", last, path, e)
             continue
         if shape.seen - int(seen_then) >= answers and now - when >= age:
             out.append(path)

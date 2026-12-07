@@ -99,8 +99,8 @@ async def _chat_details(bot: Bot, chat_id: str, previous: str | None = None) -> 
             buf = io.BytesIO()
             await bot.download(full.photo.small_file_id, destination=buf)
             fields.update(photo=buf.getvalue(), photo_key=full.photo.small_file_unique_id[:64])
-        except _TG_ERRORS:
-            pass
+        except _TG_ERRORS as e:
+            log.debug("telegram_chats: avatar download failed for chat %s: %r", chat_id, e)
     return fields
 
 

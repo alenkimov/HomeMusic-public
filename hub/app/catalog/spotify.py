@@ -119,8 +119,8 @@ def _date(value: Any) -> tuple[date | None, int | None]:
             return date.fromisoformat(iso[:10]), year
         if getattr(value, "month", None) and getattr(value, "day", None):
             return date(year, value.month, value.day), year
-    except ValueError:
-        pass
+    except ValueError as e:
+        log.debug("spotify: invalid release date %r: %r", value, e)
     return None, year
 
 
@@ -418,7 +418,8 @@ class SpotifyCatalog:
                 if top := top_rows.get(track.get("uri")):
                     try:
                         enriched = _track(from_dict(SearchTrack, track), artist=artist)
-                    except (TypeError, ValueError, KeyError, AttributeError):
+                    except (TypeError, ValueError, KeyError, AttributeError) as e:
+                        log.debug("spotify: top track enrichment skipped for %s: %r", track.get("uri"), e)
                         continue
                     top_rows[track["uri"]] = enriched.model_copy(update={"spotify_plays": top.spotify_plays})
             albums = {_id(a): _album(a, artist) for a in releases}

@@ -29,6 +29,7 @@ from PIL import Image
 
 from app import outbound
 from app.config import get_settings
+from app.errors import ExternalError
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ MESSAGE_MAX = 4096
 LYRICS_MESSAGES = 3  # a longer text is cut: nobody reads a wall of messages
 
 
-class TelegramError(Exception):
+class TelegramError(ExternalError):
     """Telegram refused or did not answer (the message is user-facing, Russian)."""
 
 

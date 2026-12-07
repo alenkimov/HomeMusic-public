@@ -20,6 +20,7 @@ from app.catalog.cache import cache_get, cache_set, cached
 from app.catalog.yandex import yandex_track_row
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import ExternalError
 from app.matching.score import score
 from app.net import RETRY_STATUSES, RateLimiter, make_client, request_with_backoff
 from app.providers.ytdlp import YTM_API_URL, YTM_SONGS_PARAMS
@@ -33,7 +34,7 @@ LASTFM_URL = "https://ws.audioscrobbler.com/2.0/"
 LASTFM_RATE = 5.0  # requests per second (Last.fm's terms)
 
 
-class SourceDown(Exception):
+class SourceDown(ExternalError):
     """The source did not answer (not cached: asked again next time)."""
 
 

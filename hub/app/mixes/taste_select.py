@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import Counter
 from dataclasses import replace
 
@@ -18,6 +19,8 @@ from app.mixes.taste_math import V2Profile, select_profile_seeds
 from app.models.artists import TrackArtist
 from app.models.library import Track
 
+log = logging.getLogger(__name__)
+
 
 def source_weights(p: V2Profile):
     # The geometry service has a 5000-item limit. Bound source inputs deterministically.
@@ -32,8 +35,8 @@ async def prepare(p: V2Profile) -> None:
     try:
         async with embedder.EmbedderClient() as client:
             p.geometry = await client.profile_v2(*source_weights(p))
-    except embedder.EmbedderDown:
-        pass
+    except embedder.EmbedderDown as e:
+        log.debug("taste_select: embedder unavailable for profile_v2: %r", e)
 
 
 async def geometry_scores(p: V2Profile, candidates, extra_keys=()):

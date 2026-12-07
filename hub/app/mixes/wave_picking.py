@@ -277,8 +277,8 @@ async def _vectors(rt: Runtime, queued: set[str] | None = None) -> dict[str, lis
                 try:
                     async with embedder.EmbedderClient() as client:
                         await client.embed(items)
-                except embedder.EmbedderDown:
-                    pass
+                except embedder.EmbedderDown as e:
+                    log.debug("wave_picking: embedder unavailable for candidate embed: %r", e)
         return rt.vectors
     if not embedder.configured() or not (st.pos or st.neg):
         return rt.vectors

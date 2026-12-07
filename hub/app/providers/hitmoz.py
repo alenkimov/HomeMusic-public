@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html as html_lib
 import json
 import logging
@@ -120,7 +121,8 @@ def _parse_meta(raw: str | None) -> dict:
         try:
             data = json.loads(candidate)
             return data if isinstance(data, dict) else {}
-        except ValueError:
+        except ValueError as e:
+            log.debug("hitmoz: candidate metadata JSON decode failed: %r", e)
             continue
     return {}
 
@@ -557,10 +559,8 @@ class HitmozProvider:
 
     async def health(self, force: bool = False) -> dict:
         """{provider, domain, base_url, ok, latency_ms, checked_at, error} for the health endpoint."""
-        try:
+        with contextlib.suppress(ProviderUnavailable):
             await self.base_url(force=force)
-        except ProviderUnavailable:
-            pass
         return dict(self._health)
 
     # -- pages

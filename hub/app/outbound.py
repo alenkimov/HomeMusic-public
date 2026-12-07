@@ -27,7 +27,7 @@ import logging
 import re
 import time
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -96,11 +96,9 @@ def service_of(host: str | None) -> str | None:
     h = (host or "").lower().rstrip(".")
     if not h or "." not in h or h in ("host.docker.internal",):
         return None
-    try:
+    with suppress(ValueError):
         if not ipaddress.ip_address(h).is_global:
             return None
-    except ValueError:
-        pass
     if h == _ai_host():  # the AI is wherever LLM_BASE_URL says (Cloudflare's gateway, a provider of one's own)
         return "ai"
     for service, patterns in SERVICES.items():

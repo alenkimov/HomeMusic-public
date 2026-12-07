@@ -296,7 +296,8 @@ def purge_trash(days: int) -> int:
             if d.is_dir() and d.stat().st_mtime < cutoff:
                 shutil.rmtree(d, ignore_errors=True)
                 n += 1
-        except OSError:
+        except OSError as e:
+            log.debug("editor: cleanup skipped for %s: %r", d, e)
             continue
     return n
 

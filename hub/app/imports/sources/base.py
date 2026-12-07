@@ -5,12 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from app.errors import ExternalError
+
 CollectionKind = Literal["likes", "playlist", "albums", "artists", "dislikes"]
 ITEM_KIND: dict[str, str] = {"likes": "track", "playlist": "track", "dislikes": "track", "albums": "album",
                              "artists": "artist"}
 
 
-class SourceError(Exception):
+class SourceError(ExternalError):
     """The service refused or failed (message is user-facing, Russian)."""
 
 

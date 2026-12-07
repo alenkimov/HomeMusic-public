@@ -65,11 +65,12 @@ async def _checked_stars(nd, targets: Iterable[tuple[str, str]]) -> dict[tuple[s
             if star is None or isinstance(star, str):
                 observed[(typ, nd_id)] = bool(star)
 
+    unique = set(targets)
     try:
         async with asyncio.timeout(8):
-            await asyncio.gather(*(check(typ, nd_id) for typ, nd_id in set(targets)))
+            await asyncio.gather(*(check(typ, nd_id) for typ, nd_id in unique))
     except TimeoutError:
-        pass  # pending lookups have supplied no evidence
+        log.debug("navidrome: star lookup timed out for %d targets", len(unique))  # pending lookups have supplied no evidence
     return observed
 
 

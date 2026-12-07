@@ -24,6 +24,7 @@ from sqlalchemy import select
 
 from app import checks, integrations, stats
 from app.db import session_scope
+from app.errors import ExternalError
 from app.mixes.sources import Hit
 from app.models.base import utcnow
 from app.models.integrations import IntegrationConnection, ListenBrainzSync
@@ -38,7 +39,7 @@ LOOP_S = 600
 EXPLORATION = "weekly-exploration"
 
 
-class Refused(Exception):
+class Refused(ExternalError):
     """ListenBrainz did not take the token."""
 
 

@@ -1,11 +1,14 @@
 """Image metadata and versioned addresses for artwork saved by the Hub."""
 
 import hashlib
+import logging
 from io import BytesIO
 
 from PIL import Image
 
 from app.models.library import Album, Track
+
+log = logging.getLogger(__name__)
 
 
 def cover_info(image: bytes | None) -> dict | None:
@@ -16,8 +19,8 @@ def cover_info(image: bytes | None) -> dict | None:
     try:
         with Image.open(BytesIO(image)) as im:
             out.update(w=im.width, h=im.height, format=im.format)
-    except (OSError, ValueError, Image.DecompressionBombError):
-        pass
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        log.debug("artwork: image dimensions unreadable: %r", e)
     return out
 
 

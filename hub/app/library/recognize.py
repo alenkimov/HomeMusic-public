@@ -76,7 +76,8 @@ async def _released_by(line: str) -> list[CatalogTrack]:
     for spelling in dict.fromkeys((name, _JOINT.split(name)[0].strip())):
         try:
             found = await lookup.search(_words(spelling), kinds=("artist",), limit=8)
-        except lookup.CatalogUnavailable:
+        except lookup.CatalogUnavailable as e:
+            log.debug("recognize: artist lookup for %r unavailable: %r", spelling, e)
             continue
         who = normalize_artist(spelling)
         for src in sources:

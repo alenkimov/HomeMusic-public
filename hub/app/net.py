@@ -4,6 +4,7 @@ polite rate limiting, exponential backoff."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import logging
 import random
@@ -68,10 +69,8 @@ class RateLimiter:
             return
         while in_background():
             if not self._calm.is_set():
-                try:  # re-checked now and then: the job may have become foreground meanwhile
+                with contextlib.suppress(TimeoutError):  # re-checked now and then: the job may have become foreground meanwhile
                     await asyncio.wait_for(self._calm.wait(), self.interval)
-                except TimeoutError:
-                    pass
                 continue
             async with self._lock:
                 now = time.monotonic()

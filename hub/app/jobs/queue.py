@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import traceback
@@ -372,9 +373,8 @@ class WorkerPool:
             if job is None:
                 _wakeup.clear()
                 try:
-                    await asyncio.wait_for(_wakeup.wait(), timeout=await _next_wakeup_in(imports=imports))
-                except TimeoutError:
-                    pass
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(_wakeup.wait(), timeout=await _next_wakeup_in(imports=imports))
                 except Exception:
                     log.exception("looking for the next job failed")
                     await asyncio.sleep(2)

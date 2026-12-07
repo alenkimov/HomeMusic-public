@@ -4,6 +4,7 @@ event the worker publishes goes there through the relay (`app.relay`)."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections import defaultdict
 from typing import Any
@@ -33,10 +34,8 @@ class EventBus:
     def deliver(self, user_id: int, event: str, data: dict[str, Any]) -> None:
         msg = json.dumps({"event": event, "data": data}, ensure_ascii=False, default=str)
         for q in list(self._subs.get(user_id, ())):
-            try:
-                q.put_nowait(msg)
-            except asyncio.QueueFull:
-                pass  # slow client: drop, it will refetch state on reconnect
+            with contextlib.suppress(asyncio.QueueFull):
+                q.put_nowait(msg)  # slow client: drop, it will refetch state on reconnect
 
     def broadcast(self, event: str, data: dict[str, Any]) -> None:
         if relay.role() == "worker":

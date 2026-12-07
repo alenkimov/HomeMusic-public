@@ -125,6 +125,21 @@ def logs(process: Process, lines: int, level: Level, contains: str | None, since
     since = (datetime.now().astimezone() - timedelta(minutes=since_minutes)) if since_minutes else None
     needle = contains.casefold() if contains else None
 
+    def parse_record(raw: str) -> Report | None:
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            return None
+        return rec if isinstance(rec, dict) else None
+
+    def parse_ts(raw_ts: object) -> datetime | None:
+        if not isinstance(raw_ts, str):
+            return None
+        try:
+            return datetime.fromisoformat(raw_ts)
+        except ValueError:
+            return None
+
     def read() -> list[Report]:
         out: list[Report] = []
         for role in roles:
@@ -134,19 +149,16 @@ def logs(process: Process, lines: int, level: Level, contains: str | None, since
                 if not f.is_file():
                     continue
                 for raw in f.read_text(encoding="utf-8", errors="replace").splitlines():
-                    try:
-                        rec = json.loads(raw)
-                    except ValueError:
+                    rec = parse_record(raw)
+                    if rec is None:
                         continue
                     if rank.get(rec.get("level", "INFO"), 20) < least:
                         continue
                     if needle and needle not in raw.casefold():
                         continue
                     if since is not None:
-                        try:
-                            if datetime.fromisoformat(rec["ts"]) < since:
-                                continue
-                        except (KeyError, ValueError):
+                        ts = parse_ts(rec.get("ts"))
+                        if ts is None or ts < since:
                             continue
                     rec["process"] = role
                     out.append(rec)

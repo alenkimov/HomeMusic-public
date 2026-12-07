@@ -14,10 +14,15 @@ matching goes by the names. «Моя музыка» becomes a playlist «ВКо�
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
+
+import httpx
 
 from app.imports.sources.base import SnapCollection, SnapItem, Snapshot, SourceError
 from app.net import make_client
+
+log = logging.getLogger(__name__)
 
 OAUTH = "https://oauth.vk.com/token"
 API = "https://api.vk.com/method/"
@@ -79,9 +84,9 @@ async def sign_in(login: str, password: str, *, code: str | None = None, captcha
                 # asks VK to send the code (an SMS); what it answers does not matter here
                 try:
                     await c.get(API + "auth.validatePhone", params={"sid": body["validation_sid"], "v": VERSION})
-                except Exception:
-                    pass
-    except Exception as e:
+                except httpx.HTTPError as e:
+                    log.debug("vk: validatePhone failed: %r", e)
+    except (httpx.HTTPError, ValueError) as e:
         raise SourceError(f"ВК не ответил: {e}") from e
     if not isinstance(body, dict):
         raise SourceError("ВК ответил непонятно — попробуйте ещё раз")
@@ -112,7 +117,7 @@ async def _call(c, token: str, method: str, **params: Any) -> Any:
     for attempt in range(4):
         try:
             body = (await c.get(API + method, params={**params, "access_token": token, "v": VERSION})).json()
-        except Exception as e:
+        except (httpx.HTTPError, ValueError) as e:
             raise SourceError(f"ВК не ответил: {e}") from e
         err = body.get("error") if isinstance(body, dict) else None
         if not err:
@@ -219,7 +224,8 @@ async def fetch(token: str) -> Snapshot:
             await asyncio.sleep(PAUSE_S)
             try:
                 items = await _tracks(c, token, at[0], playlist=at[1], key=at[2])
-            except PermissionError:
+            except PermissionError as e:
+                log.debug("vk: playlist %s closed: %r", at, e)
                 continue
             if items:
                 snap.collections.append(SnapCollection(

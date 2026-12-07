@@ -211,8 +211,8 @@ async def _ensure(src: Path, key: str, enc: Encoding, kbps: int | None) -> None:
         return
     try:
         await _start(src, key, enc)[0]
-    except Exception:
-        pass  # logged and remembered by the encode itself
+    except (RuntimeError, OSError, TimeoutError) as e:
+        log.debug("light %s: background encode failed: %r", src.name, e)  # logged and remembered by the encode itself
 
 
 def _start(src: Path, key: str, enc: Encoding) -> tuple[asyncio.Task[Path], Priority]:
@@ -246,11 +246,13 @@ async def _encode(src: Path, key: str, enc: Encoding) -> Path:
         try:
             await _ffmpeg(src, part, enc)
             await asyncio.to_thread(os.replace, part, dest)
-        except BaseException as e:
+        except asyncio.CancelledError:
             await asyncio.to_thread(part.unlink, missing_ok=True)
-            if not isinstance(e, asyncio.CancelledError):
-                _failed[key] = time.monotonic()
-                log.warning("light %s: not encoded: %r", src.name, e)
+            raise
+        except (RuntimeError, OSError, TimeoutError) as e:
+            await asyncio.to_thread(part.unlink, missing_ok=True)
+            _failed[key] = time.monotonic()
+            log.warning("light %s: not encoded: %r", src.name, e)
             raise
         log.info("light %s: %s %d → %d KB (%.1f s)", src.name, enc.name, src.stat().st_size // 1024, dest.stat().st_size // 1024,
                  time.monotonic() - t0)
@@ -274,10 +276,10 @@ async def _ffmpeg(src: Path, out: Path, enc: Encoding) -> None:
         stderr=asyncio.subprocess.PIPE)
     try:
         _, err = await asyncio.wait_for(proc.communicate(), ENCODE_TIMEOUT_S)
-    except BaseException:
-        proc.kill()
-        await proc.wait()
-        raise
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
     if proc.returncode != 0:
         raise RuntimeError(err.decode("utf-8", "replace").strip()[-300:] or f"ffmpeg exited with {proc.returncode}")
 

@@ -14,6 +14,7 @@ Each is asked in the order of the settings (`service.py`); a provider that fails
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,8 @@ from app.lyrics import parse
 from app.matching.normalize import normalize_artist, version_kind
 from app.models.lyrics import LyricsKind
 from app.net import make_client
+
+log = logging.getLogger(__name__)
 
 UA = "HomeMusicHub/0.1 (self-hosted music server; https://github.com/justman-1/HomeMusic-public)"
 DURATION_TOLERANCE_S = SAME_RECORDING_S
@@ -112,8 +115,8 @@ async def from_file(q: Query) -> Found | None:
         try:
             if (found := _from_text("file", side.read_text(encoding="utf-8-sig", errors="replace"))) is not None:
                 return found
-        except OSError:
-            pass
+        except OSError as e:
+            log.debug("lyrics: sidecar %s unreadable: %r", side, e)
     return _from_text("file", await asyncio.to_thread(_read_tags, q.path))
 
 
@@ -128,8 +131,8 @@ def _lrclib_found(d: dict[str, Any]) -> Found | None:
             lines = parse.parse_lyricsfile(yaml.safe_load(d["lyricsfile"]))
             if lines:
                 return Found("lrclib", lines=lines)
-        except yaml.YAMLError:
-            pass
+        except yaml.YAMLError as e:
+            log.debug("lyrics: lrclib yaml parse failed: %r", e)
     if d.get("syncedLyrics"):
         lines = parse.parse_lrc(d["syncedLyrics"])
         if lines:
@@ -205,8 +208,8 @@ async def from_lrcred(q: Query) -> Found | None:
                     lines = parse.parse_lyricsfile(yaml.safe_load(r.text))
                     if lines:
                         return Found("lrcred", lines=lines)
-                except yaml.YAMLError:
-                    pass
+                except yaml.YAMLError as e:
+                    log.debug("lyrics: lrcred yaml parse failed for %s: %r", url, e)
         if url := files.get("lrc"):
             r = await c.get(url)
             if r.status_code == 200 and (lines := parse.parse_lrc(r.text)):

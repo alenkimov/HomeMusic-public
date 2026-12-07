@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 
@@ -57,11 +58,9 @@ async def resolve_hit(source: str, hit: Hit) -> CatalogTrack | None:
         known = await _remembered(s, source, "track", external_id(hit))
     if known is None or (known.ref and not lookup.source_available(known.ref)):
         r = await _search(hit)
-        try:
+        with contextlib.suppress(IntegrityError):  # another build remembered the same id meanwhile
             async with session_scope() as s:
                 await _remember(s, source, "track", external_id(hit), r)
-        except IntegrityError:
-            pass  # another build remembered the same id meanwhile
     else:
         r = Resolution(known.match, known.ref, known.score)
     if r.match not in ("exact",) or not r.ref:

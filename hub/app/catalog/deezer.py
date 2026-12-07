@@ -35,6 +35,7 @@ from app.catalog.models import (
     make_ref,
 )
 from app.config import CatalogCfg
+from app.errors import ExternalError
 from app.net import WindowLimiter, make_client, request_with_backoff
 
 log = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ USER_AGENT = "HomeMusic/0.1"
 M = TypeVar("M", bound=BaseModel)
 
 
-class DeezerError(Exception):
+class DeezerError(ExternalError):
     """Deezer API returned an error or an unexpected response."""
 
 

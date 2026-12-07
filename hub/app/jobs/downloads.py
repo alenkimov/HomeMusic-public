@@ -416,8 +416,8 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                 if not force and not upgrade_of:
                     try:
                         path = await copies.stage_playback_file(cand, stage, meta.get("track_ref"))
-                    except state.ListenError:
-                        pass  # the copy expired or could not be prepared; the source can still provide a file
+                    except state.ListenError as e:
+                        log.debug("downloads: playback copy unusable for item %s: %s", item_id, e)  # the copy expired or could not be prepared; the source can still provide a file
                 if path is not None:
                     await update_item(item_id, status="tagging", progress=1)
                     check = await probe.postcheck(path, q.duration_s or cand.duration_s,

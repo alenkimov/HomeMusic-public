@@ -5,6 +5,7 @@ was listened to, the light copies, the covers."""
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import shutil
 from pathlib import Path
@@ -46,8 +47,6 @@ def move_old() -> None:
                 moved += 1
         except OSError as e:
             log.warning("staging: %s not moved: %r", entry, e)
-    try:
-        old.rmdir()
-    except OSError:
-        pass  # something did not move: it stays, and is tried again at the next start
+    with contextlib.suppress(OSError):
+        old.rmdir()  # something did not move: it stays, and is tried again at the next start
     log.info("staging moved to %s: %d kept, %d caches dropped", s.staging_dir, moved, dropped)

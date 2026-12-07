@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,10 +24,10 @@ from app.api.schemas.listening import (
 )
 from app.auth import current_user
 from app.catalog import lookup
-from app.catalog.models import CatalogArtist, CatalogTrack, split_ref
+from app.catalog.models import CatalogArtist, CatalogNotFound, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import get_session
-from app.errors import http_error
+from app.errors import EXTERNAL_ERRORS, http_error
 from app.jobs.queue import notify
 from app.library import artist_cards, artists
 from app.library.owned import annotate_tracks
@@ -38,6 +39,7 @@ from app.models.mixes import Mix
 from app.play_events import FavoriteTarget
 from app.services import svc
 
+log = logging.getLogger(__name__)
 router = APIRouter(tags=["mixes"])
 
 
@@ -163,8 +165,8 @@ async def onboarding(q: str | None = Query(None, max_length=100), user: User = D
             try:
                 suggestions = await artist_cards.shown(s, await svc.deezer.chart_artists(30))
                 source = "chart"
-            except Exception:
-                pass
+            except EXTERNAL_ERRORS as e:
+                log.debug("onboarding: deezer chart unavailable: %r", e)
     needed = not st.artists_json and not await core.has_history(s, user.id)
     # picks made before an artist's records were tied together come back at the artist's one address
     at = await artists.addresses(s, [a.get("ref") for a in st.artists_json or []])
@@ -224,7 +226,8 @@ async def artist_map(ref: str = Query(max_length=64), n: int = Query(15, ge=1, l
             found = await build.artist_by_name(name)
             page = await lookup.artist_page([found]) if found else None
             return page.artist if page else None
-        except Exception:
+        except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
+            log.debug("artist_map: %s lookup skipped: %r", name, e)
             return None
 
     asked = near[:n + n // 3 + 3]  # a few more than wanted: not everyone is found

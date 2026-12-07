@@ -14,6 +14,7 @@ import httpx
 
 from app import timings
 from app.config import get_settings
+from app.errors import ExternalError
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +25,7 @@ STARRED_KEEP_S = 10
 _starred: dict[tuple[str, str], tuple[float, asyncio.Future, NavidromeClient]] = {}
 
 
-class SubsonicError(Exception):
+class SubsonicError(ExternalError):
     def __init__(self, code: int, message: str):
         super().__init__(f"subsonic error {code}: {message}")
         self.code = code

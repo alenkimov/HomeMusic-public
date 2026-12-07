@@ -699,7 +699,8 @@ async def test_unavailable_catalog_track_can_open_the_file_picker(env, monkeypat
         s.add(TrackFile(track_id=track_id, uid="manual-pick", path="picked.mp3", main=True))
 
     async def catalog_offline(_):
-        raise RuntimeError("catalog offline")
+        from app.catalog.deezer import DeezerError
+        raise DeezerError("catalog offline")
 
     monkeypatch.setattr(svc.deezer, "get_track", catalog_offline)
     stream = await c.get("/api/listen/stream", params={"ref": ref})

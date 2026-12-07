@@ -45,6 +45,7 @@ plays that (`light.OPUS_MP4`, a moment), else AAC (`light.PLAYABLE`); the next t
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from dataclasses import replace
@@ -215,10 +216,8 @@ async def _lighten_copy(c: Choice, cp: _Copy, ahead: bool, enc: light.Encoding) 
     ident = _file_ident(c)
     wait_s = light.WAIT_AHEAD_S if ahead else light.WAIT_S
     t0 = time.monotonic()
-    try:
+    with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(cp.until(cp.settled), wait_s)
-    except TimeoutError:
-        pass
     if cp.done:
         hit = await light.get(cp.path, ident, enc=enc, wait_s=max(wait_s - (time.monotonic() - t0), 0.2))
         if hit[0] is not None:

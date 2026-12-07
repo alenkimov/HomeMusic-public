@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import re
 import shutil
@@ -48,6 +49,7 @@ from app.providers.page_links import candidate_from_url
 from app.schema import Schema
 from app.services import svc
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/quality/track", tags=["file picker"])
 _UPLOAD_REF = re.compile(r"upload:([0-9a-f]{32}\.[a-z0-9]+)\Z")
 _take_lock = asyncio.Lock()
@@ -290,13 +292,14 @@ async def _attachment_cover(path: Path, *urls: str | None) -> bytes | None:
     try:
         if embedded := await asyncio.to_thread(tagger.read_cover, path):
             return await asyncio.to_thread(tagger.prepare_cover, embedded)
-    except (MutagenError, OSError, ValueError):
-        pass
+    except (MutagenError, OSError, ValueError) as e:
+        log.debug("file_picker: embedded cover unreadable for %s: %r", path.name, e)
     for url in dict.fromkeys(u for u in urls if u):
         try:
             if image := await asyncio.wait_for(fetch_cover(url), 6):
                 return await asyncio.to_thread(tagger.prepare_cover, image)
-        except (TimeoutError, OSError, ValueError):
+        except (TimeoutError, OSError, ValueError) as e:
+            log.debug("file_picker: cover fetch %s failed: %r", url, e)
             continue
     return None
 

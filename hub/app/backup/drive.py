@@ -21,6 +21,7 @@ from typing import Any
 import httpx
 
 from app.config import get_settings
+from app.errors import ExternalError
 from app.net import make_client
 
 log = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ FOLDER = "application/vnd.google-apps.folder"
 CHUNK = 8 * 1024 * 1024  # a multiple of 256 KiB, as a resumable upload wants
 
 
-class DriveError(Exception):
+class DriveError(ExternalError):
     """Google answered with an error, or could not be reached."""
 
 
@@ -115,8 +116,8 @@ async def revoke(refresh_token: str) -> None:
     try:
         async with _client(15) as c:
             await c.post(REVOKE_URL, data={"token": refresh_token})
-    except httpx.HTTPError:
-        pass  # forgotten here anyway; the admin can take it back in their Google account too
+    except httpx.HTTPError as e:
+        log.debug("drive: token revoke failed: %r", e)  # forgotten here anyway; the admin can take it back in their Google account too
 
 
 # ---------------------------------------------------------------- the Drive

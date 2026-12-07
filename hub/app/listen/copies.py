@@ -4,6 +4,7 @@ source with no plain HTTP audio."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -139,7 +140,8 @@ async def stage_playback_file(candidate: Candidate, folder: Path, track_ref: str
             job.prio.foreground()
             try:
                 path = await asyncio.shield(job.task)
-            except ListenError:
+            except ListenError as e:
+                log.debug("listen copies: foreground fetch failed for %s: %s", ref, e)
                 continue
             return await _stage_audio(PreparedAudio(path, path.suffix), Path(mkdtemp(prefix="playback-", dir=folder)))
     return None
@@ -324,10 +326,8 @@ async def _yield_to_played(cp: _Copy) -> None:
     while cp.prio.background and _urgent():
         _stir()
         assert _calm is not None
-        try:  # re-checked now and then: the copy may have been lifted meanwhile
+        with contextlib.suppress(TimeoutError):  # re-checked now and then: the copy may have been lifted meanwhile
             await asyncio.wait_for(_calm.wait(), CALM_RECHECK_S)
-        except TimeoutError:
-            pass
 
 
 def _busy_dirs() -> set[str]:

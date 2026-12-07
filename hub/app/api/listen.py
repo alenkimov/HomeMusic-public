@@ -112,12 +112,12 @@ def accel_path(request: Request, path: Path) -> str | None:
     if request.headers.get(ACCEL_HEADER) != "1":
         return None
     s = get_settings()
+    resolved = path.resolve()
     for name, root in (("music", s.music_root), ("data", s.data_dir)):
-        try:
-            rel = path.resolve().relative_to(root.resolve())
-        except ValueError:
-            continue
-        return f"{ACCEL_PREFIX}/{name}/{quote(rel.as_posix())}"
+        root_resolved = root.resolve()
+        if resolved.is_relative_to(root_resolved):
+            rel = resolved.relative_to(root_resolved)
+            return f"{ACCEL_PREFIX}/{name}/{quote(rel.as_posix())}"
     return None
 
 

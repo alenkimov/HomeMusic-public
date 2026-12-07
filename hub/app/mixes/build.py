@@ -497,8 +497,8 @@ async def _sound_v2(p: V2Profile, cands: list[Cand], stats: dict[str, Any]) -> d
         try:
             async with embedder.EmbedderClient() as client:
                 await client.embed(await library_items())
-        except embedder.EmbedderDown:
-            pass
+        except embedder.EmbedderDown as e:
+            log.debug("mixes: embedder unavailable during library embed: %r", e)
     vectors = await geometry_scores(p, cands)
     todo = [c for c in cands if c.sim is None and c.track.source == "dz"]
     urls = await asyncio.gather(*(_preview(c.track) for c in todo)) if p.geometry else []
@@ -514,8 +514,8 @@ async def _sound_v2(p: V2Profile, cands: list[Cand], stats: dict[str, Any]) -> d
                 vectors = await geometry_scores(p, cands)
                 if all(c.sim is not None for c in todo):
                     break
-        except embedder.EmbedderDown:
-            pass
+        except embedder.EmbedderDown as e:
+            log.debug("mixes: embedder unavailable during candidate embed: %r", e)
     stats["embedder"] = {"space_id": p.geometry.space_id, "model": p.geometry.model} if p.geometry else "down/off"
     stats["facets"], stats["maturity"] = facet_names(p), p.maturity
     return vectors

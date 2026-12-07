@@ -20,6 +20,7 @@ import openai
 
 from app import checks
 from app.ai import llm as ai_llm
+from app.errors import ExternalError
 from app.net import make_client
 
 log = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ _EN = frozenset("the and you that for with are this have not but what all your f
 _WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
 
 
-class TranslateError(Exception):
+class TranslateError(ExternalError):
     """A translator failed (the message is user-facing, Russian)."""
 
 

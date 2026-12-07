@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import secrets
 import time
 from collections.abc import Iterable, Mapping
@@ -31,14 +32,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import banners
 from app.catalog.banners import WIDTH
-from app.catalog.models import CatalogArtist, split_ref
+from app.catalog.models import CatalogArtist, CatalogNotFound, split_ref
 from app.covers import fetch_cover
+from app.errors import EXTERNAL_ERRORS
 from app.library import artists
 from app.models.artists import AlbumArtist, Artist, ArtistLook, ArtistName, ArtistRef, TrackArtist
 from app.models.base import utcnow
 from app.models.catalog import CatalogCache
 from app.models.library import Album, Edit, Track
 from app.services import svc
+
+log = logging.getLogger(__name__)
 
 PHOTO_PX = 640  # a round photo is small wherever it is shown
 FOUND_FOR_S = 3600  # a wide picture found for a spelling is kept in memory this long, for the window that offers it
@@ -68,7 +72,8 @@ async def profile_card(ref: str | None) -> CatalogArtist | None:
         if src == "sp" and svc.spotify is not None:
             return (await svc.spotify.artist_page(id_)).artist
         return None
-    except Exception:
+    except (CatalogNotFound, *EXTERNAL_ERRORS, ValueError) as e:
+        log.debug("profile_card %s unavailable: %r", ref, e)
         return None
 
 
@@ -186,7 +191,8 @@ async def _titles(s: AsyncSession, artist: Artist) -> list[str]:
                 continue
             page = await svc.artist_page(ref)
             out += [t.title for t in page.top_tracks] + [a.title for a in page.albums]
-        except Exception:  # a record the catalog does not give just now says nothing
+        except (CatalogNotFound, *EXTERNAL_ERRORS, ValueError) as e:  # a record the catalog does not give just now says nothing
+            log.debug("artist titles %s unavailable: %r", ref, e)
             continue
     return out
 
@@ -244,7 +250,7 @@ async def options(s: AsyncSession, artist: Artist) -> dict[str, Any]:
 def _jpeg(data: bytes, max_px: int) -> bytes:
     try:
         im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
-    except Exception as e:
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
         raise ValueError("Это не картинка") from e
     if max(im.size) > max_px:
         im.thumbnail((max_px, max_px))

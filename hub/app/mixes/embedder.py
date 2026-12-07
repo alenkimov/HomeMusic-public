@@ -15,13 +15,14 @@ import httpx
 from pydantic import BaseModel, Field, FiniteFloat
 
 from app.config import get_settings
+from app.errors import ExternalError
 
 log = logging.getLogger(__name__)
 
 MAX_ITEMS = 5000  # the service's limit per request
 
 
-class EmbedderDown(Exception):
+class EmbedderDown(ExternalError):
     pass
 
 

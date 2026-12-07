@@ -54,7 +54,8 @@ async def stored(s: AsyncSession, artist: Artist, *, with_tracks: bool = True) -
         if row.page_json:
             try:
                 fallback = ArtistPage.model_validate(row.page_json).artist
-            except ValidationError:
+            except ValidationError as e:
+                log.debug("discographies: stale page_json for %s: %r", row.ref, e)
                 continue
             break
     albums: dict[str, CatalogAlbum] = {}

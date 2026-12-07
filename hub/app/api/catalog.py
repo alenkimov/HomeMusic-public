@@ -327,7 +327,8 @@ async def album_artwork(ref: str, user: User = Depends(current_user),
     for record in external:
         try:
             album = await release_records.get_album(record)
-        except HTTPException:
+        except HTTPException as e:
+            log.debug("catalog picture %s skipped: %s", record, e.detail)
             continue
         name = name or album.title
         if url := album.cover_small_url or album.cover_url:

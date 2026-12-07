@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -23,6 +24,7 @@ from app.models.artists import ArtistRef, TrackArtist
 from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
 from app.models.library import Album, CoverVariant, Edit, Track, TrackFileEvent
 
+log = logging.getLogger(__name__)
 CATALOG_ALBUM_FIXED = "Альбом каталожного трека определяется каталогом"
 
 
@@ -48,8 +50,8 @@ async def _track_picture(s: AsyncSession, track: Track) -> bytes | None:
     if track.path:
         try:
             return await asyncio.to_thread(tagger.read_cover, library_abs(track.path))
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as e:
+            log.debug("album_assignment: cover unreadable for track %s: %r", track.id, e)
     return None
 
 
@@ -62,8 +64,8 @@ async def assign(s: AsyncSession, user: User, tracks: list[Track], target: Album
         if not target and not track.cover_key and (image := await _track_picture(s, track)):
             try:
                 prepared = await asyncio.to_thread(tagger.prepare_cover, image)
-            except ValueError:
-                pass
+            except ValueError as e:
+                log.debug("album_assignment: cover prepare failed for track %s: %r", track.id, e)
             else:
                 await covers_kept.keep_track_cover(s, track, image, prepared, {"source": "file"}, user.id)
         track.track_no = track.disc_no = None
@@ -77,8 +79,8 @@ async def _pixels(data: bytes | None) -> bytes | None:
     if data:
         try:
             return await asyncio.to_thread(release_matches.pixels, data)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as e:
+            log.debug("album_assignment: cover pixels failed: %r", e)
     return None
 
 
@@ -138,8 +140,8 @@ async def suggestions(s: AsyncSession, user: User, track: Track, query: str | No
                     if not small and fetch:
                         async with asyncio.timeout(4):
                             small = await release_matches.cover_of(album)
-                except (OSError, ValueError, TimeoutError):
-                    pass
+                except (OSError, ValueError, TimeoutError) as e:
+                    log.debug("album_assignment: release cover unavailable for %s: %r", album.ref, e)
         return {"release_id": ident, "title": album.title, "artist": album.artist, "year": album.year,
                 "cover_url": album.cover_small_url or album.cover_url, "in_tracklist": listed,
                 "cover_match": release_matches.same_picture(picture, small)}

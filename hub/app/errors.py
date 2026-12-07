@@ -20,6 +20,7 @@ from typing import Literal
 
 import httpx
 from fastapi import HTTPException
+from spotapi import SpotAPIError
 
 from app.catalog.models import CatalogNotFound
 
@@ -44,7 +45,11 @@ SAID = {
 }
 
 
-class ServiceError(Exception):
+class ExternalError(Exception):
+    """Base for errors from external services, catalogs, download providers and upstream APIs."""
+
+
+class ServiceError(ExternalError):
     def __init__(self, service: str | None, kind: Kind, message: str | None = None, *, status: int | None = None,
                  retry_after: float | None = None):
         self.service, self.kind, self.status, self.retry_after = service, kind, status, retry_after
@@ -53,6 +58,15 @@ class ServiceError(Exception):
     @property
     def retryable(self) -> bool:
         return self.kind in ("unavailable", "limited")
+
+
+EXTERNAL_ERRORS: tuple[type[Exception], ...] = (
+    ExternalError,
+    httpx.HTTPError,
+    OSError,
+    TimeoutError,
+    SpotAPIError,
+)
 
 
 def name_of(service: str | None) -> str:

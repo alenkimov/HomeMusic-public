@@ -2,6 +2,7 @@
 while the current one is on the GPU."""
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Callable
@@ -198,7 +199,5 @@ class Worker:
         self.wake.clear()
         if self.store.pending():  # queued between the check and clear()
             return
-        try:
+        with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self.wake.wait(), self.s.poll_s)
-        except TimeoutError:
-            pass

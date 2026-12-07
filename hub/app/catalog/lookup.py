@@ -11,6 +11,7 @@ from app.catalog.identity import recording_evidence, same_recording
 from app.catalog.merged_records import combined_track
 from app.catalog.models import ArtistPage, CatalogArtist, CatalogTrack, SearchResults
 from app.config import get_settings
+from app.errors import ExternalError
 from app.identity.recordings import CANDIDATE_S
 from app.matching.normalize import clean_isrc, normalize_artist
 from app.matching.score import MIN_TRACK_TITLE_SIMILARITY, artist_sim
@@ -24,7 +25,7 @@ SOURCE_PRIORITY = {"sp": 0, "dz": 1, "ym": 2}
 SPOTIFY_SEARCH_LIMIT = 100
 
 
-class CatalogUnavailable(Exception):
+class CatalogUnavailable(ExternalError):
     """No queried catalog supplied a result. Callers can retry a failed lookup."""
 
 

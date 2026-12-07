@@ -15,6 +15,7 @@ import httpx
 
 from app.catalog.cache import cache_set_many
 from app.db import session_scope
+from app.errors import ExternalError
 from app.library.tracks import by_ref
 from app.listen_picks import pick_key
 from app.net import Priority, make_client, priority_context
@@ -54,7 +55,7 @@ SOURCE_BACKOFF_S = 90
 Kind = Literal["full", "library"]
 
 
-class ListenError(Exception):
+class ListenError(ExternalError):
     """Nothing to play; `status` is the HTTP status for the API."""
 
     def __init__(self, status: int, message: str):

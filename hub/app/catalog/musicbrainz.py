@@ -12,6 +12,7 @@ import httpx
 from app.catalog.cache import cached
 from app.catalog.models import CatalogArtist, CatalogTrack, make_ref
 from app.config import CatalogCfg
+from app.errors import ExternalError
 from app.net import RateLimiter, make_client, request_with_backoff
 
 BASE_URL = "https://musicbrainz.org/ws/2"
@@ -19,7 +20,7 @@ TTL_S = 86400
 _LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 
 
-class MusicBrainzError(Exception):
+class MusicBrainzError(ExternalError):
     """MusicBrainz returned an unexpected response."""
 
 

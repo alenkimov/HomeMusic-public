@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import os
 import subprocess
@@ -202,11 +203,9 @@ async def handle_accounts(job: Job) -> None:
                 log.warning("restore: the password of %s cannot be read: is HUB_SECRET_KEY the old server's?", name)
                 failed += 1
                 continue
-            try:
+            with contextlib.suppress(NavidromeUserExists):
                 await nd.create_user(name, password)
                 made += 1
-            except NavidromeUserExists:
-                pass
     log.info("restore: %s Navidrome accounts made, %s could not be", made, failed)
 
 

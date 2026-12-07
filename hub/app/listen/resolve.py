@@ -19,7 +19,7 @@ from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack, split_re
 from app.catalog.yandex import cis_release, russian_original
 from app.config import get_settings
 from app.db import session_scope
-from app.errors import explain, service_of_ref
+from app.errors import EXTERNAL_ERRORS, explain, service_of_ref
 from app.jobs.download_meta import complete_meta, meta_from_catalog, query_from_track
 from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
 from app.library.recognize import names_of
@@ -202,7 +202,7 @@ async def _resolve_catalog(ref: str, probe: bool, *, prefer_original: bool = Fal
         except CatalogNotFound as e:
             if t is None:
                 raise RecordingUnavailable("Трек не найден в каталоге") from e
-        except Exception as e:
+        except EXTERNAL_ERRORS as e:
             if t is None:
                 raise ListenError(502, str(explain(e, service_of_ref(external)))) from e
 
@@ -415,8 +415,8 @@ async def _backup_choice(choice: Choice) -> Choice | None:
     if task := _source_lookups.get(choice.recording):
         try:
             await asyncio.shield(task)
-        except Exception:
-            pass  # cached alternatives are optional
+        except (*EXTERNAL_ERRORS, ValueError) as e:
+            log.debug("listen %s: cached alternatives failed: %r", choice.ref, e)
     query = TrackQuery.model_validate(choice.pquery)
     current = _choices.get(choice.ref)
     if current is not None and current is not choice:
@@ -444,7 +444,7 @@ async def _resolve_hitmoz(ref: str, id_: str, probe: bool) -> Choice:
     cand = Candidate(provider="hitmoz", provider_id=id_, artist="", title="", page_url=f"/song/{id_}")
     try:
         cand = await svc.providers["hitmoz"].enrich(cand)
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         raise ListenError(502, f"hitmoz: {e}") from e
     choice = Choice(ref, "full", "", str(cand.extra.get("full_title") or ""), cand.duration_s, candidate=cand,
                     verified=True)
@@ -459,13 +459,13 @@ async def _opens(choice: Choice) -> bool:
     if _uses_local_copy(choice):
         try:
             await _predownload(choice)
-        except Exception as e:
+        except EXTERNAL_ERRORS as e:
             log.info("listen %s: no local copy: %s", choice.ref, e)
             return False
         return True
     try:
         resp, _ = await open_stream(choice, PROBE_RANGE)
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         log.info("listen %s: %s does not open: %s", choice.ref,
                  choice.candidate.page_url if choice.candidate else choice.kind, e)
         return False

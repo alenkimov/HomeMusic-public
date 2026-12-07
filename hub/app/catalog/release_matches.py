@@ -203,7 +203,8 @@ async def kept_cover(album: CatalogAlbum) -> bytes | None:
         try:
             path = kept_path(url)
             return await asyncio.to_thread(lambda path=path: pixels(path.read_bytes()))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as e:
+            log.debug("release_matches: unreadable kept cover %s: %r", url, e)
             continue
     return None
 
@@ -451,7 +452,7 @@ async def discover(
                         details[album.ref] = group.create_task(full(album))
             checks = [group.create_task(check(a, b)) for a, b in pairs]
     except TimeoutError:
-        pass
+        log.debug("release_matches: release detail checks timed out for %d pairs", len(pairs))
     except ExceptionGroup as error:
         log.info("Release details unavailable: %s", error)
     matches = [result for task in checks if task.done() and not task.cancelled() and task.exception() is None

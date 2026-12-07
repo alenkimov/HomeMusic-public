@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -26,6 +27,7 @@ from librespot.proto import Metadata_pb2 as metadata
 
 from app import outbound
 from app.catalog import spotify_collection_pb2
+from app.errors import ExternalError
 from app.matching.normalize import clean_isrc
 from app.net import make_client
 
@@ -41,7 +43,7 @@ _COLLECTION_PAGE_SIZE = 300
 _BATCH = 100
 
 
-class SessionError(Exception):
+class SessionError(ExternalError):
     def __init__(self, *, expired: bool = False):
         super().__init__("Spotify session expired" if expired else "Spotify client request failed")
         self.expired = expired
@@ -118,10 +120,8 @@ async def _run(operation: str, payload: dict[str, Any], *, seconds: int = 25) ->
         raise
     finally:
         if process.returncode is None:
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 process.kill()
-            except ProcessLookupError:
-                pass
             await process.wait()
         try:
             result = json.loads(data)

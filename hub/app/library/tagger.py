@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import logging
 import re
 from io import BytesIO
 from pathlib import Path
@@ -28,6 +29,8 @@ from mutagen.oggvorbis import OggVorbis
 from mutagen.wave import WAVE
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field, field_validator
+
+log = logging.getLogger(__name__)
 
 ReleaseType = Literal["album", "single", "ep", "compilation"]
 _RELEASE_TYPES = {"album", "single", "ep", "compilation"}
@@ -222,12 +225,14 @@ def _from_canonical(c: dict[str, list[str]]) -> dict[str, Any]:
         if field == "source_date":
             try:
                 out[field] = dt.date.fromisoformat(v[:10])
-            except ValueError:
+            except ValueError as e:
+                log.debug("tagger: invalid %s %r: %r", field, v, e)
                 continue
         elif field == "acquired":
             try:
                 out[field] = dt.datetime.fromisoformat(v)
-            except ValueError:
+            except ValueError as e:
+                log.debug("tagger: invalid %s %r: %r", field, v, e)
                 continue
         elif field in {"deezer_track_id", "deezer_album_id"}:
             if v.isdigit():
@@ -270,8 +275,8 @@ def _flac_picture(data: bytes) -> Picture:
         with Image.open(BytesIO(data)) as im:
             pic.width, pic.height = im.size
             pic.depth = 8 * len(im.getbands())
-    except (UnidentifiedImageError, OSError):
-        pass
+    except (UnidentifiedImageError, OSError) as e:
+        log.debug("tagger: unreadable cover dimensions: %r", e)
     return pic
 
 
@@ -397,7 +402,8 @@ def _ogg_cover(c: dict[str, list[str]]) -> bytes | None:
     for b64 in c.get("METADATA_BLOCK_PICTURE", []):
         try:
             pics.append(Picture(base64.b64decode(b64)))
-        except Exception:
+        except (ValueError, mutagen.MutagenError) as e:
+            log.debug("tagger: invalid ogg picture block: %r", e)
             continue
     pic = _pick_front(pics, lambda p: p.type)
     return pic.data if pic is not None else None

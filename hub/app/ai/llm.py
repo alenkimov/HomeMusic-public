@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from app import checks
 from app.config import Settings, get_settings
+from app.errors import ExternalError
 from app.outbound import RoutingTransport
 
 log = logging.getLogger(__name__)
@@ -64,7 +65,7 @@ def usage_of(resp: Any, settings: Settings | None = None) -> LLMUsage:
     return LLMUsage(tokens_in=t_in, tokens_out=t_out, cost_usd=round(float(cost), 8))
 
 
-class LLMError(Exception):
+class LLMError(ExternalError):
     """The model could not be called or did not return usable structured output."""
 
 

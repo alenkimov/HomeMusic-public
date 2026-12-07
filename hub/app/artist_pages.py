@@ -22,6 +22,7 @@ A catalog failing (a refusal, its limit: 429) makes the warming of the library w
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections import deque
@@ -227,7 +228,5 @@ async def _idle(seconds: float) -> None:
     if _hot:
         return
     _asked.clear()
-    try:
+    with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(_asked.wait(), seconds)
-    except TimeoutError:
-        pass

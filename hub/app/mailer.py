@@ -11,13 +11,14 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
 from app.config import get_settings
+from app.errors import ExternalError
 
 log = logging.getLogger(__name__)
 
 TIMEOUT_S = 30
 
 
-class MailError(Exception):
+class MailError(ExternalError):
     pass
 
 
