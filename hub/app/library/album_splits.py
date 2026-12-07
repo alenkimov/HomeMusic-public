@@ -7,10 +7,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library import access, artists
-from app.library.credits import main_artist, split_artists
+from app.library.credits import split_artists
 from app.library.importer import has_cover
 from app.library.schemas import SplitAlbumsOut, SplitCreditOut, SplitPartOut, SplitSourceOut
-from app.matching.normalize import normalize_title
 from app.models.accounts import User
 from app.models.imports import Import, ImportItem
 from app.models.library import Album, AlbumSplitDismissal, Track, TrackFile
@@ -20,23 +19,43 @@ def key_of(ids) -> str:
     return ",".join(str(i) for i in sorted(set(ids)))
 
 
+def _split_keys(user: User):
+    return (
+        select(Album.split_key)
+        .where(access.albums_of(user), Album.split_key.is_not(None))
+        .group_by(Album.split_key)
+        .having(func.count(Album.id) >= 2)
+    )
+
+
 async def split_groups(s: AsyncSession, user: User) -> list[list[Album]]:
     """The albums in pieces among the files `user` looks after: groups of one name and one main artist."""
 
-    rows = (await s.execute(select(Album).where(access.albums_of(user)))).scalars().all()
-    groups: dict[tuple[str, str], list[Album]] = {}
+    rows = (await s.execute(
+        select(Album).where(access.albums_of(user), Album.split_key.in_(_split_keys(user)))
+    )).scalars().all()
+    groups: dict[str, list[Album]] = {}
     for a in rows:
-        key = (normalize_title(a.title).text, main_artist(a.album_artist).casefold())
-        if key[0] and key[1]:
-            groups.setdefault(key, []).append(a)
+        if a.split_key:
+            groups.setdefault(a.split_key, []).append(a)
     return [albums for albums in groups.values() if len(albums) >= 2]
 
 
 async def waiting(s: AsyncSession, user: User) -> int:
     """How many of those groups wait for an answer (none called separate releases)."""
 
-    dismissed = set((await s.execute(select(AlbumSplitDismissal.key))).scalars().all())
-    return sum(key_of(a.id for a in g) not in dismissed for g in await split_groups(s, user))
+    rows = (await s.execute(
+        select(Album.split_key, Album.id).where(access.albums_of(user), Album.split_key.in_(_split_keys(user)))
+    )).all()
+    groups: dict[str, list[int]] = {}
+    for split_key, album_id in rows:
+        if split_key:
+            groups.setdefault(split_key, []).append(album_id)
+    keys = [key_of(ids) for ids in groups.values() if len(ids) >= 2]
+    if not keys:
+        return 0
+    dismissed = set((await s.execute(select(AlbumSplitDismissal.key).where(AlbumSplitDismissal.key.in_(keys)))).scalars().all())
+    return sum(k not in dismissed for k in keys)
 
 
 async def parts(s: AsyncSession, user: User) -> list[SplitAlbumsOut]:

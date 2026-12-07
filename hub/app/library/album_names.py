@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library.artists import key
+from app.matching.search_keys import fold_text
 from app.models.library import Album, AlbumName
 
 
@@ -28,7 +29,7 @@ async def add(s: AsyncSession, album: Album, name: str, source: str) -> None:
     name = " ".join(name.split())
     if name and key(name) != key(album.title):
         stmt = insert(AlbumName).values(
-            album_id=album.id, name=name, key=key(name), source=source,
+            album_id=album.id, name=name, key=key(name), folded=fold_text(name), source=source,
         )
         if source == "catalog":
             stmt = stmt.on_conflict_do_update(index_elements=[AlbumName.album_id, AlbumName.key],

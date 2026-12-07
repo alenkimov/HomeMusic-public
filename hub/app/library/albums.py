@@ -3,11 +3,11 @@ names (other names and spellings too), with their tracks."""
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import split_ref
-from app.library import access, album_names, artists
+from app.library import access, artists
 from app.models.accounts import User
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.library import Album, AlbumName, Track
@@ -16,18 +16,20 @@ from app.models.library import Album, AlbumName, Track
 async def found(s: AsyncSession, user: User, q: str | None, *, offset: int, limit: int) -> list[Album]:
     """The user's albums, the latest changed first; `q`: those whose artist, title or another name has every word
     of it, Cyrillic and Latin read as one (`artists.fold`)."""
-    rows = (await s.execute(select(Album).where(access.albums_of(user)).order_by(Album.updated_at.desc()))).scalars().all()
+    stmt = select(Album).where(access.albums_of(user))
     if q:
-        titles = await album_names.listed(s)
-        words = artists.fold(q).split()
-        rows = [a for a in rows if all(w in artists.fold(" ".join(
-            [a.album_artist, a.title, *(row.name for row in titles.get(a.id, []))]
-        )) for w in words)]
-    return list(rows[offset: offset + limit])
+        for word in artists.fold(q).split():
+            stmt = stmt.where(or_(
+                Album.search_folded.contains(word, autoescape=True),
+                exists(select(1).where(AlbumName.album_id == Album.id, AlbumName.folded.contains(word, autoescape=True))),
+            ))
+    return list((await s.execute(stmt.order_by(Album.updated_at.desc()).offset(offset).limit(limit))).scalars())
 
 
 async def tracks_counted(s: AsyncSession, user: User, rows: list[Album]) -> dict[int, int]:
     """How many tracks of each album the user looks after."""
+    if not rows:
+        return {}
     return dict((await s.execute(
         select(Track.album_id, func.count(Track.id)).where(Track.album_id.in_([a.id for a in rows]), access.tracks_of(user))
         .group_by(Track.album_id)

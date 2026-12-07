@@ -20,12 +20,14 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     select,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
+from app.matching.search_keys import album_search_folded, album_split_key, fold_text, track_search_folded
 from app.models.base import Base, utcnow
 
 FileEventKind = Literal["added", "main", "trashed", "restored", "lost"]  # a line of a track's files' journal
@@ -35,6 +37,10 @@ class Album(Base):
     """Album as the Hub manages it. `uid` is written into files as HOMEMUSIC_ALBUM_ID (Navidrome album PID)."""
 
     __tablename__ = "albums"
+    __table_args__ = (
+        Index("ix_albums_search_folded_trgm", "search_folded", postgresql_using="gin", postgresql_ops={"search_folded": "gin_trgm_ops"}),
+        Index("ix_albums_split_key", "split_key"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     uid: Mapped[str] = mapped_column(String(36), unique=True)
@@ -49,16 +55,22 @@ class Album(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    search_folded: Mapped[str] = mapped_column(Text, default="", server_default="")
+    split_key: Mapped[str | None] = mapped_column(Text)
 
 
 class AlbumName(Base):
     __tablename__ = "album_names"
-    __table_args__ = (UniqueConstraint("album_id", "key", name="uq_album_names"),)
+    __table_args__ = (
+        UniqueConstraint("album_id", "key", name="uq_album_names"),
+        Index("ix_album_names_folded_trgm", "folded", postgresql_using="gin", postgresql_ops={"folded": "gin_trgm_ops"}),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     album_id: Mapped[int] = mapped_column(ForeignKey("albums.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(512))
     key: Mapped[str] = mapped_column(String(512))
+    folded: Mapped[str] = mapped_column(Text, default="", server_default="")
     source: Mapped[str] = mapped_column(String(16), default="manual")
 
 
@@ -66,7 +78,10 @@ class Track(Base):
     """A song the Hub knows (ARCHITECTURE.md). It can have zero or more `TrackFile` rows. The main file plays."""
 
     __tablename__ = "tracks"
-    __table_args__ = (Index("ix_tracks_fingerprint", "fingerprint"),)
+    __table_args__ = (
+        Index("ix_tracks_fingerprint", "fingerprint"),
+        Index("ix_tracks_search_folded_trgm", "search_folded", postgresql_using="gin", postgresql_ops={"search_folded": "gin_trgm_ops"}),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     album_id: Mapped[int | None] = mapped_column(ForeignKey("albums.id", ondelete="SET NULL"), index=True)
@@ -102,6 +117,7 @@ class Track(Base):
     # the last tail of its name that is its version though no word of a version says so («(Night)» of «Valak
     # Mountain (Night)»), as the AI or a person told (`app/library/version_tail.py`); the rest the rule reads
     version: Mapped[str | None] = mapped_column(String(200))
+    search_folded: Mapped[str] = mapped_column(Text, default="", server_default="")
     # its files: given with a new track they are saved with it. Never read through here (a query names them)
     files: Mapped[list[TrackFile]] = relationship(lazy="raise", passive_deletes=True, cascade="save-update, merge")
 
@@ -332,14 +348,43 @@ class TrackName(Base):
     its file called it) / manual."""
 
     __tablename__ = "track_names"
-    __table_args__ = (UniqueConstraint("track_id", "key", name="uq_track_names"),)
+    __table_args__ = (
+        UniqueConstraint("track_id", "key", name="uq_track_names"),
+        Index("ix_track_names_folded_trgm", "folded", postgresql_using="gin", postgresql_ops={"folded": "gin_trgm_ops"}),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(512))
     key: Mapped[str] = mapped_column(String(512))
+    folded: Mapped[str] = mapped_column(Text, default="", server_default="")
     source: Mapped[str] = mapped_column(String(16), default="manual")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+@event.listens_for(Album, "before_insert")
+@event.listens_for(Album, "before_update")
+def _sync_album_search_keys(_mapper: object, _connection: object, target: Album) -> None:
+    target.search_folded = album_search_folded(target.album_artist, target.title)
+    target.split_key = album_split_key(target.title, target.album_artist)
+
+
+@event.listens_for(AlbumName, "before_insert")
+@event.listens_for(AlbumName, "before_update")
+def _sync_album_name_folded(_mapper: object, _connection: object, target: AlbumName) -> None:
+    target.folded = fold_text(target.name)
+
+
+@event.listens_for(Track, "before_insert")
+@event.listens_for(Track, "before_update")
+def _sync_track_search_folded(_mapper: object, _connection: object, target: Track) -> None:
+    target.search_folded = track_search_folded(target.artist, target.title, target.album, target.catalog)
+
+
+@event.listens_for(TrackName, "before_insert")
+@event.listens_for(TrackName, "before_update")
+def _sync_track_name_folded(_mapper: object, _connection: object, target: TrackName) -> None:
+    target.folded = fold_text(target.name)
 
 
 class Song(Base):

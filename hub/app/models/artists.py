@@ -8,13 +8,17 @@ from typing import Any
 from sqlalchemy import (
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
+    Text,
+    event,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.matching.search_keys import fold_text
 from app.models.base import Base, utcnow
 
 
@@ -34,9 +38,14 @@ class Artist(Base):
     """An artist as the Hub knows them (app/library/artists.py): the one name the library is written in."""
 
     __tablename__ = "artists"
+    __table_args__ = (
+        Index("ix_artists_folded", "folded"),
+        Index("ix_artists_folded_trgm", "folded", postgresql_using="gin", postgresql_ops={"folded": "gin_trgm_ops"}),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(300))
+    folded: Mapped[str] = mapped_column(Text, default="", server_default="")
     discography_refresh_after: Mapped[datetime | None] = mapped_column(DateTime)
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("artists.id", deferrable=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -48,13 +57,30 @@ class ArtistName(Base):
     library / manual)."""
 
     __tablename__ = "artist_names"
+    __table_args__ = (
+        Index("ix_artist_names_folded", "folded"),
+        Index("ix_artist_names_folded_trgm", "folded", postgresql_using="gin", postgresql_ops={"folded": "gin_trgm_ops"}),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     artist_id: Mapped[int] = mapped_column(ForeignKey("artists.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(300))
     key: Mapped[str] = mapped_column(String(300), unique=True)
+    folded: Mapped[str] = mapped_column(Text, default="", server_default="")
     source: Mapped[str] = mapped_column(String(16), default="library")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+@event.listens_for(Artist, "before_insert")
+@event.listens_for(Artist, "before_update")
+def _sync_artist_folded(_mapper: object, _connection: object, target: Artist) -> None:
+    target.folded = fold_text(target.name)
+
+
+@event.listens_for(ArtistName, "before_insert")
+@event.listens_for(ArtistName, "before_update")
+def _sync_artist_name_folded(_mapper: object, _connection: object, target: ArtistName) -> None:
+    target.folded = fold_text(target.name)
 
 
 class ArtistProfileCheck(Base):

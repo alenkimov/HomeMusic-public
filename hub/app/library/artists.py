@@ -34,7 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.credits import contains_multiple_credits
 from app.catalog.models import numeric_id
 from app.library.credits import composite, split_artists
-from app.matching.normalize import _clean, _prep, normalize_title, to_latin
+from app.matching.normalize import normalize_title
+from app.matching.search_keys import fold_text
 from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, ArtistRef, TrackArtist
 from app.models.base import utcnow
 from app.models.library import Album, Edit, Track, TrackCard, TrackCatalogRef
@@ -56,7 +57,7 @@ def key(name: str | None) -> str:
 def fold(text: str | None) -> str:
     """A name as it reads in Latin letters, without punctuation: «Деньги не проблема» and «Den'gi ne problema»,
     «ЛСП» and «LSP» fold to the same."""
-    return to_latin(_clean(_prep(text)))
+    return fold_text(text)
 
 
 def _pair(a: int, b: int) -> tuple[int, int]:
@@ -556,11 +557,14 @@ async def _apart(s: AsyncSession, artist_id: int) -> set[int]:
 async def suggestions(s: AsyncSession, artist: Artist) -> list[Artist]:
     """Artists that look like this one: a name of theirs reads the same in Latin letters. Not the ones linked as
     projects, nor those a listener said are somebody else."""
-    rows = [*(await s.execute(select(ArtistName.artist_id, ArtistName.name))).all(),
-            *(await s.execute(select(Artist.id, Artist.name).where(Artist.merged_into_id.is_(None)))).all()]
-    mine = {fold(n) for i, n in rows if i == artist.id} - {""}
+    mine_rows = (await s.scalars(select(ArtistName.folded).where(ArtistName.artist_id == artist.id))).all()
+    mine = {f for f in (*mine_rows, artist.folded or fold(artist.name)) if f}
+    if not mine:
+        return []
     skip = {artist.id} | await linked_ids(s, artist.id) | await _apart(s, artist.id)
-    ids = {i for i, n in rows if i not in skip and fold(n) in mine}
+    by_name = (await s.scalars(select(ArtistName.artist_id).where(ArtistName.folded.in_(mine)))).all()
+    by_artist = (await s.scalars(select(Artist.id).where(Artist.merged_into_id.is_(None), Artist.folded.in_(mine)))).all()
+    ids = ({*by_name, *by_artist}) - skip
     return list((await s.execute(select(Artist).where(Artist.id.in_(ids)).order_by(Artist.name))).scalars()) if ids else []
 
 
@@ -569,13 +573,23 @@ async def find(s: AsyncSession, q: str, limit: int = 12) -> list[dict[str, Any]]
     want = fold(q)
     if not want:
         return []
-    rows = [*(await s.execute(select(ArtistName.artist_id, ArtistName.name, Artist.name).join(Artist, Artist.id == ArtistName.artist_id))).all(),
-            *(await s.execute(select(Artist.id, Artist.name, Artist.name).where(Artist.merged_into_id.is_(None)))).all()]
+    by_name = (await s.execute(
+        select(ArtistName.artist_id, ArtistName.name, Artist.name, ArtistName.folded)
+        .join(Artist, Artist.id == ArtistName.artist_id)
+        .where(ArtistName.folded.contains(want, autoescape=True))
+    )).all()
+    by_artist = (await s.execute(
+        select(Artist.id, Artist.name, Artist.name, Artist.folded)
+        .where(Artist.merged_into_id.is_(None), Artist.folded.contains(want, autoescape=True))
+    )).all()
+    rows = [*by_name, *by_artist]
     out: dict[int, dict[str, Any]] = {}
-    for i, n, main in sorted(rows, key=lambda r: (not fold(r[1]).startswith(want), len(r[1]))):
-        if want in fold(n) and i not in out:
+    for i, _name, main, _folded in sorted(rows, key=lambda r: (not r[3].startswith(want), len(r[1]))):
+        if i not in out:
             out[i] = {"id": i, "name": main}
-    return list(out.values())[:limit]
+            if len(out) >= limit:
+                break
+    return list(out.values())
 
 
 # ---------------------------------------------------------------- what a listener changes
@@ -762,7 +776,7 @@ async def detach_profile(s: AsyncSession, user_id: int, artist: Artist, ref: str
     if moved.scalar_one_or_none() is None:
         return False  # the caller rolls back the provisional artist
     await s.execute(insert(ArtistName).values(
-        artist_id=detached.id, name=detached.name, key=key(detached.name), source="catalog",
+        artist_id=detached.id, name=detached.name, key=key(detached.name), folded=fold(detached.name), source="catalog",
     ).on_conflict_do_nothing(index_elements=[ArtistName.key]))
     await apart(s, artist, detached)
     _journal(s, user_id, artist.id, {"profile": [ref, None], "detached_artist": [None, detached.id]})

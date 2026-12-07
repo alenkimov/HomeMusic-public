@@ -99,11 +99,12 @@ async def list_albums(q: str | None = None, offset: int = 0, limit: int = Query(
                       user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     rows = await albums.found(s, user, q, offset=offset, limit=limit)
     counts = await albums.tracks_counted(s, user, rows)
+    owned = await access.owned_album_ids(s, user, rows)
     return [
         LibAlbumOut(id=a.id, uid=a.uid, title=a.title, album_artist=a.album_artist, year=a.year,
                     release_type=a.release_type, genre=a.genre, deezer_album_id=a.deezer_album_id,
                     track_count=counts.get(a.id, 0), has_cover=has_cover(a),
-                    can_edit=await access.owns_album(s, user, a))
+                    can_edit=a.id in owned)
         for a in rows
     ]
 

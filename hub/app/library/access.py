@@ -64,6 +64,22 @@ async def owns_album(s: AsyncSession, user: User, a: Album) -> bool:
     return a.created_by == user.id or await _own(s, user, a.id) > 0
 
 
+async def owned_album_ids(s: AsyncSession, user: User, rows: list[Album]) -> set[int]:
+    """Batch version of `owns_album` for listing albums without N+1 queries."""
+    if not rows:
+        return set()
+    if user.is_admin:
+        return {a.id for a in rows}
+    ids = [a.id for a in rows]
+    has_others = set((await s.scalars(
+        select(Track.album_id).where(Track.album_id.in_(ids), or_(Track.created_by.is_(None), Track.created_by != user.id)).distinct()
+    )).all())
+    has_own = set((await s.scalars(
+        select(Track.album_id).where(Track.album_id.in_(ids), Track.created_by == user.id).distinct()
+    )).all())
+    return {a.id for a in rows if a.id not in has_others and (a.created_by == user.id or a.id in has_own)}
+
+
 async def need_album(s: AsyncSession, user: User, album_id: int) -> Album:
     """The album, for a listener who sees it (404 for anybody else: it is not among their files)."""
     a = await s.get(Album, album_id)
