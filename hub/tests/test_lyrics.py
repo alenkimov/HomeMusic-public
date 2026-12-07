@@ -742,3 +742,55 @@ async def test_the_tags_unchanged_are_not_made_again(env):
     assert (await client.get("/api/tags", headers={"If-None-Match": again.headers["etag"]})).status_code == 304
     later = await client.get("/api/tags/genre-sources", headers={"If-None-Match": sources.headers["etag"]})
     assert later.status_code == 200 and set(later.json()[str(track_id)].popitem()[1]) == {"spotify", "lastfm"}
+
+
+def test_instrumental_placeholder_detection():
+    from app.lyrics import parse
+
+    assert parse.is_instrumental([{"t": 5000, "text": "纯音乐，请欣赏"}], None)
+    assert parse.is_instrumental([{"t": 5000, "text": "此歌曲为没有填词的dj 舞曲请您欣赏"}], None)
+    assert parse.is_instrumental([{"t": 0, "text": "[Instrumental]"}], None)
+    assert parse.is_instrumental([{"t": 0, "text": "[Текст песни «Smoke Market»]"}, {"t": 1000, "text": "[Инструментал]"}], None)
+    assert parse.is_instrumental(None, "♪ Instrumental ♪")
+    assert not parse.is_instrumental([{"t": 0, "text": "-"}], None)
+    assert not parse.is_instrumental([{"t": 0, "text": "[Instrumental]"}, {"t": 5000, "text": "Real verse"}, {"t": 9000, "text": "Second line"}], None)
+    assert not parse.is_instrumental(None, "Instrumental love\nHold me tight")
+
+
+async def test_netease_instrumental_after_long_credits_and_yrc():
+    from app.lyrics.providers import Query, from_netease
+
+    credits_header = '{"t":0,"c":[{"tx":"作词: "},{"tx":"Composer Name Very Long Credit Line"}]}\n[00:00.00]作曲 : Artist\n'
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get("https://music.163.com/api/search/get").mock(return_value=httpx.Response(200, json={
+            "result": {"songs": [{"id": 1, "name": "Track", "artists": [{"name": "Band"}], "duration": 200_000}]}
+        }))
+        mock.get("https://music.163.com/api/song/lyric/v1").mock(return_value=httpx.Response(200, json={
+            "lrc": {"lyric": f"{credits_header}[00:05.00]纯音乐，请欣赏\n"}
+        }))
+        found = await from_netease(Query("Band", "Track", duration_s=200))
+        assert found is not None and found.instrumental and found.kind == "none"
+
+        mock.get("https://music.163.com/api/song/lyric/v1").mock(return_value=httpx.Response(200, json={
+            "yrc": {"lyric": "[5000,1000](5000,1000,0)纯音乐，请欣赏"}
+        }))
+        found_yrc = await from_netease(Query("Band", "Track", duration_s=200))
+        assert found_yrc is not None and found_yrc.instrumental and found_yrc.kind == "none"
+
+
+async def test_instrumental_placeholder_tags_no_words_and_yields_to_real_text(env):
+    from app.lyrics.providers import Found
+
+    c, answers = env["client"], env["answers"]
+    t1, t2 = await add_track("nd-inst-only"), await add_track("nd-inst-vs-real")
+    answers["netease"] = Found("netease", lines=[{"t": 5000, "text": "纯音乐，请欣赏"}])
+    r1 = (await c.get("/api/lyrics", params={"nd_song_id": "nd-inst-only"})).json()
+    assert (r1["kind"], r1["source"]) == ("none", "instrumental")
+    tag_resp = (await c.get("/api/tags")).json()
+    names = {t["id"]: t["name"] for g in tag_resp["groups"] for t in g["tags"]}
+    assert [names[i] for i in tag_resp["map"].get(str(t1), [])] == ["без слов"]
+
+    answers["lrclib"] = Found("lrclib", plain="Real lyrics line one\nReal lyrics line two")
+    r2 = (await c.get("/api/lyrics", params={"nd_song_id": "nd-inst-vs-real"})).json()
+    assert (r2["kind"], r2["source"], r2["plain"]) == ("plain", "lrclib", "Real lyrics line one\nReal lyrics line two")
+    assert t2 not in {int(k) for k, v in (await c.get("/api/tags")).json()["map"].items() if any(names.get(i) == "без слов" for i in v)}

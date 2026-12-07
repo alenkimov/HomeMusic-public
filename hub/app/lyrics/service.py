@@ -235,10 +235,10 @@ async def probe(query: Query, source: str) -> tuple[LyricsReadStatus, Found | No
     found = None
     try:
         found = await asyncio.wait_for(fn(query), PROBE_WAIT_S) if fn else None
-        if found is not None and found.kind != "none":
-            status = "found"
-        elif found is not None and found.instrumental:
+        if found is not None and (found.instrumental or parse.is_instrumental(found.lines, found.plain)):
             status, found = "instrumental", None
+        elif found is not None and found.kind != "none":
+            status = "found"
         else:
             found = None
     except TimeoutError:

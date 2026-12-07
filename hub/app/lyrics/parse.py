@@ -20,6 +20,17 @@ _META_RE = re.compile(r"^\[(ar|ti|al|by|offset|length|re|ve|la|au|id|tool|#)[^\]
 _CREDIT_RE = re.compile(r"^\s*(作词|作詞|作曲|编曲|編曲|制作人|混音|母带|词|曲|lyrics? by|composed by|arranged by|produced by)\s*[:：]", re.I)
 _YRC_LINE_RE = re.compile(r"^\[(\d+),(\d+)\](.*)$")
 _YRC_WORD_RE = re.compile(r"\((\d+),(\d+),-?\d+\)([^(]*)")
+# NetEase and other providers sometimes serve a 1-2 line placeholder instead of marking a track instrumental.
+_INSTRUMENTAL_CJK = ("纯音乐", "純音樂", "没有填词", "沒有填詞", "无歌词", "無歌詞", "暂无歌词", "暫無歌詞", "纯伴奏", "純伴奏")
+_INSTRUMENTAL_EXACT = frozenset({
+    "instrumental", "instrumental track", "instrumental version", "instrumental music",
+    "instrumental only", "instrumental break", "instrumental interlude",
+    "this track is instrumental", "this song is instrumental",
+    "no lyrics", "music only", "no vocals",
+    "инструментал", "инструментальная музыка", "без слов", "без текста",
+})
+_HEADER_LINE_RE = re.compile(r"^[\[\(【《]\s*(текст песни|lyrics\b|song lyrics\b).+[\]\)】》]$", re.I)
+_DECOR_RE = re.compile(r"[\[\]\(\)（）【】《》「」『』♪♫🎵🎶\*~_—–\-.,!?;:：，。！？\"'«»]+")
 
 
 def _ms(m: str, s: str, frac: str | None) -> int:
@@ -141,3 +152,22 @@ def plain_of(lines: list[Line] | None, plain: str | None) -> str:
     if lines:
         return "\n".join(ln["text"] for ln in lines)
     return (plain or "").strip()
+
+
+def _is_instrumental_line(text: str) -> bool:
+    if any(mark in text for mark in _INSTRUMENTAL_CJK):
+        return True
+    cleaned = " ".join(_DECOR_RE.sub(" ", text).split()).casefold()
+    return cleaned in _INSTRUMENTAL_EXACT
+
+
+def is_instrumental(lines: list[Line] | None, plain: str | None) -> bool:
+    """True when the whole parsed text is just an instrumental placeholder (e.g. NetEase «纯音乐，请欣赏»,
+    «[Instrumental]»), not actual song lyrics."""
+    parts = ([str(ln.get("text") or "").strip() for ln in lines if str(ln.get("text") or "").strip()]
+             if lines else [ln.strip() for ln in (plain or "").splitlines() if ln.strip()])
+    if not parts or len(parts) > 2 or sum(len(p) for p in parts) > 120:
+        return False
+    if len(parts) == 2 and _HEADER_LINE_RE.match(parts[0]) and _is_instrumental_line(parts[1]):
+        return True
+    return all(_is_instrumental_line(p) for p in parts)

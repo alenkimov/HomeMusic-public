@@ -72,6 +72,16 @@ class Found:
         return parse.kind_of(self.lines, self.plain)
 
 
+def _found(source: str, *, lines: list[parse.Line] | None = None, plain: str | None = None) -> Found | None:
+    if parse.is_instrumental(lines, plain):
+        return Found(source, instrumental=True)
+    if lines:
+        return Found(source, lines=lines)
+    if (plain or "").strip():
+        return Found(source, plain=plain)
+    return None
+
+
 def _from_text(source: str, text: str | None) -> Found | None:
     text = (text or "").strip()
     if not text:
@@ -79,8 +89,8 @@ def _from_text(source: str, text: str | None) -> Found | None:
     if parse.has_timestamps(text):
         lines = parse.parse_lrc(text)
         if lines:
-            return Found(source, lines=lines)
-    return Found(source, plain=text)
+            return _found(source, lines=lines)
+    return _found(source, plain=text)
 
 
 # --- the file itself ----------------------------------------------------------------------------------
@@ -130,14 +140,14 @@ def _lrclib_found(d: dict[str, Any]) -> Found | None:
         try:
             lines = parse.parse_lyricsfile(yaml.safe_load(d["lyricsfile"]))
             if lines:
-                return Found("lrclib", lines=lines)
+                return _found("lrclib", lines=lines)
         except yaml.YAMLError as e:
             log.debug("lyrics: lrclib yaml parse failed: %r", e)
     if d.get("syncedLyrics"):
         lines = parse.parse_lrc(d["syncedLyrics"])
         if lines:
-            return Found("lrclib", lines=lines)
-    return Found("lrclib", plain=d["plainLyrics"]) if (d.get("plainLyrics") or "").strip() else None
+            return _found("lrclib", lines=lines)
+    return _found("lrclib", plain=d.get("plainLyrics"))
 
 
 def _lrclib_recording(q: Query, row: dict[str, Any]) -> bool:
@@ -173,7 +183,7 @@ async def from_lrclib(q: Query) -> Found | None:
             if not _lrclib_recording(q, d):
                 continue
             found = _lrclib_found(d)
-            if found is not None and (best is None or (found.lines and not best.lines)):
+            if found is not None and not found.instrumental and (best is None or (found.lines and not best.lines)):
                 best = found
                 if best.lines:
                     break
@@ -207,13 +217,13 @@ async def from_lrcred(q: Query) -> Found | None:
                 try:
                     lines = parse.parse_lyricsfile(yaml.safe_load(r.text))
                     if lines:
-                        return Found("lrcred", lines=lines)
+                        return _found("lrcred", lines=lines)
                 except yaml.YAMLError as e:
                     log.debug("lyrics: lrcred yaml parse failed for %s: %r", url, e)
         if url := files.get("lrc"):
             r = await c.get(url)
             if r.status_code == 200 and (lines := parse.parse_lrc(r.text)):
-                return Found("lrcred", lines=lines)
+                return _found("lrcred", lines=lines)
     return None
 
 
@@ -246,7 +256,7 @@ async def from_lyricsplus(q: Query) -> Found | None:
     if not q.isrc and q.versioned() and not _lrclib_recording(q, metadata):
         return None
     lines = parse.parse_lyricsplus(d.get("lyrics"))
-    return Found("lyricsplus", lines=lines) if lines else None
+    return _found("lyricsplus", lines=lines)
 
 
 # --- NetEase ------------------------------------------------------------------------------------------
@@ -288,17 +298,15 @@ async def from_netease(q: Query) -> Found | None:
     if (yrc := ((d.get("yrc") or {}).get("lyric") or "")).strip():
         lines = parse.parse_yrc(yrc)
         if lines:
-            return Found("netease", lines=lines)
+            return _found("netease", lines=lines)
     lrc = ((d.get("lrc") or {}).get("lyric") or "").strip()
-    if "纯音乐" in lrc[:60]:  # «pure music»: NetEase's mark of an instrumental
-        return Found("netease", instrumental=True)
     if not lrc:
         return None
     lines = parse.parse_lrc(lrc)
     if lines:
-        return Found("netease", lines=lines)
+        return _found("netease", lines=lines)
     text = "\n".join(ln for ln in lrc.splitlines() if ln.strip() and not ln.lstrip().startswith("{"))
-    return Found("netease", plain=text) if text.strip() else None
+    return _found("netease", plain=text)
 
 
 # --- lyrics.ovh ---------------------------------------------------------------------------------------
@@ -315,7 +323,7 @@ async def from_ovh(q: Query) -> Found | None:
     # the service heads some texts with «Paroles de la chanson … par …»
     if text.lower().startswith("paroles de la chanson"):
         text = text.split("\n", 1)[1].strip() if "\n" in text else ""
-    return Found("ovh", plain=text) if text else None
+    return _found("ovh", plain=text)
 
 
 PROVIDERS: dict[str, Callable[[Query], Awaitable[Found | None]]] = {
