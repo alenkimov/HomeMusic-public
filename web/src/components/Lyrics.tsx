@@ -1,19 +1,19 @@
 import { useScrubAt } from '../lib/seek';
-import { MainStar } from './MainStar';
 import { knownLyrics, loadLyrics, putLyrics, useRememberedLyrics, keptTranslation } from '../lib/trackLyrics';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
 import { getListenState, seek, useListen } from '../lib/listen';
 import { translationKey } from '../lib/offline';
-import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type LyricsVariant, type TranslatePrefs } from '../lib/lyrics';
-import { attempt, confirmDialog, toast } from '../lib/ui';
+import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type TranslatePrefs } from '../lib/lyrics';
+import { attempt, toast } from '../lib/ui';
 import { navigate } from '../lib/router';
 import { dropMark, tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { fixesOf, type Fix } from '../lib/lyricsFixes';
 import { TidyMarkButton } from './TidyMark';
 import { Icon } from './Icon';
+import { LyricsVariants } from './LyricsVariants';
 import { ServiceBadge } from './ServiceBadge';
-import { Button, Checkbox, IconButton, Loading, Sheet, Spinner, cx } from './ui';
+import { Button, Checkbox, IconButton, Sheet, Spinner, cx } from './ui';
 
 const STEP_MS = 250;
 const HOLD_MS = 4000; // after the user scrolls the text themselves it stays where they left it this long
@@ -385,7 +385,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
       )}
       {lookOpen && <LookSheet look={look} reading={reading} timed={timed} onClose={() => setLookOpen(false)} />}
       {picking && data.track_id !== null && (
-        <Variants
+        <LyricsVariants
           key={data.track_id}
           trackId={data.track_id}
           current={variantId}
@@ -652,169 +652,6 @@ function TranslateSheet({ trackId, variantId, prefs, tr, busy, error, original, 
           </div>
         )}
       </div>
-    </Sheet>
-  );
-}
-
-type Probe = Awaited<ReturnType<typeof api.lyricsProbe>>;
-interface Asked {
-  id: string;
-  title: string;
-  /** when the source was asked (a running clock is shown until it answers) */
-  since: number;
-  answer: Probe | null;
-}
-
-const SOURCE_HINT: Record<string, string> = { file: 'теги и .lrc рядом с файлом', lrclib: 'lrclib.net', lrcred: 'lrc.red — по коду записи', lyricsplus: 'lyricsplus — по коду записи или названию', netease: 'music.163.com', ovh: 'api.lyrics.ovh' };
-const secs = (n: number) => `${n.toFixed(1).replace('.', ',')} с`;
-
-/** «Другой вариант»: every source is asked at once, each on its own line — its clock runs while it looks, then what
- * it has (to take at once, without waiting for the slow ones), «no text» or «did not answer» with «Ещё раз». The
- * choice is kept for the track. The last line, apart: «this track has no lyrics». */
-function Variants({ trackId, current, onClose, onPicked }: { trackId: number; current?: number | null; onClose: () => void; onPicked: (r: LyricsOut) => void }) {
-  const [rows, setRows] = useState<Asked[] | null>(null);
-  const [saved, setSaved] = useState<LyricsVariant[]>([]);
-  const [busy, setBusy] = useState<number | 'none' | null>(null);
-  const [, setTick] = useState(0);
-  const alive = useRef(true);
-  // the player redraws the text many times a second, and `onClose` is a new function each time: the sources are
-  // asked once per opening, not per redraw
-  const close = useRef(onClose);
-  close.current = onClose;
-
-  const ask = (id: string, refresh = false) => {
-    setRows((list) => list?.map((r) => (r.id === id ? { ...r, since: performance.now(), answer: null } : r)) ?? list);
-    const put = (answer: Probe) => alive.current && setRows((list) => list?.map((r) => (r.id === id ? { ...r, answer } : r)) ?? list);
-    const started = performance.now();
-    api.lyricsProbe(trackId, id, refresh)
-      .then(put)
-      .catch(() => put({ source: id, source_title: '', status: 'error', seconds: (performance.now() - started) / 1000, kind: null, preview: null,
-        variant_id: null, cached: false }));
-  };
-  useEffect(() => {
-    alive.current = true;
-    api.lyricsVariants(trackId).then((variants) => alive.current && setSaved(variants)).catch(() => undefined);
-    api.lyricsSources()
-      .then((list) => {
-        if (!alive.current) return;
-        setRows(list.map((x) => ({ id: x.id, title: x.title, since: performance.now(), answer: null })));
-        list.forEach((x) => ask(x.id));
-      })
-      .catch(() => {
-        if (alive.current) {
-          toast('Не удалось получить список источников', 'error');
-          close.current();
-        }
-      });
-    return () => {
-      alive.current = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackId]);
-
-  const waiting = rows?.filter((r) => !r.answer).length ?? 0;
-  useEffect(() => {
-    if (!waiting) return;
-    const t = window.setInterval(() => setTick((n) => n + 1), 100);
-    return () => window.clearInterval(t);
-  }, [waiting]);
-
-  const pick = async (variant: number) => {
-    setBusy(variant);
-    const r = await attempt(() => api.lyricsChoose(trackId, variant));
-    setBusy(null);
-    if (r) onPicked(r);
-  };
-  const none = async () => {
-    if (!(await confirmDialog({ title: 'У этого трека нет текста?', body: 'Текст перестанет показываться для этого трека — у всех, кто его слушает. Вернуть можно будет кнопкой «Вернуть текст».', okLabel: 'Не показывать текст', danger: true }))) return;
-    setBusy('none');
-    const r = await attempt(() => api.lyricsChoose(trackId, null));
-    setBusy(null);
-    if (r) onPicked(r);
-  };
-  const found = rows?.filter((r) => r.answer?.status === 'found').length ?? 0;
-  const listed = new Set(rows?.map((row) => row.answer?.variant_id));
-  const archived = saved.filter((v) => !listed.has(v.variant_id));
-
-  return (
-    <Sheet open onClose={onClose} title="Варианты текста">
-      {!rows ? (
-        <Loading />
-      ) : (
-        <div className="-mx-4 -my-3">
-          <p className="px-4 pb-1 pt-3 text-xs text-muted" aria-live="polite">
-            {waiting ? `Опрашиваю одновременно · осталось ${waiting} из ${rows.length}` : found ? `Готово: текст есть в ${found} из ${rows.length}` : 'Готово: текста нет ни в одном источнике'}
-          </p>
-          <ul>
-            {rows.map((r) => {
-              const a = r.answer;
-              return (
-                <li key={r.id} className="flex items-start gap-3 border-t border-line/60 px-4 py-3 first:border-t-0">
-                  <span className="flex h-6 w-5 shrink-0 items-center justify-center">
-                    {!a ? <Spinner size={16} /> : <Icon name={a.status === 'found' ? 'check' : a.status === 'none' ? 'minus' : 'alert'} size={18} className={a.status === 'found' ? 'text-accent' : a.status === 'none' ? 'text-dim' : 'text-warn'} />}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2">
-                      <ServiceBadge service={r.id} label={r.title} className="text-sm font-semibold" />
-                      <span className="text-xs tabular-nums text-muted">
-                        {!a
-                          ? `ищу… ${secs((performance.now() - r.since) / 1000)}`
-                          : a.status === 'found'
-                            ? `${a.kind ? KIND_LABEL[a.kind] : ''} · ${a.cached ? 'сохранён' : secs(a.seconds)}`
-                            : a.status === 'none'
-                              ? `текста нет · ${secs(a.seconds)}`
-                              : a.status === 'timeout'
-                                ? `не ответил за ${Math.round(a.seconds)} с`
-                                : `ошибка · ${secs(a.seconds)}`}
-                      </span>
-                    </div>
-                    {a?.status === 'found' && a.preview ? (
-                      <p className="mt-1 line-clamp-3 whitespace-pre-line text-xs text-muted">{a.preview}</p>
-                    ) : (
-                      !a && <p className="text-xs text-dim">{SOURCE_HINT[r.id] ?? ''}</p>
-                    )}
-                  </div>
-                  {a?.variant_id && (
-                    <MainStar main={a.variant_id === current} onMake={() => void pick(a.variant_id!)}
-                      busy={busy === a.variant_id} disabled={busy !== null}
-                      className="-my-2" label={a.variant_id === current ? `Текст сейчас: ${r.title}` : `Взять текст: ${r.title}`} />
-                  )}
-                  {(a?.cached || a?.status === 'timeout' || a?.status === 'error') && (
-                    <Button small disabled={busy !== null} onClick={() => ask(r.id, true)}>
-                      {a.cached ? 'Обновить' : 'Ещё раз'}
-                    </Button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {archived.length > 0 && (
-            <section className="border-t border-line/60">
-              <h3 className="px-4 pb-1 pt-3 text-xs text-muted">Сохранённые варианты</h3>
-              <ul>
-                {archived.map((v) => (
-                  <li key={v.variant_id} className="flex items-start gap-3 border-t border-line/60 px-4 py-3 first:border-t-0">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold">{v.source_title}</div>
-                      <div className="text-xs text-muted">
-                        {v.coverage ? `Восстановлено строк ${v.coverage.fixed} из ${v.coverage.total}` : v.date}
-                      </div>
-                      <p className="mt-1 line-clamp-3 whitespace-pre-line text-xs text-muted">{v.preview}</p>
-                    </div>
-                    <MainStar main={v.variant_id === current} onMake={() => void pick(v.variant_id)} busy={busy === v.variant_id}
-                      disabled={busy !== null} label={`Выбрать: ${v.source_title}`} />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {current && (
-            <button type="button" disabled={!!busy} onClick={() => void none()} className="block w-full border-t border-line/60 px-4 py-3 text-center text-xs text-dim hover:bg-fg/5 hover:text-muted">
-              Это не тот текст, а другого нет — не показывать текст для этого трека
-            </button>
-          )}
-        </div>
-      )}
     </Sheet>
   );
 }

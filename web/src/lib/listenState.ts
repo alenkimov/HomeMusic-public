@@ -1,0 +1,318 @@
+import { useSyncExternalStore } from 'react';
+import { listenStreamUrl } from '../api/client';
+import type { LaunchOrigin, ListenOut } from '../api/types';
+import { ANY_FORMAT } from './formats';
+import { heardInfo, heardPlays, heardRef, noteHeard } from './heard';
+import { isUpload, type ListenTrack } from './listenTrack';
+import type { ManualQueueEntry } from './manualQueue';
+import { keptAudioUrl, keptInfo, keptPlays, keptRef } from './offline';
+import { OFFLINE_WAVE, waveAudio } from './offlineWave';
+import { newLaunch, type Launch } from './plays';
+import { hubReachable } from './reach';
+
+/** off; all: the queue starts over after its end; one: the track plays again. */
+export type RepeatMode = 'off' | 'all' | 'one';
+
+/** resolving: the Hub is picking/opening the file; loading: buffering after a seek or a stall. */
+export type ListenPhase = 'resolving' | 'loading' | 'playing' | 'paused' | 'ended' | 'error';
+
+export interface ListenState {
+  track: ListenTrack | null;
+  pending: { track: ListenTrack; context: string } | null;
+  /** the list the track was started from (album, search results); `index` is the track's place in it */
+  queue: readonly ListenTrack[];
+  manualQueue: readonly ManualQueueEntry[];
+  index: number;
+  /** where the list was started from (`routeContext()`, `wave:<id>`) */
+  context: string;
+  /** the page the list was started on (`/playlist/<id>`): the player says what it plays and links there */
+  page: string;
+  phase: ListenPhase;
+  info: ListenOut | null;
+  /** the sound comes from this device (a track kept for offline, one heard lately, a wave's reserve): opening it is
+   * reading it, not loading it */
+  local: boolean;
+  error: string | null;
+  position: number;
+  duration: number;
+  volume: number;
+  /** Catalog tracks downloaded from the player or a track row this session: rows show «качается», then «есть». */
+  downloads: ReadonlyMap<string, 'queued' | 'done'>;
+  /** The queue after the current track is in random order (not for «Моя волна»: the Hub picks its order). */
+  shuffle: boolean;
+  /** ... and the Hub puts recommendations between the playlist's songs (the smart shuffle, `lib/smartShuffle.ts`):
+   * for the list that plays now; `shuffle` is on too */
+  smart: boolean;
+  repeat: RepeatMode;
+}
+
+export type ManualClaim = { key: string; server?: { id: number; token: string }; started: boolean };
+
+export type ListStart = { context: string; page: string; launch: Launch; order: readonly ListenTrack[] | null; startSmart?: () => void };
+
+export type StartOptions = {
+  auto?: boolean; position?: number | (() => number); autoplay?: boolean; immediate?: boolean;
+  claim?: ManualClaim; list?: ListStart;
+};
+
+/** The smart shuffle's own calls (`lib/smartShuffle.ts` registers them). */
+export interface SmartHooks {
+  /** Capture the screen now, switching smart sessions only when the new list plays. */
+  prepareList(context: string): () => void;
+  /** the playing list can have a smart shuffle (and the setting is on) */
+  canStart(): boolean;
+  /** asks the Hub for the order and the recommendations of `list` (its own order) with `current` playing */
+  begin(list: readonly ListenTrack[], current: ListenTrack): void;
+  /** the smart shuffle is over: the session is dropped (the caller deals with the queue) */
+  end(): void;
+  /** the page restored its queue: a session of its recommendations goes on */
+  restored(): void;
+}
+
+/** What playing is handed to another device with (`lib/playbackDevices.ts`). */
+export interface PlaybackSnapshot {
+  queue: ListenTrack[];
+  index: number;
+  context: string;
+  page: string;
+  position: number;
+  autoplay: boolean;
+  shuffle: boolean;
+  smart: boolean;
+  repeat: RepeatMode;
+  /** the order before shuffle, as places in `queue` */
+  originalOrder: number[] | null;
+}
+
+/** The id the Hub knows a track of a playlist by: its Navidrome song, else the catalog ref. */
+export const idOf = (t: Pick<ListenTrack, 'ref' | 'nd_song_id'>) => t.nd_song_id || t.ref;
+
+export function playbackRef(t: ListenTrack) {
+  if (keptPlays(t)) return keptRef(t); // the key the device keeps it by
+  return t.library_track_id && !t.ref.startsWith('file:') && !isUpload(t) ? `lib:${t.library_track_id}` : t.ref;
+}
+
+export const VOLUME_KEY = 'hm-listen-volume';
+const savedVolume = (() => {
+  try {
+    const value = localStorage.getItem(VOLUME_KEY);
+    const volume = value === null ? 1 : Number(value);
+    return Number.isFinite(volume) && volume >= 0 && volume <= 1 ? volume : 1;
+  } catch { return 1; }
+})();
+
+export const MODES_KEY = 'hm-listen-modes';
+const savedModes = ((): { shuffle: boolean; smart: boolean; repeat: RepeatMode } => {
+  try {
+    const m = JSON.parse(localStorage.getItem(MODES_KEY) ?? 'null') as { shuffle?: unknown; smart?: unknown; repeat?: unknown } | null;
+    return { shuffle: m?.shuffle === true, smart: m?.shuffle === true && m?.smart === true,
+      repeat: m?.repeat === 'all' || m?.repeat === 'one' ? m.repeat : 'off' };
+  } catch {
+    return { shuffle: false, smart: false, repeat: 'off' };
+  }
+})();
+
+export const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/** How many tracks of the queue are loaded ahead (`prefetchNext`): the next one whole, the rest only their start. */
+export const AHEAD = 3;
+/** Seconds into a track after which ⏮ restarts it instead of going to the previous one. */
+export const RESTART_AFTER_S = 3;
+/** Left after this share of a track: it counts as played to the end (`finish`), earlier — `skip`. */
+export const FINISH_SHARE = 0.9;
+
+let state: ListenState = {
+  track: null,
+  pending: null,
+  queue: [],
+  manualQueue: [],
+  index: 0,
+  context: 'other',
+  page: '',
+  phase: 'paused',
+  local: false,
+  info: null,
+  error: null,
+  position: 0,
+  duration: 0,
+  volume: savedVolume,
+  downloads: new Map(),
+  shuffle: savedModes.shuffle,
+  smart: false,
+  repeat: savedModes.repeat,
+};
+
+/** Shared playback runtime references and coordinator hooks wired by `listen.ts`. */
+export const rt = {
+  audio: null as HTMLAudioElement | null,
+  standby: null as HTMLAudioElement | null,
+  pendingSeek: 0,
+  pendingPosition: null as (() => number) | null,
+  seekRevision: 0,
+  resolving: null as { controller: AbortController; pending: boolean; retryMedia: boolean } | null,
+  pendingPlayback: null as { deck: HTMLAudioElement; controller: AbortController; claim?: ManualClaim; queue: readonly ListenTrack[]; index: number } | null,
+  smartChosen: savedModes.smart,
+  smartHooks: null as SmartHooks | null,
+  unshuffled: null as readonly ListenTrack[] | null,
+  listPage: '',
+  listContext: 'other',
+  listLaunch: newLaunch('other') as Launch,
+  listRevision: 0,
+  sessionAccount: null as number | null,
+  activeManual: undefined as ManualClaim | undefined,
+  failedManualEntries: new Set<string>(),
+  manualOpening: false,
+  manualTransition: 0,
+  queueConfirmations: new Map<number, string>(),
+  cause: null as string | null,
+  startedAt: 0,
+  srcSetAt: 0,
+  savedQueueOf: null as { queue: readonly ListenTrack[]; unshuffled: readonly ListenTrack[] | null; skip: number | null } | null,
+  savedQueueId: '',
+  lastSaved: 0,
+  // Coordinator hooks populated by listen.ts and listenPersistence.ts
+  persistListening: (_force = false) => {},
+  prefetchNext: () => {},
+  cancelPendingPlayback: () => {},
+  start: (_queue: readonly ListenTrack[], _index: number, _options?: StartOptions) => {},
+  advance: (_auto: boolean, _wrap?: boolean): boolean => false,
+  stopListening: () => {},
+  reportEnd: (_ended?: boolean, _failed?: boolean, _interrupted?: boolean) => {},
+  notOnDevice: () => {},
+};
+
+/** Says why the next `start` is asked for (a tap on a list, ⏭, the end of the track…). */
+export const because = (why: string) => { rt.cause = why; };
+
+export const listStamp = () => rt.listRevision;
+
+const subscribers = new Set<() => void>();
+
+export function setState(patch: Partial<ListenState>) {
+  state = { ...state, ...patch };
+  // Time updates are frequent; queue edits and controls must survive an immediate reload.
+  const playerKeys = Object.keys(patch).filter((key) => key !== 'manualQueue' && key !== 'pending');
+  if (playerKeys.length) rt.persistListening(playerKeys.some((key) => key !== 'position' && key !== 'duration'));
+  for (const fn of subscribers) fn();
+}
+
+export function subscribeListening(fn: () => void) {
+  subscribers.add(fn);
+  return () => {
+    subscribers.delete(fn);
+  };
+}
+
+/** The page's own player is playing or about to (a reload would cut the sound). */
+export const listenBusy = () => !!state.pending || (!!state.track && (state.phase === 'playing' || state.phase === 'resolving' || state.phase === 'loading'));
+
+export const getListenState = (): ListenState => state;
+
+/** A slice of the listening state; `select` must return a primitive or a stored object (not a new one). */
+export function useListen<T>(select: (s: ListenState) => T): T {
+  return useSyncExternalStore(subscribeListening, () => select(state));
+}
+
+export function useTrackListenPhase(ref: string): ListenPhase | null {
+  return useListen((s) => (s.track?.ref === ref ? s.phase : s.pending?.track.ref === ref ? 'resolving' : null));
+}
+
+/** The page player's `<audio>` (null until the first track): `lib/waveAudio.ts` reads its loudness. */
+export const listenAudio = (): HTMLAudioElement | null => rt.audio;
+
+/** Without the network only what is on the device plays: a track kept for offline, one heard lately (`lib/heard.ts`),
+ * or one of «Моя волна»'s reserve when played as the wave. Anything else would only go looking for its file and fail. */
+export const onDeviceRef = (track: ListenTrack) => (keptPlays(track) ? keptRef(track) : heardRef(track.ref, track.library_track_id));
+export const onDevice = (track: ListenTrack, context: string) => !!onDeviceRef(track) || (context.startsWith('wave:') && !!waveAudio(track.ref));
+export const playableNow = (track: ListenTrack, context: string) => hubReachable() || onDevice(track, context);
+export const manualPlayable = (entry: ManualQueueEntry, context: string) =>
+  context === OFFLINE_WAVE ? onDevice(entry.track, context) : playableNow(entry.track, context);
+
+export const onWave = () => state.context.startsWith('wave:');
+
+export function sourceOf(track: ListenTrack, context: string) {
+  const online = hubReachable();
+  const expectedAudio = online && !track.file?.uid ? track.verified_audio_ref : null;
+  const savedWave = context.startsWith('wave:') ? waveAudio(track.ref) : null;
+  const reserve = expectedAudio && savedWave?.info.audio_ref !== expectedAudio ? null : savedWave;
+  const deviceRef = online ? undefined : onDeviceRef(track);
+  const ref = reserve ? track.ref : deviceRef ?? playbackRef(track);
+  const heard = heardPlays(ref, track.file, track.verified_audio_ref) ? '&heard=1' : '';
+  const recording = expectedAudio ? `&audio_ref=${encodeURIComponent(expectedAudio)}` : '';
+  // a track kept for offline plays from its file on the device (`lib/offline.ts`), with the network and without;
+  // a file not opened yet is opened as the track starts (`file`)
+  const keptKey = !reserve && keptPlays(track) ? keptRef(track) : null;
+  const keptUrl = keptKey ? keptAudioUrl(keptKey) : undefined;
+  const network = listenStreamUrl(ref) + heard + recording;
+  const url = reserve?.url ?? keptUrl ?? network;
+  const info = reserve?.info ?? (deviceRef ? keptInfo(deviceRef) ?? heardInfo(deviceRef) : null);
+  // on the device, with the network too: what the Hub said of its file when it was kept is shown at once (the Hub is
+  // asked all the same, and its answer takes its place)
+  const onDeviceNow = online ? onDeviceRef(track) : undefined;
+  const kept = onDeviceNow ? keptInfo(onDeviceNow) ?? heardInfo(onDeviceNow) : null;
+  return { ref, url, info, reserve, kept, file: keptKey && !keptUrl ? keptKey : null, network };
+}
+
+export type MediaSource = ReturnType<typeof sourceOf>;
+
+export function aacFallback(a: HTMLAudioElement): string | null {
+  const src = new URL(a.src, window.location.href);
+  const code = a.error?.code;
+  if ((code !== MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED && code !== MediaError.MEDIA_ERR_DECODE) ||
+      src.pathname !== '/api/listen/stream' || src.searchParams.has('fresh')) return null;
+  src.searchParams.set('cant', ANY_FORMAT.cant);
+  src.searchParams.delete('can');
+  src.searchParams.set('fresh', '1'); // the service worker must not hand back the rejected copy
+  return src.href;
+}
+
+export function clearAudio(a: HTMLAudioElement) {
+  a.pause();
+  a.removeAttribute('src');
+  a.load();
+}
+
+/** What the Hub said of the files of tracks lately (the ones played, the ones asked for ahead), by the ref they are
+ * played by: a switch to one shows its file at once, with its name — the Hub is asked again all the same. */
+export const said = new Map<string, ListenOut>();
+const SAID_MAX = 200;
+export function rememberSaid(ref: string, info: ListenOut) {
+  said.delete(ref);
+  said.set(ref, info);
+  if (said.size > SAID_MAX) said.delete(said.keys().next().value!);
+}
+
+/** A track played or coming up goes into the device's cache of what was heard (`lib/heard.ts`). */
+export function heard(t: ListenTrack, ref: string, file: { uid?: string | null } | null | undefined, now = false) {
+  const id = t.library_track_id ?? (ref.startsWith('lib:') ? Number(ref.slice(4)) : null);
+  noteHeard(ref, t.ref, { targetType: 'track', trackId: id, songId: t.nd_song_id, ref: t.ref }, id != null ? String(id) : null, file, t.verified_audio_ref, now);
+}
+
+/** The order before shuffle (`before`) as places in `queue` — a track's first place: the same object may stand in
+ * the queue twice. */
+export function placesOf(queue: readonly ListenTrack[], before: readonly ListenTrack[] | null): number[] | null {
+  if (!before) return null;
+  const place = new Map<ListenTrack, number>();
+  queue.forEach((t, i) => { if (!place.has(t)) place.set(t, i); });
+  return before.flatMap((t) => (place.has(t) ? [place.get(t)!] : []));
+}
+
+export function shuffled<T>(list: readonly T[]): T[] {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+export function setModes(patch: Partial<Pick<ListenState, 'shuffle' | 'repeat'>>) {
+  setState(patch);
+  if (!state.shuffle) rt.smartChosen = false;
+  try {
+    localStorage.setItem(MODES_KEY, JSON.stringify({ shuffle: state.shuffle, smart: rt.smartChosen, repeat: state.repeat }));
+  } catch {
+    /* the modes are just not remembered */
+  }
+}
+
+export type { LaunchOrigin };

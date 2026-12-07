@@ -10,13 +10,13 @@
   "py.cycle_modules": 0,
   "py.domain_imports_api": 0,
   "py.router_queries": 0,
-  "big.excess_lines": 2495,
-  "ts.suppressions": 15,
+  "big.excess_lines": 0,
+  "ts.suppressions": 13,
   "ts.any": 5,
-  "ts.empty_catch": 50,
+  "ts.empty_catch": 41,
   "hub.ruff": 166,
   "hub.ty": 1405,
   "embedder.ruff": 0,
   "embedder.ty": 15,
-  "web.oxlint": 132
+  "web.oxlint": 130
 }

@@ -12,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "mock/**/*.ts"]
+  "include": ["vite.config.ts", "mock/**/*.ts", "tests/**/*.ts"]
 }

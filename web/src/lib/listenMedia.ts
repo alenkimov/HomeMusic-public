@@ -1,0 +1,147 @@
+import { imageUrl } from './img';
+import { getListenState, rt, setState } from './listenState';
+import type { ListenTrack } from './listenTrack';
+import { subscribeVersionLabels, titleWithVersion } from './versionLabels';
+
+// --- a soft start and stop -------------------------------------------------------------------------------------------
+// A pause and a resume are not a cut: the sound fades out before the pause and in after the resume, as the players of
+// the music services do — too short to notice as a fade, long enough not to hit the ears. Only a pause and a resume
+// by the listener: a new track, a seek and a failure are as they are. The element's volume is the listener's volume
+// times `fadeGain`. In a hidden tab the timers are slowed down to a second, so there it is a plain pause; where the
+// volume cannot be changed (iOS) it is a plain pause and start too.
+
+export const FADE_OUT_MS = 180;
+export const FADE_IN_MS = 300;
+let fadeGain = 1;
+let fadeTimer: number | undefined;
+// a resume waits to fade in until the sound really starts (`playing`): a fade during loading would be lost
+let fadeInOnPlaying = false;
+
+export function applyVolume() {
+  if (rt.audio) rt.audio.volume = getListenState().volume * fadeGain;
+}
+
+export function cancelFade() {
+  window.clearInterval(fadeTimer);
+  fadeTimer = undefined;
+}
+
+export function setFadeGain(value: number) {
+  fadeGain = value;
+}
+
+export function setFadeInOnPlaying(value: boolean) {
+  fadeInOnPlaying = value;
+}
+
+export function consumeFadeInOnPlaying(): boolean {
+  if (!fadeInOnPlaying) return false;
+  fadeInOnPlaying = false;
+  return true;
+}
+
+/** The gain to `to` over `ms`, then `done`. An equal-power curve: the loudness changes evenly to the ear. */
+export function fade(to: number, ms: number, done?: () => void) {
+  cancelFade();
+  if (document.hidden || ms <= 0) {
+    fadeGain = to;
+    applyVolume();
+    done?.();
+    return;
+  }
+  const from = fadeGain;
+  const t0 = performance.now();
+  const step = () => {
+    const k = Math.min(1, (performance.now() - t0) / ms);
+    const eased = to > from ? Math.sin((k * Math.PI) / 2) : Math.cos(((1 - k) * Math.PI) / 2);
+    fadeGain = from + (to - from) * eased;
+    applyVolume();
+    if (k >= 1) {
+      cancelFade();
+      done?.();
+    }
+  };
+  fadeTimer = window.setInterval(step, 16);
+  step();
+}
+
+/** Stop the sound at once (a new track, a failure, the player closed): no fade is left to finish later. */
+export function hardPause(a: HTMLAudioElement) {
+  cancelFade();
+  fadeInOnPlaying = false;
+  a.pause();
+  fadeGain = 1;
+  applyVolume();
+}
+
+/** `soft`: a resume by the listener — the sound comes in from silence (see `fade`). Otherwise at full volume at once,
+ * and a fade-out under way (a pause tapped just before) is dropped: it would pause what plays now. */
+export function playAudio(a: HTMLAudioElement, soft = false) {
+  cancelFade();
+  fadeInOnPlaying = soft && !document.hidden;
+  if (fadeInOnPlaying && !a.paused) {
+    // still sounding, fading out from a pause a moment ago: back up from where it is
+    fadeInOnPlaying = false;
+    fade(1, FADE_IN_MS);
+  } else {
+    fadeGain = fadeInOnPlaying ? 0 : 1;
+    applyVolume();
+  }
+  // NotAllowedError (no user gesture): wait for the play button; AbortError: a newer track or a pause won.
+  const attempt = rt.resolving;
+  a.play().catch((e: unknown) => {
+    if (a !== rt.audio || rt.resolving !== attempt) return;
+    if ((e as Error)?.name === 'NotAllowedError') setState({ phase: 'paused' });
+    if (a.paused) {
+      fadeInOnPlaying = false;
+      fadeGain = 1;
+      applyVolume();
+    }
+  });
+}
+
+/** Lock screen / headset controls in a phone browser. */
+function mediaTitle(track: ListenTrack) {
+  const info = getListenState().info;
+  return titleWithVersion(track.title, {
+    ...track,
+    library_track_id: info?.track_id ?? track.library_track_id,
+    nd_song_id: info?.nd_song_id ?? track.nd_song_id,
+    page_url: info?.page_url ?? track.page_url,
+  });
+}
+
+export function updateMediaTitle() {
+  const track = getListenState().track;
+  if (track && navigator.mediaSession?.metadata) navigator.mediaSession.metadata.title = mediaTitle(track);
+}
+
+subscribeVersionLabels(updateMediaTitle);
+
+export function updateMediaSession(
+  track: ListenTrack,
+  handlers: {
+    resume: () => void;
+    pause: () => void;
+    seek: (seconds: number) => void;
+    next: (() => void) | null;
+    prev: () => void;
+  },
+) {
+  if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+  const ms = navigator.mediaSession;
+  ms.metadata = new MediaMetadata({
+    title: mediaTitle(track),
+    artist: track.artist,
+    artwork: track.cover_url ? [{ src: imageUrl(track.cover_url), sizes: '500x500' }] : [],
+  });
+  try {
+    ms.setActionHandler('play', handlers.resume);
+    ms.setActionHandler('pause', handlers.pause);
+    ms.setActionHandler('seekto', (d) => d.seekTime !== undefined && handlers.seek(d.seekTime));
+    ms.setActionHandler('nexttrack', handlers.next);
+    ms.setActionHandler('previoustrack', handlers.prev);
+  } catch {
+    /* an action the browser doesn't know */
+  }
+}
