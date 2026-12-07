@@ -10,7 +10,8 @@ import type { AlbumOut, CatalogArtist, TrackOut } from '../api/types';
 import { fmtAdded, fmtCompactCount, fmtDuration, fmtNum, parseTime } from '../lib/format';
 import { useDesktop } from '../lib/desktop';
 import { useLasting } from '../lib/hooks';
-import { downloadRef, listen, listenAll, touchTrack, useListen, useTrackListenPhase, watchOnScreen } from '../lib/listen';
+import { downloadRef, listen, touchTrack, useListen, useTrackListenPhase, watchOnScreen } from '../lib/listen';
+import { listenTrack } from '../lib/playList';
 import { type ListenTrack } from '../lib/listenTrack';
 import { addToQueue } from '../lib/manualQueue';
 import { Link, albumPath, artistPath, enc } from '../lib/router';
@@ -43,40 +44,7 @@ import { Chip } from './Chip';
 import { useTrackTable } from './TrackTable';
 import { Checkbox, Cover, IconButton, OwnedBadge, PlayingBars, Spinner, cx } from './ui';
 
-/** What the page player needs to know about a catalog track. */
-export function listenTrack(t: TrackOut & { nd_album_id?: string | null; nd_artist_id?: string | null; nd_artist_ids?: (string | null)[]; page_url?: string | null }): ListenTrack {
-  // every credited artist with the page it opens, as a track's row has them: the catalog's, else the library's
-  const credited = t.artists?.length ? t.artists : [t.artist];
-  const artists = credited.map((name, i) => {
-    const ref = t.artist_refs?.[i] ?? (name === t.artist ? t.artist_ref : null);
-    const nd = t.nd_artist_ids?.[i] ?? (credited.length === 1 ? t.nd_artist_id : null);
-    const id = t.hub_artist_ids?.[i] ?? (name === t.artist ? t.hub_artist_id : null);
-    return { name, ...(ref ? { ref } : {}), ...(nd ? { nd } : {}), ...(id ? { id } : {}) };
-  });
-  return {
-    ref: t.ref,
-    nd_song_id: t.nd_song_id,
-    library_track_id: t.library_track_id,
-    file: t.file,
-    verified_audio_ref: t.verified_audio_ref,
-    title: t.title,
-    artist: t.artists?.length ? t.artists.join(', ') : t.artist,
-    cover_url: t.cover_url,
-    cover_small_url: t.cover_small_url,
-    page_url: t.page_url,
-    album_ref: t.album_ref,
-    release_id: t.release_id,
-    nd_album_id: t.nd_album_id,
-    nd_artist_id: t.nd_artist_id,
-    artist_ref: t.artist_ref,
-    hub_artist_id: t.hub_artist_id,
-    artists,
-    album: t.album_title ?? undefined, isrc: t.isrc ?? undefined,
-    year: t.release_date ? Number(t.release_date.slice(0, 4)) || undefined : undefined,
-    duration_s: t.duration_s,
-    spotify_plays: t.spotify_plays,
-  };
-}
+export { listenTrack, playAll } from '../lib/playList';
 
 /** A track of the catalog or the library for its menu where there is no row of `TrackRow` (the history, the
  * statistics): the same lines, but «Скачать» and «Выбрать файл» — those belong to a row. */
@@ -102,12 +70,6 @@ export function menuTrackOfOut(t: TrackOut & { nd_album_id?: string | null; nd_a
     data: { ...t },
     cover: t.cover_small_url || t.cover_url,
   };
-}
-
-/** «Слушать» / «Перемешать» of a whole list (an album, a playlist, «Любимое»). */
-export function playAll(list: readonly TrackOut[], opts: { shuffle?: boolean; context?: string; page?: string } = {}) {
-  if (!list.length) return;
-  listenAll(list.map(listenTrack), opts);
 }
 
 /** ▷ for a track that is not downloaded yet (or a provider's file): listens in the page (⏸ while it plays). */
@@ -279,7 +241,7 @@ export function TrackRow({
     has_file: track.owned,
     file: track.file,
     unknown: track.unknown,
-    onFindFile: findFile,
+    onFindFile: findFile ? () => void findFile() : undefined,
     artist_ref: track.artist_ref,
     hub_artist_id: track.hub_artist_id,
     album_ref: track.album_ref,
@@ -565,7 +527,7 @@ export function TrackRow({
       if (!e.defaultPrevented) onPick(e);
     }} aria-selected={selected} data-track-row={releaseFeed || undefined}>
       <SwipeRow
-        right={{ icon: 'queue', onAction: async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueue([menuTrack.listen as ListenTrack])) toast(`В очереди: «${displayTitle}»`, 'success'); } }}
+        right={{ icon: 'queue', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueue([menuTrack.listen as ListenTrack])) toast(`В очереди: «${displayTitle}»`, 'success'); })(); } }}
         left={{ icon: 'plus', armedIcon: 'check', onAction: () => setPicking(true) }}
       >
         <div className={cx('flex min-h-16 items-center', releaseFeed ? 'group/track min-w-0 gap-2 rounded-lg px-2 py-1 hover:bg-fg/5 focus-within:bg-fg/5' : 'gap-1 pl-4 pr-1', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
@@ -669,12 +631,9 @@ export function TrackTableHeader({ numbered = false, album = false, added = fals
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const showTable = desktop && !table?.compact;
+  const menuOpen = open && showTable;
   useEffect(() => {
-    if (!open) return;
-    if (!showTable) {
-      setOpen(false);
-      return;
-    }
+    if (!menuOpen) return;
     const close = (e: Event) => {
       if (e instanceof KeyboardEvent ? e.key === 'Escape' : !ref.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -686,7 +645,7 @@ export function TrackTableHeader({ numbered = false, album = false, added = fals
       document.removeEventListener('pointerdown', close);
       document.removeEventListener('keydown', close);
     };
-  }, [open, showTable]);
+  }, [menuOpen]);
   if (!showTable) return null;
   const head = (h: SortHead | undefined, label: string, hint?: string) =>
     h ? (

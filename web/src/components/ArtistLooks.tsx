@@ -34,11 +34,6 @@ export function ArtistLooksWindow({ artistId, onChanged, onClose }: { artistId: 
   };
   const ring = (on: boolean) => (on ? 'ring-2 ring-accent ring-offset-2 ring-offset-surface' : 'opacity-70 hover:opacity-100');
   const label = 'pt-1.5 text-center text-[11px] leading-tight text-dim';
-  const upload = (onClick: () => void) => (
-    <button type="button" onClick={onClick} className="flex h-full w-full items-center justify-center rounded-[inherit] border border-dashed border-fg/30 text-muted hover:border-fg hover:text-fg">
-      <Icon name="upload" size={20} />
-    </button>
-  );
 
   return (
     <Sheet open onClose={onClose} title="Фото и обложка">
@@ -65,7 +60,11 @@ export function ArtistLooksWindow({ artistId, onChanged, onClose }: { artistId: 
                 </button>
               ))}
               <div className="w-20">
-                <span className="mx-auto block h-[4.5rem] w-[4.5rem] rounded-full">{upload(() => photoFile.current?.click())}</span>
+                <span className="mx-auto block h-[4.5rem] w-[4.5rem] rounded-full">
+                  <button type="button" onClick={() => photoFile.current?.click()} className="flex h-full w-full items-center justify-center rounded-[inherit] border border-dashed border-fg/30 text-muted hover:border-fg hover:text-fg">
+                    <Icon name="upload" size={20} />
+                  </button>
+                </span>
                 <span className={cx('block', label)}>своё…</span>
               </div>
             </div>
@@ -106,7 +105,11 @@ export function ArtistLooksWindow({ artistId, onChanged, onClose }: { artistId: 
                 <span className={cx('block', label)}>страница с круглым фото</span>
               </button>
               <div className="min-w-0">
-                <span className="block aspect-[12/5] rounded-lg">{upload(() => bannerFile.current?.click())}</span>
+                <span className="block aspect-[12/5] rounded-lg">
+                  <button type="button" onClick={() => bannerFile.current?.click()} className="flex h-full w-full items-center justify-center rounded-[inherit] border border-dashed border-fg/30 text-muted hover:border-fg hover:text-fg">
+                    <Icon name="upload" size={20} />
+                  </button>
+                </span>
                 <span className={cx('block', label)}>своя…</span>
               </div>
             </div>

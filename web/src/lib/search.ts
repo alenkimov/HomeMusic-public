@@ -9,11 +9,16 @@ export function useLiveSearch(q: string, scope: SearchScope, enabled: boolean) {
   const [run, setRun] = useState<SearchRun>({ key, loading: enabled, sources: [] });
   const [attempt, setAttempt] = useState(0);
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  const runId = `${key}|${attempt}|${enabled ? '1' : '0'}`;
+  const [prevRunId, setPrevRunId] = useState(runId);
+  if (prevRunId !== runId) {
+    setPrevRunId(runId);
+    if (enabled) setRun({ key, loading: true, sources: [] });
+  }
 
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    setRun({ key, loading: true, sources: [] });
     void api.searchLive(q, scope, (snapshot) => {
       if (!controller.signal.aborted) setRun({ key, loading: true, ...snapshot });
     }, controller.signal).then(() => {

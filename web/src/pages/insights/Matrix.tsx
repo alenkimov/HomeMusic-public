@@ -34,8 +34,12 @@ export function TasteMatrixPage() {
   const params = { by, filter, sort, q: needle || undefined, limit: PAGE };
   const res = useAsync((s) => insightsApi.matrix(params, s), [by, filter, sort, needle]);
   const [more, setMore] = useState<Row[]>([]);
+  const [moreFor, setMoreFor] = useState(res.data);
+  if (moreFor !== res.data) {
+    setMoreFor(res.data);
+    if (more.length) setMore([]);
+  }
   const [busy, setBusy] = useState(false);
-  useEffect(() => setMore([]), [res.data]);
   const d = res.data;
   const rows = [...(d?.rows ?? []), ...more];
   const max = Math.max(1e-9, ...rows.flatMap((r) => Object.values(r.cells).map((c) => Math.abs(c.s))));

@@ -311,9 +311,9 @@ export function errorMessage(e: unknown): string {
   }
   let what = '';
   try {
-    what = e === undefined || e === null ? '' : (JSON.stringify(e) ?? String(e));
+    what = e === undefined || e === null ? '' : (JSON.stringify(e) ?? '');
   } catch {
-    what = String(e);
+    what = '';
   }
   return what && what !== '{}' ? `Неизвестная ошибка: ${what.slice(0, 200)}` : 'Неизвестная ошибка';
 }

@@ -61,7 +61,7 @@ void workerSteps().then((sw) => { extra = { ...extra, ...sw }; });
 function tell(steps: Record<string, number | boolean | string>) {
   const json = JSON.stringify({ steps: { ...steps, build: __HM_BUILD__ }, slow: [] });
   if (!navigator.sendBeacon?.('/api/system/client-startup', new Blob([json], { type: 'application/json' }))) {
-    void hubFetch('/api/system/client-startup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: json, credentials: 'include' }).catch(() => {});
+    void hubFetch('/api/system/client-startup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: json, credentials: 'include' }).catch((e) => console.debug('startup beacon failed', e));
   }
 }
 
@@ -108,7 +108,7 @@ function report() {
   if (navigator.sendBeacon?.('/api/system/client-startup', new Blob([json], { type: 'application/json' }))) return;
   void hubFetch('/api/system/client-startup', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: json, credentials: 'include',
-  }).catch(() => {});
+  }).catch((e) => console.debug('startup report failed', e));
 }
 
 let sent = false;

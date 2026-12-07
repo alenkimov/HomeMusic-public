@@ -41,27 +41,29 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
   useHubEvent('reconnect', () => lists.reload(true));
   // the saved filters by tags (lib/tags.ts)
   const sels = useAsync((s) => api.tagSelections(s), [], true, 'selections');
+  const { reload: reloadSels } = sels;
   useEffect(() => {
-    const changed = () => sels.reload(true);
+    const changed = () => reloadSels(true);
     window.addEventListener(SELECTIONS_EVENT, changed);
     return () => window.removeEventListener(SELECTIONS_EVENT, changed);
-  }, [sels.reload]);
+  }, [reloadSels]);
   // «Любимое» is a playlist too: its number of tracks, kept fresh as ♥ are set
   const liked = useAsync((s) => api.ndLiked(s), [], true, 'liked');
-  const laterLiked = useCoalesced(() => liked.reload(true));
+  const { reload: reloadLiked } = liked;
+  const laterLiked = useCoalesced(() => reloadLiked(true));
   useHubEvent('library', laterLiked);
   useEffect(() => {
     let timer: number | undefined;
     const changed = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => liked.reload(true), 1500); // after the Hub has written the ♥
+      timer = window.setTimeout(() => reloadLiked(true), 1500); // after the Hub has written the ♥
     };
     window.addEventListener('hm:hub-favorite', changed);
     return () => {
       window.removeEventListener('hm:hub-favorite', changed);
       window.clearTimeout(timer);
     };
-  }, [liked.reload]);
+  }, [reloadLiked]);
   // the downloads: in «Меню». A page of the library is none of the sections: its own row below is lit
   const shown = active === 'library' ? null : active && !NAV.some((x) => x.id === active) ? 'more' : active;
   const item = 'flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors';

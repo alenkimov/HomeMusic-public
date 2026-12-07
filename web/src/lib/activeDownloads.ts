@@ -43,7 +43,7 @@ function seed(signal: AbortSignal) {
       for (const it of items) remember(it);
       recount();
     })
-    .catch(() => undefined);
+    .catch((e) => console.debug('active downloads fetch failed', e));
 }
 
 function onDownload(item: DownloadItemOut) {

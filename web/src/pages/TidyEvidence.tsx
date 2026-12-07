@@ -11,12 +11,13 @@ export function WaitingForEvidence() {
   const q = useDebounced(query.trim(), 250);
   const search = q.length >= 2 ? q : '';
   const res = useAsync((signal) => api.tidyWaiting(search, signal), [search]);
-  useHubEvent('tidy', () => res.reload(true));
-  useHubEvent('artist', () => res.reload(true));
+  const { reload } = res;
+  useHubEvent('tidy', () => reload(true));
+  useHubEvent('artist', () => reload(true));
   useEffect(() => {
-    const timer = window.setInterval(() => res.reload(true), 15_000);
+    const timer = window.setInterval(() => reload(true), 15_000);
     return () => window.clearInterval(timer);
-  }, [res.reload]);
+  }, [reload]);
 
   return (
     <div className="mx-4 mt-4 max-w-4xl lg:mx-6">

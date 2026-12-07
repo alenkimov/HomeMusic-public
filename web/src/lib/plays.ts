@@ -179,7 +179,7 @@ async function flush() {
     if (account === null) return;
     const batch = queue.filter((e) => e._account === account && !e._rejected && canSendPlayEvent(e)).slice(0, batchSize);
     if (!batch.length) return;
-    const payload = batch.map(({ _account: _, _rejected: _reason, ...e }) => e);
+    const payload = batch.map(wireEvent);
     const response = await api.playEvents(payload, account);
     failures = 0;
     const rejected = new Map(response.rejected.map((r) => [r.index, r.detail]));
@@ -211,6 +211,13 @@ async function flush() {
   }
 }
 
+function wireEvent(e: QueuedEvent): PlayEventIn {
+  const copy: QueuedEvent = { ...e };
+  delete copy._account;
+  delete copy._rejected;
+  return copy;
+}
+
 /** The page is going away (closed, app in the background): send what is waiting now. */
 function flushOnLeave() {
   if (!queue.length || sending) return;
@@ -224,7 +231,7 @@ function flushOnLeave() {
     void hubFetch('/api/plays/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ events: batch.map(({ _account: _, _rejected: _reason, ...e }) => e), expected_user_id: account }),
+      body: JSON.stringify({ events: batch.map(wireEvent), expected_user_id: account }),
       credentials: 'include',
       keepalive: true,
     }).then(

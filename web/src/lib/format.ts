@@ -332,7 +332,8 @@ export const mapReasonLabel = codeLabel({
 export function embedderLabel(state: unknown): string {
   if (state && typeof state === 'object') return 'работает';
   const known: Record<string, string> = { off: 'не настроен', down: 'не отвечает', timeout: 'не ответил вовремя', v1: 'не нужен (v1)' };
-  return known[String(state)] ?? String(state ?? '—');
+  const key = typeof state === 'string' || typeof state === 'number' || typeof state === 'boolean' ? String(state) : '—';
+  return known[key] ?? key;
 }
 
 /** Why the mix build dropped candidates (`funnel.rejected`). */

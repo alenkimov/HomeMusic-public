@@ -71,7 +71,9 @@ export function forgetSavedPages(keys: string[]) {
 /** Listen to an event of the window while the component is there. */
 export function useWindowEvent(name: string, fn: () => void) {
   const ref = useRef(fn);
-  ref.current = fn;
+  useEffect(() => {
+    ref.current = fn;
+  }, [fn]);
   useEffect(() => {
     const run = () => ref.current();
     window.addEventListener(name, run);
@@ -96,34 +98,57 @@ export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: Depen
   const [error, setError] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState<boolean>(enabled && data === undefined);
   const [nonce, setNonce] = useState(0);
+  const [keptKey, setKeptKey] = useState(keep);
   const silentRef = useRef(data !== undefined); // with a remembered answer on screen the first asking is a quiet one
   const running = useRef(false);
   const again = useRef(false);
   const ended = useRef(0);
   const later = useRef<number | undefined>(undefined);
   const fnRef = useRef(fn);
-  fnRef.current = fn;
+  useEffect(() => {
+    fnRef.current = fn;
+  });
 
-  const keptAs = useRef(keep);
+  if (keep !== keptKey) {
+    setKeptKey(keep);
+    const was = keep ? lastOf<T>(keep) : undefined;
+    setData(was);
+    setLoading(enabled && was === undefined);
+  }
+
+  const askQuietly = useCallback(() => {
+    const run = () => {
+      if (running.current) {
+        again.current = true;
+        return;
+      }
+      const wait = ended.current + QUIET_GAP_MS - Date.now();
+      if (wait > 0) {
+        later.current ??= window.setTimeout(() => {
+          later.current = undefined;
+          run();
+        }, wait);
+        return;
+      }
+      silentRef.current = true;
+      setNonce((n) => n + 1);
+    };
+    run();
+  }, []);
+  useEffect(() => () => window.clearTimeout(later.current), []);
 
   useEffect(() => {
-    if (!enabled) {
-      setLoading(false);
-      return;
-    }
-    if (keep !== keptAs.current) {
-      // the same page, another thing (a playlist after a playlist): what that one showed last, or nothing yet
-      keptAs.current = keep;
-      const was = keep ? lastOf<T>(keep) : undefined;
-      setData(was);
-      silentRef.current = was !== undefined;
-    }
+    if (!enabled) return;
     const ctl = new AbortController();
-    if (!silentRef.current) setLoading(true);
+    const shouldShowLoading = !silentRef.current && data === undefined;
     silentRef.current = false;
     again.current = false;
     running.current = true;
-    setError(undefined);
+    queueMicrotask(() => {
+      if (ctl.signal.aborted) return;
+      setError(undefined);
+      if (shouldShowLoading) setLoading(true);
+    });
     // nothing in memory yet (the app was just opened): what the device kept is shown until the Hub answers
     let fresh = false;
     if (keep && lastOf(keep) === undefined) {
@@ -141,7 +166,7 @@ export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: Depen
       ended.current = Date.now();
       if (!again.current) return;
       again.current = false;
-      askQuietly.current();
+      askQuietly();
     };
     fnRef
       .current(ctl.signal)
@@ -151,6 +176,7 @@ export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: Depen
         startupStep('hub_list_shown');
         pageData('hub');
         setData(d);
+        setError(undefined);
         setLoading(false);
         if (keep) keepLast(keep, d);
         settled();
@@ -168,32 +194,13 @@ export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: Depen
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, nonce, enabled]);
 
-  const askQuietly = useRef(() => {});
-  askQuietly.current = () => {
-    if (running.current) {
-      again.current = true;
-      return;
-    }
-    const wait = ended.current + QUIET_GAP_MS - Date.now();
-    if (wait > 0) {
-      later.current ??= window.setTimeout(() => {
-        later.current = undefined;
-        askQuietly.current();
-      }, wait);
-      return;
-    }
-    silentRef.current = true;
-    setNonce((n) => n + 1);
-  };
-  useEffect(() => () => window.clearTimeout(later.current), []);
-
   const reload = useCallback((silent = false) => {
-    if (silent) return askQuietly.current();
+    if (silent) return askQuietly();
     window.clearTimeout(later.current);
     later.current = undefined;
     silentRef.current = false;
     setNonce((n) => n + 1);
-  }, []);
+  }, [askQuietly]);
 
   // a track or an album was put right (`lib/trackEdit.ts`): what a page keeps of its lists is stale — asked again,
   // quietly, by every page that keeps its answer
@@ -208,7 +215,7 @@ export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: Depen
     setData(v as T | ((prev: T | undefined) => T));
   }, []);
 
-  return { data, error, loading, reload, setData: set };
+  return { data, error, loading: enabled ? loading : false, reload, setData: set };
 }
 
 /** True once `on` has held for `ms` (and false as soon as it does not): a wait shown only when it is one a person
@@ -228,7 +235,9 @@ export function useDebounced<T>(value: T, ms: number): T {
 
 export function useInterval(fn: () => void, ms: number | null) {
   const ref = useRef(fn);
-  ref.current = fn;
+  useEffect(() => {
+    ref.current = fn;
+  }, [fn]);
   useEffect(() => {
     if (ms == null) return;
     const t = window.setInterval(() => ref.current(), ms);
@@ -259,7 +268,9 @@ export function useRememberScrollX(key: string) {
  * reload of a list of thousands of tracks instead of one per event. */
 export function useCoalesced(fn: () => void, ms = 3000): () => void {
   const ref = useRef(fn);
-  ref.current = fn;
+  useEffect(() => {
+    ref.current = fn;
+  }, [fn]);
   const timer = useRef<number | undefined>(undefined);
   const owed = useRef(false);
   useEffect(() => {

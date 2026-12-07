@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { api, listenStreamUrl } from '../api/client';
 import type { ListenOut, TrackOut } from '../api/types';
 import { cantPlayType } from './formats';
@@ -125,7 +125,10 @@ let settled: Promise<void> | null = null;
  * against its file. A step that fails is told, and the next goes on. */
 function settle(): Promise<void> {
   settled ??= (async () => {
-    const persisted = await navigator.storage?.persist?.().catch(() => undefined);
+    const persisted = await navigator.storage?.persist?.().catch((e) => {
+      console.debug('storage persist failed', e);
+      return undefined;
+    });
     if (persisted !== undefined) startupFacts({ offline_persisted: persisted });
     for (const [step, run] of [['rekey', rekey], ['move', moveOld], ['reconcile', reconcile]] as const) {
       try {
@@ -144,7 +147,7 @@ function settle(): Promise<void> {
  * file with it — not fetched again. A second copy of one track (two refs of it kept apart) leaves. */
 async function rekey() {
   const moved = new Map<string, string>(); // the old key -> the new one
-  for (const kept of [...tracks.values()]) {
+  for (const kept of Array.from(tracks.values())) {
     const key = keptKey(kept.track);
     if (key === kept.ref) continue;
     moved.set(kept.ref, key);
@@ -160,7 +163,7 @@ async function rekey() {
     if (tracks.get(kept.ref) === kept) release(kept.ref);
   }
   if (!moved.size) return;
-  for (const list of [...lists.values()]) {
+  for (const list of Array.from(lists.values())) {
     const refs = [...new Set(list.refs.map((r) => moved.get(r) ?? r))];
     if (refs.length === list.refs.length && refs.every((r, i) => r === list.refs[i])) continue;
     const now = { ...list, refs };
@@ -184,7 +187,7 @@ async function moveOld() {
  * is read from the cache and written down (once). */
 async function refetchUnplayable() {
   try {
-    for (const kept of [...tracks.values()]) {
+    for (const kept of Array.from(tracks.values())) {
       if (!cantPlayType(kept.type)) continue;
       stale.add(kept.ref);
       if (!wanted.has(kept.ref)) wanted.set(kept.ref, kept.track);
@@ -255,7 +258,10 @@ async function reconcile() {
     if (!busy.has(kept.ref) && !waiting.includes(kept.ref)) waiting.push(kept.ref);
   }
   lost += gone.length;
-  const room = await navigator.storage?.estimate?.().catch(() => undefined);
+  const room = await navigator.storage?.estimate?.().catch((e) => {
+    console.debug('storage estimate failed', e);
+    return undefined;
+  });
   startupFacts({
     offline_kept: tracks.size, offline_lost: gone.length, offline_checked_in: Math.round(performance.now() - started),
     ...(room?.usage != null ? { offline_usage_mb: Math.round(room.usage / 2 ** 20) } : {}),
@@ -344,7 +350,7 @@ let reconciledAt = Date.now();
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !ready || Date.now() - reconciledAt < 10 * 60_000) return;
   reconciledAt = Date.now();
-  void reconcile().catch(() => undefined);
+  void reconcile().catch((e) => console.debug('offline reconcile failed', e));
 });
 
 interface DeviceRoom {
@@ -361,14 +367,18 @@ let room: DeviceRoom = { usage: null, quota: null, full: false, lost: 0 };
 let roomAsked = 0;
 /** The room on the device (read again at most every few seconds, as what is kept changes). */
 export function useDeviceRoom(): DeviceRoom {
-  useVersion();
-  if (Date.now() - roomAsked > 5000 && navigator.storage?.estimate) {
+  const ver = useVersion();
+  useEffect(() => {
+    if (Date.now() - roomAsked <= 5000 || !navigator.storage?.estimate) return;
     roomAsked = Date.now();
-    void navigator.storage.estimate().then((e) => {
-      room = { usage: e.usage ?? null, quota: e.quota ?? null, full, lost };
-      emit();
-    }, () => undefined);
-  }
+    void navigator.storage.estimate().then(
+      (e) => {
+        room = { usage: e.usage ?? null, quota: e.quota ?? null, full, lost };
+        emit();
+      },
+      (e) => console.debug('storage estimate failed', e),
+    );
+  }, [ver]);
   return { ...room, full, lost };
 }
 
@@ -430,7 +440,10 @@ async function keepText(kept: KeptTrack): Promise<void> {
     const tr = translatePrefs();
     let translation: KeptTrack['translation'] = null;
     if (tr.on && text.track_id != null && text.kind !== 'none') {
-      const value = await api.lyricsTranslation(text.track_id, tr.lang, tr.skip, false, text.variant_id).catch(() => null);
+      const value = await api.lyricsTranslation(text.track_id, tr.lang, tr.skip, false, text.variant_id).catch((e) => {
+        console.debug('offline lyrics translation fetch failed', e);
+        return null;
+      });
       if (value) translation = { key: translationKey(text.track_id, tr.lang, tr.skip, text.variant_id), value };
     }
     if (tracks.get(kept.ref) !== kept) return; // let go or fetched anew meanwhile
@@ -447,7 +460,7 @@ async function keepText(kept: KeptTrack): Promise<void> {
 /** The kept tracks whose text is not on the device yet (kept before it was asked for, or asked without the Hub),
  * one after another while the Hub is reached. */
 async function keepTexts(): Promise<void> {
-  for (const kept of [...tracks.values()]) {
+  for (const kept of Array.from(tracks.values())) {
     if (!hubReachable()) return;
     // kept before the text was kept with the track (only asked for): asked again, for the text itself
     if ((!kept.texted || kept.text === undefined) && tracks.get(kept.ref) === kept) await keepText(kept);
@@ -554,7 +567,7 @@ export async function keepList(key: string, title: string, to: string, items: re
   lists.set(key, list);
   await tx('lists', 'readwrite', (s) => s.put(list));
   // the browser is asked not to clear this site's storage when the device runs short
-  void navigator.storage?.persist?.().catch(() => undefined);
+  void navigator.storage?.persist?.().catch((e) => console.debug('storage persist failed', e));
   enqueue(items);
   emit();
 }
@@ -691,7 +704,10 @@ export async function keepLiked(on: boolean, fits?: (need: number, free: number)
   if (!on) return dropList('liked');
   const now = await listNow('liked');
   if (!now) return;
-  const room = await navigator.storage?.estimate?.().catch(() => undefined);
+  const room = await navigator.storage?.estimate?.().catch((e) => {
+    console.debug('storage estimate failed', e);
+    return undefined;
+  });
   const need = sizeOf(now.items);
   const free = room?.quota != null ? room.quota - (room.usage ?? 0) : null;
   if (fits && free != null && need > free && !(await fits(need, Math.max(0, free)))) return;
@@ -709,7 +725,7 @@ export function syncKept(): Promise<void> {
   syncing ??= (async () => {
     await initOffline();
     syncedAt = Date.now();
-    for (const list of [...lists.values()]) {
+    for (const list of Array.from(lists.values())) {
       if (!hubReachable()) break;
       try {
         const now = await listNow(list.key);

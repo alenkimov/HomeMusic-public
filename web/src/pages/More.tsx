@@ -67,7 +67,7 @@ export function MorePage() {
   const install = async () => {
     if (!deferredInstall) return;
     await deferredInstall.prompt();
-    await deferredInstall.userChoice.catch(() => undefined);
+    await deferredInstall.userChoice.catch((e) => console.debug('pwa install choice failed', e));
     deferredInstall = null;
     setCanInstall(false);
   };

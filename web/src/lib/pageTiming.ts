@@ -52,7 +52,7 @@ function flush() {
   if (!done.length) return;
   const json = JSON.stringify({ pages: done.splice(0) });
   if (navigator.sendBeacon?.('/api/system/client-pages', new Blob([json], { type: 'application/json' }))) return;
-  void hubFetch('/api/system/client-pages', { method: 'POST', headers: { 'content-type': 'application/json' }, body: json, credentials: 'include' }).catch(() => {});
+  void hubFetch('/api/system/client-pages', { method: 'POST', headers: { 'content-type': 'application/json' }, body: json, credentials: 'include' }).catch((e) => console.debug('page timing beacon failed', e));
 }
 
 function onRoute() {

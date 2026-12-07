@@ -29,19 +29,23 @@ function Window({ track }: { track: EditedTrack }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [history, setHistory] = useState<TrackEditEntry[] | null>(null);
 
-  const load = () => {
-    setError(null);
+  const fetchEdit = () => {
     api
       .trackEdit({ track_id: track.library_track_id ?? undefined, ref: track.ref ?? undefined, nd_song_id: track.nd_song_id ?? undefined })
       .then((r) => {
+        setError(null);
         setInfo(r);
         setTitle(r.title);
         setArtist(r.artist);
-        if (r.last_at) api.trackEdits(r.track_id).then(setHistory, () => undefined);
+        if (r.last_at) api.trackEdits(r.track_id).then(setHistory, (e) => console.debug('track edits load failed', e));
       })
       .catch((e: Error) => setError(e.message || 'Не удалось открыть трек'));
   };
-  useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const load = () => {
+    setError(null);
+    fetchEdit();
+  };
+  useEffect(fetchEdit, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (t = title, a = artist) => {
     if (!info) return;

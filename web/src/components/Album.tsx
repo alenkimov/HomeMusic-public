@@ -6,7 +6,7 @@ import { recordTypeLabel, yearOf } from '../lib/format';
 import { Link, albumPath } from '../lib/router';
 import { menuPressProps, useContextMenu, type MenuAt } from './ContextMenu';
 import { IconButton, Cover, cx } from './ui';
-import { Hero } from '../pages/MediaLibrary';
+import { Hero } from './PageHero';
 import type { MarkSubject } from '../lib/tidyMarks';
 import { TidyMark } from './TidyMark';
 

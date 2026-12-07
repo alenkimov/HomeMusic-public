@@ -282,7 +282,11 @@ function useTwoFiles() {
   };
   /** `from`: where to start, 0…1 of the file (none: from where it stopped, or the start) */
   const play = (key: string, src: string, from?: number) => {
-    const a = (audio.current ??= new Audio());
+    let a = audio.current;
+    if (!a) {
+      a = new Audio();
+      audio.current = a;
+    }
     if (on?.key === key && from === undefined) return stop();
     if (on?.key !== key) {
       a.src = src;

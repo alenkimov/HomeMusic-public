@@ -40,7 +40,9 @@ if (typeof window !== 'undefined') {
 /** While `on`, «назад» calls `onClose` instead of going back a page. */
 export function useBackDismiss(on: boolean, onClose: () => void) {
   const close = useRef(onClose);
-  close.current = onClose;
+  useEffect(() => {
+    close.current = onClose;
+  }, [onClose]);
   useEffect(() => {
     if (!on) return;
     const entry: Open = { token: next++, close: () => close.current() };

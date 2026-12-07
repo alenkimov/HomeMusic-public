@@ -29,7 +29,7 @@ export function InsightsOverviewPage() {
   if (days.data) {
     const byDate = new Map<string, Record<string, number>>();
     for (const { id, x } of days.data) for (const day of x.by_day) byDate.set(day.date, { ...byDate.get(day.date), [String(id)]: day.heard });
-    for (const [date, values] of [...byDate.entries()].sort()) bars.push({ date, values });
+    for (const [date, values] of [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b))) bars.push({ date, values });
   }
 
   return (

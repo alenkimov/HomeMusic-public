@@ -30,7 +30,7 @@ export function SharePage() {
         setPhase({ kind: 'empty' });
         return;
       }
-      await clearShare().catch(() => undefined);
+      await clearShare().catch((e) => console.debug('clear share failed', e));
 
       const images = payload.files.filter((f) => f.type.startsWith('image/'));
       const audio = payload.files.filter((f) => !f.type.startsWith('image/') && isAudioFile(f));

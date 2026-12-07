@@ -49,7 +49,7 @@ export function SubscriptionsPage() {
   useEffect(() => {
     if (!d) return;
     setUnseenReleases(0);
-    if (d.unseen) void api.releasesSeen().catch(() => undefined);
+    if (d.unseen) void api.releasesSeen().catch((e) => console.debug('mark releases seen failed', e));
   }, [d]);
   const artistRef = who?.ref;
   const shown = useMemo(() => (d?.items ?? []).filter((r) => (kind === 'all' || kindOf(r) === kind) && (!artistRef || r.artist_ref === artistRef)), [d, kind, artistRef]);
@@ -130,13 +130,11 @@ export function SubscriptionsPage() {
 
 /** The releases under the days they came out on. */
 function Feed({ items }: { items: ReleaseOut[] }) {
-  let last = '';
   return (
     <div className="pb-6">
-      {items.map((r) => {
+      {items.map((r, i) => {
         const label = day(r.release_date);
-        const head = label !== last;
-        last = label;
+        const head = i === 0 || label !== day(items[i - 1].release_date);
         return (
           <div key={r.album_ref}>
             {head && <h3 className="px-2 pb-1 pt-4 text-xs font-semibold uppercase tracking-wide text-dim">{label}</h3>}

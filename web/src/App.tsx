@@ -4,7 +4,7 @@ import { useVersionLabelsSync } from './lib/versionLabels';
 import { useTidyMarksSync } from './lib/tidyMarks';
 import { setListeningAccount } from './lib/plays';
 import { forgetLast } from './lib/hooks';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, isAbort, setApiAccount } from './api/client';
 import { clearAccountMessages, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
@@ -199,7 +199,8 @@ function rememberMe(me: MeOut | null) {
 }
 
 export function App() {
-  const [me, setMe] = useState<MeOut | null | undefined>(undefined);
+  const [initialKnown] = useState<MeOut | null>(() => rememberedMe());
+  const [me, setMe] = useState<MeOut | null | undefined>(() => initialKnown ?? undefined);
   const [bootError, setBootError] = useState<string>();
   const route = useRoute();
   // a computer: the sections and the playlists in a panel on the left, the player in a bar along the bottom
@@ -238,15 +239,18 @@ export function App() {
   }, []);
 
   const refresh = useCallback(async () => {
-    const next = await api.me().catch(() => undefined);
+    const next = await api.me().catch((e) => {
+      console.debug('session refresh failed', e);
+      return undefined;
+    });
     if (next) updateSession(next);
   }, [updateSession]);
 
-  const boot = useCallback(() => {
-    setBootError(undefined);
+  const runBoot = useCallback(() => {
     api
       .me()
       .then((next) => {
+        setBootError(undefined);
         startupStep('hub_said_who');
         updateSession(next);
       })
@@ -257,19 +261,25 @@ export function App() {
         // the pages read; nobody known yet: the error, with «Повторить»
         else if (accountRef.current == null) setBootError(errorMessage(e));
       });
-  }, []);
+  }, [updateSession]);
+
+  const boot = useCallback(() => {
+    setBootError(undefined);
+    runBoot();
+  }, [runBoot]);
 
   // whom this device knows: opened for them before the first paint, the Hub asked meanwhile
   useLayoutEffect(() => {
-    const known = rememberedMe();
-    if (known) {
+    if (initialKnown && accountRef.current !== initialKnown.id) {
       startupStep('opened_for_known');
-      updateSession(known);
+      accountRef.current = initialKnown.id;
+      setApiAccount(initialKnown.id);
+      setOfflineWaveAccount(initialKnown.id);
     }
-  }, [updateSession]);
+  }, [initialKnown]);
   // the app on screen: its tabs, for somebody
   useEffect(() => { if (me) startupStep('app_on_screen'); }, [me]);
-  useEffect(boot, [boot]);
+  useEffect(() => { runBoot(); }, [runBoot]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -299,7 +309,7 @@ export function App() {
     };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-  }, []);
+  }, [updateSession]);
 
   useEffect(() => {
     if (!me) return;
@@ -323,11 +333,14 @@ export function App() {
   const mobilePlayer = !desktop && fullPlayer;
   const page = useRef<HTMLElement>(null);
   usePagePull(page, me != null && !desktop && !fullPlayer, route.full);
-  const background = useMemo(() => mobilePlayer ? backgroundRoute() ?? parseHash(START) : null, [mobilePlayer, route]);
+  const background = mobilePlayer ? backgroundRoute() ?? parseHash(START) : null;
   // Keep the previous screen mounted so it shows through as the mobile player slides away.
   const resolved = background ? resolve(background) ?? resolve(parseHash(START)) : resolve(route);
   // Each tab remembers where you were (Spotify-like); tapping the active tab goes to its root.
-  if (!background && resolved?.tab) lastByTab[resolved.tab] = route.full;
+  const resolvedTab = resolved?.tab;
+  useEffect(() => {
+    if (!background && resolvedTab) lastByTab[resolvedTab] = route.full;
+  }, [background, resolvedTab, route.full]);
   useEffect(() => {
     if (me && !resolved) navigate(START, { replace: true });
   }, [me, resolved]);

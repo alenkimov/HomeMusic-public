@@ -115,7 +115,7 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
                 label="С текстом песни"
                 onChange={(v) => {
                   setWithLyrics(v);
-                  void api.telegramPrefs(v).catch(() => undefined);
+                  void api.telegramPrefs(v).catch((e) => console.warn('telegram prefs save failed', e));
                 }}
               />
             </label>
@@ -204,7 +204,7 @@ function LinkRow({ link }: { link: Links['links'][number] }) {
 /** A chat of the bot: its picture (or its letters on a colour of its own), its name, what it is. */
 function ChatTile({ chat, onClick }: { chat: TelegramChat; onClick: () => void }) {
   const mine = chat.kind === 'private';
-  const letters = chat.title.replace(/@\S+/g, '').trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] ?? '').join('').toLocaleUpperCase('ru') || '?';
+  const letters = chat.title.replace(/@\S+/g, '').trim().split(/\s+/).slice(0, 2).map((w) => Array.from(w)[0] ?? '').join('').toLocaleUpperCase('ru') || '?';
   return (
     <button type="button" onClick={onClick} title={`Отправить: ${chat.title}`} className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition hover:bg-fg/5 active:bg-fg/10">
       {chat.photo ? (

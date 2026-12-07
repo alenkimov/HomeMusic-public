@@ -37,7 +37,10 @@ function Connection() {
     request.current = ctl;
     if (manual) setChecking(true);
     const fetch = () => api.telegramCheck(ctl.signal);
-    const next = await (manual ? attempt(fetch) : fetch().catch(() => undefined));
+    const next = await (manual ? attempt(fetch) : fetch().catch((e) => {
+      console.debug('telegram check failed', e);
+      return undefined;
+    }));
     request.current = null;
     if (ctl.signal.aborted) return;
     setChecking(false);

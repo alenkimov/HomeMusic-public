@@ -136,7 +136,9 @@ export const hubEvents = new HubEvents();
 /** Subscribe to a hub event for the lifetime of the component (handler may change freely). */
 export function useHubEvent<K extends EventName>(name: K, handler: Handler<K>) {
   const ref = useRef(handler);
-  ref.current = handler;
+  useEffect(() => {
+    ref.current = handler;
+  }, [handler]);
   useEffect(() => hubEvents.on(name, (d) => ref.current(d)), [name]);
 }
 

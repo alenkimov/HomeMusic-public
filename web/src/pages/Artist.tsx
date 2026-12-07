@@ -25,7 +25,7 @@ import { useSession } from '../lib/session';
 import { toggleLike, useLiked, useLikesKnown } from '../lib/stars';
 import { confirmDialog, toast } from '../lib/ui';
 import { startWave } from '../lib/wave';
-import { PlayPair } from './MediaLibrary';
+import { PlayPair } from '../components/PageHero';
 
 function PopularTracks({ tracks }: { tracks: readonly TrackOut[] }) {
   const twoLists = useTrackTable()?.twoLists;

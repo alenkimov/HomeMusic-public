@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../api/client';
 import type { CatalogArtist } from '../api/types';
 import { ArtistMap, ArtistMapPanel, ArtistsViewSwitch, useArtistMap, useArtistsView } from '../components/ArtistMap';
@@ -71,14 +71,13 @@ export function TastePage() {
   const [seeded, setSeeded] = useState(false);
 
   // artists picked earlier come back checked
-  useEffect(() => {
-    if (seeded || !res.data) return;
+  if (!seeded && res.data) {
     setSeeded(true);
     if (res.data.selected.length) {
       setPicked(new Map(res.data.selected.map((a) => [a.ref, a.name])));
       setCenter(res.data.selected[res.data.selected.length - 1]);
     }
-  }, [res.data, seeded]);
+  }
   const map = useArtistMap(center?.ref, view === 'map');
 
   const toggle = (a: { ref: string; name: string }) => {

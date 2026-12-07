@@ -100,14 +100,17 @@ export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Наз
   const f = useSearchField(placeholder);
   const [inLyrics, setInLyrics] = useState<Map<string, string>>(new Map());
   const needle = f.q.trim().toLocaleLowerCase('ru');
+  const searchable = needle.length >= 2 || Array.from(needle).some((ch) => ch.charCodeAt(0) >= 0x2e80);
+  const [lyricsNeedle, setLyricsNeedle] = useState(needle);
+  if (lyricsNeedle !== needle) {
+    setLyricsNeedle(needle);
+    if (!searchable && inLyrics.size) setInLyrics(new Map());
+  }
 
   // inside the lyrics: asked of the Hub, a moment after the typing stops
   useEffect(() => {
     // one letter finds everything; one hieroglyph is a word
-    if (needle.length < 2 && ![...needle].some((ch) => ch.charCodeAt(0) >= 0x2e80)) {
-      setInLyrics(new Map());
-      return;
-    }
+    if (!searchable) return;
     let alive = true;
     const timer = window.setTimeout(() => {
       api.lyricsSearch(needle)
@@ -126,7 +129,7 @@ export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Наз
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [needle]);
+  }, [needle, searchable]);
 
   const found = useMemo<Found[] | null>(() => {
     if (!needle) return null;

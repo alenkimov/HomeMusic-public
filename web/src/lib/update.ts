@@ -91,10 +91,13 @@ function canReload(): boolean {
  * or it would open the old build again. Not waited for long: the network may be gone in between. */
 async function reload(): Promise<void> {
   const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
-  const registration = await sw?.getRegistration().catch(() => undefined);
+  const registration = await sw?.getRegistration().catch((e) => {
+    console.debug('service worker registration lookup failed', e);
+    return undefined;
+  });
   if (sw && registration && newer && (await workerBuild(sw)) !== newer) {
     const taken = new Promise<void>((resolve) => sw.addEventListener('controllerchange', () => resolve(), { once: true }));
-    await Promise.race([registration.update().then(() => taken), new Promise((r) => setTimeout(r, 15_000))]).catch(() => {});
+    await Promise.race([registration.update().then(() => taken), new Promise((r) => setTimeout(r, 15_000))]).catch((e) => console.debug('service worker update failed', e));
   }
   window.location.reload();
 }

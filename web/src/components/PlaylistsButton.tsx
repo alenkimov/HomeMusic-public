@@ -253,7 +253,11 @@ export function BulkPlaylists({ tracks, onClose, onDone }: { tracks: PickedTrack
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
-    (songIds.length ? api.playlistsOfTracks(songIds).catch(() => offlineRows().then((r) => r.map(({ has: _, ...p }) => ({ ...p, count: 0 })))) : api.playlists().then((r) => r.map((p) => ({ ...p, count: 0 }))))
+    (songIds.length ? api.playlistsOfTracks(songIds).catch(() => offlineRows().then((r) => r.map((p) => {
+      const next = { ...p, count: 0 };
+      delete (next as { has?: boolean }).has;
+      return next;
+    }))) : api.playlists().then((r) => r.map((p) => ({ ...p, count: 0 }))))
       .then((r) => alive && setRows(withWaiting(songIds, r, (p, has) => ({ ...p, count: has ? n : 0 }))))
       .catch(() => {
         if (alive) {

@@ -47,7 +47,7 @@ function accept(account: number, entries: RemoteQueueEntry[]) {
   received = true;
   remote = entries;
   publish();
-  void saveManualQueue(account, entries).catch(() => undefined);
+  void saveManualQueue(account, entries).catch((e) => console.debug('manual queue save failed', e));
 }
 
 export async function restoreManualQueue(user: number | null) {
@@ -57,7 +57,10 @@ export async function restoreManualQueue(user: number | null) {
   remote = [];
   publish();
   if (user === null) return;
-  const cached = await loadManualQueue(user).catch(() => undefined);
+  const cached = await loadManualQueue(user).catch((e) => {
+    console.debug('manual queue load failed', e);
+    return undefined;
+  });
   if (cached && user === account && !received) {
     remote = cached;
     publish();

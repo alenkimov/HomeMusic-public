@@ -164,7 +164,11 @@ function Tracks({ userId, model, ranks }: { userId: number; model: TasteModel; r
   const [busy, setBusy] = useState(false);
   const params = { model, filter, sort, q: needle || undefined, limit: PAGE };
   const res = useAsync((s) => insightsApi.tracks(userId, params, s), [userId, model, filter, sort, needle]);
-  useEffect(() => setMore([]), [res.data]);
+  const [moreFor, setMoreFor] = useState(res.data);
+  if (moreFor !== res.data) {
+    setMoreFor(res.data);
+    if (more.length) setMore([]);
+  }
   const rows = [...(res.data?.rows ?? []), ...more];
   const loadMore = async () => {
     setBusy(true);

@@ -25,7 +25,12 @@ const HOLD_MS = 4000; // after the user scrolls the text themselves it stays whe
  * there too, «this track has no lyrics» (out of the way: it is not «hide»; the mic button of the player hides). A
  * text switched off comes back with «Вернуть текст». */
 export function Lyrics({ refId, songId }: { refId: string; songId?: string | null }) {
-  const [data, setShown] = useState<LyricsOut | null>(() => knownLyrics(refId, songId) ?? null);
+  const [shown, setShown] = useState<LyricsOut | null>(() => knownLyrics(refId, songId) ?? null);
+  const [lyricsKey, setLyricsKey] = useState(`${refId}|${songId ?? ''}`);
+  const currentLyricsKey = `${refId}|${songId ?? ''}`;
+  // a text kept on the device is shown at once; the Hub's answer, when it comes, takes its place
+  const remembered = useRememberedLyrics(refId, songId);
+  const data = shown ?? remembered ?? null;
   // the text as it is now is the one every other place shows too (the line over the seek bar)
   const setData = (r: LyricsOut) => {
     setShown(r);
@@ -33,6 +38,12 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   };
   const scrubAt = useScrubAt(); // the seek bar's handle is being dragged: the text goes where it is
   const [loading, setLoading] = useState(() => !knownLyrics(refId, songId));
+  if (lyricsKey !== currentLyricsKey) {
+    setLyricsKey(currentLyricsKey);
+    const have = knownLyrics(refId, songId) ?? null;
+    setShown(have);
+    setLoading(!have);
+  }
   const [picking, setPicking] = useState(false);
   // the translation: asked for when it is on, for this text, in the listener's language (lib/lyrics.ts)
   const prefs = useTranslatePrefs();
@@ -44,7 +55,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   const look = useLyricsLook();
   const [lookOpen, setLookOpen] = useState(false);
   const [holding, setHolding] = useState(false); // the listener is scrolling the text themselves
-  const [, setTick] = useState(0);
+  const [trElapsed, setTrElapsed] = useState(0);
   const position = useListen((s) => s.position);
   const playing = useListen((s) => s.phase === 'playing');
   // where the song is from the first frame: a text opened again (the player hidden and shown) is not drawn at its
@@ -64,11 +75,14 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   };
   useEffect(() => () => window.clearTimeout(holdTimer.current), []);
 
+  const [prevPosition, setPrevPosition] = useState(position);
+  if (prevPosition !== position) {
+    setPrevPosition(position);
+    setMs(position * 1000);
+  }
+
   useEffect(() => {
     let alive = true;
-    const have = knownLyrics(refId, songId) ?? null;
-    setShown(have);
-    setLoading(!have);
     void loadLyrics(refId, songId).then((r) => {
       if (!alive) return;
       setShown(r);
@@ -79,16 +93,9 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     };
   }, [refId, songId]);
 
-  // a text kept on the device is shown at once; the Hub's answer, when it comes, takes its place
-  const remembered = useRememberedLyrics(refId, songId);
-  useEffect(() => {
-    if (remembered) setShown(remembered);
-  }, [remembered]);
-
   // the player reports the position a few times a second: between the reports the clock runs on its own
   useEffect(() => {
     clock.current = { pos: position, at: performance.now() };
-    setMs(position * 1000);
   }, [position]);
   const timed = !!data?.lines?.length;
   const wordy = data?.kind === 'word';
@@ -159,7 +166,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     placed.current = lines;
     box.current.scrollTo({ top: box.current.scrollTop + line.top - frame.top - (frame.height - line.height) / 2,
       behavior: scrubAt === null && !first ? 'smooth' : 'auto' });
-  }, [at, lines]);
+  }, [at, lines, scrubAt]);
 
   const shift = (by: number) => {
     if (!data?.track_id) return;
@@ -167,7 +174,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     setData({ ...data, offset_ms: next });
     window.clearTimeout(saver.current);
     const id = data.track_id;
-    saver.current = window.setTimeout(() => void api.lyricsOffset(id, next).catch(() => undefined), 600);
+    saver.current = window.setTimeout(() => void api.lyricsOffset(id, next).catch((e) => console.warn('lyrics offset save failed', e)), 600);
   };
   const [restoring, setRestoring] = useState(false);
   const restore = async () => {
@@ -185,16 +192,26 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   const variantId = data?.variant_id;
   const textKey = data ? `${data.kind}:${variantId ?? data.source ?? ''}` : '';
   const skipKey = prefs.skip.join(',');
-  useEffect(() => {
+  const trReqKey = `${prefs.on ? '1' : '0'}|${prefs.lang}|${skipKey}|${trackId ?? ''}|${textKey}|${variantId ?? ''}|${forced ?? ''}`;
+  const [prevTrReqKey, setPrevTrReqKey] = useState(trReqKey);
+  if (prevTrReqKey !== trReqKey) {
+    setPrevTrReqKey(trReqKey);
     setTr(null);
     setTrError(null);
-    if (!prefs.on || trackId === null || !textKey || textKey.startsWith('none')) return void setTrSince(null);
+    setTrElapsed(0);
+    setTrSince(null);
+  }
+  useEffect(() => {
+    if (!prefs.on || trackId === null || !textKey || textKey.startsWith('none')) return;
     let alive = true;
     // kept on the device with the track: shown at once, asked of the Hub all the same (it may have been put right)
     const kept = forced === trackId ? undefined
       : keptTranslation(trackId, translationKey(trackId, prefs.lang, skipKey ? skipKey.split(',') : [], variantId));
-    if (kept) setTr(kept);
-    else setTrSince(performance.now());
+    queueMicrotask(() => {
+      if (!alive) return;
+      if (kept) setTr(kept);
+      else setTrSince(performance.now());
+    });
     api.lyricsTranslation(trackId, prefs.lang, skipKey ? skipKey.split(',') : [], forced === trackId, variantId)
       .then((r) => alive && setTr(r))
       .catch((e) => alive && !kept && setTrError(errorMessage(e))) // offline: the kept one stays
@@ -205,7 +222,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   }, [prefs.on, prefs.lang, skipKey, trackId, textKey, variantId, forced]);
   useEffect(() => {
     if (trSince === null) return;
-    const t = window.setInterval(() => setTick((n) => n + 1), 1000);
+    const t = window.setInterval(() => setTrElapsed(Math.round((performance.now() - trSince) / 1000)), 1000);
     return () => window.clearInterval(t);
   }, [trSince]);
   const tl = tr?.status === 'ready' ? tr.lines : null;
@@ -246,7 +263,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
           className={cx('flex items-center gap-1.5 rounded-full px-3 py-1.5 hover:bg-fg/10 hover:text-fg', prefs.on && !trError && 'text-accent', trError && 'text-warn')}
         >
           {trSince !== null && <Spinner size={12} />}
-          {trSince !== null ? `Перевожу… ${Math.round((performance.now() - trSince) / 1000)} с` : trError ? 'Перевод не удался' : prefs.on ? `Перевод: ${prefs.lang.toUpperCase()}` : 'Перевод'}
+          {trSince !== null ? `Перевожу… ${trElapsed} с` : trError ? 'Перевод не удался' : prefs.on ? `Перевод: ${prefs.lang.toUpperCase()}` : 'Перевод'}
         </button>
       )}
       {fixes.size > 0 && (
@@ -539,7 +556,7 @@ function TranslateSheet({ trackId, variantId, prefs, tr, busy, error, original, 
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     let alive = true;
-    api.lyricsTranslators().then((r) => alive && setInfo(r)).catch(() => undefined);
+    api.lyricsTranslators().then((r) => alive && setInfo(r)).catch((e) => console.debug('lyrics translators load failed', e));
     return () => {
       alive = false;
     };

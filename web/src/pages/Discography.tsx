@@ -109,11 +109,12 @@ export function DiscographyPage({ refId }: { refId: string }) {
     : d?.refreshing
       ? <span aria-label="Обновляем дискографию" role="status"><Spinner size={16} /></span>
       : d?.observed_at && <span className="whitespace-nowrap text-xs text-muted">Сохранено {fmtWhen(d.observed_at)}</span>;
+  const { reload, loading: resLoading, error: resError } = res;
   useEffect(() => {
-    if ((!d?.spotify_pending && !d?.refreshing) || res.loading || res.error) return;
-    const timer = window.setTimeout(() => res.reload(true), 8000);
+    if ((!d?.spotify_pending && !d?.refreshing) || resLoading || resError) return;
+    const timer = window.setTimeout(() => reload(true), 8000);
     return () => window.clearTimeout(timer);
-  }, [d, res.loading, res.error, res.reload]);
+  }, [d, resLoading, resError, reload]);
   const back = d ? artistPath(d.artist) : `/artist/${enc(refId)}`;
   const at = (v: View) => `${back}/discography${v === 'tracks' ? '?view=tracks' : ''}`;
   useCanonicalPath(`/artist/${enc(refId)}/discography`, d?.artist.hub_artist_id ? `${back}/discography` : undefined);
@@ -149,8 +150,14 @@ export function DiscographyPage({ refId }: { refId: string }) {
       `${title} ${t.artists?.join(' ') ?? t.artist}`.toLocaleLowerCase('ru').includes(needle))) : null),
     [tracks, needle],
   );
-  useEffect(() => setShown(STEP), [kind, refId, view, sort]);
+  const shownKey = `${kind}|${refId}|${view}|${sort}`;
+  const [prevShownKey, setPrevShownKey] = useState(shownKey);
+  if (prevShownKey !== shownKey) {
+    setPrevShownKey(shownKey);
+    setShown(STEP);
+  }
 
+  const hasNeedle = !!needle;
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = end.current;
@@ -158,7 +165,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
     const io = new IntersectionObserver((xs) => xs.some((x) => x.isIntersecting) && setShown((n) => n + STEP), { rootMargin: '800px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [albums.length, tracks.length, view, !!needle]);
+  }, [albums.length, tracks.length, view, hasNeedle]);
 
   if (!d) return (
     <>

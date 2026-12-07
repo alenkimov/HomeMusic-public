@@ -69,8 +69,12 @@ const count = (n: number) => n.toLocaleString('ru-RU');
  * the rest will take, what it did by itself so far — sent by the worker as it changes (`tidy_progress`). */
 function TidyProgress({ o, onOver }: { o: TidyOverviewOut; onOver: () => void }) {
   const [live, setLive] = useState<TidyProgressOut | null>(o.progress);
+  const [prevProgress, setPrevProgress] = useState(o.progress);
+  if (prevProgress !== o.progress) {
+    setPrevProgress(o.progress);
+    setLive(o.progress);
+  }
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => setLive(o.progress), [o.progress]);
   useInterval(() => setNow(Date.now()), 5_000);
   useHubEvent('tidy_progress', (d) => {
     if ('step' in d && d.step) setLive(d as TidyProgressOut);
@@ -313,13 +317,16 @@ function Proposals({ tab, fix, sure, focus, checked, onChange }: { tab: TidyTab 
   const [offset, setOffset] = useState(0);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState<number | 'sure' | 'more' | null>(null);
-  useEffect(() => {
-    if (!res.data) return;
-    const count = proposalCards(res.data).length;
-    setRows(res.data);
-    setOffset(count);
-    setMore(count === PROPOSALS_PAGE);
-  }, [res.data]);
+  const [prevData, setPrevData] = useState(res.data);
+  if (prevData !== res.data) {
+    setPrevData(res.data);
+    if (res.data) {
+      const count = proposalCards(res.data).length;
+      setRows(res.data);
+      setOffset(count);
+      setMore(count === PROPOSALS_PAGE);
+    }
+  }
   useHubEvent('tidy', (d) => { if (d.kind === 'checked' || d.kind === 'answered') res.reload(true); });
   useWindowEvent(EDITED_EVENT, () => res.reload(true));
 
@@ -485,12 +492,14 @@ function TidyHistory({ applied = false }: { applied?: boolean }) {
   const [busy, setBusy] = useState<number | 'more' | null>(null);
   const tracks = useTrackCards(rows);
   useHubEvent('tidy', () => first.reload(true));
-  useEffect(() => {
+  const [prevFirstData, setPrevFirstData] = useState(first.data);
+  if (prevFirstData !== first.data) {
+    setPrevFirstData(first.data);
     if (first.data) {
       setRows(first.data);
       setMore(first.data.length >= PAGE);
     }
-  }, [first.data]);
+  }
 
   const decide = async (p: TidyProposalOut, what: TidyDecision) => {
     setBusy(p.id);

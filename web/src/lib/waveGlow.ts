@@ -106,7 +106,7 @@ function rgb2hs(r: number, g: number, b: number): { h: number; s: number; v: num
  * almost no color gives null (the defaults stay). */
 function paletteFromPixels(px: ArrayLike<number>): [RGB, RGB, RGB] | null {
   const BINS = 12;
-  const weight = new Array<number>(BINS).fill(0);
+  const weight = Array.from<number>({ length: BINS }).fill(0);
   let total = 0;
   for (let i = 0; i + 3 < px.length; i += 4) {
     if (px[i + 3] < 128) continue;

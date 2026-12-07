@@ -120,8 +120,11 @@ export function ArtistMap({
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
+  const [viewKey, setViewKey] = useState<string | undefined>(undefined);
   const at = useRef(view);
-  at.current = view;
+  useEffect(() => {
+    at.current = view;
+  }, [view]);
   const n = data?.around.length ?? 0;
   const fit = size ? Math.min(1, Math.min(size.w, size.h) / 2 / SEEN) : 1; // a dozen in sight
   const least = size ? Math.min(fit, Math.min(size.w, size.h) / 2 / (radius(Math.max(n, 12)) + 60)) : fit; // everybody in sight
@@ -136,16 +139,21 @@ export function ArtistMap({
   }, []);
   // a new artist in the middle: the map is seen from the middle again
   const center = data?.center.ref;
-  useEffect(() => setView({ x: 0, y: 0, k: fit }), [center, fit]);
+  const targetKey = `${center ?? ''}:${fit}`;
+  if (viewKey !== targetKey) {
+    setViewKey(targetKey);
+    setView({ x: 0, y: 0, k: fit });
+  }
 
   /** zoom to `k`, the point of the window at (px, py) from its middle staying where it is */
   const zoom = (k: number, px = 0, py = 0) => {
-    const v = at.current;
     const to = clamp(k);
-    setView({ k: to, x: px - ((px - v.x) * to) / v.k, y: py - ((py - v.y) * to) / v.k });
+    setView((v) => ({ k: to, x: px - ((px - v.x) * to) / v.k, y: py - ((py - v.y) * to) / v.k }));
   };
   const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
+  useEffect(() => {
+    zoomRef.current = zoom;
+  });
   useEffect(() => {
     const el = box.current;
     if (!el) return;

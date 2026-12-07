@@ -80,7 +80,7 @@ function connect() {
     if (!offer) return;
     outgoing = null;
     update({ sending: false });
-    if (offer.sent) void answer(offer.id, 'cancelled').catch(() => undefined);
+    if (offer.sent) void answer(offer.id, 'cancelled').catch((e) => console.debug('playback offer cancel failed', e));
   };
 
   async function refresh() {
@@ -147,7 +147,7 @@ function connect() {
         });
         offer.sent = true;
         if (outgoing !== offer) {
-          await answer(offer.id, 'cancelled').catch(() => undefined);
+          await answer(offer.id, 'cancelled').catch((e) => console.debug('playback offer cancel failed', e));
           return;
         }
         toast('Подтвердите передачу на другом устройстве', 'info');
@@ -168,7 +168,7 @@ function connect() {
       answered = id;
       update({ incoming: null });
       if (!accept) {
-        void answer(id, 'cancelled').catch(() => undefined);
+        void answer(id, 'cancelled').catch((e) => console.debug('playback offer reject failed', e));
         return;
       }
 

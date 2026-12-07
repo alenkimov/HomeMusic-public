@@ -44,10 +44,16 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
   }, [background, dq, tab]);
 
   // External navigation to /search?q=… (links, tab bar) replaces the query.
-  useEffect(() => {
-    setQ((cur) => (cur.trim() === initialQuery ? cur : initialQuery));
-  }, [initialQuery]);
-  useEffect(() => setTab(initialTab), [initialTab]);
+  const [prevInitialQuery, setPrevInitialQuery] = useState(initialQuery);
+  if (prevInitialQuery !== initialQuery) {
+    setPrevInitialQuery(initialQuery);
+    if (q.trim() !== initialQuery) setQ(initialQuery);
+  }
+  const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
+  if (prevInitialTab !== initialTab) {
+    setPrevInitialTab(initialTab);
+    setTab(initialTab);
+  }
 
   useEffect(() => {
     const focus = () => {
@@ -166,7 +172,7 @@ function PlaylistResults({ q, search }: { q: string; search: SearchRun }) {
 /** «Недавнее» gets a line: a result was opened, or a query asked for. It is a convenience — a line that could not
  * be written is not worth a word to the listener. */
 function remember(item: SearchRecentIn) {
-  void api.rememberSearch(item).catch(() => undefined);
+  void api.rememberSearch(item).catch((e) => console.debug('remember search failed', e));
 }
 
 const RECENT_KIND: Record<SearchRecent['kind'], string> = { query: 'Запрос', track: 'Трек', album: 'Альбом', artist: 'Исполнитель' };
@@ -175,13 +181,14 @@ const RECENT_KIND: Record<SearchRecent['kind'], string> = { query: 'Запрос
  * (a tap searches again). × takes a line out. */
 function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
   const res = useAsync((s) => api.searchHistory(s), []);
+  const { reload } = res;
   const [expanded, setExpanded] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState<string>();
-  useHubEvent('search_history', () => res.reload(true));
-  useHubEvent('reconnect', () => res.reload(true));
+  useHubEvent('search_history', () => reload(true));
+  useHubEvent('reconnect', () => reload(true));
   useEffect(() => {
-    const wake = () => { if (document.visibilityState === 'visible') res.reload(true); };
+    const wake = () => { if (document.visibilityState === 'visible') reload(true); };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('hm:resume', wake);
     window.addEventListener('focus', wake);
@@ -192,7 +199,7 @@ function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
       window.removeEventListener('focus', wake);
       offBack();
     };
-  }, [res.reload]);
+  }, [reload]);
 
   const clear = async () => {
     setClearing(true);
@@ -332,7 +339,9 @@ function useMoreTracks(q: string, first: SearchOut | undefined) {
   const trigger = cur.next !== null && !cur.loading && !cur.failed ? Math.max(0, tracks.length - MORE_AT) : -1;
   const sentinel = useRef<HTMLDivElement>(null);
   const loadRef = useRef(loadMore);
-  loadRef.current = loadMore;
+  useEffect(() => {
+    loadRef.current = loadMore;
+  });
   useEffect(() => {
     const el = sentinel.current;
     if (trigger < 0 || !el || typeof IntersectionObserver === 'undefined') return;

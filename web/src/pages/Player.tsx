@@ -137,7 +137,7 @@ export function PlayerPage() {
     document.addEventListener('fullscreenchange', changed);
     return () => {
       document.removeEventListener('fullscreenchange', changed);
-      if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => undefined);
+      if (document.fullscreenElement) void document.exitFullscreen?.().catch((e) => console.debug('exit fullscreen failed', e));
     };
   }, []);
   useEffect(() => {
@@ -145,15 +145,15 @@ export function PlayerPage() {
     let lock: { release: () => Promise<void> } | null = null;
     let over = false;
     const wake = (navigator as Navigator & { wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
-    void wake?.request('screen').then((l) => (over ? void l.release().catch(() => undefined) : (lock = l)), () => undefined);
+    void wake?.request('screen').then((l) => (over ? void l.release().catch((e) => console.debug('wake lock release failed', e)) : (lock = l)), (e) => console.debug('wake lock request failed', e));
     return () => {
       over = true;
-      void lock?.release().catch(() => undefined);
+      void lock?.release().catch((e) => console.debug('wake lock release failed', e));
     };
   }, [full]);
   const canFull = !!document.documentElement.requestFullscreen;
   const toggleFull = () =>
-    void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => undefined);
+    void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch((e) => console.debug('fullscreen toggle failed', e));
   // a wide screen has one column for the text and the queue: the queue, while open, stands over the text
   const textHidden = wide && queueOpen;
   const textShown = lyrics && !textHidden;
@@ -447,18 +447,18 @@ function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | n
 /** The head of the player: what is playing — «Играет из плейлиста · JAPAN», a link to that list. */
 function PlayingFrom({ context, page }: { context: string; page: string }) {
   const id = context === 'playlist' ? /^\/playlist\/([^/]+)$/.exec(page)?.[1] : undefined;
-  const [name, setName] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ id: string; name: string | null } | null>(null);
   useEffect(() => {
-    setName(null);
     if (!id) return;
     let alive = true;
     api.playlists()
-      .then((all) => alive && setName(all.find((p) => p.id === decodeURIComponent(id))?.name ?? null))
-      .catch(() => undefined);
+      .then((all) => alive && setLoaded({ id, name: all.find((p) => p.id === decodeURIComponent(id))?.name ?? null }))
+      .catch((e) => console.debug('playlist title lookup failed', e));
     return () => {
       alive = false;
     };
   }, [id]);
+  const name = id && loaded?.id === id ? loaded.name : null;
   const title = context === 'playlist' ? name : context === 'liked' ? 'Любимое' : null;
   const to = context === 'liked' ? '/liked' : page;
   if (!title)

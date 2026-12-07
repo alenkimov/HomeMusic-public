@@ -5,7 +5,7 @@ import { Link, enc } from '../lib/router';
 import { menuAtButton, menuPressProps, type MenuAt } from './ContextMenu';
 import { Icon, type IconName } from './Icon';
 import { Cover, IconButton, cx } from './ui';
-import { Hero } from '../pages/MediaLibrary';
+import { Hero } from './PageHero';
 
 /** A playlist the way every view of it draws one — the user's, «Любимое», a list of «Для вас», a Spotify one. As an
  * album names its artists, a playlist names who made it. The views: `PlaylistHero` — the head of its page;

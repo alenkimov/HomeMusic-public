@@ -156,7 +156,7 @@ export async function setWaveReserveSize(size: WaveSize) {
   try {
     // Persist the new limit immediately so a downloader in another tab stops on its next check.
     write(active, { ...read(active.account), size });
-    if (size) void navigator.storage?.persist?.().catch(() => undefined);
+    if (size) void navigator.storage?.persist?.().catch((e) => console.debug('storage persist failed', e));
     await checkCache(active);
     if (scope === active && saved.size) await refreshWaveReserve(true);
   } catch (e) {

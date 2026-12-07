@@ -5,7 +5,7 @@ import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
 import { goBack } from '../lib/router';
 import { filterActive } from '../lib/tags';
-import { playAll } from './catalog';
+import { playAll } from '../lib/playList';
 import { Icon, type IconName } from './Icon';
 import type { ListSearch } from './ListSearch';
 import { TagFilterBody, type ListTags } from './Tags';

@@ -1,17 +1,19 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api, apiSessionSignal } from '../api/client';
-import type { Schemas } from '../api/types';
+export {
+  timeZone,
+  type StatsBy,
+  type StatsImportOut,
+  type StatsItem,
+  type StatsKind,
+  type StatsOut,
+  type StatsPeriod,
+  type StatsTop,
+  type StatsTrackOut,
+} from './statsTypes';
 
 /** «Статистика» (hub `app/stats.py`): what the user listened to. The page (`pages/Stats.tsx`) asks for a period;
  * the numbers of the «Прослушивания» column — every library song's listens in all the time — are kept here. */
-
-export type StatsPeriod = 'week' | 'month' | 'halfyear' | 'year' | 'all';
-export type StatsBy = 'plays' | 'time';
-
-export type StatsItem = Schemas['StatsItem'];
-
-/** One song's listens (the window of the «Прослушивания» column). */
-export type StatsTrackOut = Schemas['StatsTrackOut'];
 
 /** The lists of «Для вас» the Hub makes by a rule every time they are opened. */
 export const AUTO_PLAYLISTS = [
@@ -20,22 +22,6 @@ export const AUTO_PLAYLISTS = [
   { kind: 'top-all', title: 'Топ за всё время', column: 'Прослушивания', icon: 'chart' },
   { kind: 'forgotten', title: 'Давно не слушал', column: 'Прослушивания', icon: 'history' },
 ] as const;
-
-export type StatsTop = Schemas['StatsTop'];
-
-export type StatsKind = 'tracks' | 'artists' | 'genres' | 'albums';
-
-export type StatsOut = Schemas['StatsOut'];
-
-export type StatsImportOut = Schemas['StatsImportOut'];
-
-export const timeZone = (): string => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  } catch {
-    return 'UTC';
-  }
-};
 
 // --- the «Прослушивания» column ----------------------------------------------------------------------------
 

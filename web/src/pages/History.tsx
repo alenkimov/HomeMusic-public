@@ -64,10 +64,15 @@ export function HistoryPage() {
   const playing = useListen((s) => s.track?.ref ?? null);
 
   // a filter or a search starts the list over
-  useEffect(() => {
-    const mine = ++asked.current;
+  const queryKey = `${show}|${dq}`;
+  const [prevQueryKey, setPrevQueryKey] = useState(queryKey);
+  if (prevQueryKey !== queryKey) {
+    setPrevQueryKey(queryKey);
     setData(null);
     setError(null);
+  }
+  useEffect(() => {
+    const mine = ++asked.current;
     api.playsHistory({ offset: 0, limit: PAGE, show, q: dq })
       .then((r) => mine === asked.current && setData(r))
       .catch((e) => mine === asked.current && setError(e instanceof Error ? e.message : 'Не удалось загрузить историю'));

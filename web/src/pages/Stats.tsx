@@ -1,5 +1,5 @@
 import { TrackTitle } from '../components/TrackTitle';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { NdSongOut } from '../api/types';
 import { menuTrackOfOut, playAll } from '../components/catalog';
@@ -42,15 +42,31 @@ const daysWord = (n: number) => `${n} ${plural(n, ['день', 'дня', 'дне
 /** The library's songs the tops name — their covers, albums, artists, ▶ — asked by their ids (not the whole library,
  * thousands of songs, for a few dozen) and kept while the page is open: another period asks only for the new ones. */
 function useSongsOf(ids: readonly (string | null | undefined)[]): Map<string | null | undefined, NdSongOut> {
-  const known = useRef(new Map<string | null | undefined, NdSongOut>());
-  const want = [...new Set(ids.filter((id): id is string => !!id && !known.current.has(id)))].sort();
+  const [known, setKnown] = useState<Map<string | null | undefined, NdSongOut>>(() => new Map());
+  const want = useMemo(
+    () => [...new Set(ids.filter((id): id is string => !!id && !known.has(id)))].sort((a, b) => a.localeCompare(b)),
+    [ids, known],
+  );
   const key = want.join('\n');
-  const res = useAsync((s) => (want.length ? api.ndSongsByIds(want, s) : Promise.resolve([])), [key]);
-  return useMemo(() => {
-    for (const x of res.data ?? []) if (x.nd_song_id) known.current.set(x.nd_song_id, x);
-    return new Map(known.current);
+  useEffect(() => {
+    if (!want.length) return;
+    const ctl = new AbortController();
+    api.ndSongsByIds(want, ctl.signal)
+      .then((list) => {
+        if (ctl.signal.aborted || !list.length) return;
+        setKnown((prev) => {
+          const next = new Map(prev);
+          for (const x of list) if (x.nd_song_id) next.set(x.nd_song_id, x);
+          return next;
+        });
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) console.debug('stats songs lookup failed', e);
+      });
+    return () => ctl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [res.data]);
+  }, [key]);
+  return known;
 }
 
 /** «Статистика»: what was listened to in a period — the sums, the tops, when. Both switches act on the whole page. */

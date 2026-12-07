@@ -25,7 +25,9 @@ export function useCardUpdates(tracks: readonly NdSongOut[] | undefined, apply: 
   const pending = useRef<Set<number>>(new Set());
   const timer = useRef(0);
   const latest = useRef(apply);
-  latest.current = apply;
+  useEffect(() => {
+    latest.current = apply;
+  }, [apply]);
 
   useEffect(() => {
     shown.current = new Set((tracks ?? []).map((t) => t.library_track_id).filter((id): id is number => id != null));

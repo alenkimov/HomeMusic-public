@@ -35,13 +35,13 @@ export async function attachLoudness(a: HTMLAudioElement): Promise<void> {
   connecting = true;
   try {
     const c = ctx ?? new AudioContext();
-    if (c.state !== 'running') await c.resume().catch(() => undefined);
+    if (c.state !== 'running') await c.resume().catch((e) => console.debug('audio context resume failed', e));
     // Still not running (no user gesture yet): connecting would silence the player, so leave it as it is.
     if (c.state !== 'running' || a.paused) {
-      if (!ctx) void c.close().catch(() => undefined);
+      if (!ctx) void c.close().catch((e) => console.debug('audio context close failed', e));
       return;
     }
-    const wake = () => { if (c.state !== 'running') void c.resume().catch(() => undefined); };
+    const wake = () => { if (c.state !== 'running') void c.resume().catch((e) => console.debug('audio context resume failed', e)); };
     if (!analyser) {
       analyser = c.createAnalyser();
       analyser.fftSize = 1024;

@@ -32,9 +32,11 @@ export function WaveGlow({ playing, cover, center = [0.5, 0.5], zoom = 0.9, clas
   const live = useRef({ playing, colors: DEFAULT_COLORS as readonly [RGB, RGB, RGB], center, zoom });
   const state = useRef(new GlowState());
   const [fallback, setFallback] = useState(false);
-  live.current.playing = playing;
-  live.current.center = center;
-  live.current.zoom = zoom;
+  useEffect(() => {
+    live.current.playing = playing;
+    live.current.center = center;
+    live.current.zoom = zoom;
+  }, [playing, center, zoom]);
 
   useEffect(() => {
     live.current.colors = DEFAULT_COLORS;

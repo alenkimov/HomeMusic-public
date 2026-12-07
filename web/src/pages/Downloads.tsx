@@ -34,7 +34,7 @@ function reason(item: DownloadItemOut): string {
   if (!e) return item.status === 'needs_review' ? 'Хаб не уверен в найденном — выберите файл' : 'Не удалось скачать';
   if (/HTTP Error 403/i.test(e)) return 'Источник не отдал файл — обычно проходит при повторе';
   if (/не совпадает с ожидаемой/i.test(e)) return 'Длительность найденного файла не совпала — выберите файл';
-  if (/^Не найдено ни в одном источнике/i.test(e)) return 'Не нашлось ни в одном источнике — нужна своя ссылка';
+  if (e.toLowerCase().startsWith('не найдено ни в одном источнике')) return 'Не нашлось ни в одном источнике — нужна своя ссылка';
   if (/^(Ни один кандидат не подошёл|Файл не подошёл)/i.test(e)) return 'Найденные файлы не подошли — выберите файл или вставьте ссылку';
   if (/все источники недоступны/i.test(e)) return 'Источники не отвечали — повторите позже';
   return e.length > 90 ? `${e.slice(0, 90)}…` : e;
@@ -111,9 +111,7 @@ export function DownloadsPage() {
   // the first look: what needs the user, else what is going on now, else the finished ones
   const loaded = !!res.data && !!overview.data;
   const first: Tab = count('review') ? 'review' : count('now') ? 'now' : 'done';
-  useEffect(() => {
-    if (tab === null && loaded) setTab(first); // kept from then on: the page does not jump as downloads finish
-  }, [tab, loaded, first]);
+  if (tab === null && loaded) setTab(first); // kept from then on: the page does not jump as downloads finish
   const at: Tab = tab ?? first;
   const shown = byTab[at];
   const shownGroups = needle ? [] : groups.filter((g) => g[at] > 0);
@@ -346,13 +344,21 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
   const total = group[tab];
   const want = useRef(GROUP_PAGE);
 
+  const groupReqKey = `${open ? '1' : '0'}|${group.key}|${tab}|${total}`;
+  const [prevGroupReqKey, setPrevGroupReqKey] = useState(groupReqKey);
+  if (prevGroupReqKey !== groupReqKey) {
+    setPrevGroupReqKey(groupReqKey);
+    if (open) setLoading(true);
+  }
+
   useEffect(() => {
     if (!open) return;
     const ctl = new AbortController();
-    setLoading(true);
     api.downloadGroup(group.key, TAB_STATUS[tab], want.current, undefined, ctl.signal)
       .then((list) => setRows(list))
-      .catch(() => undefined)
+      .catch((e) => {
+        if (!ctl.signal.aborted) console.warn('download group load failed', e);
+      })
       .finally(() => !ctl.signal.aborted && setLoading(false));
     return () => ctl.abort();
   }, [open, group.key, tab, total]);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 /** A long list (thousands of tracks) drawn only where it is seen: the rows on screen and `overscan` screens' worth
  * around them; the rest is the room it takes (padding above and below), so the page scrolls, and is put back where
@@ -34,29 +34,29 @@ export function VirtualRows<T>({ items, rowKey, render, estimate = 56, rowHeight
   className?: string;
 }) {
   const list = useRef<HTMLUListElement>(null);
-  const heights = useRef(new Map<string, number>());
-  const [measured, remeasure] = useReducer((n: number) => n + 1, 0);
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
   const keys = useMemo(() => items.map(rowKey), [items, rowKey]);
 
   // where each row begins (px from the list's top); the last entry is the list's height
-  const offsets = useMemo(() => {
+  const { offsets, average } = useMemo(() => {
     const out = new Float64Array(keys.length + 1);
     if (rowHeight) {
       for (let i = 0; i < keys.length; i++) out[i + 1] = out[i] + rowHeight(items[i]);
-      return out;
+      return { offsets: out, average: 0 };
     }
-    const known = heights.current;
     let sum = 0;
     let count = 0;
     for (const k of keys) {
-      const h = known.get(k);
+      const h = heights.get(k);
       if (h !== undefined) { sum += h; count++; }
     }
     const guess = count ? sum / count : lastAverage || estimate;
-    if (count) lastAverage = guess;
-    for (let i = 0; i < keys.length; i++) out[i + 1] = out[i] + (known.get(keys[i]) ?? guess);
-    return out;
-  }, [keys, measured, estimate, items, rowHeight]);
+    for (let i = 0; i < keys.length; i++) out[i + 1] = out[i] + (heights.get(keys[i]) ?? guess);
+    return { offsets: out, average: count ? guess : 0 };
+  }, [keys, heights, estimate, items, rowHeight]);
+  useEffect(() => {
+    if (average > 0) lastAverage = average;
+  }, [average]);
 
   const [range, setRange] = useState<[number, number]>(() => [0, Math.min(items.length, 30)]);
 
@@ -93,27 +93,53 @@ export function VirtualRows<T>({ items, rowKey, render, estimate = 56, rowHeight
   }, [nested, offsets, overscan]);
 
   // each drawn row tells its height; a change of any is counted once a frame
-  const observer = useMemo(() => {
-    if (rowHeight || typeof ResizeObserver === 'undefined') return null;
+  const observerRef = useRef<ResizeObserver | null>(null);
+  const nodesRef = useRef(new Set<HTMLLIElement>());
+  useEffect(() => {
+    if (rowHeight || typeof ResizeObserver === 'undefined') return;
     let frame = 0;
-    return new ResizeObserver((entries) => {
-      let changed = false;
+    const pending = new Map<string, number>();
+    const obs = new ResizeObserver((entries) => {
       for (const e of entries) {
         const key = (e.target as HTMLElement).dataset.rowKey;
         const h = e.borderBoxSize?.[0]?.blockSize ?? (e.target as HTMLElement).offsetHeight;
-        if (key === undefined || !h || heights.current.get(key) === h) continue;
-        heights.current.set(key, h);
-        changed = true;
+        if (key !== undefined && h) pending.set(key, h);
       }
-      if (changed && !frame) frame = requestAnimationFrame(() => { frame = 0; remeasure(); });
+      if (pending.size && !frame) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          const batch = new Map(pending);
+          pending.clear();
+          setHeights((prev) => {
+            let changed = false;
+            for (const [k, h] of batch) {
+              if (prev.get(k) !== h) { changed = true; break; }
+            }
+            if (!changed) return prev;
+            const next = new Map(prev);
+            for (const [k, h] of batch) next.set(k, h);
+            return next;
+          });
+        });
+      }
     });
+    observerRef.current = obs;
+    for (const el of nodesRef.current) obs.observe(el);
+    return () => {
+      cancelAnimationFrame(frame);
+      obs.disconnect();
+      observerRef.current = null;
+    };
   }, [rowHeight]);
-  useEffect(() => () => observer?.disconnect(), [observer]);
   const watch = useCallback((el: HTMLLIElement | null) => {
-    if (!el || !observer) return;
-    observer.observe(el);
-    return () => observer.unobserve(el);
-  }, [observer]);
+    if (!el) return;
+    nodesRef.current.add(el);
+    observerRef.current?.observe(el);
+    return () => {
+      nodesRef.current.delete(el);
+      observerRef.current?.unobserve(el);
+    };
+  }, []);
 
   const n = items.length;
   const start = Math.min(range[0], n);
@@ -121,7 +147,7 @@ export function VirtualRows<T>({ items, rowKey, render, estimate = 56, rowHeight
   const rows: ReactNode[] = [];
   for (let i = start; i < end; i++) {
     rows.push(
-      <li key={keys[i]} data-row-key={keys[i]} ref={observer ? watch : undefined} aria-posinset={i + 1} aria-setsize={n}
+      <li key={keys[i]} data-row-key={keys[i]} ref={rowHeight ? undefined : watch} aria-posinset={i + 1} aria-setsize={n}
         style={rowHeight ? { height: offsets[i + 1] - offsets[i] } : undefined}>
         {render(items[i], i)}
       </li>,

@@ -89,7 +89,7 @@ export function TableHead({ cols, onCols }: { cols: Columns; onCols: (next: Colu
 /** A file as a row of a playlist: its number (a click on it picks the row, a drag from it the rows passed), the
  * cover that plays it in the app's player, its name with everyone credited, what the catalog changes in it, what
  * the file itself is, its length, and the ⋯ of its menu. On a phone the file's own is said in the menu. */
-export function FileRow({ u, r, desktop, cols, inAlbum, number, picture, picked, menu, onMenu, onPick, onRowClick, onDragStart, onDragOver, dragged, onPlay, onChange, onEdit, onAlbum, onFind, onAgain, onRemove }: { u: UploadOut; r: RowState; desktop: boolean; cols: Columns; inAlbum: boolean; number: number | null | false | 0 | undefined; picture: string | null; picked: boolean; menu: boolean; onMenu: (on: boolean) => void; onPick: () => void; /** true: the click was a pick, not the row's own */ onRowClick: (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => boolean; onDragStart: () => void; onDragOver: () => void; dragged: () => boolean; onPlay: () => void; onChange: (patch: Partial<RowState>) => void; onEdit: () => void; onAlbum: () => void; onFind: () => void; onAgain: () => void; onRemove: () => void }) {
+export function FileRow({ u, r, desktop, cols, inAlbum, number, picture, picked, menu, onMenu, onPick, onRowClick, onDragStart, onDragOver, dragged, onPlay, onChange, onEdit, onAlbum, onFind, onAgain, onRemove }: { u: UploadOut; r: RowState; desktop: boolean; cols: Columns; inAlbum: boolean; number: number | null | false | undefined; picture: string | null; picked: boolean; menu: boolean; onMenu: (on: boolean) => void; onPick: () => void; /** true: the click was a pick, not the row's own */ onRowClick: (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => boolean; onDragStart: () => void; onDragOver: () => void; dragged: () => boolean; onPlay: () => void; onChange: (patch: Partial<RowState>) => void; onEdit: () => void; onAlbum: () => void; onFind: () => void; onAgain: () => void; onRemove: () => void }) {
   const m = u.match;
   const has = !!m?.ref;
   const by = usesCatalog(u, r);
@@ -271,11 +271,14 @@ export function FileRow({ u, r, desktop, cols, inAlbum, number, picture, picked,
   }, [onMenu]);
   // the menu hangs under its ⋯ — or over it, where the foot of the window (the player's bar) would cut it
   const [up, setUp] = useState(false);
+  const menuOpen = menu && desktop;
+  const [prevMenuOpen, setPrevMenuOpen] = useState(menuOpen);
+  if (prevMenuOpen !== menuOpen) {
+    setPrevMenuOpen(menuOpen);
+    if (!menuOpen && up) setUp(false);
+  }
   useLayoutEffect(() => {
-    if (!menu || !desktop) {
-      setUp(false);
-      return;
-    }
+    if (!menuOpen) return;
     const el = ref.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -283,7 +286,7 @@ export function FileRow({ u, r, desktop, cols, inAlbum, number, picture, picked,
     const over = document.elementFromPoint(rect.left + rect.width / 2, Math.min(rect.bottom, window.innerHeight) - 4);
     const cut = rect.bottom > window.innerHeight - 8 || (!!over && !el.contains(over));
     if (cut && rect.top - rect.height - 48 > 0) setUp(true);
-  }, [menu, desktop]);
+  }, [menuOpen]);
   useEffect(() => {
     if (!menu || !desktop) return;
     const close = (e: Event) => {

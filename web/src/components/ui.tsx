@@ -324,8 +324,8 @@ export function Cover({
 }) {
   const kept = useKeptImage(src); // a cover kept on the device shows from its file, with the network and without
   src = kept === src ? imageUrl(src) : kept;
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = !!src && failedSrc === src;
   const style = size ? { width: size, height: size } : undefined;
   const shape = round ? 'rounded-full' : 'rounded-md';
   if (!src || failed) {
@@ -343,7 +343,7 @@ export function Cover({
       loading="lazy"
       decoding="async"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
       className={cx('shrink-0 bg-raised object-cover', shape, className)}
       style={style}
     />

@@ -26,7 +26,10 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
     }
     if (!st.kept) {
       // what the browser still gives against what the list takes: said before, not found out by losing files
-      const room = await navigator.storage?.estimate?.().catch(() => undefined);
+      const room = await navigator.storage?.estimate?.().catch((e) => {
+        console.debug('storage estimate failed', e);
+        return undefined;
+      });
       const need = sizeOf(tracks);
       const free = room?.quota != null ? room.quota - (room.usage ?? 0) : null;
       if (free != null && need > free && !(await confirmDialog({

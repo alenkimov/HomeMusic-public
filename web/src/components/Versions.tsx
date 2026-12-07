@@ -101,7 +101,9 @@ function Window({ of }: { of: VersionsOf }) {
     if (changed) window.dispatchEvent(new Event(EDITED_EVENT));
     closeVersions();
   };
-  useEffect(() => () => void (changed && window.dispatchEvent(new Event(EDITED_EVENT))), [changed]);
+  useEffect(() => () => {
+    if (changed) window.dispatchEvent(new Event(EDITED_EVENT));
+  }, [changed]);
   const run = async (what: () => Promise<VersionsOut>, done?: string) => {
     setBusy(true);
     const next = await attempt(what);

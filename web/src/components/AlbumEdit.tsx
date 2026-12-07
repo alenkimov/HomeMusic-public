@@ -132,7 +132,13 @@ function OwnNames({ info, target, onChanged, onSaved, onClose, onArtists }: Vari
   const putRight = async (id: number, was: string) => {
     const name = (drafts[id] ?? was).trim();
     if (!name || name === was) return;
-    if (await run(`name:${id}`, () => api.editAlbumName(target, id, name))) setDrafts(({ [id]: _, ...rest }) => rest);
+    if (await run(`name:${id}`, () => api.editAlbumName(target, id, name))) {
+      setDrafts((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
   };
   const makeMain = async (name: string) => {
     const saved = await run('main', () => api.renameAlbum(target, name, info.album_artist), 'Название изменено у всех');

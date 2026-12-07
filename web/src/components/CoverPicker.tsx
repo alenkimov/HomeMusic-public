@@ -149,24 +149,20 @@ function Variants({ target }: { target: Target }) {
 }
 
 function usePictureUrl(file?: File) {
-  const [src, setSrc] = useState<string>();
-  useEffect(() => {
-    if (!file) {
-      setSrc(undefined);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setSrc(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
+  const src = useMemo(() => (file ? URL.createObjectURL(file) : undefined), [file]);
+  useEffect(() => (src ? () => URL.revokeObjectURL(src) : undefined), [src]);
   return src;
 }
 
 function useSearchCovers(queries: string[], album: boolean) {
   const [results, setResults] = useState<Results>({ items: [], completed: 0, total: queries.length, incomplete: false });
+  const [prevKey, setPrevKey] = useState<{ queries: string[]; album: boolean }>({ queries, album });
+  if (prevKey.queries !== queries || prevKey.album !== album) {
+    setPrevKey({ queries, album });
+    setResults({ items: [], completed: 0, total: queries.length, incomplete: false });
+  }
   useEffect(() => {
     const ctl = new AbortController();
-    setResults({ items: [], completed: 0, total: queries.length, incomplete: false });
     const collect = async () => {
       const found = new Map<string, CoverOption>();
       let incomplete = false;
@@ -190,10 +186,9 @@ function useSearchCovers(queries: string[], album: boolean) {
 
 function Option({ option, selected, onSelect }: { option: CoverOption; selected: boolean; onSelect: (p: Picture) => void }) {
   const card = useRef<HTMLButtonElement>(null);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
   useEffect(() => {
     if (visible || !card.current) return;
-    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
     const io = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) { setVisible(true); io.disconnect(); }
     }, { rootMargin: '120px' });

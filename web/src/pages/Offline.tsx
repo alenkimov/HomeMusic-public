@@ -29,7 +29,7 @@ export function OfflinePage() {
   const online = useHubReachable();
   const [room, setRoom] = useState<{ usage?: number; quota?: number } | null>(null);
   useEffect(() => {
-    void navigator.storage?.estimate?.().then(setRoom).catch(() => undefined);
+    void navigator.storage?.estimate?.().then(setRoom).catch((e) => console.debug('storage estimate failed', e));
   }, [kept.bytes, reserve.bytes, heard.bytes]);
 
   const toggleLiked = async () => {

@@ -11,12 +11,12 @@
   "py.domain_imports_api": 0,
   "py.router_queries": 0,
   "big.excess_lines": 0,
-  "ts.suppressions": 13,
+  "ts.suppressions": 12,
   "ts.any": 5,
-  "ts.empty_catch": 41,
+  "ts.empty_catch": 0,
   "hub.ruff": 166,
   "hub.ty": 1405,
   "embedder.ruff": 0,
   "embedder.ty": 15,
-  "web.oxlint": 130
+  "web.oxlint": 0
 }

@@ -269,6 +269,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   }, []);
   useBackDismiss(true, close);
   useEffect(() => {
+    const reqs = requests.current;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('keydown', onKey);
     const old = document.body.style.overflow;
@@ -276,8 +277,8 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
     document.body.style.overflow = 'hidden';
     closeButton.current?.focus();
     return () => {
-      for (const { controller } of requests.current.values()) controller.abort();
-      requests.current.clear();
+      for (const { controller } of reqs.values()) controller.abort();
+      reqs.clear();
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = old;
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../api/client';
 import type { TidyLevel, TidyTrustOut } from '../api/types';
 import { ErrorState, PageHeader, Segmented, SkeletonRows } from '../components/ui';
@@ -27,12 +27,12 @@ const ABOUT: Record<string, string> = {
  * трогать»). An admin changes it; the others see it. */
 export function TidyTrustPage() {
   const res = useAsync((s) => api.tidyTrust(s), []);
-  const [trust, setTrust] = useState<TidyTrustOut | null>(null);
-  useEffect(() => { if (res.data) setTrust(res.data); }, [res.data]);
+  const [saved, setSaved] = useState<TidyTrustOut | null>(null);
+  const trust = saved ?? res.data ?? null;
 
   const save = async (levels: Record<string, TidyLevel>) => {
     const next = await attempt(() => api.tidySetTrust({ levels }));
-    if (next) setTrust(next);
+    if (next) setSaved(next);
   };
   const levelsOf = (t: TidyTrustOut) => Object.fromEntries(t.areas.map((a) => [a.id, a.level]));
 

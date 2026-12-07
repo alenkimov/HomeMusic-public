@@ -46,7 +46,7 @@ export function report(text: string) {
       keepalive: true,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: text.slice(0, 500), page: window.location.hash.slice(0, 200) }),
-    }).catch(() => undefined);
+    }).catch((e) => console.debug('client error report failed', e));
   } catch {
     /* no network, no matter */
   }
@@ -75,7 +75,7 @@ export function dismissToast(id: number) {
 export const toastError = (e: unknown) => { if (!isAbort(e)) toast(errorMessage(e), 'error'); };
 
 export function useToasts() {
-  return useSyncExternalStore(toastStore.subscribe, toastStore.get, toastStore.get);
+  return useSyncExternalStore((cb) => toastStore.subscribe(cb), () => toastStore.get(), () => toastStore.get());
 }
 
 // --- confirm dialog ---------------------------------------------------------------------------
@@ -126,7 +126,7 @@ export function confirmDialog(opts: {
 }
 
 export function useDialog() {
-  return useSyncExternalStore(dialogStore.subscribe, dialogStore.get, dialogStore.get);
+  return useSyncExternalStore((cb) => dialogStore.subscribe(cb), () => dialogStore.get(), () => dialogStore.get());
 }
 
 /** Run an action, toast its error, return undefined on failure. */

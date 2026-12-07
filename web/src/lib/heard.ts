@@ -130,7 +130,7 @@ export function noteHeard(ref: string, alias: string, like: LikeTarget, songId: 
     if (h && heardPlays(ref, file, audioRef)) {
       const next = { ...h, at: Date.now(), like, songId: songId ?? h.songId };
       put(next);
-      void tx('readwrite', (s) => s.put(next)).catch(() => undefined);
+      void tx('readwrite', (s) => s.put(next)).catch((e) => console.debug('heard store write failed', e));
       return;
     }
     if (isKeptRef(ref) || isKeptRef(alias) || queue.some((q) => q.ref === ref)) return;
@@ -177,7 +177,7 @@ async function fetchOne(ref: string, alias: string, like: LikeTarget, songId: st
   put(h);
   if (before && before !== ref) await drop(before);
   // the browser is asked not to clear this site's storage when the device runs short
-  void navigator.storage?.persist?.().catch(() => undefined);
+  void navigator.storage?.persist?.().catch((e) => console.debug('storage persist failed', e));
   emit();
   await evict();
 }
