@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from app import checks
 from app.config import Settings, get_settings
-from app.errors import ExternalError
+from app.errors import EXTERNAL_ERRORS, ExternalError
 from app.outbound import RoutingTransport
 
 log = logging.getLogger(__name__)
@@ -223,7 +223,7 @@ class LLMClient:
             got = await self._request(**kwargs)
         except _ModeUnsupported:
             raise
-        except Exception as e:
+        except (openai.OpenAIError, *EXTERNAL_ERRORS, ValueError) as e:
             checks.note("llm.api", False, checks.error_words(e), int((time.monotonic() - t0) * 1000))
             raise
         checks.note("llm.api", True, self.model, int((time.monotonic() - t0) * 1000))

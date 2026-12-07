@@ -25,11 +25,13 @@ from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import integrations, listenbrainz
-from app.catalog.models import CatalogTrack, split_ref
+from app.catalog.models import CatalogNotFound, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.jobs.queue import enqueue, handler, notify
 from app.library.owned import annotate_tracks
@@ -84,7 +86,7 @@ async def fans_of(artist_ref: str | None) -> int | None:
         return None
     try:
         return (await svc.deezer.get_artist(id_)).nb_fans
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
         log.info("discover: artist %s not read: %r", artist_ref, e)
         return None
 
@@ -244,7 +246,7 @@ async def build_for(user_id: int, now: datetime | None = None) -> DiscoveryIssue
     # the issue's tracks are downloaded and kept as a playlist, the way «Микс дня» is (`app/for_you.py`)
     try:
         await save_weekly(user_id, picked, issue_id=issue_id, description=f"Неделя с {week:%d.%m.%Y}")
-    except Exception:
+    except (SQLAlchemyError, *EXTERNAL_ERRORS):
         log.exception("discover: the issue of user %s was not made a playlist", user_id)
     bus.publish(user_id, "library", {"kind": "discoveries", "issue_id": issue.id})
     log.info("discover: issue of %s for user %s: %s tracks in %s s", week, user_id, len(tracks), stats["build_seconds"])
@@ -333,7 +335,7 @@ async def _keep_issues() -> None:
     for user_id in users:
         try:
             await ensure_playlist(user_id)
-        except Exception:
+        except (SQLAlchemyError, *EXTERNAL_ERRORS):
             log.exception("discoveries: the issue of user %s was not made a playlist", user_id)
 
 

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import auth
 from app.catalog.models import split_ref
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.favorites import (
     GRACE,
@@ -195,7 +196,7 @@ async def deliver_pending(s: AsyncSession) -> None:
             if omitted:
                 checked = await _checked_stars(nd, (("track", nd_id) for nd_id in omitted))
                 listed.update(nd_id for (_, nd_id), starred in checked.items() if starred)
-        except Exception as e:  # the next scan, or the next look at Navidrome's stars, delivers them
+        except EXTERNAL_ERRORS as e:  # the next scan, or the next look at Navidrome's stars, delivers them
             log.warning("♥ of user %s not delivered to Navidrome: %r", user_id, e)
             continue
         finally:

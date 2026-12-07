@@ -23,9 +23,11 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from yt_dlp.version import __version__ as ytdlp_version
 
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.library.navidrome import admin_client
 
 log = logging.getLogger(__name__)
@@ -132,7 +134,7 @@ async def components() -> list[dict[str, str | None]]:
         async with admin_client() as nd:
             body = await nd.call("ping")
         navidrome = body.get("serverVersion") or body.get("version")
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         log.info("version: Navidrome not asked: %r", e)
     out.append({"name": "Navidrome", "version": navidrome})
 
@@ -140,7 +142,7 @@ async def components() -> list[dict[str, str | None]]:
     try:
         async with session_scope() as s:
             postgres = (await s.execute(text("SHOW server_version"))).scalar()
-    except Exception as e:
+    except (SQLAlchemyError, OSError) as e:
         log.info("version: PostgreSQL not asked: %r", e)
     out.append({"name": "PostgreSQL", "version": postgres})
 

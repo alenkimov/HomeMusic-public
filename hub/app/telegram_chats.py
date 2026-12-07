@@ -17,12 +17,14 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app import favorites, favorites_liked, playback_queue, telegram
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.models.accounts import User
 from app.models.base import utcnow
@@ -263,7 +265,7 @@ async def _answer_track_button(shared: telegram.SharedBot, bot: Bot, query: Call
     try:
         async with session_scope() as s:
             user_id, text = await _track_action(s, shared, query)
-    except Exception as exc:
+    except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as exc:
         log.warning("telegram: track button failed: %s", type(exc).__name__)
         target = "очередь" if enqueue_track else "Любимое"
         text = f"Не удалось добавить в {target}. Попробуйте ещё раз"

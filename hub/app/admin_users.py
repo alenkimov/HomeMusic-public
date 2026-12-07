@@ -13,6 +13,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import user_navidrome
+from app.errors import EXTERNAL_ERRORS
 from app.library.navidrome import NavidromeAdmin
 from app.models.accounts import AiUsage, Invite, User
 from app.models.base import utcnow
@@ -45,7 +46,7 @@ async def nd_users() -> list[dict]:
     try:
         async with NavidromeAdmin() as nd:
             return await asyncio.wait_for(nd.list_users(), timeout=ND_TIMEOUT_S)
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         log.warning("navidrome user list failed: %s", e)
         return []
 
@@ -57,7 +58,7 @@ async def nd_counts(user: User) -> tuple[int | None, int | None]:
         starred, playlists = await asyncio.wait_for(asyncio.gather(nd.get_starred2(), nd.get_playlists()),
                                                     timeout=ND_TIMEOUT_S)
         return len(starred.get("song") or []), len(playlists)
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         log.warning("navidrome counts for %s failed: %s", user.nd_username, e)
         return None, None
     finally:

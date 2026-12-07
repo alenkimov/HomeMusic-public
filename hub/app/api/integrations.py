@@ -22,6 +22,7 @@ from app.catalog.spotify import resource
 from app.catalog.yandex import yandex_client
 from app.catalog.ym import YandexError
 from app.db import get_session
+from app.errors import EXTERNAL_ERRORS
 from app.imports.sources import yandex
 from app.imports.sources.base import AuthPending, SourceError
 from app.mixes.sources import SourceDown, _lastfm
@@ -226,7 +227,7 @@ async def poll_auth(body: TicketIn, user: User = Depends(current_user),
         subject, name, plan = await _yandex_identity(token)
     except AuthPending as error:
         pending = error
-    except Exception:
+    except (*EXTERNAL_ERRORS, RuntimeError, ValueError, KeyError):
         if current := await integrations.pending_result(s, row.digest):
             current.stage, current.payload = "failed", {}
         return AuthStageOut(stage="failed")
@@ -254,7 +255,7 @@ async def _finish_spotify(s: AsyncSession, state: str, code: str, owner_id: int 
     try:
         if code:
             identity = await spotify_session.exchange(code, security.decrypt(row.payload["verifier"]))
-    except Exception as error:
+    except (*EXTERNAL_ERRORS, RuntimeError, ValueError, KeyError) as error:
         log.info("Spotify sign-in failed (%s)", type(error).__name__)
     if (current := await integrations.pending_result(s, row.digest)) is None:
         raise HTTPException(404, "Ссылка для подключения истекла")
@@ -359,7 +360,7 @@ async def check_connection(connection_id: int, body: CheckIn, user: User = Depen
             result["playlist_error"] = "Не удалось прочитать этот плейлист"
         else:
             row.state = "unavailable"
-    except Exception:
+    except (*EXTERNAL_ERRORS, RuntimeError, ValueError, KeyError):
         row.state = "unavailable"
     row.checked_at = utcnow()
     return ConnectionCheckOut(connection=_out(row, user), **result)

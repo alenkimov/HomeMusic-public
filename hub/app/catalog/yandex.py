@@ -14,6 +14,7 @@ from typing import Any
 from app.catalog.cache import cached
 from app.catalog.ym import YandexMusic
 from app.config import get_settings
+from app.errors import EXTERNAL_ERRORS
 from app.matching.normalize import has_cyrillic, is_russian_query
 from app.matching.russian import russian_artist
 from app.matching.score import score
@@ -118,7 +119,7 @@ async def original_names(q: TrackQuery) -> dict[str, Any] | None:
         for text in queries:
             try:
                 rows = await _search_tracks(text)
-            except Exception as e:  # network/API trouble: not cached, the download keeps the catalog names
+            except (*EXTERNAL_ERRORS, ValueError) as e:  # network/API trouble: not cached, the download keeps the catalog names
                 log.warning("yandex search failed for %s: %r", text, e)
                 return None
             scored = [(score(artist, title, r["artist"], r["title"], query_duration=duration_s,

@@ -21,9 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import timings
 from app.catalog import artist_page, lookup, profiles, registry, release_matches
-from app.catalog.models import CatalogAlbum, CatalogTrack, split_ref
+from app.catalog.models import CatalogAlbum, CatalogNotFound, CatalogTrack, split_ref
 from app.catalog.schemas import TrackOut
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.favorites import snapshot
 from app.library import artists
@@ -79,7 +80,7 @@ async def _tracks(refs: list[str]) -> dict[str, list[dict[str, Any]]]:
         async with gate:
             try:
                 out[ref] = [t.model_dump(mode="json") for t in await tracks_of(ref)]
-            except Exception as e:
+            except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
                 log.info("releases: no tracks of %s: %r", ref, e)
 
     await asyncio.gather(*(one(r) for r in refs))
@@ -136,7 +137,7 @@ async def _make_follows(s: AsyncSession, user_id: int) -> list[Follow]:
         if ref is None and name:
             try:
                 ref = await build.artist_by_name(name)
-            except Exception as e:  # the catalog is away: this artist waits for the next look
+            except (CatalogNotFound, *EXTERNAL_ERRORS) as e:  # the catalog is away: this artist waits for the next look
                 log.info("releases: artist %r not found in the catalog: %r", name, e)
         if ref:
             out.setdefault(ref, Follow(ref=ref, name=name, like_ref=st.ref, nd_id=st.nd_id, since=st.since))
@@ -197,12 +198,12 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
                 continue
             try:
                 found[ref] = await albums_of(ref, artists[ref])
-            except Exception as e:
+            except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
                 log.info("releases: %s not read: %r", ref, e)
                 continue
             try:
                 pictures[ref] = await picture_of(ref)
-            except Exception as e:  # the photo it had stays
+            except (CatalogNotFound, *EXTERNAL_ERRORS) as e:  # the photo it had stays
                 log.info("releases: no photo of %s: %r", ref, e)
             if ref in unlinked and unlinked[ref] not in found_profiles and svc.spotify is not None:
                 try:
@@ -214,7 +215,7 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
                         artists[sp] = artists[ref]
                         found[sp] = profile.albums
                         pictures[sp] = profile.artist.picture_small_url or profile.artist.picture_url
-                except Exception as error:
+                except (CatalogNotFound, *EXTERNAL_ERRORS) as error:
                     log.info("releases: Spotify profile for %s unavailable: %r", ref, error)
         if not found:
             return 0

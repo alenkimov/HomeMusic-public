@@ -26,6 +26,7 @@ from app.catalog.models import (
 )
 from app.catalog.yandex import yandex_client, yandex_track_row
 from app.catalog.ym import YandexError
+from app.errors import EXTERNAL_ERRORS
 from app.integrations import shared_search_credential
 from app.library.artists import key
 
@@ -150,13 +151,13 @@ class YandexCatalog:
         async def search() -> dict:
             try:
                 return await self._call(read)
-            except Exception:
+            except (CatalogNotFound, *EXTERNAL_ERRORS, ValueError):
                 token = await shared_search_credential("yandex")
                 if not token:
                     raise
                 try:
                     return await self._call(lambda: read(token))
-                except Exception:
+                except (CatalogNotFound, *EXTERNAL_ERRORS, ValueError):
                     raise RuntimeError("Yandex catalogue search unavailable") from None
 
         return SearchResults.model_validate(await cached(f"ym:search:{q.lower()}", SEARCH_TTL_S, search))

@@ -240,7 +240,8 @@ async def test_artist_progress_reports_each_catalog(env, monkeypatch):
             return ArtistPage(artist=CatalogArtist(ref=f"sp:{id_}", source="sp", id=id_, name="Кино"))
 
     async def unavailable(_id):
-        raise RuntimeError("offline")
+        from app.catalog.deezer import DeezerError
+        raise DeezerError("offline")
 
     async with session_scope() as s:
         holder = Artist(name="Кино")

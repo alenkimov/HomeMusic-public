@@ -11,10 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import links
 from app.auth import current_user
-from app.catalog.models import split_ref
+from app.catalog.models import CatalogNotFound, split_ref
 from app.catalog.spotify import ID as SPOTIFY_ID
 from app.catalog.spotify import expand
 from app.db import get_session, session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.lyrics.service import track_of
 from app.models.accounts import User
 from app.models.library import Track
@@ -97,7 +98,7 @@ async def spotify_track(nd_song_id: str | None = None, ref: str | None = None, u
     if id_ and svc.spotify is not None:
         try:
             return SpotifyPlaysOut(spotify_plays=(await svc.spotify.track(id_)).spotify_plays, spotify_id=id_)
-        except Exception as error:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
             log.info("Spotify track %s plays unavailable: %r", id_, error)
     return SpotifyPlaysOut(spotify_plays=None, spotify_id=id_)
 
@@ -123,7 +124,7 @@ async def track_audience(body: AudienceIn, user: User = Depends(current_user)):
         try:
             async with _audience_gate, asyncio.timeout(14):
                 return AudienceOut(spotify_plays=await _spotify_audience(track))
-        except Exception as error:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
             log.debug("Spotify plays of %s unavailable: %r", track.ref, error)
             return AudienceOut()
 
@@ -142,7 +143,7 @@ async def open_link(dz: str | None = Query(None, pattern=r"^\d{1,20}$"), isrc: s
     if url:
         try:
             resource = await expand(url)
-        except Exception as error:
+        except (*EXTERNAL_ERRORS, ValueError) as error:
             log.info("Spotify link couldn't be expanded: %r", error)
             resource = None
         if not resource:
@@ -168,7 +169,7 @@ async def open_link(dz: str | None = Query(None, pattern=r"^\d{1,20}$"), isrc: s
             found = await svc.deezer.get_track(dz)
         elif isrc and svc.deezer is not None:
             found = await svc.deezer.get_track_by_isrc(isrc)
-    except Exception as e:  # the catalog is away or has no such track: the names are still there
+    except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:  # the catalog is away or has no such track: the names are still there
         log.info("open link: catalog track %s not read: %r", dz or isrc, e)
     if found is not None:
         return OpenOut(ref=found.ref, album_ref=found.album_ref, title=found.title, artist=found.artist,

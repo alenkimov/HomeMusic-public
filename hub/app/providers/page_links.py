@@ -6,6 +6,7 @@ import re
 
 from fastapi import HTTPException
 
+from app.errors import EXTERNAL_ERRORS
 from app.providers.base import Candidate, TrackQuery
 from app.services import svc
 
@@ -38,7 +39,7 @@ async def candidate_from_url(url: str, q: TrackQuery) -> Candidate:
         enriched = await provider.enrich(cand)
     except HTTPException:
         raise
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError, RuntimeError) as e:
         raise HTTPException(502, f"Не удалось открыть ссылку: {e}") from e
     if cand.provider not in ("ytdlp", "soundcloud") and not enriched.download_url:
         raise HTTPException(400, "На странице не нашлась ссылка на файл")

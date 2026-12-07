@@ -11,10 +11,9 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-import respx
 from sqlalchemy import select
 
-from tests.support import app_client, filed_track
+from tests.support import app_client, filed_track, offline_respx
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
 
@@ -54,7 +53,7 @@ async def env(hub_env):
 
     app = create_app()
     async with app.router.lifespan_context(app):
-        with respx.mock(assert_all_called=False) as mock:
+        with offline_respx() as mock:
             mock.route(host="navidrome.test").mock(side_effect=nd_handler)
             async with app_client(app) as client:
                 await add_track("Кино", "Группа крови", "ndK", ref="dz:100")

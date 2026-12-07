@@ -20,6 +20,7 @@ from app.api.schemas.medialib import LikedArtistOut, NdAlbumOut, NdArtistOut, Nd
 from app.auth import current_user, user_navidrome
 from app.catalog import registry as releases
 from app.db import get_session, session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.favorites import parse_time, snapshot
 from app.favorites_liked import project_liked
 from app.library import artists as artist_names
@@ -211,7 +212,7 @@ async def _in_catalog(name: str) -> str | None:
             continue
         try:
             found = await catalog.search(name, kinds=("artist",), limit=5)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
             log.info("library artist %r not looked up in the catalog: %r", name, e)
             continue
         matches = {x.ref for x in found.artists if artist_names.key(x.name) == want}
@@ -248,7 +249,7 @@ async def songs_by_ids(body: SongIdsIn, user: User = Depends(current_user),
         if any(i not in index for i in ids) and time.monotonic() - library_songs.loaded_at() > 5:
             library_songs.forget()
             index = await library_songs.index()
-    except Exception as e:  # Navidrome away
+    except EXTERNAL_ERRORS as e:  # Navidrome away
         raise HTTPException(502, "Медиатека не отвечает") from e
     return await cards.of_songs(s, [index[i] for i in ids if i in index])
 

@@ -24,7 +24,7 @@ from sqlalchemy import select
 
 from app import checks, integrations, stats
 from app.db import session_scope
-from app.errors import ExternalError
+from app.errors import EXTERNAL_ERRORS, ExternalError
 from app.mixes.sources import Hit
 from app.models.base import utcnow
 from app.models.integrations import IntegrationConnection, ListenBrainzSync
@@ -52,7 +52,7 @@ async def _call(method: str, path: str, token: str | None = None, **kw: Any) -> 
         got = await _request(method, path, token, **kw)
     except Refused:
         raise
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError) as e:
         checks.note("listenbrainz.api", False, checks.error_words(e), int((time.monotonic() - t0) * 1000))
         raise
     checks.note("listenbrainz.api", True, None, int((time.monotonic() - t0) * 1000))

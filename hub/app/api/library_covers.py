@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
@@ -48,7 +49,7 @@ async def save_album_cover(s: AsyncSession, user: User, a: Album, data: bytes,
                            source: dict[str, str] | None = None) -> LibAlbumOut:
     try:
         await edits.set_album_cover(s, user, a, data, source or {"source": "upload"})
-    except Exception as e:
+    except (ValueError, OSError, Image.DecompressionBombError) as e:
         raise HTTPException(400, f"Не удалось прочитать картинку: {e}") from e
     await _after_edit(s, user, a.id)
     return await album_out(s, a, user, with_tracks=True)
@@ -94,7 +95,7 @@ async def put_track_cover(track_id: int, file: UploadFile = File(...), source: s
     data = await read_cover_upload(file)
     try:
         await edits.set_track_cover(s, user, t, data, _how(source))
-    except Exception as e:
+    except (ValueError, OSError, Image.DecompressionBombError) as e:
         raise HTTPException(400, f"Не удалось прочитать картинку: {e}") from e
     await _after_edit(s, user, t.album_id)
     return await edits.info(s, t)

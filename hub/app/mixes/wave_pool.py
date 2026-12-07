@@ -7,7 +7,10 @@ import logging
 import time
 from collections.abc import Callable
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.config import get_settings
+from app.errors import EXTERNAL_ERRORS
 from app.mixes import build, candidates, embedder
 from app.mixes.taste import Profile
 from app.mixes.taste_math import V2Profile
@@ -115,7 +118,7 @@ async def _late(sid: str, rt: Runtime, task: asyncio.Task) -> None:
     except asyncio.CancelledError:
         task.cancel()
         raise
-    except Exception:
+    except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError):
         log.exception("wave %s: a late source failed", sid)
 
 
@@ -149,7 +152,7 @@ def _refill(sid: str, rt: Runtime) -> None:
             async with rt.lock:
                 await absorb(rt, results)
                 await (rt.save or _save)(sid, rt)
-        except Exception:
+        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError):
             log.exception("wave %s: refill failed", sid)
         finally:
             rt.refilling = False

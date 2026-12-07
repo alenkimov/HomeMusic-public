@@ -32,12 +32,14 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import activity, relay
 from app.catalog.artist_page import assemble_artist
 from app.catalog.asking import SourceTimer
-from app.catalog.models import numeric_id
+from app.catalog.models import CatalogNotFound, numeric_id
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.library import artists
 from app.models.base import utcnow
@@ -193,13 +195,13 @@ async def loop() -> None:
                     if await _wanted(ref, FRESH_S):
                         await refresh(ref)
                         await asyncio.sleep(HOT_GAP_S)
-                except Exception as e:
+                except (CatalogNotFound, *EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:
                     log.info("artist page %s not put together: %r", ref, e)
                 continue
             if (not backlog or time.monotonic() - read_at > CANDIDATES_EVERY_S) and time.monotonic() - read_at > 60:
                 try:
                     backlog = deque(await _candidates())
-                except Exception as e:
+                except (SQLAlchemyError, OSError) as e:
                     log.warning("artist pages: the library's artists not read: %r", e)
                 read_at = time.monotonic()
             if not backlog:
@@ -210,7 +212,7 @@ async def loop() -> None:
                 continue
             try:
                 failed = await refresh(str(artist_id))
-            except Exception as e:
+            except (CatalogNotFound, *EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:
                 log.info("artist page %s not put together: %r", artist_id, e)
                 failed = {"?"}
             if failed:

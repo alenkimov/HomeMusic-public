@@ -24,9 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import covers
 from app.catalog import release_matches
-from app.catalog.models import CatalogAlbum
+from app.catalog.models import CatalogAlbum, CatalogNotFound
 from app.catalog.release_matches import pixels, same_picture
 from app.config import get_settings
+from app.errors import EXTERNAL_ERRORS
 from app.library.artwork import cover_info
 from app.models.base import utcnow
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
@@ -120,7 +121,7 @@ async def _fetch(url: str | None) -> bytes | None:
         return None
     try:
         return await covers.fetch_cover(url)
-    except Exception as e:  # a catalog away: looked for again next time
+    except EXTERNAL_ERRORS as e:  # a catalog away: looked for again next time
         log.info("covers: %s not got: %r", url, e)
         return None
 
@@ -165,7 +166,7 @@ async def gather_track(s: AsyncSession, track: Track, own: bytes | None) -> None
     for ref in sorted(refs):
         try:
             c = await svc.track(ref)
-        except Exception as e:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
             log.info("covers: %s of track %s not got: %r", ref, track.id, e)
             continue
         if data := await _fetch(c.cover_url):

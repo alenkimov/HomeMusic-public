@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import playlists
 from app.auth import user_navidrome
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.jobs.queue import enqueue, handler, notify
 from app.library import presence
@@ -168,7 +169,7 @@ async def drop_mirror(user: User, nd_playlist_id: str | None) -> None:
     nd = user_navidrome(user)
     try:
         await nd.delete_playlist(nd_playlist_id)
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         log.info("mirror %s not deleted: %r", nd_playlist_id, e)
     finally:
         await nd.aclose()
@@ -203,7 +204,7 @@ async def _changed(s: AsyncSession) -> list[int]:
         nd = user_navidrome(user)
         try:
             there = {x["id"]: str(x.get("changed") or "") for x in await nd.get_playlists() if x.get("id")}
-        except Exception as e:  # Navidrome away: every mirror is read, as before
+        except EXTERNAL_ERRORS as e:  # Navidrome away: every mirror is read, as before
             log.info("mirror: playlists of user %s not listed: %r", user_id, e)
             out += [r.id for r in mine]
             continue

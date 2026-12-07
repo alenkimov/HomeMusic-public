@@ -32,12 +32,13 @@ from app.catalog.models import (
     ArtistPage,
     CatalogAlbum,
     CatalogArtist,
+    CatalogNotFound,
     CatalogTrack,
     numeric_id,
 )
 from app.catalog.schemas import ArtistPageOut, ArtistSourceOut
 from app.catalog.yandex import split_suffix
-from app.errors import http_error
+from app.errors import EXTERNAL_ERRORS, http_error
 from app.jobs.queue import notify
 from app.library import artists, looks, versions
 from app.library.artists import fold
@@ -58,7 +59,7 @@ async def get_artist_page(ref: str) -> ArtistPage:
     src, id_ = ref_parts(ref)
     try:
         return await svc.artist_page(f"{src}:{id_}")
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
         raise http_error(e, src, "Исполнитель не найден") from e
 
 
@@ -74,7 +75,7 @@ async def _tie_yandex(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
         if found is None or await artists.by_ref(s, found.ref) is not None:
             return
         theirs = await tracked(progress, "ym", svc.yandex.get_artist(found.id))
-    except Exception as e:  # Yandex is away: the page is the other catalogs' for now
+    except (CatalogNotFound, *EXTERNAL_ERRORS) as e:  # Yandex is away: the page is the other catalogs' for now
         log.info("artist %s: Yandex not asked: %r", page.artist.ref, e)
         return
     def names(p: ArtistPage) -> set[str]:  # without what is written after a name («… (prod. by …)»)
@@ -103,7 +104,7 @@ async def spotify_profile(page: ArtistPage, progress: SourceProgress | None = No
             candidates = [a for a in matches.artists if fold(a.name) == fold(page.artist.name)][:3]
             found = await asyncio.gather(*(tracked(progress, "sp", svc.spotify.artist_page(a.id)) for a in candidates),
                                          return_exceptions=True)
-    except Exception as error:
+    except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
         log.info("Spotify artist match for %s unavailable: %r", page.artist.ref, error)
         return None
     matched = [p for p in found if isinstance(p, ArtistPage) and _same_artist(page, p)]
@@ -120,7 +121,7 @@ async def _profile_holder(s: AsyncSession, page: ArtistPage, progress: SourcePro
             continue
         try:
             other = await tracked(progress, ref.partition(":")[0], asyncio.wait_for(svc.artist_page(ref), 5))
-        except Exception:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError):
             row = await s.get(ArtistRef, ref)
             try:
                 other = ArtistPage.model_validate(row.page_json) if row and row.page_json else None
@@ -148,7 +149,7 @@ async def _tie_deezer(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
             matches = [other for other in pages if isinstance(other, ArtistPage) and _same_artist(page, other)]
             if len(matches) == 1:
                 await profiles.tie_profile(s, who.id, matches[0].artist.ref)
-    except Exception as e:
+    except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS) as e:
         log.info("Artist %s: Deezer search failed: %r", page.artist.ref, e)
 
 
@@ -306,7 +307,7 @@ async def _source(p: ArtistPage) -> ArtistSourceOut:
     if a.source == "ym" and svc.yandex is not None:
         try:
             heard = await svc.yandex.listeners(a.id)
-        except Exception as e:
+        except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
             log.info("artist %s: listeners not read: %r", a.ref, e)
     return ArtistSourceOut(service=CATALOG_SERVICES[a.source] if a.source in ARTIST_URLS else "catalog", ref=a.ref, name=a.name,
                            picture_url=a.picture_small_url or a.picture_url, followers=a.nb_fans, listeners=heard,

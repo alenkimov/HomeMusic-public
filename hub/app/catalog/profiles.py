@@ -28,8 +28,9 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog.models import CatalogAlbum
+from app.catalog.models import CatalogAlbum, CatalogNotFound
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.models.artists import ArtistProfileCheck, ArtistRef, HiddenArtistProfile
 from app.models.base import utcnow
 from app.services import svc
@@ -93,7 +94,7 @@ async def known_empty(s: AsyncSession, refs: Iterable[str]) -> set[str]:
 async def _check(ref: str) -> None:
     try:
         n = await releases_of(ref)
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
         log.info("profiles: %s not looked at: %r", ref, e)
         return
     if n is None:

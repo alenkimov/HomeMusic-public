@@ -21,13 +21,14 @@ from app.catalog.asking import SourceProgress, ref_parts, tracked
 from app.catalog.models import (
     CATALOG_SERVICES,
     CatalogAlbum,
+    CatalogNotFound,
     CatalogTrack,
     SearchResults,
     numeric_id,
 )
 from app.catalog.schemas import ServiceLinkOut
 from app.catalog.yandex import split_suffix
-from app.errors import http_error
+from app.errors import EXTERNAL_ERRORS, http_error
 from app.library import artists
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.library import Track
@@ -105,7 +106,7 @@ async def get_album(ref: str, *, credited: bool = False) -> CatalogAlbum:
     src, id_ = ref_parts(ref)
     try:
         return await svc.album(f"{src}:{id_}", credited=credited)
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
         raise http_error(e, src, "Альбом не найден") from e
 
 

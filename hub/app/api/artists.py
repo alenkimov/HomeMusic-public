@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import current_user
 from app.catalog.artist_page import artist_profile_url
-from app.catalog.models import CATALOG_SERVICES, CatalogArtist
+from app.catalog.models import CATALOG_SERVICES, CatalogArtist, CatalogNotFound
 from app.db import get_session
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.jobs.queue import enqueue, notify
 from app.library import artist_cards, artists, looks
@@ -247,7 +248,7 @@ async def _profile_card(ref: str) -> CatalogArtist | None:
             if ref.startswith(("ym:", "hm:")):
                 return (await svc.artist_page(ref)).artist
             return await profile_card(ref)
-    except Exception:
+    except (CatalogNotFound, *EXTERNAL_ERRORS):
         return None
 
 
@@ -351,7 +352,7 @@ async def put_banner(artist_id: int, body: ChoiceIn, user: User = Depends(curren
         await looks.choose_banner(s, user.id, a, body.choice)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    except Exception as e:  # the place the wide pictures come from did not answer
+    except (CatalogNotFound, *EXTERNAL_ERRORS) as e:  # the place the wide pictures come from did not answer
         raise HTTPException(502, f"Не удалось получить обложку: {e}") from e
     return await _looks(s, user, a)
 
@@ -391,7 +392,7 @@ async def banner_found(artist_id: int, name: str, user: User = Depends(current_u
     a = await _artist(s, artist_id)
     try:
         image = await looks.found_banner(s, a, name)
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
         raise HTTPException(502, f"Не удалось получить обложку: {e}") from e
     if not image:
         raise HTTPException(404, "По этому имени обложка не нашлась")

@@ -19,6 +19,7 @@ from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack
 from app.catalog.track_records import remembered_track
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.favorites_navidrome import deliver_pending
 from app.imports.core import downloads_done, reconcile_filed
@@ -141,7 +142,7 @@ async def link_unlinked(nd) -> int:
         for q in dict.fromkeys(_nfc(x) for x in (title, album, artist) if x and x.strip()):
             try:
                 res = await nd.search3(q, song_count=100)
-            except Exception as e:
+            except EXTERNAL_ERRORS as e:
                 log.warning("search3 failed for track %s: %r", track_id, e)
                 continue
             hit = next((song for song in res.get("song", []) if song.get("id") and _same_path(song.get("path"), path)), None)
@@ -162,7 +163,7 @@ async def _link_navidrome_file(nd, file_id: int, path: str, song_id: str, report
         # search3 may have returned an obsolete path. Verify the song directly before transferring its binding.
         try:
             reported_path = (await nd.get_song(song_id)).get("path")
-        except Exception as e:
+        except EXTERNAL_ERRORS as e:
             log.warning("getSong failed for %s: %r", song_id, e)
             return False
         if not _same_path(reported_path, path):

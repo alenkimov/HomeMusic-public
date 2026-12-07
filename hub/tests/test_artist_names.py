@@ -492,7 +492,12 @@ async def test_yandexs_record_adds_releases_to_an_artists_page_and_not_its_most_
         return page("sp", 8, 0, [(9, "Движение", "album")], []).albums, False, False
 
     async def get_album(ref):
-        return next(a for p in pages.values() for a in p.albums if a.ref == ref)
+        from app.catalog.models import CatalogNotFound
+
+        found = next((a for p in pages.values() for a in p.albums if a.ref == ref), None)
+        if found is None:
+            raise CatalogNotFound(ref)
+        return found
 
     monkeypatch.setattr(svc.spotify, "discography", spotify_discography)
     monkeypatch.setattr(release_records, "get_album", get_album)

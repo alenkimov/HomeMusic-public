@@ -29,6 +29,7 @@ from app import auth, for_you, listen, plays
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.for_you import NAMES
 from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import PRIORITY_IMPORT, enqueue, handler, notify
@@ -122,7 +123,7 @@ async def build_for(user_id: int) -> Mix | None:
         mode = (await settings_of(s, user_id)).mode
     try:
         await plays.import_scrobbles(user)  # the freshest history (Navidrome's scrobbles come hourly otherwise)
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         log.info("mix %s: scrobbles not synced: %r", user_id, e)
     cfg = get_settings().cfg.mixes
     shadow_snapshot = None
@@ -152,7 +153,7 @@ async def build_for(user_id: int) -> Mix | None:
                 try:
                     await shadow.sound_diff(built.stats["taste_shadow"], shadow_snapshot, pool, now=shadow_now,
                                      timezone=get_settings().timezone, cfg=cfg, mode=mode)
-                except Exception:
+                except EXTERNAL_ERRORS:
                     built.stats["taste_shadow"]["sound_status"] = "unavailable"
                     log.warning("mix shadow sound comparison failed", exc_info=True)
             except Exception:
@@ -313,7 +314,7 @@ async def write_playlist(user: User, playlist_id: str | None, songs: list[str], 
         await nd.set_playlist_songs(playlist_id, songs)
         await nd.update_playlist(playlist_id, comment=comment[:500])
         return playlist_id
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         log.warning("mix %s: playlist not written: %r", mix.id, e)
         return None
     finally:
@@ -369,7 +370,7 @@ async def _users_keep(users: list[User]) -> tuple[set[str], set[str]] | None:
                 if pl.get("id") in mix_playlists:
                     continue
                 listed.update(x["id"] for x in (await nd.get_playlist(pl["id"])).get("entry") or [] if x.get("id"))
-        except Exception as e:
+        except EXTERNAL_ERRORS as e:
             log.warning("mix cleanup: Navidrome of user %s did not answer (%r): nothing is deleted", u.id, e)
             return None
         finally:

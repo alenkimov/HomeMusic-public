@@ -14,6 +14,7 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from mutagen import MutagenError
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -277,7 +278,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     original_album = None
     try:
         file_genres = tags.genre_names(await asyncio.to_thread(tagger.read_genres, src))
-    except Exception:
+    except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError):
         log.debug("unable to read original file genre: %s", src.name, exc_info=True)
     if spec.genre is None and file_genres:
         spec.genre = file_genres[0]
@@ -364,7 +365,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
             original = await asyncio.to_thread(tagger.read_tag_fields, src)
             original_album = original.get("album")
             embedded = original.get("cover")
-        except Exception:
+        except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError):
             log.debug("unable to read original file artwork: %s", src.name, exc_info=True)
     cover = None
     for candidate in (image, embedded):

@@ -14,6 +14,7 @@ import logging
 import time
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.db import session_scope
 from app.library import artists
@@ -46,7 +47,7 @@ async def russian_artist(name: str) -> bool:
         return hit[1]
     try:
         said = await _said(main)
-    except Exception as e:  # the database away: the names alone decide, as before
+    except (SQLAlchemyError, OSError, RuntimeError) as e:  # the database away: the names alone decide, as before
         log.warning("russian artist %s not looked up: %r", main, e)
         return False
     _known[key] = (time.monotonic(), said)

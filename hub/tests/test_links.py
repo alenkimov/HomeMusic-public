@@ -6,9 +6,8 @@ import uuid
 
 import httpx
 import pytest
-import respx
 
-from tests.support import app_client, filed_track
+from tests.support import app_client, filed_track, offline_respx
 
 
 @pytest.fixture
@@ -17,7 +16,7 @@ async def client(hub_env):
 
     app = create_app()
     async with app.router.lifespan_context(app):
-        with respx.mock(assert_all_called=False) as mock:
+        with offline_respx() as mock:
             mock.route(host="navidrome.test").mock(return_value=httpx.Response(200, json={"subsonic-response": {
                 "status": "ok", "version": "1.16.1", "user": {"adminRole": True}}}))
             async with app_client(app) as c:
@@ -124,12 +123,12 @@ async def test_a_homemusic_link_names_the_track_and_is_found_in_another_library(
     assert await found(dz="100", a="Кино", t="Своё") == "Группа крови"  # an id outweighs the names
 
     # not here: the catalog knows it — its album page; or nothing does — the words to search by
-    from app.catalog.models import CatalogTrack
+    from app.catalog.models import CatalogNotFound, CatalogTrack
     from app.services import svc
 
     async def get_track(id_):
         if str(id_) != "555":
-            raise LookupError("no such track")
+            raise CatalogNotFound(f"track/{id_}")
         return CatalogTrack(ref="dz:555", source="dz", id="555", title="Пачка сигарет", artist="Кино", album_ref="dz:9")
 
     monkeypatch.setattr(svc.deezer, "get_track", get_track)

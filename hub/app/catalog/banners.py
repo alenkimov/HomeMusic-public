@@ -26,6 +26,7 @@ from sqlalchemy import select
 
 from app.catalog.models import CatalogArtist
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.matching.normalize import normalize_title
 from app.mixes.sources import YTM_API_URL, _runs_text, _ytm_headers, ytm_client_version
 from app.models.artists import ArtistBanner
@@ -144,7 +145,7 @@ async def find(artist: CatalogArtist, titles: list[str]) -> bytes | None:
 async def _look(artist: CatalogArtist, titles: list[str]) -> None:
     try:
         image = await find(artist, titles)
-    except Exception as e:  # YouTube Music did not answer: asked again the next time the page opens
+    except (*EXTERNAL_ERRORS, ValueError) as e:  # YouTube Music did not answer: asked again the next time the page opens
         log.info("banner of %s (%r): %r", artist.ref, artist.name, e)
         return
     async with session_scope() as s:

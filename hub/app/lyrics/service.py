@@ -20,6 +20,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import checks, tags
@@ -27,6 +28,7 @@ from app.catalog import track_records
 from app.catalog.models import split_ref
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.jobs.queue import RetryLater, enqueue, handler
 from app.library import catalog_tracks
 from app.library.files import main_of
@@ -193,7 +195,7 @@ async def _retag(s: AsyncSession, track_id: int) -> None:
 
     try:
         await tags.sync(s, [track_id])
-    except Exception as e:  # the lyrics matter more than their tags
+    except SQLAlchemyError as e:  # the lyrics matter more than their tags
         log.info("lyrics: tags of track %s not updated: %r", track_id, e)
 
 
@@ -242,7 +244,7 @@ async def probe(query: Query, source: str) -> tuple[LyricsReadStatus, Found | No
     except TimeoutError:
         status = "timeout"
         checks.note(f"lyrics.{source}", False, "нет ответа", int((asyncio.get_running_loop().time() - started) * 1000))
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError, KeyError, RuntimeError) as e:
         log.info("lyrics: %s failed for %s - %s: %r", source, query.artist, query.title, e)
         checks.note(f"lyrics.{source}", False, checks.error_words(e), int((asyncio.get_running_loop().time() - started) * 1000))
         status = "error"
@@ -405,7 +407,7 @@ async def handle_scan(job: Job) -> None:
                 track = await s.get(Track, track_id)
                 if track is not None:
                     await ensure(s, track)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:
             log.warning("lyrics: track %s failed: %r", track_id, e)
         await asyncio.sleep(SCAN_PAUSE_S)
     if len(ids) == SCAN_BATCH:

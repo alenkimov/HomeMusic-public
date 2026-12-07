@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth, stats
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.models.accounts import User
 from app.models.mixes import DiscoveryIssue, ForYouList, ForYouSeen
 
@@ -63,7 +64,7 @@ async def put(user: User, playlist_id: str | None, kind: str, songs: list[str]) 
             await nd.update_playlist(playlist_id, comment=COMMENTS[kind])
         await nd.set_playlist_songs(playlist_id, songs)
         return playlist_id
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         log.warning("for you: «%s» of user %s not written: %r", NAMES[kind], user.id, e)
         return None
     finally:

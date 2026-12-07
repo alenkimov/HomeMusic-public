@@ -17,7 +17,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import itunes
-from app.catalog.models import CatalogAlbum, CatalogCorrectionOut, CatalogTrack, ReleaseDate
+from app.catalog.models import CatalogAlbum, CatalogCorrectionOut, CatalogNotFound, CatalogTrack, ReleaseDate
+from app.errors import EXTERNAL_ERRORS
 from app.library.artists import reader_of
 from app.matching.normalize import clean_isrc, normalize_title, version_kind
 from app.models.base import utcnow
@@ -186,7 +187,7 @@ async def _sources(album: CatalogAlbum, count: int, upc: str | None) -> list[Evi
         try:
             async with asyncio.timeout(16):
                 return await read()
-        except Exception as error:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
             log.info("catalog evidence %s %s: %s", source, album.ref, type(error).__name__)
             return []
 

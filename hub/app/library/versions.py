@@ -240,7 +240,7 @@ def _guess(title: str) -> str | None:
     """A word for what a recording is, where its own name says so: «(Deluxe)», «- Live», «(Remix)»."""
     try:
         version = split_version(title)[1]
-    except Exception:
+    except (ValueError, TypeError):
         version = None
     return version.strip()[:64] if version and version.strip() else None
 

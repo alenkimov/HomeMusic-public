@@ -10,6 +10,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
+from mutagen import MutagenError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
@@ -25,10 +27,11 @@ from app.api.schemas.uploads import (
     UploadTwin,
 )
 from app.auth import current_user
+from app.catalog.models import CatalogNotFound
 from app.config import get_settings
 from app.covers import fetch_cover, kept_path
 from app.db import get_session
-from app.errors import http_error
+from app.errors import EXTERNAL_ERRORS, http_error
 from app.events import bus
 from app.favorites import command
 from app.favorites_liked import project_liked
@@ -197,7 +200,7 @@ async def upload(files: list[UploadFile] = File(...), user: User = Depends(curre
             raise HTTPException(413, f"Файл больше {cfg.max_file_mb} МБ: {name}") from None
         try:
             tags = await asyncio.to_thread(tagger.read_tags, dest)
-        except Exception as e:
+        except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError) as e:
             dest.unlink(missing_ok=True)
             raise HTTPException(400, f"Не удалось прочитать файл {name}: {e}") from e
         # what the file is — its codec, its bitrate, its length — and the picture of its sound: by them it is told
@@ -205,7 +208,7 @@ async def upload(files: list[UploadFile] = File(...), user: User = Depends(curre
         try:
             info = await probe.probe(dest)
             tags["codec"], tags["bitrate_kbps"] = info.codec, info.bitrate_kbps
-        except Exception as e:
+        except (probe.ProbeError, OSError, TimeoutError) as e:
             log.info("upload %s not probed: %r", name, e)
             info = None
         # the mark of the file's picture: files of one album whose pictures differ are told by it
@@ -300,7 +303,7 @@ async def match(upload_id: int, body: UploadMatchIn, user: User = Depends(curren
         tags["_match"] = await recognize.of_ref(body.ref) if body.ref else await recognize.of_file(tags, u.orig_name, u.duration_s)
     except ValueError as e:
         raise HTTPException(404, str(e)) from e
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
         raise http_error(e, body.ref) from e
     u.probed_tags_json = json.loads(json.dumps(tags, default=str))
     await s.flush()
@@ -395,7 +398,7 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
         meta = matched.get("meta") if tr.catalog else None
         try:
             info = await probe.probe(src)
-        except Exception as e:
+        except (probe.ProbeError, OSError, TimeoutError) as e:
             log.warning("probe failed for upload %s: %r", u.id, e)
             info = None
         album = albums.get(tr.album_key) if tr.album_key else None
@@ -448,7 +451,7 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
         spec.bitrate_kbps, spec.codec = (info.bitrate_kbps, info.codec) if info else (None, None)
         try:
             track = await import_file(s, src, spec)
-        except Exception as e:
+        except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError, RuntimeError, SQLAlchemyError, *EXTERNAL_ERRORS) as e:
             log.exception("upload import failed")
             u.status, u.error = "failed", str(e)[:500]
             continue

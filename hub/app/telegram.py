@@ -142,7 +142,7 @@ def thumbnail(cover: bytes | None) -> bytes | None:
         out = io.BytesIO()
         im.save(out, "JPEG", quality=85)
         return out.getvalue()
-    except Exception as e:
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
         log.info("telegram: no thumbnail: %r", e)
         return None
 

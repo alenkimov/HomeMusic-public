@@ -12,6 +12,7 @@ from app import integrations
 from app import listenbrainz as lb
 from app.auth import current_user
 from app.db import get_session
+from app.errors import EXTERNAL_ERRORS
 from app.models.accounts import User
 from app.models.integrations import ListenBrainzSync
 from app.schema import Schema
@@ -52,7 +53,7 @@ async def connect(body: ListenBrainzConnectIn, user: User = Depends(current_user
     token = body.token.get_secret_value().strip()
     try:
         name = await lb.validate(token)
-    except Exception:
+    except (*EXTERNAL_ERRORS, ValueError):
         raise HTTPException(502, "ListenBrainz не отвечает. Попробуйте позже.") from None
     if not name:
         raise HTTPException(400, "ListenBrainz не принял этот токен. Скопируйте его целиком: listenbrainz.org → Settings → User token.")
@@ -77,7 +78,7 @@ async def send(again: bool = False, user: User = Depends(current_user),
     await s.commit()
     try:
         sent = await lb.sync_user(user.id)
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError) as e:
         raise HTTPException(502, "ListenBrainz не принял прослушивания. Попробуйте позже.") from e
     current = await _out(s, user.id)
     return ListenBrainzSentOut(**current.model_dump(), sent=sent)

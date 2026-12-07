@@ -15,6 +15,7 @@ from app.catalog.models import CatalogAlbum, CatalogNotFound, CatalogTrack, spli
 from app.catalog.release_records import release_record
 from app.catalog.track_records import remembered_track
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.jobs.queue import PermanentError
 from app.providers.base import TrackQuery
 from app.services import svc
@@ -71,7 +72,7 @@ async def complete_meta(meta: dict[str, Any]) -> dict[str, Any]:
     try:
         t = await svc.deezer.get_track(meta["deezer_track_id"])
         album = await svc.deezer.get_album(split_ref(t.album_ref)[1]) if t.album_ref else None
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
         log.warning("deezer meta for %s failed: %r", meta.get("deezer_track_id"), e)
         return meta
     if album and album.tracks:

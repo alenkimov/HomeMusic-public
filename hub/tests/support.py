@@ -3,15 +3,46 @@
 from __future__ import annotations
 
 import shutil
-from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Generator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
+import respx
+from respx.mocks import Mocker
+from respx.models import AllMockedAssertionError
 
 ND = "http://navidrome.test"
+
+
+@contextmanager
+def offline_respx() -> Generator[respx.MockRouter]:
+    """respx router whose unmocked external hosts fail immediately as `httpx.HTTPError` after all nested routers run."""
+    with respx.mock(assert_all_called=False) as router:
+        orig_async = Mocker.__dict__["async_handler"].__func__
+        orig_sync = Mocker.__dict__["handler"].__func__
+
+        @classmethod
+        async def async_handler(cls, httpx_request):
+            try:
+                return await orig_async(cls, httpx_request)
+            except AllMockedAssertionError as e:
+                raise httpx.UnsupportedProtocol(f"offline in test: {httpx_request.url}") from e
+
+        @classmethod
+        def sync_handler(cls, httpx_request):
+            try:
+                return orig_sync(cls, httpx_request)
+            except AllMockedAssertionError as e:
+                raise httpx.UnsupportedProtocol(f"offline in test: {httpx_request.url}") from e
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(Mocker, "async_handler", async_handler)
+            mp.setattr(Mocker, "handler", sync_handler)
+            yield router
 
 
 @asynccontextmanager
@@ -125,7 +156,7 @@ class FakeDeezer:
 
     async def get_track_by_isrc(self, isrc):
         if self.down:
-            raise RuntimeError("deezer is down")
+            raise httpx.ConnectError("deezer is down")
         self.by_isrc = getattr(self, "by_isrc", 0) + 1
         return self.track if isrc == self.track.isrc else None
 

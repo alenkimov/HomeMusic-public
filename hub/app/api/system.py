@@ -19,6 +19,7 @@ from app.api.schemas.health import HealthOut, HealthProvidersOut, HitmozHealthOu
 from app.auth import COOKIE, admin_user, current_user
 from app.config import get_settings
 from app.db import get_session
+from app.errors import EXTERNAL_ERRORS
 from app.housekeeping import smoke_test_providers
 from app.library.navidrome import admin_client
 from app.models.accounts import User
@@ -33,7 +34,7 @@ async def _navidrome_ok() -> bool:
     nd = admin_client()
     try:
         return await asyncio.wait_for(nd.ping(), timeout=5)
-    except Exception:
+    except EXTERNAL_ERRORS:
         return False
     finally:
         await nd.aclose()
@@ -77,7 +78,7 @@ async def health(user: User = Depends(admin_user)):
     if hitmoz is not None and hasattr(hitmoz, "health"):
         try:
             providers.hitmoz_domain = HitmozHealthOut.model_validate(await hitmoz.health())
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, ValueError) as e:
             providers.hitmoz_domain = HitmozHealthOut(ok=False, error=repr(e))
     providers.search = await smoke_test_providers()
     return HealthOut(ok=True, navidrome=await _navidrome_ok(), providers=providers,

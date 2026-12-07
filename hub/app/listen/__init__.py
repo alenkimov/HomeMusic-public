@@ -53,6 +53,7 @@ from pathlib import Path
 
 from app import light, relay
 from app.catalog.cache import cache_delete
+from app.errors import EXTERNAL_ERRORS
 from app.listen import ahead, copies, state
 from app.listen.ahead import (
     _file_ident,
@@ -196,7 +197,7 @@ async def _playable(c: Choice, src: Path, ident: str, lite: bool, can: frozenset
         path = await light.convert(src, ident, enc)
     except asyncio.CancelledError:
         raise
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, RuntimeError) as e:
         log.warning("listen %s: no playable copy of %s: %r", c.ref, src.name, e)
         raise ListenError(502, "Устройство не воспроизводит формат этого файла, а перекодировать его не получилось") from e
     # one and the same copy for every request of this player: as stable as an original for its cache
@@ -252,7 +253,7 @@ async def _warm_light(refs: list[str]) -> None:
                 await task
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, RuntimeError) as e:
             log.info("listen %s: no light copy: %r", ref, e)
 
 

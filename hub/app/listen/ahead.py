@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from app import light
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.listen.copies import _predownload, _server_copy, _uses_local_copy
 from app.listen.resolve import _opens, _usable, choose
@@ -92,7 +93,7 @@ async def _make_playable(c: Choice, cant: frozenset[str], can: frozenset[str]) -
             await task
     except asyncio.CancelledError:
         raise
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, RuntimeError) as e:
         log.info("listen %s: no playable copy ahead: %r", c.ref, e)
 
 

@@ -32,9 +32,10 @@ from sqlalchemy import select
 from app import integrations
 from app.catalog import lookup
 from app.catalog.cache import cached
-from app.catalog.models import CATALOGS, CatalogTrack, split_ref
+from app.catalog.models import CATALOGS, CatalogNotFound, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.library import artists, versions
 from app.library.owned import annotate_tracks
 from app.matching.normalize import fingerprint, split_version, version_kind
@@ -445,7 +446,7 @@ async def _preview(c: CatalogTrack) -> str | None:
         return None
     try:
         return await svc.deezer.preview_url(c.id)
-    except Exception:
+    except (CatalogNotFound, *EXTERNAL_ERRORS):
         return None
 
 
@@ -608,7 +609,7 @@ def local_now(now: datetime | None = None) -> datetime:
     utc = (now or utcnow()).replace(tzinfo=UTC)
     try:
         return utc.astimezone(ZoneInfo(get_settings().timezone)).replace(tzinfo=None)
-    except Exception:  # no tz database (Windows without tzdata): the machine's own zone
+    except (KeyError, ValueError):  # no tz database (Windows without tzdata): the machine's own zone
         return utc.astimezone().replace(tzinfo=None)
 
 

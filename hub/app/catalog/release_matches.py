@@ -19,8 +19,9 @@ from app.catalog import registry
 from app.catalog.cache import cache_get, cache_set
 from app.catalog.identity import recording_evidence
 from app.catalog.merged_records import combined_track, readable
-from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
+from app.catalog.models import CatalogAlbum, CatalogNotFound, CatalogTrack, SearchResults
 from app.covers import allowed, fetch_cover, kept_path
+from app.errors import EXTERNAL_ERRORS
 from app.identity import names
 from app.identity.recordings import ROUNDING_S
 from app.identity.tracklists import TOLERANCE
@@ -413,7 +414,7 @@ async def discover(
         try:
             async with gate:
                 return a if a.tracks else await fetch(a)
-        except Exception as error:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
             log.info("Release %s unavailable for comparison: %r", a.ref, error)
             return None
 
@@ -433,7 +434,7 @@ async def discover(
                 if verdict.one:
                     log.info("releases %s and %s are one: %s", left.ref, right.ref, verdict.why)
                     return left, right
-        except Exception as error:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
             log.info("Could not compare releases %s and %s: %r", a.ref, b.ref, error)
         return None
 

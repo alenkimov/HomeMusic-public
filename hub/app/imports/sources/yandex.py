@@ -21,7 +21,7 @@ from urllib.parse import urlparse
 
 from app.catalog.yandex import yandex_client, yandex_track_row
 from app.catalog.ym import YandexError, short_id
-from app.errors import explain
+from app.errors import EXTERNAL_ERRORS, explain
 from app.imports.sources.base import AuthPending, SnapCollection, SnapItem, Snapshot, SourceError
 from app.net import make_client
 
@@ -45,7 +45,7 @@ async def device_start(device_id: str) -> dict[str, Any]:
         async with make_client(http2=False) as c:
             r = await c.post(f"{OAUTH}/device/code",
                              data={"client_id": CLIENT_ID, "device_id": device_id, "device_name": "HomeMusic"})
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         raise SourceError(f"Яндекс не ответил: {e}") from e
     if r.status_code != 200 or "device_code" not in r.text:
         raise SourceError(f"Яндекс не выдал код входа (HTTP {r.status_code})")
@@ -59,7 +59,7 @@ async def device_poll(device_code: str) -> str:
             r = await c.post(f"{OAUTH}/token", data={"grant_type": "device_code", "code": device_code,
                                                      "client_id": CLIENT_ID, "client_secret": CLIENT_SECRET})
         body = r.json()
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError) as e:
         raise AuthPending(f"yandex token poll failed: {e!r}") from e  # network trouble: ask again later
     if token := body.get("access_token"):
         return token

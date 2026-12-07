@@ -11,6 +11,7 @@ from app.backup import service as backup
 from app.catalog.cache import cache_purge_expired
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.jobs.queue import notify
 from app.library import acoustic, catalog_tracks, trash, upgrade
 from app.library.editor import purge_trash
@@ -31,7 +32,7 @@ async def smoke_test_providers() -> dict[str, str]:
         try:
             res = await p.search(q, limit=5)
             out[name] = f"ok ({len(res)})" if res else "EMPTY — возможно, сменилась вёрстка"
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, ValueError, RuntimeError) as e:
             out[name] = f"error: {e!r}"[:200]
     bad = {k: v for k, v in out.items() if not v.startswith("ok")}
     (log.warning if bad else log.info)("provider smoke test: %s", out)

@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists, plays
 from app.api.schemas.library import StarIn, StarredOut
 from app.auth import current_user, user_navidrome
 from app.db import get_session
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.favorites import ND_FIELDS, AliasIndex, clear_pending, command, imported_targets, snapshot, subjects_of
 from app.favorites_liked import project_liked
@@ -31,7 +33,7 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
     nd = user_navidrome(user)
     try:
         body = await nd.get_starred2(shared=True)
-    except Exception as e:
+    except EXTERNAL_ERRORS as e:
         log.info("starred: Navidrome did not say what is starred: %r", e)
         body = None
     finally:
@@ -111,7 +113,7 @@ async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession
                     await clear_pending(s, user.id, target.ref)
                     if duplicate_unlike and state.nd_id:
                         await nd.unstar(song_ids=[state.nd_id])
-    except Exception:
+    except (HTTPException, *EXTERNAL_ERRORS, SQLAlchemyError):
         # Preserve successful chunks of a bulk request even if a later chunk fails.
         await s.commit()
         raise

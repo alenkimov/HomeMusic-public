@@ -8,11 +8,12 @@ import logging
 from collections import defaultdict
 from itertools import combinations
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import release_matches, release_records
-from app.catalog.models import CatalogAlbum
+from app.catalog.models import CatalogAlbum, CatalogNotFound
 from app.catalog.registry import kept_snapshot
 from app.catalog.release_matches import (
     TRACKLIST_FETCHES,
@@ -22,6 +23,7 @@ from app.catalog.release_matches import (
     save_pairs,
     track_count,
 )
+from app.errors import EXTERNAL_ERRORS
 from app.library import artists
 from app.matching import versions
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
@@ -45,7 +47,7 @@ async def _with_tracklists(s: AsyncSession, pairs: list[tuple[CatalogAlbum, Cata
         try:
             async with gate, asyncio.timeout(8):
                 return await release_records.get_album(ref)
-        except Exception as e:  # the catalog is away, or knows it no more: another look will ask
+        except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:  # the catalog is away, or knows it no more: another look will ask
             log.info("release %s: no tracklist for comparison: %r", ref, e)
             return None
 

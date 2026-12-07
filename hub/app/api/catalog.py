@@ -37,12 +37,13 @@ from app.catalog.cache import cache_get, cache_set
 from app.catalog.identity import edition_pairs, matched_track
 from app.catalog.models import (
     CATALOG_SERVICES,
+    CatalogNotFound,
     numeric_id,
     split_ref,
 )
 from app.catalog.schemas import AlbumOut, ArtistPageOut, DiscographyOut, ServiceLinkOut
 from app.db import get_session, session_scope
-from app.errors import http_error
+from app.errors import EXTERNAL_ERRORS, http_error
 from app.library import artists, looks, tagger
 from app.library.artists import reader_of
 from app.library.artwork import album_cover_url
@@ -87,7 +88,7 @@ async def catalog_track_cover(ref: str, user: User = Depends(current_user)) -> R
                 url = image(track.model_dump())
                 if url is None and track.album_ref:
                     url = await cached_album_image(track.album_ref) or image((await svc.album(track.album_ref)).model_dump())
-        except Exception as exc:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as exc:
             raise http_error(exc, src, "Обложка не найдена") from exc
         if url is None:
             raise HTTPException(404, "Нет обложки", headers={"Cache-Control": "no-store"})
@@ -206,7 +207,7 @@ async def namesakes_exclude(body: NamesakeIn, user: User = Depends(current_user)
     try:
         artist = await svc.deezer.get_artist(id_)
         albums = [a for a in await svc.deezer.get_artist_albums(id_, everyones=True) if a.ref in want]
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
         raise http_error(e, "deezer", "Исполнитель не найден") from e
     n = await namesakes.exclude(s, user.id, body.artist_ref, artist.name, albums)
     await s.commit()
@@ -356,7 +357,7 @@ async def _album_response(s: AsyncSession, ref: str, user_id: int,
                 linked = await tracked(progress, "sp", asyncio.wait_for(svc.spotify.album(spotify), release_records.TWIN_WAIT_S))
                 a.tracks = [t.model_copy(update={"spotify_id": m.id, "spotify_plays": m.spotify_plays})
                             if (m := matched_track(t, linked.tracks or [])) else t for t in a.tracks]
-            except Exception as error:
+            except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
                 log.info("Spotify album plays %s unavailable: %r", spotify, error)
     out = (await annotate_albums(s, [a], user_id))[0]
     local_id = registered.album_id if registered and registered.album_id is not None else out.library_album_id

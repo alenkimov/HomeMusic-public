@@ -35,9 +35,11 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Row, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.models.base import utcnow
 from app.models.outbound import ServiceCheck, ServiceShape
 
@@ -211,7 +213,7 @@ def observe(check: str, value: Any) -> None:
     sh.seen += 1
     try:
         sh.paths |= paths(value)
-    except Exception as e:  # never in the way of the work
+    except (TypeError, ValueError, RecursionError) as e:  # never in the way of the work
         log.debug("checks: the fields of %s not taken: %r", check, e)
 
 
@@ -250,7 +252,7 @@ async def flush() -> None:
                     row.paths = merged
                     row.updated_at = now
             await s.commit()
-    except Exception as e:
+    except (SQLAlchemyError, OSError) as e:
         log.warning("checks: %s results not written: %r", len(oks) + len(fails), e)
 
 
@@ -293,7 +295,7 @@ class Watched:
         t0 = time.monotonic()
         try:
             found = await self.inner.search(q, limit=limit)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, RuntimeError, ValueError) as e:
             note(f"{self._prefix}.find", False, error_words(e), _ms(t0))
             raise
         if found:  # nothing found tells nothing
@@ -305,7 +307,7 @@ class Watched:
         t0 = time.monotonic()
         try:
             path = await self.inner.fetch(c, dest_dir, *args, **kwargs)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, RuntimeError, ValueError) as e:
             note(f"{self._prefix}.file", False, error_words(e), _ms(t0))
             raise
         note(f"{self._prefix}.file", True, None, _ms(t0))
@@ -315,7 +317,7 @@ class Watched:
         t0 = time.monotonic()
         try:
             source = await self.inner.stream(c)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, RuntimeError, ValueError) as e:
             note(f"{self._prefix}.file", False, error_words(e), _ms(t0))
             raise
         note(f"{self._prefix}.file", True, None, _ms(t0))

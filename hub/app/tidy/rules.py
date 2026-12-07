@@ -114,7 +114,7 @@ def version_of(title: str | None) -> Version | None:
     name says nothing of a version."""
     try:
         base, version = split_version(title or "")
-    except Exception:
+    except (ValueError, TypeError):
         return None
     if not version or not base or not _tells(version):
         return None

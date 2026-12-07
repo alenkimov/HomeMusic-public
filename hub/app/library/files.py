@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth, playlists
 from app.config import get_settings
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.library import access
 from app.library.layout import library_abs, lock_library, move_file, remove_empty_dirs, unique_path
@@ -264,7 +265,7 @@ async def move_stars(s: AsyncSession) -> int:
                 await nd.star(song_ids=[new])
                 await nd.unstar(song_ids=[old])
                 bus.publish(user.id, "library", {"kind": "starred", "song_ids": [new]})
-            except Exception as e:  # Navidrome away: tried again after the next scan
+            except EXTERNAL_ERRORS as e:  # Navidrome away: tried again after the next scan
                 moved = False
                 log.warning("♥ of track %s not moved to its new file for user %s: %r", event.track_id, user.id, e)
             finally:

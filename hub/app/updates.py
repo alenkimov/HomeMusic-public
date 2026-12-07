@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 from importlib import metadata
 from typing import Any
 
+import httpx
+
 from app import version
 from app.catalog.cache import cache_get, cache_set
 from app.config import get_settings
@@ -76,7 +78,7 @@ async def check() -> dict[str, Any]:
                 latest = None
                 try:
                     latest = await _newest_on_pypi(client, package)
-                except Exception as e:
+                except (httpx.HTTPError, ValueError, KeyError) as e:
                     log.info("updates: %s not asked: %r", package, e)
                     latest = (before.get(name) or {}).get("latest")
                 items.append({"name": name, "installed": installed(package), "latest": latest, "why": why})
@@ -85,7 +87,7 @@ async def check() -> dict[str, Any]:
                 latest = None
                 try:
                     latest = await _newest_hub(client, repo)
-                except Exception as e:
+                except (httpx.HTTPError, ValueError, KeyError) as e:
                     log.info("updates: the Hub's releases not asked: %r", e)
                     latest = (before.get(HUB) or {}).get("latest")
                 items.append({"name": HUB, "installed": version.version(), "latest": latest,

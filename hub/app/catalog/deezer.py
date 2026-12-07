@@ -35,7 +35,7 @@ from app.catalog.models import (
     make_ref,
 )
 from app.config import CatalogCfg
-from app.errors import ExternalError
+from app.errors import EXTERNAL_ERRORS, ExternalError
 from app.net import WindowLimiter, make_client, request_with_backoff
 
 log = logging.getLogger(__name__)
@@ -434,7 +434,7 @@ class DeezerClient:
             async with self._credits_gate:
                 try:
                     whole = await self.get_track(t.id)
-                except Exception as e:
+                except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
                     log.info("deezer: credits of %s not read: %r", t.ref, e)
                     return t
             if not whole.artists:

@@ -7,6 +7,7 @@ import logging
 from app.catalog import spotify_session
 from app.catalog.models import CatalogTrack
 from app.catalog.spotify import SpotifyLocalTrack, expand, is_short, resource
+from app.errors import EXTERNAL_ERRORS
 from app.imports.sources.base import SnapCollection, SnapItem, Snapshot, SourceError
 from app.services import svc
 
@@ -29,7 +30,7 @@ async def fetch_link(value: str, *, fresh: bool = False) -> Snapshot:
         playlist, tracks, _ = await svc.spotify.playlist(target[1], fresh=fresh)
     except SourceError:
         raise
-    except Exception as error:
+    except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
         log.info("Spotify import: %r", error)
         raise SourceError("Не удалось прочитать плейлист Spotify. Проверьте, что он открыт по ссылке.") from error
     return Snapshot(playlist.owner, [SnapCollection("playlist", playlist.id, playlist.title, _items(tracks),
@@ -78,7 +79,7 @@ async def fetch_account(secret: str, url: str | None) -> Snapshot:
         if error.expired:
             raise SourceError("Вход в Spotify устарел. Подключите аккаунт заново.") from None
         raise SourceError("Не удалось прочитать коллекцию с этим аккаунтом Spotify") from None
-    except Exception as error:
+    except (*EXTERNAL_ERRORS, RuntimeError, TypeError, ValueError, KeyError) as error:
         log.info("Spotify personal import failed (%s)", type(error).__name__)
         raise SourceError("Не удалось прочитать коллекцию с этим аккаунтом Spotify") from None
     if not tracks:

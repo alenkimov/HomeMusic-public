@@ -15,6 +15,7 @@ from app.catalog.identity import matched_track
 from app.catalog.models import CatalogAlbum, CatalogNotFound
 from app.catalog.spotify import ID
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.mixes.sources import lastfm_configured, lastfm_track_tags
 from app.models.base import utcnow
@@ -82,7 +83,7 @@ async def enrich_batch() -> int:
                 result = await svc.spotify.search(f"{track.artist} {track.title}", kinds=("track",), limit=12)
             match = matched_track(track, result.tracks)
             return match.id if match else None
-        except Exception:
+        except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError):
             failures.add(track.id)
             return None
 
@@ -97,7 +98,7 @@ async def enrich_batch() -> int:
                 return _release_genres([await svc.album(ref)])
         except CatalogNotFound:
             return {}
-        except Exception:
+        except EXTERNAL_ERRORS:
             return None
 
     async def listener_tags(track: Track) -> list[str] | None:
@@ -106,7 +107,7 @@ async def enrich_batch() -> int:
         try:
             async with gate, asyncio.timeout(10):
                 return await lastfm_track_tags(track.artist, track.title)
-        except Exception:
+        except EXTERNAL_ERRORS:
             failures.add(track.id)
             return None
 
@@ -121,7 +122,7 @@ async def enrich_batch() -> int:
     if svc.spotify is not None and any(keys):
         try:
             spotify = await svc.spotify.track_genres([key for key in keys if key])
-        except Exception as error:
+        except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
             log.info("Spotify guest genres unavailable: %s", type(error).__name__)
 
     changed = []

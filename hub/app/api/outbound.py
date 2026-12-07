@@ -169,7 +169,7 @@ async def check_proxy(proxy_id: int, _: User = Depends(admin_user), s: AsyncSess
         r.raise_for_status()
         data = r.json()
         p.ip, p.country_code, p.check_ok, p.check_error = data.get("ip"), (data.get("country") or None), True, None
-    except Exception as e:
+    except (httpx.HTTPError, ValueError, RuntimeError, OSError) as e:
         error = f"{type(e).__name__}: {e}"[:300]
         p.check_ok, p.check_error = False, error
     p.checked_at = utcnow()

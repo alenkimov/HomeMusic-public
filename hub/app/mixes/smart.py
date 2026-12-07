@@ -30,11 +30,13 @@ from typing import Any
 
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import listen
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.listen import ahead
 from app.matching.normalize import fingerprint
 from app.mixes import (
@@ -401,7 +403,7 @@ def _refill(rt: SmartRuntime) -> None:
             async with rt.lock:
                 await wave_pool.absorb(rt, results)
                 await _save(rt.sid, rt)
-        except Exception:
+        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError):
             log.exception("smart %s: refill failed", rt.sid)
         finally:
             rt.refilling = False
@@ -426,7 +428,7 @@ async def _save_items(rt: SmartRuntime, picked: list[tuple[int, candidates.Cand,
                     for i, (k, c, v) in enumerate(picked)]
             await s.execute(insert(SmartItem).values(rows).on_conflict_do_nothing(
                 index_elements=["session_id", "ref"]))
-    except Exception:
+    except (SQLAlchemyError, OSError):
         log.exception("smart %s: handed out tracks not recorded", rt.sid)
 
 

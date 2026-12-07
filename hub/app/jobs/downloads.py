@@ -23,6 +23,7 @@ from app.catalog.yandex import russian_original
 from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.jobs.download_covers import owe_cover
 from app.jobs.download_items import (
@@ -433,7 +434,7 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                     if provider is None:
                         continue
                     path = await provider.fetch(cand, stage, on_progress=on_progress)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, ValueError, RuntimeError) as e:
             last_reason = f"{cand.provider}: {e}"
             log.warning("fetch failed %s: %r", cand.page_url, e, extra={"item_id": item_id})
             await step(item_id, "bad", f"Не скачался: {e}"[:300], cand)

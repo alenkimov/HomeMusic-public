@@ -241,8 +241,9 @@ async def test_yandex_wave_reads_batches_until_repeat(db, monkeypatch: pytest.Mo
 
 async def test_yandex_wave_refused_is_source_down(db, monkeypatch: pytest.MonkeyPatch) -> None:
     import app.catalog.yandex as ym
+    from app.catalog.ym import YandexError
 
-    monkeypatch.setattr(ym, "yandex_client", lambda token=None: FakeYandex(token, wave_error=RuntimeError("451")))
+    monkeypatch.setattr(ym, "yandex_client", lambda token=None: FakeYandex(token, wave_error=YandexError("yandex", "unavailable", status=451)))
 
     with pytest.raises(SourceDown):
         await sources.yandex_wave("tok")

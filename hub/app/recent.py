@@ -12,12 +12,14 @@ import logging
 from typing import Literal
 from urllib.parse import quote, unquote
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import stats
 from app.catalog import lookup, registry
-from app.catalog.models import CatalogAlbum, numeric_id
+from app.catalog.models import CatalogAlbum, CatalogNotFound, numeric_id
+from app.errors import EXTERNAL_ERRORS
 from app.library import artists
 from app.models.library import Track
 from app.models.playlists import Playlist, PlaylistCover
@@ -140,7 +142,7 @@ async def _place(s: AsyncSession, user_id: int, path: str, track: Track | None) 
                 registered = await registry.by_address(s, tail)
                 a = (CatalogAlbum.model_validate(registered.album_json) if registered and registered.album_json
                      else await svc.album(tail))
-            except Exception as e:
+            except (CatalogNotFound, *EXTERNAL_ERRORS, ValidationError, ValueError) as e:
                 log.info("recent: album %s: %r", tail, e)
                 a = None
             if a is None:

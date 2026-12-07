@@ -136,7 +136,7 @@ def ytm_client_version() -> str:
         from yt_dlp.extractor.youtube._base import INNERTUBE_CLIENTS
 
         return str(INNERTUBE_CLIENTS["web_music"]["INNERTUBE_CONTEXT"]["client"]["clientVersion"])
-    except Exception:
+    except (ImportError, KeyError, TypeError, AttributeError):
         return YTM_CLIENT_VERSION
 
 

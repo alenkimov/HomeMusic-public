@@ -20,7 +20,7 @@ import openai
 
 from app import checks
 from app.ai import llm as ai_llm
-from app.errors import ExternalError
+from app.errors import EXTERNAL_ERRORS, ExternalError
 from app.net import make_client
 
 log = logging.getLogger(__name__)
@@ -175,7 +175,7 @@ async def google(lines: list[str], target: str) -> list[str]:
                     await flush()
                 chunk.append(line)
             await flush()
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError, KeyError, IndexError, TypeError) as e:
         refused = getattr(getattr(e, "response", None), "status_code", None) in (302, 429)
         raise TranslateError("Google Translate отказывает запросам с этого адреса" if refused
                              else f"Google Translate не ответил ({type(e).__name__})") from e
@@ -205,7 +205,7 @@ async def mymemory(lines: list[str], target: str, source: str | None) -> list[st
             return list(await asyncio.gather(*(ask(c, x) for x in lines)))
     except TranslateError:
         raise
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError, KeyError, IndexError, TypeError) as e:
         raise TranslateError(f"MyMemory не ответил ({type(e).__name__})") from e
 
 

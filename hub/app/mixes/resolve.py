@@ -10,9 +10,10 @@ import logging
 from sqlalchemy.exc import IntegrityError
 
 from app.catalog import lookup, track_records
-from app.catalog.models import CatalogTrack, split_ref
+from app.catalog.models import CatalogNotFound, CatalogTrack, split_ref
 from app.catalog.track_records import remember_track
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.imports.resolve import Resolution, _remember, _remembered
 from app.library.owned import find_owned
 from app.mixes.sources import Hit
@@ -79,7 +80,7 @@ async def resolve_hits(source: str, hits: list[Hit]) -> list[CatalogTrack | None
         async with sem:
             try:
                 return await resolve_hit(source, h)
-            except Exception as e:
+            except (CatalogNotFound, *EXTERNAL_ERRORS, ValueError) as e:
                 log.info("mix: resolve %s - %s (%s): %r", h.artist, h.title, source, e)
                 return None
 

@@ -157,6 +157,7 @@ async def retry(item_id: int, body: RetryIn, user: User = Depends(current_user),
         bus.publish(user.id, "download", out.model_dump(mode="json"))
         return out
     folder: Path | None = None
+    committed = False
     try:
         if candidate and (query.get("meta") or {}).get("track_id"):
             if status in ACTIVE_STATUSES or status == "done":
@@ -176,12 +177,12 @@ async def retry(item_id: int, body: RetryIn, user: User = Depends(current_user),
             item.status, item.error, item.progress = "queued", None, 0
         await enqueue(s, "download_item", payload)
         await s.commit()
-    except BaseException as e:
-        if folder is not None:
+        committed = True
+    except state.ListenError as e:
+        raise HTTPException(e.status, str(e)) from e
+    finally:
+        if not committed and folder is not None:
             cleanup_dir(folder)
-        if isinstance(e, state.ListenError):
-            raise HTTPException(e.status, str(e)) from e
-        raise
     notify()
     out = item_out(item)
     bus.publish(user.id, "download", out.model_dump(mode="json"))

@@ -16,9 +16,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-import respx
 
-from tests.support import FakeDeezer, FakeProvider, app_client, filed_track
+from tests.support import FakeDeezer, FakeProvider, app_client, filed_track, offline_respx
 
 FFMPEG = os.environ.get("FFMPEG_BIN", "ffmpeg")
 pytestmark = pytest.mark.skipif(shutil.which(FFMPEG) is None, reason="ffmpeg not installed")
@@ -135,7 +134,7 @@ async def env(hub_env, src_mp3):
         svc.deezer = FakeDeezer(duration_s=4, preview=None, cover_url="https://img.test/cover.jpg")
         config.get_settings().cfg.sources.ru = ["hitmoz"]
         config.get_settings().cfg.sources.default = ["hitmoz"]
-        with respx.mock(assert_all_called=False) as mock:
+        with offline_respx() as mock:
             mock.route(host="navidrome.test").mock(side_effect=nd_handler)
             mock.get("https://img.test/cover.jpg").mock(
                 return_value=httpx.Response(200, content=jpeg_bytes(), headers={"content-type": "image/jpeg"}))

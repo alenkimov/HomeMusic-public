@@ -31,6 +31,7 @@ from yt_dlp.utils import DownloadCancelled, DownloadError, ExtractorError
 
 from app import outbound
 from app.config import YtdlpCfg
+from app.errors import EXTERNAL_ERRORS
 from app.net import PrioritySemaphore, make_client
 from app.providers.base import Candidate, ProgressCb, ProviderError, StreamSource, TrackQuery
 from app.providers.ytdlp_media import (
@@ -336,7 +337,7 @@ class YtdlpProvider:
             return await self._search_music_api(text, limit)
         except _YoutubeRefusal:
             raise
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, ValueError, KeyError) as e:
             log.info("YouTube Music API search failed, searching through yt-dlp: %r", e)
         return await self._search_music_ytdlp(text, limit)
 

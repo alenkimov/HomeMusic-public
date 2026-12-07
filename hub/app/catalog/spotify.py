@@ -27,6 +27,7 @@ from app.catalog import spotify_genres, spotify_session
 from app.catalog.cache import cache_get, cache_set, cached, produced
 from app.catalog.cache import fresh as read_anew
 from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist, CatalogPlaylist, CatalogTrack, SearchResults
+from app.errors import EXTERNAL_ERRORS
 from app.integrations import shared_search_credential
 from app.outbound import RoutingTransport
 
@@ -319,7 +320,7 @@ class SpotifyCatalog:
             old, self._client = self._client, None
             try:
                 await old.__aexit__(None, None, None)
-            except Exception as e:
+            except EXTERNAL_ERRORS as e:
                 log.info("Spotify guest session not closed: %r", e)
         self.warm()
         if self._client is not None:
@@ -370,14 +371,14 @@ class SpotifyCatalog:
             try:
                 async with self._gate, asyncio.timeout(22):
                     result = await (await self._get()).search(q, types=kinds, limit=limit)
-            except Exception:
+            except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError):
                 token = await shared_search_credential("spotify") if "track" in kinds else None
                 if not token:
                     raise
                 try:
                     async with self._gate:
                         tracks = await spotify_session.search_tracks(token, q, limit)
-                except Exception:
+                except (*EXTERNAL_ERRORS, RuntimeError, ValueError):
                     raise RuntimeError("Spotify catalogue search unavailable") from None
                 return SearchResults(tracks=[CatalogTrack.model_validate(t) for t in tracks]).model_dump(mode="json")
             return SearchResults(artists=[_artist(a) for a in result.artists],
@@ -442,7 +443,7 @@ class SpotifyCatalog:
                             for release in releases:
                                 album = _album(release, page.artist)
                                 albums.setdefault(album.ref, album)
-            except Exception as error:
+            except (*EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
                 log.info("Spotify discography %s is incomplete: %r", id_, error)
                 partial = True
             result = {"albums": [a.model_dump(mode="json") for a in albums.values()], "partial": partial}

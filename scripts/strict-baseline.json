@@ -2,7 +2,7 @@
   "py.suppressions": 43,
   "py.any": 774,
   "py.cast": 3,
-  "py.broad_except": 265,
+  "py.broad_except": 50,
   "py.silent_except": 0,
   "py.sql_text": 44,
   "py.local_imports": 0,

@@ -15,7 +15,7 @@ import httpx
 
 from app.catalog.cache import cache_set_many
 from app.db import session_scope
-from app.errors import ExternalError
+from app.errors import EXTERNAL_ERRORS, ExternalError
 from app.library.tracks import by_ref
 from app.listen_picks import pick_key
 from app.net import Priority, make_client, priority_context
@@ -327,7 +327,7 @@ async def _upstream(choice: Choice) -> StreamSource:
         raise ListenError(404, "Источник отключён")
     try:
         return await provider.stream(choice.candidate)
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError, RuntimeError) as e:
         raise ListenError(502, str(e)) from e
 
 

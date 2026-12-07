@@ -20,7 +20,7 @@ from app.catalog.cache import cache_get, cache_set, cached
 from app.catalog.yandex import yandex_track_row
 from app.config import get_settings
 from app.db import session_scope
-from app.errors import ExternalError
+from app.errors import EXTERNAL_ERRORS, ExternalError
 from app.matching.score import score
 from app.net import RETRY_STATUSES, RateLimiter, make_client, request_with_backoff
 from app.providers.ytdlp import YTM_API_URL, YTM_SONGS_PARAMS
@@ -286,7 +286,7 @@ async def yandex_similar(artist: str, title: str, duration_s: int | None = None)
     async def produce() -> list[Hit]:
         try:
             return await _yandex_similar(artist, title, duration_s)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, ValueError, KeyError) as e:
             raise SourceDown(f"Yandex: {e!r}") from e
 
     return await _cached_hits(f"mix:ym_similar:{_key(artist, title)}", produce)
@@ -314,7 +314,7 @@ async def yandex_wave(token: str, rounds: int = 6) -> list[Hit]:
     (no Plus, a region): `SourceDown`, the generator stays off."""
     try:
         return await _yandex_wave(token, rounds)
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError, KeyError) as e:
         raise SourceDown(f"Yandex wave: {e!r}") from e
 
 

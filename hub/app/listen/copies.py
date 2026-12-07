@@ -20,6 +20,7 @@ from typing import Literal
 import httpx
 
 from app.config import get_settings
+from app.errors import EXTERNAL_ERRORS
 from app.library.probe import ProbeError, remux_webm
 from app.listen.state import (
     FIRST_AUDIO_S,
@@ -202,7 +203,7 @@ async def _fetch_local(ref: str, cand: Candidate) -> Path:
         path = await provider.fetch(cand, dest)
         if (await asyncio.to_thread(path.stat)).st_size == 0:
             raise ValueError("Источник вернул пустой файл")
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError, RuntimeError) as e:
         await asyncio.to_thread(shutil.rmtree, dest, True)
         raise ListenError(502, f"{cand.provider}: {e}") from e
     log.info("listen %s: local copy %s (%.1f s)", ref, path.name, time.monotonic() - t0)
@@ -397,7 +398,7 @@ async def _download_copy(c: Choice, cp: _Copy) -> None:
                  ", ahead" if cp.prio.background else "")
     except ListenError as e:
         cp.failed = e
-    except Exception as e:
+    except (*EXTERNAL_ERRORS, ValueError, RuntimeError) as e:
         log.warning("listen %s: server copy failed: %r", c.ref, e)
         cp.failed = ListenError(502, f"Не удалось скачать файл: {e}")
     finally:

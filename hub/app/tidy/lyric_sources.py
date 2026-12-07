@@ -14,7 +14,10 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.jobs.queue import handler
 from app.models.system import Job
@@ -44,7 +47,7 @@ async def read(job: Job) -> None:
                 await scan_lyrics.find_lyrics(s, budget, {track_id})
                 await scan_lyrics.find_uncensored(s, budget, {track_id})
             await autopilot.apply(None, areas={"lyrics"}, track_ids={track_id})
-        except Exception as e:  # a source away: the next look-through queues it again
+        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:  # a source away: the next look-through queues it again
             log.info("tidy: the lyrics sources of %s not read: %r", track_id, e)
         await asyncio.sleep(PAUSE_S)
     bus.broadcast("tidy", {"kind": "checked"})

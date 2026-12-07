@@ -21,6 +21,7 @@ from typing import Any
 
 import psycopg
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.db import get_database_url, session_scope
@@ -84,7 +85,7 @@ async def _sender() -> None:
                     await conn.execute("SELECT pg_notify(%s, %s)", (CHANNEL, body))
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except (psycopg.Error, OSError) as e:
             log.warning("relay: sending failed (%r), again in %.0f s", e, RETRY_S)
             await asyncio.sleep(RETRY_S)
 
@@ -103,7 +104,7 @@ async def _read_stored(message_id: int) -> None:
             body = (await s.execute(text("SELECT body FROM relay_messages WHERE id = :id"), {"id": message_id})).scalar()
         if body is not None:
             _handle(json.loads(body))
-    except Exception:
+    except (SQLAlchemyError, OSError, ValueError):
         log.exception("relay: a long message was not read")
 
 
@@ -129,7 +130,7 @@ async def _listener() -> None:
                         log.exception("relay: a message was not handled")
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except (psycopg.Error, OSError) as e:
             listening.clear()
             log.warning("relay: listening failed (%r), again in %.0f s", e, RETRY_S)
             await asyncio.sleep(RETRY_S)
@@ -142,7 +143,7 @@ async def _sweep() -> None:
         try:
             async with session_scope() as s:
                 await s.execute(text("DELETE FROM relay_messages WHERE created_at < now() - interval '1 hour'"))
-        except Exception as e:
+        except (SQLAlchemyError, OSError) as e:
             log.info("relay: sweep failed: %r", e)
 
 

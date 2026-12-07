@@ -8,10 +8,9 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-import respx
 from sqlalchemy import select
 
-from tests.support import FakeDeezer, app_client
+from tests.support import FakeDeezer, app_client, offline_respx
 
 AUTH = {"u": "admin", "p": "adminpw", "v": "1.16.1", "c": "test"}
 LIB_SONG = {"id": "nd1", "title": "Звезда по имени Солнце", "artist": "Кино", "isDir": False}
@@ -41,7 +40,7 @@ async def env(hub_env):
     app = create_app()
     async with app.router.lifespan_context(app):
         svc.deezer = FakeDeezer(cover_url="https://covers.test/big.jpg")
-        with respx.mock(assert_all_called=False) as mock:
+        with offline_respx() as mock:
             mock.route(host="navidrome.test").mock(side_effect=navidrome)
             mock.get("https://covers.test/big.jpg").mock(return_value=httpx.Response(200, content=b"jpg", headers={
                 "content-type": "image/jpeg"}))
@@ -284,9 +283,10 @@ async def test_the_whole_discography_of_an_artist(env, monkeypatch):
                           albums=[old, svc.deezer.album.model_copy(update={"tracks": None})])
 
     async def get_album(id_):
+        from app.catalog.deezer import DeezerError
         asked.append(str(id_))
         if str(id_) == "11":
-            raise RuntimeError("the catalog does not give it")
+            raise DeezerError("the catalog does not give it")
         return svc.deezer.album
 
     monkeypatch.setattr(svc.deezer, "get_artist_page", get_artist_page, raising=False)

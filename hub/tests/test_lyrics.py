@@ -9,7 +9,7 @@ import httpx
 import pytest
 import respx
 
-from tests.support import app_client, by_songs, filed_track, tids
+from tests.support import app_client, by_songs, filed_track, offline_respx, tids
 
 LRC = "[ti:Song]\n[00:01.50]первая\n[00:03.00][00:09.00]припев\n[00:05.25]<00:05.25>два <00:05.90>слова\n"
 
@@ -74,7 +74,7 @@ async def env(hub_env, monkeypatch):
     monkeypatch.setattr(providers, "PROVIDERS", {s: fake(s) for s in providers.ORDER})
     app = create_app()
     async with app.router.lifespan_context(app):
-        with respx.mock(assert_all_called=False) as mock:
+        with offline_respx() as mock:
             mock.route(host="navidrome.test").mock(return_value=httpx.Response(200, json={"subsonic-response": {
                 "status": "ok", "version": "1.16.1", "user": {"adminRole": True}}}))
             async with app_client(app) as client:

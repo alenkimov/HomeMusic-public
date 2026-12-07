@@ -20,7 +20,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import matched_track
+from app.catalog.models import CatalogNotFound
 from app.config import get_settings
+from app.errors import EXTERNAL_ERRORS
 from app.library import files
 from app.library.tracks import dz_id
 from app.library.versions import label_of
@@ -147,7 +149,7 @@ async def spotify_id(s: AsyncSession, *, track: Track | None = None, ref: str | 
             subject = track if track is not None else await svc.track(ref)
             result = await svc.spotify.search(f"{subject.artist} {subject.title}", kinds=("track",), limit=12)
             match = matched_track(subject, result.tracks)
-    except Exception as error:
+    except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
         log.info("Spotify track link %s unavailable: %r", ref, error)
         return None
     if match is None:

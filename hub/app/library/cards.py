@@ -24,11 +24,13 @@ from urllib.parse import quote
 
 from sqlalchemy import event, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
 from app.catalog.models import CATALOGS
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.imports.row_tracks import mark_unavailable, unfound
 from app.library import artists as artist_names
@@ -144,7 +146,7 @@ async def draw(s: AsyncSession, rows: list[Track], *, songs: dict[str, dict] | N
     if songs is None and any(t.nd_song_id for t in rows):
         try:
             index = await library_songs.index()
-        except Exception as e:  # Navidrome is away: the list is drawn from the Hub's own records
+        except EXTERNAL_ERRORS as e:  # Navidrome is away: the list is drawn from the Hub's own records
             log.info("cards: songs not read from Navidrome: %r", e)
     known = [index[t.nd_song_id] for t in rows if t.nd_song_id in index]
     drawn = {x.nd_song_id: x for x in await draw_songs(s, known)}
@@ -189,7 +191,7 @@ async def build(s: AsyncSession, track_ids: list[int]) -> dict[int, dict]:
     ids = sorted(set(track_ids))
     try:
         index: dict[str, dict] | None = await library_songs.index()
-    except Exception as e:  # Navidrome is away: the cards are drawn from the Hub's own records, and drawn again later
+    except EXTERNAL_ERRORS as e:  # Navidrome is away: the cards are drawn from the Hub's own records, and drawn again later
         log.info("cards: songs not read from Navidrome: %r", e)
         index = None
     for k in range(0, len(ids), BATCH):
@@ -411,7 +413,7 @@ async def keep_fresh() -> None:
             if n := await _compare_songs():
                 log.info("cards: %d to be drawn from songs Navidrome has changed", n)
             busy = await refresh_some()
-        except Exception as e:  # Navidrome or the database away: tried again in a while
+        except (*EXTERNAL_ERRORS, SQLAlchemyError) as e:  # Navidrome or the database away: tried again in a while
             log.warning("cards: could not be kept fresh: %r", e)
             await asyncio.sleep(30)
             continue

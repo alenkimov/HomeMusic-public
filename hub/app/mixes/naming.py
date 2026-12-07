@@ -8,8 +8,11 @@ import logging
 from datetime import datetime
 from typing import Any
 
+import openai
+
 from app.ai import llm
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.mixes import sources
 from app.mixes.candidates import Cand
 from app.models.accounts import AiUsage
@@ -90,7 +93,7 @@ async def name_mix(user_id: int, songs: list[Cand], local: datetime, stats: dict
                     continue
                 usage += used
                 break
-    except Exception as e:
+    except (openai.OpenAIError, *EXTERNAL_ERRORS, ValueError) as e:
         log.info("mix name: llm failed: %r", e)
         return title, desc
 

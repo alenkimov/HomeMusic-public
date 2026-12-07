@@ -11,6 +11,7 @@ from rapidfuzz import fuzz
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.errors import EXTERNAL_ERRORS
 from app.library import files as library_files
 from app.lyrics import parse
 from app.lyrics import service as lyrics_
@@ -91,7 +92,7 @@ async def find_lyrics(s: AsyncSession, budget: ai.Budget | None, track_ids: set[
         lines, _ = found[tid]
         try:
             others = await lyrics_.candidates(s, tracks[tid])
-        except Exception as e:  # a source away: looked at again next time
+        except (*EXTERNAL_ERRORS, ValueError) as e:  # a source away: looked at again next time
             log.info("tidy: the lyrics sources of %s failed: %r", tid, e)
             continue
         ours = {i: _said(x) for i, x in enumerate(lines) if _said(x)}
@@ -217,7 +218,7 @@ async def find_uncensored(s: AsyncSession, budget: ai.Budget | None, track_ids: 
         _row, lines, hidden = found[tid]
         try:
             others = await lyrics_.candidates(s, tracks[tid])
-        except Exception as e:  # a source away: asked again next time
+        except (*EXTERNAL_ERRORS, ValueError) as e:  # a source away: asked again next time
             log.info("tidy: the lyrics sources of %s failed: %r", tid, e)
             continue
         for f in others:

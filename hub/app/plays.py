@@ -23,11 +23,13 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import favorites_navidrome, playback_queue
 from app.catalog.models import CATALOGS, CatalogTrack
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.favorites import clear_pending, remember, snapshot
 from app.library import artists, catalog_tracks
 from app.library import tracks as registry
@@ -422,11 +424,11 @@ async def sync_navidrome() -> int:
     for u in users:
         try:
             total += await import_scrobbles(u)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, SQLAlchemyError) as e:
             log.warning("navidrome scrobbles of user %s: %r", u.id, e)
         try:
             await favorites_navidrome.sync_user(u)
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, SQLAlchemyError) as e:
             log.warning("navidrome favorites of user %s: %r", u.id, e)
     if total:
         log.info("navidrome scrobbles: %s new plays", total)

@@ -199,7 +199,7 @@ async def handle_accounts(job: Job) -> None:
                 continue
             try:
                 password = decrypt(enc)
-            except Exception:
+            except (RuntimeError, ValueError):
                 log.warning("restore: the password of %s cannot be read: is HUB_SECRET_KEY the old server's?", name)
                 failed += 1
                 continue

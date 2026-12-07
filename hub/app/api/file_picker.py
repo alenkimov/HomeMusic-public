@@ -28,6 +28,7 @@ from app.catalog.track_records import remembered_track
 from app.config import get_settings
 from app.covers import fetch_cover
 from app.db import get_session
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.identity.recordings import SAME_AUDIO
 from app.imports import review
@@ -131,7 +132,7 @@ async def resolve_target(body: TargetIn, user: User = Depends(current_user),
         catalog = await remembered_track(body.ref) or await svc.track(body.ref)
     except CatalogNotFound as exc:
         raise HTTPException(404, "Запись в каталоге не найдена") from exc
-    except Exception as exc:
+    except EXTERNAL_ERRORS as exc:
         raise HTTPException(502, "Не удалось открыть запись в каталоге") from exc
     try:
         track = await of_catalog(s, catalog, user_id=user_id)
@@ -178,15 +179,17 @@ async def _audio_file(audio: copies.PreparedAudio, start: float | None, end: flo
         raise HTTPException(400, "Неверные границы отрывка")
     folder = Path(mkdtemp(dir=staging_dir_for("uploads", "file-excerpts")))
     dest = folder / "excerpt.wav"
+    ready = False
     try:
         await probe.write_audio_excerpt(audio.path, dest, start, end)
         if dest.stat().st_size <= 78:
             raise probe.ProbeError("empty excerpt")
-    except BaseException as exc:
-        cleanup_dir(folder)
-        if isinstance(exc, (probe.ProbeError, TimeoutError)):
-            raise HTTPException(422, "Не удалось воспроизвести отрывок") from exc
-        raise
+        ready = True
+    except (probe.ProbeError, TimeoutError) as exc:
+        raise HTTPException(422, "Не удалось воспроизвести отрывок") from exc
+    finally:
+        if not ready:
+            cleanup_dir(folder)
     return FileResponse(dest, media_type="audio/wav", headers=headers, background=BackgroundTask(cleanup_dir, folder))
 
 
@@ -265,14 +268,16 @@ async def upload_pick(track_id: int, file: UploadFile = File(...), user: User = 
     path = _upload_path(user.id, track_id, ref)
     assert path is not None
     path.parent.mkdir(parents=True, exist_ok=True)
+    ready = False
     try:
         await asyncio.to_thread(copy_limited, file.file, path, cfg.max_file_mb * 1024 * 1024)
         info = await _probe_audio(path)
-    except BaseException as exc:
-        path.unlink(missing_ok=True)
-        if isinstance(exc, ValueError):
-            raise HTTPException(413, f"Файл больше {cfg.max_file_mb} МБ") from exc
-        raise
+        ready = True
+    except ValueError as exc:
+        raise HTTPException(413, f"Файл больше {cfg.max_file_mb} МБ") from exc
+    finally:
+        if not ready:
+            path.unlink(missing_ok=True)
     return _file_out(ref, Candidate(provider="upload", provider_id=ref, title=name, artist=artist, page_url=""), info)
 
 

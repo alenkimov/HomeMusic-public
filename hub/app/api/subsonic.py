@@ -33,16 +33,18 @@ from urllib.parse import parse_qsl, urlencode
 from xml.sax.saxutils import escape, quoteattr
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 
 from app import accounts, guard, listen, playlists
 from app.catalog import artist_page, lookup, release_records
 from app.catalog.identity import same_recording
-from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack, split_ref
+from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogNotFound, CatalogTrack, split_ref
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.imports import core
 from app.jobs.download_requests import create_batch
 from app.jobs.queue import notify
@@ -90,7 +92,7 @@ def ext_of(id_: str | None) -> tuple[str, str] | None:
     try:
         ref = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode()
         split_ref(ref)
-    except Exception:
+    except (ValueError, UnicodeDecodeError):
         return None
     return id_[2], ref
 
@@ -163,7 +165,7 @@ async def _album(ref: str, user: User, fmt: str | None) -> Response:
     and a ♥ on them is Navidrome's."""
     try:
         a = await release_records.get_album(ref)
-    except Exception as e:
+    except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS) as e:
         log.warning("subsonic: the catalog does not give the album %s: %r", ref, e)
         return _error(fmt, 70, "Альбом не найден в каталоге")
     async with session_scope() as s:
@@ -180,7 +182,7 @@ async def _album(ref: str, user: User, fmt: str | None) -> Response:
 async def _artist(ref: str, fmt: str | None) -> Response:
     try:
         page = await artist_page.get_artist_page(ref)
-    except Exception as e:
+    except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS) as e:
         log.warning("subsonic: the catalog does not give the artist %s: %r", ref, e)
         return _error(fmt, 70, "Исполнитель не найден в каталоге")
     albums = [album(a) for a in page.albums]
@@ -192,7 +194,7 @@ async def _track(ref: str) -> CatalogTrack | None:
         return _known[ref]
     try:
         t = await svc.track(ref)
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
         log.warning("subsonic: the catalog does not give %s: %r", ref, e)
         return None
     _remember(t)
@@ -224,7 +226,7 @@ async def _listener(params: list[tuple[str, str]]) -> User | None:
         return None
     try:
         password = decrypt(user.nd_password_enc)
-    except Exception:
+    except (RuntimeError, ValueError):
         return None
     given, token, salt = _one(params, "p"), _one(params, "t"), _one(params, "s")
     if given is not None:
@@ -310,7 +312,7 @@ async def _ask(endpoint: str, params: list[tuple[str, str]]) -> dict[str, Any] |
         r = await _navidrome().post(f"{get_settings().navidrome_url.rstrip('/')}/rest/{endpoint}", content=urlencode(query),
                                     headers={"content-type": "application/x-www-form-urlencoded"}, timeout=30)
         body = r.json().get("subsonic-response")
-    except Exception as e:
+    except (httpx.HTTPError, ValueError) as e:
         log.warning("subsonic: Navidrome did not answer %s: %r", endpoint, e)
         return None
     return body if isinstance(body, dict) else None
@@ -347,7 +349,7 @@ async def _search(endpoint: str, params: list[tuple[str, str]], user: User, fmt:
             key = "searchResult3" if endpoint == "search3" else "searchResult2"
             box = resp.setdefault(key, {})
             box["song"] = list(box.get("song") or []) + [song(t) for t in found if not t.owned]
-        except Exception as e:  # the catalog is away: the library's own answer goes as it is
+        except EXTERNAL_ERRORS as e:  # the catalog is away: the library's own answer goes as it is
             log.warning("subsonic: the catalog search failed: %r", e)
     # the catalog's albums and artists, for the apps that browse by tags (`search3`); the first page only
     wants = (_int(params, "albumCount", 20) > 0 and _int(params, "albumOffset", 0) == 0,
@@ -363,7 +365,7 @@ async def _search(endpoint: str, params: list[tuple[str, str]], user: User, fmt:
             if wants[1] and more.artists:
                 have = {str(x.get("name") or "").casefold() for x in box.get("artist") or []}
                 box["artist"] = list(box.get("artist") or []) + [artist(a) for a in more.artists if a.name.casefold() not in have]
-        except Exception as e:
+        except EXTERNAL_ERRORS as e:
             log.warning("subsonic: the catalog search (albums, artists) failed: %r", e)
     return _render(fmt, resp)
 
@@ -390,7 +392,7 @@ async def _album_cover(ref: str, small: bool) -> str | None:
     if a is None or not (a.cover_url or a.cover_small_url):
         try:
             a = await svc.album(ref)
-        except Exception:
+        except (CatalogNotFound, *EXTERNAL_ERRORS):
             return None
         _keep_known(_albums, ref, a)
     return (a.cover_small_url if small else None) or a.cover_url or a.cover_small_url
@@ -412,7 +414,7 @@ async def _cover(kind: str, ref: str, params: list[tuple[str, str]]) -> Response
             try:
                 r = (await artist_page.get_artist_page(ref)).artist
                 _keep_known(_artists, ref, r)
-            except Exception:
+            except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS):
                 r = None
         url = r and ((r.picture_small_url if small else None) or r.picture_url or r.picture_small_url)
     if not url:
@@ -420,7 +422,7 @@ async def _cover(kind: str, ref: str, params: list[tuple[str, str]]) -> Response
     try:
         async with make_client(timeout=20) as c:
             r = await c.get(url)
-    except Exception as e:
+    except httpx.HTTPError as e:
         log.warning("subsonic: no cover of %s: %r", ref, e)
         return Response(status_code=404)
     if r.status_code != 200:
@@ -479,7 +481,7 @@ async def rest(endpoint: str, request: Request) -> Response:
         try:
             await _keep(list(dict.fromkeys(r for k, r in ext if k == SONG)),
                         list(dict.fromkeys(r for k, r in ext if k == ALBUM)), user)
-        except Exception as e:
+        except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS, SQLAlchemyError) as e:
             log.warning("subsonic: could not keep %s: %r", ext, e)
             return _error(fmt, 0, "Не удалось добавить трек в «Любимое»")
         rest_ = [(k, v) for k, v in params if not refs.get(v)]

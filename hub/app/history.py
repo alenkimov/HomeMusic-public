@@ -39,7 +39,7 @@ CONTEXTS = {"liked": ("Любимое", "/liked"), "playlist": ("Плейлис�
 def local_day(ts) -> str:
     try:
         zone = ZoneInfo(get_settings().timezone)
-    except Exception:
+    except (KeyError, ValueError):
         zone = UTC
     return ts.replace(tzinfo=UTC).astimezone(zone).date().isoformat()
 

@@ -35,14 +35,16 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth, listen
 from app.catalog import artist_page, lookup, track_records
-from app.catalog.models import CatalogTrack, numeric_id, split_ref
+from app.catalog.models import CatalogNotFound, CatalogTrack, numeric_id, split_ref
 from app.catalog.registry import library_track as registered_track
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.library.tracks import by_ref
 from app.listen import ahead
 from app.mixes import build, candidates, taste_select, wave_pool, wave_sources
@@ -165,7 +167,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             nd = auth.user_navidrome(user)
             try:
                 artist_id = (await nd.get_song(nd_id)).get("artistId")
-            except Exception as e:
+            except EXTERNAL_ERRORS as e:
                 raise WaveError(404, "Исполнитель трека не найден") from e
             finally:
                 await nd.aclose()
@@ -219,7 +221,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             try:
                 a = await svc.deezer.get_artist(split_ref(ref)[1])
                 return None, {"ref": a.ref, "name": a.name}
-            except Exception as e:
+            except (CatalogNotFound, *EXTERNAL_ERRORS) as e:
                 log.info("wave artist %s unavailable from Deezer: %r", ref, e)
 
         try:
@@ -245,7 +247,7 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
             songs = await _artist_songs(nd, nd_id, name)
         except WaveError:
             raise
-        except Exception as e:
+        except EXTERNAL_ERRORS as e:
             raise WaveError(404, "Исполнитель не найден") from e
         finally:
             await nd.aclose()
@@ -374,7 +376,7 @@ async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: candidates.C
     try:  # its own transaction after the state's: a failure here never costs the wave its answer or its state
         async with session_scope() as s:
             await save_items(s, sid, rt.user_id, tracks, values)
-    except Exception:
+    except (SQLAlchemyError, OSError, RuntimeError):
         log.exception("wave %s: handed out tracks not recorded", sid)
     stream = [c.track.ref for c in tracks if not c.nd_song_id and c.track.source != "nd"]
     if stream:

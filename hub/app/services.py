@@ -13,6 +13,7 @@ from app.catalog.spotify import SpotifyCatalog
 from app.catalog.yandex_catalog import YandexCatalog
 from app.checks import watch
 from app.config import get_settings
+from app.errors import EXTERNAL_ERRORS
 from app.matching.normalize import is_russian_query
 from app.providers.base import Provider, TrackQuery
 from app.providers.hitmos_fm import HitmosFmProvider
@@ -67,15 +68,16 @@ class Services:
 
     async def stop(self) -> None:
         for p in self.providers.values():
-            try:
-                await p.aclose()
-            except Exception:
-                log.exception("closing provider %s", p.name)
+            if hasattr(p, "aclose"):
+                try:
+                    await p.aclose()
+                except (*EXTERNAL_ERRORS, RuntimeError):
+                    log.exception("closing provider %s", p.name)
         for c in (self.deezer, self.musicbrainz, self.spotify):
-            if c is not None:
+            if c is not None and hasattr(c, "aclose"):
                 try:
                     await c.aclose()
-                except Exception:
+                except (*EXTERNAL_ERRORS, RuntimeError):
                     log.exception("closing catalog client")
         self.spotify = None
 

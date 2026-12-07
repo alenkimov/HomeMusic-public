@@ -35,8 +35,10 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
 import requests
+from spotapi import SpotAPIError
 from spotapi.connection.http import HTTPClient
 from sqlalchemy import insert, select, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import relay
 from app.config import get_settings
@@ -212,7 +214,7 @@ async def refresh() -> None:
     for p in proxies:
         try:
             password = decrypt(p.password_enc) if p.password_enc else None
-        except Exception:
+        except (RuntimeError, ValueError):
             log.warning("proxy %s: its password is not read", p.id)
             continue
         urls[p.id] = address(p.protocol, p.host, p.port, p.login, password)
@@ -287,7 +289,7 @@ class RoutingTransport(httpx.AsyncBaseTransport):
                   "path": clean_path(str(request.url)), "proxy_id": pid, "auth": _keyed(request.headers, str(request.url))}
         try:
             response = await self._transport(url).handle_async_request(request)
-        except Exception as e:
+        except (httpx.HTTPError, OSError, TimeoutError) as e:
             record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}"[:300])
             raise
         size = response.headers.get("content-length")
@@ -325,7 +327,7 @@ def install_requests_hook() -> None:
                   "path": clean_path(req.url), "proxy_id": pid, "auth": _keyed({k.lower() for k in req.headers}, req.url)}
         try:
             response = send(session, req, **kwargs)
-        except Exception as e:
+        except (requests.RequestException, OSError, TimeoutError) as e:
             record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}"[:300])
             raise
         size = response.headers.get("content-length")
@@ -359,12 +361,12 @@ def install_spotapi_hook() -> None:
                   "proxy_id": pid, "auth": None}
         try:
             response = await request(self, method, url, *args, **kwargs)
-        except Exception as e:
+        except (SpotAPIError, OSError, TimeoutError) as e:
             record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}"[:300])
             raise
         try:
             status = response.status_code.as_int()
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             status = None
         record(**common, elapsed_s=time.monotonic() - t0, status=status, size=len(getattr(response, "body", b"") or b"") or None)
         return response
@@ -383,7 +385,7 @@ async def flush() -> int:
     try:
         async with session_scope() as s:
             await s.execute(insert(OutboundRequest), rows)
-    except Exception as e:
+    except (SQLAlchemyError, OSError) as e:
         log.warning("outbound: %s requests not journaled: %r", len(rows), e)
         return 0
     return len(rows)
@@ -405,14 +407,14 @@ async def _loop(sweeping: bool) -> None:
         if time.monotonic() - _refreshed_at > REFRESH_S:
             try:
                 await refresh()
-            except Exception as e:
+            except (SQLAlchemyError, OSError) as e:
                 log.info("outbound: proxies not read: %r", e)
         if sweeping and time.monotonic() - swept_at > 3600:
             swept_at = time.monotonic()
             try:
                 if n := await sweep():
                     log.info("outbound: %s old requests let go", n)
-            except Exception as e:
+            except (SQLAlchemyError, OSError) as e:
                 log.info("outbound: sweep failed: %r", e)
 
 
@@ -421,7 +423,7 @@ async def start(*, sweeping: bool) -> None:
     install_spotapi_hook()
     try:
         await refresh()
-    except Exception as e:
+    except (SQLAlchemyError, OSError) as e:
         log.warning("outbound: proxies not read: %r", e)
     _running.append(asyncio.create_task(_loop(sweeping), name="outbound"))
 

@@ -9,9 +9,9 @@ from dataclasses import dataclass
 
 from app.catalog.identity import recording_evidence, same_recording
 from app.catalog.merged_records import combined_track
-from app.catalog.models import ArtistPage, CatalogArtist, CatalogTrack, SearchResults
+from app.catalog.models import ArtistPage, CatalogArtist, CatalogNotFound, CatalogTrack, SearchResults
 from app.config import get_settings
-from app.errors import ExternalError
+from app.errors import EXTERNAL_ERRORS, ExternalError
 from app.identity.recordings import CANDIDATE_S
 from app.matching.normalize import clean_isrc, normalize_artist
 from app.matching.score import MIN_TRACK_TITLE_SIMILARITY, artist_sim
@@ -42,7 +42,7 @@ async def artist_page(refs: Iterable[str]) -> ArtistPage | None:
     for ref in preferred_refs(refs):
         try:
             return await svc.artist_page(ref)
-        except Exception as error:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
             log.info("catalog artist %s unavailable: %r", ref, error)
     return None
 
@@ -52,7 +52,7 @@ async def _read[T](calls: dict[str, Awaitable[T]], *, timeout: float = 25) -> li
         try:
             async with asyncio.timeout(timeout):
                 return await call
-        except Exception as error:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError, RuntimeError) as error:
             log.info("catalog lookup %s failed: %r", source, error)
             raise
 
@@ -157,7 +157,7 @@ async def match_track(q: TrackQuery, *, credited: list[str] | None = None) -> Tr
             if code := clean_isrc(q.isrc):
                 try:
                     track = await catalog.get_track_by_isrc(code)
-                except Exception as error:
+                except (CatalogNotFound, *EXTERNAL_ERRORS) as error:
                     log.info("Deezer ISRC lookup failed: %r", error)
                 else:
                     if track is not None and _same_code(q, track, names):

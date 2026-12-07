@@ -7,11 +7,14 @@ import logging
 from dataclasses import replace
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from app import relay
 from app.catalog import corrections
 from app.catalog.cache import cache_delete, cache_get, cache_set
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
 from app.library.owned import find_owned
 from app.listen.state import KEEP_S, SEARCH_LIMIT, Choice, _choices, _payload, _source_names, _spawn, _track_addresses
@@ -49,7 +52,7 @@ async def _after_heard(c: Choice) -> None:
         provider = svc.providers.get(cand.provider)
         try:
             enriched = await provider.enrich(cand) if provider else None
-        except Exception as e:
+        except (*EXTERNAL_ERRORS, ValueError) as e:
             log.info("listen %s: track page check failed: %r", c.ref, e)
             enriched = None
         if enriched is not None and c.candidate is cand:
@@ -114,7 +117,7 @@ async def _remembered(ref: str, *, library: bool = True) -> Choice | None:
                    verified=bool(d.get("verified")))
         if c.pquery and c.recording is None:
             c.recording = (await _track_addresses(ref))[0]
-    except Exception as e:
+    except (ValidationError, ValueError, KeyError, TypeError) as e:
         log.warning("listen %s: remembered pick unreadable: %r", ref, e)
         return None
     if c.kind == "full" and c.candidate is None:

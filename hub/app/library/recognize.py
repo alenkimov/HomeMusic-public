@@ -22,8 +22,9 @@ from time import monotonic
 from typing import Any
 
 from app.catalog import lookup
-from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogTrack
+from app.catalog.models import CatalogAlbum, CatalogArtist, CatalogNotFound, CatalogTrack
 from app.config import get_settings
+from app.errors import EXTERNAL_ERRORS
 from app.identity.recordings import SAME_RECORDING_S
 from app.jobs.download_meta import complete_meta, meta_from_catalog
 from app.library.credits import main_artist
@@ -98,7 +99,7 @@ async def _released_by(line: str) -> list[CatalogTrack]:
             if artist.source == "dz" and svc.deezer is not None:
                 return await svc.deezer.get_artist_albums(artist.id), True
             return (await svc.artist_page(artist.ref)).albums, True
-        except Exception as error:
+        except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
             log.info("recognize: releases of %s not read: %r", artist.ref, error)
             return [], False
 
@@ -112,7 +113,7 @@ async def _released_by(line: str) -> list[CatalogTrack]:
         async with gate:
             try:
                 whole = album if album.tracks is not None else await svc.album(album.ref)
-            except Exception as error:
+            except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
                 log.info("recognize: release %s not read: %r", album.ref, error)
                 return None
         out = []
@@ -357,7 +358,7 @@ async def meta_of(t: Any) -> dict[str, Any]:
             try:
                 whole = await svc.deezer.get_track(t.id)
                 t = t.model_copy(update={"artists": whole.artists or t.artists, "artist_refs": whole.artist_refs or t.artist_refs})
-            except Exception as error:
+            except (CatalogNotFound, *EXTERNAL_ERRORS) as error:
                 log.info("recognize: credits of %s not read: %r", t.ref, error)
         meta = await complete_meta(meta_from_catalog(t))
     else:
@@ -365,7 +366,7 @@ async def meta_of(t: Any) -> dict[str, Any]:
             try:
                 async with asyncio.timeout(10):
                     album = await svc.album(t.album_ref)
-            except Exception as error:
+            except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
                 log.info("recognize: release metadata of %s not read: %r", t.ref, error)
             if album and (listed := next((row for row in album.tracks or [] if row.ref == t.ref), None)):
                 t = t.model_copy(update={"track_no": t.track_no or listed.track_no, "disc_no": t.disc_no or listed.disc_no})

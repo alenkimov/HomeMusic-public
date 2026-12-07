@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 
 from app.catalog.cache import cache_get, cache_put, cache_set
-from app.catalog.models import CatalogTrack, split_ref
+from app.catalog.models import CatalogNotFound, CatalogTrack, split_ref
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.library.tracks import by_ref
 from app.services import svc
 
@@ -37,7 +38,7 @@ async def catalog_track(ref: str) -> CatalogTrack | None:
         return None
     try:
         t = await svc.track(ref)
-    except Exception as e:
+    except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
         log.info("catalog track %s: %r", ref, e)
         async with session_scope() as s:
             own = await by_ref(s, ref)

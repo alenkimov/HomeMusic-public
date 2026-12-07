@@ -21,14 +21,19 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import httpx
+import openai
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import checks
 from app.ai import llm
 from app.catalog.cache import fresh
 from app.catalog.itunes import BASE
+from app.catalog.models import CatalogNotFound
 from app.config import get_settings
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.jobs.queue import enqueue, handler, notify
 from app.listenbrainz import API
 from app.lyrics import providers, translate
@@ -39,8 +44,10 @@ from app.models.system import AppSetting, Job
 from app.net import make_client
 from app.outbound import purpose
 from app.providers import yandex
-from app.providers.base import TrackQuery
+from app.providers.base import ProviderError, TrackQuery
 from app.services import svc
+
+_PROBE_ERRORS = (CatalogNotFound, *EXTERNAL_ERRORS, ValueError, KeyError, RuntimeError)
 
 log = logging.getLogger(__name__)
 
@@ -100,7 +107,7 @@ async def _audio(inner: Any, c: Any) -> tuple[int, str]:
     file downloaded into a folder of its own and thrown away (SoundCloud gives its sound only so)."""
     try:
         source = await inner.stream(c)
-    except Exception:
+    except (ProviderError, NotImplementedError, httpx.HTTPError, OSError, TimeoutError, RuntimeError):
         source = None
     if source is not None:
         got = await _first_bytes(source)
@@ -121,7 +128,7 @@ def _provider(name: str, prefix: str) -> Callable[[Recorder], Awaitable[None]]:
         t0 = time.monotonic()
         try:
             found = await inner.search(TrackQuery(artist=REF_ARTIST, title=REF_TITLE), limit=5)
-        except Exception as e:
+        except _PROBE_ERRORS as e:
             await rec(f"{prefix}.find", False, checks.error_words(e), t0)
             await rec.failed((f"{prefix}.file", f"{prefix}.page"), "не проверить: поиск не работает")
             return
@@ -136,7 +143,7 @@ def _provider(name: str, prefix: str) -> Callable[[Recorder], Awaitable[None]]:
             try:
                 page = await inner.enrich(found[0])
                 await rec(f"{prefix}.page", bool(page), None if page else "страница трека пуста", t0)
-            except Exception as e:
+            except _PROBE_ERRORS as e:
                 await rec(f"{prefix}.page", False, checks.error_words(e), t0)
         if f"{prefix}.file" not in rec.todo:
             return
@@ -145,7 +152,7 @@ def _provider(name: str, prefix: str) -> Callable[[Recorder], Awaitable[None]]:
             t0 = time.monotonic()
             try:
                 got, how = await _audio(inner, c)
-            except Exception as e:
+            except _PROBE_ERRORS as e:
                 why = checks.error_words(e)
                 continue
             if got >= ENOUGH_BYTES:
@@ -164,7 +171,7 @@ async def _pot(rec: Recorder) -> None:
         async with make_client(timeout=10) as c:
             r = await c.get(f"{base}/ping")
         await rec("youtube.pot", r.status_code == 200, None if r.status_code == 200 else f"HTTP {r.status_code}", t0)
-    except Exception as e:
+    except _PROBE_ERRORS as e:
         await rec("youtube.pot", False, checks.error_words(e), t0)
 
 
@@ -181,7 +188,7 @@ def _catalog(service: str) -> Callable[[Recorder], Awaitable[None]]:
                 tracks = (await svc.spotify.search(f"{REF_ARTIST} {REF_TITLE}", kinds=("track",), limit=5)).tracks
             else:
                 tracks = (await svc.yandex.search(f"{REF_ARTIST} {REF_TITLE}")).tracks
-        except Exception as e:
+        except _PROBE_ERRORS as e:
             await rec(f"{service}.search", False, checks.error_words(e), t0)
             await rec.failed((f"{service}.album", f"{service}.track", f"{service}.artist"), "не проверить: поиск не работает")
             return
@@ -210,7 +217,7 @@ def _catalog(service: str) -> Callable[[Recorder], Awaitable[None]]:
                 got = await read(ref)
                 tracks_of = getattr(got, "tracks", None)
                 await rec(check, True, f"{len(tracks_of)} треков" if isinstance(tracks_of, list) else None, t0)
-            except Exception as e:
+            except _PROBE_ERRORS as e:
                 await rec(check, False, checks.error_words(e), t0)
 
     return probe
@@ -221,7 +228,7 @@ async def _musicbrainz(rec: Recorder) -> None:
     try:
         found = await svc.musicbrainz.search_recordings(REF_ARTIST, REF_TITLE)
         await rec("musicbrainz.recordings", bool(found), f"нашлось {len(found)}" if found else "запись не нашлась", t0)
-    except Exception as e:
+    except _PROBE_ERRORS as e:
         await rec("musicbrainz.recordings", False, checks.error_words(e), t0)
 
 
@@ -230,7 +237,7 @@ async def _lastfm(rec: Recorder) -> None:
     try:
         tags = await lastfm_artist_tags(REF_ARTIST)
         await rec("lastfm.api", bool(tags), ", ".join(tags[:3]) if tags else "тегов нет", t0)
-    except Exception as e:
+    except _PROBE_ERRORS as e:
         await rec("lastfm.api", False, checks.error_words(e), t0)
 
 
@@ -247,7 +254,7 @@ async def _lyrics(rec: Recorder) -> None:
         for q in songs:
             try:
                 found = await providers.PROVIDERS[source](q)
-            except Exception as e:
+            except _PROBE_ERRORS as e:
                 error = checks.error_words(e)
                 continue
             if found is not None:
@@ -275,7 +282,7 @@ async def _itunes(rec: Recorder) -> None:
             songs = [x for x in r.json().get("results") or [] if x.get("wrapperType") == "track"]
         checks.observe("itunes.editions", albums[:5])
         await rec("itunes.editions", bool(songs), f"треков в альбоме: {len(songs)}" if songs else "альбом без треков", t0)
-    except Exception as e:
+    except _PROBE_ERRORS as e:
         await rec("itunes.editions", False, checks.error_words(e), t0)
 
 
@@ -288,7 +295,7 @@ async def _listenbrainz(rec: Recorder) -> None:
         artists = ((r.json().get("payload") or {}).get("artists") or [])
         await rec("listenbrainz.api", bool(artists), ", ".join(a.get("artist_name", "") for a in artists[:3])
                   if artists else "статистика пуста", t0)
-    except Exception as e:
+    except _PROBE_ERRORS as e:
         await rec("listenbrainz.api", False, checks.error_words(e), t0)
 
 
@@ -301,7 +308,7 @@ async def _translate(rec: Recorder) -> None:
         try:
             got = await ask()
             await rec(check, bool(got and got[0]), f"«{got[0]}»" if got and got[0] else "пустой перевод", t0)
-        except Exception as e:
+        except _PROBE_ERRORS as e:
             await rec(check, False, checks.error_words(e), t0)
 
 
@@ -313,7 +320,7 @@ async def _llm(rec: Recorder) -> None:
             models = await c._client.models.list()
         listed = {m.id for m in models.data}
         await rec("llm.api", True, c.model if c.model in listed or not listed else f"{c.model} (нет в списке моделей)", t0)
-    except Exception as e:
+    except (*_PROBE_ERRORS, openai.OpenAIError) as e:
         await rec("llm.api", False, checks.error_words(e), t0)
 
 
@@ -362,14 +369,14 @@ async def unavailable() -> dict[str, str]:
         try:
             if await yandex.plus_token() is None:
                 no(("yandex.find", "yandex.file"), "нет аккаунта Яндекса с Плюсом")
-        except Exception as e:
+        except (SQLAlchemyError, *EXTERNAL_ERRORS, RuntimeError) as e:
             log.info("checks: the Yandex account not looked up: %r", e)
     if svc.spotify is None:
         no(("spotify.search", "spotify.album", "spotify.artist", "spotify.track"), "каталог Spotify выключен")
     try:
         if not await lastfm_configured():
             no(("lastfm.api",), "Last.fm не подключён")
-    except Exception as e:
+    except (SQLAlchemyError, *EXTERNAL_ERRORS, RuntimeError) as e:
         log.info("checks: Last.fm not looked up: %r", e)
     if not llm.configured(get_settings()):
         no(("llm.api",), "ИИ не настроен")

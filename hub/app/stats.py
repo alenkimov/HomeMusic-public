@@ -338,7 +338,7 @@ async def overview(s: AsyncSession, user_id: int, *, period: StatsPeriod = "mont
     by hour and by day of the week, and the last 26 weeks day by day."""
     try:
         zone = ZoneInfo(timezone)
-    except Exception:
+    except (KeyError, ValueError):
         zone = ZoneInfo("UTC")
     now = now or utcnow()
     lib, everything = await listened(s, user_id)

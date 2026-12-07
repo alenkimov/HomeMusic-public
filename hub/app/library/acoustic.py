@@ -85,7 +85,7 @@ async def of_file(path: Path) -> tuple[bytes, float] | None:
         if not isinstance(values, list) or len(values) < MIN_OVERLAP // 2:
             return None
         return pack([int(v) for v in values]), float(body.get("duration") or 0)
-    except Exception as e:
+    except (OSError, TimeoutError, ValueError) as e:
         log.info("fpcalc %s: %r", path.name, e)
         return None
 
@@ -115,7 +115,7 @@ async def of_whole(path: Path) -> tuple[list[int], float] | None:
             _whole.clear()
         _whole[key] = (values, float(body.get("duration") or 0))
         return _whole[key]
-    except Exception as e:
+    except (OSError, TimeoutError, ValueError) as e:
         log.info("fpcalc (whole) %s: %r", path.name, e)
         return None
 
@@ -187,7 +187,7 @@ async def loudness(path: Path, at: float, to: float) -> float | None:
         samples = array("h")
         samples.frombytes(raw[: len(raw) // 2 * 2])
         return sum(abs(v) for v in samples) / len(samples) if samples else None
-    except Exception as e:
+    except (OSError, TimeoutError, ValueError) as e:
         log.info("loudness %s: %r", path.name, e)
         return None
 

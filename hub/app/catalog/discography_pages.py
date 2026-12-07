@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from fastapi import HTTPException
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,9 +22,11 @@ from app.catalog.discographies import JOB, REFRESH, RETRY, artist_for, observati
 from app.catalog.models import (
     CatalogAlbum,
     CatalogArtist,
+    CatalogNotFound,
 )
 from app.catalog.schemas import DiscographyOut
 from app.db import session_scope
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.jobs.queue import handler, notify
 from app.library import artists
@@ -101,7 +104,7 @@ async def refresh_discography(
                                      if wait else svc.spotify.discography(spotify_ref.partition(":")[2])),
                     _spotify_discography_state,
                 )
-            except Exception as e:
+            except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
                 log.info("discography of %s: Spotify releases unavailable: %r", ref, e)
                 partial = True
                 continue
@@ -127,7 +130,7 @@ async def refresh_discography(
 
         try:
             return await tracked(progress, a.source, fetch())
-        except Exception as e:
+        except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as e:
             log.info("discography of %s: no tracks of %s: %r", ref, a.ref, e)
             return a
 

@@ -25,11 +25,13 @@ from typing import Any
 
 import httpx
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth, playlists, tags
 from app.catalog import registry
 from app.catalog.models import CatalogNotFound, numeric_id, split_ref
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.favorites import command, nd_artist_id, parse_time, remember
 from app.favorites_navidrome import confirmed_unstars
@@ -395,7 +397,7 @@ async def sync_likes(s: AsyncSession, imp: Import) -> None:
             # Navidrome refreshes starred_at on every star. There is no need for an unstar first.
             for song_id in again:
                 await nd.star(song_ids=[song_id])
-        except Exception as e:
+        except EXTERNAL_ERRORS as e:
             log.warning("import %s: likes: %r", imp.id, e)
             return
         finally:
@@ -465,7 +467,7 @@ async def apply_extras(s: AsyncSession, imp: Import) -> None:
             await tags.assign_tracks(s, imp.user_id, list(dict.fromkeys(i.track_id for i in to_tag)), tag_ids)
             for item in to_tag:
                 item.raw_json = {**(item.raw_json or {}), "extra": True}
-    except Exception as e:  # the next settling of the import tries these tracks again
+    except (*EXTERNAL_ERRORS, SQLAlchemyError) as e:  # the next settling of the import tries these tracks again
         log.warning("import %s: extras: %r", imp.id, e)
         return
     if track_ids:

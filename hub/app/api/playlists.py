@@ -277,7 +277,7 @@ async def put_cover(playlist_id: str, file: UploadFile = File(...), user: User =
         raise HTTPException(413, "Картинка слишком большая")
     try:
         image = await asyncio.to_thread(_square_jpeg, data)
-    except Exception as e:
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
         raise HTTPException(400, "Не удалось прочитать картинку — нужен JPEG, PNG или WebP") from e
     row = await s.get(PlaylistCover, p.id)
     if row is None:

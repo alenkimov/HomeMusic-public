@@ -7,12 +7,15 @@ import logging
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from mutagen import MutagenError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import light, links, telegram, telegram_chats
 from app.auth import current_user
 from app.config import get_settings
 from app.db import get_session
+from app.errors import EXTERNAL_ERRORS
 from app.library import tagger
 from app.library.versions import label_of
 from app.lyrics import service as lyrics_service
@@ -204,7 +207,7 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
         path, is_light = copy, True
     try:
         cover = await asyncio.to_thread(tagger.read_cover, src)
-    except Exception as e:  # a file the tagger cannot read is still sent, without the picture
+    except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError) as e:  # a file the tagger cannot read is still sent, without the picture
         log.info("telegram: no cover of %s: %r", track.path, e)
         cover = None
     text = ""
@@ -212,7 +215,7 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
         try:
             text = lyrics_service.text_of(await lyrics_service.ensure(s, track))
             await s.commit()
-        except Exception as e:  # the track goes without its text rather than not at all
+        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:  # the track goes without its text rather than not at all
             log.info("telegram: no lyrics of %s: %r", track.path, e)
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", f"{track.artist} - {track.title}").strip()[:120] or "track"
     link = None
@@ -220,7 +223,7 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
         try:
             link = (await links.of_track(s, track)).get("homemusic") or None
             await s.commit()
-        except Exception as e:  # the track goes without its button rather than not at all
+        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:  # the track goes without its button rather than not at all
             log.info("telegram: no link of %s: %r", track.path, e)
 
     version_label = await label_of(s, track.id)
