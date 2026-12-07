@@ -104,6 +104,7 @@ def _clear_caches() -> None:
     navidrome._starred.clear()
     playlists_mirror._seen.clear()
     stats._made.clear()
+    stats._history_counts.clear()
     releases._follows.clear()
     tags_api._made.clear()
     tags_api._sources_made.clear()

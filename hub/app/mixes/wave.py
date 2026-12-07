@@ -78,7 +78,7 @@ from app.mixes.wave_state import (
 from app.models.accounts import User
 from app.models.artists import TrackArtist
 from app.models.base import utcnow
-from app.models.library import Track
+from app.models.library import Track, TrackFile
 from app.models.mixes import WaveItem, WaveSession
 from app.models.plays import PlayEvent
 from app.services import svc
@@ -119,7 +119,15 @@ async def _artist_songs(nd, artist_id: str, name: str) -> list[CatalogTrack]:
                 songs.setdefault(x["id"], x)
     picked = random.sample(list(songs), min(ARTIST_SONGS_MAX, len(songs)))
     async with session_scope() as s:
-        rows = {t.nd_song_id: t for t in (await s.execute(select(Track).where(Track.nd_song_id.in_(picked)))).scalars()}
+        rows = {
+            nd: t
+            for nd, t in (await s.execute(
+                select(TrackFile.nd_song_id, Track)
+                .join(Track, Track.id == TrackFile.track_id)
+                .where(TrackFile.main, TrackFile.nd_song_id.in_(picked))
+            )).all()
+            if nd
+        }
     out = []
     for sid in picked:
         if (t := rows.get(sid)) is not None:
@@ -177,7 +185,12 @@ async def _seed(seed: dict[str, Any], user: User | None = None) -> tuple[Catalog
         raise WaveError(404, "Исполнитель трека не найден")
     if nd := seed.get("nd_song_id"):
         async with session_scope() as s:
-            t = (await s.execute(select(Track).where(Track.nd_song_id == nd).limit(1))).scalar_one_or_none()
+            t = (await s.execute(
+                select(Track)
+                .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+                .where(TrackFile.nd_song_id == nd)
+                .limit(1)
+            )).scalar_one_or_none()
             lt = library_track(t) if t is not None else None
         if lt is None:
             raise WaveError(404, "Песни нет в библиотеке")

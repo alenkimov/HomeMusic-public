@@ -11,7 +11,7 @@ from app.favorites import AliasIndex, aliases, subjects_of
 from app.library import artists
 from app.library.owned import quiet
 from app.models.downloads import DownloadItem
-from app.models.library import Album, Track
+from app.models.library import Album, Track, TrackFile
 from app.models.mixes import MixSettings
 from app.models.plays import Dislike, PlayEvent
 from app.song_ids import Ids
@@ -169,14 +169,34 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
                 album_refs.add(x.ref)
             refs.update(x.data.get("track_refs") or ())
     metadata = []
-    query = select(Track, Album).outerjoin(Album, Album.id == Track.album_id).where(or_(
-        Track.nd_song_id.in_(songs), Track.ref.in_([r for r in refs if r.startswith("dz:")]),
-        Album.deezer_album_id.in_([r[3:] for r in album_refs if r.startswith("dz:")]))).order_by(Track.id.desc())
-    for tr, album in (await session.execute(query)).all():
-        metadata.append(TrackMetadata(tr.ref if tr.ref and tr.ref.startswith("dz:") else None,
-            tr.nd_song_id, tr.artist, tr.title, tr.duration_s,
-            f"dz:{album.deezer_album_id}" if album and album.deezer_album_id else None,
-            None))  # Album.uid is a Hub id, not a verified Navidrome album id.
+    matched_ids: set[int] = set()
+    if songs:
+        matched_ids.update((await session.scalars(
+            select(TrackFile.track_id).where(TrackFile.main, TrackFile.nd_song_id.in_(songs))
+        )).all())
+    dz_refs = [r for r in refs if r.startswith("dz:")]
+    if dz_refs:
+        matched_ids.update((await session.scalars(select(Track.id).where(Track.ref.in_(dz_refs)))).all())
+    dz_albums = [r[3:] for r in album_refs if r.startswith("dz:")]
+    if dz_albums:
+        matched_ids.update((await session.scalars(
+            select(Track.id).join(Album, Album.id == Track.album_id).where(Album.deezer_album_id.in_(dz_albums))
+        )).all())
+    if matched_ids:
+        query = (
+            select(Track.ref, TrackFile.nd_song_id, Track.artist, Track.title, Track.duration_s, Album.deezer_album_id)
+            .outerjoin(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+            .outerjoin(Album, Album.id == Track.album_id)
+            .where(Track.id.in_(matched_ids))
+            .order_by(Track.id.desc())
+        )
+        for tr_ref, tr_nd, tr_artist, tr_title, tr_dur, dz_alb in (await session.execute(query)).all():
+            metadata.append(TrackMetadata(
+                tr_ref if tr_ref and tr_ref.startswith("dz:") else None,
+                tr_nd, tr_artist, tr_title, tr_dur,
+                f"dz:{dz_alb}" if dz_alb else None,
+                None,  # Album.uid is a Hub id, not a verified Navidrome album id.
+            ))
     settings = await session.get(MixSettings, user_id)
     fields = TasteEvent.__dataclass_fields__
     events = tuple(TasteEvent(**{k: getattr(x, k) for k in fields}) for x in rows)

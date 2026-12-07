@@ -806,3 +806,32 @@ async def test_launch_fields_of_the_wave_events_are_stored(env, monkeypatch) -> 
     async with session_scope() as s:
         row = (await s.execute(select(PlayEvent).where(PlayEvent.event_id == e["event_id"]))).scalar_one()
     assert (row.context, row.launch_id, row.launch_origin) == (f"wave:{sid}", f"wave:{sid}", "wave")
+
+
+async def test_slow_session_radio_joins_in_background_when_pool_is_stocked(env, monkeypatch) -> None:
+    import asyncio
+    import time
+
+    c = env["client"]
+    await history(env["admin"])
+    gate = asyncio.Event()
+
+    async def slow_radio(_t):
+        await gate.wait()
+        return [tr(7777, "Медленное радио")]
+
+    fake_sources(monkeypatch, [tr(5000 + i) for i in range(30)])
+    monkeypatch.setattr("app.mixes.wave_sources.radio_of", slow_radio)
+    w = (await c.post("/api/wave/start", json={})).json()
+    sid, first = w["session_id"], w["tracks"][0]
+
+    t0 = time.monotonic()
+    r = await c.post(f"/api/wave/{sid}/next", json={
+        "played": [ev("start", first["ref"]), ev("finish", first["ref"], 200)],
+        "queued": [t["ref"] for t in w["tracks"][1:]],
+    })
+    elapsed = time.monotonic() - t0
+    assert r.status_code == 200 and r.json()["pending"] is True and elapsed < 3.0
+    gate.set()
+    await wave.settle(sid)
+    assert "dz:7777" in wave_state._rt[sid].state.pool

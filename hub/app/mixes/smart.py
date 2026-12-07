@@ -58,7 +58,7 @@ from app.mixes.taste_select import prepare
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.catalog import CatalogCache
-from app.models.library import Track
+from app.models.library import Track, TrackFile
 from app.models.mixes import SmartHidden, SmartItem, SmartSession
 from app.models.plays import PlayEvent
 from app.plays import record_events
@@ -197,7 +197,11 @@ async def own_infos(ids: list[str]) -> dict[str, OwnInfo]:
     async with session_scope() as s:
         rows: list[Track] = []
         for k in range(0, len(nd_ids), 500):
-            rows += (await s.execute(select(Track).where(Track.nd_song_id.in_(nd_ids[k:k + 500])))).scalars()
+            rows += (await s.execute(
+                select(Track)
+                .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+                .where(TrackFile.nd_song_id.in_(nd_ids[k:k + 500]))
+            )).scalars()
         for k in range(0, len(refs), 500):
             rows += (await s.execute(select(Track).where(Track.ref.in_(refs[k:k + 500])))).scalars()
         for t in rows:
@@ -461,7 +465,12 @@ async def clear_old(now: datetime | None = None) -> int:
     """Sessions not asked for `KEEP`: their state becomes `{"cleared": true}`, the rows and the items stay."""
     now = now or utcnow()
     async with session_scope() as s:
-        rows = list((await s.execute(select(SmartSession).where(SmartSession.updated_at < now - KEEP))).scalars())
+        rows = list((await s.execute(
+            select(SmartSession).where(
+                SmartSession.updated_at < now - KEEP,
+                or_(SmartSession.state_json.is_(None), ~SmartSession.state_json.contains({"cleared": True})),
+            )
+        )).scalars())
         n = 0
         for row in rows:
             if (row.state_json or {}).get("cleared"):
@@ -486,14 +495,18 @@ async def start(user: User, context: str, songs: list[str], current: str | None,
     now = now or utcnow()
     cfg = get_settings().cfg.mixes
     await clear_old(now)
-    infos, heard, hidden, offered = await asyncio.gather(
-        own_infos(ids), last_heard(user.id, ids, now), hidden_in(user.id, context), offered_in(user.id, context, now))
+
+    async def load_profile():
+        async with session_scope() as s:
+            return await build_profile(s, user, model=cfg.taste_model)
+
+    infos, heard, hidden, offered, profile = await asyncio.gather(
+        own_infos(ids), last_heard(user.id, ids, now), hidden_in(user.id, context), offered_in(user.id, context, now),
+        load_profile())
     songs_o = [smart_order.OwnSong(i, artist_key(infos[i].artist) if infos[i].artist else "") for i in ids]
     order = smart_order.fewer_repeats(songs_o, heard, now, rng, first=current)
     own = [x.id for x in order]
     seed_ids = smart_order.choose_seeds(songs_o, rng, newest_last=context != "liked")
-    async with session_scope() as s:
-        profile = await build_profile(s, user, model=cfg.taste_model)
     if isinstance(profile, V2Profile):
         await prepare(profile)
     sid = uuid.uuid4().hex[:16]

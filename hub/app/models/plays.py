@@ -29,6 +29,7 @@ class PlayEvent(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "event_id", name="uq_play_events_user_event"),
         Index("ix_play_events_user_ts", "user_id", "ts"),
+        Index("ix_play_events_user_kind_ts", "user_id", "kind", "ts", "id"),
         Index("ix_play_events_song", "nd_song_id"),
         Index("ix_play_events_user_target_ts", "user_id", "target_type", "ts", "id"),
         Index("ix_play_events_playback", "user_id", "device_id", "playback_id"),

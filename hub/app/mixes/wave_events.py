@@ -8,10 +8,11 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CatalogTrack
+from app.config import get_settings
 from app.mixes import build, candidates, wave_picking, wave_pool, wave_sources
 from app.mixes.taste import EARLY_SKIP_S
 from app.mixes.wave_picking import _as_played, _learn_v2, _match, _start
-from app.mixes.wave_state import PLAY_KINDS, SESSION_RADIO, SIGNALS_MAX, Played, Runtime
+from app.mixes.wave_state import BATCH, PLAY_KINDS, SESSION_RADIO, SIGNALS_MAX, Played, Runtime
 from app.models.plays import PlayEvent
 from app.plays import record_events
 
@@ -64,7 +65,8 @@ async def learn(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
         st.radios.append(x.ref)
         t = CatalogTrack.model_validate(x.track)
         radios.append((SESSION_RADIO, lambda t=t: wave_sources.radio_of(t)))
-    await wave_pool.gather(sid, rt, radios, lambda: False)
+    wait_s = min(get_settings().wave_wait_s, 1.0) if len(st.pool) >= 4 * BATCH else None
+    await wave_pool.gather(sid, rt, radios, lambda: False, wait_s=wait_s)
 
 
 async def record(s: AsyncSession, sid: str, user_id: int, raw: list[Any]):

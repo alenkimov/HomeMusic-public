@@ -12,6 +12,7 @@ from sqlalchemy import JSON, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CatalogTrack
+from app.config import get_settings
 from app.db import session_scope
 from app.favorites import fold
 from app.jobs.download_meta import meta_from_catalog, query_from_track
@@ -164,7 +165,8 @@ async def _learn_v2(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
             st.radios.append(x.ref)
             track = CatalogTrack.model_validate(x.track)
             radios.append((SESSION_RADIO, lambda track=track: wave_sources.radio_of(track)))
-    await wave_pool.gather(sid, rt, radios, lambda: False)
+    wait_s = min(get_settings().wave_wait_s, 1.0) if len(st.pool) >= 4 * BATCH else None
+    await wave_pool.gather(sid, rt, radios, lambda: False, wait_s=wait_s)
 
 
 def value(c: candidates.Cand, st: State, vectors: dict[str, list[float]], pos: list[float] | None,

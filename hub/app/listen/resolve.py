@@ -46,7 +46,7 @@ from app.listen_picks import MISSING_RECORDING, pick_key
 from app.matching.normalize import explicit_marker, is_russian_query
 from app.matching.select import needs_uncensored, same_recording, trusted_original
 from app.models.downloads import Upload
-from app.models.library import Track
+from app.models.library import Track, TrackFile
 from app.net import Priority, priority_context
 from app.providers.base import FILE_REF, Candidate, TrackQuery
 from app.services import svc
@@ -160,7 +160,12 @@ async def _resolve_song(ref: str, song_id: str | None = None, *, track_id: int |
         if track_id is not None:
             t = await s.get(Track, track_id)
         else:
-            t = (await s.execute(select(Track).where(Track.nd_song_id == song_id).limit(1))).scalar_one_or_none()
+            t = (await s.execute(
+                select(Track)
+                .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+                .where(TrackFile.nd_song_id == song_id)
+                .limit(1)
+            )).scalar_one_or_none()
         found = (t.path, t.artist, t.title, t.duration_s, t.nd_song_id) if t else None
     path = get_settings().library_dir / found[0] if found else None
     if not found or not path or not path.is_file():

@@ -181,14 +181,30 @@ async def genre_sources_json(s: AsyncSession, user_id: int) -> str:
     letters' case aside; none tells it: «unknown» when the Hub put it on, «manual» when the user did), as JSON written
     by the database."""
     return (await s.execute(sql(
-        r"""SELECT coalesce(jsonb_object_agg(track_id, src), '{}')::text FROM (
+        r"""WITH src_pairs AS (
+              SELECT t.id AS track_id,
+                     lower(left(btrim(regexp_replace(v.x, '\s+', ' ', 'g')), 64)) AS gname,
+                     e.key AS src, min(e.n) AS ord
+              FROM tracks t
+              CROSS JOIN LATERAL json_each(t.genre_sources) WITH ORDINALITY e(key, value, n)
+              CROSS JOIN LATERAL json_array_elements_text(
+                  CASE WHEN json_typeof(e.value) = 'array' THEN e.value ELSE '[]'::json END
+              ) v(x)
+              WHERE t.genre_sources IS NOT NULL AND json_typeof(t.genre_sources) = 'object'
+              GROUP BY t.id, gname, e.key
+            ),
+            by_pair AS MATERIALIZED (
+              SELECT track_id, gname, jsonb_agg(src ORDER BY ord) AS srcs
+              FROM src_pairs
+              GROUP BY track_id, gname
+            )
+            SELECT coalesce(jsonb_object_agg(track_id, src), '{}')::text FROM (
               SELECT tt.track_id, jsonb_object_agg(tt.tag_id, coalesce(
-                  (SELECT jsonb_agg(e.key ORDER BY e.n) FROM json_each(t.genre_sources) WITH ORDINALITY e(key, value, n)
-                   WHERE json_typeof(e.value) = 'array' AND EXISTS (
-                     SELECT 1 FROM json_array_elements_text(e.value) v(x)
-                     WHERE lower(left(btrim(regexp_replace(v.x, '\s+', ' ', 'g')), 64)) = lower(g.name))),
+                  bp.srcs,
                   CASE WHEN tt.auto THEN '["unknown"]'::jsonb ELSE '["manual"]'::jsonb END)) src
-              FROM track_tags tt JOIN tags g ON g.id = tt.tag_id JOIN tracks t ON t.id = tt.track_id
+              FROM track_tags tt
+              JOIN tags g ON g.id = tt.tag_id
+              LEFT JOIN by_pair bp ON bp.track_id = tt.track_id AND bp.gname = lower(g.name)
               WHERE g."group" = 'genre' AND (g.user_id IS NULL OR g.user_id = :u)
               GROUP BY tt.track_id) m"""), {"u": user_id})).scalar_one()
 

@@ -39,7 +39,7 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
     await project_liked(s, user.id, body.get("song") or [] if body is not None else None)
     await s.commit()
     body = body or {}
-    liked = [t for _, t in await playlists.items(s, (await playlists.liked(s, user.id)).id)]
+    liked = await playlists.item_refs_and_songs(s, (await playlists.liked(s, user.id)).id)
     states = await snapshot(s, user.id)
     subjects = [dict(target_type=x.target_type, key=x.key, ref=x.ref, nd_id=x.nd_id,
                      liked=x.liked, liked_since=x.since, target_data=x.data,
@@ -60,10 +60,10 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
             if key in imported and key not in states:
                 subjects.append(dict(target_type=typ, key=key[1], nd_id=obj["id"], liked=True,
                                      aliases=[f"nd:{obj['id']}"], provenance="import"))
-    refs = {t.ref for t in liked if t.ref and not t.nd_song_id}  # liked tracks the library has no song of yet
+    refs = {ref for ref, nd_id in liked if ref and not nd_id}  # liked tracks the library has no song of yet
     unliked = {a for x in states.values() if x.target_type == "track" and not x.liked for a in x.aliases}
     foreign = [x["id"] for x in body.get("song", []) if x.get("id") and f"nd:{x['id']}" not in unliked]
-    return StarredOut(song_ids=list(dict.fromkeys([*(t.nd_song_id for t in liked if t.nd_song_id), *foreign])),
+    return StarredOut(song_ids=list(dict.fromkeys([*(nd_id for _, nd_id in liked if nd_id), *foreign])),
                       album_ids=[x["id"] for x in body.get("album", []) if x.get("id")],
                       artist_ids=[x["id"] for x in body.get("artist", []) if x.get("id")],
                       refs=sorted(refs), subjects=subjects)

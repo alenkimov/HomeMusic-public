@@ -36,7 +36,7 @@ from app.mixes.taste_math import calculate_profile
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.downloads import DownloadItem
-from app.models.library import Track
+from app.models.library import Track, TrackFile
 from app.models.mixes import MixSettings
 from app.models.plays import Dislike
 from app.plays import user_events
@@ -187,15 +187,22 @@ async def build_profile(s: AsyncSession, user: User, now: datetime | None = None
 async def _names(s: AsyncSession, p: Profile, b: _Builder) -> None:
     """Artist and title of every track: the library's, else the catalog's."""
     songs = [t.nd_song_id for t in p.tracks.values() if t.nd_song_id]
-    lib: dict[str, Track] = {}
+    lib: dict[str, tuple[str, str, int | None, str | None]] = {}
     for i in range(0, len(songs), 500):
-        for tr in (await s.execute(select(Track).where(Track.nd_song_id.in_(songs[i:i + 500])))).scalars():
-            lib[tr.nd_song_id] = tr  # type: ignore[index]
+        rows = (await s.execute(
+            select(TrackFile.nd_song_id, Track.artist, Track.title, Track.duration_s, Track.ref)
+            .join(Track, Track.id == TrackFile.track_id)
+            .where(TrackFile.main, TrackFile.nd_song_id.in_(songs[i:i + 500]))
+        )).all()
+        for nd_id, artist, title, duration_s, ref in rows:
+            if nd_id:
+                lib[nd_id] = (artist, title, duration_s, ref)
     for t in p.tracks.values():
         if t.nd_song_id and (tr := lib.get(t.nd_song_id)):
-            t.artist, t.title, t.duration_s = tr.artist, tr.title, tr.duration_s
-            if not t.ref and tr.ref and tr.ref.partition(":")[0] in CATALOGS:
-                t.ref = tr.ref
+            artist, title, duration_s, ref = tr
+            t.artist, t.title, t.duration_s = artist, title, duration_s
+            if not t.ref and ref and ref.partition(":")[0] in CATALOGS:
+                t.ref = ref
     need = [t.ref for t in p.tracks.values() if t.ref and (not t.artist or t.score > 0)]
     info = await catalog_info(list(dict.fromkeys(need)))
     for t in p.tracks.values():

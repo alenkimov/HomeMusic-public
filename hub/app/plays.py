@@ -35,7 +35,7 @@ from app.library.navidrome import NavidromeHistory
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.catalog import CatalogCache
-from app.models.library import Track
+from app.models.library import Track, TrackFile
 from app.models.plays import Dislike, NavidromeSync, PlayEvent
 from app.play_events import FavoriteTarget, PlayEventIn, event_time
 from app.security import decrypt
@@ -88,8 +88,12 @@ class Recorded:
 
 async def _track_length(s: AsyncSession, nd_song_id: str, duration_s: float | None) -> timedelta:
     if not duration_s:
-        duration_s = (await s.execute(select(Track.duration_s).where(Track.nd_song_id == nd_song_id).limit(1))
-                      ).scalar_one_or_none()
+        duration_s = (await s.execute(
+            select(Track.duration_s)
+            .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+            .where(TrackFile.nd_song_id == nd_song_id)
+            .limit(1)
+        )).scalar_one_or_none()
     return timedelta(seconds=min(float(duration_s or 0), 3600))
 
 
@@ -111,7 +115,13 @@ async def _listening_metadata(s: AsyncSession, e: PlayEventIn, nd: str | None) -
         data = e.track_metadata.model_dump(exclude_none=True)
         provenance = {key: "client" for key in data}
     if nd:
-        track = (await s.execute(select(Track).where(Track.nd_song_id == nd).order_by(Track.id.desc()).limit(1))).scalar_one_or_none()
+        track = (await s.execute(
+            select(Track)
+            .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+            .where(TrackFile.nd_song_id == nd)
+            .order_by(Track.id.desc())
+            .limit(1)
+        )).scalar_one_or_none()
         if track:
             for key, value in {"title": track.title, "album": track.album, "artist_credit": track.artist,
                                "duration_s": track.duration_s, "isrc": track.isrc, "year": track.year,

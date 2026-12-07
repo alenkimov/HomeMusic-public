@@ -48,7 +48,7 @@ from app.mixes.taste_math import V2Profile, facet_names
 from app.mixes.taste_select import cold_seeds, geometry_scores, prepare
 from app.mixes.taste_select import seeds as select_seeds
 from app.models.base import utcnow
-from app.models.library import Track
+from app.models.library import TrackFile
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -337,9 +337,12 @@ async def link_library(cands: dict[str, Cand]) -> None:
                 c.nd_song_id, c.library_track_id = o.nd_song_id, o.library_track_id
         nd = {c.track.id: c for c in cands.values() if c.track.ref.startswith("nd:")}
         if nd:
-            for tid, song in (await s.execute(select(Track.id, Track.nd_song_id)
-                                              .where(Track.nd_song_id.in_(list(nd))))).all():
-                nd[song].nd_song_id, nd[song].library_track_id = song, tid
+            for tid, song in (await s.execute(
+                select(TrackFile.track_id, TrackFile.nd_song_id)
+                .where(TrackFile.main, TrackFile.nd_song_id.in_(list(nd)))
+            )).all():
+                if song:
+                    nd[song].nd_song_id, nd[song].library_track_id = song, tid
         # a song goes into what plays by itself once: of its versions (app/library/versions.py) the preferred one
         # where it is among the candidates, else the first of them
         keys = list(cands)
@@ -430,11 +433,11 @@ def known_of(c: Cand, p: Profile) -> dict[str, Any] | None:
 
 async def library_items() -> list[dict[str, str]]:
     async with session_scope() as s:
-        # `select_from`: the two are the main file's, read by subqueries tied to the track — with no track in the
-        # query's FROM they would be every track's
-        rows = (await s.execute(select(Track.nd_song_id, Track.path).select_from(Track)
-                                .where(Track.nd_song_id.is_not(None)))).all()
-    return [{"key": embedder.song_key(song), "path": path} for song, path in rows]
+        rows = (await s.execute(
+            select(TrackFile.nd_song_id, TrackFile.path)
+            .where(TrackFile.main, TrackFile.nd_song_id.is_not(None))
+        )).all()
+    return [{"key": embedder.song_key(song), "path": path} for song, path in rows if song and path]
 
 
 async def _preview(c: CatalogTrack) -> str | None:

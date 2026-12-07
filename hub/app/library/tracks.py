@@ -92,8 +92,13 @@ async def by_songs(s: AsyncSession, nd_song_ids: list[str]) -> dict[str, Track]:
     """The tracks Navidrome knows by these songs (the first, of a song two tracks share)."""
     rows: dict[str, Track] = {}
     if nd_song_ids:
-        for t in (await s.execute(select(Track).where(Track.nd_song_id.in_(nd_song_ids)))).scalars():
-            rows.setdefault(t.nd_song_id, t)
+        for nd, t in (await s.execute(
+            select(TrackFile.nd_song_id, Track)
+            .join(Track, Track.id == TrackFile.track_id)
+            .where(TrackFile.main, TrackFile.nd_song_id.in_(nd_song_ids))
+        )).all():
+            if nd:
+                rows.setdefault(nd, t)
     return rows
 
 

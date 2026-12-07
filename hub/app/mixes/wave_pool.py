@@ -80,14 +80,16 @@ async def _sound(p: Profile, cands: list[candidates.Cand]) -> None:
         log.info("wave: embedder unavailable: %s", e)
 
 
-async def gather(sid: str, rt: Runtime, gens: list[tuple[str, build.Gen]], enough: Callable[[], bool]) -> None:
-    """Runs the generators (a name may repeat: the session's radios); waits for them `wave_wait_s` (or until
-    `enough`), absorbing each as it answers. Those still running then join the pool in the background. The caller
-    holds the session's lock."""
+async def gather(sid: str, rt: Runtime, gens: list[tuple[str, build.Gen]], enough: Callable[[], bool],
+                 *, wait_s: float | None = None) -> None:
+    """Runs the generators (a name may repeat: the session's radios); waits for them `wait_s` (default `wave_wait_s`,
+    or until `enough`), absorbing each as it answers. Those still running then join the pool in the background. The
+    caller holds the session's lock."""
     if not gens:
         return
     tasks = {asyncio.create_task(build.run_generators({n: f})) for n, f in gens}
-    deadline = time.monotonic() + get_settings().wave_wait_s
+    budget = get_settings().wave_wait_s if wait_s is None else wait_s
+    deadline = time.monotonic() + budget
     pending = tasks
     while pending:
         done, pending = await asyncio.wait(pending, timeout=max(0.0, deadline - time.monotonic()),

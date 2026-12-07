@@ -87,6 +87,19 @@ async def items(s: AsyncSession, playlist_id: int) -> list[tuple[PlaylistItem, T
         .where(PlaylistItem.playlist_id == playlist_id).order_by(PlaylistItem.position, PlaylistItem.id))).all()]
 
 
+async def item_refs_and_songs(s: AsyncSession, playlist_id: int) -> list[tuple[str | None, str | None]]:
+    """Lightweight `(Track.ref, main TrackFile.nd_song_id)` for a playlist without loading full Track ORM rows."""
+    rows = (await s.execute(
+        select(Track.ref, TrackFile.nd_song_id)
+        .select_from(PlaylistItem)
+        .join(Track, Track.id == PlaylistItem.track_id)
+        .outerjoin(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+        .where(PlaylistItem.playlist_id == playlist_id)
+        .order_by(PlaylistItem.position, PlaylistItem.id)
+    )).all()
+    return [(ref, nd) for ref, nd in rows]
+
+
 async def track_ids(s: AsyncSession, playlist_id: int, *, artist_id: int | None = None) -> list[int]:
     query = select(PlaylistItem.track_id).where(PlaylistItem.playlist_id == playlist_id)
     if artist_id is not None:

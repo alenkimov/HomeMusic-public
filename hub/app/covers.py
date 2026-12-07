@@ -12,15 +12,17 @@ import hashlib
 import io
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 import httpx
 from PIL import Image
 
 from app.config import get_settings
-from app.net import make_client
+from app.net import RateLimiter, make_client
 
 log = logging.getLogger(__name__)
 
@@ -44,10 +46,29 @@ def allowed(url: str | None) -> bool:
 # once, a few at a time.
 _DZ_HOSTS = ("cdn-images.dzcdn.net", "e-cdns-images.dzcdn.net", "e-cdn-images.dzcdn.net")
 _DZ_PACE_S = 0.25
-_dz_gate = asyncio.Lock()
-_others = asyncio.Semaphore(8)
+_DZ_CONCURRENCY = 3
 _coming: dict[str, asyncio.Future[bytes | None]] = {}
 MAX_BYTES = 12_000_000
+
+
+@dataclass
+class _LoopNet:
+    client: httpx.AsyncClient = field(default_factory=lambda: make_client(timeout=30))
+    dz_limiter: RateLimiter = field(default_factory=lambda: RateLimiter(1.0 / _DZ_PACE_S))
+    dz_sem: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(_DZ_CONCURRENCY))
+    others: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(8))
+
+
+_nets: WeakKeyDictionary[asyncio.AbstractEventLoop, _LoopNet] = WeakKeyDictionary()
+
+
+def _net() -> _LoopNet:
+    loop = asyncio.get_running_loop()
+    net = _nets.get(loop)
+    if net is None or net.client.is_closed:
+        net = _LoopNet()
+        _nets[loop] = net
+    return net
 
 
 def kept_path(url: str) -> Path:
@@ -79,27 +100,28 @@ async def fetch_cover(url: str | None, *, max_bytes: int | None = None) -> bytes
 
 
 async def _download(url: str, kept: Path) -> bytes | None:
+    net = _net()
     named = next((h for h in _DZ_HOSTS if f"//{h}/" in url), None)
     if named:
         tries = list(dict.fromkeys(url.replace(named, h) for h in (*_DZ_HOSTS[1:], _DZ_HOSTS[0])))
-        async with _dz_gate:
+        async with net.dz_sem:
             if await asyncio.to_thread(kept.is_file):
                 return await _read(kept, None)
             for u in tries:
-                await asyncio.sleep(_DZ_PACE_S)
-                if (image := await _get(u, kept)) is not None:
+                await net.dz_limiter.wait()
+                if (image := await _get(net.client, u, kept)) is not None:
                     return image
     else:
-        async with _others:
-            if (image := await _get(url, kept)) is not None:
+        async with net.others:
+            if (image := await _get(net.client, url, kept)) is not None:
                 return image
     log.info("cover not given just now: %s", url)
     return None
 
 
-async def _get(u: str, kept: Path) -> bytes | None:
+async def _get(client: httpx.AsyncClient, u: str, kept: Path) -> bytes | None:
     try:
-        async with make_client(timeout=30) as c, c.stream("GET", u) as r:
+        async with client.stream("GET", u) as r:
             if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
                 return None
             image = bytearray()

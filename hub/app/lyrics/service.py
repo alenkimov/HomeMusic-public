@@ -35,7 +35,7 @@ from app.library.versions import label_of
 from app.lyrics import archive, parse, providers
 from app.lyrics.providers import ORDER, TITLES, Found, Query
 from app.models.base import utcnow
-from app.models.library import Track
+from app.models.library import Track, TrackFile
 from app.models.lyrics import Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant
 from app.models.system import AppSetting, Job
 from app.tidy.recheck import request as check_recordings
@@ -106,7 +106,12 @@ async def query_of(s: AsyncSession, track: Track, album: str | None = None) -> Q
 async def track_of(s: AsyncSession, *, nd_song_id: str | None = None, ref: str | None = None) -> Track | None:
     """The library track a page names by its Navidrome song or its catalog ref."""
     if nd_song_id:
-        t = (await s.execute(select(Track).where(Track.nd_song_id == nd_song_id).limit(1))).scalar_one_or_none()
+        t = (await s.execute(
+            select(Track)
+            .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+            .where(TrackFile.nd_song_id == nd_song_id)
+            .limit(1)
+        )).scalar_one_or_none()
         if t is not None:
             return t
     if ref:

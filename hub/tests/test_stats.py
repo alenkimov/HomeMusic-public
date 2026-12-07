@@ -319,3 +319,60 @@ async def test_the_history_is_the_listens_one_after_another(c):
     assert (await c.delete("/api/plays/history", params={"uid": second["uid"]})).status_code == 404
     assert [x["title"] for x in (await c.get("/api/plays/history")).json()["items"]] == ["Своё"]
     assert (await c.get("/api/stats", params={"period": "all"})).json()["summary"]["plays"] == 0  # gone from the count too
+
+
+async def test_counts_matches_listened_across_hub_scrobbles_and_spotify_history(c):
+    from app import stats
+    from app.db import session_scope
+    from app.models.accounts import User
+    from app.models.plays import PlayEvent
+
+    now = datetime.now(UTC)
+    await post(
+        c,
+        *listen("ndK", 120_000, now - timedelta(hours=3), "c1"),
+        *listen("ndX", 15_000, now - timedelta(hours=2), "c2"),  # short skip, not counted for normal track
+    )
+    # Short track (< 60s): 20s listen counts because duration_s == 30 -> threshold == 15_000ms
+    await add_track("Блиц", "Короткий", "ndShort", duration_s=30)
+    async with session_scope() as s:
+        user_id = (await s.execute(select(User.id))).scalars().first()
+        # Navidrome scrobble without playback_id/device_id
+        s.add(PlayEvent(
+            user_id=user_id, event_id="scrobble-1", ts=now.replace(tzinfo=None) - timedelta(hours=1),
+            kind="finish", nd_song_id="ndK", client="navidrome",
+        ))
+    short_events = listen("ndShort", 20_000, now - timedelta(minutes=30), "c3")
+    for e in short_events:
+        e["duration_s"] = 30
+    await post(c, *short_events)
+
+    # Import Spotify history matching ndK via spotify_id ("spK") and ndX via fingerprint
+    history_rows = [
+        {"ts": (now - timedelta(days=5)).isoformat(), "ms_played": 90_000,
+         "master_metadata_track_name": "Группа крови", "master_metadata_album_artist_name": "Кино",
+         "spotify_track_uri": "spotify:track:spK"},
+        {"ts": (now - timedelta(days=4)).isoformat(), "ms_played": 45_000,
+         "master_metadata_track_name": "Своё", "master_metadata_album_artist_name": "Кто-то"},
+        {"ts": (now - timedelta(days=3)).isoformat(), "ms_played": 5_000,
+         "master_metadata_track_name": "Своё", "master_metadata_album_artist_name": "Кто-то"},
+    ]
+    r = await c.post("/api/stats/import", files={"files": ("StreamingHistory0.json", json.dumps(history_rows).encode(), "application/json")})
+    assert r.status_code == 200, r.text
+
+    got = (await c.get("/api/stats/counts")).json()
+    assert got == {"ndK": 3, "ndX": 1, "ndShort": 1}
+
+    # Verify exact parity with `listened()`
+    async with session_scope() as s:
+        user_id = (await s.execute(select(User.id))).scalars().first()
+        lib, everything = await stats.listened(s, user_id)
+        expected: dict[str, int] = {}
+        for p in everything:
+            if p.counted and p.track_id is not None and (nd := lib.tracks[p.track_id].nd_song_id):
+                expected[nd] = expected.get(nd, 0) + 1
+    assert got == expected
+
+    # Forgetting Spotify history invalidates the grouped history cache
+    assert (await c.delete("/api/stats/import")).status_code == 200
+    assert (await c.get("/api/stats/counts")).json() == {"ndK": 2, "ndShort": 1}
