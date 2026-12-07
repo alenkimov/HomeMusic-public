@@ -1,15 +1,14 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useForYouCounts } from '../lib/forYou';
 import { playlistMenuProps } from '../lib/playlistMenu';
 import { api } from '../api/client';
 import type { NdSongOut } from '../api/types';
-import { useHubEvent } from '../lib/events';
 import { tracksWord } from '../lib/format';
-import { useAsync, useCoalesced } from '../lib/hooks';
 import { useActiveDownloads } from '../lib/activeDownloads';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { useUnseenReleases } from '../lib/releases';
 import { AUTO_PLAYLISTS } from '../lib/stats';
-import { SELECTIONS_EVENT } from '../lib/tags';
 import { attempt } from '../lib/ui';
 import { playAll } from './catalog';
 import { Link, enc, useRoute } from '../lib/router';
@@ -30,40 +29,25 @@ const NAV: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
 export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const route = useRoute();
   const activeDownloads = useActiveDownloads();
-  // the Hub says when a playlist is made, changed or deleted (the «library» event): no page has to tell this one
-  const lists = useAsync((s) => api.playlists(s), [], true, 'playlists');
+  const lists = useHubQuery({
+    queryKey: qk.library.playlists(),
+    queryFn: (s) => api.playlists(s),
+    keep: 'playlists',
+  });
   const counts = useForYouCounts();
   const fresh = useUnseenReleases();
-  // always on screen: a transfer's burst of events reads the lists again once, not per track
-  const laterLists = useCoalesced(() => lists.reload(true));
-  useHubEvent('library', laterLists);
-  useHubEvent('import', laterLists);
-  useHubEvent('reconnect', () => lists.reload(true));
   // the saved filters by tags (lib/tags.ts)
-  const sels = useAsync((s) => api.tagSelections(s), [], true, 'selections');
-  const { reload: reloadSels } = sels;
-  useEffect(() => {
-    const changed = () => reloadSels(true);
-    window.addEventListener(SELECTIONS_EVENT, changed);
-    return () => window.removeEventListener(SELECTIONS_EVENT, changed);
-  }, [reloadSels]);
+  const sels = useHubQuery({
+    queryKey: qk.library.selections(),
+    queryFn: (s) => api.tagSelections(s),
+    keep: 'selections',
+  });
   // «Любимое» is a playlist too: its number of tracks, kept fresh as ♥ are set
-  const liked = useAsync((s) => api.ndLiked(s), [], true, 'liked');
-  const { reload: reloadLiked } = liked;
-  const laterLiked = useCoalesced(() => reloadLiked(true));
-  useHubEvent('library', laterLiked);
-  useEffect(() => {
-    let timer: number | undefined;
-    const changed = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => reloadLiked(true), 1500); // after the Hub has written the ♥
-    };
-    window.addEventListener('hm:hub-favorite', changed);
-    return () => {
-      window.removeEventListener('hm:hub-favorite', changed);
-      window.clearTimeout(timer);
-    };
-  }, [reloadLiked]);
+  const liked = useHubQuery({
+    queryKey: qk.library.liked(),
+    queryFn: (s) => api.ndLiked(s),
+    keep: 'liked',
+  });
   // the downloads: in «Меню». A page of the library is none of the sections: its own row below is lit
   const shown = active === 'library' ? null : active && !NAV.some((x) => x.id === active) ? 'more' : active;
   const item = 'flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors';

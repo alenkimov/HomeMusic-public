@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import type { TrackAlbumChoice } from '../api/types';
-import { useAsync, useDebounced } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
 import { imageUrl } from '../lib/img';
-import { EDITED_EVENT } from '../lib/trackEdit';
+import { useHubQuery } from '../lib/query';
+import { invalidateTrackEdited } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { attempt, confirmDialog } from '../lib/ui';
 import { AlbumRow } from './Album';
 import { ErrorState, Sheet, Spinner } from './ui';
@@ -12,7 +14,7 @@ export async function detachTrackAlbum(trackId: number, album: string) {
   if (!await confirmDialog({ title: 'Убрать из альбома?', body: `Трек останется в библиотеке без связи с «${album}».`,
     okLabel: 'Убрать из альбома' })) return;
   if (await attempt(() => api.setTrackAlbum(trackId, { album_id: null }), 'Трек теперь без альбома')) {
-    window.dispatchEvent(new Event(EDITED_EVENT));
+    invalidateTrackEdited();
   }
 }
 
@@ -20,7 +22,10 @@ export function TrackAlbum({ trackId, onClose }: { trackId: number; onClose: () 
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const q = useDebounced(query.trim(), 250);
-  const results = useAsync((signal) => api.trackAlbumSuggestions(trackId, q, signal), [trackId, q]);
+  const results = useHubQuery({
+    queryKey: qk.catalog.trackAlbum(trackId, q),
+    queryFn: (signal) => api.trackAlbumSuggestions(trackId, q, signal),
+  });
   const save = async (choice: TrackAlbumChoice) => {
     setBusy(true);
     const result = await attempt(() => api.setTrackAlbum(trackId, {
@@ -28,7 +33,7 @@ export function TrackAlbum({ trackId, onClose }: { trackId: number; onClose: () 
     }), 'Альбом привязан');
     setBusy(false);
     if (result) {
-      window.dispatchEvent(new Event(EDITED_EVENT));
+      invalidateTrackEdited();
       onClose();
     }
   };

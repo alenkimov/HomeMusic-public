@@ -163,10 +163,14 @@ what is of the moment, as long as the service asked to wait.
 
 ## The app and the Hub talking
 
-Events go over one SSE stream (`/api/events`, `app/events.py`); a page reads a list again on them, at most once per
-burst (`useCoalesced`). A JSON GET carries an ETag, and a list asked again unchanged is a bare 304. A page shows
-what it showed last time at once and the fresh answer after (`useAsync` with a key, kept on the device too). The web
-app reloads itself when the Hub serves a newer build (`lib/update.ts`).
+Events go over one SSE stream (`/api/events`, `app/events.py`). Server state on the web lives in a single TanStack Query
+cache (`web/src/lib/queryClient.ts`, `queryKeys.ts`, `query.ts`, ADR `docs/adr/0004-web-query-cache.md`): pages read
+through `useHubQuery` with hierarchical domain keys, `api/http.ts` backs its short GET cache on the same `QueryClient`,
+and mutations invalidate affected domains directly instead of broadcasting `window` events. `querySync.ts` turns SSE
+bursts into coalesced domain invalidations (`coalesceInvalidate`), paused while the tab is hidden and flushed on return.
+A JSON GET carries an ETag, so an unchanged list returns a bare 304. Pages that pass `keep` hydrate their last answer
+from IndexedDB (`lastStore.ts`) on cold start and replace it once the Hub responds. The web app reloads itself when
+the Hub serves a newer build (`lib/update.ts`).
 
 ## Versions
 

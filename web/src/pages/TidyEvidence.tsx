@@ -3,14 +3,19 @@ import { api } from '../api/client';
 import { EditionDetails, EditionPreview, EditionSources } from '../components/AlbumEditions';
 import { Cover, Empty, ErrorState, SkeletonRows } from '../components/ui';
 import { useHubEvent } from '../lib/events';
-import { useAsync, useDebounced } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link, albumPath, artistPath } from '../lib/router';
 
 export function WaitingForEvidence() {
   const [query, setQuery] = useState('');
   const q = useDebounced(query.trim(), 250);
   const search = q.length >= 2 ? q : '';
-  const res = useAsync((signal) => api.tidyWaiting(search, signal), [search]);
+  const res = useHubQuery({
+    queryKey: qk.tidy.waiting(search),
+    queryFn: (signal) => api.tidyWaiting(search, signal),
+  });
   const { reload } = res;
   useHubEvent('tidy', () => reload(true));
   useHubEvent('artist', () => reload(true));
@@ -55,7 +60,11 @@ const SOURCES: Record<string, string> = { musicbrainz: 'MusicBrainz', itunes: 'i
 export function AlbumEvidencePanel() {
   const [query, setQuery] = useState('');
   const q = useDebounced(query.trim(), 250);
-  const res = useAsync((signal) => api.tidyAlbumEvidence(q, signal), [q], q.length >= 2);
+  const res = useHubQuery({
+    queryKey: qk.tidy.evidence(q),
+    queryFn: (signal) => api.tidyAlbumEvidence(q, signal),
+    enabled: q.length >= 2,
+  });
   useHubEvent('tidy', () => { if (q.length >= 2) res.reload(true); });
   return (
     <section className="px-4 pt-4 lg:px-6">

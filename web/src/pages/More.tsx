@@ -1,10 +1,11 @@
-import { openTelegramSetup, TELEGRAM_LINK_EVENT } from '../lib/telegram';
+import { openTelegramSetup } from '../lib/telegram';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useSession } from '../lib/session';
 import { api } from '../api/client';
 import { useDislikes } from '../lib/dislikes';
 import { tracksWord } from '../lib/format';
-import { useAsync, useWindowEvent } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { useKeptLists } from '../lib/offline';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon, type IconName } from '../components/Icon';
@@ -31,22 +32,21 @@ export function MorePage() {
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
   const downloads = useActiveDownloads();
   // what stands now behind the lines: asked once the menu opens, kept between visits — a line waits for none of it
-  const quality = useAsync((s) => api.quality(s), [], true, 'menu:quality');
+  const quality = useHubQuery({ queryKey: qk.system.quality(), queryFn: (s) => api.quality(s), keep: 'menu:quality' });
   // what «Наведение порядка» found and waits for an answer: a count draws the eye to it
-  const tidy = useAsync((s) => api.tidy(s), [], true, 'menu:tidy');
+  const tidy = useHubQuery({ queryKey: qk.tidy.overview(), queryFn: (s) => api.tidy(s), keep: 'menu:tidy' });
   const tidyWaiting = tidy.data?.total ?? 0;
   // the backups, for an admin: a red word when they are not going off the server
   const version = useVersion(); // the number at the bottom, and a dot while a release is not opened yet
-  const backup = useAsync((s) => (me.is_admin ? api.backup(s) : Promise.resolve(null)), [], true, 'menu:backup').data;
+  const backup = useHubQuery({ queryKey: qk.system.backup(), queryFn: (s) => api.backup(s), enabled: me.is_admin, keep: 'menu:backup' }).data;
   // what the Hub is built of that is behind (yt-dlp first): a count by «О сервере»
-  const behind = useAsync((s) => (me.is_admin ? api.updates(s) : Promise.resolve(null)), [], true, 'menu:updates').data?.outdated.length ?? 0;
+  const behind = useHubQuery({ queryKey: qk.system.updates(), queryFn: (s) => api.updates(s), enabled: me.is_admin, keep: 'menu:updates' }).data?.outdated.length ?? 0;
   // the outside services broken or answering otherwise («Проверка сервисов»)
-  const checksWrong = useAsync((s) => (me.is_admin ? api.serviceChecks(s) : Promise.resolve(null)), [], true, 'menu:checks').data?.attention ?? 0;
+  const checksWrong = useHubQuery({ queryKey: qk.system.serviceChecks(), queryFn: (s) => api.serviceChecks(s), enabled: me.is_admin, keep: 'menu:checks' }).data?.attention ?? 0;
   const backupWord = !backup ? undefined : !backup.connected ? 'не настроены' : backup.stale || backup.error ? 'не отправляются' : undefined;
   // what waits for the user in «Загрузки»: files to choose, failed ones — a transfer's too
-  const review = useAsync((s) => api.downloadsOverview(s), [], true, 'menu:downloads')?.data?.review ?? 0;
-  const telegram = useAsync(api.telegram, []);
-  useWindowEvent(TELEGRAM_LINK_EVENT, () => telegram.reload(true));
+  const review = useHubQuery({ queryKey: qk.downloads.overview(), queryFn: (s) => api.downloadsOverview(s), keep: 'menu:downloads' }).data?.review ?? 0;
+  const telegram = useHubQuery({ queryKey: qk.system.telegram(), queryFn: (s) => api.telegram(s) });
   const kept = useKeptLists().tracks;
   const hiddenCount = useDislikes().length;
   const waiting = (quality.data?.rows ?? []).filter((r) => r.state === 'found').length;

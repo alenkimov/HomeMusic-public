@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import type { VersionLabelOut } from '../api/types';
 import { hubEvents } from './events';
-import { EDITED_EVENT } from './trackEdit';
+import { onTrackEdited } from './queryClient';
 
 export interface VersionIdentity {
   library_track_id?: number | null;
@@ -73,7 +73,7 @@ export function useVersionLabelsSync(account: number | null | undefined) {
       if (kind === 'changed' || kind === 'imported') refresh();
     });
     const offReconnect = hubEvents.on('reconnect', refresh);
-    window.addEventListener(EDITED_EVENT, refresh);
+    const offEdited = onTrackEdited(refresh);
     document.addEventListener('visibilitychange', shown);
     load();
     return () => {
@@ -81,7 +81,7 @@ export function useVersionLabelsSync(account: number | null | undefined) {
       window.clearTimeout(timer);
       offLibrary();
       offReconnect();
-      window.removeEventListener(EDITED_EVENT, refresh);
+      offEdited();
       document.removeEventListener('visibilitychange', shown);
       setLabels([]);
     };

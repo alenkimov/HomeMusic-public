@@ -7,10 +7,11 @@ import { KIND_TITLE } from '../components/TidyMark';
 import { Button, Empty, ErrorState, IconButton, PageHeader, ProgressBar, SkeletonRows, Segmented, Spinner, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { fmtWhen, parseTime, plural } from '../lib/format';
-import { useAsync, useInterval, useWindowEvent } from '../lib/hooks';
+import { useInterval } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link, albumPath, goBack, navigate, useRoute } from '../lib/router';
 import { dropMark } from '../lib/tidyMarks';
-import { EDITED_EVENT } from '../lib/trackEdit';
 import { attempt, toast } from '../lib/ui';
 import { AlbumMergeSection } from './AlbumMerge';
 import { AlbumEvidencePanel, WaitingForEvidence } from './TidyEvidence';
@@ -125,7 +126,11 @@ export function TidyPage() {
   const viewParam = route.query.get('view');
   const view: View = viewParam === 'waiting' || viewParam === 'fixed' ? viewParam : 'decide';
   const setView = (value: View) => navigate(value === 'decide' ? '/tidy' : `/tidy?view=${value}`, { replace: true });
-  const overview = useAsync((s) => api.tidy(s), [], true, 'tidy');
+  const overview = useHubQuery({
+    queryKey: qk.tidy.overview(),
+    queryFn: (s) => api.tidy(s),
+    keep: 'tidy',
+  });
   const o = overview.data;
   // the tab asked for, else every question at once; within it, what is to be done, or all of it
   const tab: Tab = tabOf(asked) ?? 'all';
@@ -312,7 +317,10 @@ function EditionProposalCard({ proposals, lit, busy, onDecide }: {
 const PROPOSALS_PAGE = 32;
 
 function Proposals({ tab, fix, sure, focus, checked, onChange }: { tab: TidyTab | null; fix: string | null; sure: number; focus: number | null; checked: string | null; onChange: () => void }) {
-  const res = useAsync((s) => api.tidyProposals({ tab, fix }, { limit: PROPOSALS_PAGE, focus }, s), [tab, fix, focus]);
+  const res = useHubQuery({
+    queryKey: qk.tidy.proposals(tab, fix, focus),
+    queryFn: (s) => api.tidyProposals({ tab, fix }, { limit: PROPOSALS_PAGE, focus }, s),
+  });
   const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
   const [offset, setOffset] = useState(0);
   const [more, setMore] = useState(false);
@@ -328,7 +336,6 @@ function Proposals({ tab, fix, sure, focus, checked, onChange }: { tab: TidyTab 
     }
   }
   useHubEvent('tidy', (d) => { if (d.kind === 'checked' || d.kind === 'answered') res.reload(true); });
-  useWindowEvent(EDITED_EVENT, () => res.reload(true));
 
   // the proposal a mark led to is brought into view once the list is there
   const lit = useRef<HTMLLIElement>(null);
@@ -438,7 +445,10 @@ const WHO: { value: Who; label: string; test: (p: TidyProposalOut) => boolean }[
 
 /** The latest look-throughs that did something by themselves: when, how much, of what; «Откатить всю проверку». */
 function Runs({ canUndo, onUndone }: { canUndo: boolean; onUndone: () => void }) {
-  const res = useAsync((s) => api.tidyRuns(s), []);
+  const res = useHubQuery({
+    queryKey: qk.tidy.runs(),
+    queryFn: (s) => api.tidyRuns(s),
+  });
   const [busy, setBusy] = useState<number | null>(null);
   const runs = (res.data ?? []).filter((r) => Object.keys(r.kinds).length > 0).slice(0, 5);
   if (!runs.length) return null;
@@ -484,8 +494,14 @@ export function TidyJournalPage() {
 }
 
 function TidyHistory({ applied = false }: { applied?: boolean }) {
-  const first = useAsync((s) => api.tidyJournal(undefined, s, applied), [applied]);
-  const trust = useAsync((s) => api.tidyTrust(s), []);
+  const first = useHubQuery({
+    queryKey: qk.tidy.journal(applied),
+    queryFn: (s) => api.tidyJournal(undefined, s, applied),
+  });
+  const trust = useHubQuery({
+    queryKey: qk.tidy.trust(),
+    queryFn: (s) => api.tidyTrust(s),
+  });
   const [who, setWho] = useState<Who>('all');
   const [rows, setRows] = useState<TidyProposalOut[] | null>(null);
   const [more, setMore] = useState(true);

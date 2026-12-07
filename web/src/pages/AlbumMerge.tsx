@@ -8,7 +8,8 @@ import { Button, Cover, Empty, ErrorState, Loading, cx, Segmented } from '../com
 import { AlbumCard, AlbumHero } from '../components/Album';
 import { ServiceIcon, serviceName } from '../components/ServiceBadge';
 import { fmtLength, tracksWord } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link, albumPath, artistPath } from '../lib/router';
 import { attempt } from '../lib/ui';
 
@@ -21,7 +22,11 @@ type Part = Group['albums'][number];
  * what comes out; under them the album it will be, tracks that play. «Это разные альбомы»: the group is not offered
  * again (`Разные релизы`, where it can be taken back). `onChange`: a group was joined or answered. */
 export function AlbumMergeSection({ onChange }: { onChange?: () => void }) {
-  const res = useAsync((s) => api.splitAlbums(s), [], true, 'album-merge');
+  const res = useHubQuery({
+    queryKey: qk.tidy.albumMerge(),
+    queryFn: (s) => api.splitAlbums(s),
+    keep: 'album-merge',
+  });
   const [tab, setTab] = useState<'pending' | 'separate'>('pending');
   const [picked, setPicked] = useState<string | null>(null);
   const [merged, setMerged] = useState<Record<string, number>>({}); // group → the album it became
@@ -113,7 +118,10 @@ const unique = (xs: string[]) => [...new Map(xs.map((x) => [x.trim().toLowerCase
 
 function GroupView({ group, mergedInto, onMerged, onDismissed }: { group: Group; mergedInto?: number; onMerged: (albumId: number) => void; onDismissed: () => void }) {
   const ids = useMemo(() => group.albums.flatMap((a) => a.track_ids), [group]);
-  const cards = useAsync(() => (ids.length ? api.trackCards(ids) : Promise.resolve([])), [group.key]);
+  const cards = useHubQuery({
+    queryKey: qk.tidy.albumMergeCards(group.key),
+    queryFn: () => (ids.length ? api.trackCards(ids) : Promise.resolve([])),
+  });
   const byId = useMemo(() => new Map((cards.data ?? []).map((t) => [t.library_track_id, t as TrackOut])), [cards.data]);
   const [off, setOff] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState<'merge' | 'dismiss' | null>(null);

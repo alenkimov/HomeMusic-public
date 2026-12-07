@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { ArtistLooksOut } from '../api/types';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { imageUrl } from '../lib/img';
 import { attempt, toast } from '../lib/ui';
 import { Icon } from './Icon';
@@ -15,7 +16,10 @@ import { Sheet, Spinner, cx } from './ui';
  * size, beside «без обложки» and a picture of one's own. «Как было» takes the choice back. `onChanged`: the page
  * is drawn anew. */
 export function ArtistLooksWindow({ artistId, onChanged, onClose }: { artistId: number; onChanged: () => void; onClose: () => void }) {
-  const res = useAsync((s) => api.artistLooks(artistId, s), [artistId]);
+  const res = useHubQuery({
+    queryKey: qk.catalog.artistLooks(artistId),
+    queryFn: (s) => api.artistLooks(artistId, s),
+  });
   const [said, setSaid] = useState<ArtistLooksOut | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [sizes, setSizes] = useState<Record<string, string>>({}); // a wide picture's size, once it is loaded

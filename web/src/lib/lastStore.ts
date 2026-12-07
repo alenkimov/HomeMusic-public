@@ -1,4 +1,4 @@
-/** What pages showed the last time (`useAsync`'s `keep`), kept on the device: the next start of the app shows a page
+/** What pages showed the last time (`useHubQuery`'s `keep`), kept on the device: the next start of the app shows a page
  * at once from it while the fresh answer is on its way. In IndexedDB: an answer is written as it is (no JSON on the
  * main thread) and «Любимое» of thousands of tracks is megabytes — past what localStorage holds. The answers read
  * longest ago leave first once there are more than `KEEP`.

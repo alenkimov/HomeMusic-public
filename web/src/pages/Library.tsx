@@ -9,7 +9,9 @@ import { TrackTable } from '../components/TrackTable';
 import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { plural } from '../lib/format';
-import { useAsync, useDebounced } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { LIKED_MARK, PlaylistRow, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
 import { openPlaylistMenu } from '../lib/playlistMenu';
@@ -19,10 +21,10 @@ import { Link, navigate } from '../lib/router';
  * (a finger held on one of them: its menu — the name, the picture, deleting it), the lists that make themselves («Для вас», tiles) and, last, the tags: the saved filters by them and «Все теги». A computer has the same in its
  * side panel (`components/Sidebar.tsx`). The files the Hub keeps are «Мои файлы» of «Меню» (`pages/Files.tsx`). */
 export function LibraryPage() {
-  const lists = useAsync((s) => api.playlists(s), [], true, 'playlists');
+  const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
   const { me } = useSession();
-  const liked = useAsync((s) => api.ndLiked(s), [], true, 'liked');
-  const sels = useAsync((s) => api.tagSelections(s), [], true, 'selections');
+  const liked = useHubQuery({ queryKey: qk.library.liked(), queryFn: (s) => api.ndLiked(s), keep: 'liked' });
+  const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s), keep: 'selections' });
   const again = () => {
     lists.reload(true);
     liked.reload(true);
@@ -108,7 +110,11 @@ export function LibrarySearchPage() {
   const dq = useDebounced(q.trim(), 250);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
-  const res = useAsync((s) => (dq ? api.searchMine(dq, s) : Promise.resolve(null)), [dq]);
+  const res = useHubQuery({
+    queryKey: qk.search.mine(dq),
+    queryFn: (s) => api.searchMine(dq, s),
+    enabled: !!dq,
+  });
   const d = dq ? res.data : null;
   const tracks = d?.tracks ?? [];
   return (

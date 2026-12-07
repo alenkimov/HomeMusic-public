@@ -10,7 +10,8 @@ import { useSearchField } from '../components/ListSearch';
 import { Button, Checkbox, Empty, ErrorState, Loading, PageHeader, Segmented, Spinner, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { fmtWhen, plural, tracksWord } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { attempt, toast } from '../lib/ui';
 import { AlbumRow, catalogLook } from '../components/Album';
 import { AlbumMenu } from '../components/EntityMenus';
@@ -60,18 +61,22 @@ interface Row {
 
 export function DiscographyPage({ refId }: { refId: string }) {
   const [statuses, setStatuses] = useState<SourceStatus[]>([]);
-  const res = useAsync(async (signal) => {
-    try {
-      return await api.discography(refId, signal, (sources) => {
-        if (!signal.aborted) setStatuses(sources);
-      });
-    } catch (error) {
-      if (!signal.aborted) setStatuses((sources) => sources.map((s) =>
-        s.state === 'searching' ? { ...s, state: 'error' } : s,
-      ));
-      throw error;
-    }
-  }, [refId], true, `discography:${refId}`);
+  const res = useHubQuery({
+    queryKey: qk.catalog.discography(refId),
+    queryFn: async (signal) => {
+      try {
+        return await api.discography(refId, signal, (sources) => {
+          if (!signal.aborted) setStatuses(sources);
+        });
+      } catch (error) {
+        if (!signal.aborted) setStatuses((sources) => sources.map((s) =>
+          s.state === 'searching' ? { ...s, state: 'error' } : s,
+        ));
+        throw error;
+      }
+    },
+    keep: `discography:${refId}`,
+  });
   const route = useRoute();
   // which of the two the page shows is in its address: «Дискография» opens the releases, «Все треки» the tracks
   const view: View = route.query.get('view') === 'tracks' ? 'tracks' : 'releases';

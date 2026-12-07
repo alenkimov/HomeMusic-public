@@ -10,7 +10,8 @@ import { Icon, type IconName } from '../components/Icon';
 import { ServiceBadge, ServiceIcon, ServiceText } from '../components/ServiceBadge';
 import { Button, Cover, Empty, ErrorState, Loading, Notice, PageHeader, ProgressBar, Segmented, Sheet, cx } from '../components/ui';
 import { WEEKDAYS_SHORT, fmtListened, fmtNum, fmtPct, plural } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { enc, navigate } from '../lib/router';
 import { refreshPlayCounts, type StatsBy, type StatsImportOut, type StatsItem, type StatsKind, type StatsOut, type StatsPeriod } from '../lib/stats';
 import { useTags } from '../lib/tags';
@@ -75,7 +76,10 @@ export function StatsPage() {
   const [by, setBy] = useState<StatsBy>('plays');
   const [all, setAll] = useState<StatsKind | null>(null);
   const [importing, setImporting] = useState(false);
-  const stats = useAsync((s) => api.stats({ period, by, limit: TOP }, s), [period, by]);
+  const stats = useHubQuery({
+    queryKey: qk.stats.page(period, by, TOP),
+    queryFn: (s) => api.stats({ period, by, limit: TOP }, s),
+  });
   const d = stats.data;
   const bySong = useSongsOf(d ? KINDS.flatMap((k) => d[k.kind].items.map((x) => x.nd_song_id)) : []);
 
@@ -298,7 +302,10 @@ function TopCard({ kind, title, icon, round, top, by, bySong, onAll }: { kind: S
 }
 
 function AllSheet({ kind, period, by, bySong: onPage, onClose }: { kind: StatsKind; period: StatsPeriod; by: StatsBy; bySong: Map<string | null | undefined, NdSongOut>; onClose: () => void }) {
-  const full = useAsync((s) => api.stats({ period, by, limit: ALL }, s), [period, by]);
+  const full = useHubQuery({
+    queryKey: qk.stats.page(period, by, ALL),
+    queryFn: (s) => api.stats({ period, by, limit: ALL }, s),
+  });
   const k = KINDS.find((x) => x.kind === kind)!;
   const top = full.data?.[kind];
   // the whole top names more songs than the page: the ones it has already come from there

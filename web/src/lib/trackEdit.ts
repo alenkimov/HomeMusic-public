@@ -31,6 +31,3 @@ export const useTrackEdit = (): EditedTrack | null =>
   );
 export const openTrackEdit = (track: EditedTrack) => set(track);
 export const closeTrackEdit = () => set(null);
-
-/** A track or an album was put right: the lists drawn from memory are stale (`lib/hooks.ts` asks again). */
-export const EDITED_EVENT = 'hm:track-edited';

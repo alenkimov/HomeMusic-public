@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { api } from '../api/client';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import type { AlbumOut, TrackOut } from '../api/types';
 import { recordTypeLabel, yearOf } from '../lib/format';
 import { Link, albumPath } from '../lib/router';
@@ -114,7 +115,10 @@ export function AlbumLink({ title, to, className }: { title?: string | null; to?
 /** The head of an album's page: its kind, its name, each artist with their page, the facts after them. */
 /** The artist's small round picture before their name in the head of an album, as Spotify has it. */
 function ArtistFace({ who }: { who: string }) {
-  const photo = useAsync((signal) => api.catalogArtistPhoto(who, signal), [who]);
+  const photo = useHubQuery({
+    queryKey: qk.catalog.artistPhoto(who),
+    queryFn: (signal) => api.catalogArtistPhoto(who, signal),
+  });
   return photo.data?.url ? <Cover src={photo.data.url} size={24} round icon="user" alt="" className="mr-0.5 shrink-0" /> : null;
 }
 

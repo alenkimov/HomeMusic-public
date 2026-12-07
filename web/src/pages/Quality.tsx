@@ -11,8 +11,10 @@ import { fmtDuration, tracksWord } from '../lib/format';
 import { ServiceBadge, ServiceText, serviceName } from '../components/ServiceBadge';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { useHubEvent } from '../lib/events';
-import { useAsync, useInterval } from '../lib/hooks';
-import { EDITED_EVENT } from '../lib/trackEdit';
+import { useInterval } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { invalidateTrackEdited } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { Steps } from './Upload';
 
@@ -43,7 +45,7 @@ const tabOf = (r: QualityRow): Tab => (r.state === 'found' ? 'found' : r.state =
 const fileWords = (codec?: string | null, kbps?: number | null) => [codec ? codec.toUpperCase() : null, kbps ? String(kbps) : null].filter(Boolean).join(' ') || '—';
 
 export function QualityPage() {
-  const res = useAsync((s) => api.quality(s), []);
+  const res = useHubQuery({ queryKey: qk.system.quality(), queryFn: (s) => api.quality(s) });
   const rows = useMemo(() => res.data?.rows ?? [], [res.data]);
   const [tab, setTab] = useState<Tab | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -88,7 +90,7 @@ export function QualityPage() {
     const ok = await attempt(() => (yes ? api.qualityAccept(r.id, file) : api.qualityDecline(r.id)), yes ? (r.kind === 'identify' ? (file ? 'Данные каталога применены, файл заменён' : 'Данные каталога применены, файл остался ваш') : 'Файл заменён') : undefined);
     setBusy(null);
     if (!ok) return;
-    if (yes) window.dispatchEvent(new Event(EDITED_EVENT));
+    if (yes) invalidateTrackEdited();
     if (yes && (r.kind !== 'identify' || file)) fileReplaced({ library_track_id: r.track_id });
     res.reload(true);
   };
@@ -99,7 +101,7 @@ export function QualityPage() {
     const ok = await attempt(() => api.qualityVersion(r.id), 'Связаны как версии одной песни');
     setBusy(null);
     if (!ok) return;
-    window.dispatchEvent(new Event(EDITED_EVENT));
+    invalidateTrackEdited();
     res.reload(true);
   };
   const back = async (r: QualityRow) => {
@@ -110,7 +112,7 @@ export function QualityPage() {
     setBusy(null);
     if (!ok) return;
     setOpen(null);
-    window.dispatchEvent(new Event(EDITED_EVENT));
+    invalidateTrackEdited();
     fileReplaced({ library_track_id: r.track_id });
     res.reload(true);
   };
@@ -123,7 +125,7 @@ export function QualityPage() {
     for (const r of list) if (await attempt(() => api.qualityAccept(r.id))) n++;
     setBusy(null);
     toast(`Заменено: ${tracksWord(n)}`, 'success');
-    window.dispatchEvent(new Event(EDITED_EVENT));
+    invalidateTrackEdited();
     res.reload(true);
   };
 
@@ -314,7 +316,7 @@ function RecordTitle({ row }: { row: QualityRow }) {
 }
 
 function Compare({ r, listening, busy, onYes, onNo, onVersion, onTake }: { r: QualityRow; listening: ReturnType<typeof useTwoFiles>; busy: boolean; onYes: () => void; onNo: () => void; /** «is it that record?» has a third answer: another version of the same song */ onVersion?: () => void; /** …and yes with the file found taken too, where it is the better one */ onTake?: () => void }) {
-  const peaks = useAsync((s) => api.qualityPeaks(r.id, s), [r.id]);
+  const peaks = useHubQuery({ queryKey: qk.system.qualityPeaks(r.id), queryFn: (s) => api.qualityPeaks(r.id, s) });
   const done = r.state === 'replaced'; // replaced already: the file it had beside the one it has, the new one taken
   const [more, setMore] = useState(false); // the answers that are hardly the case, where the sound says «the same recording»
   // the second file: one that may take the place of the track's own — or, where it is no better and the question

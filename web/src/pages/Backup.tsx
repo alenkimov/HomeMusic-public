@@ -4,14 +4,15 @@ import type { BackupOut } from '../api/types';
 import { Icon } from '../components/Icon';
 import { Button, ErrorState, Notice, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
 import { fmtSize, fmtWhen } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
 /** «Резервные копии» (admins, from «Меню»): every night the Hub sends the database and the files uploaded by hand to
  * Google Drive. Here: connecting the Drive (a code typed at google.com/device), the last copy, a copy now, the copies
  * kept, and what to keep oneself for a restore (`.env`). */
 export function BackupPage() {
-  const res = useAsync((s) => api.backup(s), [], true, 'backup');
+  const res = useHubQuery({ queryKey: qk.system.backup(), queryFn: (s) => api.backup(s), keep: 'backup' });
   const b = res.data;
   const [busy, setBusy] = useState<'connect' | 'run' | 'off' | null>(null);
 

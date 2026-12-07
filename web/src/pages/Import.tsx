@@ -10,7 +10,9 @@ import { LIKED_MARK, PlaylistRow, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
 import { useHubEvent } from '../lib/events';
 import { fmtDuration, fmtSize, fmtWhen, plural, tracksWord } from '../lib/format';
-import { useAsync, useInterval, useWindowEvent, useCoalesced } from '../lib/hooks';
+import { useInterval, useCoalesced } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { enc, Link, navigate } from '../lib/router';
 import { copyText } from '../lib/share';
 import { attempt, confirmDialog, toast } from '../lib/ui';
@@ -98,7 +100,10 @@ function sourceTitle(imp: ImportOut): string {
 const sourcePage = (source: ImportSource): string => `/import?from=${source}`;
 
 function SavedAccounts({ source, disabled }: { source: ImportSource; disabled: boolean }) {
-  const response = useAsync((signal) => api.importAccounts(source, signal), [source]);
+  const response = useHubQuery({
+    queryKey: qk.imports.accounts(source),
+    queryFn: (signal) => api.importAccounts(source, signal),
+  });
   const [chosen, setChosen] = useState<number>();
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
@@ -145,7 +150,7 @@ function SavedAccounts({ source, disabled }: { source: ImportSource; disabled: b
 
 /** `from`: the page of one service — its past transfers and its way in («Ещё» has an entry for each); none: all. */
 export function ImportsPage({ from = null, token = false }: { from?: ImportSource | null; token?: boolean }) {
-  const res = useAsync((s) => api.imports(s), []);
+  const res = useHubQuery({ queryKey: qk.imports.list(), queryFn: (s) => api.imports(s) });
   const past = (res.data ?? []).filter((imp) => !from || imp.source === from);
   const laterList = useCoalesced(() => res.reload(true), 1500);
   useHubEvent('import', laterList);
@@ -320,7 +325,7 @@ export function ImportsPage({ from = null, token = false }: { from?: ImportSourc
 // --- one import ---------------------------------------------------------------------------------------
 
 export function ImportPage({ id }: { id: number }) {
-  const res = useAsync((s) => api.importGet(id, s), [id]);
+  const res = useHubQuery({ queryKey: qk.imports.detail(id), queryFn: (s) => api.importGet(id, s) });
   useHubEvent('import', (d) => d.id === id && res.reload(true));
   useHubEvent('reconnect', () => res.reload(true));
   const imp = res.data;
@@ -730,8 +735,18 @@ function Destinations({ destinations }: { destinations: ImportOut['destinations'
   const { me } = useSession();
   const hasPlaylists = destinations.some(({ playlist_id }) => playlist_id != null);
   const hasLiked = destinations.some(({ playlist_id }) => playlist_id == null);
-  const lists = useAsync(api.playlists, [], hasPlaylists, 'playlists');
-  const liked = useAsync(api.ndLiked, [], hasLiked, 'liked');
+  const lists = useHubQuery({
+    queryKey: qk.library.playlists(),
+    queryFn: (s) => api.playlists(s),
+    enabled: hasPlaylists,
+    keep: 'playlists',
+  });
+  const liked = useHubQuery({
+    queryKey: qk.library.liked(),
+    queryFn: (s) => api.ndLiked(s),
+    enabled: hasLiked,
+    keep: 'liked',
+  });
   const refresh = () => {
     if (hasPlaylists) lists.reload(true);
     if (hasLiked) liked.reload(true);
@@ -739,7 +754,6 @@ function Destinations({ destinations }: { destinations: ImportOut['destinations'
   useHubEvent('library', refresh);
   useHubEvent('import', refresh);
   useHubEvent('reconnect', refresh);
-  useWindowEvent('hm:hub-favorite', () => { if (hasLiked) liked.reload(true); });
 
   return (
     <ul aria-label="Плейлисты" className="mx-4 mt-3 overflow-hidden rounded-2xl bg-surface lg:mx-6">

@@ -5,7 +5,8 @@ import { Icon } from '../components/Icon';
 import { GenreSourceFilter } from '../components/GenreSources';
 import { Button, ErrorState, Field, IconButton, Loading, PageHeader, Sheet } from '../components/ui';
 import { tracksWord } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link } from '../lib/router';
 import { UNTAGGED, filterWords, genreSourcesFor, selectionsChanged, setTagsData, useGenreSources, useTags, type GenreSource, type Tag } from '../lib/tags';
 import { attempt, confirmDialog } from '../lib/ui';
@@ -21,7 +22,7 @@ const SCOPE: Record<string, string> = { liked: 'Любимое', library: 'Вс�
  * are renamed, merged and deleted here, and new ones are made. Above them, the saved selections. */
 export function TagsPage() {
   const tags = useTags();
-  const sels = useAsync((s) => api.tagSelections(s), []);
+  const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s) });
   const [name, setName] = useState('');
   const [editing, setEditing] = useState<Tag | null>(null);
   const [busy, setBusy] = useState(false);

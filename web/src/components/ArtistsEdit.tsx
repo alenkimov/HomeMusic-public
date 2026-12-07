@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { api, invalidateCache } from '../api/client';
 import type { ArtistPick } from '../api/types';
-import { useAsync, useDebounced } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
 import { isCommittedEnter } from '../lib/keys';
-import { EDITED_EVENT } from '../lib/trackEdit';
+import { useHubQuery } from '../lib/query';
+import { invalidateTrackEdited } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { attempt, toast } from '../lib/ui';
 import { Icon } from './Icon';
 import { Button, Checkbox, Cover, ErrorState, Segmented, Sheet, Spinner, cx } from './ui';
@@ -19,7 +21,7 @@ const asRow = (a: ArtistPick): Row => ({ ...a, key: a.id ? `id:${a.id}` : `new:$
 
 function changed() {
   invalidateCache('/api/');
-  window.dispatchEvent(new Event(EDITED_EVENT));
+  invalidateTrackEdited();
 }
 
 /** A list of the artists picked: moved up and down (the first is whose it is), taken away. */
@@ -72,7 +74,10 @@ function Picked({ rows, onChange, label, first, fixed = [] }: { rows: Row[]; onC
 }
 
 function Face({ id }: { id: number }) {
-  const photo = useAsync((signal) => api.catalogArtistPhoto(String(id), signal), [id]);
+  const photo = useHubQuery({
+    queryKey: qk.catalog.artistPhoto(String(id)),
+    queryFn: (signal) => api.catalogArtistPhoto(String(id), signal),
+  });
   return <Cover src={photo.data?.url} size={36} round icon="user" alt="" />;
 }
 
@@ -80,7 +85,11 @@ function Face({ id }: { id: number }) {
 function Find({ onPick, taken, placeholder }: { onPick: (a: ArtistPick) => void; taken: Row[]; placeholder: string }) {
   const [q, setQ] = useState('');
   const asked = useDebounced(q.trim(), 200);
-  const found = useAsync((signal) => api.artistFind(asked, signal), [asked], asked.length > 0);
+  const found = useHubQuery({
+    queryKey: qk.catalog.artistFind(asked),
+    queryFn: (signal) => api.artistFind(asked, signal),
+    enabled: asked.length > 0,
+  });
   const hits = (found.data ?? []).filter((a) => !taken.some((t) => t.id === a.id));
   const exact = (found.data ?? []).some((a) => keyOf(a.name) === keyOf(asked));
   const pick = (a: ArtistPick) => {
@@ -131,7 +140,10 @@ function Find({ onPick, taken, placeholder }: { onPick: (a: ArtistPick) => void;
 const picks = (rows: Row[]): ArtistPick[] => rows.map((r) => (r.id ? { id: r.id, name: r.name } : { name: r.name }));
 
 export function AlbumArtists({ albumId, onClose }: { albumId: number; onClose: () => void }) {
-  const res = useAsync((signal) => api.albumArtists(albumId, signal), [albumId]);
+  const res = useHubQuery({
+    queryKey: qk.catalog.albumArtists(albumId),
+    queryFn: (signal) => api.albumArtists(albumId, signal),
+  });
   const [rows, setRows] = useState<Row[] | null>(null);
   const [tracks, setTracks] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -174,7 +186,10 @@ export function AlbumArtists({ albumId, onClose }: { albumId: number; onClose: (
 }
 
 export function TrackArtists({ trackId, onClose }: { trackId: number; onClose: () => void }) {
-  const res = useAsync((signal) => api.trackArtists(trackId, signal), [trackId]);
+  const res = useHubQuery({
+    queryKey: qk.catalog.trackArtists(String(trackId)),
+    queryFn: (signal) => api.trackArtists(trackId, signal),
+  });
   const [main, setMain] = useState<Row[] | null>(null);
   const [feat, setFeat] = useState<Row[] | null>(null);
   const [as, setAs] = useState<'main' | 'feat'>('main');

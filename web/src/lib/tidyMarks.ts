@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import type { TidyProposalOut } from '../api/types';
 import { hubEvents } from './events';
-import { EDITED_EVENT } from './trackEdit';
+import { onTrackEdited } from './queryClient';
 
 /** What «Наведение порядка» offers to put right, by what it is about: the pages mark a track's row, an album's or an
  * artist's name, the lines of a text, and the mark leads to the proposal (`tidyPath`). One index per signed-in
@@ -94,7 +94,7 @@ export function useTidyMarksSync(account: number | null | undefined) {
       if (kind === 'changed' || kind === 'imported') refresh();
     });
     const offReconnect = hubEvents.on('reconnect', refresh);
-    window.addEventListener(EDITED_EVENT, refresh);
+    const offEdited = onTrackEdited(refresh);
     load();
     return () => {
       request?.abort();
@@ -102,7 +102,7 @@ export function useTidyMarksSync(account: number | null | undefined) {
       offTidy();
       offLibrary();
       offReconnect();
-      window.removeEventListener(EDITED_EVENT, refresh);
+      offEdited();
       setMarks([]);
     };
   }, [account]);

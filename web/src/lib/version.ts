@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import type { HubVersionOut } from '../api/types';
-import { useAsync } from './hooks';
+import { useHubQuery } from './query';
+import { qk } from './queryKeys';
 
 /** The version of this bundle (`VERSION` of the repository), and «Что нового»: the Hub's history of releases
  * (`hub/CHANGELOG.md` → `/api/version`). A release the listener has not opened «Что нового» since is new: a dot in
@@ -34,7 +35,7 @@ const useSeen = () => useSyncExternalStore((cb) => { subs.add(cb); return () => 
 
 /** The Hub's version and its releases; `fresh`: a release not opened yet. */
 export function useVersion(): { data: HubVersionOut | undefined; fresh: boolean } {
-  const res = useAsync((s) => api.version(s), [], true, 'version');
+  const res = useHubQuery({ queryKey: qk.system.version(), queryFn: (s) => api.version(s), keep: 'version' });
   const last = useSeen();
   const version = res.data?.version;
   return { data: res.data, fresh: !!version && version !== 'dev' && version !== last };

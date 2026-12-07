@@ -1,3 +1,11 @@
+import {
+  invalidateAlbumPages as invalidateAlbumQueries,
+  invalidateHttpPrefix,
+  queryClient,
+  resetQueryCache,
+  setQueryAccount,
+} from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { hubFetch, noteAnswer, suspect } from '../lib/reach';
 import type { LiveSearchResult, ProgressEvent, SearchScope, SearchSnapshot, SourceStatus } from './types';
 
@@ -25,9 +33,10 @@ export const currentApiAccount = (): number | null => apiAccount;
 export function setApiAccount(account: number | null) {
   if (account === apiAccount) return;
   apiAccount = account;
+  setQueryAccount(account);
   const old = apiSession;
   apiSession = new AbortController();
-  cache.clear();
+  resetQueryCache();
   old.abort();
 }
 
@@ -124,33 +133,31 @@ export async function request<T>(method: string, path: string, opts: RequestOpts
   return data;
 }
 
-// Short-lived cache for GET pages (back navigation feels instant).
-const cache = new Map<string, { at: number; data: unknown }>();
+// Short-lived cache for GET pages backed by TanStack Query (`docs/adr/0004-web-query-cache.md`).
 const CACHE_TTL = 3 * 60 * 1000;
 
 export async function cachedGet<T>(path: string, signal?: AbortSignal, fresh = false): Promise<T> {
   const session = requestSignal(signal);
   session.throwIfAborted();
-  const hit = cache.get(path);
-  if (!fresh && hit && Date.now() - hit.at < CACHE_TTL) return hit.data as T;
+  const hit = fresh ? undefined : peekCache<T>(path);
+  if (hit !== undefined) return hit;
   const data = await request<T>('GET', path, { signal });
   session.throwIfAborted();
-  cache.set(path, { at: Date.now(), data });
+  queryClient.setQueryData(qk.http(path), data);
   return data;
 }
 
 export function peekCache<T>(path: string): T | undefined {
-  const hit = cache.get(path);
-  return hit && Date.now() - hit.at < CACHE_TTL ? (hit.data as T) : undefined;
+  const state = queryClient.getQueryState<T>(qk.http(path));
+  return state?.data !== undefined && Date.now() - state.dataUpdatedAt < CACHE_TTL ? state.data : undefined;
 }
 
 export function invalidateCache(prefix = '') {
-  for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key);
+  invalidateHttpPrefix(prefix);
 }
 
 export function invalidateAlbumPages() {
-  invalidateCache('/api/catalog/album/');
-  invalidateCache('/api/catalog/artist/');
+  invalidateAlbumQueries();
 }
 
 export async function progressRequest<T>(path: string, signal: AbortSignal, opts: {
@@ -225,7 +232,7 @@ export async function catalogPage<T>(path: string, title: string, signal?: Abort
     interrupted: 'Загрузка прервалась',
   });
   session.throwIfAborted();
-  cache.set(path, { at: Date.now(), data });
+  queryClient.setQueryData(qk.http(path), data);
   return data;
 }
 
@@ -247,7 +254,7 @@ export async function searchLive(q: string, scope: SearchScope, update: (snapsho
   });
   session.throwIfAborted();
   snapshot = { ...snapshot, data };
-  cache.set(path, { at: Date.now(), data: snapshot });
+  queryClient.setQueryData(qk.http(path), snapshot);
   update(snapshot);
 }
 

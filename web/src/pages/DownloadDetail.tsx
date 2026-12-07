@@ -11,13 +11,15 @@ import { Button, cx, ErrorState, Loading, Notice, PageHeader, ProgressBar, Secti
 import { useDesktop } from '../lib/desktop';
 import { useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, downloadStatusLabel, fmtDuration, warningText } from '../lib/format';
-import { useAsync, useInterval } from '../lib/hooks';
+import { useInterval } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { listen } from '../lib/listen';
 import { Link } from '../lib/router';
 import { attempt } from '../lib/ui';
 
 export function DownloadDetailPage({ id }: { id: number }) {
-  const res = useAsync((s) => api.downloadItem(id, s), [id]);
+  const res = useHubQuery({ queryKey: qk.downloads.detail(id), queryFn: (s) => api.downloadItem(id, s) });
   const [busy, setBusy] = useState<string | null>(null);
   const [url, setUrl] = useState('');
   const [showLink, setShowLink] = useState(false);
@@ -25,7 +27,11 @@ export function DownloadDetailPage({ id }: { id: number }) {
   const checkingFiles = !!res.data?.attach_to_track_id && !DOWNLOAD_ACTIVE.includes(res.data.status)
     && res.data.status !== 'done' && !!(checkedLink || res.data.candidates?.length);
   const checkedRef = checkedLink && fileRef(checkedLink.candidate);
-  const ready = useAsync((s) => api.preparedDownloadFiles(id, checkedRef ?? undefined, s), [id, checkedRef], checkingFiles);
+  const ready = useHubQuery({
+    queryKey: qk.downloads.prepared(id, checkedRef),
+    queryFn: (s) => api.preparedDownloadFiles(id, checkedRef ?? undefined, s),
+    enabled: checkingFiles,
+  });
   useInterval(() => ready.reload(true), checkingFiles ? 2000 : null);
 
   useHubEvent('download', (d) => {

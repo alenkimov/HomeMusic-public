@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import { Button, ErrorState, IconButton, Loading, PageHeader, cx, Badge } from '../components/ui';
-import { useAsync, useInterval } from '../lib/hooks';
+import { useInterval } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import type { LyricsSettings, LyricsTranslators } from '../lib/lyrics';
 import { attempt, toast } from '../lib/ui';
 import { ServiceBadge } from '../components/ServiceBadge';
@@ -18,7 +20,7 @@ const HINTS: Record<string, { text: string; tag: string; warn?: boolean }> = {
 };
 
 export function LyricsSettingsPage() {
-  const res = useAsync((s) => api.lyricsSettings(s), []);
+  const res = useHubQuery({ queryKey: qk.system.lyricsSettings(), queryFn: (s) => api.lyricsSettings(s) });
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
   const v = res.data;
@@ -133,7 +135,7 @@ const TRANSLATOR_HINTS: Record<string, string> = {
 /** The translators of lyrics, in the order they are tried: the first that manages makes the translation, which is
  * then kept for everyone. Listeners choose the language themselves, in the player. */
 function Translators() {
-  const res = useAsync((s) => api.lyricsTranslators(s), []);
+  const res = useHubQuery({ queryKey: qk.system.lyricsTranslators(), queryFn: (s) => api.lyricsTranslators(s) });
   const [busy, setBusy] = useState(false);
   const v = res.data;
   if (!v) return null;

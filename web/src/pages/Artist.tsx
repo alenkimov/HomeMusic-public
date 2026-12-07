@@ -15,7 +15,9 @@ import { ContextMenu, useContextMenu } from '../components/ContextMenu';
 import { startDownload } from '../lib/actions';
 import { setDisliked, useDisliked } from '../lib/dislikes';
 import { plural, tracksWord } from '../lib/format';
-import { useAsync, useCoalesced, useRememberScrollX, useSourceRequest, useWindowEvent } from '../lib/hooks';
+import { useRememberScrollX, useSourceRequest } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { useHubEvent } from '../lib/events';
 import { imageUrl } from '../lib/img';
 import { useSoftCover } from '../lib/softCover';
@@ -69,13 +71,11 @@ const kindOf = (a: AlbumOut): Kind => (a.record_type === 'single' || a.record_ty
 
 /** The user's liked tracks this artist is on (credited anywhere, not only first). */
 function useLikedBy(artistId: number | null | undefined): number {
-  const liked = useAsync(async (s) => artistId == null ? undefined : api.artistLiked(artistId, s, true),
-    [artistId], artistId != null);
-  const refresh = useCoalesced(() => { if (artistId != null) liked.reload(true); });
-  useWindowEvent('hm:hub-favorite', refresh);
-  useHubEvent('library', refresh);
-  useHubEvent('import', refresh);
-  useHubEvent('reconnect', refresh);
+  const liked = useHubQuery({
+    queryKey: qk.library.liked(artistId ?? undefined),
+    queryFn: (s) => api.artistLiked(artistId!, s, true),
+    enabled: artistId != null,
+  });
   return liked.data && liked.data.artist_id === artistId ? liked.data.count : 0;
 }
 
@@ -83,7 +83,10 @@ function useLikedBy(artistId: number | null | undefined): number {
  * takes the place of this page; when it has none, the search for the name does. */
 export function ArtistNamedPage({ name }: { name: string }) {
   const background = useContext(RouteBackground);
-  const res = useAsync((s) => api.artistNamed(name, s), [name]);
+  const res = useHubQuery({
+    queryKey: qk.catalog.artist(`named:${name}`),
+    queryFn: (s) => api.artistNamed(name, s),
+  });
   useEffect(() => {
     if (!background && res.data) navigate(res.data.ref ? `/artist/${enc(res.data.ref)}` : `/search?q=${enc(name)}`, { replace: true });
   }, [background, res.data, name]);
@@ -434,7 +437,11 @@ export function ArtistBanner({ name, photo, sub }: { name: string; photo?: strin
  * heading leads to «Карта похожих» around them (`pages/ArtistMapPage`). Nothing where the catalog knows nobody. */
 function Alike({ artistRef }: { artistRef: string }) {
   const canMap = !!useSession().me.artist_map;
-  const list = useAsync((s) => api.tasteSimilar(artistRef, s), [artistRef], true, `alike:${artistRef}`);
+  const list = useHubQuery({
+    queryKey: qk.catalog.similar(artistRef),
+    queryFn: (s) => api.tasteSimilar(artistRef, s),
+    keep: `alike:${artistRef}`,
+  });
   const row = useRememberScrollX(`artist:${artistRef}:alike`);
   if (!list.data?.length) return null;
   return (

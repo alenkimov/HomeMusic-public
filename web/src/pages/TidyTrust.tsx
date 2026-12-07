@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import type { TidyLevel, TidyTrustOut } from '../api/types';
 import { ErrorState, PageHeader, Segmented, SkeletonRows } from '../components/ui';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { attempt } from '../lib/ui';
 
 const LEVELS: { value: TidyLevel; label: string }[] = [
@@ -26,7 +27,7 @@ const ABOUT: Record<string, string> = {
  * the AI sure of it; the rest is asked), everything is asked («Спросить»), or the area is not looked for («Не
  * трогать»). An admin changes it; the others see it. */
 export function TidyTrustPage() {
-  const res = useAsync((s) => api.tidyTrust(s), []);
+  const res = useHubQuery({ queryKey: qk.tidy.trust(), queryFn: (s) => api.tidyTrust(s) });
   const [saved, setSaved] = useState<TidyTrustOut | null>(null);
   const trust = saved ?? res.data ?? null;
 

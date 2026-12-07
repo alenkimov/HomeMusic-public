@@ -2,7 +2,8 @@ import { TrackTitle } from './TrackTitle';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { fmtListened, fmtWhen, plural } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Spinner, cx } from './ui';
 
 const times = (n: number) => `${n} ${plural(n, ['раз', 'раза', 'раз'])}`;
@@ -67,7 +68,10 @@ export function PlaysCell({ songId, count, title, artist }: { songId?: string | 
 }
 
 function Details({ songId, title, artist, up, left }: { songId: string; title: string; artist?: string | null; up: boolean; left: boolean }) {
-  const res = useAsync(() => api.statsTrack(songId), [songId]);
+  const res = useHubQuery({
+    queryKey: qk.stats.track(songId),
+    queryFn: () => api.statsTrack(songId),
+  });
   const d = res.data;
   return (
     <div role="dialog" aria-label={`Прослушивания: ${title}`} onClick={(e) => e.stopPropagation()} className={cx('absolute z-30 w-72 cursor-default rounded-xl border border-line bg-raised p-3 text-left shadow-lg', up ? 'bottom-8' : 'top-8', left ? 'right-0' : 'left-0')}>

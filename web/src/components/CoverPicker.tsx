@@ -3,8 +3,9 @@ import { api, errorMessage, invalidateCache, libraryCoverUrl } from '../api/clie
 import type { CoverInfo, CoverOption } from '../api/types';
 import { canEditAlbumArtwork, closeCoverPicker, editArtwork, openAlbumArtwork, searchArtwork, useCoverPicker } from '../lib/coverPicker';
 import { pictureWords } from '../lib/format';
-import { useAsync } from '../lib/hooks';
-import { EDITED_EVENT } from '../lib/trackEdit';
+import { useHubQuery } from '../lib/query';
+import { invalidateTrackEdited } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { toast } from '../lib/ui';
 import { titleWithVersion, useVersionLabel } from '../lib/versionLabels';
 import { Icon } from './Icon';
@@ -47,14 +48,17 @@ const SOURCE_WORDS: Record<string, string> = { file: 'из файла', upload: 
 /** The pictures an album or a track has been met with: ★ the one shown; «Найти другую», «Загрузить свою». */
 function Variants({ target }: { target: Target }) {
   const of = target.kind === 'album' ? { album_id: target.albumId as number } : { track_id: target.library_track_id as number };
-  const res = useAsync((signal) => api.coverVariants(of, signal), []);
+  const res = useHubQuery({
+    queryKey: qk.catalog.coverVariants(JSON.stringify(of)),
+    queryFn: (signal) => api.coverVariants(of, signal),
+  });
   const [busy, setBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const changed = () => {
     invalidateCache('/api/catalog/');
     invalidateCache('/api/search');
-    window.dispatchEvent(new Event(EDITED_EVENT));
+    invalidateTrackEdited();
   };
   const run = async (what: string, change: () => Promise<unknown>, done: string) => {
     setBusy(what);
@@ -195,7 +199,11 @@ function Option({ option, selected, onSelect }: { option: CoverOption; selected:
     io.observe(card.current);
     return () => io.disconnect();
   }, [visible]);
-  const image = useAsync((signal) => api.coverImage(option.key, signal), [option.key], visible);
+  const image = useHubQuery({
+    queryKey: qk.system.coverImage(option.key),
+    queryFn: (signal) => api.coverImage(option.key, signal),
+    enabled: visible,
+  });
   const src = usePictureUrl(image.data?.file);
   return (
     <button ref={card} type="button" aria-pressed={selected} disabled={!image.data}
@@ -215,10 +223,25 @@ function Option({ option, selected, onSelect }: { option: CoverOption; selected:
 
 function Editor({ target }: { target: Target }) {
   const album = target.kind === 'album';
-  const info = useAsync((signal) => target.kind === 'track'
-    ? api.trackEdit({ track_id: target.library_track_id ?? undefined, ref: target.ref ?? undefined,
-        nd_song_id: target.nd_song_id ?? undefined }, signal)
-    : Promise.resolve(null), [target], !album);
+  const info = useHubQuery({
+    queryKey: qk.catalog.trackEdit(
+      target.kind === 'track'
+        ? JSON.stringify([target.library_track_id ?? null, target.ref ?? null, target.nd_song_id ?? null])
+        : 'album',
+    ),
+    queryFn: (signal) =>
+      target.kind === 'track'
+        ? api.trackEdit(
+            {
+              track_id: target.library_track_id ?? undefined,
+              ref: target.ref ?? undefined,
+              nd_song_id: target.nd_song_id ?? undefined,
+            },
+            signal,
+          )
+        : Promise.resolve(null),
+    enabled: !album,
+  });
   const [input, setInput] = useState(() => album ? target.title : trackQuery(target));
   const [search, setSearch] = useState<Search>({ q: input, mode: 'name' });
   const [limit, setLimit] = useState(PAGE);
@@ -259,7 +282,7 @@ function Editor({ target }: { target: Target }) {
       }
       invalidateCache('/api/catalog/');
       invalidateCache('/api/search');
-      window.dispatchEvent(new Event(EDITED_EVENT));
+      invalidateTrackEdited();
       toast('Обложка обновлена', 'success');
       // back to the variants: the picture is one of them now, the main one
       if (target.kind === 'album' && savedAlbum) editArtwork({ ...target, albumId: savedAlbum.id,

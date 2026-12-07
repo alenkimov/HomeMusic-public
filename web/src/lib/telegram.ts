@@ -22,8 +22,6 @@ export interface TelegramChat {
   photo?: string | null;
 }
 
-export const TELEGRAM_LINK_EVENT = 'hm:telegram-link';
-
 export interface ShareTrack {
   title: string;
   artist?: string | null;

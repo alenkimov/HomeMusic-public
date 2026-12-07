@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { ArtistMapOut, CatalogArtist } from '../api/types';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link, enc } from '../lib/router';
 import { useSession } from '../lib/session';
 import { toggleLike, useLiked, useLikesKnown } from '../lib/stars';
@@ -76,8 +77,16 @@ const ALL = 50;
 /** The map around `ref`: the nearest few at once, then everybody (each is looked up in the catalog, which takes a
  * while the first time). `filling`: the rest are still being looked up. */
 export function useArtistMap(ref: string | null | undefined, enabled = true) {
-  const quick = useAsync((s) => api.artistMap(ref!, NEAREST, s), [ref], enabled && !!ref);
-  const full = useAsync((s) => api.artistMap(ref!, ALL, s), [ref], enabled && !!ref && !!quick.data?.more);
+  const quick = useHubQuery({
+    queryKey: qk.catalog.artistMap(ref ?? '', NEAREST),
+    queryFn: (s) => api.artistMap(ref!, NEAREST, s),
+    enabled: enabled && !!ref,
+  });
+  const full = useHubQuery({
+    queryKey: qk.catalog.artistMap(ref ?? '', ALL),
+    queryFn: (s) => api.artistMap(ref!, ALL, s),
+    enabled: enabled && !!ref && !!quick.data?.more,
+  });
   const data = !ref ? undefined : full.data?.center && quick.data && full.data.around.length >= quick.data.around.length ? full.data : quick.data;
   return { data, loading: quick.loading, filling: !!quick.data?.more && !full.data && !full.error, error: quick.data ? undefined : quick.error, reload: () => quick.reload() };
 }

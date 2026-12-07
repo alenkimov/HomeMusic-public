@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { ApiError, api } from '../api/client';
+import { invalidateFavorite, onFavoriteChanged } from './queryClient';
 import type { FavoriteSubject, FavoriteTarget, FavoriteType, StarIn, StarOut } from '../api/types';
 import { typedFavoritesSupported } from './capabilities';
 import { hubEvents } from './events';
@@ -175,7 +176,7 @@ export async function setLikes(list: readonly LikeTarget[], liked: boolean): Pro
       if (!liked) for (const t of part) if (t.ref) pendingRefs.delete(t.ref);
       done += part.length;
     }
-    window.dispatchEvent(new CustomEvent('hm:hub-favorite', { detail: { star: liked } }));
+    invalidateFavorite({ star: liked });
     // the liked ones the library has not got are downloaded, as with a single ♥ — in one batch
     const refs = liked ? todo.filter((t) => !!t.ref && !t.ref.startsWith('nd:') && !apiTarget(t).nd_song_id).map((t) => t.ref!) : [];
     for (let i = 0; i < refs.length; i += 200) {
@@ -245,7 +246,7 @@ export async function toggleLike(t: LikeTarget, quiet = false, change?: () => vo
     }
     retries.delete(key);
     if (!liked && t.ref) pendingRefs.delete(t.ref);
-    window.dispatchEvent(new CustomEvent('hm:hub-favorite', { detail: { ref: t.ref, star: liked } }));
+    invalidateFavorite({ ref: t.ref ?? undefined, star: liked });
     // ♥ on a track the library has not got: it is downloaded too — what is in «Любимое» is one's own file, with its
     // lyrics, tags and the rest. An ordinary download, not tied to the ♥: if no file is found the ♥ stays.
     const fetching = typed && liked && typeOf(t) === 'track' && !!t.ref && !t.ref.startsWith('nd:') && !apiTarget(t).nd_song_id
@@ -309,7 +310,7 @@ onSettled((c: Change, result: unknown) => {
   // a catalog track liked offline is downloaded now, as a ♥ given online would have been
   const refs = c.liked ? targets.filter((x) => (x.target_type ?? 'track') === 'track' && x.ref && !x.ref.startsWith('nd:') && !x.nd_song_id).map((x) => x.ref as string) : [];
   if (refs.length) void api.download({ track_refs: refs }).then((r) => { if (r.queued > 0 || r.expanding) refs.forEach(markQueued); }, () => undefined);
-  window.dispatchEvent(new CustomEvent('hm:hub-favorite', { detail: { star: c.liked } }));
+  invalidateFavorite({ star: c.liked });
 });
 onDropped((c: Change) => {
   if (c.kind !== 'star') return;
@@ -325,9 +326,8 @@ export function markLikePending(ref: string) {
   pendingRefs.add(ref);
   emit();
 }
-window.addEventListener('hm:hub-favorite', (e) => {
-  const d = (e as CustomEvent<{ ref?: string; star?: boolean }>).detail;
-  if (d?.ref && !d.star) pendingRefs.delete(d.ref);
+onFavoriteChanged((d) => {
+  if (d.ref && !d.star) pendingRefs.delete(d.ref);
   emit();
   void refreshStars(true);
 });

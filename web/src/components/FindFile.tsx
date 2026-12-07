@@ -6,11 +6,12 @@ import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
 import { closeFindFile, filePickerTarget, openFindFile, useFindFile, type FileSought } from '../lib/findFile';
 import { fmtDuration } from '../lib/format';
-import { useAsync } from '../lib/hooks';
 import { fileTaken, pause, useListen } from '../lib/listen';
 import { isUpload } from '../lib/listenTrack';
 import { fileReplaced } from '../lib/heard';
-import { EDITED_EVENT } from '../lib/trackEdit';
+import { useHubQuery } from '../lib/query';
+import { invalidateTrackEdited } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { fileRef } from './candidate';
 import { FileInfo, fileWords } from './FileInfo';
@@ -57,7 +58,11 @@ export function ChoosePlaybackFile({ compact = false }: { compact?: boolean }) {
 
 function PickerTarget({ track }: { track: FileSought }) {
   const ref = track.ref ?? '';
-  const target = useAsync((signal) => api.resolveFilePickerTrack(ref, signal), [ref], track.library_track_id == null);
+  const target = useHubQuery({
+    queryKey: qk.catalog.findFile(`resolve:${ref}`),
+    queryFn: (signal) => api.resolveFilePickerTrack(ref, signal),
+    enabled: track.library_track_id == null,
+  });
   const id = track.library_track_id ?? target.data?.track_id;
   if (id != null) return <FilePicker track={{ ...track, library_track_id: id }} />;
   return (
@@ -192,7 +197,10 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   const headingId = useId();
   const desktop = useDesktop();
   const player = usePreview();
-  const mine = useAsync((signal) => api.trackFile(id, signal), [id]);
+  const mine = useHubQuery({
+    queryKey: qk.catalog.findFile(`mine:${id}`),
+    queryFn: (signal) => api.trackFile(id, signal),
+  });
   const sought = track.doubt ?? track;
   const query = [(sought.artist.split(',')[0] || sought.artist).trim(), sought.title].filter(Boolean).join(' - ');
   // the services asked, each as it answers (shown on top, always in sight), and the files found so far
@@ -205,8 +213,14 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
       (states) => { if (!signal.aborted) setAsked((was) => ({ ...was, [group]: states })); },
       (partial) => { if (!signal.aborted) setFound((was) => ({ ...was, [group]: partial.candidates })); });
   };
-  const sources = useAsync(search('sources'), [query]);
-  const reuploads = useAsync(search('reuploads'), [query]);
+  const sources = useHubQuery({
+    queryKey: qk.search.providers(query, 'sources'),
+    queryFn: search('sources'),
+  });
+  const reuploads = useHubQuery({
+    queryKey: qk.search.providers(query, 'reuploads'),
+    queryFn: search('reuploads'),
+  });
   const statuses = [...asked.sources, ...asked.reuploads];
   const [prepared, setPrepared] = useState<Record<string, PickOut>>({});
   const [extra, setExtra] = useState<string[]>([]);
@@ -242,23 +256,27 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   const left = reversed ? other : main;
   const right = reversed ? main : other;
   const pairKey = left && right ? JSON.stringify([left.ref, right.ref, mine.data?.file_uid]) : '';
-  const comparison = useAsync(async (signal) => {
-    if (!left || !right) throw new Error('Выберите два файла');
-    try {
-      const result = await api.fileCompare(id, {
-        ref: right.ref,
-        baseline_ref: left.ref === CURRENT ? undefined : left.ref,
-        expected_file_uid: left.ref === CURRENT ? mine.data?.file_uid ?? undefined : undefined,
-      }, signal);
-      return { pairKey, result };
-    } catch (error) {
-      if (!signal.aborted && error instanceof ApiError && error.status === 410) {
-        discardPrepared([left.ref, right.ref]);
-        toastError(error);
+  const comparison = useHubQuery({
+    queryKey: qk.catalog.fileCompare(id, pairKey),
+    queryFn: async (signal) => {
+      if (!left || !right) throw new Error('Выберите два файла');
+      try {
+        const result = await api.fileCompare(id, {
+          ref: right.ref,
+          baseline_ref: left.ref === CURRENT ? undefined : left.ref,
+          expected_file_uid: left.ref === CURRENT ? mine.data?.file_uid ?? undefined : undefined,
+        }, signal);
+        return { pairKey, result };
+      } catch (error) {
+        if (!signal.aborted && error instanceof ApiError && error.status === 410) {
+          discardPrepared([left.ref, right.ref]);
+          toastError(error);
+        }
+        throw error;
       }
-      throw error;
-    }
-  }, [pairKey], !!pairKey);
+    },
+    enabled: !!pairKey,
+  });
   const result = comparison.data?.pairKey === pairKey && !comparison.loading ? comparison.data.result : null;
   const ready = (ref: string) => ref === CURRENT || !!prepared[ref];
 
@@ -400,7 +418,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
         if (error instanceof ApiError && error.status === 410) discardPrepared([selected]);
         return;
       }
-      window.dispatchEvent(new Event(EDITED_EVENT));
+      invalidateTrackEdited();
       fileReplaced(track); // a copy kept on this device for offline is fetched anew
       fileTaken(id); // playing it: from the new file, from its start
       closeFindFile();

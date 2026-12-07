@@ -16,7 +16,9 @@ import { ArtistRow } from '../components/Artist';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from '../components/NowPlaying';
 import { Cover, Empty, IconButton, Sheet, Spinner, cx } from '../components/ui';
 import { fmtDuration, fmtNum } from '../lib/format';
-import { useAsync, useLasting } from '../lib/hooks';
+import { useLasting } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { lyricsAsked, queueAsked } from '../lib/playerQueue';
 import { useSeek } from '../lib/seek';
 import { SeekLine } from '../components/SeekLine';
@@ -371,8 +373,11 @@ function PlayerTags({ tags, tagsKey, title }: { tags: Tag[]; tagsKey: string | n
 }
 
 function SpotifyTrackPlays({ track, songId }: { track: ListenTrack; songId?: string | null }) {
-  const fetched = useAsync((signal) => api.spotifyTrack({ nd_song_id: songId, ref: track.ref }, signal),
-    [track.ref, songId], track.spotify_plays == null);
+  const fetched = useHubQuery({
+    queryKey: qk.system.player('spotify-track', `${track.ref}:${songId ?? ''}`),
+    queryFn: (signal) => api.spotifyTrack({ nd_song_id: songId, ref: track.ref }, signal),
+    enabled: track.spotify_plays == null,
+  });
   const count = track.spotify_plays ?? fetched.data?.spotify_plays;
   if (count == null) return null;
   return (
@@ -429,9 +434,18 @@ function Credits({ track, info, status }: { track: ListenTrack; info: ListenOut 
  * «Mikhail Krug»), else the catalog's artist of that very name — as the link of a bare name finds them. */
 function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | null; id?: number | null } }) {
   const known = a.ref ?? (a.id ? String(a.id) : undefined);
-  const named = useAsync((signal) => api.artistNamed(a.name, signal), [a.name], !known && !!a.name.trim(), `credit:${a.name}`);
+  const named = useHubQuery({
+    queryKey: qk.system.player('artist-named', a.name),
+    queryFn: (signal) => api.artistNamed(a.name, signal),
+    enabled: !known && !!a.name.trim(),
+    keep: `credit:${a.name}`,
+  });
   const who = known ?? named.data?.ref ?? undefined;
-  const photo = useAsync((signal) => api.catalogArtistPhoto(who!, signal), [who], !!who);
+  const photo = useHubQuery({
+    queryKey: qk.catalog.artistPhoto(who ?? ''),
+    queryFn: (signal) => api.catalogArtistPhoto(who!, signal),
+    enabled: !!who,
+  });
   // a catalog's record is followed by its ♥; the Hub's own number is no such record
   const followed = a.ref ?? (who && !/^\d+$/.test(who) ? who : undefined);
   return (

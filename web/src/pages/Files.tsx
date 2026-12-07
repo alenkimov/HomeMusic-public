@@ -13,9 +13,11 @@ import { Button, Empty, ErrorState, IconButton, Segmented, SkeletonRows, cx } fr
 import { useDesktop } from '../lib/desktop';
 import { useHubEvent } from '../lib/events';
 import { fmtAdded, parseTime, plural, tracksWord } from '../lib/format';
-import { useAsync, useCoalesced } from '../lib/hooks';
+import { useCoalesced } from '../lib/hooks';
 import { Link, navigate } from '../lib/router';
-import { EDITED_EVENT } from '../lib/trackEdit';
+import { useHubQuery } from '../lib/query';
+import { invalidateTrackEdited } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { attempt } from '../lib/ui';
 
 type Sort = 'new' | 'old' | 'title' | 'titleZ' | 'artist' | 'artistZ' | 'album' | 'albumZ' | 'quality' | 'qualityBest';
@@ -103,11 +105,11 @@ const menuItem = (icon: IconName | null, label: string, run: () => void, on = fa
 export function FilesPage({ trash = false }: { trash?: boolean }) {
   const { me } = useSession();
   const desktop = useDesktop();
-  const res = useAsync((s) => api.libFiles(s), [], true, 'files');
-  const twice = useAsync((s) => api.fileDoubles(s), []);
-  const gone = useAsync((s) => api.trash(s), []);
+  const res = useHubQuery({ queryKey: qk.library.files(), queryFn: (s) => api.libFiles(s), keep: 'files' });
+  const twice = useHubQuery({ queryKey: qk.library.fileDoubles(), queryFn: (s) => api.fileDoubles(s) });
+  const gone = useHubQuery({ queryKey: qk.library.trash(), queryFn: (s) => api.trash(s) });
   // the banner shows until the first import
-  const imports = useAsync((s) => api.imports(s), []);
+  const imports = useHubQuery({ queryKey: qk.imports.list(), queryFn: (s) => api.imports(s) });
   const [sort, setSortState] = useState<Sort>(() => {
     try {
       const v = localStorage.getItem(SORT_KEY) as Sort | null;
@@ -266,7 +268,7 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
           items={deletedShown}
           searching={!!search.found}
           onBack={() => {
-            window.dispatchEvent(new Event(EDITED_EVENT));
+            invalidateTrackEdited();
             gone.reload(true);
             res.reload(true);
           }}

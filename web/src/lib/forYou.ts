@@ -1,16 +1,16 @@
 import { api } from '../api/client';
 import { useHubEvent } from './events';
-import { useAsync, useWindowEvent } from './hooks';
-
-/** A list of «Для вас» was opened: what is drawn of them (the «новый» marks) is asked again. */
-const FOR_YOU_SEEN = 'hm:for-you-seen';
+import { useHubQuery } from './query';
+import { invalidateForYou } from './queryClient';
+import { qk } from './queryKeys';
 
 function useForYou() {
-  const res = useAsync((s) => api.forYou(s), [], true, 'for-you');
-  useHubEvent('reconnect', () => res.reload(true));
+  const res = useHubQuery({
+    queryKey: qk.forYou.list(),
+    queryFn: (s) => api.forYou(s),
+    keep: 'for-you',
+  });
   useHubEvent('library', (e) => ['discoveries', 'mix'].includes((e as { kind?: string }).kind ?? '') && res.reload(true));
-  // a list was opened in this window: its mark goes
-  useWindowEvent(FOR_YOU_SEEN, () => res.reload(true));
   return res.data ?? [];
 }
 
@@ -28,5 +28,5 @@ export function useForYouFresh(): ReadonlySet<string> {
 /** The latest mix or issue of the list is on screen: it is not new any more, here and on the Hub. */
 export function forYouOpened(kind: string) {
   if (kind !== 'mix' && kind !== 'weekly') return;
-  api.forYouSeen(kind).then(() => window.dispatchEvent(new Event(FOR_YOU_SEEN)), () => undefined);
+  api.forYouSeen(kind).then(() => invalidateForYou(), (e) => console.debug('forYouSeen failed', e));
 }

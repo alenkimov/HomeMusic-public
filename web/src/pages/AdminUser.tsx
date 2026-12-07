@@ -10,7 +10,8 @@ import { MapTab } from './insights/MapTab';
 import { MixesTab, WavesTab } from './insights/Recs';
 import { TasteTab } from './insights/Taste';
 import { downloadStatusLabel, fmtDate, fmtUsd, fmtWhen, inputKindLabel, plural } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Stat, UserBadges } from './Admin';
 
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
@@ -35,7 +36,7 @@ const tabOf = (v: string | null): TabKey => TABS.find((t) => t.value === v)?.val
 
 /** `/admin/user/:id?tab=…` — the user with tabs; the tab and its filters live in the address. */
 export function AdminUserPage({ id }: { id: number }) {
-  const res = useAsync((s) => api.adminUser(id, s), [id]);
+  const res = useHubQuery({ queryKey: qk.system.adminUser(id), queryFn: (s) => api.adminUser(id, s) });
   const u = res.data;
   const tab = tabOf(useRoute().query.get('tab'));
 

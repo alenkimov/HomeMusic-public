@@ -4,7 +4,8 @@ import type { ListenOut } from '../api/types';
 import { deleteFile } from '../lib/deleteFile';
 import { editTrackArtwork } from '../lib/coverPicker';
 import { openFindFile } from '../lib/findFile';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { openTrackEdit } from '../lib/trackEdit';
 import { openVersions } from '../lib/versions';
 import { setDisliked, useDisliked, type DislikeTarget } from '../lib/dislikes';
@@ -140,7 +141,11 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
   const known = !!(track.library_track_id || track.ref || track.nd_song_id);
   const keepable = !!(track.nd_song_id || track.ref);
   const trackId = track.library_track_id ?? (key && /^\d+$/.test(key) ? Number(key) : null);
-  const { data: albumMembership } = useAsync((signal) => api.trackAlbum(trackId!, signal), [trackId], trackId != null);
+  const { data: albumMembership } = useHubQuery({
+    queryKey: qk.catalog.trackAlbum(trackId ?? 0, 'membership'),
+    queryFn: (signal) => api.trackAlbum(trackId!, signal),
+    enabled: trackId != null,
+  });
   const localAlbumRef = albumMembership?.album_id ? `lib:${albumMembership.album_id}` : null;
   const albumTo = localAlbumRef ? albumPath({ ref: localAlbumRef })
     : track.album_ref || track.release_id ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id })

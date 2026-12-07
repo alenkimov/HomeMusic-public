@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import type { AlbumEditionOut, AlbumEditionTrack, AlbumOut } from '../api/types';
 import { fmtDuration, tracksWord, yearOf } from '../lib/format';
-import { useAsync, useDebounced } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { attempt } from '../lib/ui';
 import { ServiceIcon, serviceName } from './ServiceBadge';
 import { Button, Cover, ErrorState, Loading, Sheet } from './ui';
@@ -67,8 +69,16 @@ function EditionTracks({ tracks }: { tracks: AlbumEditionTrack[] }) {
 
 export function EditionPreview({ release, compareWith, label = 'Треклист' }: { release: string; compareWith?: number; label?: string }) {
   const [open, setOpen] = useState(false);
-  const res = useAsync((signal) => api.albumEditions(release, signal, compareWith), [release, compareWith], open);
-  const reference = useAsync((signal) => api.albumEditions(String(compareWith), signal), [compareWith], open && compareWith != null);
+  const res = useHubQuery({
+    queryKey: qk.catalog.albumEditions(release, compareWith),
+    queryFn: (signal) => api.albumEditions(release, signal, compareWith),
+    enabled: open,
+  });
+  const reference = useHubQuery({
+    queryKey: qk.catalog.albumEditions(String(compareWith)),
+    queryFn: (signal) => api.albumEditions(String(compareWith), signal),
+    enabled: open && compareWith != null,
+  });
   const edition = res.data?.find((row) => String(row.release_id) === release) ?? res.data?.[0];
   const original = reference.data?.find((row) => row.release_id === compareWith) ?? reference.data?.[0];
   const error = res.error || reference.error;
@@ -86,13 +96,18 @@ export function EditionPreview({ release, compareWith, label = 'Треклист
 
 export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; onClose: () => void; onMerged: (id: number) => void }) {
   const ref = String(album.release_id ?? album.ref);
-  const editions = useAsync((signal) => api.albumEditions(ref, signal), [ref]);
+  const editions = useHubQuery({
+    queryKey: qk.catalog.albumEditions(ref),
+    queryFn: (signal) => api.albumEditions(ref, signal),
+  });
   const [search, setSearch] = useState(false);
   const [query, setQuery] = useState(album.title);
   const [picked, setPicked] = useState<Choice | null>(null);
   const [busy, setBusy] = useState(false);
   const q = useDebounced(query.trim(), 300);
-  const results = useAsync(async (signal): Promise<Choice[]> => {
+  const results = useHubQuery({
+    queryKey: qk.search.albumSearch(`${album.ref}:${q}`),
+    queryFn: async (signal): Promise<Choice[]> => {
     const [catalog, library] = await Promise.all([api.searchAlbums(q, signal), api.searchLibraryAlbums(q, signal)]);
     const found = catalog.albums.filter((a) => a.ref !== album.ref && (
       album.release_id == null || a.release_id !== album.release_id
@@ -107,7 +122,9 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
         ref: `lib:${a.id}`, title: a.title, artist: a.album_artist, year: a.year, cover: a.cover_url, count: a.track_count,
       })),
     ];
-  }, [q, ref], search && q.length >= 2);
+    },
+    enabled: search && q.length >= 2,
+  });
 
   const merge = async () => {
     if (!picked || busy) return;

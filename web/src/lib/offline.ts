@@ -3,6 +3,7 @@ import { api, listenStreamUrl } from '../api/client';
 import type { ListenOut, TrackOut } from '../api/types';
 import { cantPlayType } from './formats';
 import { hubEvents } from './events';
+import { onFavoriteChanged } from './queryClient';
 import { needsTrackFile } from './findFile';
 import type { ListenTrack } from './listenTrack';
 import { hubFetch, hubReachable, onHubBack } from './reach';
@@ -751,7 +752,7 @@ if (typeof window !== 'undefined') {
   const LIST_CHANGES = new Set(['changed', 'imported', 'playlist', 'starred', 'unstarred', 'discoveries']);
   hubEvents.on('library', (e) => { if (LIST_CHANGES.has(e.kind)) syncSoon(); });
   hubEvents.on('reconnect', syncSoon);
-  window.addEventListener('hm:hub-favorite', syncSoon);
+  onFavoriteChanged(syncSoon);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && Date.now() - syncedAt > SYNC_EVERY_MS) syncSoon();
   });

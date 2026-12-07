@@ -1,8 +1,8 @@
 import { titleWithVersion } from './versionLabels';
 import { api } from '../api/client';
 import { plural, tracksWord } from './format';
+import { invalidateTrackEdited } from './queryClient';
 import { setLikes } from './stars';
-import { EDITED_EVENT } from './trackEdit';
 import { attempt, confirmDialog, toast } from './ui';
 
 /** «Удалить файл» of a track's menu. A file is deleted by the one who alone keeps the track — nobody else has it in
@@ -26,7 +26,7 @@ export async function deleteFile(t: { library_track_id: number; title: string; a
     if (own.length && !(await attempt(() => api.playlistMembership({ track: String(t.library_track_id), add: [], remove: own })))) return;
     if (k.mine.some((p) => p.liked)) await setLikes([{ trackId: t.library_track_id }], false);
     toast('Трек убран из ваших плейлистов', 'success');
-    window.dispatchEvent(new Event(EDITED_EVENT));
+    invalidateTrackEdited();
     return;
   }
   const ok = await confirmDialog({
@@ -38,7 +38,7 @@ export async function deleteFile(t: { library_track_id: number; title: string; a
   if (!ok) return;
   if (!(await attempt(() => api.deleteTrack(t.library_track_id)))) return;
   toast('Файл удалён: 30 дней его можно вернуть', 'success', { label: 'Корзина', to: '/trash' });
-  window.dispatchEvent(new Event(EDITED_EVENT));
+  invalidateTrackEdited();
 }
 
 /** The same for the tracks picked in a list (the bar of the picked): the Hub is asked first what it would delete —
@@ -71,6 +71,6 @@ export async function deleteFiles(ids: number[]): Promise<boolean> {
   const r = await attempt(() => api.deleteTracks(ids));
   if (!r) return false;
   toast(`Удалено: ${tracksWord(r.deleted)}. 30 дней их можно вернуть`, 'success', { label: 'Корзина', to: '/trash' });
-  window.dispatchEvent(new Event(EDITED_EVENT));
+  invalidateTrackEdited();
   return r.deleted > 0;
 }

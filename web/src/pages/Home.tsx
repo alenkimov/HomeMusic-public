@@ -7,7 +7,8 @@ import { Icon, type IconName } from '../components/Icon';
 import { WaveHero } from '../components/WaveHero';
 import { Cover, PageBar, SectionTitle } from '../components/ui';
 import { useHubEvent } from '../lib/events';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { useUnseenReleases } from '../lib/releases';
 import { Link } from '../lib/router';
 
@@ -41,7 +42,11 @@ export function HomePage() {
 /** «Продолжить»: the lists the user last played from — a playlist, «Любимое», an album, an artist, a list of «Для
  * вас» — as tiles, the latest first. */
 function Continue() {
-  const res = useAsync((s) => api.recentPlaces(s), [], true, 'home-recent');
+  const res = useHubQuery({
+    queryKey: qk.library.recent(),
+    queryFn: (s) => api.recentPlaces(s),
+    keep: 'home-recent',
+  });
   const items = res.data ?? [];
   if (!items.length) return null;
   return (
@@ -77,7 +82,11 @@ const OF_ONE = 3; // …of one release at most: an album of twelve would leave r
 /** «Новые релизы»: what the followed artists released lately, as tracks — the newest release first, its first tracks
  * in their order. A track of a release not seen yet is marked until «Подписки» is opened. */
 function NewReleases() {
-  const res = useAsync((s) => api.releases(s), [], true, 'releases');
+  const res = useHubQuery({
+    queryKey: qk.library.releases(),
+    queryFn: (s) => api.releases(s),
+    keep: 'releases',
+  });
   useHubEvent('library', (e) => (e as { kind?: string }).kind === 'releases' && res.reload(true));
   const rows = useMemo(() => {
     const out: { t: TrackOut; r: ReleaseOut }[] = [];

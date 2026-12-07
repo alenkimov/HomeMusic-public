@@ -7,7 +7,8 @@ import { PlaylistsPick } from '../components/PlaylistsButton';
 import { Button, Empty, ErrorState, IconButton, Loading, PageHeader, ProgressBar, Segmented, cx } from '../components/ui';
 import { useDesktop } from '../lib/desktop';
 import { fmtSize, plural, toIntOrNull, tracksWord } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { imageUrl } from '../lib/img';
 import { listen } from '../lib/listen';
 import { type ListenTrack } from '../lib/listenTrack';
@@ -58,7 +59,10 @@ export function queueFilesForUpload(files: File[]) {
 
 export function UploadPage() {
   const desktop = useDesktop();
-  const pendingRes = useAsync((s) => api.uploads('uploaded', s), []);
+  const pendingRes = useHubQuery({
+    queryKey: qk.system.uploads('uploaded'),
+    queryFn: (s) => api.uploads('uploaded', s),
+  });
   const [uploads, setUploads] = useState<UploadOut[]>([]);
   const [rows, setRows] = useState<Record<number, RowState>>({});
   const saved = useRef<SavedForm>(savedForm());

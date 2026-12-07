@@ -3,7 +3,8 @@ import { BarsByDay, type DayBar } from '../../components/charts/BarsByDay';
 import { seriesColor } from '../../components/charts/palette';
 import { ErrorState, IconButton, Loading, Notice, PageHeader } from '../../components/ui';
 import { fmtListened, fmtNum, fmtWhen } from '../../lib/format';
-import { useAsync } from '../../lib/hooks';
+import { useHubQuery } from '../../lib/query';
+import { qk } from '../../lib/queryKeys';
 import { periodOf, periodRange } from '../../lib/insights';
 import { navigate, useRoute } from '../../lib/router';
 import { Block, PeriodPicker, ScrollTable, Tile, Tiles } from './common';
@@ -12,14 +13,18 @@ import { Block, PeriodPicker, ScrollTable, Tile, Tiles } from './common';
 export function InsightsOverviewPage() {
   const p = periodOf(useRoute().query);
   const range = periodRange(p);
-  const res = useAsync((s) => insightsApi.overview(range, s), [p]);
+  const res = useHubQuery({
+    queryKey: qk.insights.overview(p),
+    queryFn: (s) => insightsApi.overview(range, s),
+  });
   const users = res.data?.users ?? [];
+  const activeUserIds = users.filter((u) => !u.user.excluded).map((u) => u.user.id);
   // the overview has no days: the per-user listening of the same period gives them
-  const days = useAsync(
-    (s) => Promise.all(users.filter((u) => !u.user.excluded).map((u) => insightsApi.listening(u.user.id, range, s).then((x) => ({ id: u.user.id, x })))),
-    [res.data],
-    !!res.data,
-  );
+  const days = useHubQuery({
+    queryKey: qk.insights.overviewDays({ p, ids: activeUserIds }),
+    queryFn: (s) => Promise.all(activeUserIds.map((id) => insightsApi.listening(id, range, s).then((x) => ({ id, x })))),
+    enabled: !!res.data,
+  });
   const d = res.data;
   const t = d?.totals ?? {};
 

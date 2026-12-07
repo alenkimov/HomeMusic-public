@@ -4,7 +4,8 @@ import { Button, Empty, Notice, PageHeader, Spinner } from '../components/ui';
 import { fmtSize, tracksWord } from '../lib/format';
 import { api } from '../api/client';
 import { clearHeard, HEARD_LIMITS_GB, setHeardLimit, useHeardUsage } from '../lib/heard';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { clearOffline, dropList, keepLiked, offlineSupported, useDeviceRoom, useKeptLists, useLikedKept } from '../lib/offline';
 import { attempt } from '../lib/ui';
 import { useHubReachable } from '../lib/reach';
@@ -24,7 +25,10 @@ export function OfflinePage() {
   const heard = useHeardUsage();
   const likedKept = useLikedKept();
   const [likedBusy, setLikedBusy] = useState(false);
-  const server = useAsync((s) => api.listenStorage(s), []);
+  const server = useHubQuery({
+    queryKey: qk.system.offline('listen-storage'),
+    queryFn: (s) => api.listenStorage(s),
+  });
   const reserve = useWaveReserve();
   const online = useHubReachable();
   const [room, setRoom] = useState<{ usage?: number; quota?: number } | null>(null);

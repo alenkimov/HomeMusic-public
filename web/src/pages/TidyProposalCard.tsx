@@ -11,7 +11,8 @@ import { TrackRow } from '../components/catalog';
 import { Button, Cover, SkeletonRows, cx } from '../components/ui';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { fmtDuration, fmtWhen, plural, tracksWord } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link, albumPath, artistPath } from '../lib/router';
 import { ListenCard, ReplaceComparedFile } from './ListenCase';
 import { TwinCard } from './TwinCase';
@@ -55,16 +56,20 @@ export function useTrackCards(rows: readonly TidyProposalOut[] | null | undefine
     ...(pairOf(p) ? [pairOf(p) as number] : []), // a double's copy that stays, a version's original
   ]))].sort((a, b) => a - b);
   const key = ids.join(',');
-  const res = useAsync(async (signal) => {
-    if (!ids.length) return [];
-    try {
-      return await api.trackCards(ids, AbortSignal.any([signal, AbortSignal.timeout(CARDS_WAIT_MS)]));
-    } catch (e) {
-      // waited for long enough: the Hub is stuck on them — said, not waited for without end
-      if (!signal.aborted && e instanceof DOMException && e.name === 'TimeoutError') throw new Error('Хаб не ответил');
-      throw e;
-    }
-  }, [key], true, `tidy:cards:${key}`);
+  const res = useHubQuery({
+    queryKey: qk.tidy.cards(key),
+    queryFn: async (signal) => {
+      if (!ids.length) return [];
+      try {
+        return await api.trackCards(ids, AbortSignal.any([signal, AbortSignal.timeout(CARDS_WAIT_MS)]));
+      } catch (e) {
+        // waited for long enough: the Hub is stuck on them — said, not waited for without end
+        if (!signal.aborted && e instanceof DOMException && e.name === 'TimeoutError') throw new Error('Хаб не ответил');
+        throw e;
+      }
+    },
+    keep: `tidy:cards:${key}`,
+  });
   const map = new Map((res.data ?? []).filter((t) => t.library_track_id != null).map((t) => [t.library_track_id as number, t]));
   return {
     get: (id) => (id == null ? undefined : map.get(id)),

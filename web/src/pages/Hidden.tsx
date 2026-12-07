@@ -7,7 +7,8 @@ import { TrackItem } from '../components/Track';
 import { Button, Cover, Empty, PageHeader } from '../components/ui';
 import { ServiceIcon } from '../components/ServiceBadge';
 import { refreshDislikes, setDisliked, useDislikes } from '../lib/dislikes';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link, enc } from '../lib/router';
 import { attempt } from '../lib/ui';
 
@@ -23,7 +24,7 @@ export function HiddenPage() {
     void refreshDislikes(true);
   }, []);
   // releases said to be a namesake's, by the artist they were taken from
-  const others = useAsync((s) => api.namesakes(s), []);
+  const others = useHubQuery({ queryKey: qk.system.hidden('namesakes'), queryFn: (s) => api.namesakes(s) });
   const byArtist = useMemo(() => {
     const m = new Map<string, NamesakeOut[]>();
     for (const n of others.data ?? []) m.set(n.artist_ref, [...(m.get(n.artist_ref) ?? []), n]);
@@ -33,7 +34,7 @@ export function HiddenPage() {
     if (await attempt(() => api.namesakesRestore(artistRef, albumRefs), albumRefs ? 'Релиз возвращён исполнителю' : 'Релизы возвращены исполнителю')) others.reload(true);
   };
   // artist profiles hidden from the search by hand
-  const profiles = useAsync((s) => api.hiddenArtists(s), []);
+  const profiles = useHubQuery({ queryKey: qk.system.hidden('artists'), queryFn: (s) => api.hiddenArtists(s) });
   const unhide = async (ref: string) => {
     if (await attempt(() => api.showArtist(ref).then(() => true), 'Исполнитель снова в поиске')) profiles.reload(true);
   };

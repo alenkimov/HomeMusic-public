@@ -3,7 +3,8 @@ import { startupStep } from './lib/startup';
 import { useVersionLabelsSync } from './lib/versionLabels';
 import { useTidyMarksSync } from './lib/tidyMarks';
 import { setListeningAccount } from './lib/plays';
-import { forgetLast } from './lib/hooks';
+import { resetQueryCache, setQueryAccount } from './lib/queryClient';
+import { startQuerySync } from './lib/querySync';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, isAbort, setApiAccount } from './api/client';
 import { clearAccountMessages, toastError } from './lib/ui';
@@ -215,7 +216,7 @@ export function App() {
       if (accountRef.current != null) {
         hubEvents.stop();
         stopListening();
-        forgetLast();
+        resetQueryCache();
         forgetAccount();
         void clearHeard();
         resetStars();
@@ -274,6 +275,7 @@ export function App() {
       startupStep('opened_for_known');
       accountRef.current = initialKnown.id;
       setApiAccount(initialKnown.id);
+      setQueryAccount(initialKnown.id);
       setOfflineWaveAccount(initialKnown.id);
     }
   }, [initialKnown]);
@@ -319,8 +321,10 @@ export function App() {
       if (kind === 'imported') refreshLoadedTags();
     });
     hubEvents.start();
+    const offQuerySync = startQuerySync();
     startActiveDownloads();
     return () => {
+      offQuerySync();
       offGenres();
       offReconnect();
       offLibrary();

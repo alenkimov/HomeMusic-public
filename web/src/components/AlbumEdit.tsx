@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { api, invalidateCache } from '../api/client';
 import type { AlbumEditOut, AlbumEditTarget } from '../api/types';
-import { useAsync } from '../lib/hooks';
 import { isCommittedEnter } from '../lib/keys';
-import { EDITED_EVENT } from '../lib/trackEdit';
+import { useHubQuery } from '../lib/query';
+import { invalidateTrackEdited } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { attempt } from '../lib/ui';
 import { AlbumArtists } from './ArtistsEdit';
 import { ContextMenu, useContextMenu } from './ContextMenu';
@@ -23,7 +24,11 @@ export function LibraryAlbumMenu({ id, title, onSaved, onCover, onMerge }: {
 }) {
   const menu = useContextMenu();
   const [open, setOpen] = useState<'names' | 'artists' | null>(null);
-  const info = useAsync((signal) => api.albumEdit({ album_id: id }, signal), [id], menu.shown);
+  const info = useHubQuery({
+    queryKey: qk.catalog.albumEdit(`album:${id}`),
+    queryFn: (signal) => api.albumEdit({ album_id: id }, signal),
+    enabled: menu.shown,
+  });
   const own = info.data ? !info.data.from_catalog : null;
   return (
     <>
@@ -54,7 +59,10 @@ export function AlbumEdit({ target, onClose, onSaved }: {
   onClose: () => void;
   onSaved: (album: AlbumEditOut) => void;
 }) {
-  const result = useAsync((signal) => api.albumEdit(target, signal), []);
+  const result = useHubQuery({
+    queryKey: qk.catalog.albumEdit(JSON.stringify(target)),
+    queryFn: (signal) => api.albumEdit(target, signal),
+  });
   const info = result.data;
   const [artists, setArtists] = useState(false);
   if (artists && info?.album_id != null) return <AlbumArtists albumId={info.album_id} onClose={onClose} />;
@@ -74,7 +82,7 @@ export function AlbumEdit({ target, onClose, onSaved }: {
 function refresh() {
   invalidateCache('/api/catalog/');
   invalidateCache('/api/search');
-  window.dispatchEvent(new Event(EDITED_EVENT));
+  invalidateTrackEdited();
 }
 
 interface Variant {

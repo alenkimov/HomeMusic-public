@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { TrackEditEntry, TrackEditOut } from '../api/types';
 import { fmtAdded } from '../lib/format';
-import { EDITED_EVENT, closeTrackEdit, useTrackEdit, type EditedTrack } from '../lib/trackEdit';
+import { invalidateTrackEdited } from '../lib/queryClient';
+import { closeTrackEdit, useTrackEdit, type EditedTrack } from '../lib/trackEdit';
 import { attempt, toast } from '../lib/ui';
 import { TrackArtists } from './ArtistsEdit';
 import { Icon } from './Icon';
@@ -54,7 +55,7 @@ function Window({ track }: { track: EditedTrack }) {
     setBusy(null);
     if (!ok) return;
     toast('Название изменено у всех', 'success');
-    window.dispatchEvent(new Event(EDITED_EVENT));
+    invalidateTrackEdited();
     closeTrackEdit();
   };
   /** One more name the track is known by — or one less: the search reads them. */

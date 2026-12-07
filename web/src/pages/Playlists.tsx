@@ -4,7 +4,9 @@ import { Icon } from '../components/Icon';
 import { ServiceIcon, ServiceText } from '../components/ServiceBadge';
 import { Button, Empty, ErrorState, PageHeader, SkeletonRows } from '../components/ui';
 import { useHubEvent } from '../lib/events';
-import { useAsync, useCoalesced } from '../lib/hooks';
+import { useCoalesced } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { openPlaylistMenu } from '../lib/playlistMenu';
 import { PlaylistRow, playlistLook } from '../components/Playlist';
 import { enc, navigate } from '../lib/router';
@@ -12,7 +14,7 @@ import { attempt } from '../lib/ui';
 import { spotifyURL } from '../lib/spotify';
 
 export function PlaylistsPage() {
-  const res = useAsync((s) => api.playlists(s), [], true, 'playlists');
+  const res = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
   // made, changed or deleted anywhere: the Hub says so
   const later = useCoalesced(() => res.reload(true));
   useHubEvent('library', later);

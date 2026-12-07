@@ -4,7 +4,9 @@ import { insightsApi, type MatrixOut } from '../../api/insights';
 import { WeightCell } from '../../components/charts/Weight';
 import { Button, ErrorState, Loading, PageHeader, Segmented } from '../../components/ui';
 import { fmtDec, fmtNum } from '../../lib/format';
-import { useAsync, useDebounced } from '../../lib/hooks';
+import { useDebounced } from '../../lib/hooks';
+import { useHubQuery } from '../../lib/query';
+import { qk } from '../../lib/queryKeys';
 import { setQuery, trackLink } from '../../lib/insights';
 import { navigate, useRoute } from '../../lib/router';
 import { attempt } from '../../lib/ui';
@@ -32,7 +34,10 @@ export function TasteMatrixPage() {
   const needle = useDebounced(text, 300);
   useEffect(() => setQuery({ q: needle || null }), [needle]);
   const params = { by, filter, sort, q: needle || undefined, limit: PAGE };
-  const res = useAsync((s) => insightsApi.matrix(params, s), [by, filter, sort, needle]);
+  const res = useHubQuery({
+    queryKey: qk.insights.matrix({ by, filter, sort, needle }),
+    queryFn: (s) => insightsApi.matrix(params, s),
+  });
   const [more, setMore] = useState<Row[]>([]);
   const [moreFor, setMoreFor] = useState(res.data);
   if (moreFor !== res.data) {

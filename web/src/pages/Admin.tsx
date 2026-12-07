@@ -4,7 +4,8 @@ import type { AdminUserOut, InviteOut } from '../api/types';
 import { Icon } from '../components/Icon';
 import { Button, Empty, ErrorState, Field, IconButton, PageHeader, SectionTitle, Segmented, Sheet, SkeletonRows, cx } from '../components/ui';
 import { fmtDate, fmtUsd, fmtWhen, parseTime, plural } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link } from '../lib/router';
 import { useSession } from '../lib/session';
 import { canShare, copyText, shareText } from '../lib/share';
@@ -17,8 +18,8 @@ const DAYS = [
 ];
 
 export function AdminPage() {
-  const users = useAsync((s) => api.adminUsers(s), []);
-  const invites = useAsync((s) => api.invites(s), []);
+  const users = useHubQuery({ queryKey: qk.system.adminUsers(), queryFn: (s) => api.adminUsers(s) });
+  const invites = useHubQuery({ queryKey: qk.system.adminInvites(), queryFn: (s) => api.invites(s) });
   const [creating, setCreating] = useState(false);
   const [shown, setShown] = useState<InviteOut>();
 

@@ -12,7 +12,9 @@ import { Icon } from '../components/Icon';
 import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useHubEvent } from '../lib/events';
-import { useAsync, useDebounced, useRememberScrollX } from '../lib/hooks';
+import { useDebounced, useRememberScrollX } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { isCommittedEnter } from '../lib/keys';
 import { extendQueue, markQueued, useListen } from '../lib/listen';
 import { PlaylistRow } from '../components/Playlist';
@@ -180,7 +182,7 @@ const RECENT_KIND: Record<SearchRecent['kind'], string> = { query: 'Запрос
 /** «Недавнее»: what was opened from the results (with its picture; a tap opens it again) and the queries asked for
  * (a tap searches again). × takes a line out. */
 function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
-  const res = useAsync((s) => api.searchHistory(s), []);
+  const res = useHubQuery({ queryKey: qk.search.history(), queryFn: (s) => api.searchHistory(s) });
   const { reload } = res;
   const [expanded, setExpanded] = useState(false);
   const [clearing, setClearing] = useState(false);

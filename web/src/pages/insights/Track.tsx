@@ -3,7 +3,8 @@ import { facetColor } from '../../components/charts/palette';
 import { ErrorState, Loading, Notice, PageHeader, Segmented, cx } from '../../components/ui';
 import { ServiceText } from '../../components/ServiceBadge';
 import { contributionLabel, fmtDate, fmtDec, fmtStamp, outcomeLabel, plural, sourceLabel } from '../../lib/format';
-import { useAsync } from '../../lib/hooks';
+import { useHubQuery } from '../../lib/query';
+import { qk } from '../../lib/queryKeys';
 import { setQuery } from '../../lib/insights';
 import { Link, useRoute } from '../../lib/router';
 import { MODELS, facetRanks, modelOf } from './Taste';
@@ -15,9 +16,16 @@ export function TrackWeightPage({ userId }: { userId: number }) {
   const q = useRoute().query;
   const key = q.get('key') ?? '';
   const model = modelOf(q);
-  const res = useAsync((s) => insightsApi.track(userId, key, model, s), [userId, key, model]);
+  const res = useHubQuery({
+    queryKey: qk.insights.track(userId, key, model),
+    queryFn: (s) => insightsApi.track(userId, key, model, s),
+  });
   // the facets' order (their colors) comes from the summary
-  const taste = useAsync((s) => insightsApi.taste(userId, model, s), [userId, model], !!res.data?.facet_cos);
+  const taste = useHubQuery({
+    queryKey: qk.insights.taste(userId, 'summary', model),
+    queryFn: (s) => insightsApi.taste(userId, model, s),
+    enabled: !!res.data?.facet_cos,
+  });
   const t = res.data;
   return (
     <div className="pb-6">

@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import { hubEvents } from './events';
+import { onFavoriteChanged } from './queryClient';
 
 /** «Подписки» in numbers: how many artists the user follows and how many of their releases the user has not seen —
  * the mark on the bell of «Главная» and beside «Подписки». Asked once, then again when the Hub says it has found
@@ -48,7 +49,7 @@ hubEvents.on('library', (e) => {
 });
 hubEvents.on('reconnect', () => asked && refreshUnseenReleases());
 // an artist followed or not any more (the ♥ of the Hub): a moment later, when the Hub has written it
-if (typeof window !== 'undefined') window.addEventListener('hm:hub-favorite', () => asked && window.setTimeout(refreshUnseenReleases, 1500));
+if (typeof window !== 'undefined') onFavoriteChanged(() => asked && window.setTimeout(refreshUnseenReleases, 1500));
 
 export function resetReleases() {
   asked = false;

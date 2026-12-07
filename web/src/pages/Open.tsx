@@ -3,7 +3,8 @@ import { useContext, useEffect } from 'react';
 import { api } from '../api/client';
 import { playAll } from '../components/catalog';
 import { Button, Cover, Empty, ErrorState, Loading, PageHeader } from '../components/ui';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { RouteBackground, enc, navigate } from '../lib/router';
 
 /** A «HomeMusic» link someone shared, opened in this library (`/open?dz=…&isrc=…&sp=…&a=…&t=…`; the page that
@@ -13,11 +14,14 @@ import { RouteBackground, enc, navigate } from '../lib/router';
 export function OpenPage({ query }: { query: URLSearchParams }) {
   const background = useContext(RouteBackground);
   const q = { dz: query.get('dz'), isrc: query.get('isrc'), sp: query.get('sp'), a: query.get('a'), t: query.get('t'), url: query.get('url') };
-  const res = useAsync(async (s) => {
-    const found = await api.openLink(q, s);
-    const song = found.nd_song_id ? (await api.ndSongsByIds([found.nd_song_id], s))[0] : undefined;
-    return { found, song };
-  }, [query.toString()]);
+  const res = useHubQuery({
+    queryKey: qk.system.open(query.toString()),
+    queryFn: async (s) => {
+      const found = await api.openLink(q, s);
+      const song = found.nd_song_id ? (await api.ndSongsByIds([found.nd_song_id], s))[0] : undefined;
+      return { found, song };
+    },
+  });
   const found = res.data?.found;
   const song = res.data?.song;
 

@@ -7,7 +7,9 @@ import { TrackTitle, VersionBadge } from '../components/TrackTitle';
 import { listenTrack } from '../components/catalog';
 import { Button, Cover, Field, IconButton, Sheet, Spinner, cx } from '../components/ui';
 import { fmtDuration, pictureWords, plural, tracksWord } from '../lib/format';
-import { useAsync, useDebounced } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { isCommittedEnter } from '../lib/keys';
 import { listen, useListen } from '../lib/listen';
 import { openTagsPick, useTags } from '../lib/tags';
@@ -268,7 +270,10 @@ export function AlbumPick({ count, albums, onClose, onPick }: { count: number; a
 export function FindRecord({ u, onClose, onPick }: { u: UploadOut; onClose: () => void; onPick: (ref: string) => void }) {
   const [q, setQ] = useState(`${u.artists?.[0] ?? u.artist} ${u.title}`.trim());
   const dq = useDebounced(q.trim(), 350);
-  const res = useAsync((s) => (dq.length > 1 ? api.searchTracks(dq, 0, s).then((r) => r.tracks) : Promise.resolve([] as TrackOut[])), [dq]);
+  const res = useHubQuery({
+    queryKey: qk.search.tracks(dq, 0),
+    queryFn: (s) => (dq.length > 1 ? api.searchTracks(dq, 0, s).then((r) => r.tracks) : Promise.resolve([] as TrackOut[])),
+  });
   const found = (res.data ?? []).filter((t) => t.ref.startsWith('dz:'));
   const on = useListen((s) => (s.track && s.phase !== 'paused' && s.phase !== 'error' ? s.track.ref : null));
   return (

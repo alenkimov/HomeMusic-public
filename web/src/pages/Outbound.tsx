@@ -3,7 +3,8 @@ import { api } from '../api/client';
 import type { OutboundFilter, OutboundRequestOut, OutboundSummaryRow, ProxiesOut, ProxyOut } from '../api/types';
 import { Badge, Button, Empty, ErrorState, Field, PageHeader, SectionTitle, Segmented, SkeletonRows, cx } from '../components/ui';
 import { fmtSize, fmtWhen } from '../lib/format';
-import { useAsync, type AsyncState } from '../lib/hooks';
+import { useHubQuery, type HubQueryState } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
 /** «Прокси и запросы» (admins, from «Меню»): the proxies the Hub's requests to outside services go through — of an
@@ -11,7 +12,11 @@ import { attempt, confirmDialog, toast } from '../lib/ui';
  * or hit a limit (429), how long they took, by service, proxy and what they were for; the requests themselves. */
 export function OutboundPage() {
   const [tab, setTab] = useState<'requests' | 'proxies'>('requests');
-  const proxies = useAsync((s) => api.proxies(s), [], true, 'admin:proxies');
+  const proxies = useHubQuery({
+    queryKey: qk.system.outbound('proxies'),
+    queryFn: (s) => api.proxies(s),
+    keep: 'admin:proxies',
+  });
   return (
     <div className="pb-10">
       <PageHeader title="Прокси и запросы" back="/more" />
@@ -33,7 +38,7 @@ export function OutboundPage() {
 const proxyLabel = (p: ProxyOut) => p.name || `${p.host}:${p.port}`;
 const proxyAddress = (p: ProxyOut) => `${p.protocol}://${p.login ? `${p.login}${p.has_password ? ':••••' : ''}@` : ''}${p.host}:${p.port}`;
 
-function Proxies({ res }: { res: AsyncState<ProxiesOut> }) {
+function Proxies({ res }: { res: HubQueryState<ProxiesOut> }) {
   const d = res.data;
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
@@ -161,7 +166,11 @@ const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} с` : `${n} м�
 function Requests({ proxies }: { proxies: ProxiesOut | undefined }) {
   const [hours, setHours] = useState<'1' | '24' | '168'>('24');
   const [filter, setFilter] = useState<OutboundFilter>({});
-  const summary = useAsync((s) => api.outboundSummary(Number(hours), s), [hours], true, `outbound:summary:${hours}`);
+  const summary = useHubQuery({
+    queryKey: qk.system.outbound('summary', hours),
+    queryFn: (s) => api.outboundSummary(Number(hours), s),
+    keep: `outbound:summary:${hours}`,
+  });
   const proxyName = useMemo(() => new Map((proxies?.proxies ?? []).map((p) => [String(p.id), proxyLabel(p)])), [proxies]);
   const accountName = useMemo(() => new Map((proxies?.accounts ?? []).map((a) => [a.id, `${a.provider}: ${a.account ?? a.id}`])), [proxies]);
   const serviceName = useMemo(() => new Map((proxies?.services ?? []).map((s) => [s.service, s.name])), [proxies]);
@@ -241,7 +250,11 @@ function Journal({ filter, pick, serviceName, proxyName, accountName }: {
 }) {
   const key = JSON.stringify(filter);
   const [older, setOlder] = useState<{ key: string; items: OutboundRequestOut[]; more: boolean } | null>(null);
-  const page = useAsync((s) => api.outboundRequests(filter, s), [key], true, `outbound:requests:${key}`);
+  const page = useHubQuery({
+    queryKey: qk.system.outbound('requests', key),
+    queryFn: (s) => api.outboundRequests(filter, s),
+    keep: `outbound:requests:${key}`,
+  });
   const items = [...(page.data?.items ?? []), ...(older?.key === key ? older.items : [])];
   const more = older?.key === key ? older.more : page.data?.more;
   const [loading, setLoading] = useState(false);

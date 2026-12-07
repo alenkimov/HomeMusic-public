@@ -4,7 +4,8 @@ import { Button, ErrorState, PageHeader, SectionTitle, SkeletonRows } from '../c
 import { Icon } from '../components/Icon';
 import { toast } from '../lib/ui';
 import { fmtWhen } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { useSession } from '../lib/session';
 import { WEB_VERSION, markSeen, useVersion } from '../lib/version';
 
@@ -57,7 +58,7 @@ export function WhatsNewPage() {
 /** «О сервере» (admins): the Hub's version, the commit and the time it was built, and the versions of what it
  * depends on — the first place a failure is looked for in (yt-dlp, when YouTube stops). */
 export function AboutPage() {
-  const res = useAsync((s) => api.about(s), [], true, 'admin:about');
+  const res = useHubQuery({ queryKey: qk.system.whatsNew(), queryFn: (s) => api.about(s), keep: 'admin:about' });
   const a = res.data;
   const rows: [string, string | null][] = a ? [
     ['HomeMusic', a.version],
@@ -94,7 +95,7 @@ export function AboutPage() {
 /** What is behind (the worker asks once a day): each with the version it has, the newest and what is at stake;
  * the time of the check, and a check now. Nothing behind — one quiet line. */
 function Updates() {
-  const res = useAsync((s) => api.updates(s), [], true, 'admin:updates');
+  const res = useHubQuery({ queryKey: qk.system.updates(), queryFn: (s) => api.updates(s), keep: 'admin:updates' });
   const [busy, setBusy] = useState(false);
   const u = res.data;
   if (!u) return null;

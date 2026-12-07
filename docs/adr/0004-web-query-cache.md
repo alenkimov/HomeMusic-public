@@ -1,6 +1,6 @@
 # Use TanStack Query for Web server state and cache invalidation
 
-Status — Proposed
+Status — Accepted
 
 ## Context
 

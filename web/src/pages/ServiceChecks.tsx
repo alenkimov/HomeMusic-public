@@ -5,7 +5,8 @@ import { Icon } from '../components/Icon';
 import { ServiceIcon } from '../components/ServiceBadge';
 import { Button, ErrorState, PageHeader, SkeletonRows, cx } from '../components/ui';
 import { fmtWhen } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { attempt } from '../lib/ui';
 
 /** «Проверка сервисов» (admins, from «Меню»): is each outside service the Hub depends on working, and answering as it
@@ -13,7 +14,11 @@ import { attempt } from '../lib/ui';
  * the day did not show it, by the nightly check. The broken and the changed on top, open; the rest closed, a click
  * opens them. Each with its last 14 days. */
 export function ServiceChecksPage() {
-  const res = useAsync((s) => api.serviceChecks(s), [], true, 'admin:checks');
+  const res = useHubQuery({
+    queryKey: qk.system.serviceChecks(),
+    queryFn: (s) => api.serviceChecks(s),
+    keep: 'admin:checks',
+  });
   const d = res.data;
   const [busy, setBusy] = useState(false);
   const running = !!d?.running || busy;

@@ -13,7 +13,9 @@ import { useDesktop } from '../lib/desktop';
 import { SOURCES } from './Import';
 import { useHubConnected, useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, fmtWhen, plural, warningText } from '../lib/format';
-import { useAsync, useInterval } from '../lib/hooks';
+import { useInterval } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link, navigate, useRoute } from '../lib/router';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
@@ -56,8 +58,14 @@ export function DownloadsPage() {
   const route = useRoute();
   const onlyImport = Number(route.query.get('import')) || null;
   const asked = route.query.get('tab');
-  const res = useAsync((s) => api.downloads(undefined, 5000, s, true), []);
-  const overview = useAsync((s) => api.downloadsOverview(s), []);
+  const res = useHubQuery({
+    queryKey: qk.downloads.list(),
+    queryFn: (s) => api.downloads(undefined, 5000, s, true),
+  });
+  const overview = useHubQuery({
+    queryKey: qk.downloads.overview(),
+    queryFn: (s) => api.downloadsOverview(s),
+  });
   const connected = useHubConnected();
   const [tab, setTab] = useState<Tab | null>(TABS.includes(asked as Tab) ? (asked as Tab) : null);
   const [picked, setPicked] = useState<Set<number>>(new Set());

@@ -5,7 +5,8 @@ import { facetColor } from '../../components/charts/palette';
 import { Button, ErrorState, Loading, Notice, Segmented, Sheet, cx } from '../../components/ui';
 import { ServiceText } from '../../components/ServiceBadge';
 import { fmtDec, fmtStamp, mapReasonLabel, outcomeLabel, seedKindLabel } from '../../lib/format';
-import { useAsync } from '../../lib/hooks';
+import { useHubQuery } from '../../lib/query';
+import { qk } from '../../lib/queryKeys';
 import { setQuery, trackLink } from '../../lib/insights';
 import { Link, navigate, useRoute } from '../../lib/router';
 import { MODELS, modelOf } from './Taste';
@@ -33,9 +34,18 @@ export function MapTab({ userId }: { userId: number }) {
   const mix = q.get('mix') ?? undefined;
   const wave = q.get('wave') ?? undefined;
   const layers = layersOf(q);
-  const res = useAsync((s) => insightsApi.map(userId, { model, basis, mix, wave }, s), [userId, model, basis, mix, wave]);
-  const mixes = useAsync((s) => insightsApi.mixes(userId, s), [userId]);
-  const waves = useAsync((s) => insightsApi.waves(userId, { limit: 30 }, s), [userId]);
+  const res = useHubQuery({
+    queryKey: qk.insights.map('points', { userId, model, basis, mix, wave }),
+    queryFn: (s) => insightsApi.map(userId, { model, basis, mix, wave }, s),
+  });
+  const mixes = useHubQuery({
+    queryKey: qk.insights.recs('mixes', userId),
+    queryFn: (s) => insightsApi.mixes(userId, s),
+  });
+  const waves = useHubQuery({
+    queryKey: qk.insights.recs('waves-short', userId),
+    queryFn: (s) => insightsApi.waves(userId, { limit: 30 }, s),
+  });
 
   const toggle = (l: MapLayer) => {
     const next = layers.includes(l) ? layers.filter((x) => x !== l) : [...layers, l];

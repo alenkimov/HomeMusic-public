@@ -4,7 +4,9 @@ import { ArtistFollowButton, ArtistMap, ArtistMapPanel, useArtistMap } from '../
 import { Icon } from '../components/Icon';
 import { ServiceText } from '../components/ServiceBadge';
 import { Cover, Empty, ErrorState, IconButton, PageHeader, SkeletonRows } from '../components/ui';
-import { useAsync, useDebounced } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { isCommittedEnter } from '../lib/keys';
 import { RouteBackground, enc, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
@@ -20,7 +22,11 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
   const [q, setQ] = useState('');
   const dq = useDebounced(q.trim(), 400);
   const choosing = searching || !refId; // whom to start from is being chosen
-  const found = useAsync((s) => api.tasteOnboarding(dq || undefined, s), [dq], can && choosing);
+  const found = useHubQuery({
+    queryKey: qk.forYou.onboarding(dq),
+    queryFn: (s) => api.tasteOnboarding(dq || undefined, s),
+    enabled: can && choosing,
+  });
   const map = useArtistMap(refId, can && !!refId);
   // an artist has one address, whichever of the catalog's records of them the link named
   const own = map.data?.center.ref;

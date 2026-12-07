@@ -3,7 +3,7 @@
 //
 // A visit starts as the address names another page (a query typed in the search is the same page): its steps are ms
 // from then — what the device kept shown (`kept`), the Hub's first answer (`hub`), its last within the first seconds
-// (`settled`) — and the slowest requests asked meanwhile. The pages read through `useAsync` say when data came.
+// (`settled`) — and the slowest requests asked meanwhile. The pages read through `useHubQuery` say when data came.
 import { hubFetch } from './reach';
 import { ROUTE_EVENT } from './router';
 
@@ -20,7 +20,7 @@ function pageOf(hash: string): string {
   return path.split('/').map((part) => (/\d|:|%3A|^[0-9a-f-]{16,}$/i.test(part) ? ':id' : part)).join('/') || '/';
 }
 
-/** What `useAsync` got for the page on screen: the device's copy, or the Hub's answer. */
+/** What `useHubQuery` got for the page on screen: the device's copy, or the Hub's answer. */
 export function pageData(from: 'kept' | 'hub') {
   if (!visit) return;
   const ms = Math.round(performance.now() - visit.at);

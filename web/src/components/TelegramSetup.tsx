@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
-import { useAsync, useInterval } from '../lib/hooks';
-import { closeTelegramSetup, deliverToTelegram, TELEGRAM_LINK_EVENT, useTelegramSetup } from '../lib/telegram';
+import { useInterval } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { invalidateTelegramLink } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
+import { closeTelegramSetup, deliverToTelegram, useTelegramSetup } from '../lib/telegram';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
 import { ServiceBadge } from './ServiceBadge';
@@ -14,10 +17,13 @@ export function TelegramSetup() {
 
 function Connection() {
   const { pending, options } = useTelegramSetup();
-  const setup = useAsync(async (signal) => {
-    const st = await api.telegram(signal);
-    return st.configured && !st.ready ? api.telegramLink(signal) : { ...st, start_url: null };
-  }, []);
+  const setup = useHubQuery({
+    queryKey: qk.system.telegramLink(),
+    queryFn: async (signal) => {
+      const st = await api.telegram(signal);
+      return st.configured && !st.ready ? api.telegramLink(signal) : { ...st, start_url: null };
+    },
+  });
   const st = setup.data;
   const [waiting, setWaiting] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -49,7 +55,7 @@ function Connection() {
       return;
     }
     setup.setData({ ...next, start_url: null });
-    window.dispatchEvent(new Event(TELEGRAM_LINK_EVENT));
+    invalidateTelegramLink();
     toast('Telegram подключён', 'success', undefined, true);
   };
   useInterval(() => void check(), waiting && st?.configured && !st.ready ? 2500 : null);
@@ -58,7 +64,7 @@ function Connection() {
     if (!(await confirmDialog({ title: 'Отключить Telegram?', body: 'Чтобы снова получать треки в личку, потребуется подключить аккаунт заново.', okLabel: 'Отключить', danger: true }))) return;
     const next = await attempt(() => api.telegramDisconnect(), 'Telegram отключён');
     if (next) {
-      window.dispatchEvent(new Event(TELEGRAM_LINK_EVENT));
+      invalidateTelegramLink();
       closeTelegramSetup();
     }
   };

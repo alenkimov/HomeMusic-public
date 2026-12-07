@@ -6,7 +6,8 @@ import { Icon } from '../components/Icon';
 import { Cover, Empty, ErrorState, IconButton, Loading, PageHeader, Segmented, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { plural, tracksWord, yearOf } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { setUnseenReleases } from '../lib/releases';
 import { AlbumRow } from '../components/Album';
 import { ArtistRow } from '../components/Artist';
@@ -39,7 +40,11 @@ function day(iso: string): string {
 }
 
 export function SubscriptionsPage() {
-  const res = useAsync((s) => api.releases(s), [], true, 'releases');
+  const res = useHubQuery({
+    queryKey: qk.library.releases(),
+    queryFn: (s) => api.releases(s),
+    keep: 'releases',
+  });
   useHubEvent('library', (e) => (e as { kind?: string }).kind === 'releases' && res.reload(true));
   const [kind, setKind] = useState<Kind>('all');
   const [only, setOnly] = useState<string | null>(null); // the releases of this artist alone

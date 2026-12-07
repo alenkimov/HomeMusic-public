@@ -6,11 +6,12 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { VersionOut, VersionsOut } from '../api/types';
 import { fmtDuration } from '../lib/format';
-import { useAsync, useWindowEvent } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { invalidateTrackEdited } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { imageUrl } from '../lib/img';
 import { isCommittedEnter } from '../lib/keys';
 import { listen, useListen } from '../lib/listen';
-import { EDITED_EVENT } from '../lib/trackEdit';
 import { attempt, toast } from '../lib/ui';
 import { closeVersions, useVersions, type VersionsOf } from '../lib/versions';
 import { Icon } from './Icon';
@@ -33,11 +34,10 @@ function playVersion(v: VersionOut, ref: string) {
 
 /** The versions linked to the recording playing now. A known id lets the player look them up without registering a catalog track. */
 export function OtherVersions({ trackId, songId }: { trackId?: number | null; songId?: string | null }) {
-  const { data, reload } = useAsync(
-    (signal) => api.versions(trackId != null ? { track_id: trackId } : { nd_song_id: songId ?? undefined }, signal),
-    [trackId, songId],
-  );
-  useWindowEvent(EDITED_EVENT, () => reload(true));
+  const { data } = useHubQuery({
+    queryKey: qk.catalog.versions(`${trackId ?? ''}:${songId ?? ''}`),
+    queryFn: (signal) => api.versions(trackId != null ? { track_id: trackId } : { nd_song_id: songId ?? undefined }, signal),
+  });
 
   const versions = data?.versions.filter((v) => v.track_id !== data.track_id);
   if (!versions?.length) return null;
@@ -83,7 +83,10 @@ export function Versions() {
 }
 
 function Window({ of }: { of: VersionsOf }) {
-  const res = useAsync((s) => api.versions({ track_id: of.library_track_id ?? undefined, ref: of.library_track_id ? undefined : (of.ref ?? undefined), nd_song_id: of.library_track_id || of.ref ? undefined : (of.nd_song_id ?? undefined) }, s), [of.library_track_id, of.ref, of.nd_song_id]);
+  const res = useHubQuery({
+    queryKey: qk.catalog.versions(`win:${of.library_track_id ?? ''}:${of.ref ?? ''}:${of.nd_song_id ?? ''}`),
+    queryFn: (s) => api.versions({ track_id: of.library_track_id ?? undefined, ref: of.library_track_id ? undefined : (of.ref ?? undefined), nd_song_id: of.library_track_id || of.ref ? undefined : (of.nd_song_id ?? undefined) }, s),
+  });
   const [said, setSaid] = useState<VersionsOut | null>(null);
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
@@ -92,17 +95,23 @@ function Window({ of }: { of: VersionsOf }) {
   const d = said ?? res.data;
   const id = d?.track_id;
   const words = q.trim();
-  const found = useAsync((s) => (id && words.length > 1 ? api.versionsFind(id, words, s) : Promise.resolve([] as VersionOut[])), [id, words]);
+  const found = useHubQuery({
+    queryKey: qk.catalog.versions(`find:${id ?? 0}:${words}`),
+    queryFn: (s) => (id && words.length > 1 ? api.versionsFind(id, words, s) : Promise.resolve([] as VersionOut[])),
+  });
   // …and the catalog's songs the same words find: a version need not have a file here
-  const inCatalog = useAsync((s) => (words.length > 1 ? api.searchTracks(words, 0, s) : Promise.resolve(null)), [words]);
+  const inCatalog = useHubQuery({
+    queryKey: qk.search.tracks(words, 0),
+    queryFn: (s) => (words.length > 1 ? api.searchTracks(words, 0, s) : Promise.resolve(null)),
+  });
   const playing = useListen((s) => (s.phase === 'playing' ? s.track?.ref : null));
 
   const close = () => {
-    if (changed) window.dispatchEvent(new Event(EDITED_EVENT));
+    if (changed) invalidateTrackEdited();
     closeVersions();
   };
   useEffect(() => () => {
-    if (changed) window.dispatchEvent(new Event(EDITED_EVENT));
+    if (changed) invalidateTrackEdited();
   }, [changed]);
   const run = async (what: () => Promise<VersionsOut>, done?: string) => {
     setBusy(true);

@@ -21,7 +21,8 @@ import {
   seedKindLabel,
   waveOriginLabel,
 } from '../../lib/format';
-import { useAsync } from '../../lib/hooks';
+import { useHubQuery } from '../../lib/query';
+import { qk } from '../../lib/queryKeys';
 import { periodOf, periodRange } from '../../lib/insights';
 import { navigate, useRoute } from '../../lib/router';
 import { codeShares } from './Listening';
@@ -30,7 +31,10 @@ import { Block, Columns, Line, PeriodPicker, ScrollTable, Swatch, Tile, Tiles, t
 // --- mixes ---------------------------------------------------------------------------------------------------
 
 export function MixesTab({ userId }: { userId: number }) {
-  const res = useAsync((s) => insightsApi.mixes(userId, s), [userId]);
+  const res = useHubQuery({
+    queryKey: qk.insights.recs('mixes', userId),
+    queryFn: (s) => insightsApi.mixes(userId, s),
+  });
   if (res.loading) return <Loading />;
   if (res.error || !res.data) return <ErrorState text={res.error ?? 'Нет данных'} onRetry={() => res.reload()} />;
   if (!res.data.length) return <Empty icon="sparkle" title="Миксов ещё не было" />;
@@ -84,7 +88,10 @@ function PartsBar({ item, max }: { item: MixItem; max: number }) {
 }
 
 export function MixDetailPage({ id }: { id: number }) {
-  const res = useAsync((s) => insightsApi.mix(id, s), [id]);
+  const res = useHubQuery({
+    queryKey: qk.insights.recs('mix', id),
+    queryFn: (s) => insightsApi.mix(id, s),
+  });
   const m = res.data;
   return (
     <div className="pb-6">
@@ -264,7 +271,10 @@ function MixItems({ items, max }: { items: MixItem[]; max: number }) {
 
 export function WavesTab({ userId }: { userId: number }) {
   const p = periodOf(useRoute().query);
-  const res = useAsync((s) => insightsApi.waves(userId, { ...periodRange(p), limit: 100 }, s), [userId, p]);
+  const res = useHubQuery({
+    queryKey: qk.insights.recs('waves', { userId, p }),
+    queryFn: (s) => insightsApi.waves(userId, { ...periodRange(p), limit: 100 }, s),
+  });
   const d = res.data;
   return (
     <>
@@ -323,7 +333,10 @@ function WaveLine({ w }: { w: WaveRow }) {
 }
 
 export function WaveDetailPage({ sid }: { sid: string }) {
-  const res = useAsync((s) => insightsApi.wave(sid, s), [sid]);
+  const res = useHubQuery({
+    queryKey: qk.insights.recs('wave', sid),
+    queryFn: (s) => insightsApi.wave(sid, s),
+  });
   const w = res.data;
   return (
     <div className="pb-6">

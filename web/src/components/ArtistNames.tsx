@@ -2,10 +2,13 @@ import { useState } from 'react';
 import { MainStar } from './MainStar';
 import { api } from '../api/client';
 import type { ArtistCardOut, ArtistFindOut, ArtistOtherIn, ArtistProfileOut } from '../api/types';
-import { forgetSavedPages, useAsync, useDebounced } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
 import { plural, tracksWord } from '../lib/format';
 import { imageUrl } from '../lib/img';
 import { isCommittedEnter } from '../lib/keys';
+import { useHubQuery } from '../lib/query';
+import { forgetSnapshots } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { Link, artistPath } from '../lib/router';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
@@ -17,7 +20,11 @@ import { Button, Sheet, cx } from './ui';
 /** An artist as the Hub knows them — the one name, the other spellings, the other projects — for a page of theirs:
  * by what the catalog calls its own artist (`ref`) or by the name. The page shows `card.name` as its title. */
 export function useArtistCard(name: string | null | undefined, ref?: string | null) {
-  const res = useAsync((s) => (name || ref ? api.artistOf({ name: name ?? undefined, ref: ref ?? undefined }, s) : Promise.resolve(null)), [name, ref], true, `artist-card:${ref ?? name}`);
+  const res = useHubQuery({
+    queryKey: qk.catalog.artistCard(`${ref ?? ''}:${name ?? ''}`),
+    queryFn: (s) => (name || ref ? api.artistOf({ name: name ?? undefined, ref: ref ?? undefined }, s) : Promise.resolve(null)),
+    keep: `artist-card:${ref ?? name}`,
+  });
   const [said, setSaid] = useState<ArtistCardOut | null>(null); // what a change in a window answered
   const reload = () => {
     setSaid(null);
@@ -145,7 +152,7 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
     if (!ok) return;
     await run(async () => {
       const next = await api.artistDetachProfile(card.id, profile.ref);
-      forgetSavedPages([`artist-card:${card.name}`, ...(card.profiles ?? []).flatMap((ref) =>
+      forgetSnapshots([`artist-card:${card.name}`, ...(card.profiles ?? []).flatMap((ref) =>
         [`artist:${ref}`, `artist-card:${ref}`, `discography:${ref}`],
       )]);
       return next;
@@ -291,7 +298,11 @@ function AddField({ card, onMerge, onProject, onName, onNavigate }: {
   const [text, setText] = useState('');
   const typed = text.trim();
   const asked = useDebounced(typed, 200);
-  const picks = useAsync((s) => api.artistFind(asked, s), [asked], asked.length > 1);
+  const picks = useHubQuery({
+    queryKey: qk.catalog.artistFind(asked),
+    queryFn: (s) => api.artistFind(asked, s),
+    enabled: asked.length > 1,
+  });
   const taken = new Set([card.id, ...card.projects.map((p) => p.id)]);
   const found = asked === typed && !picks.loading ? (picks.data ?? []).filter((x) => !taken.has(x.id)) : [];
   const known = card.names.some((n) => n.name.toLocaleLowerCase() === typed.toLocaleLowerCase());
@@ -352,7 +363,11 @@ function artistTrackCount(artist: ArtistFindOut): string {
 
 function LinkedProfiles({ card, onDetach }: { card: ArtistCardOut; onDetach: (profile: ArtistProfileOut) => void }) {
   const refs = card.profiles ?? [];
-  const res = useAsync((signal) => api.artistProfiles(card.id, signal), [card.id, refs.join(',')], refs.length > 0);
+  const res = useHubQuery({
+    queryKey: qk.catalog.artistProfiles(card.id, refs.join(',')),
+    queryFn: (signal) => api.artistProfiles(card.id, signal),
+    enabled: refs.length > 0,
+  });
   const profiles = (res.data ?? []).filter((p) => refs.includes(p.ref));
   return (
     <>

@@ -5,7 +5,9 @@ import { ArtistMap, ArtistMapPanel, ArtistsViewSwitch, useArtistMap, useArtistsV
 import { Icon } from '../components/Icon';
 import { ArtistCard } from '../components/Artist';
 import { Button, ErrorState, PageHeader, SkeletonRows } from '../components/ui';
-import { useAsync, useDebounced } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { isCommittedEnter } from '../lib/keys';
 import { navigate, useRoute } from '../lib/router';
 import { tastePicked } from '../lib/taste';
@@ -64,7 +66,10 @@ export function TastePage() {
   const [center, setCenter] = useState<{ ref: string; name: string } | null>(null);
   const [q, setQ] = useState('');
   const dq = useDebounced(q.trim(), 400);
-  const res = useAsync((s) => api.tasteOnboarding(dq || undefined, s), [dq]);
+  const res = useHubQuery({
+    queryKey: qk.forYou.onboarding(dq),
+    queryFn: (s) => api.tasteOnboarding(dq || undefined, s),
+  });
   const [picked, setPicked] = useState<Map<string, string>>(new Map());
   const [alike, setAlike] = useState<Alike[]>([]);
   const [busy, setBusy] = useState(false);

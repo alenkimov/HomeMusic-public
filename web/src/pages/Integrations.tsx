@@ -5,7 +5,8 @@ import { Icon } from '../components/Icon';
 import { ServiceBadge, ServiceIcon, serviceName } from '../components/ServiceBadge';
 import { Button, ErrorState, Field, IconButton, Notice, PageHeader, Sheet, SkeletonRows, cx } from '../components/ui';
 import { parseTime } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { useSession } from '../lib/session';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
@@ -103,7 +104,10 @@ function ShareScope({ shared, onChange }: { shared: boolean; onChange: (next: bo
 }
 
 export function IntegrationsPage() {
-  const response = useAsync(api.integrations, []);
+  const response = useHubQuery({
+    queryKey: qk.system.integrations(),
+    queryFn: (signal) => api.integrations(signal),
+  });
   const { me, refresh } = useSession();
   const [panel, setPanel] = useState<IntegrationProvider | 'picker' | null>(null);
   const [selected, setSelected] = useState<IntegrationConnection | null>(null);
@@ -117,7 +121,11 @@ export function IntegrationsPage() {
   const [playlist, setPlaylist] = useState('');
   const [checked, setChecked] = useState<string>();
   const { reload } = response;
-  const brainz = useAsync((signal) => panel === 'listenbrainz' ? api.listenbrainz(signal) : Promise.resolve(null), [panel]);
+  const brainz = useHubQuery({
+    queryKey: qk.system.listenBrainz(),
+    queryFn: (signal) => api.listenbrainz(signal),
+    enabled: panel === 'listenbrainz',
+  });
   const accounts = response.data?.connections ?? [];
 
   function open(next: IntegrationProvider | 'picker' | null, row: IntegrationConnection | null = null) {

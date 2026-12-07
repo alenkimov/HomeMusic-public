@@ -5,13 +5,17 @@ import { TrackTable } from '../components/TrackTable';
 import { PlaylistHero } from '../components/Playlist';
 import { Button, ErrorState, Loading, PageHeader } from '../components/ui';
 import { tracksWord } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { navigate } from '../lib/router';
 import { attempt } from '../lib/ui';
 import { VirtualRows } from '../components/VirtualRows';
 
 export function SpotifyPlaylistPage({ id, query }: { id: string; query: string | null }) {
-  const res = useAsync((signal) => api.spotifyPlaylist(id, signal), [id]);
+  const res = useHubQuery({
+    queryKey: qk.catalog.spotifyPlaylist(id),
+    queryFn: (signal) => api.spotifyPlaylist(id, signal),
+  });
   const [busy, setBusy] = useState(false);
   const back = withQuery('/search', { q: query || undefined, tab: query ? 'playlists' : undefined });
   const data = res.data;

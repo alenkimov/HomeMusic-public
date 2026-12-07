@@ -27,7 +27,9 @@ import { openAlbumArtwork } from '../lib/coverPicker';
 import { useHubEvent } from '../lib/events';
 import { needsTrackFile, withRecordingAvailability } from '../lib/findFile';
 import { useListSort } from '../lib/listSort';
-import { useAsync, useRememberScrollX, useCoalesced } from '../lib/hooks';
+import { useRememberScrollX, useCoalesced } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
 import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
 import { attempt, confirmDialog } from '../lib/ui';
@@ -137,8 +139,11 @@ const NO_SONGS: NdSongOut[] = [];
 export function LikedPage({ artistId }: { artistId?: number }) {
   const { me } = useSession();
   const scoped = artistId !== undefined;
-  const res = useAsync<LikedArtistOut | NdLikedOut>((s) => scoped ? api.artistLiked(artistId, s) : api.ndLiked(s),
-    [artistId], true, scoped ? `liked:artist:${artistId}` : 'liked');
+  const res = useHubQuery<LikedArtistOut | NdLikedOut>({
+    queryKey: qk.library.liked(artistId),
+    queryFn: (s) => (scoped ? api.artistLiked(artistId, s) : api.ndLiked(s)),
+    keep: scoped ? `liked:artist:${artistId}` : 'liked',
+  });
   useSmartPage('liked', null);
   // what only changes cards comes as their own event (`lib/cards.ts`): the list is not read again for it
   // a transfer sends an event per track: the list of thousands is read again once for a burst of them
@@ -156,15 +161,11 @@ export function LikedPage({ artistId }: { artistId?: number }) {
     return songs === prev.songs ? prev : { ...prev, songs };
   }));
   const { reload } = res;
-  useHubEvent('reconnect', () => reload(true));
   useEffect(() => {
     const wake = () => { if (document.visibilityState === 'visible') reload(true); };
-    const changed = () => reload(true);
     document.addEventListener('visibilitychange', wake);
-    window.addEventListener('hm:hub-favorite', changed);
     return () => {
       document.removeEventListener('visibilitychange', wake);
-      window.removeEventListener('hm:hub-favorite', changed);
     };
   }, [reload]);
   const songs = res.data?.songs ?? NO_SONGS;
@@ -216,10 +217,14 @@ export function SelectionPage({ id }: { id: string }) {
   const route = useRoute();
   const tags = useTags();
   const unsaved = id === 'library';
-  const sel = useAsync(async (s) => (unsaved ? null : ((await api.tagSelections(s)).find((x) => String(x.id) === id) ?? null)), [id]);
+  const sel = useHubQuery({
+    queryKey: qk.library.selection(id),
+    queryFn: async (s) => (unsaved ? null : ((await api.tagSelections(s)).find((x) => String(x.id) === id) ?? null)),
+  });
   const scope = unsaved ? 'library' : sel.data?.scope;
-  const src = useAsync(
-    async (s) => {
+  const src = useHubQuery({
+    queryKey: qk.library.selectionScope(scope ?? ''),
+    queryFn: async (s) => {
       if (!scope) return null;
       if (scope === 'liked') return { title: 'Любимое', tracks: (await api.ndLiked(s)).songs };
       if (scope.startsWith('playlist:')) {
@@ -228,8 +233,8 @@ export function SelectionPage({ id }: { id: string }) {
       }
       return { title: 'Вся библиотека', tracks: await api.ndSongs(s) };
     },
-    [scope],
-  );
+    enabled: !!scope,
+  });
   useHubEvent('recording', (event) => src.setData((prev) => {
     if (!prev) return prev;
     const tracks = withRecordingAvailability(prev.tracks, event);
@@ -302,7 +307,11 @@ export function SelectionPage({ id }: { id: string }) {
 }
 
 export function PlaylistPage({ id }: { id: string }) {
-  const res = useAsync((s) => api.playlist(id, s), [id], true, `playlist:${id}`);
+  const res = useHubQuery({
+    queryKey: qk.library.playlist(id),
+    queryFn: (s) => api.playlist(id, s),
+    keep: `playlist:${id}`,
+  });
   const p = res.data;
   useSmartPage(`playlist:${id}`, p?.name ?? null);
   // the playlist is the Hub's: every track stands in its place, whether the library has its file yet or not
@@ -371,7 +380,11 @@ export function PlaylistPage({ id }: { id: string }) {
 }
 
 export function ArtistsPage() {
-  const res = useAsync((s) => api.ndArtists(s), [], true, 'nd-artists');
+  const res = useHubQuery({
+    queryKey: qk.library.ndArtists(),
+    queryFn: (s) => api.ndArtists(s),
+    keep: 'nd-artists',
+  });
   const [q, setQ] = useState('');
   const shown = useMemo(() => {
     const needle = q.trim().toLocaleLowerCase('ru');
@@ -432,7 +445,11 @@ const albumsWord = (n: number) => {
  * name of its own) has the same page drawn of the library: the round picture, «Подписаться», the wave, their tracks
  * the library has and their albums in a row. */
 export function NdArtistPage({ id }: { id: string }) {
-  const res = useAsync((s) => api.ndArtist(id, s), [id], true, `nd-artist:${id}`);
+  const res = useHubQuery({
+    queryKey: qk.library.ndArtist(id),
+    queryFn: (s) => api.ndArtist(id, s),
+    keep: `nd-artist:${id}`,
+  });
   const { starting } = useWave();
   const d = res.data;
   const target = { targetType: 'artist' as const, ndId: id, data: { name: d?.artist.name ?? '' } };
@@ -545,7 +562,11 @@ export function NdArtistPage({ id }: { id: string }) {
 }
 
 export function NdAlbumPage({ id }: { id: string }) {
-  const res = useAsync((s) => api.ndAlbum(id, s), [id], true, `nd-album:${id}`);
+  const res = useHubQuery({
+    queryKey: qk.library.ndAlbum(id),
+    queryFn: (s) => api.ndAlbum(id, s),
+    keep: `nd-album:${id}`,
+  });
   useCanonicalPath(`/lib/album/${enc(id)}`, res.data?.release_id ? `/album/${res.data.release_id}` : undefined);
   if (res.loading) return (<><PageHeader hero title="Альбом" back="/library" /><HeroSkeleton /></>);
   if (!res.data) return (<><PageHeader hero title="Альбом" back="/library" /><ErrorState text={res.error ?? 'Альбом не найден'} onRetry={() => res.reload()} /></>);
@@ -589,7 +610,10 @@ export function NdAlbumPage({ id }: { id: string }) {
 /** «Все альбомы» of the library, by name, a page at a time. */
 export function NdAlbumsPage() {
   const [pages, setPages] = useState<NdAlbumOut[][]>([]);
-  const first = useAsync((s) => api.ndAlbums('alphabeticalByName', 0, 60, s), []);
+  const first = useHubQuery({
+    queryKey: qk.library.ndAlbums(),
+    queryFn: (s) => api.ndAlbums('alphabeticalByName', 0, 60, s),
+  });
   const [busy, setBusy] = useState(false);
   const all = [...(first.data ?? []), ...pages.flat()];
   const done = (first.data?.length ?? 0) < 60 || (pages.length > 0 && pages[pages.length - 1].length < 60);

@@ -6,7 +6,8 @@ import { ShareBar } from '../../components/charts/ShareBar';
 import { ErrorState, Loading, Notice } from '../../components/ui';
 import { ServiceText } from '../../components/ServiceBadge';
 import { fmtDay, fmtListened, fmtNum, fmtPct, fmtStamp, fmtWhen, plural, seedKindLabel, sourceLabel, waveOriginLabel } from '../../lib/format';
-import { useAsync } from '../../lib/hooks';
+import { useHubQuery } from '../../lib/query';
+import { qk } from '../../lib/queryKeys';
 import { periodOf, periodRange, trackLink } from '../../lib/insights';
 import { navigate, useRoute } from '../../lib/router';
 import { Block, Columns, Line, PeriodPicker, ScrollTable, ShowAll, Tile, Tiles, trackName } from './common';
@@ -23,7 +24,10 @@ const codeLine = (map: Record<string, number>, label: (code: string) => string) 
 
 export function ListeningTab({ userId }: { userId: number }) {
   const p = periodOf(useRoute().query);
-  const res = useAsync((s) => insightsApi.listening(userId, periodRange(p), s), [userId, p]);
+  const res = useHubQuery({
+    queryKey: qk.insights.listening({ userId, p }),
+    queryFn: (s) => insightsApi.listening(userId, periodRange(p), s),
+  });
   return (
     <>
       <PeriodPicker />

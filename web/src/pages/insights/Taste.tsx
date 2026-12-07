@@ -4,7 +4,9 @@ import { DivergingBar } from '../../components/charts/Weight';
 import { facetColor } from '../../components/charts/palette';
 import { Button, ErrorState, Loading, Notice, Segmented } from '../../components/ui';
 import { embedderLabel, fmtDec, fmtNum, fmtStamp, plural } from '../../lib/format';
-import { useAsync, useDebounced } from '../../lib/hooks';
+import { useDebounced } from '../../lib/hooks';
+import { useHubQuery } from '../../lib/query';
+import { qk } from '../../lib/queryKeys';
 import { setQuery, trackLink } from '../../lib/insights';
 import { attempt } from '../../lib/ui';
 import { navigate, useRoute } from '../../lib/router';
@@ -46,7 +48,10 @@ export function facetRanks(facets: Array<{ id: string }> | null | undefined): Ma
 export function TasteTab({ userId }: { userId: number }) {
   const q = useRoute().query;
   const model = modelOf(q);
-  const res = useAsync((s) => insightsApi.taste(userId, model, s), [userId, model]);
+  const res = useHubQuery({
+    queryKey: qk.insights.taste(userId, 'summary', model),
+    queryFn: (s) => insightsApi.taste(userId, model, s),
+  });
   return (
     <>
       <div className="flex items-center gap-2 px-4 pb-2">
@@ -163,7 +168,10 @@ function Tracks({ userId, model, ranks }: { userId: number; model: TasteModel; r
   const [more, setMore] = useState<TasteTrackRow[]>([]);
   const [busy, setBusy] = useState(false);
   const params = { model, filter, sort, q: needle || undefined, limit: PAGE };
-  const res = useAsync((s) => insightsApi.tracks(userId, params, s), [userId, model, filter, sort, needle]);
+  const res = useHubQuery({
+    queryKey: qk.insights.taste(userId, 'tracks', { model, filter, sort, needle }),
+    queryFn: (s) => insightsApi.tracks(userId, params, s),
+  });
   const [moreFor, setMoreFor] = useState(res.data);
   if (moreFor !== res.data) {
     setMoreFor(res.data);

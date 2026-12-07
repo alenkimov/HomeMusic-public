@@ -8,7 +8,8 @@ import { ServiceIcon } from '../components/ServiceBadge';
 import { TrackTitle } from '../components/TrackTitle';
 import { Button, Empty, ErrorState, IconButton, Loading, PageHeader, SectionTitle } from '../components/ui';
 import { fmtWhen, providerLabel } from '../lib/format';
-import { useAsync } from '../lib/hooks';
+import { useHubQuery } from '../lib/query';
+import { qk } from '../lib/queryKeys';
 import { Link } from '../lib/router';
 import { attempt } from '../lib/ui';
 import { Journal } from './DownloadDetail';
@@ -18,7 +19,7 @@ import { Journal } from './DownloadDetail';
  * main one, which went to the trash folder and can still be brought back from there. Opened from the file's own
  * words: the column «Файл» of a table, the file's row of the player. «Назад» goes where one came from. */
 export function FileJournalPage({ id }: { id: number }) {
-  const res = useAsync((s) => api.trackFiles(id, s), [id]);
+  const res = useHubQuery({ queryKey: qk.library.fileJournal(id), queryFn: (s) => api.trackFiles(id, s) });
   const [data, setData] = useState<TrackFilesOut | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const d = data?.track_id === id ? data : res.data;
@@ -103,7 +104,10 @@ function FileCard({ trackId, file, busy, onMain, onTrash }: { trackId: number; f
 }
 
 function Steps({ trackId, fileId }: { trackId: number; fileId: number }) {
-  const res = useAsync((s) => api.fileSteps(trackId, fileId, s), [trackId, fileId]);
+  const res = useHubQuery({
+    queryKey: qk.library.fileSteps(trackId, fileId),
+    queryFn: (s) => api.fileSteps(trackId, fileId, s),
+  });
   if (res.loading) return <Loading />;
   if (!res.data) return <ErrorState text={res.error ?? 'Журнала загрузки нет'} onRetry={() => res.reload()} />;
   return (

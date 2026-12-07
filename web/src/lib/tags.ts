@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api, apiSessionSignal } from '../api/client';
 import type { Schemas } from '../api/types';
+import { invalidateSelections } from './queryClient';
 
 /** Tags of the library's tracks (hub `app/tags.py`): «Язык» and «Жанр» the Hub sets by itself, «Теги» are the
  * user's own. The whole of it — the tags and which song has which — is loaded once and kept here, so a list filters
@@ -191,8 +192,7 @@ export const closeTagsSheet = () => setSheet(null);
  * anew every time it is opened, so a track tagged a minute ago is already in it. */
 export type TagSelection = Schemas['SelectionOut'];
 
-export const SELECTIONS_EVENT = 'hm:selections-changed';
-export const selectionsChanged = () => window.dispatchEvent(new Event(SELECTIONS_EVENT));
+export const selectionsChanged = () => invalidateSelections();
 
 /** A filter from the query of an address (`/selection/library?yes=3,untagged&no=7`). */
 export function filterOfQuery(q: URLSearchParams): TagFilter {
