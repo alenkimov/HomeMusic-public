@@ -4,7 +4,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
-from app.api import search
+from app import search
 from app.catalog import artist_page, profiles, registry, release_editions, release_matches, release_records
 from app.catalog.models import ArtistPage, CatalogArtist, SearchResults
 from app.db import session_scope
@@ -79,7 +79,7 @@ async def test_search_then_open_artist_and_keep_its_address_without_deezer(env, 
     monkeypatch.setattr(artist_page, "spotify_profile", no_new_spotify)
     async with session_scope() as s:
         before = await s.scalar(select(func.count(Artist.id)))
-        found, _, _ = await search._catalog_matches(s, [SearchResults(artists=[dz])], 1, dz.name, complete=True)
+        found, _, _ = await search.catalog_matches(s, [SearchResults(artists=[dz])], 1, dz.name, complete=True)
         assert found[0].hub_artist_id is None
         assert await s.scalar(select(func.count(Artist.id))) == before
     client = env["client"]
@@ -122,7 +122,7 @@ async def test_releases_keep_addresses_after_confirmation_and_catalog_shutdown(e
     monkeypatch.setattr(release_matches, "cover_of", cover)
     monkeypatch.setattr(svc, "yandex", object())
     async with session_scope() as s:
-        _, out, _ = await search._catalog_matches(s, [SearchResults(albums=[dz])], 1, dz.title, complete=True)
+        _, out, _ = await search.catalog_matches(s, [SearchResults(albums=[dz])], 1, dz.title, complete=True)
         assert out[0].release_id is None
         assert not await s.scalar(select(func.count(CatalogRelease.id)))
 
@@ -192,7 +192,7 @@ async def test_manual_catalog_editions_keep_sources_and_distinct_recordings(env,
         "https://music.yandex.ru/album/deluxe",
     }
     async with session_scope() as s:
-        _, cards, _ = await search._catalog_matches(s, [SearchResults(albums=[head, sped, deluxe])], 1, "Single", complete=False)
+        _, cards, _ = await search.catalog_matches(s, [SearchResults(albums=[head, sped, deluxe])], 1, "Single", complete=False)
         assert [(a.release_id, a.title) for a in cards] == [(primary_id, head.title)]
         from app.library.importer import get_or_create_album
         from app.library.layout import lock_library

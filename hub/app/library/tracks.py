@@ -18,6 +18,7 @@ from app.catalog.identity import recording_evidence
 from app.catalog.models import CATALOGS, numeric_id
 from app.db import session_scope
 from app.library import artists
+from app.library.schemas import LibTrackOut
 from app.lyrics import archive
 from app.matching.normalize import fingerprint
 from app.models.downloads import DownloadItem
@@ -86,6 +87,17 @@ async def by_name(s: AsyncSession, *, artist: str, title: str, album: str | None
     await s.refresh(track)
     await artists.credit_track(s, track, credited=credited)
     return track
+
+
+def track_out(t: Track, f: TrackFile | None) -> LibTrackOut:
+    """A track of the library with what its file is (`f`: the file that plays it)."""
+    return LibTrackOut(
+        id=t.id, nd_song_id=t.nd_song_id, album_id=t.album_id, artist=t.artist, title=t.title, album=t.album,
+        album_artist=t.album_artist, track_no=t.track_no, disc_no=t.disc_no, year=t.year, duration_s=t.duration_s,
+        bitrate_kbps=f.bitrate_kbps if f else None, codec=f.codec if f else None, explicit=t.explicit,
+        source=f.source if f else None, locked=bool(f and f.locked), warnings=(f.warnings if f else None) or [],
+        path=f.path if f else "",
+    )
 
 
 async def by_songs(s: AsyncSession, nd_song_ids: list[str]) -> dict[str, Track]:

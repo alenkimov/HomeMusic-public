@@ -62,7 +62,7 @@ async def db(hub_env):
 
 
 async def test_search_groups_confirmed_yandex_matches_and_keeps_distinct_hits(db):
-    from app.api.search import _catalog_matches
+    from app.search import catalog_matches
 
     dz = SearchResults(
         artists=[CatalogArtist(ref="dz:9", source="dz", id="9", name="Король и Шут")],
@@ -77,7 +77,7 @@ async def test_search_groups_confirmed_yandex_matches_and_keeps_distinct_hits(db
     )
 
     async with session_scope() as s:
-        artists, _, tracks = await _catalog_matches(s, [dz, more], 1, "Король и Шут", complete=True)
+        artists, _, tracks = await catalog_matches(s, [dz, more], 1, "Король и Шут", complete=True)
 
     assert [(t.ref, t.found_in) for t in tracks] == [
         ("dz:1", ["deezer", "yandex"]), ("ym:6", ["yandex"]), ("ym:8", ["yandex"]),

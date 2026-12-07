@@ -9,6 +9,30 @@ from app.catalog.schemas import ArtistSourceOut, TrackOut
 from app.schema import Schema
 
 
+class LibTrackOut(Schema):
+    id: int
+    nd_song_id: str | None
+    album_id: int | None
+    artist: str
+    title: str
+    album: str | None
+    album_artist: str | None
+    track_no: int | None
+    disc_no: int | None
+    year: int | None
+    duration_s: int | None
+    bitrate_kbps: int | None
+    codec: str | None
+    explicit: bool | None
+    source: str | None
+    locked: bool
+    warnings: list[str] = []
+    path: str
+    # a search found it by these — its other names, its artists' other spellings — not by what the row shows
+    found_by: list[str] = []
+    versions: int = 0  # how many recordings the song it is has here (0: it is nobody's version)
+
+
 class NdSongOut(TrackOut):
     """A Navidrome song as a catalog-like track: `ref` "dz:…" when the Hub knows its Deezer record, else
     "nd:<song>". In /nd/liked, catalog-only favorites may be unowned without an ND id."""

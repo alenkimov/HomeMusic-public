@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.api import search
+from app import search
 from app.catalog import profiles
 from app.catalog.models import CatalogArtist, SearchResults
 from app.db import session_scope
@@ -36,7 +36,7 @@ async def test_empty_and_hidden_profiles_go_apart_and_the_very_name_comes_first(
 
     async def found(complete: bool = True):
         async with session_scope() as s:
-            out, _, _ = await search._catalog_matches(s, [spotify, deezer], 1, "bones", complete=complete)
+            out, _, _ = await search.catalog_matches(s, [spotify, deezer], 1, "bones", complete=complete)
             await s.commit()
         return [(a.ref, a.hidden) for a in out]
 
@@ -67,7 +67,7 @@ async def test_the_profiles_called_as_asked_are_looked_at_first(env, monkeypatch
     spotify = SearchResults(artists=[artist("sp:a", "Boney M."), artist("sp:b", "BONESAW")])
     yandex = SearchResults(artists=[artist("ym:1", "Bones"), artist("ym:2", "BONES")])
     async with session_scope() as s:
-        await search._catalog_matches(s, [spotify, yandex], 1, "bones", complete=True)
+        await search.catalog_matches(s, [spotify, yandex], 1, "bones", complete=True)
     assert sorted(looked) == ["ym:1", "ym:2"]
 
 

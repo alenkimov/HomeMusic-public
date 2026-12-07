@@ -25,7 +25,6 @@ from app.api.schemas.library import (
     AlbumRenameIn,
     ArtistShownOut,
     LibAlbumOut,
-    LibTrackOut,
 )
 from app.auth import current_user
 from app.catalog import registry
@@ -41,22 +40,12 @@ from app.library.files import mains
 from app.library.importer import album_reldir, get_or_create_album, has_cover
 from app.library.layout import library_abs, lock_library
 from app.library.schemas import SplitAlbumsOut
+from app.library.tracks import track_out
 from app.models.accounts import User
-from app.models.library import Album, Track, TrackFile
+from app.models.library import Album, Track
 from app.schema import Schema
 
 router = APIRouter(tags=["library"])
-
-
-def track_out(t: Track, f: TrackFile | None) -> LibTrackOut:
-    """A track of the library with what its file is (`f`: the file that plays it)."""
-    return LibTrackOut(
-        id=t.id, nd_song_id=t.nd_song_id, album_id=t.album_id, artist=t.artist, title=t.title, album=t.album,
-        album_artist=t.album_artist, track_no=t.track_no, disc_no=t.disc_no, year=t.year, duration_s=t.duration_s,
-        bitrate_kbps=f.bitrate_kbps if f else None, codec=f.codec if f else None, explicit=t.explicit,
-        source=f.source if f else None, locked=bool(f and f.locked), warnings=(f.warnings if f else None) or [],
-        path=f.path if f else "",
-    )
 
 
 async def album_out(s: AsyncSession, a: Album, user: User, *, with_tracks: bool = False) -> LibAlbumOut:

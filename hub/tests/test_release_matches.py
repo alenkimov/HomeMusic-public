@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from app.api import search
+from app import search
 from app.catalog import artist_page, merged_records, release_matches, release_records
 from app.catalog.models import CatalogAlbum, CatalogTrack, SearchResults
 from app.db import dispose, session_scope
@@ -198,7 +198,7 @@ async def test_localized_release_and_track_names_survive_catalog_results(db, mon
         hits = await song_search.found(s, deezer.tracks[0].title, among=[local_id])
         assert [row.id for row, _ in hits] == [local_id]
         for title in (deezer.title, spotify.title):
-            _, albums, tracks = await search._catalog_matches(s, [], 1, title, complete=True)
+            _, albums, tracks = await search.catalog_matches(s, [], 1, title, complete=True)
             assert [(a.ref, a.found_in, a.library_album_id) for a in albums] == [(spotify.ref, ["spotify", "deezer"], album_id)]
             assert [(t.ref, t.library_track_id) for t in tracks] == [(spotify.tracks[0].ref, local_id)]
 
@@ -258,7 +258,7 @@ async def test_distinct_editions_and_conflicting_recording_codes(db, monkeypatch
         for other in others:
             groups = await release_matches.discover(s, [original, other], unexpected_cover)
             assert groups == {}
-        _, albums, _ = await search._catalog_matches(
+        _, albums, _ = await search.catalog_matches(
             s, [SearchResults(albums=[original, *others[:2], others[-1]])], 1, "Rejected Diva", complete=True,
         )
         assert {a.ref for a in albums} == {original.ref, others[0].ref, others[1].ref, others[-1].ref}
