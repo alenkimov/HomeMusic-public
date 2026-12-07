@@ -20,20 +20,25 @@ from typing import Any
 
 from app.library.credits import split_artists
 
-_GUEST = r"(?:feat\.?|ft\.?|featuring)"
-_PROD = r"(?:prod\.?(?:\s+by)?|produced\s+by|прод\.?)"
-# in brackets, anywhere in the name: «(feat. X)», «[prod. by Y]» — and one a catalog left unclosed at the end of the
-# name: «Тает (feat. Джэйн Вернись»
-_IN_BRACKETS = re.compile(rf"\s*[\(\[]\s*(?:(?P<g>{_GUEST})|(?P<p>{_PROD}))\s+(?P<names>[^\(\)\[\]]+?)\s*(?:[\)\]]|$)",
+# With a dot (`feat.`, `ft.`, `prod.`, `прод.`) no space is needed before the name (`feat.TaSk`);
+# without a dot (`feat`, `ft`, `featuring`, `prod by`, `produced by`, `прод`) a space is required.
+_GUEST_SEP = r"(?:(?:feat|ft)\.\s*|(?:featuring|feat|ft)\s+)"
+_PROD_SEP = r"(?:prod\.\s+by\s+|(?:prod|прод)\.\s*|(?:prod(?:\s+by)?|produced\s+by|прод)\s+)"
+_BARE_GUEST_SEP = r"(?:(?:feat|ft)\.\s*|(?:featuring|feat)\s+)"
+_BARE_PROD_SEP = r"(?:prod\.\s+by\s+|(?:prod|прод)\.\s*|(?:prod\s+by|produced\s+by)\s+)"
+# in brackets, anywhere in the name: «(feat. X)», «(feat.X)», «[prod. by Y]» — and one a catalog left unclosed at the
+# end of the name: «Тает (feat. Джэйн Вернись»
+_IN_BRACKETS = re.compile(rf"\s*[\(\[]\s*(?:(?P<g>{_GUEST_SEP})|(?P<p>{_PROD_SEP}))(?P<names>[^\(\)\[\]]+?)\s*(?:[\)\]]|$)",
                           re.IGNORECASE)
 # after what a bracket says of the recording, behind a semicolon: «(Remix; feat. X)» — the bracket stays, «(Remix)»
-_AFTER_SEMICOLON = re.compile(rf"\s*;\s*(?:(?P<g>{_GUEST})|(?P<p>{_PROD}))\s+(?P<names>[^\(\)\[\]]+?)\s*(?=[\)\]])",
+_AFTER_SEMICOLON = re.compile(rf"\s*;\s*(?:(?P<g>{_GUEST_SEP})|(?P<p>{_PROD_SEP}))(?P<names>[^\(\)\[\]]+?)\s*(?=[\)\]])",
                               re.IGNORECASE)
-# bare, after the name and before any bracket or a dash between spaces: «Song feat. X», «Song - prod. by Y (Remix)»,
-# «Kagaminext feat. 鏡音リン ―10th ANNIVERSARY BEST―» (what follows the dash is the name's again). Bare, «ft» and
-# «prod» need their dot (or «by»): without it they may be words of the name
+# bare, after the name and before any bracket or a dash between spaces: «Song feat. X», «Song feat.X»,
+# «Song - prod. by Y (Remix)», «Kagaminext feat. 鏡音リン ―10th ANNIVERSARY BEST―» (what follows the dash is the
+# name's again). Bare, «ft» and «prod» need their dot (or «by»): without it they may be words of the name
 _BARE = re.compile(
-    r"\s+(?:[-–—]\s*)?(?:(?P<g>feat\.?|ft\.|featuring)|(?P<p>prod\.(?:\s+by)?|prod\s+by|produced\s+by|прод\.))\s+(?P<names>[^()\[\]―]+?)(?=\s*[\(\[―]|\s+[-–—]\s|\s+(?:[-–—]\s*)?(?:feat\.?|ft\.|featuring|prod\.|prod\s+by|produced\s+by|прод\.)\s|\s*$)",
+    rf"\s+(?:[-–—]\s*)?(?:(?P<g>{_BARE_GUEST_SEP})|(?P<p>{_BARE_PROD_SEP}))(?P<names>[^()\[\]―]+?)"
+    rf"(?=\s*[\(\[―]|\s+[-–—]\s|\s+(?:[-–—]\s*)?(?:{_BARE_GUEST_SEP}|{_BARE_PROD_SEP})|\s*$)",
     re.IGNORECASE)
 
 

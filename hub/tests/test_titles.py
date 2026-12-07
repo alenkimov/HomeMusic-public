@@ -39,6 +39,13 @@ from tests.test_flow import src_mp3 as src_mp3  # its file
     ("NIÑA", "NIÑA", [], []),  # Spanish, not garbled
     ("MONTAGEM MISSÃO", "MONTAGEM MISSÃO", [], []),
     ("Yeah! (Made Popular By Usher ft. Lil Jon) [Vocal Version]", "Yeah! (Made Popular By Usher ft. Lil Jon) [Vocal Version]", [], []),
+    ("Chu♡Chu♡Chu(feat.TaSk)", "Chu♡Chu♡Chu", ["TaSk"], []),
+    ("Если ты меня не любишь (feat.Molly)", "Если ты меня не любишь", ["Molly"], []),
+    ("DUNE feat.Hatsune Miku", "DUNE", ["Hatsune Miku"], []),
+    ("ルカルカ★ナイトフィーバー feat.実谷なな(カバー)", "ルカルカ★ナイトフィーバー(カバー)", ["実谷なな"], []),
+    ("Song (Remix; feat.A) [prod.X]", "Song (Remix)", ["A"], ["X"]),
+    ("Трек feat.A prod.X", "Трек", ["A"], ["X"]),
+    ("Song (Product)", "Song (Product)", [], []),
 ])
 def test_a_name_is_cleaned_of_its_credits(raw, name, guests, producers):
     from app.library import titles
