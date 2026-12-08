@@ -1,10 +1,12 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { AlbumOut, ArtistPageOut, TrackOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader } from '../components/catalog';
 import { TrackTable, useTrackTable } from '../components/TrackTable';
 import { Icon } from '../components/Icon';
 import { CatalogSourceMarks } from '../components/CatalogSourceMarks';
+import { serviceName } from '../components/ServiceBadge';
+import { partitionNamesakeClutter } from '../lib/namesakeClutter';
 import { ListBar } from '../components/ListBar';
 import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistServiceButtons } from '../components/ArtistSources';
@@ -272,7 +274,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
         </section>
       )}
 
-      {releases.length > 0 && <Discography artistRef={String(artist.hub_artist_id ?? artist.ref)} releases={releases} />}
+      {releases.length > 0 && <Discography artistRef={String(artist.hub_artist_id ?? artist.ref)} artistName={shownName} releases={releases} />}
 
       {/* a name the catalogs know and no music of: said, not left as an empty page */}
       {!hidden && top.length === 0 && releases.length === 0 && (
@@ -464,18 +466,22 @@ function Alike({ artistRef }: { artistRef: string }) {
 }
 
 /** «Дискография»: the releases in a row that scrolls sideways, newest first, by kind; the heading opens the page
- * of all of them with their tracks. */
-function Discography({ artistRef, releases }: { artistRef: string; releases: AlbumOut[] }) {
+ * of all of them with their tracks. Single-catalog namesake clutter (e.g. bloated Deezer profile) folds under a toggle. */
+function Discography({ artistRef, artistName, releases }: { artistRef: string; artistName: string; releases: AlbumOut[] }) {
   const [kind, setKind] = useState<Kind>('all');
+  const [showSuspect, setShowSuspect] = useState(false);
+  const { main, suspect, noisyServices } = useMemo(() => partitionNamesakeClutter(releases, artistName), [releases, artistName]);
+  const pool = showSuspect ? releases : main;
   const row = useRememberScrollX(`artist:${artistRef}:${kind}`);
-  const kinds = KINDS.filter((k) => k.value === 'all' || releases.some((a) => kindOf(a) === k.value));
-  const shown = releases.filter((a) => kind === 'all' || kindOf(a) === kind);
+  const kinds = KINDS.filter((k) => k.value === 'all' || pool.some((a) => kindOf(a) === k.value));
+  const shown = pool.filter((a) => kind === 'all' || kindOf(a) === kind);
   const to = `/artist/${enc(artistRef)}/discography`;
+  const noisyLabel = noisyServices.map(serviceName).join(', ');
   return (
     <section aria-label="Дискография" className="pb-4">
       {/* the heading itself leads to all the releases with their tracks; the note: how many there are in all — every
           release of every record a catalog keeps of the artist, each once */}
-      <SectionTitle page note={`${releases.length} ${plural(releases.length, ['релиз', 'релиза', 'релизов'])}`}>
+      <SectionTitle page note={`${pool.length} ${plural(pool.length, ['релиз', 'релиза', 'релизов'])}`}>
         <Link to={to} className="hover:underline">Дискография</Link>
       </SectionTitle>
       {kinds.length > 2 && (
@@ -496,6 +502,20 @@ function Discography({ artistRef, releases }: { artistRef: string; releases: Alb
           </Link>
         )}
       </div>
+      {suspect.length > 0 && (
+        <div className="px-4 pt-2 lg:px-6">
+          <button
+            type="button"
+            onClick={() => setShowSuspect((v) => !v)}
+            aria-expanded={showSuspect}
+            className="text-xs text-muted hover:text-fg hover:underline"
+          >
+            {showSuspect
+              ? `Скрыть возможные релизы тёзок (${suspect.length})`
+              : `Скрыто ${suspect.length} ${plural(suspect.length, ['релиз', 'релиза', 'релизов'])} только из ${noisyLabel} (возможно, тёзки) · показать`}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

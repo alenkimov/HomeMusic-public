@@ -61,6 +61,7 @@ SERVICES: dict[str, tuple[str, ...]] = {
     "yandex": ("*.music.yandex.net", "music.yandex.ru", "*.music.yandex.ru", "oauth.yandex.ru", "ya.ru",
                "*.storage.yandex.net", "*.yandex.net", "*.yandex.ru"),
     "spotify": ("*.spotify.com", "*.spotifycdn.com", "*.scdn.co"),
+    "apple": ("*.apple.com", "*.mzstatic.com"),
     "deezer": ("*.deezer.com", "*.dzcdn.net"),
     "lastfm": ("ws.audioscrobbler.com", "*.last.fm", "*.lastfm.freetls.fastly.net"),
     "musicbrainz": ("*.musicbrainz.org", "musicbrainz.org", "coverartarchive.org", "*.coverartarchive.org", "*.archive.org"),
@@ -81,7 +82,7 @@ SERVICES: dict[str, tuple[str, ...]] = {
 }
 # what the admin page offers to give a proxy of its own
 SERVICE_NAMES = {
-    "yandex": "Яндекс Музыка", "spotify": "Spotify", "deezer": "Deezer", "lastfm": "Last.fm",
+    "yandex": "Яндекс Музыка", "spotify": "Spotify", "apple": "Apple Music", "deezer": "Deezer", "lastfm": "Last.fm",
     "musicbrainz": "MusicBrainz", "listenbrainz": "ListenBrainz", "vk": "ВКонтакте", "youtube": "YouTube",
     "soundcloud": "SoundCloud", "hitmos_fm": "hitmos.fm", "hitmoz": "hitmoz", "ai": "ИИ", "google": "Google",
     "telegram": "Telegram", "lyrics": "Тексты песен", "ipinfo": "ipinfo.io",

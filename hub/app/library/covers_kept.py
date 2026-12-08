@@ -37,7 +37,7 @@ from app.services import svc
 log = logging.getLogger(__name__)
 
 # a catalog's name of itself, as a variant says where it was met
-SOURCE = {"sp": "spotify", "dz": "deezer", "ym": "yandex", "hm": "hitmoz"}
+SOURCE = {"sp": "spotify", "am": "applemusic", "dz": "deezer", "ym": "yandex", "hm": "hitmoz"}
 
 
 def _dir() -> Path:

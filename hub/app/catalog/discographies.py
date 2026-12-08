@@ -49,7 +49,7 @@ async def stored(s: AsyncSession, artist: Artist, *, with_tracks: bool = True) -
     profiles = list(await s.scalars(select(ArtistRef).where(ArtistRef.artist_id == artist.id)
                                     .order_by(ArtistRef.tied_at, ArtistRef.ref)))
     fallback = CatalogArtist(ref=f"artist:{artist.id}", id=str(artist.id), source="nd", name=artist.name)
-    priority = {"sp": 0, "dz": 1, "ym": 2}
+    priority = {"sp": 0, "am": 1, "dz": 2, "ym": 3}
     for row in sorted(profiles, key=lambda r: priority.get(r.ref.partition(":")[0], 3)):
         if row.page_json:
             try:

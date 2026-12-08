@@ -9,7 +9,10 @@ import { Icon } from './Icon';
 import { Sheet, cx } from './ui';
 
 const num = (n: number) => n.toLocaleString('ru-RU');
-const NAMES: Record<string, string> = { deezer: 'Deezer', yandex: 'Яндекс Музыка', spotify: 'Spotify', catalog: 'Каталог' };
+const NAMES: Record<string, string> = {
+  deezer: 'Deezer', yandex: 'Яндекс Музыка', spotify: 'Spotify', applemusic: 'Apple Music',
+  ytm: 'YouTube Music', soundcloud: 'SoundCloud', catalog: 'Каталог',
+};
 const monthly = (n: number) => `${num(n)} ${plural(n, ['слушатель', 'слушателя', 'слушателей'])} в месяц`;
 const people = (s: ArtistSourceOut) =>
   s.monthly_listeners != null ? monthly(s.monthly_listeners)

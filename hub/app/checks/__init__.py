@@ -88,7 +88,11 @@ CHECKS: tuple[Check, ...] = (
     Check("deezer.search", "deezer", "Поиск"),
     Check("deezer.album", "deezer", "Альбом"),
     Check("deezer.track", "deezer", "Трек"),
-    Check("itunes.editions", "itunes", "Поиск альбома и его треков"),
+    Check("apple.search", "itunes", "Поиск"),
+    Check("apple.album", "itunes", "Альбом"),
+    Check("apple.artist", "itunes", "Исполнитель"),
+    Check("apple.track", "itunes", "Трек"),
+    Check("itunes.editions", "itunes", "Сверка изданий (iTunes)"),
     Check("hitmos_fm.find", "hitmos_fm", "Поиск"),
     Check("hitmos_fm.file", "hitmos_fm", "Файл: открывается и отдаёт звук"),
     Check("hitmoz.find", "hitmoz", "Поиск"),
@@ -112,7 +116,7 @@ BY_KEY = {c.key: c for c in CHECKS}
 PROVIDER_CHECKS = {"ytdlp": "ytdlp", "yt_reupload": "ytdlp", "soundcloud": "soundcloud", "yandex": "yandex",
                    "hitmos_fm": "hitmos_fm", "hitmoz": "hitmoz"}
 # a catalog's record by its cache key («sp:album:…»): the catalog, then the kind of the record
-_CACHE_SOURCES = {"dz": "deezer", "sp": "spotify", "ym": "yandex", "mb": "musicbrainz", "hm": "hitmoz", "lfm": "lastfm"}
+_CACHE_SOURCES = {"dz": "deezer", "sp": "spotify", "am": "apple", "ym": "yandex", "mb": "musicbrainz", "hm": "hitmoz", "lfm": "lastfm"}
 _CACHE_KINDS = {"album3": "album", "recordings": "recordings", "search": "search", "album": "album", "track": "track",
                 "artist": "artist"}
 

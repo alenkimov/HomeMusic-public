@@ -33,7 +33,7 @@ from app.models.catalog import CatalogReleaseMatch, CatalogReleaseRef
 from app.models.library import Album
 
 log = logging.getLogger(__name__)
-_ORDER = {"sp": 0, "dz": 1, "ym": 2}
+_ORDER = {"sp": 0, "am": 1, "dz": 2, "ym": 3}
 def _order(a: CatalogAlbum) -> tuple[int, str]:
     return _ORDER.get(a.source, len(_ORDER)), a.ref
 

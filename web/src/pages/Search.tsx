@@ -24,9 +24,9 @@ import { spotifyURL } from '../lib/spotify';
 import { FOCUS_SEARCH } from '../components/TabBar';
 import { onHubBack } from '../lib/reach';
 
-type SearchTab = 'catalog' | 'playlists' | 'files' | 'reuploads';
+type SearchTab = 'catalog' | 'files' | 'reuploads';
 
-export const searchTab = (v: string | null): SearchTab => (v === 'files' || v === 'reuploads' || v === 'playlists' ? v : 'catalog');
+export const searchTab = (v: string | null): SearchTab => (v === 'files' || v === 'reuploads' ? v : 'catalog');
 
 export function SearchPage({ initialQuery, initialTab }: { initialQuery: string; initialTab: SearchTab }) {
   const background = useContext(RouteBackground);
@@ -34,6 +34,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
   const [tab, setTab] = useState<SearchTab>(initialTab);
   const dq = useDebounced(q.trim(), 400);
   const publicLink = spotifyURL(dq);
+  const inFiles = tab === 'files' || tab === 'reuploads';
   const scope = tab === 'files' ? 'sources' : tab === 'reuploads' ? 'reuploads' : 'catalog';
   const search = useLiveSearch(dq, scope, !!dq && !publicLink);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -118,15 +119,13 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
         {/* where to search is asked only once there is something to search for */}
         {q.trim() && !publicLink && (
           <div className="mt-3">
-            <Segmented<SearchTab>
+            <Segmented<'catalog' | 'files'>
               label="Где искать"
-              value={tab}
-              onChange={setTab}
+              value={inFiles ? 'files' : 'catalog'}
+              onChange={(next) => setTab(next)}
               options={[
-                { value: 'catalog', label: 'Каталог' },
-                { value: 'playlists', label: 'Плейлисты' },
+                { value: 'catalog', label: 'Музыка' },
                 { value: 'files', label: 'Файлы' },
-                { value: 'reuploads', label: 'Без цензуры' },
               ]}
             />
           </div>
@@ -137,39 +136,16 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
         <div className="p-4"><Button icon="link" onClick={() => navigate(`/open?url=${enc(publicLink)}`)}>Открыть ссылку Spotify</Button></div>
       ) : !dq ? (
         <RecentSearches onPick={setQ} />
-      ) : tab === 'catalog' ? (
-        <CatalogResults q={dq} search={search} />
-      ) : tab === 'playlists' ? (
-        <PlaylistResults q={dq} search={search} />
+      ) : !inFiles ? (
+        <CatalogResults q={dq} search={search} onSearchFiles={() => setTab('files')} />
       ) : (
-        <FileResults search={search} reuploads={tab === 'reuploads'} />
+        <FileResults search={search} reuploads={tab === 'reuploads'} onToggleReuploads={(on) => setTab(on ? 'reuploads' : 'files')} />
       )}
     </div>
   );
 }
 
 type SearchRun = ReturnType<typeof useLiveSearch>;
-
-function PlaylistResults({ q, search }: { q: string; search: SearchRun }) {
-  const data = search.data && 'library' in search.data ? search.data : undefined;
-  const playlists = data?.playlists ?? [];
-  if (!playlists.length && search.loading) return <SkeletonRows n={5} />;
-  if (!playlists.length && search.error) return <ErrorState text={search.error} onRetry={search.reload} />;
-  if (!playlists.length) return <Empty icon="playlist" title="Плейлисты не найдены" />;
-  return (
-    <ul className="space-y-1 px-4">
-      {search.error && <li><ErrorState text={search.error} onRetry={search.reload} /></li>}
-      {playlists.map((p) => (
-        <li key={p.id}>
-          <PlaylistRow
-            playlist={{ title: p.title, to: `/spotify/playlist/${enc(p.id)}?q=${enc(q)}`, cover: p.cover_url, kind: 'Плейлист Spotify', owners: p.owner ? [p.owner] : ['Spotify'], count: p.total_tracks }}
-            className="rounded-lg !px-2 hover:bg-hover"
-          />
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 /** «Недавнее» gets a line: a result was opened, or a query asked for. It is a convenience — a line that could not
  * be written is not worth a word to the listener. */
@@ -401,12 +377,13 @@ function FoundArtists({ artists, row }: { artists: SearchArtistOut[]; row: (el: 
   );
 }
 
-function CatalogResults({ q, search }: { q: string; search: SearchRun }) {
+function CatalogResults({ q, search, onSearchFiles }: { q: string; search: SearchRun; onSearchFiles: () => void }) {
   const data = search.data && 'library' in search.data ? search.data : undefined;
   const more = useMoreTracks(q, data);
   const artistsRow = useRememberScrollX(`search:${q}:artists`);
   const albumsRow = useRememberScrollX(`search:${q}:albums`);
-  const empty = !!data && !data.library.length && !data.artists.length && !data.albums.length && !data.tracks.length;
+  const playlists = data?.playlists ?? [];
+  const empty = !!data && !data.library.length && !data.artists.length && !data.albums.length && !data.tracks.length && !playlists.length;
   if (search.loading && (!data || empty)) return <SkeletonRows n={8} />;
   if (search.error && !data) return <ErrorState text={search.error} onRetry={search.reload} />;
   if (!data) return null;
@@ -418,7 +395,15 @@ function CatalogResults({ q, search }: { q: string; search: SearchRun }) {
           <Notice><ServiceText text={data.errors.join('. ')} /></Notice>
         </div>
       )}
-      {empty && !search.error && <Empty icon="search" title="Ничего не найдено" text="Попробуйте другое написание или поищите среди файлов в источниках." />}
+      {empty && !search.error && (
+        <Empty
+          icon="search"
+          title="Ничего не найдено"
+          text="Попробуйте другое написание или поищите сырые файлы напрямую."
+        >
+          <Button variant="primary" icon="search" onClick={onSearchFiles}>Искать в файлах</Button>
+        </Empty>
+      )}
 
       {data.artists.length > 0 && <FoundArtists key={q} artists={data.artists} row={artistsRow} />}
 
@@ -462,6 +447,31 @@ function CatalogResults({ q, search }: { q: string; search: SearchRun }) {
           )}
         </section>
       )}
+
+      {playlists.length > 0 && (
+        <section aria-label="Плейлисты">
+          <SectionTitle>Плейлисты</SectionTitle>
+          <ul className="space-y-1 px-4">
+            {playlists.slice(0, 6).map((p) => (
+              <li key={p.id}>
+                <PlaylistRow
+                  playlist={{ title: p.title, to: `/spotify/playlist/${enc(p.id)}?q=${enc(q)}`, cover: p.cover_url, kind: 'Плейлист Spotify', owners: p.owner ? [p.owner] : ['Spotify'], count: p.total_tracks }}
+                  className="rounded-lg !px-2 hover:bg-hover"
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {!empty && !search.loading && (
+        <div className="mt-4 flex flex-col items-center gap-2 border-t border-line/60 px-4 pt-5 text-center">
+          <p className="text-xs text-muted">Не нашлась нужная версия, ремикс или бутлег?</p>
+          <Button small variant="ghost" icon="search" onClick={onSearchFiles}>
+            Искать сырые файлы (YouTube, SoundCloud, Hitmoz)
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -477,7 +487,7 @@ function Opened({ item, className, children }: { item: SearchRecentIn; className
   );
 }
 
-function FileResults({ search, reuploads }: { search: SearchRun; reuploads: boolean }) {
+function FileResults({ search, reuploads, onToggleReuploads }: { search: SearchRun; reuploads: boolean; onToggleReuploads: (on: boolean) => void }) {
   const [queued, setQueued] = useState<Record<string, 'busy' | 'done'>>({});
   const data = search.data && 'candidates' in search.data ? search.data : undefined;
 
@@ -496,10 +506,28 @@ function FileResults({ search, reuploads }: { search: SearchRun; reuploads: bool
 
   return (
     <div className="pb-4">
+      <div className="flex flex-wrap items-center gap-2 px-4 pt-2 pb-1">
+        <button
+          type="button"
+          onClick={() => onToggleReuploads(false)}
+          aria-pressed={!reuploads}
+          className={`rounded-full px-3 py-1 text-xs font-medium transition ${!reuploads ? 'bg-fg text-bg' : 'bg-surface text-muted hover:text-fg'}`}
+        >
+          Все источники
+        </button>
+        <button
+          type="button"
+          onClick={() => onToggleReuploads(true)}
+          aria-pressed={reuploads}
+          className={`rounded-full px-3 py-1 text-xs font-medium transition ${reuploads ? 'bg-fg text-bg' : 'bg-surface text-muted hover:text-fg'}`}
+        >
+          Перезаливы без цензуры
+        </button>
+      </div>
       <p className="px-4 pt-1 text-xs text-muted">
         <ServiceText text={reuploads
-          ? 'Копии с маленьких каналов YouTube и SoundCloud: там выкладывают треки, которые после закона 2026 года отредактировали в официальных версиях. Перед скачиванием их можно послушать.'
-          : 'Сырые файлы из hitmoz, hitmos.fm и YouTube. Выберите конкретный файл, если автоматический выбор не подходит; ▷ — послушать его до скачивания.'} />
+          ? 'Копии с маленьких каналов YouTube и SoundCloud: там выкладывают треки без цензуры. Перед скачиванием их можно послушать.'
+          : 'Сырые файлы из hitmoz, hitmos.fm, YouTube и SoundCloud. Выберите конкретный файл, если нужен бутлег, ремикс или ручная замена; ▷ — послушать до скачивания.'} />
       </p>
       {search.loading && !data?.candidates.length && <SkeletonRows n={reuploads ? 4 : 6} />}
       {search.error && <ErrorState text={search.error} onRetry={search.reload} />}

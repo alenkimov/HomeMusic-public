@@ -37,7 +37,7 @@ export function filePickerTarget(track: {
     doubt: track.doubt ?? undefined,
   };
   if (track.library_track_id != null) return { ...file, library_track_id: track.library_track_id, ref: track.ref };
-  return track.ref && /^(dz|ym|sp):[^:]+$/.test(track.ref) ? { ...file, ref: track.ref } : null;
+  return track.ref && /^(dz|ym|sp|am):[^:]+$/.test(track.ref) ? { ...file, ref: track.ref } : null;
 }
 
 let state: FileSought | null = null;

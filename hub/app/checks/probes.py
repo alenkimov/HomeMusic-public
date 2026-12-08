@@ -186,6 +186,9 @@ def _catalog(service: str) -> Callable[[Recorder], Awaitable[None]]:
                 tracks = await svc.deezer.search_tracks(REF_ARTIST, REF_TITLE)
             elif service == "spotify":
                 tracks = (await svc.spotify.search(f"{REF_ARTIST} {REF_TITLE}", kinds=("track",), limit=5)).tracks
+            elif service == "apple":
+                assert svc.apple is not None
+                tracks = (await svc.apple.search(f"{REF_ARTIST} {REF_TITLE}", kinds=("track",), limit=5)).tracks
             else:
                 tracks = (await svc.yandex.search(f"{REF_ARTIST} {REF_TITLE}")).tracks
         except _PROBE_ERRORS as e:
@@ -331,6 +334,7 @@ GROUPS: tuple[tuple[tuple[str, ...], Callable[[Recorder], Awaitable[None]]], ...
     (("soundcloud.find", "soundcloud.file"), _provider("soundcloud", "soundcloud")),
     (("deezer.search", "deezer.album", "deezer.track"), _catalog("deezer")),
     (("spotify.search", "spotify.album", "spotify.artist", "spotify.track"), _catalog("spotify")),
+    (("apple.search", "apple.album", "apple.artist", "apple.track"), _catalog("apple")),
     (("yandex.search", "yandex.album", "yandex.track"), _catalog("yandex")),
     (("yandex.find", "yandex.file"), _provider("yandex", "yandex")),
     (("hitmos_fm.find", "hitmos_fm.file"), _provider("hitmos_fm", "hitmos_fm")),
@@ -373,6 +377,8 @@ async def unavailable() -> dict[str, str]:
             log.info("checks: the Yandex account not looked up: %r", e)
     if svc.spotify is None:
         no(("spotify.search", "spotify.album", "spotify.artist", "spotify.track"), "каталог Spotify выключен")
+    if svc.apple is None:
+        no(("apple.search", "apple.album", "apple.artist", "apple.track"), "каталог Apple Music выключен")
     try:
         if not await lastfm_configured():
             no(("lastfm.api",), "Last.fm не подключён")

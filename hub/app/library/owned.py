@@ -217,7 +217,7 @@ async def annotate_tracks(
                 and (ident := numeric_id(t.ref[4:])) is not None}
     variants = await _track_variants(s, tracks)
     isrcs = {t.isrc.upper() for t in tracks if t.isrc}
-    refs = {t.ref for t in tracks if t.source in ("dz", "sp", "ym")}
+    refs = {t.ref for t in tracks if t.source in ("dz", "sp", "am", "ym")}
     refs.update(ref for peers in variants.values() for ref in peers)
     fps = {fingerprint(t.artist, t.title) for t in tracks}
     spotify_ids = {t.spotify_id for t in tracks if t.spotify_id}

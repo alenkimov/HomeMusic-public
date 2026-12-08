@@ -113,7 +113,7 @@ async def empty(s: AsyncSession, refs: list[str], *, look: bool) -> set[str]:
         select(ArtistProfileCheck).where(ArtistProfileCheck.ref.in_(refs)))).scalars()}
     if look:
         now = utcnow()
-        due = [r for r in refs if r.partition(":")[0] in ("sp", "dz", "ym")
+        due = [r for r in refs if r.partition(":")[0] in ("sp", "am", "dz", "ym")
                and (r not in known or known[r].checked_at + _again(known[r]) < now)][:CHECKS]
         jobs = []
         for ref in due:

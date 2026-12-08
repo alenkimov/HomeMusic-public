@@ -6,7 +6,7 @@ import { cx } from './ui';
 
 const nameOf = (service: string) => service === 'library' ? 'Медиатека' : serviceName(service);
 const albumServices: Partial<Record<CatalogSource, string>> = {
-  dz: 'deezer', sp: 'spotify', ym: 'yandex', hm: 'hitmoz', mb: 'musicbrainz', nd: 'library',
+  dz: 'deezer', sp: 'spotify', am: 'applemusic', ym: 'yandex', hm: 'hitmoz', mb: 'musicbrainz', nd: 'library',
 };
 
 export const catalogService = (source: CatalogSource) => albumServices[source];

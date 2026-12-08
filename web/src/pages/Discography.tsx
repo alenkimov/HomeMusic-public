@@ -4,6 +4,8 @@ import type { AlbumOut, SourceStatus, TrackOut } from '../api/types';
 import { TrackRow, TrackTableHeader } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { AlbumSourceMarks } from '../components/CatalogSourceMarks';
+import { serviceName } from '../components/ServiceBadge';
+import { partitionNamesakeClutter } from '../lib/namesakeClutter';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ListBar } from '../components/ListBar';
 import { useSearchField } from '../components/ListSearch';
@@ -86,6 +88,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
   const sf = useSearchField('Трек или релиз');
   // «это другой исполнитель»: the releases being picked as a namesake's (null: not picking)
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const [showSuspect, setShowSuspect] = useState(false);
   const [busy, setBusy] = useState(false);
   const d = res.data;
   useHubEvent('artist', ({ id }) => { if (d?.artist.hub_artist_id === id) res.reload(true); });
@@ -130,7 +133,14 @@ export function DiscographyPage({ refId }: { refId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked, !!d]);
 
-  const albums = useMemo(() => (d?.albums ?? []).filter((a) => kind === 'all' || kindOf(a) === kind), [d, kind]);
+  const { main: mainAlbums, suspect: suspectAlbums, noisyServices } = useMemo(
+    () => partitionNamesakeClutter(d?.albums ?? [], d?.artist.name ?? ''),
+    [d],
+  );
+  const albums = useMemo(() => {
+    const pool = picked || showSuspect ? (d?.albums ?? []) : mainAlbums;
+    return pool.filter((a) => kind === 'all' || kindOf(a) === kind);
+  }, [picked, showSuspect, d, mainAlbums, kind]);
   // every song of the artist once: a single that went into an album later is the album's track
   const songs = useMemo(() => {
     const first = new Map<string, Row>();
@@ -280,6 +290,20 @@ export function DiscographyPage({ refId }: { refId: string }) {
         <div className="pb-4">
           <ul>{albums.slice(0, shown * 4).map(release)}</ul>
           <div ref={end} className="h-8" />
+          {!picked && suspectAlbums.length > 0 && shown * 4 >= albums.length && (
+            <div className="px-4 pb-3 lg:px-6">
+              <button
+                type="button"
+                onClick={() => setShowSuspect((v) => !v)}
+                aria-expanded={showSuspect}
+                className="text-sm text-muted hover:text-fg hover:underline"
+              >
+                {showSuspect
+                  ? `Скрыть возможные релизы тёзок (${suspectAlbums.length})`
+                  : `Скрыто ${suspectAlbums.length} ${plural(suspectAlbums.length, ['релиз', 'релиза', 'релизов'])} только из ${noisyServices.map(serviceName).join(', ')} (возможно, тёзки) · показать`}
+              </button>
+            </div>
+          )}
           {!!d.excluded && shown * 4 >= albums.length && (
             <p className="px-4 pb-2 text-sm text-dim lg:px-6">
               Скрыто как чужие: {d.excluded} ·{' '}

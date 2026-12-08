@@ -26,7 +26,7 @@ LANG_NAMES = {"ja": "японский", "en": "английский", "ru": "р�
               "zh": "китайский"}
 NO_WORDS = ("instrumental", "без слов")
 CHUNK = 400
-RELEASE_GENRE_SOURCES = {"dz": "deezer", "ym": "yandex", "hm": "hitmoz"}
+RELEASE_GENRE_SOURCES = {"am": "applemusic", "dz": "deezer", "ym": "yandex", "hm": "hitmoz"}
 
 
 def genre_names(values: list[str]) -> list[str]:

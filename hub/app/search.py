@@ -95,6 +95,8 @@ def _source_of(raw: str) -> Source:
         return "ym"
     if raw == "sp":
         return "sp"
+    if raw == "am":
+        return "am"
     if raw == "hm":
         return "hm"
     if raw == "mb":
@@ -319,7 +321,7 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
         spotify_next = TRACK_PAGE if spotify and len(spotify.tracks) >= TRACK_PAGE else None
         out = SearchOut(library=library.library, tracks=library.tracks, errors=errors,
                         tracks_next=(deezer_next or spotify_next) if complete else None)
-        catalogs = [found[name] for name in ("spotify", "deezer", "yandex", "hitmoz") if name in found]
+        catalogs = [found[name] for name in ("spotify", "applemusic", "deezer", "yandex", "hitmoz") if name in found]
         if catalogs or complete:
             out.artists, out.albums, tracks = await catalog_matches(s, catalogs, user.id, q, complete=complete)
             out.tracks = _with_library(library.tracks, await versions.once(s, tracks))
@@ -354,6 +356,9 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
     if svc.spotify is not None:
         spotify = svc.spotify
         calls["spotify"] = lambda: spotify.search(q, limit=TRACK_PAGE)
+    if svc.apple is not None:
+        apple = svc.apple
+        calls["applemusic"] = lambda: apple.search(q, limit=ROW_LIMIT)
     allow_hitmoz = svc.hitmoz_catalog is not None and has_cyrillic(q)
     if allow_hitmoz and "deezer" not in calls:
         calls["hitmoz"] = hitmoz_search
@@ -516,6 +521,8 @@ async def search_covers(q: str, *, album: bool = False) -> CoverSearchOut:
             requests.append(svc.yandex.search(query))
         if svc.spotify is not None:
             requests.append(svc.spotify.search(query, kinds=("album", "track") if album else ("track",), limit=8))
+        if svc.apple is not None:
+            requests.append(svc.apple.search(query, kinds=("album", "track") if album else ("track",), limit=8))
         return await asyncio.gather(*(asyncio.wait_for(request, 10) for request in requests), return_exceptions=True)
 
     sources, catalogs = await asyncio.gather(
@@ -555,7 +562,7 @@ async def search_covers(q: str, *, album: bool = False) -> CoverSearchOut:
         if isinstance(cat, BaseException):
             continue
         for row in ([*cat.albums[:5], *cat.tracks[:6]] if album else cat.tracks[:8]):
-            add(row.title, row.artist, {"dz": "deezer", "ym": "yandex", "sp": "spotify"}[row.source],
+            add(row.title, row.artist, {"dz": "deezer", "ym": "yandex", "sp": "spotify", "am": "applemusic"}[row.source],
                 url=row.cover_url or row.cover_small_url)
     per_source: dict[str, int] = {}
     for candidate in sources.candidates:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from app.catalog.apple_catalog import AppleMusicCatalog
 from app.catalog.deezer import DeezerClient
 from app.catalog.hitmoz_catalog import HitmozCatalog
 from app.catalog.models import CatalogNotFound, split_ref
@@ -23,6 +24,7 @@ from app.providers.yandex import YandexProvider
 from app.providers.ytdlp import YoutubeAccess, YtdlpProvider
 
 if TYPE_CHECKING:
+    from app.catalog.apple_catalog import AppleMusicCatalog
     from app.catalog.deezer import DeezerClient
     from app.catalog.hitmoz_catalog import HitmozCatalog
     from app.catalog.models import ArtistPage, CatalogAlbum, CatalogTrack
@@ -41,6 +43,7 @@ class Services:
         self.yandex: YandexCatalog | None = None
         self.musicbrainz: MusicBrainzClient | None = None
         self.spotify: SpotifyCatalog | None = None
+        self.apple: AppleMusicCatalog | None = None
 
     def start(self) -> None:
         cfg = get_settings().cfg
@@ -65,6 +68,7 @@ class Services:
         self.musicbrainz = MusicBrainzClient(cfg.catalog)
         self.spotify = SpotifyCatalog()
         self.spotify.warm()
+        self.apple = AppleMusicCatalog() if get_settings().apple_catalog else None
 
     async def stop(self) -> None:
         for p in self.providers.values():
@@ -73,13 +77,14 @@ class Services:
                     await p.aclose()
                 except (*EXTERNAL_ERRORS, RuntimeError):
                     log.exception("closing provider %s", p.name)
-        for c in (self.deezer, self.musicbrainz, self.spotify):
+        for c in (self.deezer, self.musicbrainz, self.spotify, self.apple):
             if c is not None and hasattr(c, "aclose"):
                 try:
                     await c.aclose()
                 except (*EXTERNAL_ERRORS, RuntimeError):
                     log.exception("closing catalog client")
         self.spotify = None
+        self.apple = None
 
     # --- a record of a catalog, read from the catalog it is of (`CatalogNotFound`: no such record, or catalog) ---
 
@@ -93,6 +98,8 @@ class Services:
             return await self.hitmoz_catalog.get_artist(id_)
         if src == "sp" and self.spotify is not None:
             return await self.spotify.artist_page(id_)
+        if src == "am" and self.apple is not None:
+            return await self.apple.get_artist(id_)
         raise CatalogNotFound(ref)
 
     async def album(self, ref: str, *, credited: bool = False) -> CatalogAlbum:
@@ -107,6 +114,8 @@ class Services:
             return await self.hitmoz_catalog.get_album(id_)
         if src == "sp" and self.spotify is not None:
             return await self.spotify.album(id_)
+        if src == "am" and self.apple is not None:
+            return await self.apple.get_album(id_)
         raise CatalogNotFound(ref)
 
     async def track(self, ref: str) -> CatalogTrack:
@@ -117,6 +126,8 @@ class Services:
             return await self.yandex.get_track(id_)
         if src == "sp" and self.spotify is not None:
             return await self.spotify.track(id_)
+        if src == "am" and self.apple is not None:
+            return await self.apple.get_track(id_)
         if src == "hm" and self.hitmoz_catalog is not None:
             if track := await self.hitmoz_catalog.get_track(id_):
                 return track

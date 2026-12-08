@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog import (
     banners,
     discographies,
+    external_profiles,
     lookup,
     namesakes,
     popular,
@@ -43,7 +44,7 @@ from app.jobs.queue import notify
 from app.library import artists, looks, versions
 from app.library.artists import fold
 from app.library.owned import annotate_albums, annotate_tracks
-from app.models.artists import AlbumArtist, ArtistRef, TrackArtist
+from app.models.artists import AlbumArtist, Artist, ArtistRef, TrackArtist
 from app.models.library import Track
 from app.services import svc
 
@@ -153,6 +154,27 @@ async def _tie_deezer(s: AsyncSession, who: Any, page: ArtistPage, progress: Sou
         log.info("Artist %s: Deezer search failed: %r", page.artist.ref, e)
 
 
+async def _tie_apple(s: AsyncSession, who: Artist, page: ArtistPage, progress: SourceProgress | None = None) -> None:
+    """Find the Apple Music profile matching this artist by name and overlapping releases/tracks."""
+
+    if svc.apple is None or any(r.startswith("am:") for r in await artists.profiles(s, who.id)):
+        return
+    try:
+        async with asyncio.timeout(8):
+            found = await tracked(progress, "am", svc.apple.search(page.artist.name, kinds=("artist",), limit=5),
+                                  lambda result: availability(result.artists))
+            known = await artists.spellings(s, who.id) | {artists.key(page.artist.name)}
+            candidates = [a for a in found.artists if artists.key(a.name) in known
+                          and await artists.by_ref(s, a.ref) is None][:3]
+            pages = await asyncio.gather(*(tracked(progress, "am", get_artist_page(a.ref)) for a in candidates),
+                                         return_exceptions=True)
+            matches = [other for other in pages if isinstance(other, ArtistPage) and _same_artist(page, other)]
+            if len(matches) == 1:
+                await profiles.tie_profile(s, who.id, matches[0].artist.ref)
+    except (HTTPException, CatalogNotFound, *EXTERNAL_ERRORS) as e:
+        log.info("Artist %s: Apple Music search failed: %r", page.artist.ref, e)
+
+
 async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = True,
                        progress: SourceProgress | None = None, tie: bool = True,
                        observed: set[str] | None = None,
@@ -202,7 +224,7 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
 
     attempted: set[str] = set()
     await read_profiles()
-    order = {"sp": 3, "dz": 2, "ym": 1}
+    order = {"sp": 4, "am": 3, "dz": 2, "ym": 1}
 
     def priority(p: ArtistPage) -> tuple[int, int]:
         return order.get(p.artist.source, 2), p.artist.nb_fans or 0
@@ -212,6 +234,8 @@ async def whole_artist(s: AsyncSession, ref: str, *, include_sources: bool = Tru
         await _tie_yandex(s, who, page, progress)
         if page.artist.source != "dz":
             await _tie_deezer(s, who, page, progress)
+        if page.artist.source != "am":
+            await _tie_apple(s, who, page, progress)
         await s.commit()
         if not any(r.startswith("sp:") for r in await artists.profiles(s, who.id)):
             if spotify := await spotify_profile(page, progress):
@@ -290,7 +314,7 @@ async def library_artist_albums(s: AsyncSession, artist_id: int, *, with_tracks:
 
 
 ARTIST_URLS = {"dz": "https://www.deezer.com/artist/{}", "ym": "https://music.yandex.ru/artist/{}",
-               "sp": "https://open.spotify.com/artist/{}"}
+               "sp": "https://open.spotify.com/artist/{}", "am": "https://music.apple.com/us/artist/{}"}
 
 
 def artist_profile_url(ref: str) -> str | None:
@@ -368,7 +392,7 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
     profile, records, sources, pages = await whole_artist(s, ref, progress=timer, tie=tie, observed=observed)
     # what each record has of its own, as its page says — for nothing: an empty one is untied (`catalog.profiles`)
     for page in pages:
-        if page.artist.source in ("sp", "dz", "ym"):
+        if page.artist.source in ("sp", "am", "dz", "ym"):
             await profiles.record(s, page.artist.ref, profiles.own(page.artist.ref, page.albums))
     await s.commit()  # who the record is of is known from now on
     t = step("records", t0)
@@ -385,19 +409,29 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
     heads = [group[0].model_copy(update={"tracks": None}) for group in groups.values()]
     said, _ = looks.banner(who.id, await looks.of(s, who.id))
 
+    title_hints = [t.title for p in pages for t in p.top_tracks] + [a.title for a in heads]
+
     async def found_banner() -> str | None:
         if said:
             return None
-        return profile.banner_url or (await banners.url_of(
-            profile, [t.title for p in pages for t in p.top_tracks] + [a.title for a in heads]) if pages else None)
+        return profile.banner_url or (await banners.url_of(profile, title_hints) if pages else None)
 
-    ranked, banner = popular.ranked(pages), await found_banner()
+    async def no_links() -> list[ArtistSourceOut]:
+        return []
+
+    ranked = popular.ranked(pages)
+    banner, extra_links = await asyncio.gather(
+        found_banner(),
+        external_profiles.links_for(profile, title_hints) if pages else no_links(),
+    )
+    have_services = {src.service for src in sources}
+    all_sources = [*sources, *(link for link in extra_links if link.service not in have_services)]
     step("picture", t)
     log.info("artist %s (%s)%s: %.1f s — %s; %s", who.id, who.name, "" if tie else " without the search of records",
              time.monotonic() - t0, ", ".join(steps), timer.said())
     return ArtistAssembly(
         who_id=who.id, name=who.name, profile_refs=sorted(await artists.profiles(s, who.id)),
-        excluded=_excluded(records), artist=profile, records=records, sources=sources, albums=heads,
+        excluded=_excluded(records), artist=profile, records=records, sources=all_sources, albums=heads,
         found_in={key: release_records.album_sources(group) for key, group in groups.items()},
         ranked=[RankedTrack(track=t, source=src) for t, src in ranked], has_pages=bool(pages), banner=banner)
 

@@ -298,7 +298,7 @@ async def find_artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     return n
 
 
-_CATALOG = {"sp": "Spotify", "dz": "Deezer", "ym": "Яндекс Музыке"}
+_CATALOG = {"sp": "Spotify", "am": "Apple Music", "dz": "Deezer", "ym": "Яндекс Музыке"}
 
 
 async def find_profiles(s: AsyncSession) -> int:

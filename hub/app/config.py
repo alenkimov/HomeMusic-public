@@ -215,6 +215,10 @@ class Settings(BaseSettings):
     deezer_catalog: bool = True
     # Yandex Music as one more catalog (app/catalog/yandex_catalog.py): read without signing in, no key
     yandex_catalog: bool = True
+    # Apple Music as one more catalog (app/catalog/apple_catalog.py): amp-api public web JWT, no Apple Developer key
+    apple_catalog: bool = True
+    # Verified YouTube Music & SoundCloud profile links on artist pages (app/catalog/external_profiles.py)
+    external_artist_links: bool = True
     # the audio vector service in the compose network; empty, or it doesn't answer — mixes are built
     # without the audio term
     embedder_url: str = "http://embedder:8090"

@@ -6428,7 +6428,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Title */
@@ -7224,7 +7224,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Name */
@@ -8127,7 +8127,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Title */
@@ -11221,7 +11221,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Title */
@@ -11552,7 +11552,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Title */
@@ -12709,7 +12709,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Name */
@@ -12842,7 +12842,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Title */
@@ -13155,7 +13155,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Title */
@@ -13943,7 +13943,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /**
              * Sources
              * @default []
@@ -14465,7 +14465,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Title */
@@ -15390,7 +15390,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "dz" | "ym" | "sp" | "hm" | "mb" | "nd" | "file";
+            source: "dz" | "ym" | "sp" | "am" | "hm" | "mb" | "nd" | "file";
             /** Id */
             id: string;
             /** Title */

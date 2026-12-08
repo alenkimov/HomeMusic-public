@@ -21,7 +21,7 @@ from app.services import svc
 
 log = logging.getLogger(__name__)
 
-SOURCE_PRIORITY = {"sp": 0, "dz": 1, "ym": 2}
+SOURCE_PRIORITY = {"sp": 0, "am": 1, "dz": 2, "ym": 3}
 SPOTIFY_SEARCH_LIMIT = 100
 
 
@@ -30,7 +30,7 @@ class CatalogUnavailable(ExternalError):
 
 
 def source_available(ref: str) -> bool:
-    return {"sp": svc.spotify, "dz": svc.deezer, "ym": svc.yandex}.get(ref.partition(":")[0]) is not None
+    return {"sp": svc.spotify, "am": svc.apple, "dz": svc.deezer, "ym": svc.yandex}.get(ref.partition(":")[0]) is not None
 
 
 def preferred_refs(refs: Iterable[str]) -> list[str]:
@@ -67,6 +67,8 @@ async def search(query: str, *, kinds: tuple[str, ...], limit: int = 10, timeout
     calls = {}
     if svc.spotify is not None:
         calls["spotify"] = svc.spotify.search(query, kinds=kinds, limit=limit)
+    if svc.apple is not None:
+        calls["applemusic"] = svc.apple.search(query, kinds=kinds, limit=limit)
     if svc.deezer is not None:
         calls["deezer"] = svc.deezer.search(query, kinds=kinds, limit=limit)
     if svc.yandex is not None:
@@ -95,6 +97,13 @@ async def track_page(query: str, offset: int, limit: int, *, timeout: float = 25
             return (await svc.yandex.search(query)).tracks[:limit], None
 
         calls["yandex"] = yandex_page()
+    if svc.apple is not None and not offset:
+        apple = svc.apple
+
+        async def apple_page() -> tuple[list[CatalogTrack], None]:
+            return (await apple.search(query, kinds=("track",), limit=limit)).tracks[:limit], None
+
+        calls["applemusic"] = apple_page()
     pages = await _read(calls, timeout=timeout)
     return ([track for rows, _ in pages for track in rows],
             min((next_ for _, next_ in pages if next_ is not None), default=None))
