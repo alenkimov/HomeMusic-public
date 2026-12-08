@@ -1,16 +1,15 @@
 import { ApiError, api, errorMessage, isAbort } from '../api/client';
 import type { LaunchOrigin } from '../api/types';
+import { pinAudioBlob } from './audioBlobs';
 import { ofHiddenArtist } from './dislikes';
 import { heardInfo } from './heard';
 import {
   cancelManualOpening,
   confirmManualPlayback,
-  insertManualTrack,
   openManualQueue,
   releaseManualPlayback,
-  releaseUnplayedClaim,
-  renderManualQueue,
 } from './listenManualQueue';
+import { cancelPendingPlayback, startStandby } from './listenStandby';
 import {
   FADE_IN_MS,
   FADE_OUT_MS,
@@ -34,10 +33,12 @@ import {
   aacFallback,
   because,
   clearAudio,
+  dropLocalAudio,
   getListenState,
   heard,
   manualPlayable,
   onWave,
+  openLocalAudio,
   playableNow,
   rememberSaid,
   rt,
@@ -63,7 +64,7 @@ import {
   suspendClock,
 } from './listenTelemetry';
 import type { ListenTrack } from './listenTrack';
-import { dropKept, keptInfo, keptPlays, keptRef, openKept } from './offline';
+import { keptInfo } from './offline';
 import { OFFLINE_WAVE } from './offlineWave';
 import { listeningAccount, newEventId, newLaunch, routeContext } from './plays';
 import { hubReachable, recheckHub } from './reach';
@@ -142,10 +143,22 @@ function endedEarly(a: HTMLAudioElement): boolean {
     ready: a.readyState, network: a.networkState, buffered: a.buffered.length ? +a.buffered.end(a.buffered.length - 1).toFixed(2) : 0,
     since_src_ms: Math.round(performance.now() - rt.srcSetAt), src: src.pathname + src.search, retried: !!played && retriedEarly.has(played.playbackId),
   });
-  if (!played || retriedEarly.has(played.playbackId) || src.pathname !== '/api/listen/stream') return false;
+  if (!played || retriedEarly.has(played.playbackId)) return false;
+  if (a.src.startsWith('blob:') && rt.activeLocal && hubReachable() && s.track) {
+    retriedEarly.add(played.playbackId);
+    const bad = rt.activeLocal;
+    rt.activeLocal = null;
+    pinAudioBlob(null);
+    void dropLocalAudio(bad);
+    setState({ local: false });
+    a.src = sourceOf(s.track, s.context).network;
+    rt.srcSetAt = performance.now();
+    playAudio(a);
+    return true;
+  }
+  if (src.pathname !== '/api/listen/stream') return false;
   retriedEarly.add(played.playbackId);
   src.searchParams.set('fresh', '1');
-  src.searchParams.delete('heard');
   a.src = src.href;
   rt.srcSetAt = performance.now();
   playAudio(a);
@@ -234,12 +247,15 @@ function mediaFailed(a: HTMLAudioElement) {
   const s = getListenState();
   const track = s.track;
   const code = a.error?.code;
-  if (a.src.startsWith('blob:') && track && keptPlays(track)
+  if (a.src.startsWith('blob:') && rt.activeLocal
     && (code === MediaError.MEDIA_ERR_DECODE || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)) {
-    void dropKept(keptRef(track));
-    if (hubReachable()) {
+    const bad = rt.activeLocal;
+    rt.activeLocal = null;
+    pinAudioBlob(null);
+    void dropLocalAudio(bad);
+    if (hubReachable() && track) {
       setState({ local: false });
-      a.src = sourceOf(track, s.context).url;
+      a.src = sourceOf(track, s.context).network;
       rt.srcSetAt = performance.now();
       if (s.phase !== 'paused') playAudio(a);
       return;
@@ -283,17 +299,6 @@ function playbackFailed(message: string) {
   }
 }
 
-function cancelPendingPlayback() {
-  const request = rt.pendingPlayback;
-  if (!request) return;
-  rt.pendingPlayback = null;
-  request.controller.abort();
-  clearAudio(request.deck);
-  releaseUnplayedClaim(request.claim);
-  setState({ pending: null });
-  if (request.claim) renderManualQueue();
-}
-
 /** A request can change while the old track plays. Only the current request may switch the audio or the queue. */
 function start(queue: readonly ListenTrack[], index: number, options: StartOptions = {}) {
   const track = queue[index];
@@ -306,111 +311,13 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
   const s = getListenState();
   // iOS keeps one audio element playing at a time: a second one opened beside it (to switch only once it sounds)
   // came out «ended» a moment after it began — the next track then took its place. There a track starts at once.
-  const canKeepPlaying = !IOS && !source.file && rt.audio && !rt.audio.paused && !rt.audio.ended &&
+  const canKeepPlaying = !IOS && !source.localFile && rt.audio && !rt.audio.paused && !rt.audio.ended &&
     (s.phase === 'playing' || (s.phase === 'loading' && getPlayed()?.started));
   if (options.immediate || options.autoplay === false || !canKeepPlaying) {
     startNow(queue, index, options, source);
     return;
   }
-
-  const a = rt.standby ??= makeAudio();
-  const controller = new AbortController();
-  const { signal } = controller;
-  rt.pendingPlayback = { deck: a, controller, claim: options.claim, queue, index };
-  setState({ pending: { track, context } });
-  if (options.claim) renderManualQueue();
-  const sameQueue = !options.list && queue === s.queue;
-  const occurrence = sameQueue ? queue.slice(0, index).filter((entry) => entry === track).length : 0;
-  let preloading = false;
-  let failing = false;
-  let retriedServer = false;
-  let started = false;
-
-  function promote(playing: boolean) {
-    if (signal.aborted || a.seeking) return;
-    const cur = getListenState();
-    if (options.claim) {
-      [queue, index] = insertManualTrack(track);
-    } else if (sameQueue && queue !== cur.queue) {
-      let remaining = occurrence;
-      queue = cur.queue;
-      index = queue.findIndex((entry) => entry === track && remaining-- === 0);
-      if (index < 0) return cancelPendingPlayback();
-    }
-    const chosen = a.getAttribute('src') ?? source.url;
-    rt.pendingPlayback = null;
-    controller.abort();
-    if (!playing) clearAudio(a);
-    startNow(queue, index, options, { ...source, url: chosen }, playing ? a : undefined);
-  }
-
-  function fail(message: string) {
-    if (signal.aborted) return;
-    if (options.claim) rt.failedManualEntries.add(options.claim.key);
-    cancelPendingPlayback();
-    toast(`«${track.title}» — ${message}`, 'error');
-    if (getListenState().phase === 'ended') {
-      because('opening-failed');
-      advance(true);
-    }
-  }
-
-  async function mediaError() {
-    if (signal.aborted || failing) return;
-    failing = true;
-    try {
-      if (!source.info) await api.listen(source.ref, signal);
-      if (signal.aborted) return;
-      const fallback = aacFallback(a);
-      if (fallback) {
-        a.src = fallback;
-        requestPlay();
-        return;
-      }
-      fail('Не удалось воспроизвести');
-    } catch (e) {
-      if (signal.aborted) return;
-      if (e instanceof ApiError && e.status === 500 && !retriedServer) {
-        retriedServer = true;
-        a.load();
-        requestPlay();
-      } else fail(errorMessage(e));
-    } finally {
-      failing = false;
-    }
-  }
-
-  function ready() {
-    if (a.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
-    if (preloading) promote(false);
-    else if (started && !a.paused) promote(true);
-  }
-
-  function requestPlay() {
-    if (preloading) { a.load(); return; }
-    started = false;
-    void a.play().catch((e: unknown) => {
-      if (signal.aborted || isAbort(e)) return;
-      if ((e as Error)?.name === 'NotAllowedError') {
-        preloading = true;
-        if (a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) ready();
-        else a.load();
-      } else void mediaError();
-    });
-  }
-
-  a.addEventListener('loadedmetadata', () => {
-    const position = typeof options.position === 'function' ? options.position() : options.position ?? 0;
-    if (position > 0) a.currentTime = Number.isFinite(a.duration) ? Math.min(position, Math.max(0, a.duration - 0.1)) : position;
-  }, { signal });
-  a.addEventListener('playing', () => { started = true; ready(); }, { signal });
-  a.addEventListener('canplay', ready, { signal });
-  a.addEventListener('seeked', ready, { signal });
-  a.addEventListener('error', () => void mediaError(), { signal });
-  a.muted = true;
-  a.src = source.url;
-  rt.srcSetAt = performance.now();
-  requestPlay();
+  startStandby(queue, index, options, source, context, { makeAudio, startNow, advance });
 }
 
 /** Commit playback and its metadata together, leaving the previous track's accounting intact until this point. */
@@ -465,23 +372,27 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     duration: prepared && Number.isFinite(prepared.duration) ? prepared.duration : track.duration_s || 0,
     ...(claim ? { manualQueue: curManual.filter((entry) => entry.key !== claim.key) } : {}),
   });
-  const { reserve, ref, url, info: deviceInfo } = source;
+  const { reserve, ref, url, info: deviceInfo, localFile } = source;
+  rt.activeLocal = localFile;
+  pinAudioBlob(localFile?.blobId ?? null);
   a.muted = false;
   const applySrc = (src: string) => {
     a.src = src;
     rt.srcSetAt = performance.now();
     if (autoplay) playAudio(a); else a.load();
   };
-  if (!prepared && source.file) {
+  if (!prepared && localFile && !localFile.url) {
     const opening = resolution;
     // Bless the <audio> element synchronously inside the tap gesture on iOS before awaiting OPFS.
     if (autoplay && !a.getAttribute('src')) a.load();
     else if (!a.paused) hardPause(a);
-    void openKept(source.file)
-      .catch((e: unknown) => { console.warn('offline: failed to open kept audio', e); return null; })
+    void openLocalAudio(localFile)
+      .catch((e: unknown) => { console.warn('offline: failed to open local audio', e); return null; })
       .then((local) => {
         if (rt.resolving !== opening) return;
         if (!local) {
+          rt.activeLocal = null;
+          pinAudioBlob(null);
           setState({ local: false });
           if (!hubReachable()) return playbackFailed('Файл недоступен на устройстве');
         }
@@ -747,6 +658,8 @@ export function stopListening() {
   reportEnd();
   rt.resolving?.controller.abort();
   rt.resolving = null;
+  rt.activeLocal = null;
+  pinAudioBlob(null);
   clearPrefetching();
   rt.pendingSeek = 0;
   rt.pendingPosition = null;

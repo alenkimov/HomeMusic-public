@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import { listenStreamUrl } from '../api/client';
 import type { LaunchOrigin, ListenOut } from '../api/types';
+import { audioBlobId } from './audioBlobs';
 import { ANY_FORMAT } from './formats';
-import { heardInfo, heardPlays, heardRef, noteHeard } from './heard';
+import { dropHeard, heardAudioUrl, heardInfo, heardPlays, heardRef, noteHeard, openHeard } from './heard';
 import { isUpload, type ListenTrack } from './listenTrack';
 import type { ManualQueueEntry } from './manualQueue';
-import { keptAudioUrl, keptInfo, keptPlays, keptRef } from './offline';
-import { OFFLINE_WAVE, waveAudio } from './offlineWave';
+import { dropKept, keptAudioUrl, keptInfo, keptPlays, keptRef, openKept } from './offline';
+import { OFFLINE_WAVE, dropWaveAudio, openWaveAudio, waveAudio } from './offlineWave';
 import { newLaunch, type Launch } from './plays';
 import { hubReachable } from './reach';
 
@@ -141,10 +142,18 @@ let state: ListenState = {
   repeat: savedModes.repeat,
 };
 
+export type LocalAudioSource = {
+  kind: 'kept' | 'heard' | 'wave';
+  key: string;
+  blobId: string;
+  url?: string;
+};
+
 /** Shared playback runtime references and coordinator hooks wired by `listen.ts`. */
 export const rt = {
   audio: null as HTMLAudioElement | null,
   standby: null as HTMLAudioElement | null,
+  activeLocal: null as LocalAudioSource | null,
   pendingSeek: 0,
   pendingPosition: null as (() => number) | null,
   seekRevision: 0,
@@ -229,6 +238,18 @@ export const manualPlayable = (entry: ManualQueueEntry, context: string) =>
 
 export const onWave = () => state.context.startsWith('wave:');
 
+export function openLocalAudio(local: LocalAudioSource): Promise<string | null> {
+  if (local.kind === 'kept') return openKept(local.key);
+  if (local.kind === 'heard') return openHeard(local.key);
+  return openWaveAudio(local.key);
+}
+
+export function dropLocalAudio(local: LocalAudioSource): Promise<void> {
+  if (local.kind === 'kept') return dropKept(local.key);
+  if (local.kind === 'heard') return dropHeard(local.key);
+  return dropWaveAudio(local.key);
+}
+
 export function sourceOf(track: ListenTrack, context: string) {
   const online = hubReachable();
   const expectedAudio = online && !track.file?.uid ? track.verified_audio_ref : null;
@@ -236,20 +257,23 @@ export function sourceOf(track: ListenTrack, context: string) {
   const reserve = expectedAudio && savedWave?.info.audio_ref !== expectedAudio ? null : savedWave;
   const deviceRef = online ? undefined : onDeviceRef(track);
   const ref = reserve ? track.ref : deviceRef ?? playbackRef(track);
-  const heard = heardPlays(ref, track.file, track.verified_audio_ref) ? '&heard=1' : '';
   const recording = expectedAudio ? `&audio_ref=${encodeURIComponent(expectedAudio)}` : '';
-  // a track kept for offline plays from its file on the device (`lib/offline.ts`), with the network and without;
-  // a file not opened yet is opened as the track starts (`file`)
-  const keptKey = !reserve && keptPlays(track) ? keptRef(track) : null;
-  const keptUrl = keptKey ? keptAudioUrl(keptKey) : undefined;
-  const network = listenStreamUrl(ref) + heard + recording;
-  const url = reserve?.url ?? keptUrl ?? network;
+  // All local audio (wave reserve, pinned offline lists, recently heard) lives in OPFS and plays via blob: URLs.
+  let localFile: LocalAudioSource | null = null;
+  if (reserve) {
+    localFile = { kind: 'wave', key: reserve.key, blobId: audioBlobId('wave', reserve.key), url: reserve.url };
+  } else if (keptPlays(track)) {
+    const key = keptRef(track);
+    localFile = { kind: 'kept', key, blobId: audioBlobId('audio', key), url: keptAudioUrl(key) };
+  } else if (heardPlays(ref, track.file, track.verified_audio_ref)) {
+    localFile = { kind: 'heard', key: ref, blobId: audioBlobId('heard', ref), url: heardAudioUrl(ref) };
+  }
+  const network = listenStreamUrl(ref) + recording;
+  const url = localFile?.url ?? network;
   const info = reserve?.info ?? (deviceRef ? keptInfo(deviceRef) ?? heardInfo(deviceRef) : null);
-  // on the device, with the network too: what the Hub said of its file when it was kept is shown at once (the Hub is
-  // asked all the same, and its answer takes its place)
   const onDeviceNow = online ? onDeviceRef(track) : undefined;
   const kept = onDeviceNow ? keptInfo(onDeviceNow) ?? heardInfo(onDeviceNow) : null;
-  return { ref, url, info, reserve, kept, file: keptKey && !keptUrl ? keptKey : null, network };
+  return { ref, url, info, reserve, kept, localFile, network };
 }
 
 export type MediaSource = ReturnType<typeof sourceOf>;

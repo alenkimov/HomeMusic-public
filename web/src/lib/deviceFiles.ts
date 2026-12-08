@@ -9,7 +9,7 @@ import { useHubReachable } from './reach';
  *
  * Written in a worker (`public/file-writer.js`): the one way of writing a file every browser this app runs in has. */
 
-export type Folder = 'audio' | 'covers';
+export type Folder = 'audio' | 'heard' | 'wave' | 'covers';
 
 export const filesSupported = (): boolean =>
   typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory && typeof Worker !== 'undefined';

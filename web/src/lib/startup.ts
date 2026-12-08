@@ -48,9 +48,9 @@ async function storeSizes(): Promise<Record<string, number | string>> {
   }
   for (const name of names) {
     const key = `store ${name.replace(/^hm-/, '')}`;
-    // Listing the retired multi-GB hm-audio-v1 cache crashes iOS WebKit's StorageManager/NetworkProcess,
-    // poisoning both Cache Storage and OPFS for the rest of the session — never enumerate it.
-    if (name === 'hm-audio-v1') {
+    // Listing retired audio Cache Storage buckets can crash iOS WebKit's StorageManager/NetworkProcess,
+    // poisoning both Cache Storage and OPFS for the rest of the session — never enumerate them.
+    if (name === 'hm-audio-v1' || name === 'hm-heard-v1' || name === 'hm-wave-audio-v1') {
       out[key] = 'skipped';
       continue;
     }

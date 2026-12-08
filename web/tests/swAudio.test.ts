@@ -2,78 +2,47 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const worker = readFileSync(join(here, '../public/sw.js'), 'utf8');
 const origin = 'https://hub.test';
 
-function stream(cacheName: string, contentType: string) {
-  let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void }) => void) | undefined;
-  const requests: Request[] = [];
-  const cached = () => new Response('cached bytes', { headers: { 'content-type': contentType } });
-  runInNewContext(worker, {
-    Request,
-    Response,
-    Headers,
-    URL,
-    self: {
-      location: { origin },
-      addEventListener(name: string, callback: typeof onFetch) {
-        if (name === 'fetch') onFetch = callback;
+describe('service worker', () => {
+  it('passes /api/listen/stream straight through to the browser (all local audio lives in OPFS)', () => {
+    let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
+    runInNewContext(worker, {
+      Request,
+      Response,
+      Headers,
+      URL,
+      setTimeout,
+      clearTimeout,
+      self: {
+        location: { origin },
+        addEventListener(name: string, callback: typeof onFetch) {
+          if (name === 'fetch') onFetch = callback;
+        },
       },
-    },
-    caches: {
-      open: async (name: string) => ({ match: async () => (name === cacheName ? cached() : undefined) }),
-      match: async (_: unknown, options?: { cacheName?: string }) => (options?.cacheName === cacheName ? cached() : undefined),
-    },
-    fetch: async (request: Request) => {
-      requests.push(request);
-      return new Response('server bytes', { status: 206, headers: { 'content-type': 'audio/mp4' } });
-    },
-  });
-  return async (query: string) => {
-    const request = new Request(`${origin}/api/listen/stream?ref=lib%3A1&${query}`, {
-      headers: { range: 'bytes=0-1' },
+      caches: {
+        open: vi.fn(),
+        match: vi.fn(),
+        keys: vi.fn(async () => []),
+        delete: vi.fn(async () => true),
+      },
+      fetch: vi.fn(),
     });
-    let response: Promise<Response> | undefined;
-    onFetch?.({ request, respondWith: (result) => { response = result; } });
-    return { response: await response, requests };
-  };
-}
 
-describe('service worker audio caches', () => {
-  for (const [cache, mode] of [
-    ['hm-heard-v1', 'heard=1&'],
-    ['hm-wave-audio-v1', 'wave=1&'],
-  ] as const) {
-    it(`serves range from ${cache} and bypasses it on fresh retry`, async () => {
-      const play = stream(cache, 'audio/mp4');
-      const normal = await play(`${mode}cant=ogg&can=opus-mp4`);
-      expect(normal.response?.status).toBe(206);
-      expect(await normal.response?.text()).toBe('ca');
-      expect(normal.requests).toHaveLength(0);
-
-      const retry = await play(`${mode}cant=ogg%2Cwebm%2Cflac&fresh=1`);
-      expect(await retry.response?.text()).toBe('server bytes');
-      expect(retry.requests).toHaveLength(1);
-      expect(retry.requests[0].headers.get('range')).toBe('bytes=0-1');
+    const respondWith = vi.fn();
+    onFetch?.({
+      request: new Request(`${origin}/api/listen/stream?ref=lib%3A1`, { headers: { range: 'bytes=0-1023' } }),
+      respondWith,
+      waitUntil: vi.fn(),
     });
-  }
-
-  it('skips a legacy audio/opus cache entry when the player cannot play Ogg', async () => {
-    const { response, requests } = await stream('hm-heard-v1', 'audio/opus')('heard=1&cant=ogg');
-    expect(await response?.text()).toBe('server bytes');
-    expect(requests).toHaveLength(1);
+    expect(respondWith).not.toHaveBeenCalled();
   });
 
-  it('does not serve the retired hm-audio-v1 Cache Storage bucket (offline files live in OPFS)', async () => {
-    const { response, requests } = await stream('hm-audio-v1', 'audio/mp4')('cant=ogg&can=opus-mp4');
-    expect(await response?.text()).toBe('server bytes');
-    expect(requests).toHaveLength(1);
-  });
-
-  it('falls back to live network for audio and API when Cache Storage throws TypeError Internal error', async () => {
+  it('falls back to live network for API calls when Cache Storage throws TypeError Internal error', async () => {
     let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
     const requests: string[] = [];
     const broken = async () => { throw new TypeError('Internal error'); };
@@ -98,30 +67,102 @@ describe('service worker audio caches', () => {
       },
       fetch: async (request: Request) => {
         requests.push(new URL(request.url).pathname);
-        if (request.url.includes('/api/listen/stream')) {
-          return new Response('live audio', { status: 206, headers: { 'content-type': 'audio/mp4' } });
-        }
         return new Response(JSON.stringify({ songs: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
       },
     });
 
-    const run = async (path: string) => {
-      let response: Promise<Response> | undefined;
-      onFetch?.({
-        request: new Request(`${origin}${path}`),
-        respondWith: (p) => { response = p; },
-        waitUntil: () => {},
-      });
-      return await response;
-    };
-
-    const audioRes = await run('/api/listen/stream?ref=lib%3A1&heard=1');
-    expect(audioRes?.status).toBe(206);
-    expect(await audioRes?.text()).toBe('live audio');
-
-    const apiRes = await run('/api/nd/liked');
+    let response: Promise<Response> | undefined;
+    onFetch?.({
+      request: new Request(`${origin}/api/nd/liked`),
+      respondWith: (p) => { response = p; },
+      waitUntil: () => {},
+    });
+    const apiRes = await response;
     expect(apiRes?.status).toBe(200);
     expect(await apiRes?.json()).toEqual({ songs: [] });
-    expect(requests).toEqual(['/api/listen/stream', '/api/nd/liked']);
+    expect(requests).toEqual(['/api/nd/liked']);
+  });
+
+  it('serves cached API snapshot with x-homemusic-kept when network fails offline', async () => {
+    let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
+    const stored = new Map<string, Response>([
+      [`${origin}/api/nd/liked`, new Response(JSON.stringify({ songs: [{ ref: 'lib:1' }] }), { status: 200, headers: { 'content-type': 'application/json' } })],
+    ]);
+    runInNewContext(worker, {
+      Request,
+      Response,
+      Headers,
+      URL,
+      setTimeout,
+      clearTimeout,
+      self: {
+        location: { origin },
+        addEventListener(name: string, callback: typeof onFetch) {
+          if (name === 'fetch') onFetch = callback;
+        },
+      },
+      caches: {
+        open: async () => ({
+          match: async (k: string) => stored.get(k)?.clone(),
+          put: async (k: string, v: Response) => { stored.set(k, v); },
+          keys: async () => [],
+          delete: async () => true,
+        }),
+        keys: async () => ['hm-api-v1'],
+        delete: async () => true,
+      },
+      fetch: async () => { throw new TypeError('Failed to fetch'); },
+    });
+
+    let response: Promise<Response> | undefined;
+    onFetch?.({
+      request: new Request(`${origin}/api/nd/liked`),
+      respondWith: (p) => { response = p; },
+      waitUntil: () => {},
+    });
+    const res = await response;
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get('x-homemusic-kept')).toBe('1');
+    expect(await res?.json()).toEqual({ songs: [{ ref: 'lib:1' }] });
+  });
+
+  it('purges legacy audio and image Cache Storage buckets during housekeeping', async () => {
+    let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
+    const deleted: string[] = [];
+    const scheduled: (() => void)[] = [];
+    runInNewContext(worker, {
+      Request,
+      Response,
+      Headers,
+      URL,
+      setTimeout: (fn: () => void, ms: number) => {
+        if (ms === 15000) scheduled.push(fn);
+        return 1;
+      },
+      clearTimeout: () => {},
+      self: {
+        location: { origin },
+        addEventListener(name: string, callback: typeof onFetch) {
+          if (name === 'fetch') onFetch = callback;
+        },
+      },
+      caches: {
+        open: async () => ({ match: async () => undefined, put: async () => {}, keys: async () => [], delete: async () => true }),
+        keys: async () => ['hm-shell-__BUILD_ID__', 'hm-assets-v1', 'hm-api-v1', 'hm-audio-v1', 'hm-heard-v1', 'hm-wave-audio-v1', 'hm-img-v1'],
+        delete: async (name: string) => { deleted.push(name); return true; },
+      },
+      fetch: async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
+    });
+
+    const waits: Promise<unknown>[] = [];
+    onFetch?.({
+      request: new Request(`${origin}/api/ping`),
+      respondWith: () => {},
+      waitUntil: (p) => { waits.push(p); },
+    });
+    expect(scheduled).toHaveLength(1);
+    scheduled[0]();
+    await Promise.all(waits);
+    expect(deleted).toEqual(['hm-audio-v1', 'hm-heard-v1', 'hm-wave-audio-v1', 'hm-img-v1']);
   });
 });

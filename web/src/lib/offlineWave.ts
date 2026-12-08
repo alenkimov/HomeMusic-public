@@ -1,19 +1,25 @@
 import { useSyncExternalStore } from 'react';
 import { api, apiSessionSignal, errorMessage, listenStreamUrl } from '../api/client';
 import type { ListenOut, WaveTrackOut } from '../api/types';
+import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
+import { readFile, removeFile, writeFile } from './deviceFiles';
+import { cantPlayType } from './formats';
 import { offlineSupported } from './offline';
 import { hubFetch, hubReachable, onHubBack } from './reach';
+
+/** Offline reserve for «Моя волна»: stores audio in OPFS (`wave/`) instead of Cache Storage so iOS WebKit
+ * never hits Cache Storage limits or requires Service Worker Range-slicing. */
 
 export const OFFLINE_WAVE = 'wave:offline';
 export const WAVE_SIZES = [0, 10, 20, 30] as const;
 type WaveSize = (typeof WAVE_SIZES)[number];
 export const waveBudget = (size: WaveSize) => size * 12 * 1024 * 1024;
-const CACHE = 'hm-wave-audio-v1';
+const LEGACY_CACHE = 'hm-wave-audio-v1';
 const KEY = 'hm-offline-wave:';
 const RETRY_MS = 5 * 60 * 1000;
 const RECENT_LIMIT = 120;
 
-interface Entry { track: WaveTrackOut; info: ListenOut; bytes: number }
+interface Entry { track: WaveTrackOut; info: ListenOut; bytes: number; type?: string }
 interface Saved { size: WaveSize; entries: Entry[]; recent: string[] }
 interface Scope { account: number; session?: string; attemptedAt: number; job?: AbortController; primed?: ServiceWorker }
 
@@ -29,7 +35,7 @@ const subscribe = (fn: () => void) => {
   listeners.add(fn);
   return () => { listeners.delete(fn); };
 };
-const audioUrl = (account: number, ref: string) => `${listenStreamUrl(ref)}&wave=${account}`;
+const fileKey = (account: number, ref: string) => `${account}:${ref}`;
 const isUnplayed = (entry: Entry) => !saved.recent.includes(entry.track.ref);
 const space = () => saved.entries.reduce((sum, entry) => sum + entry.bytes, 0);
 
@@ -63,8 +69,14 @@ async function withLock(active: Scope, run: () => Promise<void>, ifAvailable = f
   }
 }
 
+async function deleteEntryFile(account: number, ref: string) {
+  const key = fileKey(account, ref);
+  releaseAudioBlob('wave', key);
+  await removeFile('wave', key).catch((e) => console.debug('offline wave: file delete failed', key, e));
+}
+
 /** Remove spent entries first. A smaller user-selected limit can also remove old unplayed entries. */
-async function fit(active: Scope, cache: Cache, count: number, bytes: number, resize: boolean) {
+async function fit(active: Scope, count: number, bytes: number, resize: boolean) {
   let total = space();
   const kept = [...saved.entries];
   const removed: Entry[] = [];
@@ -79,28 +91,35 @@ async function fit(active: Scope, cache: Cache, count: number, bytes: number, re
   }
   if (removed.length) {
     write(active, { ...saved, entries: kept });
-    for (const entry of removed) await cache.delete(audioUrl(active.account, entry.track.ref));
+    for (const entry of removed) await deleteEntryFile(active.account, entry.track.ref);
   }
   return true;
 }
 
-async function checkCache(active: Scope) {
+async function checkFiles(active: Scope) {
   await withLock(active, async () => {
     if (scope !== active) return;
-    const cache = await caches.open(CACHE);
-    const own = (await cache.keys()).filter((req) =>
-      new URL(req.url).searchParams.get('wave') === String(active.account));
-    if (scope !== active) return;
+    if (typeof caches !== 'undefined') {
+      await caches.delete(LEGACY_CACHE).catch((e) => console.debug('offline wave: legacy cache delete failed', e));
+    }
     saved = read(active.account);
-    const address = (entry: Entry) => new URL(audioUrl(active.account, entry.track.ref), location.origin).href;
-    const keys = new Set(own.map((req) => req.url));
-    const entries = saved.entries.filter((entry) => keys.has(address(entry)));
-    if (entries.length !== saved.entries.length) write(active, { ...saved, entries });
-    // A page may close between writing the audio and committing its metadata.
-    const known = new Set(entries.map(address));
-    await Promise.all(own.filter((req) => !known.has(req.url)).map((req) => cache.delete(req)));
+    const verified: Entry[] = [];
+    for (const entry of saved.entries) {
+      if (cantPlayType(entry.type)) {
+        await deleteEntryFile(active.account, entry.track.ref);
+        continue;
+      }
+      try {
+        const file = await readFile('wave', fileKey(active.account, entry.track.ref));
+        if (file && file.size === entry.bytes) verified.push(entry);
+      } catch (e) {
+        console.debug('offline wave: reconcile read skipped', entry.track.ref, e);
+        verified.push(entry);
+      }
+    }
     if (scope !== active) return;
-    await fit(active, cache, saved.size, waveBudget(saved.size), true);
+    if (verified.length !== saved.entries.length) write(active, { ...saved, entries: verified });
+    await fit(active, saved.size, waveBudget(saved.size), true);
   });
 }
 
@@ -109,19 +128,22 @@ export function setOfflineWaveAccount(account: number | null) {
   const previous = scope;
   if (previous) {
     previous.job?.abort();
+    const prevEntries = read(previous.account).entries;
     void withLock(previous, async () => {
       if (scope?.account === previous.account) return;
       localStorage.removeItem(KEY + previous.account);
-      const cache = await caches.open(CACHE);
-      await Promise.all((await cache.keys()).filter((req) =>
-        new URL(req.url).searchParams.get('wave') === String(previous.account)).map((req) => cache.delete(req)));
+      for (const entry of prevEntries) await deleteEntryFile(previous.account, entry.track.ref);
+      clearAudioBlobs('wave');
+      if (typeof caches !== 'undefined') {
+        await caches.delete(LEGACY_CACHE).catch((e) => console.debug('offline wave: legacy cache delete failed', e));
+      }
     }).catch(console.warn);
   }
   scope = account != null && offlineSupported() ? { account, attemptedAt: 0 } : null;
   saved = scope ? read(scope.account) : EMPTY;
   problem = null;
   emit();
-  if (scope) void checkCache(scope).then(() => refreshWaveReserve()).catch(console.warn);
+  if (scope) void checkFiles(scope).then(() => refreshWaveReserve()).catch(console.warn);
 }
 
 // On the first launch /me may finish before the new worker claims the page. Warm its offline copy as soon as it can.
@@ -141,9 +163,37 @@ export function useWaveReserve() {
 export const offlineWaveTracks = (): WaveTrackOut[] => saved.size ? saved.entries.filter(isUnplayed).map((entry) => entry.track) : [];
 export const waveReserveEnabled = () => saved.size > 0;
 
-export function waveAudio(ref: string) {
+export function waveAudio(ref: string): { key: string; url?: string; info: ListenOut } | null {
   const entry = saved.entries.find((e) => e.track.ref === ref);
-  return scope && saved.size && entry ? { url: audioUrl(scope.account, ref), info: entry.info } : null;
+  if (!scope || !saved.size || !entry || cantPlayType(entry.type)) return null;
+  const key = fileKey(scope.account, ref);
+  return { key, url: cachedAudioBlob('wave', key), info: entry.info };
+}
+
+export async function openWaveAudio(key: string): Promise<string | null> {
+  if (!scope) return null;
+  const prefix = `${scope.account}:`;
+  if (!key.startsWith(prefix)) return null;
+  const ref = key.slice(prefix.length);
+  const entry = saved.entries.find((e) => e.track.ref === ref);
+  if (!entry) return null;
+  const result = await openAudioBlob('wave', key, entry.type, entry.bytes);
+  if (result.status === 'ok') return result.url;
+  if (result.status === 'missing') await dropWaveAudio(key);
+  else console.warn('offline wave: OPFS file could not be read', key, result.error);
+  return null;
+}
+
+export async function dropWaveAudio(key: string): Promise<void> {
+  const active = scope;
+  if (!active) return;
+  const prefix = `${active.account}:`;
+  if (!key.startsWith(prefix)) return;
+  const ref = key.slice(prefix.length);
+  await deleteEntryFile(active.account, ref);
+  const latest = read(active.account);
+  const next = latest.entries.filter((e) => e.track.ref !== ref);
+  if (next.length !== latest.entries.length) write(active, { ...latest, entries: next });
 }
 
 export async function setWaveReserveSize(size: WaveSize) {
@@ -157,7 +207,7 @@ export async function setWaveReserveSize(size: WaveSize) {
     // Persist the new limit immediately so a downloader in another tab stops on its next check.
     write(active, { ...read(active.account), size });
     if (size) void navigator.storage?.persist?.().catch((e) => console.debug('storage persist failed', e));
-    await checkCache(active);
+    await checkFiles(active);
     if (scope === active && saved.size) await refreshWaveReserve(true);
   } catch (e) {
     if (scope === active) { problem = errorMessage(e); emit(); }
@@ -206,7 +256,8 @@ async function download(active: Scope, track: WaveTrackOut, signal: AbortSignal,
     chunks.push(value as Uint8Array<ArrayBuffer>);
   }
   if (!size || (declared && declared !== size && !response.headers.get('content-encoding'))) throw new Error('Аудиофайл скачался не полностью');
-  return { info, blob: new Blob(chunks, { type: response.headers.get('content-type') ?? 'audio/mpeg' }) };
+  const type = response.headers.get('content-type') ?? 'audio/mpeg';
+  return { info, type, blob: new Blob(chunks, { type }) };
 }
 
 export async function refreshWaveReserve(force = false) {
@@ -238,7 +289,6 @@ export async function refreshWaveReserve(force = false) {
         if (!saved.entries.length) problem = 'Запустите «Мою волну» с интернетом, чтобы собрать запас';
         return;
       }
-      const cache = await caches.open(CACHE);
       let added = 0;
       for (const track of tracks) {
         signal.throwIfAborted();
@@ -262,21 +312,22 @@ export async function refreshWaveReserve(force = false) {
         saved = read(active.account);
         if (saved.size !== size) break;
         if (!ready || saved.recent.includes(track.ref)) continue;
-        if (!await fit(active, cache, size - 1, waveBudget(size) - ready.blob.size, false)) continue;
-        const url = audioUrl(active.account, track.ref);
+        if (!await fit(active, size - 1, waveBudget(size) - ready.blob.size, false)) continue;
+        const key = fileKey(active.account, track.ref);
         signal.throwIfAborted();
-        await cache.put(url, new Response(ready.blob, { headers: { 'content-type': ready.blob.type } }));
+        await writeFile('wave', key, ready.blob);
+        releaseAudioBlob('wave', key);
         try {
           signal.throwIfAborted();
           const latest = read(active.account);
           if (latest.size !== size || latest.recent.includes(track.ref)) {
-            await cache.delete(url);
+            await deleteEntryFile(active.account, track.ref);
             continue;
           }
-          write(active, { ...latest, entries: [...latest.entries, { track, info: ready.info, bytes: ready.blob.size }] });
+          write(active, { ...latest, entries: [...latest.entries, { track, info: ready.info, bytes: ready.blob.size, type: ready.type }] });
           added++;
         } catch (e) {
-          await cache.delete(url);
+          await deleteEntryFile(active.account, track.ref);
           throw e;
         }
       }
@@ -289,17 +340,19 @@ export async function refreshWaveReserve(force = false) {
   }
 }
 
-window.addEventListener('storage', (event) => {
-  const active = scope;
-  if (!active || event.key !== KEY + active.account) return;
-  const data = read(active.account);
-  if (data.size !== saved.size) active.job?.abort();
-  saved = data;
-  emit();
-});
-onHubBack(() => void refreshWaveReserve());
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshWaveReserve(); });
-navigator.serviceWorker?.addEventListener('controllerchange', () => {
-  if (scope && saved.size && hubReachable()) warmOfflineIdentity(scope);
-});
-window.setInterval(() => void refreshWaveReserve(), RETRY_MS);
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    const active = scope;
+    if (!active || event.key !== KEY + active.account) return;
+    const data = read(active.account);
+    if (data.size !== saved.size) active.job?.abort();
+    saved = data;
+    emit();
+  });
+  onHubBack(() => void refreshWaveReserve());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshWaveReserve(); });
+  navigator.serviceWorker?.addEventListener('controllerchange', () => {
+    if (scope && saved.size && hubReachable()) warmOfflineIdentity(scope);
+  });
+  window.setInterval(() => void refreshWaveReserve(), RETRY_MS);
+}

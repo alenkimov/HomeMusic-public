@@ -5,12 +5,14 @@ import {
   getListenState,
   heard,
   onWave,
+  openLocalAudio,
   playbackRef,
   rememberSaid,
   rt,
   setState,
+  sourceOf,
 } from './listenState';
-import { keptPlays, keptRef, openKept } from './offline';
+import { keptPlays } from './offline';
 import { OFFLINE_WAVE, waveAudio } from './offlineWave';
 import { hubReachable } from './reach';
 
@@ -59,7 +61,10 @@ export function prefetchNext() {
     if (first) ahead.push(first);
   }
   for (const t of ahead) {
-    if (keptPlays(t)) void openKept(keptRef(t)).catch((e) => console.debug('openKept prefetch failed', e));
+    const src = sourceOf(t, s.context);
+    if (src.localFile && !src.localFile.url) {
+      void openLocalAudio(src.localFile).catch((e) => console.debug('local audio prefetch failed', e));
+    }
   }
   if (!hubReachable()) return;
   const want = new Map(ahead.flatMap((t, k) =>

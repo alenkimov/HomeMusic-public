@@ -1,36 +1,33 @@
 import { useSyncExternalStore } from 'react';
 import { api, listenStreamUrl } from '../api/client';
 import type { ListenOut } from '../api/types';
-import { AS_IT_IS } from './formats';
+import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
+import { readFile, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
+import { cantPlayType } from './formats';
 import { fileReplaced as keptFileReplaced, isKeptRef, offlineSupported } from './offline';
 import { hubReachable } from './reach';
 import type { LikeTarget } from './stars';
 
-/** «Кеш прослушанного»: what was listened to stays on the device, without asking — apart from what is kept for
- * offline (`lib/offline.ts`: the lists the listener keeps, for good). A track heard again starts at once and plays
- * without the network; so do the next ones of a queue, fetched ahead (`listen.ts`, `prefetchNext`).
- *
- * The audio is in the browser's cache (`hm-heard-v1`) under the address the player asks for, and the service worker
- * (`public/sw.js`) answers from it when the address says `heard=1`: the player says so only while the copy is the
- * track's file (`heardPlays`) — a file put another in its place is fetched anew, as a kept one is. What is kept here
- * has a limit (`heardLimit`, chosen in «Хранилище»): past it, the longest unheard go first, and of them first the
- * ones neither liked nor in a playlist. */
+/** «Кеш прослушанного»: recently played tracks kept in OPFS (`heard/`) so replaying them starts immediately
+ * and works offline, separate from pinned offline lists (`lib/offline.ts`). Evicts oldest non-favorite tracks first
+ * once the user's configured storage limit is reached. */
 
 const DB = 'homemusic-heard';
-const CACHE = 'hm-heard-v1';
+const LEGACY_CACHE = 'hm-heard-v1';
 const LIMIT_KEY = 'hm-heard-limit-gb';
 export const HEARD_LIMITS_GB = [0, 1, 2, 5, 10, 20, 50] as const;
 const DEFAULT_GB = 5;
-const WAIT_MS = 5000; // a track starts first; its copy is fetched once it plays
+const WAIT_MS = 5000; // let playback start first before writing the local copy
 
 interface HeardTrack {
-  ref: string; // the address the player asks for (`lib:<id>` for the library's tracks)
-  alias: string; // the track's own ref, as a row knows it
+  ref: string; // playback ref (`lib:<id>` for library tracks)
+  alias: string; // row's ref
   info: ListenOut;
   like: LikeTarget;
-  songId: string | null; // the playlists' key of it (`lib/inPlaylists.ts`)
+  songId: string | null;
   size: number;
-  at: number; // last heard
+  type?: string;
+  at: number; // last heard timestamp
 }
 
 const index = new Map<string, HeardTrack>();
@@ -48,7 +45,6 @@ const subscribe = (cb: () => void) => {
   subs.add(cb);
   return () => void subs.delete(cb);
 };
-const keyOf = (ref: string) => new URL(listenStreamUrl(ref, AS_IT_IS), window.location.origin).href;
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -79,6 +75,26 @@ function put(h: HeardTrack) {
   byAlias.set(h.alias, h.ref);
 }
 
+/** Verify IndexedDB entries against OPFS `'heard'` files and purge legacy Cache Storage bucket once. */
+async function reconcileHeard() {
+  if (typeof caches !== 'undefined') {
+    await caches.delete(LEGACY_CACHE).catch((e) => console.debug('heard: legacy cache delete failed', e));
+  }
+  const all = [...index.values()];
+  const gone: string[] = [];
+  for (const h of all) {
+    try {
+      const file = await readFile('heard', h.ref);
+      if (!file || file.size !== h.size || cantPlayType(h.type)) gone.push(h.ref);
+    } catch (e) {
+      console.debug('heard: reconcile read skipped', h.ref, e);
+    }
+  }
+  if (!gone.length) return;
+  for (const ref of gone) await drop(ref);
+  emit();
+}
+
 /** Reads what was kept (once). */
 export function initHeard(): Promise<void> {
   if (!offlineSupported()) return Promise.resolve();
@@ -89,6 +105,7 @@ export function initHeard(): Promise<void> {
       console.warn('heard: what was kept could not be read', e);
     }
     emit();
+    void reconcileHeard().catch((e) => console.debug('heard reconcile failed', e));
   })();
   return ready;
 }
@@ -113,13 +130,37 @@ const uidOf = (file: { uid?: string | null } | null | undefined) => file?.uid ??
  * reached (the old file is better than none). */
 export function heardPlays(ref: string, file?: { uid?: string | null } | null, audioRef?: string | null): boolean {
   const h = index.get(ref);
-  if (!h) return false;
+  if (!h || cantPlayType(h.type)) return false;
   const uid = uidOf(file);
   return !hubReachable() || (uid ? (!h.info.file_uid || h.info.file_uid === uid) : !audioRef || h.info.audio_ref === audioRef);
 }
 
 /** What the Hub said of the file when it was kept: the player shows it when the Hub cannot be asked. */
 export const heardInfo = (ref: string): ListenOut | null => index.get(ref)?.info ?? null;
+
+/** Synchronous lookup of an already-opened heard audio `blob:` URL. */
+export const heardAudioUrl = (ref: string): string | undefined => cachedAudioBlob('heard', ref);
+
+/** Open a heard track's OPFS file on demand as a `blob:` URL. */
+export async function openHeard(ref: string): Promise<string | null> {
+  const h = index.get(ref);
+  if (!h) return null;
+  const result = await openAudioBlob('heard', ref, h.type, h.size);
+  if (result.status === 'ok') return result.url;
+  if (result.status === 'missing') {
+    await drop(ref);
+    emit();
+  } else {
+    console.warn('heard: OPFS file could not be read', ref, result.error);
+  }
+  return null;
+}
+
+/** Drop a corrupt or unplayable heard copy. */
+export async function dropHeard(ref: string): Promise<void> {
+  await drop(ref);
+  emit();
+}
 
 /** A track is played (or is next): touched if it is kept, else fetched — once it has had its moment to start. */
 export function noteHeard(ref: string, alias: string, like: LikeTarget, songId: string | null, file?: { uid?: string | null } | null,
@@ -147,10 +188,15 @@ async function pump() {
   running = true;
   try {
     while (queue.length && hubReachable()) {
-      const q = queue.shift()!;
+      const q = queue.shift();
+      if (!q) break;
       try {
         await fetchOne(q.ref, q.alias, q.like, q.songId);
       } catch (e) {
+        if (roomRanOut(e)) {
+          queue.length = 0;
+          break;
+        }
         console.info('heard: not kept', q.ref, e);
       }
     }
@@ -168,22 +214,20 @@ async function fetchOne(ref: string, alias: string, like: LikeTarget, songId: st
   if (!blob.size) throw new Error('пустой файл');
   const type = res.headers.get('content-type') || 'audio/mpeg';
   const audioRef = res.headers.get('x-homemusic-audio-ref');
-  const headers = { 'content-type': type, 'content-length': String(blob.size), 'x-homemusic-audio-ref': audioRef ?? '' };
-  await (await caches.open(CACHE)).put(keyOf(ref), new Response(blob, { headers }));
-  const h: HeardTrack = { ref, alias, info: { ...info, audio_ref: audioRef }, like, songId, size: blob.size, at: Date.now() };
+  await writeFile('heard', ref, blob);
+  releaseAudioBlob('heard', ref);
+  const h: HeardTrack = { ref, alias, info: { ...info, audio_ref: audioRef }, like, songId, size: blob.size, type, at: Date.now() };
   await tx('readwrite', (s) => s.put(h));
   // the same track kept under another address (heard from the catalog, now the library's): one copy of it is enough
   const before = byAlias.get(alias);
   put(h);
   if (before && before !== ref) await drop(before);
-  // the browser is asked not to clear this site's storage when the device runs short
   void navigator.storage?.persist?.().catch((e) => console.debug('storage persist failed', e));
   emit();
   await evict();
 }
 
-/** Past the limit: the longest unheard go, the ones neither liked nor in a playlist first. (The likes and the
- * playlists are read when needed: the player imports this module, and they import the player.) */
+/** Past the limit: the longest unheard go, the ones neither liked nor in a playlist first. */
 async function evict() {
   const limit = heardLimit();
   let total = [...index.values()].reduce((n, h) => n + h.size, 0);
@@ -204,10 +248,13 @@ async function drop(ref: string) {
   if (!h) return;
   index.delete(ref);
   if (byAlias.get(h.alias) === ref) byAlias.delete(h.alias);
+  releaseAudioBlob('heard', ref);
   try {
-    await (await caches.open(CACHE)).delete(keyOf(ref));
+    await removeFile('heard', ref);
     await tx('readwrite', (s) => s.delete(ref));
-  } catch { /* gone already */ }
+  } catch (e) {
+    console.debug('heard: drop failed', ref, e);
+  }
 }
 
 /** The file of a track was put another in its place: its copy here goes (the next listen fetches the new one). */
@@ -229,9 +276,11 @@ export async function clearHeard() {
   index.clear();
   byAlias.clear();
   queue.length = 0;
+  clearAudioBlobs('heard');
   try {
     await tx('readwrite', (s) => s.clear());
-    await caches.delete(CACHE);
+    await removeFolder('heard');
+    if (typeof caches !== 'undefined') await caches.delete(LEGACY_CACHE);
   } catch (e) {
     console.warn('heard: could not clear', e);
   }
