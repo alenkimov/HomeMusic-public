@@ -369,7 +369,7 @@ def test_a_song_may_be_in_several_languages():
     assert languages("la la la\n" * 5) == [] and languages("") == []
 
 
-async def test_genre_sources_share_one_tag_and_respect_removal(env):
+async def test_genre_sources_ignore_file_and_block_manual_edits(env):
     from app import tags
     from app.db import session_scope
     from app.models.library import Track
@@ -377,51 +377,52 @@ async def test_genre_sources_share_one_tag_and_respect_removal(env):
     track_id = await add_track("nd-genres")
     async with session_scope() as s:
         track = await s.get(Track, track_id)
-        track.genre = "Jazz"
-        track.genre_sources = {"spotify": ["Pop"], "file": [" pop "]}
+        track.genre = "Jazz"  # legacy/file Track.genre is ignored
+        track.genre_sources = {"spotify": ["Pop"], "file": [" pop ", "Rock"]}
         await s.flush()
         await tags.sync(s, [track_id])
 
     client = env["client"]
     data = (await client.get("/api/tags")).json()
     names = {t["name"]: str(t["id"]) for g in data["groups"] if g["id"] == "genre" for t in g["tags"]}
-    assert set(names) == {"Поп", "Джаз"}
+    assert set(names) == {"Поп"}
     provenance = (await client.get("/api/tags/genre-sources")).json()[str(track_id)]
-    assert set(provenance[names["Поп"]]) == {"spotify", "file"}
-    assert provenance[names["Джаз"]] == ["unknown"]
+    assert provenance[names["Поп"]] == ["spotify"]
 
+    # Users cannot remove or add Hub-managed auto tags
     response = await client.post("/api/tags/assign", json={"track_ids": [track_id], "remove": [int(names["Поп"])]})
-    assert response.status_code == 200
+    assert response.status_code == 403
     async with session_scope() as s:
         track = await s.get(Track, track_id)
         track.genre_sources = {**track.genre_sources, "lastfm": ["pop"]}
         await s.flush()
         await tags.sync(s, [track_id])
     sources = (await client.get("/api/tags/genre-sources")).json()
-    assert sources[str(track_id)] == {names["Джаз"]: ["unknown"]}
+    assert set(sources[str(track_id)][names["Поп"]]) == {"spotify", "lastfm"}
 
 
 async def test_tags_languages_genres_and_ones_own(env):
     from app import tags
     from app.db import session_scope
     from app.lyrics.providers import Found
+    from app.models.accounts import User
     from app.models.library import Track
+    from app.security import encrypt
 
     c, answers = env["client"], env["answers"]
     a = await add_track("nd1")
     b = await add_track("nd2")
     async with session_scope() as s:
-        (await s.get(Track, a)).genre = "Asian Music"
+        (await s.get(Track, a)).genre_sources = {"deezer": ["Asian Music"]}
     answers["lrclib"] = Found("lrclib", plain="君はふてぶてしくつぶやいた\n" * 6 + "and you know that I love you\n" * 3)
     await c.get("/api/lyrics", params={"nd_song_id": "nd1"})  # the lyrics are found: the languages are told
     async with session_scope() as s:
         await tags.sync(s)
     r = (await c.get("/api/tags")).json()
     by = {g["id"]: {t["name"]: t for t in g["tags"]} for g in r["groups"]}
-    # «без слов» is always there to be put on by hand, though no track has it yet
-    assert set(by["lang"]) == {"японский", "английский", "без слов"} and by["lang"]["без слов"]["count"] == 0
-    assert set(by["genre"]) == {"Азиатская"} and by["own"] == {}
-    assert sorted((await by_songs(r["map"]))["nd1"]) == sorted([by["lang"]["японский"]["id"], by["lang"]["английский"]["id"], by["genre"]["Азиатская"]["id"]])
+    assert set(by["lang"]) == {"японский", "английский"}
+    assert set(by["context"]) == {"Азиатская"} and by["genre"] == {} and by["own"] == {}
+    assert sorted((await by_songs(r["map"]))["nd1"]) == sorted([by["lang"]["японский"]["id"], by["lang"]["английский"]["id"], by["context"]["Азиатская"]["id"]])
     assert "nd2" not in (await by_songs(r["map"]))
 
     # a tag of one's own, on several tracks at once; the same name again is the same tag
@@ -430,17 +431,21 @@ async def test_tags_languages_genres_and_ones_own(env):
     r = (await c.post("/api/tags/assign", json={"track_ids": await tids("nd1", "nd2"), "add": [chill["id"]]})).json()
     assert chill["id"] in (await by_songs(r["map"]))["nd1"] and (await by_songs(r["map"]))["nd2"] == [chill["id"]]
 
-    # a tag the Hub set, taken off by hand, stays off; put back by hand, it stays on
+    # auto tags cannot be modified by hand; own tags can be removed and are strictly per-user
     en = by["lang"]["английский"]["id"]
-    await c.post("/api/tags/assign", json={"track_ids": await tids("nd1"), "remove": [en, chill["id"]]})
-    async with session_scope() as s:
-        await tags.sync(s)
+    assert (await c.post("/api/tags/assign", json={"track_ids": await tids("nd1"), "remove": [en]})).status_code == 403
+    assert (await c.post("/api/tags/assign", json={"track_ids": await tids("nd1"), "remove": [chill["id"]]})).status_code == 200
     r = (await c.get("/api/tags")).json()
-    assert en not in (await by_songs(r["map"]))["nd1"] and chill["id"] not in (await by_songs(r["map"]))["nd1"]
-    await c.post("/api/tags/assign", json={"track_ids": await tids("nd1"), "add": [en]})
+    assert en in (await by_songs(r["map"]))["nd1"] and chill["id"] not in (await by_songs(r["map"]))["nd1"]
+
+    # Another user does not see this user's own tags
     async with session_scope() as s:
-        await tags.sync(s)
-    assert en in (await by_songs((await c.get("/api/tags")).json()["map"]))["nd1"]
+        other = User(nd_username="other_listener", nd_password_enc=encrypt("x"))
+        s.add(other)
+        await s.flush()
+        other_cat = await tags.catalog(s, other.id)
+        other_own = next(g["tags"] for g in other_cat["groups"] if g["id"] == "own")
+        assert other_own == []
 
     # «no lyrics for this track» is «без слов», and the languages of the old text are gone
     await c.post("/api/lyrics/choose", json={"track_id": b, "source": None})
@@ -448,53 +453,36 @@ async def test_tags_languages_genres_and_ones_own(env):
     r = (await c.get("/api/tags")).json()
     names = {t["id"]: t["name"] for g in r["groups"] for t in g["tags"]}
     assert [names[i] for i in (await by_songs(r["map"]))["nd2"] if names[i] != "chill"] == ["без слов"]
-    assert "японский" not in [names[i] for i in (await by_songs(r["map"]))["nd1"]] and "английский" in [names[i] for i in (await by_songs(r["map"]))["nd1"]]
+    assert sorted(names[i] for i in (await by_songs(r["map"]))["nd1"]) == ["Азиатская", "без слов"]
 
 
-async def test_no_words_by_hand_by_a_source_and_what_it_does_to_the_search(env):
-    from sqlalchemy import select
-
+async def test_no_words_by_source_and_lyrics_choice(env):
     from app import tags
     from app.db import session_scope
     from app.lyrics.providers import Found
-    from app.models.lyrics import Lyrics
 
-    c, calls, answers = env["client"], env["calls"], env["answers"]
+    c, answers = env["client"], env["answers"]
     a = await add_track("nd1")
     b = await add_track("nd2")
     async with session_scope() as s:
         await tags.sync(s)
 
-    async def state() -> tuple[dict, dict]:
+    async def state() -> dict:
         r = (await c.get("/api/tags")).json()
         names = {t["id"]: t["name"] for g in r["groups"] for t in g["tags"]}
-        return {song: sorted(names[i] for i in ids) for song, ids in (await by_songs(r["map"])).items()}, {v: k for k, v in names.items()}
+        return {song: sorted(names[i] for i in ids) for song, ids in (await by_songs(r["map"])).items()}
 
-    _, ids = await state()
-    # put on by hand (a track just uploaded, never looked for): the text is not looked for at all
-    await c.post("/api/tags/assign", json={"track_ids": await tids("nd1"), "add": [ids["без слов"]]})
-    assert (await state())[0] == {"nd1": ["без слов"]}
-    r = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()
-    assert (r["kind"], r["pinned"]) == ("none", True) and calls == []
-
-    # taken off: the track is looked for again, as a new one — and the tag stays off though a source says «instrumental»
-    answers["lrclib"] = Found("lrclib", instrumental=True)
-    await c.post("/api/tags/assign", json={"track_ids": await tids("nd1"), "remove": [ids["без слов"]]})
-    async with session_scope() as s:
-        assert (await s.execute(select(Lyrics).where(Lyrics.track_id == a))).scalar_one_or_none() is None
-    r = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()
-    assert (r["kind"], r["pinned"]) == ("none", False) and "lrclib" in calls
-    assert "nd1" not in (await state())[0]
-    # …until the listener says «no lyrics» in the lyrics window
+    # «no lyrics» chosen in the lyrics sheet sets «без слов»
     await c.post("/api/lyrics/choose", json={"track_id": a, "source": None})
-    assert (await state())[0] == {"nd1": ["без слов"]}
+    assert (await state()) == {"nd1": ["без слов"]}
 
     # a source that calls the track an instrumental sets the tag by itself; a text found elsewhere outweighs it
+    answers["lrclib"] = Found("lrclib", instrumental=True)
     await c.get("/api/lyrics", params={"nd_song_id": "nd2"})
-    assert (await state())[0]["nd2"] == ["без слов"]
+    assert (await state())["nd2"] == ["без слов"]
     answers["ovh"] = Found("ovh", plain="and you know that I love you\n" * 6)
     await c.post("/api/lyrics/reset", json={"track_id": b})
-    assert (await state())[0]["nd2"] == ["английский"]
+    assert (await state())["nd2"] == ["английский"]
 
 
 async def test_own_tags_are_renamed_merged_deleted_and_selections_follow(env):
@@ -696,13 +684,13 @@ async def test_a_track_joined_away_while_its_tags_are_told_is_left_out_not_an_er
     gone, kept = await add_track("nd-gone"), await add_track("nd-kept")
     async with session_scope() as s:
         for tid in (gone, kept):
-            (await s.get(Track, tid)).genre = "Rock"
+            (await s.get(Track, tid)).genre_sources = {"spotify": ["Rock"]}
     real = tags.get_or_create
     joined = []
 
-    async def get_or_create(s, *args, **kw):  # its second call is once the tracks are read: one is joined away now
+    async def get_or_create(s, *args, **kw):  # first call is once the tracks are read: one is joined away now
         joined.append(args)
-        if len(joined) == 2:
+        if len(joined) == 1:
             async with session_scope() as other:
                 await other.execute(delete(Track).where(Track.id == gone))
         return await real(s, *args, **kw)

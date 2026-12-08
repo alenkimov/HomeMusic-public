@@ -3,9 +3,10 @@ while the current one is on the GPU."""
 
 import asyncio
 import contextlib
+import gc
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
@@ -22,7 +23,14 @@ log = logging.getLogger("embedder.worker")
 class Engine:
     """One model at a time. `state`: idle (not loaded) | loading | ready | error."""
 
-    def __init__(self, settings: Settings, factory: Callable[[Settings], Model], *, name: str):
+    def __init__(
+        self,
+        settings: Settings,
+        factory: Callable[[Settings], Model],
+        *,
+        name: str,
+        before_load: Callable[[], Awaitable[None]] | None = None,
+    ):
         self.settings = settings
         self.factory = factory
         # vectors are stored and compared under this name; it does not depend on the device
@@ -34,6 +42,7 @@ class Engine:
         self._lock = asyncio.Lock()
         # serializes model calls: the worker's batches and /text share one model
         self.busy = asyncio.Lock()
+        self._before_load = before_load
 
     async def ensure(self) -> Model:
         self.last_used = time.monotonic()
@@ -42,6 +51,8 @@ class Engine:
         async with self._lock:
             if self.model:
                 return self.model
+            if self._before_load is not None:
+                await self._before_load()
             self.state, self.error = "loading", None
             t = time.monotonic()
             try:
@@ -61,8 +72,14 @@ class Engine:
     async def unload(self) -> None:
         async with self._lock, self.busy:
             if self.model:
-                await asyncio.to_thread(self.model.close)
+                model = self.model
                 self.model = None
+
+                def _drop() -> None:
+                    model.close()
+                    gc.collect()
+
+                await asyncio.to_thread(_drop)
                 self.state = "idle"
                 log.info("model unloaded (idle)")
 
@@ -92,7 +109,16 @@ class Stats:
 
 
 class Worker:
-    def __init__(self, settings: Settings, store: Store, engine: Engine, client: httpx.AsyncClient, sr: int):
+    def __init__(
+        self,
+        settings: Settings,
+        store: Store,
+        engine: Engine,
+        client: httpx.AsyncClient,
+        sr: int,
+        *,
+        on_idle: Callable[[], Awaitable[None]] | None = None,
+    ):
         self.s = settings
         self.store = store
         self.engine = engine
@@ -101,6 +127,7 @@ class Worker:
         self.wake = asyncio.Event()
         self.stats = Stats()
         self._sem = asyncio.Semaphore(settings.downloads)
+        self._on_idle = on_idle
 
     async def _prepare_one(self, it: Item) -> np.ndarray | None:
         async with self._sem:
@@ -196,6 +223,8 @@ class Worker:
         idle = self.s.idle_unload_s
         if idle and self.engine.model and time.monotonic() - self.engine.last_used >= idle and not self.engine.busy.locked():
             await self.engine.unload()
+        if self._on_idle is not None:
+            await self._on_idle()
         self.wake.clear()
         if self.store.pending():  # queued between the check and clear()
             return

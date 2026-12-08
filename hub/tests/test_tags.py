@@ -42,6 +42,8 @@ def test_taxonomy_cleans_mojibake_splits_composites_and_ignores_junk():
     assert tag_taxonomy.resolve("\ufeffruspop").targets == (("genre", "Поп"),)
     assert tag_taxonomy.resolve("Chillstep").targets == (("genre", "Электроника"), ("mood", "Спокойное"))
     assert tag_taxonomy.resolve("Anime Rock").targets == (("genre", "Рок"), ("context", "Аниме"))
+    assert tag_taxonomy.resolve("Asian Music").targets == (("context", "Азиатская"),)
+    assert tag_taxonomy.resolve("Азиатская музыка").targets == (("context", "Азиатская"),)
     assert tag_taxonomy.resolve("Films/Games").targets == (("context", "Саундтрек"), ("context", "Игры"))
     assert tag_taxonomy.resolve("Alternative/Indie Pop/Indie Rock").targets == (
         ("genre", "Альтернатива"), ("genre", "Поп"), ("genre", "Инди"),
@@ -91,22 +93,28 @@ async def test_sync_projects_canonical_tags_queues_unknowns_and_ai_resolves(hub_
             s.add(user)
             t1 = Track(
                 artist="Artist A", title="Song A", fingerprint="artist a|song a",
-                genre="䰀漀挀愀氀ⴀ椀渀搀椀攀",
+                genre="Metal",  # legacy/file Track.genre must be completely ignored
                 genre_sources={
                     "spotify": ["Chillstep", "BrandNewSubgenreX"],
-                    "deezer": ["Films/Games"],
+                    "deezer": ["Films/Games", "Asian Music"],
                     "yandex": ["rusrap"],
-                    "file": ["DriveMusic.me"],
+                    "applemusic": ["䰀漀挀愀氀ⴀ椀渀搀椀攀"],
+                    "file": ["DriveMusic.me", "Jazz", "FileOnlyUnknownToken"],
                 },
             )
             s.add(t1)
             await s.flush()
             s.add(TrackFile(track_id=t1.id, path="a.mp3", uid="u-mood-1", main=True, nd_song_id="nd-song-1"))
+            # Simulate a legacy manual genre tag that must be purged on full sync
+            legacy_tag = Tag(group="genre", name="Asian Music", user_id=None)
+            s.add(legacy_tag)
+            await s.flush()
+            s.add(TrackTag(track_id=t1.id, tag_id=legacy_tag.id, auto=False))
             await s.flush()
 
             await tags.sync(s)
 
-            # Canonical tags assigned; raw/junk/unknown strings never created as tags
+            # Canonical tags assigned from trusted sources only; file/Track.genre/legacy manual auto tags are ignored/purged
             assigned = {
                 (g, name)
                 for g, name in (await s.execute(
@@ -121,11 +129,19 @@ async def test_sync_projects_canonical_tags_queues_unknowns_and_ai_resolves(hub_
             assert ("mood", "Спокойное") in assigned
             assert ("context", "Саундтрек") in assigned
             assert ("context", "Игры") in assigned
-            assert all(name not in {"BrandNewSubgenreX", "DriveMusic.me", "rusrap"} for _, name in assigned)
+            assert ("context", "Азиатская") in assigned
+            assert ("genre", "Метал") not in assigned
+            assert ("genre", "Джаз") not in assigned
+            assert ("genre", "Asian Music") not in assigned
+            assert all(name not in {"BrandNewSubgenreX", "DriveMusic.me", "rusrap", "FileOnlyUnknownToken"} for _, name in assigned)
 
-            # Unknown token queued as pending in tag_aliases
+            # Legacy non-canonical auto tag was pruned
+            assert await s.get(Tag, legacy_tag.id) is None
+
+            # Unknown token from trusted source queued as pending; file unknown ignored
             alias = await s.get(TagAlias, "brandnewsubgenrex")
             assert alias is not None and alias.status == "pending" and alias.seen_count == 1
+            assert await s.get(TagAlias, "fileonlyunknowntoken") is None
 
             # Source attribution maps canonical tags back to raw sources
             sources = json.loads(await tags.genre_sources_json(s, user.id))

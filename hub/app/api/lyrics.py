@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import vocal
 from app.ai import llm
 from app.auth import admin_user, current_user
-from app.db import get_session
+from app.db import get_session, session_scope
 from app.jobs.queue import notify
 from app.library.files import main_of
 from app.lyrics import archive, reading, service, similarity, translate, translations
@@ -467,21 +467,33 @@ async def fuzzy_lyrics_search(q: str, limit: int = 20, user: User = Depends(curr
 
 
 @router.post("/analyze-vocal", response_model=VocalAnalysisOut)
-async def analyze_vocal_now(track_id: int, user: User = Depends(current_user),
-                            s: AsyncSession = Depends(get_session, scope="function")):
+async def analyze_vocal_now(track_id: int, user: User = Depends(current_user)):
     """Run GPU vocal analysis (Demucs + Whisper + alignment + audio censor detection) on one track right now."""
     if not embedder.configured():
         raise HTTPException(503, "Аудио-сервис (embedder) не настроен")
-    track = await _own(s, track_id)
-    file = await main_of(s, track.id)
-    if file is None:
-        raise HTTPException(400, "У трека нет аудиофайла")
+    async with session_scope() as s:
+        track = await _own(s, track_id)
+        file = await main_of(s, track.id)
+        if file is None:
+            raise HTTPException(400, "У трека нет аудиофайла")
+        req = await vocal.prepare_vocal_request(s, track, file)
     try:
         async with embedder.EmbedderClient() as client:
-            row = await vocal.analyze_track_file(s, track, file, client=client)
+            res = await client.analyze_vocal(
+                req.file_path,
+                lyrics_lines=req.lines,
+                line_starts_ms=req.line_starts,
+                language=req.lang_hint,
+                watch_words=req.watch,
+            )
     except embedder.EmbedderDown as exc:
         raise HTTPException(503, f"Аудио-сервис сейчас недоступен: {exc}") from exc
-    await s.commit()
+    async with session_scope() as s:
+        track = await _own(s, req.track_id)
+        file = await main_of(s, track.id)
+        if file is None or file.uid != req.file_uid:
+            raise HTTPException(409, "Аудиофайл трека изменился во время анализа")
+        row = await vocal.apply_vocal_result(s, track, file, req, res)
     return VocalAnalysisOut(
         file_uid=row.file_uid,
         vocal_ratio=row.vocal_ratio,

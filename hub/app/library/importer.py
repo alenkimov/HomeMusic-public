@@ -274,14 +274,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     if guests:
         spec.artist, spec.artists = titles.with_guests(spec.artist, spec.artists, guests)
     spec.producer = spec.producer or (", ".join(producers) or None)
-    file_genres = []
     original_album = None
-    try:
-        file_genres = tags.genre_names(await asyncio.to_thread(tagger.read_genres, src))
-    except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError):
-        log.debug("unable to read original file genre: %s", src.name, exc_info=True)
-    if spec.genre is None and file_genres:
-        spec.genre = file_genres[0]
     ref = spec.ref or dz_ref(spec.deezer_track_id)
     # Take the filesystem lock before acquiring database write locks for the import.
     await lock_library(s)
@@ -380,11 +373,8 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         cover = await asyncio.to_thread((album_dir / "cover.jpg").read_bytes)
     cover = cover or fallback_cover
     sources = dict(track.genre_sources or {})
-    if file_genres:
-        sources["file"] = file_genres
-    else:
-        sources.pop("file", None)
-    if spec.genre_source and spec.genre:
+    sources.pop("file", None)
+    if spec.genre_source and spec.genre_source in tags.TRUSTED_GENRE_SOURCES and spec.genre:
         sources[spec.genre_source] = tags.genre_names([spec.genre])
     genres_changed = sources != (track.genre_sources or {})
     if genres_changed:

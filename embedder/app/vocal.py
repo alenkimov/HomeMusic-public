@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import gc
 import importlib
 import logging
 import re
@@ -294,19 +295,32 @@ class VocalEngine:
         self._device: str | None = None
         self._last_used = 0.0
 
+    @property
+    def is_loaded(self) -> bool:
+        return self._demucs is not None or self._whisper is not None
+
     def close(self) -> None:
         if self._demucs is not None or self._whisper is not None:
             self._demucs = None
             self._whisper = None
+            gc.collect()
             if self._device == "cuda":
                 torch = importlib.import_module("torch")
                 torch.cuda.empty_cache()
             self._device = None
+            log.info("vocal models unloaded")
 
-    def maybe_unload(self) -> None:
-        if (self._demucs is not None or self._whisper is not None) and self.s.idle_unload_s > 0:
-            if time.monotonic() - self._last_used > self.s.idle_unload_s:
-                self.close()
+    async def unload(self) -> None:
+        if not self.is_loaded:
+            return
+        async with self.lock:
+            if self.is_loaded:
+                await asyncio.to_thread(self.close)
+
+    async def maybe_unload(self) -> None:
+        if self.is_loaded and self.s.idle_unload_s > 0 and time.monotonic() - self._last_used > self.s.idle_unload_s:
+            if not self.lock.locked():
+                await self.unload()
 
     def _ensure_loaded(self) -> tuple[object, object, str]:
         if self._demucs is not None and self._whisper is not None and self._device is not None:
@@ -322,14 +336,14 @@ class VocalEngine:
         cache_dir = str(self.s.models_dir / "hf")
         processor = transformers.AutoProcessor.from_pretrained(WHISPER_REPO, cache_dir=cache_dir)
         model = transformers.AutoModelForSpeechSeq2Seq.from_pretrained(
-            WHISPER_REPO, cache_dir=cache_dir, torch_dtype=dtype, low_cpu_mem_usage=True,
+            WHISPER_REPO, cache_dir=cache_dir, dtype=dtype, low_cpu_mem_usage=True,
         ).to(device).eval()
         asr = transformers.pipeline(
             "automatic-speech-recognition",
             model=model,
             tokenizer=processor.tokenizer,
             feature_extractor=processor.feature_extractor,
-            torch_dtype=dtype,
+            dtype=dtype,
             device=0 if device == "cuda" else -1,
         )
         self._demucs, self._whisper, self._device = demucs, asr, device

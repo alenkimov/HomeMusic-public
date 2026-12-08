@@ -1,12 +1,12 @@
 """Canonical tag taxonomy and raw-tag normalisation («мясорубка тегов»).
 
-External metadata sources (ID3 files, Spotify, Deezer, Apple Music, Yandex Music, Last.fm, GPU embedder) emit hundreds
-of overlapping, multilingual, composite, or corrupted tag strings. Raw evidence is always preserved untouched in
-`Track.genre_sources`, while this module projects raw strings onto a small, curated canonical vocabulary split across
-three Hub-managed groups:
+External metadata sources (Spotify, Deezer, Apple Music, Yandex Music, Hitmoz, Last.fm, GPU embedder) emit hundreds
+of overlapping, multilingual, composite, or corrupted tag strings. Raw evidence is preserved in `Track.genre_sources`,
+while this module projects trusted service/GPU strings onto a small, curated canonical vocabulary split across three
+Hub-managed groups:
 
-- `genre`   («Жанр»)       — ~55 clean genres (Russian names + standard international names like K-Pop, J-Pop, R&B, Lo-Fi)
-- `context` («Контекст»)   — 7 contexts (Саундтрек, Аниме, Игры, Детская, Акустика, Концерт, А капелла)
+- `genre`   («Жанр»)       — ~56 clean genres (Russian names + standard international names like K-Pop, J-Pop, R&B, Lo-Fi)
+- `context` («Контекст»)   — 10 contexts (Саундтрек, Аниме, Игры, Детская, Акустика, Концерт, А капелла, Азиатская, Африканская, Ближневосточная)
 - `mood`    («Настроение») — 8 moods (Спокойное, Энергичное, Грустное, Мрачное, Танцевальное, Романтичное, Агрессивное, Светлое)
 
 Unknown raw tokens are never shown verbatim in the UI; callers record them in `tag_aliases` as `pending` so the nightly
@@ -79,9 +79,6 @@ CANONICAL_GENRES: tuple[str, ...] = (
     "J-Rock",
     "Сити-поп",
     "Вокалоид",
-    "Азиатская",
-    "Африканская",
-    "Ближневосточная",
 )
 
 CANONICAL_CONTEXTS: tuple[str, ...] = (
@@ -92,6 +89,9 @@ CANONICAL_CONTEXTS: tuple[str, ...] = (
     "Акустика",
     "Концерт",
     "А капелла",
+    "Азиатская",
+    "Африканская",
+    "Ближневосточная",
 )
 
 CANONICAL_MOODS: tuple[str, ...] = (
@@ -443,12 +443,12 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Экспериментальная"),),
         "experimental", "avant-garde", "avant garde", "noise", "harsh noise", "musique concrete",
         "art music", "экспериментальная музыка", "авангард", "нойз")
-    put((_g("Азиатская"),),
+    put((_c("Азиатская"),),
         "asian", "asian music", "азиатская музыка", "aziatische muziek", "asijská hudba", "asijska hudba",
         "japanese", "korean", "chinese", "j-indie", "k-indie", "k-rap", "k-r&b", "t-pop", "v-pop")
-    put((_g("Африканская"),),
+    put((_c("Африканская"),),
         "african", "african music", "африканская музыка", "africká hudba", "africka hudba", "afrikaanse muziek")
-    put((_g("Ближневосточная"),),
+    put((_c("Ближневосточная"),),
         "middle eastern", "arabic", "arabic music", "arabische muziek", "арабская музыка", "восточная музыка")
 
     # --- Contexts ---

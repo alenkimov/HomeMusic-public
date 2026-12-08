@@ -170,8 +170,8 @@ services:
     # loading the model onto the GPU peaks at ~3.4 GB (with the checkpoint's page cache), working ~2.5 GB; a runaway
     # is killed here, not the whole WSL VM and Docker Desktop with it (Windows' page file is small). No swap.
     # EMBEDDER_DEVICE=cpu needs ~7 GB: raise both limits first.
-    mem_limit: 4g
-    memswap_limit: 4g
+    mem_limit: 5g
+    memswap_limit: 5g
     deploy:
       resources:
         reservations:

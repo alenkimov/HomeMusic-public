@@ -1,10 +1,9 @@
 """Tags of the library's tracks (`models.Tag`, `TrackTag`): what a list is filtered by — «Любимое without the Japanese
 songs», «Japanese and chill».
 
-Three groups. «Язык» and «Жанр» are everyone's and are set by the Hub itself (`sync`): the languages of a track are
-told from its lyrics (a song may have several; one the listener marked as having no lyrics is «без слов»), its genre
-comes from its known metadata sources. «Теги» are each user's own, set by hand.
-A tag the Hub set may be taken off a track by hand, and then stays off (`TagRemoved`): the Hub does not argue.
+Auto groups («Язык», «Жанр», «Контекст», «Настроение») are shared by everyone and managed exclusively by the Hub
+(`sync`) from trusted music services, lyrics, and GPU audio analysis (never from file ID3 tags or manual edits).
+«Теги» (`group == "own"`) are each user's personal tags, isolated by `user_id` and editable only by their owner.
 """
 
 from __future__ import annotations
@@ -12,13 +11,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy import text as sql
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import tag_taxonomy
-from app.lyrics import archive, translate
+from app.lyrics import translate
 from app.models.base import utcnow
 from app.models.library import Track
 from app.models.lyrics import Lyrics
@@ -27,6 +26,9 @@ from app.models.tags import Tag, TagAlias, TagRemoved, TagSelection, TrackTag
 GROUPS = {"lang": "Язык", "genre": "Жанр", "context": "Контекст", "mood": "Настроение", "own": "Теги"}
 AUTO_GROUPS = ("lang", "genre", "context", "mood")
 TAXONOMY_GROUPS = ("genre", "context", "mood")
+TRUSTED_GENRE_SOURCES = frozenset({
+    "spotify", "deezer", "applemusic", "yandex", "hitmoz", "lastfm", "embedder",
+})
 LANG_NAMES = {"ja": "японский", "en": "английский", "ru": "русский", "uk": "украинский", "ko": "корейский",
               "zh": "китайский"}
 NO_WORDS = ("instrumental", "без слов")
@@ -83,13 +85,11 @@ async def _record_unknowns(s: AsyncSession, unknowns: dict[str, tuple[str, int]]
 async def _prune_unused_auto_tags(s: AsyncSession) -> None:
     """Delete legacy/non-canonical auto tags that no track references anymore."""
     used_tt = select(TrackTag.tag_id)
-    used_rem = select(TagRemoved.tag_id)
     candidates = list((await s.execute(
         select(Tag).where(
             Tag.group.in_(TAXONOMY_GROUPS),
             Tag.user_id.is_(None),
             ~Tag.id.in_(used_tt),
-            ~Tag.id.in_(used_rem),
         )
     )).scalars())
     drop_ids = [t.id for t in candidates if not tag_taxonomy.is_canonical(t.group, t.name)]
@@ -108,6 +108,8 @@ def genre_names(values: list[str]) -> list[str]:
 def genre_evidence(sources: dict[str, list[str]] | None) -> dict[str, list[str]]:
     evidence: dict[str, list[str]] = {}
     for source, names in (sources or {}).items():
+        if source not in TRUSTED_GENRE_SOURCES or not isinstance(names, list):
+            continue
         for name in genre_names(names):
             evidence.setdefault(name.casefold(), []).append(source)
     return evidence
@@ -121,6 +123,8 @@ async def get_or_create(s: AsyncSession, group: str, name: str, *, code: str | N
         tag = Tag(group=group, name=name, code=code, user_id=user_id)
         s.add(tag)
         await s.flush()
+    elif user_id is None and tag.name != name:
+        tag.name = name
     return tag
 
 
@@ -140,10 +144,9 @@ def visible(user_id: int):
 
 
 async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
-    """Set the tags the Hub tells by itself — languages, canonical genres, contexts, and moods — for these tracks
-    (all of them by default), and take off the ones it set that no longer hold. What a user set or took off stays."""
-    await get_or_create(s, "lang", NO_WORDS[1], code=NO_WORDS[0])  # always there to be put on by hand
-    q = (select(Track.id, Track.genre, Track.genre_sources, Lyrics.kind, Lyrics.pinned, Lyrics.search_text, Lyrics.source)
+    """Set the tags the Hub tells by itself — languages, canonical genres, contexts, and moods — exclusively from
+    trusted music services, lyrics, and GPU audio analysis (ignoring file ID3 tags and legacy manual edits)."""
+    q = (select(Track.id, Track.genre_sources, Lyrics.kind, Lyrics.pinned, Lyrics.search_text, Lyrics.source)
          .outerjoin(Lyrics, Lyrics.track_id == Track.id))
     if track_ids is not None:
         q = q.where(Track.id.in_(track_ids))
@@ -161,27 +164,32 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
 
     want: dict[int, set[int]] = {}
     unknowns: dict[str, tuple[str, int]] = {}
-    for track_id, genre, genres, kind, pinned, text, source in rows:
-        ids: set[int] = set()
-        raw_values = [*([genre] if genre else []), *(name for values in (genres or {}).values() if isinstance(values, list) for name in values)]
+    for track_id, genres, kind, pinned, text, source in rows:
+        want_ids: set[int] = set()
+        raw_values = [
+            name
+            for src, values in (genres or {}).items()
+            if src in TRUSTED_GENRE_SOURCES and isinstance(values, list)
+            for name in values
+        ]
         track_unknown_keys: set[str] = set()
         for raw in raw_values:
             if not isinstance(raw, str):
                 continue
             res = tag_taxonomy.resolve(raw, db_aliases)
             for group, cname in res.targets:
-                ids.add(await tag_id(group, cname))
+                want_ids.add(await tag_id(group, cname))
             for ukey, sample in res.unknowns:
                 if ukey not in track_unknown_keys:
                     track_unknown_keys.add(ukey)
                     prev = unknowns.get(ukey)
                     unknowns[ukey] = (prev[0], prev[1] + 1) if prev else (sample, 1)
-        if kind == "none" and (pinned or source == NO_WORDS[0]):  # said by the listener, or by a lyrics source
-            ids.add(await tag_id("lang", NO_WORDS[1], NO_WORDS[0]))
-        elif kind and kind != "none" and text:
+        if kind == "none" and (pinned or source == NO_WORDS[0]):  # said by the listener, or by a lyrics/vocal source
+            want_ids.add(await tag_id("lang", NO_WORDS[1], NO_WORDS[0]))
+        elif kind is not None and kind != "none" and text:
             for code in translate.languages(text):
-                ids.add(await tag_id("lang", LANG_NAMES[code], code))
-        want[track_id] = ids
+                want_ids.add(await tag_id("lang", LANG_NAMES[code], code))
+        want[track_id] = want_ids
 
     await _record_unknowns(s, unknowns, full_sync=track_ids is None)
 
@@ -194,23 +202,26 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
                 select(TrackTag.track_id, TrackTag.tag_id, TrackTag.auto)
                 .where(TrackTag.track_id.in_(part), TrackTag.tag_id.in_(auto_groups)))).all():
             have.setdefault(track_id, {})[tid] = auto
-        gone = {(t, g) for t, g in (await s.execute(
-            select(TagRemoved.track_id, TagRemoved.tag_id).where(TagRemoved.track_id.in_(part)))).all()}
         # the tracks of the part still there — a track joined into another meanwhile («Наведение порядка» going on)
         # is gone — and held there until this is written, as a tag of one holds it anyway
         there = set(await s.scalars(select(Track.id).where(Track.id.in_(part)).with_for_update(key_share=True)))
-        add, drop = [], []
+        add, drop, promote = [], [], []
         for track_id in (t for t in part if t in there):
             mine = have.get(track_id, {})
-            add += [{"track_id": track_id, "tag_id": tid, "auto": True} for tid in want[track_id]
-                    if tid not in mine and (track_id, tid) not in gone]
-            drop += [(track_id, tid) for tid, auto in mine.items() if auto and tid not in want[track_id]]
+            add += [{"track_id": track_id, "tag_id": tid, "auto": True} for tid in want[track_id] if tid not in mine]
+            drop += [(track_id, tid) for tid in mine if tid not in want[track_id]]
+            promote += [(track_id, tid) for tid, auto in mine.items() if not auto and tid in want[track_id]]
         for j in range(0, len(add), 300):
             await s.execute(insert(TrackTag).values(add[j:j + 300]).on_conflict_do_nothing())
         if drop:
             await s.execute(delete(TrackTag).where(tuple_(TrackTag.track_id, TrackTag.tag_id).in_(drop)))
+        if promote:
+            await s.execute(
+                update(TrackTag).where(tuple_(TrackTag.track_id, TrackTag.tag_id).in_(promote)).values(auto=True)
+            )
 
     if track_ids is None:
+        await s.execute(delete(TagRemoved))
         await _prune_unused_auto_tags(s)
 
 
@@ -224,7 +235,7 @@ async def catalog(s: AsyncSession, user_id: int) -> dict[str, Any]:
         mine = sorted((t for t in tags if t.group == gid), key=lambda t: (-counts.get(t.id, 0), t.name.lower()))
         groups.append({"id": gid, "title": title,
                        "tags": [{"id": t.id, "group": gid, "name": t.name, "code": t.code, "count": counts.get(t.id, 0)}
-                                for t in mine if gid == "own" or counts.get(t.id, 0) or t.code == NO_WORDS[0]]})
+                                for t in mine if gid == "own" or counts.get(t.id, 0)]})
     return {"groups": groups}
 
 
@@ -265,11 +276,11 @@ async def sources_version(s: AsyncSession, user_id: int) -> str:
 
 
 async def genre_sources_json(s: AsyncSession, user_id: int) -> str:
-    """track -> canonical tag -> the sources whose raw labels mapped into it (`spotify`, `deezer`, `yandex`,
-    `applemusic`, `lastfm`, `file`, `embedder`, or `unknown`/`manual` when no source matches)."""
+    """track -> canonical tag -> the trusted sources whose raw labels mapped into it (`spotify`, `deezer`, `yandex`,
+    `applemusic`, `hitmoz`, `lastfm`, `embedder`, or `unknown` when no source matches)."""
     db_aliases = await load_aliases(s)
     rows = (await s.execute(
-        select(TrackTag.track_id, TrackTag.tag_id, Tag.group, Tag.name, TrackTag.auto)
+        select(TrackTag.track_id, TrackTag.tag_id, Tag.group, Tag.name)
         .join(Tag, Tag.id == TrackTag.tag_id)
         .where(Tag.group.in_(TAXONOMY_GROUPS), visible(user_id))
     )).all()
@@ -286,7 +297,7 @@ async def genre_sources_json(s: AsyncSession, user_id: int) -> str:
                 continue
             per_target: dict[tuple[str, str], list[str]] = {}
             for src, values in raw_sources.items():
-                if not isinstance(values, list):
+                if src not in TRUSTED_GENRE_SOURCES or not isinstance(values, list):
                     continue
                 for val in values:
                     if not isinstance(val, str):
@@ -300,9 +311,9 @@ async def genre_sources_json(s: AsyncSession, user_id: int) -> str:
                 sources_by_track[tid] = per_target
 
     out: dict[str, dict[str, list[str]]] = {}
-    for tid, tag_id, group, name, auto in rows:
+    for tid, tag_id, group, name in rows:
         origins = sources_by_track.get(tid, {}).get((group, name.casefold()))
-        out.setdefault(str(tid), {})[str(tag_id)] = origins if origins else (["unknown"] if auto else ["manual"])
+        out.setdefault(str(tid), {})[str(tag_id)] = origins if origins else ["unknown"]
     return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -315,21 +326,26 @@ async def known_tracks(s: AsyncSession, track_ids: list[int]) -> list[int]:
     return [t for t in ids if t in known]
 
 
+async def has_auto_tag(s: AsyncSession, tag_ids: set[int]) -> bool:
+    """True when any id in `tag_ids` refers to a Hub-managed auto tag (not editable by users)."""
+    if not tag_ids:
+        return False
+    row = (await s.execute(
+        select(Tag.id).where(Tag.id.in_(tag_ids), Tag.group != "own").limit(1)
+    )).scalar_one_or_none()
+    return row is not None
+
+
 async def assign_tracks(s: AsyncSession, user_id: int, track_ids: list[int], add: list[int],
                         remove: list[int] | None = None) -> int:
-    """Put tags on tracks and take others off, by hand. Returns how many tracks it was."""
+    """Put the user's own personal tags (`group == "own"`) on tracks and take them off. Auto tags are never modified."""
     remove = remove or []
-    allowed = {t.id: t for t in (await s.execute(select(Tag).where(Tag.id.in_({*add, *remove}), visible(user_id)))).scalars()}
-    # «без слов» is not a mere mark: with it a track has no text and none is looked for (app/lyrics)
-    no_words = next((t.id for t in allowed.values() if t.group == "lang" and t.code == NO_WORDS[0]), None)
-    if no_words is not None and track_ids:
-        if no_words in add:
-            add = [t for t in add if t != no_words]
-            await archive.set_no_words(s, track_ids, True)
-            await forgive_no_words(s, track_ids)
-            await sync(s, track_ids)  # the tag itself, and the languages of the text that is gone
-        elif no_words in remove:
-            await archive.set_no_words(s, track_ids, False)
+    allowed = {
+        t.id: t
+        for t in (await s.execute(
+            select(Tag).where(Tag.id.in_({*add, *remove}), Tag.group == "own", Tag.user_id == user_id)
+        )).scalars()
+    }
     for tid in dict.fromkeys(add):
         if tid not in allowed:
             continue
@@ -337,16 +353,12 @@ async def assign_tracks(s: AsyncSession, user_id: int, track_ids: list[int], add
             part = track_ids[i:i + 300]
             await s.execute(insert(TrackTag).values([{"track_id": t, "tag_id": tid, "auto": False} for t in part])
                             .on_conflict_do_nothing())
-            await s.execute(delete(TagRemoved).where(TagRemoved.tag_id == tid, TagRemoved.track_id.in_(part)))
     for tid in dict.fromkeys(remove):
         if tid not in allowed or tid in add:
             continue
         for i in range(0, len(track_ids), 300):
             part = track_ids[i:i + 300]
             await s.execute(delete(TrackTag).where(TrackTag.tag_id == tid, TrackTag.track_id.in_(part)))
-            if allowed[tid].group != "own":  # the Hub would set it again: remember that it is not wanted here
-                await s.execute(insert(TagRemoved).values([{"track_id": t, "tag_id": tid} for t in part])
-                                .on_conflict_do_nothing())
     return len(track_ids)
 
 

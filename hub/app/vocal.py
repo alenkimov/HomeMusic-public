@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import exists, or_, select
@@ -88,9 +89,22 @@ def _clock(ms: int) -> str:
     return f"{sec // 60}:{sec % 60:02d}"
 
 
-async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
-                             *, client: embedder.EmbedderClient) -> TrackAudioAnalysis:
-    """Run `/vocal/analyze` for `file`, persist `TrackAudioAnalysis`, and apply safe automatic improvements."""
+@dataclass(frozen=True)
+class VocalRequest:
+    track_id: int
+    file_id: int
+    file_uid: str
+    file_path: str
+    has_lyrics: bool
+    lines: list[str]
+    line_starts: list[int] | None
+    lhash: str | None
+    lang_hint: str | None
+    watch: list[str]
+
+
+async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) -> VocalRequest:
+    """Gather track/lyrics inputs inside a short DB session before calling the remote embedder."""
     lyr = await s.get(Lyrics, track.id)
     has_lyrics = lyr is not None and lyr.kind != "none"
     lines = kind_common.text_lines(lyr) if has_lyrics else []
@@ -103,15 +117,31 @@ async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
     langs = translate.languages("\n".join(lines)) if lines else []
     lang_hint = langs[0] if len(langs) == 1 else None
     watch = _extract_watch_words(lines)
-
-    res = await client.analyze_vocal(
-        file.path,
-        lyrics_lines=lines,
-        line_starts_ms=line_starts,
-        language=lang_hint,
-        watch_words=watch,
+    return VocalRequest(
+        track_id=track.id,
+        file_id=file.id,
+        file_uid=file.uid,
+        file_path=file.path,
+        has_lyrics=has_lyrics,
+        lines=lines,
+        line_starts=line_starts,
+        lhash=lhash,
+        lang_hint=lang_hint,
+        watch=watch,
     )
 
+
+async def apply_vocal_result(
+    s: AsyncSession,
+    track: Track,
+    file: TrackFile,
+    req: VocalRequest,
+    res: embedder.VocalAnalysis,
+) -> TrackAudioAnalysis:
+    """Persist `TrackAudioAnalysis` and apply safe automatic lyrics/tidy updates inside a short DB session."""
+    lyr = await s.get(Lyrics, track.id)
+    has_lyrics = lyr is not None and lyr.kind != "none"
+    lhash = kind_common.text_hash(lyr) if has_lyrics else req.lhash
     now = utcnow()
     transcript_lines = words_to_lines(res.words)
     censor_dicts: list[dict[str, object]] = [
@@ -267,6 +297,20 @@ async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
     return row
 
 
+async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
+                             *, client: embedder.EmbedderClient) -> TrackAudioAnalysis:
+    """Run `/vocal/analyze` for `file`, persist `TrackAudioAnalysis`, and apply safe automatic improvements."""
+    req = await prepare_vocal_request(s, track, file)
+    res = await client.analyze_vocal(
+        req.file_path,
+        lyrics_lines=req.lines,
+        line_starts_ms=req.line_starts,
+        language=req.lang_hint,
+        watch_words=req.watch,
+    )
+    return await apply_vocal_result(s, track, file, req, res)
+
+
 async def process_batch(limit: int = 2) -> int:
     """Run GPU vocal analysis on up to `limit` due library tracks (plain & explicit first, then others)."""
     if not embedder.configured():
@@ -304,7 +348,22 @@ async def process_batch(limit: int = 2) -> int:
                 file = await s.get(TrackFile, file_id)
                 if track is None or file is None or not file.main:
                     continue
-                await analyze_track_file(s, track, file, client=client)
+                req = await prepare_vocal_request(s, track, file)
+
+            res = await client.analyze_vocal(
+                req.file_path,
+                lyrics_lines=req.lines,
+                line_starts_ms=req.line_starts,
+                language=req.lang_hint,
+                watch_words=req.watch,
+            )
+
+            async with session_scope() as s:
+                track = await s.get(Track, req.track_id)
+                file = await s.get(TrackFile, req.file_id)
+                if track is None or file is None or not file.main or file.uid != req.file_uid:
+                    continue
+                await apply_vocal_result(s, track, file, req, res)
                 done += 1
     if done:
         bus.broadcast("tidy", {"kind": "checked"})

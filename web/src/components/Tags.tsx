@@ -26,24 +26,28 @@ function Body({ songIds, title, pick }: { songIds: string[]; title: string; pick
   const n = songIds.length;
   const [want, setWant] = useState<Record<number, Mark>>({});
   const [q, setQ] = useState('');
-  const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
   const [busy, setBusy] = useState(false);
-  const genreSources = useGenreSources();
-  const genreIds = useMemo(() => new Set(tags.groups.find((g) => g.id === 'genre')?.tags.map((t) => t.id) ?? []), [tags.groups]);
-  const origins = useMemo(() => genreSourcesFor(genreSources, pick ? undefined : songIds, genreIds), [genreSources, songIds, pick, genreIds]);
 
   const counts = useMemo(() => {
     const out = new Map<number, number>();
     for (const id of songIds) for (const t of tags.map[id] ?? []) out.set(t, (out.get(t) ?? 0) + 1);
     return out;
   }, [songIds, tags.map]);
+  const ownTags = useMemo(() => tags.groups.find((g) => g.id === 'own')?.tags ?? [], [tags.groups]);
+  const autoGroups = useMemo(
+    () => (pick ? [] : tags.groups
+      .filter((g) => g.id !== 'own')
+      .map((g) => ({ ...g, tags: g.tags.filter((t) => (counts.get(t.id) ?? 0) > 0) }))
+      .filter((g) => g.tags.length > 0)),
+    [pick, tags.groups, counts],
+  );
   const was = (t: Tag): Mark => pick ? (pick.ids.includes(t.id) ? 'all' : 'none') : ((counts.get(t.id) ?? 0) >= n ? 'all' : counts.get(t.id) ? 'some' : 'none');
   const now = (t: Tag): Mark => want[t.id] ?? was(t);
-  const all = tags.groups.flatMap((g) => g.tags);
-  const add = all.filter((t) => now(t) === 'all' && was(t) !== 'all');
-  const remove = all.filter((t) => now(t) === 'none' && was(t) !== 'none');
+  const add = ownTags.filter((t) => now(t) === 'all' && was(t) !== 'all');
+  const remove = ownTags.filter((t) => now(t) === 'none' && was(t) !== 'none');
   const needle = q.trim().toLocaleLowerCase('ru');
-  const exact = all.some((t) => t.name.toLocaleLowerCase('ru') === needle);
+  const exact = ownTags.some((t) => t.name.toLocaleLowerCase('ru') === needle);
+  const shownOwn = ownTags.filter((t) => !needle || t.name.toLocaleLowerCase('ru').includes(needle));
 
   const tap = (t: Tag) => {
     const at = now(t);
@@ -64,7 +68,7 @@ function Body({ songIds, title, pick }: { songIds: string[]; title: string; pick
   };
   const save = async () => {
     if (pick) {
-      pick.onDone(all.filter((t) => now(t) === 'all').map((t) => t.id));
+      pick.onDone(ownTags.filter((t) => now(t) === 'all').map((t) => t.id));
       return closeTagsSheet();
     }
     if (!add.length && !remove.length) return closeTagsSheet();
@@ -104,47 +108,66 @@ function Body({ songIds, title, pick }: { songIds: string[]; title: string; pick
               if (needle && !exact) void create();
             }}
           >
-            <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Найти тег или создать свой" aria-label="Найти тег или создать свой" maxLength={64} />
+            <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Найти свой тег или создать новый" aria-label="Найти свой тег или создать новый" maxLength={64} />
             {needle && !exact && (
               <button type="submit" disabled={busy} className="mt-1.5 flex w-full items-center gap-2 rounded-lg bg-accent/15 px-3 py-2 text-left text-sm text-accent hover:bg-accent/20">
                 <Icon name="plus" size={16} />
-                Создать тег «{q.trim()}»
+                Создать свой тег «{q.trim()}»
               </button>
             )}
           </form>
-          {tags.groups.map((g) => {
-            const genre = g.id === 'genre';
-            const shown = g.tags.filter((t) => (!needle || t.name.toLocaleLowerCase('ru').includes(needle))
-              && (!genre || !genreSource || origins.get(t.id)?.has(genreSource)));
-            if (!shown.length && !genre && (g.id !== 'own' || needle)) return null;
-            if (genre && !g.tags.length) return null;
-            return (
-              <div key={g.id}>
-                <div className="pb-1.5 text-xs text-muted">{g.title}</div>
-                {genre && <GenreSourceFilter byGenre={origins} selected={genreSource} onChange={setGenreSource} />}
-                <div className="flex flex-wrap gap-1.5">
-                  {shown.map((t) => {
-                    const at = now(t);
-                    return (
-                      <Chip
-                        key={t.id}
-                        tone={at === 'all' ? 'on' : at === 'some' ? 'some' : 'plain'}
-                        icon={at === 'all' ? 'check' : at === 'some' ? 'minus' : undefined}
-                        onClick={() => tap(t)}
-                        button={{ role: 'checkbox', 'aria-checked': at === 'all' ? true : at === 'some' ? 'mixed' : false }}
-                        after={at === 'some' && n > 1 && <span className="text-xs">· {counts.get(t.id)} из {n}</span>}
-                      >
-                        {t.name}
-                      </Chip>
-                    );
-                  })}
-                  {!shown.length && <span className="text-xs text-dim">{genre ? 'Нет подходящих жанров' : 'Своих тегов пока нет — впишите название выше.'}</span>}
+          <div>
+            <div className="pb-1.5 text-xs text-muted">Свои теги</div>
+            <div className="flex flex-wrap gap-1.5">
+              {shownOwn.map((t) => {
+                const at = now(t);
+                return (
+                  <Chip
+                    key={t.id}
+                    tone={at === 'all' ? 'on' : at === 'some' ? 'some' : 'plain'}
+                    icon={at === 'all' ? 'check' : at === 'some' ? 'minus' : undefined}
+                    onClick={() => tap(t)}
+                    button={{ role: 'checkbox', 'aria-checked': at === 'all' ? true : at === 'some' ? 'mixed' : false }}
+                    after={at === 'some' && n > 1 && <span className="text-xs">· {counts.get(t.id)} из {n}</span>}
+                  >
+                    {t.name}
+                  </Chip>
+                );
+              })}
+              {!shownOwn.length && (
+                <span className="text-xs text-dim">
+                  {needle ? 'Подходящих своих тегов нет — нажмите выше, чтобы создать.' : 'Своих тегов пока нет — впишите название выше.'}
+                </span>
+              )}
+            </div>
+          </div>
+          {autoGroups.length > 0 && (
+            <div className="space-y-2.5 border-t border-line pt-3">
+              <div className="text-xs font-medium text-muted">Определено Хабом (только просмотр)</div>
+              {autoGroups.map((g) => (
+                <div key={g.id}>
+                  <div className="pb-1 text-[11px] text-dim">{g.title}</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {g.tags.map((t) => {
+                      const c = counts.get(t.id) ?? 0;
+                      return (
+                        <Chip
+                          key={t.id}
+                          size="sm"
+                          tone="plain"
+                          after={n > 1 && c < n ? <span className="text-xs text-dim">· {c} из {n}</span> : undefined}
+                        >
+                          {t.name}
+                        </Chip>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              ))}
+            </div>
+          )}
           <p className="text-[11px] text-dim">
-            Хаб определяет язык по тексту песни, жанры и контекст — по файлу и сервисам, а настроение — по тегам слушателей и звучанию. Снятые вручную теги сохраняются снятыми. Метка «Без слов» отключает поиск текста для трека.
+            Свои теги персональны и видны только вам. Язык, жанры, контекст и настроение Хаб определяет автоматически по музыкальным сервисам и анализу звучания — вручную они не меняются.
           </p>
         </div>
       )}

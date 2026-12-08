@@ -4714,7 +4714,7 @@ export interface paths {
         put?: never;
         /**
          * Assign
-         * @description Tags onto tracks and off them, several tracks at once.
+         * @description Put the user's own personal tags onto tracks and take them off, several tracks at once.
          */
         post: operations["assign_api_tags_assign_post"];
         delete?: never;

@@ -329,15 +329,16 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         store = Store(settings.db_path)
         if n := store.recover():
             logging.getLogger("embedder").info("%d items back in the queue after a restart", n)
-        engine = Engine(settings, factory, name=model_name(settings))
+        vocal = VocalEngine(settings)
+        engine = Engine(settings, factory, name=model_name(settings), before_load=vocal.unload)
         client = httpx.AsyncClient(timeout=settings.download_timeout_s, follow_redirects=True)
         # the sample rate is the model's; known without loading it
         sr = 8000 if settings.model == "fake" else 24000
-        worker = Worker(settings, store, engine, client, sr)
+        worker = Worker(settings, store, engine, client, sr, on_idle=vocal.maybe_unload)
         app.state.store, app.state.engine, app.state.worker, app.state.index = store, engine, worker, Index()
         app.state.geometry = Geometry()
         app.state.text_cache = {}
-        app.state.vocal = VocalEngine(settings)
+        app.state.vocal = vocal
         task = None if settings.disable_worker else asyncio.create_task(worker.run())
         try:
             yield
@@ -530,6 +531,9 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         if not await asyncio.to_thread(full.is_file):
             raise HTTPException(404, "audio file not found")
         vocal: VocalEngine = st.vocal
+        # Keep MuQ-MuLan and HDEMUCS+Whisper mutually exclusive in host RAM/VRAM to stay well inside mem_limit.
+        if settings.model != "fake":
+            await st.engine.unload()
         try:
             res = await vocal.analyze(
                 full,

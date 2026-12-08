@@ -25,7 +25,7 @@ async def c(env):
 
     async with session_scope() as s:
         t = (await s.execute(select(Track).where(Track.nd_song_id == "ndK"))).scalar_one()
-        t.genre, t.album = "Rock", "Группа крови"
+        t.genre_sources, t.album = {"spotify": ["Rock"]}, "Группа крови"
         s.add(TrackLink(track_id=t.id, service="spotify", external_id="spK"))
         await s.flush()
         await tags.sync(s)

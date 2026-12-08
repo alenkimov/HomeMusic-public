@@ -364,9 +364,9 @@ const GENRES_SHOWN = 8;
 /** The track's genres and the listener's own tags, under the credits (its language is not said: «Без слов» is the
  * domra on top). A tap: the tags of the track, to change. */
 function PlayerTags({ tags, tagsKey, title }: { tags: Tag[]; tagsKey: string | null; title: string }) {
-  // the own tags first, then the genres — the most of the library's first (a track may have twenty)
-  const genres = tags.filter((t) => t.group === 'genre').sort((a, b) => b.count - a.count);
-  const all = [...tags.filter((t) => t.group === 'own'), ...genres];
+  // the own tags first, then auto genres/contexts/moods — the most of the library's first
+  const auto = tags.filter((t) => t.group === 'genre' || t.group === 'context' || t.group === 'mood').sort((a, b) => b.count - a.count);
+  const all = [...tags.filter((t) => t.group === 'own'), ...auto];
   if (!all.length) return null;
   const shown = all.slice(0, GENRES_SHOWN);
   const chips = shown.map((t) => (

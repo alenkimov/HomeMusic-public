@@ -118,7 +118,9 @@ async def create(body: TagCreateIn, user: User = Depends(current_user),
 @router.post("/assign", response_model=TagsOut)
 async def assign(body: TagAssignIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
-    """Tags onto tracks and off them, several tracks at once."""
+    """Put the user's own personal tags onto tracks and take them off, several tracks at once."""
+    if await tags.has_auto_tag(s, {*body.add, *body.remove}):
+        raise HTTPException(403, "Автоматические теги задаются Хабом — изменять можно только свои теги")
     await tags.assign_tracks(s, user.id, await tags.known_tracks(s, body.track_ids), body.add, body.remove)
     await s.commit()
     return await _out(s, user)
