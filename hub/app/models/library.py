@@ -186,8 +186,29 @@ class TrackFile(Base):
     compared: Mapped[bool] = mapped_column(Boolean, default=False)  # its sound compared with the files of about its length
     preview_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     preview_likeness: Mapped[float | None] = mapped_column(Float)
+    bpm: Mapped[int | None] = mapped_column(Integer)
+    musical_key: Mapped[str | None] = mapped_column(String(8))
+    features_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     main: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+class TrackAudioAnalysis(Base):
+    """Cached GPU vocal analysis for a specific `TrackFile` (`app.vocal`): Demucs vocal ratio, Whisper word-level
+    transcript, verification against the track's lyrics, timing offset, and audio censor-cut detections."""
+
+    __tablename__ = "track_audio_analyses"
+
+    file_uid: Mapped[str] = mapped_column(String(36), ForeignKey("track_files.uid", ondelete="CASCADE"), primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    vocal_ratio: Mapped[float | None] = mapped_column(Float)
+    language: Mapped[str | None] = mapped_column(String(16))
+    transcript_json: Mapped[list[dict[str, object]]] = mapped_column(JSONB, default=list)
+    lyrics_hash: Mapped[str | None] = mapped_column(String(32))
+    lyrics_match_ratio: Mapped[float | None] = mapped_column(Float)
+    suggested_offset_ms: Mapped[int | None] = mapped_column(Integer)
+    censor_hits_json: Mapped[list[dict[str, object]]] = mapped_column(JSONB, default=list)
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class RecordingLikeness(Base):

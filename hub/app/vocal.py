@@ -1,0 +1,333 @@
+"""Hub orchestration of GPU vocal intelligence (`embedder /vocal/analyze`).
+
+Follows the strict synergy order:
+1. Vocal presence (`vocal_ratio`): pure instrumentals without lyrics are marked `instrumental` («без слов»).
+2. Missing lyrics with vocals: Whisper word-level transcript is saved as `LyricsVariant(source="whisper", kind="word")`.
+3. Existing lyrics verification:
+   - Low word match (`< 0.25`) -> offers a `wrong_lyrics` proposal in «Наведение порядка» (accepting switches to Whisper).
+   - Good match (`>= 0.55`) -> upgrades `plain` lyrics to `word`-level karaoke (`LyricsVariant(source="aligned")`)
+     or auto-calibrates `offset_ms` for drifted `synced` lyrics.
+4. Audio censorship detection: muted/bleeped profanity windows on the isolated vocal stem -> offers `censored_audio`
+   in «Наведение порядка» so the listener can replace the file via «Найти другой файл».
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from datetime import timedelta
+
+from sqlalchemy import exists, or_, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import tags
+from app.db import session_scope
+from app.events import bus
+from app.lyrics import archive, parse, translate
+from app.mixes import embedder
+from app.models.base import utcnow
+from app.models.library import Track, TrackAudioAnalysis, TrackFile
+from app.models.lyrics import Lyrics
+from app.tidy import kind_common, kinds, profanity
+from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
+
+log = logging.getLogger(__name__)
+
+VOCAL_INSTRUMENTAL_MAX = 0.04
+MIN_WHISPER_WORDS = 20
+WRONG_LYRICS_MAX_MATCH = 0.25
+ALIGN_MIN_MATCH = 0.55
+OFFSET_MIN_APPLY_MS = 450
+REFRESH = timedelta(days=180)
+_WORD_RE = re.compile(r"[\w']+", re.UNICODE)
+
+
+def words_to_lines(words: list[embedder.VocalWord]) -> list[dict[str, object]]:
+    """Group Whisper word timestamps into readable karaoke lines (break on >= 1.2s pause or ~9 words)."""
+    if not words:
+        return []
+    lines: list[dict[str, object]] = []
+    buf: list[embedder.VocalWord] = []
+
+    def flush() -> None:
+        if not buf:
+            return
+        lines.append({
+            "t": buf[0].start_ms,
+            "text": " ".join(w.w for w in buf),
+            "words": [{"t": w.start_ms, "end": w.end_ms, "text": w.w} for w in buf],
+        })
+        buf.clear()
+
+    for w in words:
+        if buf and (w.start_ms - buf[-1].end_ms >= 1200 or len(buf) >= 9):
+            flush()
+        buf.append(w)
+    flush()
+    return lines
+
+
+def _extract_watch_words(lines: list[str]) -> list[str]:
+    watched = profanity.all_words()
+    found: list[str] = []
+    seen: set[str] = set()
+    for line in lines:
+        for m in _WORD_RE.finditer(line):
+            norm = m.group(0).casefold().replace("ё", "е")
+            if norm in watched and norm not in seen:
+                seen.add(norm)
+                found.append(norm)
+    return found
+
+
+def _clock(ms: int) -> str:
+    sec = max(0, ms // 1000)
+    return f"{sec // 60}:{sec % 60:02d}"
+
+
+async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
+                             *, client: embedder.EmbedderClient) -> TrackAudioAnalysis:
+    """Run `/vocal/analyze` for `file`, persist `TrackAudioAnalysis`, and apply safe automatic improvements."""
+    lyr = await s.get(Lyrics, track.id)
+    has_lyrics = lyr is not None and lyr.kind != "none"
+    lines = kind_common.text_lines(lyr) if has_lyrics else []
+    line_starts = (
+        [int(ln.get("t") or 0) for ln in (lyr.lines_json or [])]
+        if has_lyrics and lyr is not None and lyr.kind in ("synced", "word") and lyr.lines_json
+        else None
+    )
+    lhash = kind_common.text_hash(lyr) if has_lyrics else None
+    langs = translate.languages("\n".join(lines)) if lines else []
+    lang_hint = langs[0] if len(langs) == 1 else None
+    watch = _extract_watch_words(lines)
+
+    res = await client.analyze_vocal(
+        file.path,
+        lyrics_lines=lines,
+        line_starts_ms=line_starts,
+        language=lang_hint,
+        watch_words=watch,
+    )
+
+    now = utcnow()
+    transcript_lines = words_to_lines(res.words)
+    censor_dicts: list[dict[str, object]] = [
+        {"at_ms": h.at_ms, "end_ms": h.end_ms, "word": h.word, "kind": h.kind, "confidence": float(h.confidence)}
+        for h in res.censor_hits
+    ]
+    stmt = insert(TrackAudioAnalysis).values(
+        file_uid=file.uid,
+        track_id=track.id,
+        vocal_ratio=float(res.vocal_ratio),
+        language=res.language,
+        transcript_json=transcript_lines,
+        lyrics_hash=lhash,
+        lyrics_match_ratio=float(res.match_ratio) if res.match_ratio is not None else None,
+        suggested_offset_ms=res.suggested_offset_ms,
+        censor_hits_json=censor_dicts,
+        checked_at=now,
+    ).on_conflict_do_update(
+        index_elements=[TrackAudioAnalysis.file_uid],
+        set_={
+            "vocal_ratio": float(res.vocal_ratio),
+            "language": res.language,
+            "transcript_json": transcript_lines,
+            "lyrics_hash": lhash,
+            "lyrics_match_ratio": float(res.match_ratio) if res.match_ratio is not None else None,
+            "suggested_offset_ms": res.suggested_offset_ms,
+            "censor_hits_json": censor_dicts,
+            "checked_at": now,
+        },
+    )
+    await s.execute(stmt)
+    await s.flush()
+
+    tags_dirty = False
+
+    # 1. Pure instrumental with no lyrics -> mark instrumental («без слов», without pinning).
+    if not has_lyrics and float(res.vocal_ratio) < VOCAL_INSTRUMENTAL_MAX and not res.words:
+        if lyr is None:
+            lyr = Lyrics(track_id=track.id, kind="none", source="instrumental", pinned=False, fetched_at=now)
+            s.add(lyr)
+            tags_dirty = True
+        elif not lyr.pinned and lyr.source != "instrumental":
+            lyr.kind = "none"
+            lyr.source = "instrumental"
+            lyr.fetched_at = now
+            tags_dirty = True
+
+    # 2. Missing lyrics with clear vocals -> save & activate Whisper word-level transcript.
+    elif not has_lyrics and len(res.words) >= MIN_WHISPER_WORDS and transcript_lines:
+        if lyr is None or not lyr.pinned:
+            plain = parse.plain_of(transcript_lines, None)
+            variant = await archive.keep(
+                s, track.id, "whisper", "word", transcript_lines, plain,
+                details={"vocal_ratio": float(res.vocal_ratio)},
+            )
+            if lyr is None:
+                lyr = Lyrics(track_id=track.id, kind="none", fetched_at=now)
+                s.add(lyr)
+                await s.flush()
+            archive.activate(lyr, variant)
+            tags_dirty = True
+
+    # 3. Existing lyrics verified against vocals.
+    elif has_lyrics and lyr is not None:
+        mratio = float(res.match_ratio) if res.match_ratio is not None else None
+        if mratio is not None and mratio >= ALIGN_MIN_MATCH:
+            # 3a. Upgrade plain -> word karaoke automatically (original plain stays in variants for 1-click revert).
+            if lyr.kind == "plain" and res.aligned_lines:
+                parent = await archive.selected(s, lyr)
+                plain = parse.plain_of(res.aligned_lines, lyr.plain)
+                variant = await archive.keep(
+                    s, track.id, "aligned", "word", res.aligned_lines, plain,
+                    parent_id=parent.id if parent else None,
+                    details={"match_ratio": mratio},
+                )
+                archive.activate(lyr, variant)
+            # 3b. Auto-calibrate offset_ms for drifted synced lyrics (only if user hasn't manually set offset/pinned).
+            elif (
+                lyr.kind == "synced"
+                and not lyr.pinned
+                and lyr.offset_ms == 0
+                and res.suggested_offset_ms is not None
+                and abs(res.suggested_offset_ms) >= OFFSET_MIN_APPLY_MS
+            ):
+                lyr.offset_ms = res.suggested_offset_ms
+
+        # 3c. Lyrics clearly disagree with the vocal track -> offer `wrong_lyrics` in Tidy.
+        elif (
+            mratio is not None
+            and mratio < WRONG_LYRICS_MAX_MATCH
+            and float(res.vocal_ratio) >= 0.08
+            and len(res.words) >= MIN_WHISPER_WORDS
+            and transcript_lines
+        ):
+            busy_wrong = await with_open_proposal(s, "wrong_lyrics", {track.id})
+            if ("track", track.id) not in busy_wrong:
+                plain_w = parse.plain_of(transcript_lines, None)
+                w_variant = await archive.keep(
+                    s, track.id, "whisper", "word", transcript_lines, plain_w,
+                    details={"vocal_ratio": float(res.vocal_ratio)},
+                )
+                albums = await albums_of(s, [track])
+                pct = round(mratio * 100)
+                await kinds.offer(
+                    s,
+                    kind="wrong_lyrics",
+                    subject_type="track",
+                    subject_id=track.id,
+                    was={"hash": lhash, "variant_id": lyr.variant_id},
+                    to={"variant_id": w_variant.id},
+                    show={
+                        **track_show(track, albums),
+                        "match_ratio": mratio,
+                        "whisper_preview": "\n".join(str(x.get("text") or "") for x in transcript_lines[:4]),
+                    },
+                    by="rule",
+                    sure=False,
+                    why=f"Текст не совпадает с голосом в записи (совпало {pct}% слов) — можно заменить на расшифровку по аудио",
+                )
+
+    # 4. Audio censorship detected on isolated vocal stem -> offer `censored_audio` in Tidy.
+    if censor_dicts:
+        busy_cens = await with_open_proposal(s, "censored_audio", {track.id})
+        if ("track", track.id) not in busy_cens:
+            albums = await albums_of(s, [track])
+            places = ", ".join(
+                f"{_clock(h.at_ms)} («{h.word}», {'бип' if h.kind == 'bleep' else 'тишина'})"
+                for h in res.censor_hits[:4]
+            )
+            await kinds.offer(
+                s,
+                kind="censored_audio",
+                subject_type="track",
+                subject_id=track.id,
+                was={"file_uid": file.uid},
+                to={"action": "replace"},
+                show={
+                    **track_show(track, albums),
+                    "file_uid": file.uid,
+                    "hits": censor_dicts[:8],
+                    "places": places,
+                },
+                by="rule",
+                sure=False,
+                why=f"В вокальной дорожке обнаружена цензура: {places}",
+            )
+
+    if tags_dirty:
+        await s.flush()
+        await tags.sync(s, [track.id])
+    row = await s.get(TrackAudioAnalysis, file.uid)
+    assert row is not None
+    return row
+
+
+async def process_batch(limit: int = 2) -> int:
+    """Run GPU vocal analysis on up to `limit` due library tracks (plain & explicit first, then others)."""
+    if not embedder.configured():
+        return 0
+    now = utcnow()
+    stale = now - REFRESH
+    already = exists(
+        select(TrackAudioAnalysis.file_uid).where(
+            TrackAudioAnalysis.file_uid == TrackFile.uid,
+            TrackAudioAnalysis.checked_at > stale,
+        )
+    )
+    async with session_scope() as s:
+        rows = (await s.execute(
+            select(Track.id, TrackFile.id)
+            .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main.is_(True))
+            .outerjoin(Lyrics, Lyrics.track_id == Track.id)
+            .where(~already)
+            .order_by(
+                (Lyrics.kind == "plain").desc().nulls_last(),
+                Track.explicit.is_(True).desc(),
+                or_(Lyrics.track_id.is_(None), Lyrics.kind == "none").desc(),
+                TrackFile.id.desc(),
+            )
+            .limit(limit)
+        )).all()
+    if not rows:
+        return 0
+
+    done = 0
+    async with embedder.EmbedderClient() as client:
+        for track_id, file_id in rows:
+            async with session_scope() as s:
+                track = await s.get(Track, track_id)
+                file = await s.get(TrackFile, file_id)
+                if track is None or file is None or not file.main:
+                    continue
+                await analyze_track_file(s, track, file, client=client)
+                done += 1
+    if done:
+        bus.broadcast("tidy", {"kind": "checked"})
+    return done
+
+
+async def loop() -> None:
+    """Gentle background loop running GPU vocal intelligence while embedder is available."""
+    await asyncio.sleep(120)
+    down_logged = False
+    while True:
+        delay = 600
+        try:
+            n = await process_batch(limit=2)
+            down_logged = False
+            if n > 0:
+                delay = 20
+        except embedder.EmbedderDown as e:
+            if not down_logged:
+                log.info("vocal: embedder unavailable (%s); will retry later", e)
+                down_logged = True
+            delay = 300
+        except (OSError, RuntimeError, ValueError, SQLAlchemyError):
+            log.exception("vocal loop failed")
+            delay = 300
+        await asyncio.sleep(delay)

@@ -64,6 +64,36 @@ MOOD_PROMPTS: dict[str, list[str]] = {
     ],
 }
 
+# Audio context & vocal attributes scored in the same MuQ-MuLan `/classify` pass (zero extra GPU cost).
+CONTEXT_PROMPTS: dict[str, list[str]] = {
+    "Акустика": [
+        "unplugged acoustic guitar stripped down acoustic performance",
+        "intimate solo acoustic instrument music without heavy electronics",
+    ],
+    "Концерт": [
+        "live concert recording with audience applause and crowd cheering",
+        "live stage performance music recorded in front of an audience",
+    ],
+}
+
+VOCAL_PROMPTS: dict[str, list[str]] = {
+    "_instrumental": [
+        "purely instrumental music with no vocals and no singing",
+        "instrumental soundtrack melody without human voice",
+    ],
+    "_vocal": [
+        "song with clear human singing voice and vocal lyrics",
+        "lead vocalist singing words over music",
+    ],
+}
+
+ALL_PROMPTS: dict[str, list[str]] = {**MOOD_PROMPTS, **CONTEXT_PROMPTS, **VOCAL_PROMPTS}
+
+MIN_ACOUSTIC_Z = 1.35
+MIN_LIVE_Z = 1.45
+MIN_INSTRUMENTAL_Z = 1.15
+MIN_INSTRUMENTAL_GAP = 1.0
+
 # Mutually contradictory mood pairs that should never be co-assigned from audio alone.
 _CONFLICTS: tuple[frozenset[str], ...] = (
     frozenset({"Спокойное", "Агрессивное"}),
@@ -103,6 +133,23 @@ def pick_moods(zscores: dict[str, float]) -> list[str]:
     return chosen
 
 
+def pick_audio_contexts(zscores: dict[str, float]) -> list[str]:
+    """Select confident canonical context tags (`Акустика`, `Концерт`) from MuQ-MuLan z-scores."""
+    out: list[str] = []
+    if float(zscores.get("Акустика", 0.0)) >= MIN_ACOUSTIC_Z:
+        out.append("Акустика")
+    if float(zscores.get("Концерт", 0.0)) >= MIN_LIVE_Z:
+        out.append("Концерт")
+    return out
+
+
+def is_likely_instrumental(zscores: dict[str, float]) -> bool:
+    """True when MuQ-MuLan strongly prefers instrumental over vocal."""
+    inst = float(zscores.get("_instrumental", 0.0))
+    voc = float(zscores.get("_vocal", 0.0))
+    return inst >= MIN_INSTRUMENTAL_Z and (inst - voc) >= MIN_INSTRUMENTAL_GAP
+
+
 async def infer_batch(limit: int = BATCH_SIZE) -> int:
     """Classify a batch of embedded library tracks and sync their «Настроение» tags.
 
@@ -128,7 +175,7 @@ async def infer_batch(limit: int = BATCH_SIZE) -> int:
         return 0
 
     async with embedder.EmbedderClient() as client:
-        result = await client.classify(list(key_to_track), MOOD_PROMPTS)
+        result = await client.classify(list(key_to_track), ALL_PROMPTS)
 
     missing_keys = set(result.missing)
     changed: list[int] = []
@@ -143,10 +190,11 @@ async def infer_batch(limit: int = BATCH_SIZE) -> int:
                 # Track audio is not embedded yet — retry once embedder catches up.
                 track.moods_checked_at = now - REFRESH + RETRY_MISSING
                 continue
-            moods = pick_moods(result.zscores[key])
+            zs = result.zscores[key]
+            inferred = [*pick_moods(zs), *pick_audio_contexts(zs)]
             source_values = dict(track.genre_sources or {})
-            if moods:
-                source_values["embedder"] = moods
+            if inferred:
+                source_values["embedder"] = inferred
             else:
                 source_values.pop("embedder", None)
             if source_values != (track.genre_sources or {}):

@@ -42,6 +42,7 @@ from app.library import files as library_files
 from app.library.importer import album_reldir
 from app.library.layout import library_abs
 from app.library.quality import rank
+from app.lyrics import similarity as lyrics_similarity
 from app.matching.normalize import has_cyrillic
 from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, ArtistRef, TrackArtist
 from app.models.catalog import ArtistCatalogRelease, CatalogReleaseRef
@@ -257,6 +258,24 @@ async def find(s: AsyncSession, sound_pairs: dict[tuple[int, int], float], music
         shown = ", ".join(f"«{t}»" for t in titles[:3]) + ("…" if n > 3 else "")
         clues[pair].append(Clue("catalog", CATALOG_WEIGHT,
                                 f"В каталогах {count(n, 'общий релиз', 'общих релиза', 'общих релизов')}: {shown}"))
+
+    # identical lyrics sung under two different artist entries (covers/translit/aliases)
+    lyric_pairs = await lyrics_similarity.find_lyric_twin_pairs(s)
+    if lyric_pairs:
+        l_ids = {tid for a_tid, b_tid, _ in lyric_pairs for tid in (a_tid, b_tid)}
+        l_credits = await _credits(s, l_ids)
+        by_artist_pair: dict[tuple[int, int], int] = defaultdict(int)
+        for a_tid, b_tid, _cont in lyric_pairs:
+            ca, cb = l_credits.get(a_tid, set()), l_credits.get(b_tid, set())
+            only_a, only_b = ca - cb, cb - ca
+            if len(only_a) == 1 and len(only_b) == 1:
+                (ia,), (ib,) = only_a, only_b
+                if ia in who and ib in who:
+                    by_artist_pair[_pair(ia, ib)] += 1
+        for pair, n in by_artist_pair.items():
+            if n >= 2:
+                clues[pair].append(Clue("lyrics", 2 * min(n, 2),
+                                        f"{count(n, 'песня', 'песни', 'песен')} с одинаковым текстом"))
 
     # one album under both — asked of the pairs something else tells already: an album of one name is no clue alone
     by_artist: dict[int, list[Album]] = defaultdict(list)

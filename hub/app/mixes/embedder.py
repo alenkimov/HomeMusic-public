@@ -109,6 +109,40 @@ class ClassifyResult(BaseModel):
     missing: list[str]
 
 
+class AudioFeature(BaseModel):
+    bpm: int | None = None
+    musical_key: str | None = None
+
+
+class FeaturesResult(BaseModel):
+    results: dict[str, AudioFeature]
+    failed: list[str] = []
+
+
+class VocalWord(BaseModel):
+    w: str
+    start_ms: int
+    end_ms: int
+
+
+class VocalCensorHit(BaseModel):
+    at_ms: int
+    end_ms: int
+    word: str
+    kind: str
+    confidence: FiniteFloat
+
+
+class VocalAnalysis(BaseModel):
+    vocal_ratio: FiniteFloat
+    language: str | None = None
+    words: list[VocalWord] = []
+    match_ratio: FiniteFloat | None = None
+    suggested_offset_ms: int | None = None
+    aligned_lines: list[dict[str, object]] = []
+    censor_hits: list[VocalCensorHit] = []
+
+
 def _validate_coverage(requested: list[str], found: list[str], missing: list[str],
                        *, extra_missing: list[str] | None = None) -> None:
     wanted, present, absent = set(requested), set(found), set(missing)
@@ -203,6 +237,41 @@ class EmbedderClient:
             return ClassifyResult.model_validate(await self._post("/classify", payload))
         except ValueError as e:
             raise EmbedderDown(f"/classify: {e!r}") from e
+
+    async def features(self, items: list[dict[str, str]]) -> FeaturesResult:
+        """Extract BPM and musical key for library audio files (`/features`)."""
+        if not items:
+            return FeaturesResult(results={}, failed=[])
+        try:
+            return FeaturesResult.model_validate(await self._post("/features", {"items": items[:100]}))
+        except ValueError as e:
+            raise EmbedderDown(f"/features: {e!r}") from e
+
+    async def analyze_vocal(
+        self,
+        path: str,
+        *,
+        lyrics_lines: list[str] | None = None,
+        line_starts_ms: list[int] | None = None,
+        language: str | None = None,
+        watch_words: list[str] | None = None,
+    ) -> VocalAnalysis:
+        """Run GPU vocal separation + Whisper ASR + lyrics alignment + audio censor detection (`/vocal/analyze`)."""
+        payload: dict[str, object] = {
+            "path": path,
+            "lyrics_lines": lyrics_lines or [],
+            "watch_words": watch_words or [],
+        }
+        if line_starts_ms is not None:
+            payload["line_starts_ms"] = line_starts_ms
+        if language:
+            payload["language"] = language
+        try:
+            r = await self._client.post(f"{self.base_url}/vocal/analyze", json=payload, timeout=180.0)
+            r.raise_for_status()
+            return VocalAnalysis.model_validate(r.json())
+        except (httpx.HTTPError, ValueError) as e:
+            raise EmbedderDown(f"/vocal/analyze: {e!r}") from e
 
     async def _geometry(self, path: str, body: dict[str, Any], schema, *, space: GeometrySpace | None = None):
         try:

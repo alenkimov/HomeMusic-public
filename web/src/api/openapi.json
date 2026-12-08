@@ -12920,6 +12920,163 @@
     }
    }
   },
+  "/api/lyrics/similar": {
+   "get": {
+    "tags": [
+     "lyrics"
+    ],
+    "summary": "Similar By Lyrics",
+    "description": "Library tracks sharing similar or identical lyrics (covers, remixes, alternate versions).",
+    "operationId": "similar_by_lyrics_api_lyrics_similar_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 10,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/SimilarLyricsOut"
+         },
+         "title": "Response Similar By Lyrics Api Lyrics Similar Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/lyrics/fuzzy": {
+   "get": {
+    "tags": [
+     "lyrics"
+    ],
+    "summary": "Fuzzy Lyrics Search",
+    "description": "Search library lyrics by approximate memory or partial words.",
+    "operationId": "fuzzy_lyrics_search_api_lyrics_fuzzy_get",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Q"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 20,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/FuzzyLyricHitOut"
+         },
+         "title": "Response Fuzzy Lyrics Search Api Lyrics Fuzzy Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/lyrics/analyze-vocal": {
+   "post": {
+    "tags": [
+     "lyrics"
+    ],
+    "summary": "Analyze Vocal Now",
+    "description": "Run GPU vocal analysis (Demucs + Whisper + alignment + audio censor detection) on one track right now.",
+    "operationId": "analyze_vocal_now_api_lyrics_analyze_vocal_post",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VocalAnalysisOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/links": {
    "get": {
     "tags": [
@@ -23875,6 +24032,51 @@
      "removed"
     ],
     "title": "ForgottenOut"
+   },
+   "FuzzyLyricHitOut": {
+    "properties": {
+     "track_id": {
+      "type": "integer",
+      "title": "Track Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "album": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album"
+     },
+     "snippet": {
+      "type": "string",
+      "title": "Snippet"
+     },
+     "score": {
+      "type": "number",
+      "title": "Score"
+     }
+    },
+    "type": "object",
+    "required": [
+     "track_id",
+     "artist",
+     "title",
+     "album",
+     "snippet",
+     "score"
+    ],
+    "title": "FuzzyLyricHitOut"
    },
    "HTTPValidationError": {
     "properties": {
@@ -38371,6 +38573,60 @@
     ],
     "title": "SettingsOut"
    },
+   "SimilarLyricsOut": {
+    "properties": {
+     "track_id": {
+      "type": "integer",
+      "title": "Track Id"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "album": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Album"
+     },
+     "jaccard": {
+      "type": "number",
+      "title": "Jaccard"
+     },
+     "containment": {
+      "type": "number",
+      "title": "Containment"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "same_lyrics",
+       "similar_lyrics"
+      ],
+      "title": "Kind"
+     }
+    },
+    "type": "object",
+    "required": [
+     "track_id",
+     "artist",
+     "title",
+     "album",
+     "jaccard",
+     "containment",
+     "kind"
+    ],
+    "title": "SimilarLyricsOut"
+   },
    "SmartAddOut": {
     "properties": {
      "ok": {
@@ -40993,7 +41249,9 @@
        "uncensor",
        "import_match",
        "album_edition",
-       "wrong_file"
+       "wrong_file",
+       "wrong_lyrics",
+       "censored_audio"
       ],
       "title": "Kind"
      },
@@ -44858,6 +45116,73 @@
     ],
     "title": "VersionsOut",
     "description": "The song a track is: every version of it, the preferred one first (one alone: the track is nobody's version)."
+   },
+   "VocalAnalysisOut": {
+    "properties": {
+     "file_uid": {
+      "type": "string",
+      "title": "File Uid"
+     },
+     "vocal_ratio": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vocal Ratio"
+     },
+     "language": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Language"
+     },
+     "lyrics_match_ratio": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Lyrics Match Ratio"
+     },
+     "suggested_offset_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Suggested Offset Ms"
+     },
+     "censor_hits": {
+      "type": "integer",
+      "title": "Censor Hits",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "file_uid",
+     "vocal_ratio",
+     "language",
+     "lyrics_match_ratio",
+     "suggested_offset_ms",
+     "censor_hits"
+    ],
+    "title": "VocalAnalysisOut"
    },
    "WaitingOut": {
     "properties": {

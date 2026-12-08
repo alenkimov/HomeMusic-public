@@ -196,9 +196,13 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
       </span>
       ))}
     </>
-  ) : p.kind === 'wrong_file' ? (
+  ) : p.kind === 'wrong_file' || p.kind === 'censored_audio' ? (
     <span className="block text-[14px] font-semibold text-danger">
-      Файл в библиотеке не похож на запись из каталога
+      {p.kind === 'censored_audio' ? 'В аудиофайле обнаружена цензура' : 'Файл в библиотеке не похож на запись из каталога'}
+    </span>
+  ) : p.kind === 'wrong_lyrics' ? (
+    <span className="block text-[14px] font-semibold text-warn">
+      Текст не совпадает с вокалом в записи
     </span>
   ) : (
     <>
@@ -211,7 +215,9 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   const merged = p.show.answer === 'duplicate';
   const done = p.auto ? (p.by === 'ai' ? 'Сделано само · решил ИИ' : 'Сделано само') :
     double || merged || p.kind === 'album_edition' ? 'Объединено' : p.kind === 'version' ? 'Связаны как версии' :
-    p.kind === 'wrong_file' ? 'Подтверждено как верная запись' : 'Принято';
+    p.kind === 'wrong_file' ? 'Подтверждено как верная запись' :
+    p.kind === 'censored_audio' ? 'Оставлено как есть' :
+    p.kind === 'wrong_lyrics' ? 'Заменено на расшифровку по аудио' : 'Принято';
   const stateWord = p.state === 'accepted' ? done : p.state === 'rejected' ? (p.show.answer === 'different_song' ? 'Разные песни' : 'Отклонено') :
     p.state === 'reverted' ? (double ? 'Разъединено' : 'Откачено') : journal ? 'Снова на рассмотрении' : '';
   const actions = journal ? (
@@ -233,15 +239,22 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
         Отменить
       </button>
     </span>
-  ) : p.kind === 'wrong_file' ? (
+  ) : p.kind === 'wrong_file' || p.kind === 'censored_audio' ? (
     <span className="flex flex-wrap gap-2 max-sm:w-full">
-      <Button small variant="outline" busy={busy} onClick={() => onDecide('accept')} className="max-sm:flex-1">Это та запись</Button>
+      <Button small variant="outline" busy={busy} onClick={() => onDecide('accept')} className="max-sm:flex-1">
+        {p.kind === 'censored_audio' ? 'Оставить как есть' : 'Это та запись'}
+      </Button>
       <Button small variant="primary" disabled={busy} onClick={() => openFindFile(track ? { ...track, has_file: true } : {
         library_track_id: p.subject_id,
         title: p.show.title_now ?? '',
         artist: p.show.artist ?? '',
         has_file: true,
       })} className="max-sm:flex-1">Найти другой файл</Button>
+    </span>
+  ) : p.kind === 'wrong_lyrics' ? (
+    <span className="flex flex-wrap gap-2 max-sm:w-full">
+      <Button small variant="outline" disabled={busy} onClick={() => onDecide('reject')} className="max-sm:flex-1">Оставить текущий</Button>
+      <Button small variant="primary" busy={busy} onClick={() => onDecide('accept')} className="max-sm:flex-1">Взять из аудио</Button>
     </span>
   ) : p.kind === 'version' ? (
     <span className="flex flex-wrap gap-2 max-sm:w-full max-sm:flex-col">

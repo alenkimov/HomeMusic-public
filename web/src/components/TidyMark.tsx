@@ -22,6 +22,8 @@ export const KIND_TITLE: Record<TidyProposalOut['kind'], string> = {
   uncensor: 'Слова под цензурой',
   import_match: 'Проверить совпадение',
   wrong_file: 'Не та запись',
+  wrong_lyrics: 'Текст не совпадает с аудио',
+  censored_audio: 'Цензура в аудио',
 };
 
 /** Who says so: a rule, the AI, the AI unsure (in yellow — a person decides). */

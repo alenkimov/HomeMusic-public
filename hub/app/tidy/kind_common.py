@@ -41,7 +41,9 @@ FIXES: dict[str, tuple[str, str]] = {  # kind -> (fix, its title)
     "import_match": ("imports", "Импорт"),
     "lyrics": ("lines", "Лишние строки"),
     "uncensor": ("censored", "Цензура"),
+    "wrong_lyrics": ("wrong_lyrics", "Не тот текст"),
     "wrong_file": ("wrong_file", "Не та запись"),
+    "censored_audio": ("censored_audio", "Цензура в аудио"),
 }
 
 
@@ -49,7 +51,7 @@ FIX_TITLES = dict(FIXES.values())
 
 
 def tab_of(kind: str, subject_type: str) -> str:
-    if kind in ("lyrics", "uncensor"):
+    if kind in ("lyrics", "uncensor", "wrong_lyrics"):
         return "lyrics"
     return {"artist": "artists", "album": "albums", "release": "albums"}.get(subject_type, "tracks")
 
@@ -57,7 +59,7 @@ def tab_of(kind: str, subject_type: str) -> str:
 def tab_column() -> Any:
     """`tab_of` in SQL."""
     p = TidyProposal
-    return case((p.kind.in_(("lyrics", "uncensor")), "lyrics"), (p.subject_type == "artist", "artists"),
+    return case((p.kind.in_(("lyrics", "uncensor", "wrong_lyrics")), "lyrics"), (p.subject_type == "artist", "artists"),
                 (p.subject_type.in_(("album", "release")), "albums"), else_="tracks")
 
 

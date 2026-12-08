@@ -56,6 +56,11 @@ def known(word: str) -> bool:
     return w in _FOLDED
 
 
+def all_words() -> frozenset[str]:
+    """Normalized set of watched profanity words (RU + EN) for vocal audio censor-cut detection."""
+    return _FOLDED
+
+
 @lru_cache(maxsize=4096)
 def fits_of(mask: str) -> tuple[str, ...]:
     """The censored words that fit the mask letter for letter; a word written with «ё» and with «е» is one."""

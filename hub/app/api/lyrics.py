@@ -8,13 +8,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import vocal
 from app.ai import llm
 from app.auth import admin_user, current_user
 from app.db import get_session
 from app.jobs.queue import notify
-from app.lyrics import archive, reading, service, translate, translations
+from app.library.files import main_of
+from app.lyrics import archive, reading, service, similarity, translate, translations
 from app.lyrics.providers import TITLES
 from app.lyrics.reading import Reading
+from app.mixes import embedder
 from app.models.accounts import User
 from app.models.library import Track
 from app.models.lyrics import Lyrics, LyricsKind, LyricsVariant
@@ -164,6 +167,10 @@ async def candidates(track_id: int, user: User = Depends(current_user),
 def _source_title(source: str | None) -> str:
     if source == archive.HUB_SOURCE:
         return "Исправлено Хабом"
+    if source == "whisper":
+        return "Распознано по аудио"
+    if source == "aligned":
+        return "Синхронизировано по аудио"
     return TITLES.get(source or "", "Сохранённый текст")
 
 
@@ -400,3 +407,86 @@ async def scan(user: User = Depends(admin_user), s: AsyncSession = Depends(get_s
     await s.commit()
     notify()
     return await _settings_out(s)
+
+
+class SimilarLyricsOut(Schema):
+    track_id: int
+    artist: str
+    title: str
+    album: str | None = None
+    jaccard: float
+    containment: float
+    kind: Literal["same_lyrics", "similar_lyrics"]
+
+
+class FuzzyLyricHitOut(Schema):
+    track_id: int
+    artist: str
+    title: str
+    album: str | None = None
+    snippet: str
+    score: float
+
+
+class VocalAnalysisOut(Schema):
+    file_uid: str
+    vocal_ratio: float | None = None
+    language: str | None = None
+    lyrics_match_ratio: float | None = None
+    suggested_offset_ms: int | None = None
+    censor_hits: int = 0
+
+
+@router.get("/similar", response_model=list[SimilarLyricsOut])
+async def similar_by_lyrics(track_id: int, limit: int = 10, user: User = Depends(current_user),
+                            s: AsyncSession = Depends(get_session, scope="function")):
+    """Library tracks sharing similar or identical lyrics (covers, remixes, alternate versions)."""
+    hits = await similarity.similar_tracks(s, track_id, limit=min(max(limit, 1), 30))
+    return [
+        SimilarLyricsOut(
+            track_id=h.track_id, artist=h.artist, title=h.title, album=h.album,
+            jaccard=h.jaccard, containment=h.containment,
+            kind="same_lyrics" if h.kind == "same_lyrics" else "similar_lyrics",
+        )
+        for h in hits
+    ]
+
+
+@router.get("/fuzzy", response_model=list[FuzzyLyricHitOut])
+async def fuzzy_lyrics_search(q: str, limit: int = 20, user: User = Depends(current_user),
+                              s: AsyncSession = Depends(get_session, scope="function")):
+    """Search library lyrics by approximate memory or partial words."""
+    hits = await similarity.fuzzy_search(s, q, limit=min(max(limit, 1), 50))
+    return [
+        FuzzyLyricHitOut(
+            track_id=h.track_id, artist=h.artist, title=h.title, album=h.album,
+            snippet=h.snippet, score=h.score,
+        )
+        for h in hits
+    ]
+
+
+@router.post("/analyze-vocal", response_model=VocalAnalysisOut)
+async def analyze_vocal_now(track_id: int, user: User = Depends(current_user),
+                            s: AsyncSession = Depends(get_session, scope="function")):
+    """Run GPU vocal analysis (Demucs + Whisper + alignment + audio censor detection) on one track right now."""
+    if not embedder.configured():
+        raise HTTPException(503, "Аудио-сервис (embedder) не настроен")
+    track = await _own(s, track_id)
+    file = await main_of(s, track.id)
+    if file is None:
+        raise HTTPException(400, "У трека нет аудиофайла")
+    try:
+        async with embedder.EmbedderClient() as client:
+            row = await vocal.analyze_track_file(s, track, file, client=client)
+    except embedder.EmbedderDown as exc:
+        raise HTTPException(503, f"Аудио-сервис сейчас недоступен: {exc}") from exc
+    await s.commit()
+    return VocalAnalysisOut(
+        file_uid=row.file_uid,
+        vocal_ratio=row.vocal_ratio,
+        language=row.language,
+        lyrics_match_ratio=row.lyrics_match_ratio,
+        suggested_offset_ms=row.suggested_offset_ms,
+        censor_hits=len(row.censor_hits_json or []),
+    )

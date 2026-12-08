@@ -42,7 +42,17 @@ from app.tidy.kind_artists import (
     twin_revert,
 )
 from app.tidy.kind_common import text_hash
-from app.tidy.kind_files import wrong_file_apply, wrong_file_now, wrong_file_revert
+from app.tidy.kind_files import (
+    censored_audio_apply,
+    censored_audio_now,
+    censored_audio_revert,
+    wrong_file_apply,
+    wrong_file_now,
+    wrong_file_revert,
+    wrong_lyrics_apply,
+    wrong_lyrics_now,
+    wrong_lyrics_revert,
+)
 from app.tidy.kind_imports import import_apply, import_now, import_revert
 from app.tidy.kind_lyrics import RECORDING_KINDS, lyrics_apply, lyrics_now, lyrics_revert, recording_peer
 from app.tidy.kind_names import name_apply, name_now, name_revert
@@ -114,6 +124,8 @@ KINDS: dict[str, Kind] = {
     "uncensor": Kind("lyrics", lyrics_now, lyrics_apply, lyrics_revert),  # words hidden by censorship
     "import_match": Kind("imports", import_now, import_apply, import_revert),  # a transfer's probable match
     "wrong_file": Kind("files", wrong_file_now, wrong_file_apply, wrong_file_revert),  # audio mismatches catalog preview
+    "censored_audio": Kind("files", censored_audio_now, censored_audio_apply, censored_audio_revert),  # vocal censor cuts
+    "wrong_lyrics": Kind("lyrics", wrong_lyrics_now, wrong_lyrics_apply, wrong_lyrics_revert),  # lyrics disagree with vocals
 }
 
 

@@ -243,3 +243,57 @@ async def test_classify_scores_and_caches_prompt_vectors(client):
     assert len(client.app.state.text_cache) == 3
     r2 = await client.post("/classify", json=payload)
     assert r2.status_code == 200 and r2.json() == body
+
+
+async def test_features_and_vocal_endpoints(client):
+    r_feat = await client.post("/features", json={"items": [
+        {"key": "a", "path": f"{LIB}/a440.wav"},
+        {"key": "bad", "path": "../escape.wav"},
+    ]})
+    assert r_feat.status_code == 200, r_feat.text
+    fb = r_feat.json()
+    assert "a" in fb["results"] and fb["failed"] == ["bad"]
+
+    r_voc = await client.post("/vocal/analyze", json={
+        "path": f"{LIB}/a440.wav",
+        "lyrics_lines": ["hello world", "singing test"],
+        "line_starts_ms": [200, 1200],
+        "language": "en",
+        "watch_words": ["test"],
+    })
+    assert r_voc.status_code == 200, r_voc.text
+    vb = r_voc.json()
+    assert vb["match_ratio"] == 1.0
+    assert len(vb["aligned_lines"]) == 2
+    assert vb["aligned_lines"][0]["words"][0]["text"] == "hello"
+
+
+def test_vocal_censor_detection_finds_mute_and_bleep():
+    import numpy as np
+
+    from app.vocal import WordStamp, align_lyrics
+
+    sr = 16000
+    t = np.arange(sr * 6, dtype=np.float32) / sr
+    # Normal singing voice across 6 seconds
+    vocal = (0.2 * np.sin(2 * np.pi * 220 * t) + 0.1 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    # Mute window at 1.5s..2.0s (censored word "fuck")
+    vocal[int(1.5 * sr) : int(2.0 * sr)] = 0.0
+    # 1000 Hz bleep tone at 3.5s..4.0s (censored word "shit")
+    bt = np.arange(int(0.5 * sr), dtype=np.float32) / sr
+    vocal[int(3.5 * sr) : int(4.0 * sr)] = (0.3 * np.sin(2 * np.pi * 1000 * bt)).astype(np.float32)
+
+    words = [
+        WordStamp("we", 500, 900), WordStamp("say", 1000, 1400), WordStamp("fuck", 1500, 2000),
+        WordStamp("and", 2500, 2900), WordStamp("then", 3000, 3400), WordStamp("shit", 3500, 4000),
+    ]
+    out = align_lyrics(
+        ["we say fuck", "and then shit"],
+        words,
+        vocal_mono=vocal,
+        sr=sr,
+        watch_words={"fuck", "shit"},
+    )
+    assert out.match_ratio == 1.0
+    by_word = {h.word: h.kind for h in out.censor_hits}
+    assert by_word == {"fuck": "mute", "shit": "bleep"}

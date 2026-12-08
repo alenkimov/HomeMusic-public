@@ -15,13 +15,15 @@ import numpy as np
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
-from .audio import AudioError, library_path
+from .audio import AudioError, decode, library_path
 from .config import Settings
 from .db import Store
+from .features import extract_features
 from .geometry import MAX_DIM, Geometry, facet_cosines, facets, fit_axes, project
 from .geometry import similarity as similarity_v2
 from .models import Model, load_model
 from .search import Index, _center, score
+from .vocal import VocalEngine
 from .worker import Engine, Worker
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -126,6 +128,57 @@ class ClassifyOut(BaseModel):
     scores: dict[str, dict[str, float]]
     zscores: dict[str, dict[str, float]]
     missing: list[str]
+
+
+class FeatureItem(BaseModel):
+    key: str = Field(min_length=1, max_length=300)
+    path: str = Field(min_length=1, max_length=1024)
+
+
+class FeaturesIn(BaseModel):
+    items: list[FeatureItem] = Field(max_length=100)
+
+
+class FeatureOut(BaseModel):
+    bpm: int | None = None
+    musical_key: str | None = None
+
+
+class FeaturesOut(BaseModel):
+    results: dict[str, FeatureOut]
+    failed: list[str]
+
+
+class VocalAnalyzeIn(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+    lyrics_lines: list[str] = Field(default_factory=list, max_length=1000)
+    line_starts_ms: list[int] | None = None
+    language: str | None = Field(default=None, max_length=16)
+    watch_words: list[str] = Field(default_factory=list, max_length=500)
+
+
+class WordStampOut(BaseModel):
+    w: str
+    start_ms: int
+    end_ms: int
+
+
+class CensorHitOut(BaseModel):
+    at_ms: int
+    end_ms: int
+    word: str
+    kind: str
+    confidence: float
+
+
+class VocalAnalyzeOut(BaseModel):
+    vocal_ratio: float
+    language: str | None = None
+    words: list[WordStampOut]
+    match_ratio: float | None = None
+    suggested_offset_ms: int | None = None
+    aligned_lines: list[dict[str, object]]
+    censor_hits: list[CensorHitOut]
 
 
 class VectorsIn(BaseModel):
@@ -284,6 +337,7 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         app.state.store, app.state.engine, app.state.worker, app.state.index = store, engine, worker, Index()
         app.state.geometry = Geometry()
         app.state.text_cache = {}
+        app.state.vocal = VocalEngine(settings)
         task = None if settings.disable_worker else asyncio.create_task(worker.run())
         try:
             yield
@@ -293,6 +347,7 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
             await client.aclose()
+            app.state.vocal.close()
             if engine.model:
                 engine.model.close()
             app.state.geometry.clear()
@@ -451,6 +506,52 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
 
         scores_out, z_out = await asyncio.to_thread(compute)
         return ClassifyOut(model=name, scores=scores_out, zscores=z_out, missing=missing)
+
+    @app.post("/features", response_model=FeaturesOut, dependencies=[Depends(auth)])
+    async def features(body: FeaturesIn):
+        results: dict[str, FeatureOut] = {}
+        failed: list[str] = []
+        for item in body.items:
+            try:
+                full = library_path(settings.music_root, item.path)
+                wav = await decode(full, sr=22050, clip_s=60.0)
+                bpm, key = await asyncio.to_thread(extract_features, wav, sr=22050)
+                results[item.key] = FeatureOut(bpm=bpm, musical_key=key)
+            except (AudioError, OSError, ValueError):
+                failed.append(item.key)
+        return FeaturesOut(results=results, failed=failed)
+
+    @app.post("/vocal/analyze", response_model=VocalAnalyzeOut, dependencies=[Depends(auth)])
+    async def vocal_analyze(body: VocalAnalyzeIn, st=Depends(state)):
+        try:
+            full = library_path(settings.music_root, body.path)
+        except AudioError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if not await asyncio.to_thread(full.is_file):
+            raise HTTPException(404, "audio file not found")
+        vocal: VocalEngine = st.vocal
+        try:
+            res = await vocal.analyze(
+                full,
+                lyrics_lines=body.lyrics_lines,
+                line_starts_ms=body.line_starts_ms,
+                language=body.language,
+                watch_words=body.watch_words,
+            )
+        except (AudioError, RuntimeError, ValueError, OSError) as exc:
+            raise HTTPException(503, f"vocal analysis unavailable: {exc}") from exc
+        return VocalAnalyzeOut(
+            vocal_ratio=res.vocal_ratio,
+            language=res.language,
+            words=[WordStampOut(w=w.w, start_ms=w.start_ms, end_ms=w.end_ms) for w in res.words],
+            match_ratio=res.alignment.match_ratio,
+            suggested_offset_ms=res.alignment.suggested_offset_ms,
+            aligned_lines=res.alignment.aligned_lines,
+            censor_hits=[
+                CensorHitOut(at_ms=h.at_ms, end_ms=h.end_ms, word=h.word, kind=h.kind, confidence=h.confidence)
+                for h in res.alignment.censor_hits
+            ],
+        )
 
     @app.post("/vectors", response_model=VectorsOut, dependencies=[Depends(auth)])
     async def vectors(body: VectorsIn, st=Depends(state)):

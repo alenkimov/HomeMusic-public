@@ -4523,6 +4523,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lyrics/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Similar By Lyrics
+         * @description Library tracks sharing similar or identical lyrics (covers, remixes, alternate versions).
+         */
+        get: operations["similar_by_lyrics_api_lyrics_similar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lyrics/fuzzy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fuzzy Lyrics Search
+         * @description Search library lyrics by approximate memory or partial words.
+         */
+        get: operations["fuzzy_lyrics_search_api_lyrics_fuzzy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lyrics/analyze-vocal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyze Vocal Now
+         * @description Run GPU vocal analysis (Demucs + Whisper + alignment + audio censor detection) on one track right now.
+         */
+        post: operations["analyze_vocal_now_api_lyrics_analyze_vocal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/links": {
         parameters: {
             query?: never;
@@ -8473,6 +8533,21 @@ export interface components {
             ok: boolean;
             /** Removed */
             removed: number;
+        };
+        /** FuzzyLyricHitOut */
+        FuzzyLyricHitOut: {
+            /** Track Id */
+            track_id: number;
+            /** Artist */
+            artist: string;
+            /** Title */
+            title: string;
+            /** Album */
+            album: string | null;
+            /** Snippet */
+            snippet: string;
+            /** Score */
+            score: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -13163,6 +13238,26 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** SimilarLyricsOut */
+        SimilarLyricsOut: {
+            /** Track Id */
+            track_id: number;
+            /** Artist */
+            artist: string;
+            /** Title */
+            title: string;
+            /** Album */
+            album: string | null;
+            /** Jaccard */
+            jaccard: number;
+            /** Containment */
+            containment: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "same_lyrics" | "similar_lyrics";
+        };
         /** SmartAddOut */
         SmartAddOut: {
             /**
@@ -14108,7 +14203,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "title" | "cyrillic" | "version" | "double" | "listen" | "artist" | "twin" | "profile" | "vtail" | "lyrics" | "uncensor" | "import_match" | "album_edition" | "wrong_file";
+            kind: "title" | "cyrillic" | "version" | "double" | "listen" | "artist" | "twin" | "profile" | "vtail" | "lyrics" | "uncensor" | "import_match" | "album_edition" | "wrong_file" | "wrong_lyrics" | "censored_audio";
             /**
              * Section
              * @enum {string}
@@ -15336,6 +15431,24 @@ export interface components {
              * @default []
              */
             versions: components["schemas"]["VersionOut"][];
+        };
+        /** VocalAnalysisOut */
+        VocalAnalysisOut: {
+            /** File Uid */
+            file_uid: string;
+            /** Vocal Ratio */
+            vocal_ratio: number | null;
+            /** Language */
+            language: string | null;
+            /** Lyrics Match Ratio */
+            lyrics_match_ratio: number | null;
+            /** Suggested Offset Ms */
+            suggested_offset_ms: number | null;
+            /**
+             * Censor Hits
+             * @default 0
+             */
+            censor_hits: number;
         };
         /** WaitingOut */
         WaitingOut: {
@@ -24047,6 +24160,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+        };
+    };
+    similar_by_lyrics_api_lyrics_similar_get: {
+        parameters: {
+            query: {
+                track_id: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimilarLyricsOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fuzzy_lyrics_search_api_lyrics_fuzzy_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FuzzyLyricHitOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_vocal_now_api_lyrics_analyze_vocal_post: {
+        parameters: {
+            query: {
+                track_id: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VocalAnalysisOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
