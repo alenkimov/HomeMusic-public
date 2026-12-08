@@ -1,7 +1,7 @@
 import { openTagsSheet, tagKey, useTrackTags, type Tag } from '../lib/tags';
 import { PlayerLight } from '../components/PlayerLight';
-import { FileRow, PlayLine } from '../components/FileInfo';
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { FileRow } from '../components/FileInfo';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
@@ -330,8 +330,7 @@ export function PlayerPage() {
           <IconButton icon="queue" label={queueOpen ? 'Скрыть очередь' : 'Очередь'} aria-pressed={queueOpen} onClick={() => setQueueOpen((v) => !v)} className={queueOpen ? '!text-accent' : 'text-muted'} />
         </div>
       </div>
-      <Credits track={track} info={info}
-        status={phase === 'error' || (shownWaiting && !(local && info?.source)) ? <PlayLine phase={phase} info={info} error={error} local={local} className="text-[13px] text-muted" /> : null} />
+      <Credits track={track} info={info} phase={phase} error={error} waiting={shownWaiting} local={local} />
       <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} />
       {!isUpload(track) && <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} />}
       {!isUpload(track) && (versionTrackId != null || versionSongId) && (
@@ -389,9 +388,10 @@ function SpotifyTrackPlays({ track, songId }: { track: ListenTrack; songId?: str
 
 /** Under the buttons, one card with no heading: who plays the track — each a link to their page, with their ♥ (to
  * follow them) —, the album it is of, and the file that plays (a tap: «Как скачан»). */
-/** Who is credited, the album, the file that plays — and, while it is being looked for or does not play, what goes on
- * with it (`status`), with the search for another file beside it when no file is shown. */
-function Credits({ track, info, status }: { track: ListenTrack; info: ListenOut | null | undefined; status: ReactNode }) {
+/** Who is credited, the album, and the file with its current state (loading, error, or quality note). */
+function Credits({ track, info, phase, error, waiting, local }: {
+  track: ListenTrack; info: ListenOut | null | undefined; phase: string; error: string | null; waiting: boolean; local: boolean;
+}) {
   const people = creditedOf(track);
   const albumTo = track.album_ref || track.release_id ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id })
     : track.nd_album_id ? `/lib/album/${enc(track.nd_album_id)}` : null;
@@ -418,13 +418,7 @@ function Credits({ track, info, status }: { track: ListenTrack; info: ListenOut 
         {people.map((a, i) => <li key={`${a.ref ?? a.name}:${i}`}><Credit a={a} /></li>)}
       </ul>
       {album && (albumTo ? <Link to={albumTo} className={albumRow}>{album}</Link> : <div className={albumRow}>{album}</div>)}
-      <FileRow info={info} file={track.file} trackId={libraryId} onFind={findFile} />
-      {status && (
-        <div className="flex min-h-12 items-center gap-2 py-2">
-          <span className="min-w-0 flex-1 break-words">{status}</span>
-          {findFile && !(info?.source || track.file?.source) && <IconButton icon="search" label="Выбрать файл" onClick={findFile} className="-mr-2 shrink-0" />}
-        </div>
-      )}
+      <FileRow info={info} file={track.file} trackId={libraryId} phase={phase} error={error} waiting={waiting} local={local} onFind={findFile} />
     </section>
   );
 }
