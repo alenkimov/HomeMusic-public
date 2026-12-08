@@ -20,6 +20,7 @@ gpu = [
     "torchvision==0.26.0",
     "muq==0.1.0",
     "transformers>=4.46,<5",
+    "faster-whisper>=1.1.0",
     "huggingface-hub>=0.36,<1",  # `app.models` fetches the weights with it
 ]
 
@@ -77,7 +78,7 @@ extend_exclude = ["tests"]
 
 [tool.deptry.per_rule_ignores]
 # used without an import: the server runs the app (`uvicorn app.main:app`); muq and x-clip load torchaudio and torchvision
-DEP002 = ["uvicorn", "torchaudio", "torchvision"]
+DEP002 = ["uvicorn", "torchaudio", "torchvision", "faster-whisper"]
 # its own project for ty: the root's editor setup (ty.toml) resolves `app` as the Hub's
 [tool.ty.environment]
 python = ".venv"

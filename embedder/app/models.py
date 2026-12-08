@@ -117,6 +117,7 @@ def ensure_gpu_idle(
     own_vram_mb: int | None = None,
     status_fn=gpu_status,
     check_min_free: bool = False,
+    check_util: bool = True,
 ) -> None:
     """Yield the GPU to games / 3D applications when other processes use significant VRAM or compute."""
     if settings.device != "auto":
@@ -130,7 +131,7 @@ def ensure_gpu_idle(
         raise GpuBusy(
             f"GPU used by other apps ({other_mb} MB > {settings.max_other_gpu_mb} MB): yielding to user"
         )
-    if settings.max_gpu_util > 0 and st.util_pct > settings.max_gpu_util:
+    if check_util and settings.max_gpu_util > 0 and st.util_pct > settings.max_gpu_util:
         raise GpuBusy(
             f"GPU utilization is {st.util_pct}% (> {settings.max_gpu_util}%): yielding to user"
         )

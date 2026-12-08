@@ -315,8 +315,9 @@ async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
     return await apply_vocal_result(s, track, file, req, res)
 
 
-async def process_batch(limit: int = 2) -> int:
-    """Run GPU vocal analysis on up to `limit` due library tracks (plain & explicit first, then others)."""
+async def process_batch(limit: int = 16) -> int:
+    """Run GPU vocal analysis on up to `limit` due library tracks (plain & explicit first, then others),
+    overlapping the next track's ffmpeg decode with the GPU run of the current track."""
     if not embedder.configured():
         return 0
     now = utcnow()
@@ -344,32 +345,51 @@ async def process_batch(limit: int = 2) -> int:
     if not rows:
         return 0
 
-    done = 0
-    async with embedder.EmbedderClient() as client:
+    reqs: list[VocalRequest] = []
+    async with session_scope() as s:
         for track_id, file_id in rows:
-            async with session_scope() as s:
-                track = await s.get(Track, track_id)
-                file = await s.get(TrackFile, file_id)
-                if track is None or file is None or not file.main:
-                    continue
-                req = await prepare_vocal_request(s, track, file)
+            track = await s.get(Track, track_id)
+            file = await s.get(TrackFile, file_id)
+            if track is None or file is None or not file.main:
+                continue
+            reqs.append(await prepare_vocal_request(s, track, file))
+    if not reqs:
+        return 0
 
-            await audio_status.set_live("working", artist=req.artist, title=req.title)
-            res = await client.analyze_vocal(
+    def _submit(client: embedder.EmbedderClient, req: VocalRequest) -> asyncio.Task[embedder.VocalAnalysis]:
+        return asyncio.create_task(
+            client.analyze_vocal(
                 req.file_path,
                 lyrics_lines=req.lines,
                 line_starts_ms=req.line_starts,
                 language=req.lang_hint,
                 watch_words=req.watch,
             )
+        )
 
-            async with session_scope() as s:
-                track = await s.get(Track, req.track_id)
-                file = await s.get(TrackFile, req.file_id)
-                if track is None or file is None or not file.main or file.uid != req.file_uid:
-                    continue
-                await apply_vocal_result(s, track, file, req, res)
-                done += 1
+    done = 0
+    async with embedder.EmbedderClient() as client:
+        inflight: asyncio.Task[embedder.VocalAnalysis] | None = _submit(client, reqs[0])
+        try:
+            for idx, req in enumerate(reqs):
+                await audio_status.set_live("working", artist=req.artist, title=req.title)
+                cur_task = inflight
+                assert cur_task is not None
+                # Start decoding the next track inside embedder while the GPU finishes the current one.
+                inflight = _submit(client, reqs[idx + 1]) if idx + 1 < len(reqs) else None
+                res = await cur_task
+                async with session_scope() as s:
+                    track = await s.get(Track, req.track_id)
+                    file = await s.get(TrackFile, req.file_id)
+                    if track is None or file is None or not file.main or file.uid != req.file_uid:
+                        continue
+                    await apply_vocal_result(s, track, file, req, res)
+                    done += 1
+        finally:
+            if inflight is not None:
+                if not inflight.done():
+                    inflight.cancel()
+                await asyncio.gather(inflight, return_exceptions=True)
             await audio_status.set_live("idle")
     if done:
         bus.broadcast("tidy", {"kind": "checked"})
@@ -377,16 +397,16 @@ async def process_batch(limit: int = 2) -> int:
 
 
 async def loop() -> None:
-    """Gentle background loop running GPU vocal intelligence while embedder is available."""
-    await asyncio.sleep(120)
+    """Background loop running GPU vocal intelligence while embedder is available."""
+    await asyncio.sleep(20)
     down_logged = False
     while True:
         delay = 600
         try:
-            n = await process_batch(limit=2)
+            n = await process_batch(limit=16)
             down_logged = False
             if n > 0:
-                delay = 20
+                delay = 1
         except embedder.EmbedderDown as e:
             msg = str(e)
             if any(k in msg for k in ("yielding", "GPU", "waiting for the card")):

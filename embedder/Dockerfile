@@ -4,6 +4,7 @@ FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy \
     PATH=/opt/venv/bin:$PATH \
+    LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/nvidia/cudnn/lib:/opt/venv/lib/python3.12/site-packages/nvidia/cublas/lib \
     HF_HOME=/models/hf HF_HUB_DISABLE_TELEMETRY=1 \
     UV_CONCURRENT_INSTALLS=2 UV_CONCURRENT_DOWNLOADS=4
 # ~7 GB of CUDA wheels: few parallel unpacks — the build ran the WSL VM out of memory. The wheels are kept in a

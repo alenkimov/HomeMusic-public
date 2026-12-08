@@ -51,3 +51,12 @@ def test_gpu_yields_to_games_on_vram_or_utilization(settings):
         models.ensure_gpu_idle(
             s, own_vram_mb=0, status_fn=lambda: models.GpuStatus(used_mb=1200, free_mb=15000, util_pct=65),
         )
+
+    # Fast VRAM-only check skips utilization (still enforces VRAM limit immediately).
+    models.ensure_gpu_idle(
+        s, own_vram_mb=0, status_fn=lambda: models.GpuStatus(used_mb=1200, free_mb=15000, util_pct=65), check_util=False,
+    )
+    with pytest.raises(models.GpuBusy):
+        models.ensure_gpu_idle(
+            s, own_vram_mb=0, status_fn=lambda: models.GpuStatus(used_mb=4000, free_mb=12000, util_pct=10), check_util=False,
+        )
