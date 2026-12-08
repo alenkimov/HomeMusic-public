@@ -147,7 +147,7 @@ _TASKS: dict[str, dict[str, Any]] = {
         "prompt": (
             "Each item is a pair of artists of the library whose names look alike, with a few of their tracks. Find "
             "the pairs that are one and the same artist written differently (another spelling, case, a "
-            "transliteration, a typo). Names alike prove nothing by themselves: namesakes are common — a Russian "
+            "transliteration, a translation, a typo). Names alike prove nothing by themselves: namesakes are common — a Russian "
             "band and a foreign artist of one name, two rappers spelt alike. Judge by the tracks: one artist sings in "
             "one language, in one manner, and the tracks of the two read as one body of work. If the tracks of the "
             "two look like different artists (another language, nothing in common), they are namesakes: leave the "
@@ -159,9 +159,10 @@ _TASKS: dict[str, dict[str, Any]] = {
     "twin": {
         "prompt": (
             "Each item is two artists of the library that may be one person (or one band) under two names, with what "
-            "tells it (`clues`: an alias in a name, recordings that sound the same, an album of one name) and a few "
+            "tells it (`clues`: an alias in a name, recordings that sound the same, an album of one name, shared "
+            "releases across catalogs) and a few "
             "of the tracks and albums of each. Find the ones that are surely one: a stage name and a real name, a "
-            "name and its transliteration, one band written two ways. Clues may mislead: namesakes are common, a "
+            "name and its transliteration or translation, one band written two ways. Clues may mislead: namesakes are common, a "
             "person and their band are two, a side project is another artist, a featured singer shares a recording "
             "without being the same artist. Judge by all of it together; leave out the items you think are two, and "
             "answer with sure=false when you cannot tell."

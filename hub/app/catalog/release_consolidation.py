@@ -18,7 +18,7 @@ from app.catalog.registry import kept_snapshot
 from app.catalog.release_matches import (
     TRACKLIST_FETCHES,
     groups_for,
-    release_kind,
+    same_kind,
     same_release,
     save_pairs,
     track_count,
@@ -75,16 +75,16 @@ async def _with_tracklists(s: AsyncSession, pairs: list[tuple[CatalogAlbum, Cata
 
 async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False,
                               affected: set[int] | None = None) -> list[tuple[CatalogAlbum, CatalogAlbum]]:
-    buckets: dict[tuple[str, str, int], list[tuple[int, CatalogAlbum]]] = defaultdict(list)
+    buckets: dict[tuple[str, int], list[tuple[int, CatalogAlbum]]] = defaultdict(list)
     for ident, copies in releases.items():
         for album in copies:
             # a copy whose catalog gave no tracklist with its artist's page (Yandex) is in its bucket too, by the
             # number of tracks it says it has: its tracklist is asked for when it has a pair to be compared with
-            if track_count(album):
-                key = artists.fold(versions.release_title(album.title)), release_kind(album), track_count(album)
+            if (count := track_count(album)):
+                key = artists.fold(versions.release_title(album.title)), count
                 buckets[key].append((ident, album))
     pairs = [(a, b) for bucket in buckets.values() if affected is None or any(i in affected for i, _ in bucket)
-             for (left, a), (right, b) in combinations(bucket, 2) if left != right]
+             for (left, a), (right, b) in combinations(bucket, 2) if left != right and same_kind(a, b)]
     if not pairs:
         return []
     pairs = await _with_tracklists(s, pairs)

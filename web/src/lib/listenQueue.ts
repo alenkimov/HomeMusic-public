@@ -93,10 +93,10 @@ export function endSmart() {
   if (getListenState().smart) setState({ smart: false });
 }
 
-export const hasNext = (s: ListenState) => s.index + 1 < s.queue.length ||
+export const hasNext = (s: ListenState) => s.queue.slice(s.index + 1).some((t) => !t.unavailable) ||
   s.manualQueue.some((entry) => !rt.failedManualEntries.has(entry.key) && manualPlayable(entry, s.context));
 
-export const hasPrev = (s: ListenState) => s.index > 0;
+export const hasPrev = (s: ListenState) => s.queue.slice(0, s.index).some((t) => !t.unavailable);
 
 /** Recommendations into the queue, each right after the own song it names (not behind the player). */
 export function insertAfterOwn(items: ReadonlyArray<{ after: string; track: ListenTrack }>) {

@@ -97,3 +97,46 @@ async def test_a_copy_given_without_its_tracklist_is_compared_with_the_one_it_as
         await db.dispose()
     assert asked == ["ym:45355897"]
     assert [(a.ref, b.ref) for a, b in pairs] == [("sp:1vdX", "ym:45355897")]
+
+
+async def test_yandex_album_matches_spotify_ep_and_music_avatars_cdn_is_allowed(hub_env, monkeypatch):
+    """Yandex Music has no EP type, so a 4-track EP appears as «album» there and serves covers from
+    music-avatars.music.yandex.net: both are accepted when matching against Spotify/Deezer EPs."""
+    from datetime import date
+
+    from app import covers, db
+    from app.catalog import release_consolidation
+    from app.catalog import release_matches as rm
+    from app.catalog.models import CatalogTrack
+
+    assert covers.allowed("https://music-avatars.music.yandex.net/get-music-content/16154377/c0cc310b.a.39032050-1/200x200")
+
+    def ep(source, id_, record_type, first_title):
+        ref = f"{source}:{id_}"
+        songs = [(first_title, 133), ("SUPADOPA", 152), ("BBiJilGe", 141), ("CHEWING LUV", 179)]
+        tracks = [CatalogTrack(source=source, id=f"{id_}-{i}", ref=f"{ref}-{i}", title=t, artist="Ayatsuno Yuni",
+                               album_ref=ref, duration_s=d, track_no=i) for i, (t, d) in enumerate(songs, 1)]
+        return CatalogAlbum(source=source, id=id_, ref=ref, title="MAKEMESUPERSAD", artist="Ayatsuno Yuni",
+                            artist_ref=f"{source}:a", record_type=record_type, release_date=date(2025, 11, 12),
+                            nb_tracks=4, tracks=tracks)
+
+    sp = ep("sp", "3NNTx", "ep", "How to be mine")
+    ym = ep("ym", "39032050", "album", "내꺼 하는 법 (How to be mine)")
+    dz_album = ep("dz", "999", "album", "How to be mine")
+
+    async def same_cover(_album):
+        return bytes([120] * 768)
+
+    verdict = await rm.same_release(sp, ym, same_cover)
+    assert verdict.one and verdict.rule == "cover", verdict
+    # Non-Yandex album vs EP is still vetoed.
+    assert (await rm.same_release(sp, dz_album, same_cover)).rule == "kind"
+
+    monkeypatch.setattr(rm, "kept_cover", same_cover)
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            pairs = await release_consolidation.consolidation_pairs(s, {1: [sp], 2: [ym]})
+    finally:
+        await db.dispose()
+    assert [(a.ref, b.ref) for a, b in pairs] == [("sp:3NNTx", "ym:39032050")]

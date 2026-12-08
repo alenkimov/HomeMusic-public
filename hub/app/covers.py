@@ -28,8 +28,9 @@ log = logging.getLogger(__name__)
 
 # where pictures are taken from: the catalogs' and the import services' image CDNs — and nothing else, the Hub is
 # not a way out for whatever address a page names
-ALLOWED = ("scdn.co", "spotifycdn.com", "dzcdn.net", "avatars.yandex.net", "avatars.mds.yandex.net", "userapi.com",
-           "ytimg.com", "sndcdn.com", "lastfm.freetls.fastly.net", "mzstatic.com")
+ALLOWED = ("scdn.co", "spotifycdn.com", "dzcdn.net", "avatars.yandex.net", "avatars.mds.yandex.net",
+           "music-avatars.music.yandex.net", "userapi.com", "ytimg.com", "sndcdn.com", "lastfm.freetls.fastly.net",
+           "mzstatic.com")
 
 
 def allowed(url: str | None) -> bool:

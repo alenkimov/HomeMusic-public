@@ -270,3 +270,99 @@ async def test_a_case_the_ai_could_not_be_asked_of_says_nothing_of_it(env, monke
     await _scan(auto=True)
     (p,) = await _open(env["client"], "twins")
     assert "ИИ" not in p["why"]  # not asked: nothing said of what it thinks
+
+
+async def test_translated_artists_sharing_catalog_discography_are_found_as_a_twin(env, monkeypatch):
+    """Two artists under translated names («Операция Пластилин» and «Operation Plasticine») whose saved solo
+    discographies share the same releases across different catalogs become a twin case even without shared audio files."""
+    from app.db import session_scope
+    from app.library import acoustic, artists
+    from app.models.artists import ArtistRef
+    from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
+    from app.models.library import Track
+
+    async def no_sound():
+        return {}
+
+    monkeypatch.setattr(acoustic, "main_file_pairs", no_sound)
+    async with session_scope() as s:
+        ru = await artists.who(s, "Операция Пластилин", "dz:5817293")
+        en = await artists.who(s, "Operation Plasticine", "sp:06g0Hbb1")
+        # Another artist who holds distinct profiles on the same catalogs as both (dz + sp) must NOT be paired.
+        collab = await artists.who(s, "Другой Артист", "sp:other1")
+        assert ru is not None and en is not None and collab is not None
+        s.add(ArtistRef(ref="dz:other1", artist_id=collab.id))
+        s.add(ArtistRef(ref="ym:other1", artist_id=collab.id))
+        await s.flush()
+        for artist, title in ((ru, "Просвистела"), (en, "Просвистела"), (collab, "Песня")):
+            t = Track(artist=artist.name, title=title, duration_s=186, fingerprint=f"{artist.id}|{title}")
+            s.add(t)
+            await s.flush()
+            await artists.credit_track(s, t, [artist])
+        links = []
+        for i, (title, day) in enumerate((("Блэкаут", "2022-11-25"), ("Рейв", "2019-01-21"), ("Оверсайз", "2024-10-11")), 1):
+            for prof, src, who_name in (("dz:5817293", "dz", ru.name), ("sp:06g0Hbb1", "sp", en.name), ("ym:other1", "ym", collab.name)):
+                ref = f"{src}:rel{i}"
+                payload = {"ref": ref, "source": src, "id": f"rel{i}", "title": title, "artist": who_name,
+                           "artists": [who_name], "release_date": day}
+                rel = CatalogRelease(album_json=payload)
+                s.add(rel)
+                await s.flush()
+                s.add(CatalogReleaseRef(ref=ref, release_id=rel.id, album_json=payload))
+                links.append(ArtistCatalogRelease(profile_ref=prof, release_ref=ref))
+        await s.flush()
+        s.add_all(links)
+        await s.flush()
+
+    await _scan()
+    (p,) = await _open(env["client"], "twins")
+    assert (p["show"]["name"], p["show"]["into_name"], p["sure"]) == ("Operation Plasticine", "Операция Пластилин", False)
+    assert [c["kind"] for c in p["show"]["clues"]] == ["catalog"]
+    assert "3 общих релиза" in p["show"]["clues"][0]["text"]
+
+
+async def test_translated_artist_pair_without_catalog_reaches_ai_in_find_artists(env, monkeypatch):
+    """When two artists have translated Cyrillic/Latin names and share a local track (same title and duration),
+    `find_artists` puts them into the AI batch even when their folded names are below the 0.86 threshold."""
+    import json
+
+    from app.ai.llm import LLMClient, LLMUsage
+    from app.db import session_scope
+    from app.library import acoustic, artists
+    from app.models.library import Track
+    from app.tidy import ai
+
+    async def no_sound():
+        return {}
+
+    asked = []
+
+    async def call_tool(self, *, system, user_content, tool_name, tool_description, parameters, max_tokens):
+        items = json.loads(user_content.split("Items:\n", 1)[1])
+        out = []
+        for q in items:
+            if "a_tracks" in q and "clues" not in q:
+                asked.append((q["a"], q["b"]))
+                if {q["a"], q["b"]} == {"Операция Пластилин", "Operation Plasticine"}:
+                    out.append({"id": q["id"], "sure": True, "why": "Перевод названия одной группы"})
+        return {"items": out}, LLMUsage(tokens_in=50, tokens_out=10, cost_usd=0.0001)
+
+    monkeypatch.setattr(acoustic, "main_file_pairs", no_sound)
+    monkeypatch.setattr(ai, "available", lambda: True)
+    monkeypatch.setattr(LLMClient, "call_tool", call_tool)
+    async with session_scope() as s:
+        ru = await artists.who(s, "Операция Пластилин")
+        en = await artists.who(s, "Operation Plasticine")
+        assert ru is not None and en is not None
+        for artist in (ru, en):
+            t = Track(artist=artist.name, title="Просвистела - Трибьют ДДТ", duration_s=186,
+                      fingerprint=f"{artist.id}|prosvistela")
+            s.add(t)
+            await s.flush()
+            await artists.credit_track(s, t, [artist])
+
+    await _scan()
+    assert ("Операция Пластилин", "Operation Plasticine") in asked
+    (p,) = [x for x in await _open(env["client"], "artists") if x["kind"] == "artist"]
+    assert (p["show"]["name"], p["show"]["into_name"], p["by"], p["sure"]) == (
+        "Operation Plasticine", "Операция Пластилин", "ai", True)

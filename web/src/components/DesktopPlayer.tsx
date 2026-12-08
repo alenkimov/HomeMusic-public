@@ -24,6 +24,7 @@ import { Cover, IconButton, Marquee, cx } from './ui';
  * `--tabbar-h`: the pages and their bottom bars keep clear of it as they do of the tab bar. */
 export function DesktopPlayer() {
   const track = useListen((s) => s.track);
+  const pending = useListen((s) => s.pending);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
   const error = useListen((s) => s.error);
@@ -84,7 +85,14 @@ export function DesktopPlayer() {
                 </span>
                 {/* the file's line: what plays — its source's mark, what it is, its bitrate — or what the player is
                     doing about it */}
-                <PlayLine phase={phase} info={info} error={error} file={track.file} steady className="block truncate text-[11px] leading-4 text-dim" />
+                {pending ? (
+                  <span className="block truncate text-[11px] leading-4 text-accent" role="status" title={`Загрузка: «${pending.track.title}»`}>
+                    <span className="hm-spin mr-1.5 inline-block h-2.5 w-2.5 rounded-full border-[1.5px] border-accent/30 border-t-accent align-[-0.1em]" />
+                    Загрузка: «{pending.track.title}»…
+                  </span>
+                ) : (
+                  <PlayLine phase={phase} info={info} error={error} file={track.file} steady className="block truncate text-[11px] leading-4 text-dim" />
+                )}
               </span>
               <ChoosePlaybackFile compact />
               {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} className="ml-1 !w-9" />}
@@ -110,7 +118,10 @@ export function DesktopPlayer() {
               onClick={cycleShuffle}
               className={cx('!h-9 !w-9', shuffle && !onWave ? '!text-accent' : 'text-muted')}
             />
-            <IconButton icon="prev" filled size={20} label={canPrev ? 'Предыдущий трек' : 'Сначала'} disabled={!track} onClick={prev} className="!h-9 !w-9 text-muted hover:text-fg" />
+            <span className="relative inline-flex items-center justify-center">
+              <IconButton icon="prev" filled size={20} label={canPrev ? 'Предыдущий трек' : 'Сначала'} disabled={!track} onClick={prev} className={cx('!h-9 !w-9 hover:text-fg', pending?.dir === 'prev' ? '!text-accent' : 'text-muted')} />
+              {pending?.dir === 'prev' && <span aria-hidden="true" className="hm-spin pointer-events-none absolute inset-0.5 rounded-full border-2 border-accent/25 border-t-accent" />}
+            </span>
             <button
               type="button"
               onClick={toggle}
@@ -120,7 +131,10 @@ export function DesktopPlayer() {
             >
               {phase === 'error' ? <Icon name="refresh" size={18} stroke={2.4} /> : playing ? <Icon name="pause" size={18} stroke={3} /> : <Icon name="play" size={18} filled className="translate-x-px" />}
             </button>
-            <IconButton icon="next" filled size={20} label="Следующий трек" disabled={!track || !canNext} onClick={() => void next()} className="!h-9 !w-9 text-muted hover:text-fg" />
+            <span className="relative inline-flex items-center justify-center">
+              <IconButton icon="next" filled size={20} label="Следующий трек" disabled={!track || !canNext} onClick={() => void next()} className={cx('!h-9 !w-9 hover:text-fg', pending?.dir === 'next' ? '!text-accent' : 'text-muted')} />
+              {pending?.dir === 'next' && <span aria-hidden="true" className="hm-spin pointer-events-none absolute inset-0.5 rounded-full border-2 border-accent/25 border-t-accent" />}
+            </span>
             <IconButton
               icon={repeat === 'one' ? 'repeat1' : 'repeat'}
               size={18}

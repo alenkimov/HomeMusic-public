@@ -5,6 +5,7 @@ import {
   because,
   clearAudio,
   getListenState,
+  markTrackAvailability,
   rt,
   setState,
   type MediaSource,
@@ -36,7 +37,8 @@ export function startStandby(
   hooks: {
     makeAudio: () => HTMLAudioElement;
     startNow: (q: readonly ListenTrack[], i: number, opts: StartOptions, src: MediaSource, prepared?: HTMLAudioElement) => void;
-    advance: (auto: boolean) => boolean;
+    advance: (auto: boolean, wrap?: boolean) => boolean;
+    stepPrev: () => void;
   },
 ) {
   const track = queue[index];
@@ -45,7 +47,7 @@ export function startStandby(
   const controller = new AbortController();
   const { signal } = controller;
   rt.pendingPlayback = { deck: a, controller, claim: options.claim, queue, index };
-  setState({ pending: { track, context } });
+  setState({ pending: { track, context, dir: options.dir } });
   if (options.claim) renderManualQueue();
   const sameQueue = !options.list && queue === s.queue;
   const occurrence = sameQueue ? queue.slice(0, index).filter((entry) => entry === track).length : 0;
@@ -72,14 +74,21 @@ export function startStandby(
     hooks.startNow(queue, index, options, { ...source, url: chosen }, playing ? a : undefined);
   }
 
-  function fail(message: string) {
+  function fail(message: string, notFound = false) {
     if (signal.aborted) return;
     if (options.claim) rt.failedManualEntries.add(options.claim.key);
+    if (notFound) {
+      markTrackAvailability(track.ref, true);
+      if (source.ref !== track.ref) markTrackAvailability(source.ref, true);
+    }
     cancelPendingPlayback();
     toast(`«${track.title}» — ${message}`, 'error');
-    if (getListenState().phase === 'ended') {
+    if (getListenState().phase === 'ended' || (notFound && (options.dir === 'next' || options.auto))) {
       because('opening-failed');
-      hooks.advance(true);
+      hooks.advance(true, false);
+    } else if (notFound && options.dir === 'prev') {
+      because('opening-failed');
+      hooks.stepPrev();
     }
   }
 
@@ -102,7 +111,7 @@ export function startStandby(
         retriedServer = true;
         a.load();
         requestPlay();
-      } else fail(errorMessage(e));
+      } else fail(errorMessage(e), e instanceof ApiError && e.status === 404);
     } finally {
       failing = false;
     }

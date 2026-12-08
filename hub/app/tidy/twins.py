@@ -43,7 +43,8 @@ from app.library.importer import album_reldir
 from app.library.layout import library_abs
 from app.library.quality import rank
 from app.matching.normalize import has_cyrillic
-from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, TrackArtist
+from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, ArtistRef, TrackArtist
+from app.models.catalog import ArtistCatalogRelease, CatalogReleaseRef
 from app.models.library import Album, SongTrack, Track, TrackApart, TrackFile
 from app.words import count
 
@@ -54,6 +55,7 @@ BANDS = Bands(sure=9, ask=5)
 ALIAS_WEIGHT = 4
 SOUND_WEIGHT, SOUND_MOST = 3, 3  # each recording under both, the first three counted
 ALBUM_WEIGHT = {"title": 2, "title+cover": 3, "tracks+cover": 3}
+CATALOG_WEIGHT = 5  # shared solo discography across different catalogs: enough to ask (and let AI judge)
 
 
 def better(f: TrackFile | None, t: Track) -> tuple:
@@ -72,6 +74,61 @@ async def _credits(s: AsyncSession, track_ids: set[int]) -> dict[int, set[int]]:
     for track_id, artist_id in (await s.execute(select(TrackArtist.track_id, TrackArtist.artist_id)
                                                 .where(TrackArtist.track_id.in_(track_ids)))).all():
         out[track_id].add(artist_id)
+    return out
+
+
+async def _catalog_overlaps(s: AsyncSession, who: set[int]) -> dict[tuple[int, int], list[str]]:
+    """Pairs of artists with disjoint catalog profiles (never two distinct profiles on one catalog) whose saved
+    solo discographies share the same releases (same title and exact release day) across different catalogs."""
+    refs_rows = (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).where(ArtistRef.artist_id.in_(who)))).all()
+    if len(refs_rows) < 2:
+        return {}
+    by_source: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    profile_owner: dict[str, int] = {}
+    for artist_id, ref in refs_rows:
+        src = ref.partition(":")[0]
+        by_source[artist_id][src].add(ref)
+        profile_owner[ref] = artist_id
+    rows = (await s.execute(
+        select(ArtistCatalogRelease.profile_ref, CatalogReleaseRef.ref, CatalogReleaseRef.album_json)
+        .join(CatalogReleaseRef, CatalogReleaseRef.ref == ArtistCatalogRelease.release_ref)
+        .where(ArtistCatalogRelease.profile_ref.in_(list(profile_owner)), CatalogReleaseRef.album_json.is_not(None))
+    )).all()
+    by_key: dict[tuple[str, str], list[tuple[int, str, str]]] = defaultdict(list)
+    totals: dict[int, set[tuple[str, str]]] = defaultdict(set)
+    for profile_ref, release_ref, raw in rows:
+        if not isinstance(raw, dict):
+            continue
+        title = (raw.get("title") or "").strip()
+        day = str(raw.get("release_date") or "")[:10]
+        if not title or len(day) != 10 or day.endswith("-01-01") or len(raw.get("artists") or []) > 1:
+            continue
+        key = (names.title(title), day)
+        if not key[0]:
+            continue
+        artist_id = profile_owner[profile_ref]
+        totals[artist_id].add(key)
+        by_key[key].append((artist_id, release_ref.partition(":")[0], title))
+    shared: dict[tuple[int, int], dict[tuple[str, str], str]] = defaultdict(dict)
+    for key, entries in by_key.items():
+        if len(entries) < 2:
+            continue
+        for i, (a, sa, ta) in enumerate(entries):
+            for b, sb, tb in entries[i + 1:]:
+                if a == b or sa == sb:
+                    continue
+                pair = _pair(a, b)
+                if key not in shared[pair]:
+                    shared[pair][key] = ta if has_cyrillic(ta) or not has_cyrillic(tb) else tb
+    out: dict[tuple[int, int], list[str]] = {}
+    for pair, matched in shared.items():
+        a, b = pair
+        if any(by_source[a][src] and by_source[b][src] and by_source[a][src] != by_source[b][src]
+               for src in by_source[a].keys() & by_source[b].keys()):
+            continue
+        n, smaller = len(matched), min(len(totals[a]), len(totals[b]))
+        if n >= 2 and (n * 2 >= smaller or n >= 5):
+            out[pair] = list(matched.values())
     return out
 
 
@@ -194,6 +251,13 @@ async def find(s: AsyncSession, sound_pairs: dict[tuple[int, int], float], music
             n = len(tracks)
             clues[pair].append(Clue("sound", SOUND_WEIGHT * min(n, SOUND_MOST), f"{count(n, 'запись', 'записи', 'записей')} звучат одинаково"))
 
+    # shared solo discography across different catalogs («Операция Пластилин» on Deezer/YM, «Operation Plasticine» on Spotify)
+    for pair, titles in (await _catalog_overlaps(s, set(who))).items():
+        n = len(titles)
+        shown = ", ".join(f"«{t}»" for t in titles[:3]) + ("…" if n > 3 else "")
+        clues[pair].append(Clue("catalog", CATALOG_WEIGHT,
+                                f"В каталогах {count(n, 'общий релиз', 'общих релиза', 'общих релизов')}: {shown}"))
+
     # one album under both — asked of the pairs something else tells already: an album of one name is no clue alone
     by_artist: dict[int, list[Album]] = defaultdict(list)
     for album, artist_id in (await s.execute(select(Album, AlbumArtist.artist_id)
@@ -217,7 +281,7 @@ async def find(s: AsyncSession, sound_pairs: dict[tuple[int, int], float], music
             continue
         into, other = sorted((a, b), key=lambda i: (-music.get(i, 0), bool(ALIAS.match(who[i].name)),
                                                      not has_cyrillic(who[i].name), i))
-        order = ("alias", "sound", "album")
+        order = ("alias", "sound", "album", "catalog")
         out.append({"into": into, "other": other, "score": judged.score, "sure": judged.one,
                     "clues": [c.out() for c in sorted(found, key=lambda c: order.index(c.kind))]})
     return out

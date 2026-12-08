@@ -2,6 +2,7 @@ import { ApiError, api, errorMessage, isAbort } from '../api/client';
 import type { LaunchOrigin } from '../api/types';
 import { pinAudioBlob } from './audioBlobs';
 import { ofHiddenArtist } from './dislikes';
+import { hubEvents } from './events';
 import { heardInfo } from './heard';
 import {
   cancelManualOpening,
@@ -37,6 +38,7 @@ import {
   getListenState,
   heard,
   manualPlayable,
+  markTrackAvailability,
   onWave,
   openLocalAudio,
   playableNow,
@@ -317,7 +319,7 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
     startNow(queue, index, options, source);
     return;
   }
-  startStandby(queue, index, options, source, context, { makeAudio, startNow, advance });
+  startStandby(queue, index, options, source, context, { makeAudio, startNow, advance, stepPrev: prev });
 }
 
 /** Commit playback and its metadata together, leaving the previous track's accounting intact until this point. */
@@ -441,6 +443,10 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
       if (isAbort(e) || rt.resolving !== resolution) return;
       resolution.pending = false;
       resolution.retryMedia = false;
+      if (e instanceof ApiError && e.status === 404) {
+        markTrackAvailability(track.ref, true);
+        if (ref !== track.ref) markTrackAvailability(ref, true);
+      }
       if (a.error) reportEnd(false, true);
       playbackFailed(errorMessage(e));
     },
@@ -474,7 +480,9 @@ export function listen(track: ListenTrack, queue?: readonly ListenTrack[], conte
 
 function startList(track: ListenTrack, queue?: readonly ListenTrack[], context = routeContext(), origin?: LaunchOrigin, page?: string, position = 0) {
   because(rt.cause ?? 'list-tap');
-  if (queue && !hubReachable()) queue = queue.filter((t) => t.ref === track.ref || playableNow(t, context));
+  if (queue) {
+    queue = queue.filter((t) => t.ref === track.ref || (!t.unavailable && (hubReachable() || playableNow(t, context))));
+  }
   rt.listRevision++;
   const list = queue?.some((t) => t.ref === track.ref) ? queue : [track];
   const at = list.findIndex((t) => t.ref === track.ref);
@@ -492,6 +500,8 @@ function startList(track: ListenTrack, queue?: readonly ListenTrack[], context =
 /** «Слушать» of a whole list: from its first track (with shuffle on, a random one). `shuffle` sets the mode. */
 export function listenAll(list: readonly ListenTrack[], opts: { shuffle?: boolean; context?: string; origin?: LaunchOrigin; page?: string } = {}) {
   if (!list.length) return;
+  list = list.filter((t) => !t.unavailable);
+  if (!list.length) return toast('Нет доступных треков');
   if (!hubReachable()) {
     const context = opts.context ?? routeContext();
     list = list.filter((t) => playableNow(t, context));
@@ -537,7 +547,7 @@ function stepFrom(): number {
   return rt.pendingPlayback && rt.pendingPlayback.queue === s.queue && !rt.pendingPlayback.claim ? rt.pendingPlayback.index : s.index;
 }
 
-const passed = (track: ListenTrack) => ofHiddenArtist(track) || !playableNow(track, getListenState().context);
+const passed = (track: ListenTrack) => !!track.unavailable || ofHiddenArtist(track) || !playableNow(track, getListenState().context);
 
 function ahead(from: number, step: 1 | -1 = 1): number {
   const q = getListenState().queue;
@@ -549,11 +559,11 @@ function ahead(from: number, step: 1 | -1 = 1): number {
 function nextAutomatic(auto: boolean, wrap: boolean): boolean {
   const s = getListenState();
   const after = ahead(stepFrom());
-  if (after < s.queue.length) start(s.queue, after, { auto });
+  if (after < s.queue.length) start(s.queue, after, { auto, dir: 'next' });
   else if (wrap && s.repeat === 'all' && s.track && !onWave()) {
     const first = s.queue.findIndex((track) => !track.queued && !passed(track));
     if (first < 0) return false;
-    start(s.queue, first, { auto });
+    start(s.queue, first, { auto, dir: 'next' });
   } else return false;
   return true;
 }
@@ -564,7 +574,8 @@ export function prev() {
   const s = getListenState();
   const from = stepFrom();
   const opening = from !== s.index;
-  if (from > 0 && ahead(from, -1) >= 0 && (opening || s.position < RESTART_AFTER_S || s.phase === 'error')) start(s.queue, ahead(from, -1));
+  const target = ahead(from, -1);
+  if (from > 0 && target >= 0 && (opening || s.position < RESTART_AFTER_S || s.phase === 'error')) start(s.queue, target, { dir: 'prev' });
   else if (s.track) {
     cancelPendingPlayback();
     seek(0);
@@ -684,6 +695,7 @@ rt.reportEnd = reportEnd;
 rt.notOnDevice = notOnDevice;
 
 lockTab();
+hubEvents.on('recording', ({ ref, unavailable }) => markTrackAvailability(ref, unavailable));
 setInterval(() => { checkpoint(); scanAbandoned(); }, 15_000);
 window.addEventListener('pagehide', () => {
   cancelPendingPlayback();
@@ -698,6 +710,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;
   lockTab();
+hubEvents.on('recording', ({ ref, unavailable }) => markTrackAvailability(ref, unavailable));
   const s = getListenState();
   if (s.track) {
     setPlayed({

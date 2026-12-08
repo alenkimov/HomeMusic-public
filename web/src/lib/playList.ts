@@ -1,4 +1,5 @@
 import type { TrackOut } from '../api/types';
+import { needsTrackFile } from './findFile';
 import { listenAll } from './listen';
 import type { ListenTrack } from './listenTrack';
 
@@ -35,6 +36,7 @@ export function listenTrack(t: TrackOut & { nd_album_id?: string | null; nd_arti
     year: t.release_date ? Number(t.release_date.slice(0, 4)) || undefined : undefined,
     duration_s: t.duration_s,
     spotify_plays: t.spotify_plays,
+    ...(needsTrackFile(t) ? { unavailable: true } : {}),
   };
 }
 

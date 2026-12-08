@@ -6,7 +6,7 @@ import { fmtWhen, plural } from '../lib/format';
 import { Link, artistPath } from '../lib/router';
 import type { TidyDecision } from '../api/client';
 
-const CLUE_ICON: Record<TwinClue['kind'], IconName> = { alias: 'user', sound: 'wave', album: 'disc' };
+const CLUE_ICON: Record<TwinClue['kind'], IconName> = { alias: 'user', sound: 'wave', album: 'disc', catalog: 'library' };
 
 /** «Двойники» of «Наведение порядка»: one person under two names, with their albums and tracks — one case. Who
  * goes into whom, why they are one (the clues), then the steps in the order they are done: the artist, the albums,

@@ -5694,6 +5694,22 @@
        ],
        "title": "Size"
       }
+     },
+     {
+      "name": "v",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "V"
+      }
      }
     ],
     "responses": {
@@ -43237,7 +43253,8 @@
       "enum": [
        "alias",
        "sound",
-       "album"
+       "album",
+       "catalog"
       ],
       "title": "Kind"
      },
@@ -43257,7 +43274,7 @@
      "weight"
     ],
     "title": "TwinClueOut",
-    "description": "A clue of a twin case: an alias in the name, recordings that sound the same, an album of one name."
+    "description": "A clue of a twin case: an alias in the name, recordings that sound the same, an album or catalog discography."
    },
    "TwinTrackMoveOut": {
     "properties": {

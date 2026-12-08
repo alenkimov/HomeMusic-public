@@ -98,6 +98,7 @@ export function PlayerPage() {
   const track = useListen((s) => s.track);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
+  const pending = useListen((s) => s.pending);
   const local = useListen((s) => s.local);
   const error = useListen((s) => s.error);
   const position = useListen((s) => s.position);
@@ -297,7 +298,10 @@ export function PlayerPage() {
           onClick={cycleShuffle}
           className={shuffle && !onWave ? '!text-accent' : 'text-muted'}
         />
-        <IconButton icon="prev" filled label={canPrev ? 'Предыдущий трек' : 'Сначала'} onClick={prev} size={30} className="h-14 w-14" />
+        <span className="relative inline-flex items-center justify-center">
+          <IconButton icon="prev" filled label={canPrev ? 'Предыдущий трек' : 'Сначала'} onClick={prev} size={30} className={cx('h-14 w-14', pending?.dir === 'prev' && '!text-accent')} />
+          {pending?.dir === 'prev' && <span aria-hidden="true" className="hm-spin pointer-events-none absolute inset-1 rounded-full border-2 border-accent/25 border-t-accent" />}
+        </span>
         <button
           type="button"
           onClick={toggle}
@@ -312,7 +316,10 @@ export function PlayerPage() {
             <Icon name="play" size={28} filled className="translate-x-0.5" />
           )}
         </button>
-        <IconButton icon="next" filled label="Следующий трек" onClick={() => void next()} disabled={!canNext} size={30} className="h-14 w-14" />
+        <span className="relative inline-flex items-center justify-center">
+          <IconButton icon="next" filled label="Следующий трек" onClick={() => void next()} disabled={!canNext} size={30} className={cx('h-14 w-14', pending?.dir === 'next' && '!text-accent')} />
+          {pending?.dir === 'next' && <span aria-hidden="true" className="hm-spin pointer-events-none absolute inset-1 rounded-full border-2 border-accent/25 border-t-accent" />}
+        </span>
         <IconButton
           icon={repeat === 'one' ? 'repeat1' : 'repeat'}
           label={repeat === 'off' ? 'Повтор выключен' : repeat === 'all' ? 'Повтор очереди' : 'Повтор трека'}
@@ -321,6 +328,12 @@ export function PlayerPage() {
           className={repeat !== 'off' ? '!text-accent' : 'text-muted'}
         />
       </div>
+      {pending && (
+        <p className="mt-1 flex items-center justify-center gap-1.5 truncate px-4 text-xs text-accent" role="status">
+          <span className="hm-spin inline-block h-3 w-3 shrink-0 rounded-full border-[1.5px] border-accent/30 border-t-accent" />
+          <span className="truncate">Загрузка: «{pending.track.title}»…</span>
+        </p>
+      )}
 
       <div className="flex items-center justify-between px-4 pt-2">
         {isUpload(track) ? <span /> : <TrackMenuButton track={menuTrackOf(track, info)} inPlayer />}

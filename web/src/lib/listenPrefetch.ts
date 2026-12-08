@@ -55,9 +55,11 @@ export function prefetchNext() {
   const s = getListenState();
   if (!s.track || s.context === OFFLINE_WAVE) return;
   const ahead = s.manualQueue.filter((entry) => !rt.failedManualEntries.has(entry.key)).slice(0, AHEAD).map((entry) => entry.track);
-  for (let k = s.index + 1; ahead.length < AHEAD && k < s.queue.length; k++) ahead.push(s.queue[k]);
+  for (let k = s.index + 1; ahead.length < AHEAD && k < s.queue.length; k++) {
+    if (!s.queue[k].unavailable) ahead.push(s.queue[k]);
+  }
   if (!ahead.length && s.repeat === 'all' && !onWave()) {
-    const first = s.queue.find((track) => !track.queued);
+    const first = s.queue.find((track) => !track.queued && !track.unavailable);
     if (first) ahead.push(first);
   }
   for (const t of ahead) {

@@ -10,6 +10,8 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.profiles import apart_in_a_catalog
+from app.identity import names as identity_names
+from app.identity.recordings import ROUNDING_S
 from app.library import acoustic
 from app.library import artists as artists_
 from app.matching.normalize import has_cyrillic
@@ -237,14 +239,42 @@ async def find_artists(s: AsyncSession, budget: ai.Budget | None) -> int:
         if len(k) >= 3:
             blocks[k[:2]].append(i)
     pairs: list[tuple[int, int]] = []
+    seen_pairs: set[tuple[int, int]] = set()
     for ids in blocks.values():
         for x, a in enumerate(ids):
             for b in ids[x + 1:]:
                 ka, kb = keys[a], keys[b]
                 pair = (min(a, b), max(a, b))
-                if ka == kb or pair in joined or off(a, b):
+                if ka == kb or pair in joined or pair in seen_pairs or off(a, b):
                     continue
-                if ka.replace(" ", "") == kb.replace(" ", "") or difflib.SequenceMatcher(None, ka, kb).ratio() >= 0.86:
+                ratio = difflib.SequenceMatcher(None, ka, kb).ratio()
+                cross = has_cyrillic(who[a].name) != has_cyrillic(who[b].name)
+                if (ka.replace(" ", "") == kb.replace(" ", "") or ratio >= 0.86
+                        or (cross and min(len(ka), len(kb)) >= 7 and len(ka.split()) == len(kb.split()) and ratio >= 0.75)):
+                    seen_pairs.add(pair)
+                    pairs.append(into_of(a, b))
+    # cross-script artists sharing a local track with the exact same title and duration (e.g. translated band name)
+    by_track: dict[str, list[tuple[int, int | None]]] = defaultdict(list)
+    for artist_id, title, duration_s in (await s.execute(
+        select(TrackArtist.artist_id, Track.title, Track.duration_s)
+        .join(Track, Track.id == TrackArtist.track_id)
+        .where(TrackArtist.artist_id.in_(list(who)))
+    )).all():
+        tkey = identity_names.title(title)
+        if len(tkey) >= 4:
+            by_track[tkey].append((artist_id, duration_s))
+    for entries in by_track.values():
+        if len(entries) < 2 or len(entries) > 8:
+            continue
+        for x, (a, da) in enumerate(entries):
+            for b, db in entries[x + 1:]:
+                pair = (min(a, b), max(a, b))
+                if a == b or pair in joined or pair in seen_pairs or off(a, b):
+                    continue
+                if has_cyrillic(who[a].name) == has_cyrillic(who[b].name):
+                    continue
+                if da is not None and db is not None and abs(da - db) <= ROUNDING_S:
+                    seen_pairs.add(pair)
                     pairs.append(into_of(a, b))
     sample: dict[int, list[str]] = defaultdict(list)
     wanted = {i for p in pairs for i in p}

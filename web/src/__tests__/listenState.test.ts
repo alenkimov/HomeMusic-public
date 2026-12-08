@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { playbackRef, sourceOf } from '../lib/listenState';
+import { hasNext, hasPrev } from '../lib/listenQueue';
+import { getListenState, markTrackAvailability, playbackRef, rt, setState, sourceOf } from '../lib/listenState';
 import type { ListenTrack } from '../lib/listenTrack';
 
 const baseTrack: ListenTrack = {
@@ -26,5 +27,35 @@ describe('listenState playbackRef and sourceOf', () => {
     expect(src.network).not.toContain('heard=1');
     expect(src.network).not.toContain('wave=');
     expect(src.url).toBe(src.network);
+  });
+});
+
+describe('markTrackAvailability and queue stepping helpers', () => {
+  it('marks unowned tracks unavailable in queue and unshuffled order and excludes them from hasNext/hasPrev', () => {
+    const a: ListenTrack = { ...baseTrack, ref: 'dz:1', title: 'Советская', file: { uid: 'u1', source: 'ym', codec: 'mp3', bitrate_kbps: 320, sounds_like_kbps: null } };
+    const b: ListenTrack = { ...baseTrack, ref: 'dz:2', library_track_id: 22, title: 'Синяя вечность' };
+    const c: ListenTrack = { ...baseTrack, ref: 'dz:3', title: 'Листья' };
+    rt.unshuffled = [a, b, c];
+    setState({ track: a, queue: [a, b, c], index: 0, manualQueue: [] });
+
+    markTrackAvailability('lib:22', true);
+    expect(getListenState().queue[1].unavailable).toBe(true);
+    expect(rt.unshuffled?.[1].unavailable).toBe(true);
+    expect(hasNext(getListenState())).toBe(true);
+
+    // Owned tracks with a file are never marked unavailable.
+    markTrackAvailability('dz:1', true);
+    expect(getListenState().queue[0].unavailable).toBeUndefined();
+
+    // If all remaining tracks after index are unavailable, hasNext becomes false.
+    markTrackAvailability('dz:3', true);
+    expect(hasNext(getListenState())).toBe(false);
+
+    // Restoring availability re-enables stepping.
+    markTrackAvailability('dz:3', false);
+    expect(hasNext(getListenState())).toBe(true);
+    setState({ index: 2, track: getListenState().queue[2] });
+    expect(hasPrev(getListenState())).toBe(true);
+    rt.unshuffled = null;
   });
 });

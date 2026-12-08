@@ -19,7 +19,7 @@ export type ListenPhase = 'resolving' | 'loading' | 'playing' | 'paused' | 'ende
 
 export interface ListenState {
   track: ListenTrack | null;
-  pending: { track: ListenTrack; context: string } | null;
+  pending: { track: ListenTrack; context: string; dir?: 'next' | 'prev' } | null;
   /** the list the track was started from (album, search results); `index` is the track's place in it */
   queue: readonly ListenTrack[];
   manualQueue: readonly ManualQueueEntry[];
@@ -53,7 +53,7 @@ export type ListStart = { context: string; page: string; launch: Launch; order: 
 
 export type StartOptions = {
   auto?: boolean; position?: number | (() => number); autoplay?: boolean; immediate?: boolean;
-  claim?: ManualClaim; list?: ListStart;
+  dir?: 'next' | 'prev'; claim?: ManualClaim; list?: ListStart;
 };
 
 /** The smart shuffle's own calls (`lib/smartShuffle.ts` registers them). */
@@ -195,6 +195,25 @@ export const because = (why: string) => { rt.cause = why; };
 export const listStamp = () => rt.listRevision;
 
 const subscribers = new Set<() => void>();
+
+export function markTrackAvailability(ref: string, unavailable: boolean) {
+  const matches = (t: ListenTrack) =>
+    !t.file && (t.ref === ref || (t.library_track_id != null && ref === `lib:${t.library_track_id}`));
+  const update = (list: readonly ListenTrack[]): readonly ListenTrack[] => {
+    let changed = false;
+    const next = list.map((t) => {
+      if (!matches(t) || !!t.unavailable === unavailable) return t;
+      changed = true;
+      return unavailable ? { ...t, unavailable: true } : { ...t, unavailable: undefined };
+    });
+    return changed ? next : list;
+  };
+  if (rt.unshuffled) rt.unshuffled = update(rt.unshuffled);
+  const queue = update(state.queue);
+  if (queue !== state.queue) {
+    setState({ queue, track: queue[state.index] ?? state.track });
+  }
+}
 
 export function setState(patch: Partial<ListenState>) {
   state = { ...state, ...patch };

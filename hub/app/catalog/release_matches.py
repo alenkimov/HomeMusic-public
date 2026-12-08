@@ -51,6 +51,15 @@ def release_kind(a: CatalogAlbum) -> str:
     return "single" if a.record_type == "ep" else a.record_type
 
 
+def same_kind(a: CatalogAlbum, b: CatalogAlbum) -> bool:
+    """Whether two catalog copies are the same kind of release. Yandex Music knows no EP (`yandex_catalog`), so an EP
+    on Spotify or Deezer appears as an album there."""
+    if release_kind(a) == release_kind(b):
+        return True
+    return ((a.source == "ym" and a.record_type == "album" and b.record_type == "ep")
+            or (b.source == "ym" and b.record_type == "album" and a.record_type == "ep"))
+
+
 def track_count(a: CatalogAlbum) -> int | None:
     return a.nb_tracks or (len(a.tracks) if a.tracks else None)
 
@@ -79,7 +88,7 @@ def _veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None
     def no(rule: str, why: str) -> Verdict:
         return Verdict(False, rule, why)
 
-    if release_kind(a) != release_kind(b):
+    if not same_kind(a, b):
         return no("kind", "Разный вид релиза")
     if track_count(a) and track_count(b) and track_count(a) != track_count(b):
         return no("count", "Разное число треков")

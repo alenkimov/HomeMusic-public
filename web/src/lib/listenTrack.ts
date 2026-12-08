@@ -38,6 +38,8 @@ export interface ListenTrack {
   year?: number | null;
   duration_s?: number | null;
   spotify_plays?: number | null;
+  /** The track has no file anywhere (`needsTrackFile`): skipped when stepping through the queue. */
+  unavailable?: boolean;
 }
 
 /** A file on «Загрузить файлы» that is played before it is brought in (`up:<upload>`): it is no track of the library

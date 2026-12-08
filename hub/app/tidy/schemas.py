@@ -98,9 +98,9 @@ class TidyRunRevertOut(Schema):
 
 
 class TwinClueOut(Schema):
-    """A clue of a twin case: an alias in the name, recordings that sound the same, an album of one name."""
+    """A clue of a twin case: an alias in the name, recordings that sound the same, an album or catalog discography."""
 
-    kind: Literal["alias", "sound", "album"]
+    kind: Literal["alias", "sound", "album", "catalog"]
     text: str
     weight: float  # how much it says the two are one: the clues' sum against the bands decides
 

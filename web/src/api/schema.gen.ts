@@ -14782,14 +14782,14 @@ export interface components {
         };
         /**
          * TwinClueOut
-         * @description A clue of a twin case: an alias in the name, recordings that sound the same, an album of one name.
+         * @description A clue of a twin case: an alias in the name, recordings that sound the same, an album or catalog discography.
          */
         TwinClueOut: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "alias" | "sound" | "album";
+            kind: "alias" | "sound" | "album" | "catalog";
             /** Text */
             text: string;
             /** Weight */
@@ -19261,6 +19261,7 @@ export interface operations {
         parameters: {
             query?: {
                 size?: number | null;
+                v?: string | null;
             };
             header?: never;
             path: {
