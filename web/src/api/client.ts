@@ -104,6 +104,7 @@ import type {
   VersionsOut,
   ArtistCardOut,
   ArtistProfileOut,
+  AudioIntelStatusOut,
   ArtistLooksOut,
   ArtistOtherIn,
   ArtistFindOut,
@@ -377,6 +378,7 @@ export const api = {
   backupRun: () => request<BackupOut>('POST', '/api/backup/run'),
   /** «Наведение порядка»: the sections and what waits in each, the last look-through, the AI's month. */
   tidy: (signal?: AbortSignal) => request<TidyOverviewOut>('GET', '/api/tidy', { signal }),
+  tidyAudioStatus: (signal?: AbortSignal) => request<AudioIntelStatusOut>('GET', '/api/tidy/audio-status', { signal }),
   /** what waits for an answer: in the section, or in all of them (`null`: «Вопросы») */
   tidyProposals: (at: { tab: TidyTab | null; fix: string | null }, page: { offset?: number; limit: number; focus: number | null }, signal?: AbortSignal) =>
     request<TidyProposalOut[]>('GET', withQuery('/api/tidy/proposals', { tab: at.tab ?? undefined, fix: at.fix ?? undefined, ...page, focus: page.focus ?? undefined }), { signal }),

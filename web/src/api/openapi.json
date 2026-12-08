@@ -15149,6 +15149,28 @@
     }
    }
   },
+  "/api/tidy/audio-status": {
+   "get": {
+    "tags": [
+     "tidy"
+    ],
+    "summary": "Audio Intel Status",
+    "description": "Live background progress of GPU vocal/Whisper analysis, moods, and BPM/Key extraction.",
+    "operationId": "audio_intel_status_api_tidy_audio_status_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AudioIntelStatusOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/tidy/waiting": {
    "get": {
     "tags": [
@@ -19617,6 +19639,161 @@
      "title"
     ],
     "title": "AudienceTrackIn"
+   },
+   "AudioIntelStatusOut": {
+    "properties": {
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled",
+      "default": false
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "working",
+       "paused_gpu",
+       "idle",
+       "done",
+       "off"
+      ],
+      "title": "State",
+      "default": "off"
+     },
+     "note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note"
+     },
+     "current_artist": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Current Artist"
+     },
+     "current_title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Current Title"
+     },
+     "total_files": {
+      "type": "integer",
+      "title": "Total Files",
+      "default": 0
+     },
+     "vocal_done": {
+      "type": "integer",
+      "title": "Vocal Done",
+      "default": 0
+     },
+     "moods_done": {
+      "type": "integer",
+      "title": "Moods Done",
+      "default": 0
+     },
+     "bpm_done": {
+      "type": "integer",
+      "title": "Bpm Done",
+      "default": 0
+     },
+     "aligned_count": {
+      "type": "integer",
+      "title": "Aligned Count",
+      "default": 0
+     },
+     "whisper_count": {
+      "type": "integer",
+      "title": "Whisper Count",
+      "default": 0
+     },
+     "instrumental_count": {
+      "type": "integer",
+      "title": "Instrumental Count",
+      "default": 0
+     },
+     "wrong_lyrics_open": {
+      "type": "integer",
+      "title": "Wrong Lyrics Open",
+      "default": 0
+     },
+     "censored_audio_open": {
+      "type": "integer",
+      "title": "Censored Audio Open",
+      "default": 0
+     },
+     "rate_per_hour": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rate Per Hour"
+     },
+     "eta_minutes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Eta Minutes"
+     },
+     "last_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "enabled",
+     "state",
+     "note",
+     "current_artist",
+     "current_title",
+     "total_files",
+     "vocal_done",
+     "moods_done",
+     "bpm_done",
+     "aligned_count",
+     "whisper_count",
+     "instrumental_count",
+     "wrong_lyrics_open",
+     "censored_audio_open",
+     "rate_per_hour",
+     "eta_minutes",
+     "last_at"
+    ],
+    "title": "AudioIntelStatusOut",
+    "description": "Live background progress of GPU audio intelligence (vocal/Whisper, moods, BPM/Key)."
    },
    "AuthOptionsOut": {
     "properties": {

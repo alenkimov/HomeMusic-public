@@ -431,6 +431,8 @@ export interface HubEventMap {
   tidy: { kind: 'checked' | 'decided' | 'answered' };
   /** the look-through's progress; `{}` when it is over */
   tidy_progress: TidyProgressOut | Record<string, never>;
+  /** live GPU audio intelligence tick (`hub/app/tidy/audio_status.py`) */
+  audio_intel: { state?: string; artist?: string | null; title?: string | null; note?: string | null; updated_at?: string };
   /** an artist's page was put together anew (`hub/app/artist_pages.py`): a page of theirs open takes it, quietly —
    * `id` the Hub's artist, `refs` their records in the catalogs */
   artist: { id: number; refs: string[] };
@@ -570,6 +572,8 @@ export type TidySectionOut = Schemas['TidySectionOut'];
 export type TidyProgressOut = Schemas['TidyProgressOut'];
 
 export type TidyOverviewOut = Schemas['TidyOverviewOut'];
+
+export type AudioIntelStatusOut = Schemas['AudioIntelStatusOut'];
 
 export type TidyLevel = Schemas['TidyTrustIn']['levels'][string];
 

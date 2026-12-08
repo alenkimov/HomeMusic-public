@@ -95,6 +95,7 @@ export const qk = {
   tidy: {
     all: ['tidy'] as const,
     overview: () => ['tidy', 'overview'] as const,
+    audioStatus: () => ['tidy', 'audio-status'] as const,
     proposals: (tab: string | null, fix: string | null, focus: number | null) => ['tidy', 'proposals', tab ?? 'all', fix ?? '', focus ?? 0] as const,
     journal: (applied: boolean) => ['tidy', 'journal', applied ? 'applied' : 'all'] as const,
     runs: () => ['tidy', 'runs'] as const,

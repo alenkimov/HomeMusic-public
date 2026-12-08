@@ -55,6 +55,27 @@ class TidyProgressOut(Schema):
     did: list[TidyAreaDoneOut]  # done by itself so far, by area of «Доверие»
 
 
+class AudioIntelStatusOut(Schema):
+    """Live background progress of GPU audio intelligence (vocal/Whisper, moods, BPM/Key)."""
+    enabled: bool = False
+    state: Literal["working", "paused_gpu", "idle", "done", "off"] = "off"
+    note: str | None = None
+    current_artist: str | None = None
+    current_title: str | None = None
+    total_files: int = 0
+    vocal_done: int = 0
+    moods_done: int = 0
+    bpm_done: int = 0
+    aligned_count: int = 0
+    whisper_count: int = 0
+    instrumental_count: int = 0
+    wrong_lyrics_open: int = 0
+    censored_audio_open: int = 0
+    rate_per_hour: float | None = None
+    eta_minutes: int | None = None
+    last_at: datetime | None = None
+
+
 class TidyOverviewOut(Schema):
     checked_at: datetime | None = None
     running: bool

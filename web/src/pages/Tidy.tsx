@@ -14,6 +14,7 @@ import { Link, albumPath, goBack, navigate, useRoute } from '../lib/router';
 import { dropMark } from '../lib/tidyMarks';
 import { attempt, toast } from '../lib/ui';
 import { AlbumMergeSection } from './AlbumMerge';
+import { AudioIntelPanel } from '../components/AudioIntelPanel';
 import { AlbumEvidencePanel, WaitingForEvidence } from './TidyEvidence';
 import { CardsFailed, ProposalCard, useTrackCards } from './TidyProposalCard';
 
@@ -191,6 +192,7 @@ export function TidyPage() {
             {o.reading_texts > 0 && (
               <p className="pt-1 text-xs text-muted">Сверяю тексты с другими источниками · осталось {count(o.reading_texts)}</p>
             )}
+            <AudioIntelPanel onPick={(nextTab, nextFix) => pick(nextTab, nextFix)} />
           </div>
           {view === 'waiting' && <WaitingForEvidence />}
           {view === 'fixed' && <TidyHistory applied />}

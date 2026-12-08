@@ -19,6 +19,7 @@ from app.models.tidy import TidyProposal
 from app.tidy import (
     answers,
     areas,
+    audio_status,
     autopilot,
     kinds,
     outcome,
@@ -32,6 +33,7 @@ from app.tidy.schemas import (
     AcceptSureIn,
     AcceptSureOut,
     AlbumEvidenceOut,
+    AudioIntelStatusOut,
     Tab,
     TidyAreaOut,
     TidyOverviewOut,
@@ -56,6 +58,12 @@ async def _proposal(s: AsyncSession, proposal_id: int, user: User) -> TidyPropos
 @router.get("", response_model=TidyOverviewOut)
 async def overview(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     return await page.overview(s, user)
+
+
+@router.get("/audio-status", response_model=AudioIntelStatusOut)
+async def audio_intel_status(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    """Live background progress of GPU vocal/Whisper analysis, moods, and BPM/Key extraction."""
+    return await audio_status.snapshot(s)
 
 
 @router.get("/waiting", response_model=list[WaitingOut])

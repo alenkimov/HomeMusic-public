@@ -5408,6 +5408,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tidy/audio-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audio Intel Status
+         * @description Live background progress of GPU vocal/Whisper analysis, moods, and BPM/Key extraction.
+         */
+        get: operations["audio_intel_status_api_tidy_audio_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tidy/waiting": {
         parameters: {
             query?: never;
@@ -7064,6 +7084,80 @@ export interface components {
             artist: string;
             /** Title */
             title: string;
+        };
+        /**
+         * AudioIntelStatusOut
+         * @description Live background progress of GPU audio intelligence (vocal/Whisper, moods, BPM/Key).
+         */
+        AudioIntelStatusOut: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * State
+             * @default off
+             * @enum {string}
+             */
+            state: "working" | "paused_gpu" | "idle" | "done" | "off";
+            /** Note */
+            note: string | null;
+            /** Current Artist */
+            current_artist: string | null;
+            /** Current Title */
+            current_title: string | null;
+            /**
+             * Total Files
+             * @default 0
+             */
+            total_files: number;
+            /**
+             * Vocal Done
+             * @default 0
+             */
+            vocal_done: number;
+            /**
+             * Moods Done
+             * @default 0
+             */
+            moods_done: number;
+            /**
+             * Bpm Done
+             * @default 0
+             */
+            bpm_done: number;
+            /**
+             * Aligned Count
+             * @default 0
+             */
+            aligned_count: number;
+            /**
+             * Whisper Count
+             * @default 0
+             */
+            whisper_count: number;
+            /**
+             * Instrumental Count
+             * @default 0
+             */
+            instrumental_count: number;
+            /**
+             * Wrong Lyrics Open
+             * @default 0
+             */
+            wrong_lyrics_open: number;
+            /**
+             * Censored Audio Open
+             * @default 0
+             */
+            censored_audio_open: number;
+            /** Rate Per Hour */
+            rate_per_hour: number | null;
+            /** Eta Minutes */
+            eta_minutes: number | null;
+            /** Last At */
+            last_at: string | null;
         };
         /**
          * AuthOptionsOut
@@ -25673,6 +25767,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TidyOverviewOut"];
+                };
+            };
+        };
+    };
+    audio_intel_status_api_tidy_audio_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudioIntelStatusOut"];
                 };
             };
         };

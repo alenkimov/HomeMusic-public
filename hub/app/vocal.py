@@ -32,7 +32,7 @@ from app.mixes import embedder
 from app.models.base import utcnow
 from app.models.library import Track, TrackAudioAnalysis, TrackFile
 from app.models.lyrics import Lyrics
-from app.tidy import kind_common, kinds, profanity
+from app.tidy import audio_status, kind_common, kinds, profanity
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
 
 log = logging.getLogger(__name__)
@@ -95,6 +95,8 @@ class VocalRequest:
     file_id: int
     file_uid: str
     file_path: str
+    artist: str
+    title: str
     has_lyrics: bool
     lines: list[str]
     line_starts: list[int] | None
@@ -122,6 +124,8 @@ async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) 
         file_id=file.id,
         file_uid=file.uid,
         file_path=file.path,
+        artist=track.artist,
+        title=track.title,
         has_lyrics=has_lyrics,
         lines=lines,
         line_starts=line_starts,
@@ -350,6 +354,7 @@ async def process_batch(limit: int = 2) -> int:
                     continue
                 req = await prepare_vocal_request(s, track, file)
 
+            await audio_status.set_live("working", artist=req.artist, title=req.title)
             res = await client.analyze_vocal(
                 req.file_path,
                 lyrics_lines=req.lines,
@@ -365,6 +370,7 @@ async def process_batch(limit: int = 2) -> int:
                     continue
                 await apply_vocal_result(s, track, file, req, res)
                 done += 1
+            await audio_status.set_live("idle")
     if done:
         bus.broadcast("tidy", {"kind": "checked"})
     return done
@@ -382,11 +388,20 @@ async def loop() -> None:
             if n > 0:
                 delay = 20
         except embedder.EmbedderDown as e:
+            msg = str(e)
+            if any(k in msg for k in ("yielding", "GPU", "waiting for the card")):
+                await audio_status.set_live(
+                    "paused_gpu",
+                    note="Видеокарта занята — модели выгружены, анализ продолжится автоматически",
+                )
+            else:
+                await audio_status.set_live("idle", note="Аудио-сервис временно недоступен")
             if not down_logged:
                 log.info("vocal: embedder unavailable (%s); will retry later", e)
                 down_logged = True
             delay = 300
         except (OSError, RuntimeError, ValueError, SQLAlchemyError):
             log.exception("vocal loop failed")
+            await audio_status.set_live("idle")
             delay = 300
         await asyncio.sleep(delay)

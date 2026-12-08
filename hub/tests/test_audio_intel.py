@@ -182,3 +182,42 @@ async def test_lyrics_similarity_and_fuzzy_search(hub_env):
             assert "поезд" in hits[0].snippet.casefold()
     finally:
         await db.dispose()
+
+
+async def test_audio_status_snapshot_and_live_states(hub_env, monkeypatch):
+    from app import db
+    from app.mixes import embedder
+    from app.models.base import utcnow
+    from app.models.library import Track, TrackAudioAnalysis, TrackFile
+    from app.tidy import audio_status
+
+    monkeypatch.setattr(embedder, "configured", lambda: True)
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            now = utcnow()
+            t1 = Track(artist="Daft Punk", title="One More Time", fingerprint="daft punk|one more time", moods_checked_at=now)
+            t2 = Track(artist="Frou Frou", title="Let Go", fingerprint="frou frou|let go")
+            s.add_all([t1, t2])
+            await s.flush()
+            f1 = TrackFile(track_id=t1.id, path="dp.mp3", uid="uid-st-1", main=True, bpm=123, musical_key="D")
+            f2 = TrackFile(track_id=t2.id, path="ff.mp3", uid="uid-st-2", main=True)
+            s.add_all([f1, f2])
+            await s.flush()
+            s.add(TrackAudioAnalysis(file_uid="uid-st-1", track_id=t1.id, vocal_ratio=0.4, checked_at=now))
+            await s.flush()
+
+        await audio_status.set_live("working", artist="Frou Frou", title="Let Go")
+        async with db.session_scope() as s:
+            snap = await audio_status.snapshot(s)
+            assert snap.enabled is True
+            assert snap.state == "working"
+            assert snap.current_artist == "Frou Frou" and snap.current_title == "Let Go"
+            assert (snap.total_files, snap.vocal_done, snap.moods_done, snap.bpm_done) == (2, 1, 1, 1)
+
+        await audio_status.set_live("paused_gpu", note="Игра на GPU")
+        async with db.session_scope() as s:
+            snap2 = await audio_status.snapshot(s)
+            assert snap2.state == "paused_gpu" and snap2.note == "Игра на GPU"
+    finally:
+        await db.dispose()
