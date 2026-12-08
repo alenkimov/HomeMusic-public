@@ -111,6 +111,23 @@ class TextOut(BaseModel):
     results: list[NearOut]
 
 
+class ClassifyLabel(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    prompts: list[str] = Field(min_length=1, max_length=10)
+
+
+class ClassifyIn(BaseModel):
+    keys: list[str] = Field(max_length=MAX_ITEMS)
+    labels: list[ClassifyLabel] = Field(min_length=1, max_length=32)
+
+
+class ClassifyOut(BaseModel):
+    model: str
+    scores: dict[str, dict[str, float]]
+    zscores: dict[str, dict[str, float]]
+    missing: list[str]
+
+
 class VectorsIn(BaseModel):
     keys: list[str] = Field(max_length=MAX_ITEMS)
 
@@ -266,6 +283,7 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         worker = Worker(settings, store, engine, client, sr)
         app.state.store, app.state.engine, app.state.worker, app.state.index = store, engine, worker, Index()
         app.state.geometry = Geometry()
+        app.state.text_cache = {}
         task = None if settings.disable_worker else asyncio.create_task(worker.run())
         try:
             yield
@@ -375,6 +393,64 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
             keys=set(body.keys) if body.keys is not None else None,
         )
         return TextOut(model=e.name, results=[NearOut(key=n.key, sim=n.sim) for n in found])
+
+    @app.post("/classify", response_model=ClassifyOut, dependencies=[Depends(auth)])
+    async def classify(body: ClassifyIn, st=Depends(state)):
+        e: Engine = st.engine
+        name = e.name
+        cache: dict[tuple[str, str], np.ndarray] = st.text_cache
+        needed: list[str] = []
+        for label in body.labels:
+            for prompt in label.prompts:
+                if (name, prompt) not in cache and prompt not in needed:
+                    needed.append(prompt)
+        if needed:
+            try:
+                vecs = await e.run(lambda m, ts: m.embed_text(ts), needed)
+            except (RuntimeError, ValueError, OSError) as ex:
+                raise HTTPException(503, f"model unavailable: {e.error or ex}") from ex
+            for prompt, vec in zip(needed, vecs, strict=True):
+                cache[(name, prompt)] = np.asarray(vec, dtype=np.float32)
+
+        label_ids: list[str] = []
+        centers: list[np.ndarray] = []
+        for label in body.labels:
+            stacked = np.stack([cache[(name, p)] for p in label.prompts])
+            mean = stacked.mean(axis=0)
+            norm = float(np.linalg.norm(mean))
+            centers.append((mean / max(norm, 1e-12)).astype(np.float32))
+            label_ids.append(label.id)
+        L = np.stack(centers)  # (K, D)
+
+        wanted = list(dict.fromkeys(body.keys))
+        stored = st.store.vectors(wanted, name)
+        present_keys = [k for k in wanted if k in stored]
+        missing = [k for k in wanted if k not in stored]
+        if not present_keys:
+            return ClassifyOut(model=name, scores={}, zscores={}, missing=missing)
+
+        index: Index = st.index
+        await asyncio.to_thread(index.refresh, st.store, name)
+
+        def compute():
+            V = np.stack([stored[k] for k in present_keys]).astype(np.float32)  # (M, D)
+            raw = V @ L.T  # (M, K)
+            ref = index.matrix @ L.T if index.matrix is not None and len(index.matrix) >= 20 else raw
+            mu = ref.mean(axis=0)
+            sigma = np.maximum(ref.std(axis=0), 1e-6)
+            zs = (raw - mu) / sigma
+            scores_out = {
+                k: {lid: round(float(raw[i, j]), 4) for j, lid in enumerate(label_ids)}
+                for i, k in enumerate(present_keys)
+            }
+            z_out = {
+                k: {lid: round(float(zs[i, j]), 4) for j, lid in enumerate(label_ids)}
+                for i, k in enumerate(present_keys)
+            }
+            return scores_out, z_out
+
+        scores_out, z_out = await asyncio.to_thread(compute)
+        return ClassifyOut(model=name, scores=scores_out, zscores=z_out, missing=missing)
 
     @app.post("/vectors", response_model=VectorsOut, dependencies=[Depends(auth)])
     async def vectors(body: VectorsIn, st=Depends(state)):

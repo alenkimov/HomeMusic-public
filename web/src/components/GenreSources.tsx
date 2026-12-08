@@ -11,9 +11,11 @@ const SOURCE_DETAILS: Record<GenreSource, string> = {
   file: 'Метаданные аудиофайла',
   spotify: 'Жанр трека',
   deezer: 'Жанр альбома',
+  applemusic: 'Жанр альбома',
   yandex: 'Жанр альбома',
   hitmoz: 'Жанр альбома',
   lastfm: 'Тег слушателей',
+  embedder: 'Анализ звучания на GPU',
   manual: 'Добавлен вручную',
   unknown: 'Источник не сохранён',
 };
@@ -21,12 +23,14 @@ const SOURCE_DETAILS: Record<GenreSource, string> = {
 function sourceName(source: GenreSource) {
   if (source === 'unknown') return 'Неизвестен';
   if (source === 'manual') return 'Вручную';
+  if (source === 'embedder') return 'Аудио-модель';
   return serviceName(source);
 }
 
 function GenreIcon({ source, size = 14 }: { source: GenreSource; size?: number }) {
-  if (source === 'unknown' || source === 'manual') {
-    return <Icon name={source === 'unknown' ? 'help' : 'tag'} size={size} className="shrink-0 text-muted" />;
+  if (source === 'unknown' || source === 'manual' || source === 'embedder') {
+    const icon = source === 'unknown' ? 'help' : source === 'embedder' ? 'sparkle' : 'tag';
+    return <Icon name={icon} size={size} className="shrink-0 text-muted" />;
   }
   return <ServiceIcon service={source} size={size} />;
 }

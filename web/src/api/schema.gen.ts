@@ -13701,7 +13701,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "lang" | "genre" | "own";
+            id: "lang" | "genre" | "context" | "mood" | "own";
             /** Title */
             title: string;
             /** Tags */
@@ -13720,7 +13720,7 @@ export interface components {
              * Group
              * @enum {string}
              */
-            group: "lang" | "genre" | "own";
+            group: "lang" | "genre" | "context" | "mood" | "own";
             /** Name */
             name: string;
             /** Code */

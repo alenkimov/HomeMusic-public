@@ -97,6 +97,7 @@ class Track(Base):
     # Source order determines the spelling shown for equivalent genre labels.
     genre_sources: Mapped[dict[str, list[str]] | None] = mapped_column(JSON)
     genres_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    moods_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     isrc: Mapped[str | None] = mapped_column(String(16), index=True)
     # Source record used for the current metadata snapshot. Confirmed catalog refs are stored separately.
     ref: Mapped[str | None] = mapped_column(String(64), unique=True)

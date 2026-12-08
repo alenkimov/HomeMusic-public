@@ -25,7 +25,7 @@ from app.library import artists as artists_
 from app.models.base import utcnow
 from app.models.system import AppSetting, Job
 from app.models.tidy import TidyRun
-from app.tidy import areas, autopilot, editions, isrc_requests, kinds, progress, recordings
+from app.tidy import ai, areas, autopilot, editions, isrc_requests, kinds, progress, recordings, scan_tags
 
 log = logging.getLogger(__name__)
 
@@ -115,6 +115,10 @@ async def run() -> dict[str, Any]:
                 log.info("tidy: %s catalog pages of an artist with a guest credited anew: %s", len(split), ", ".join(split[:20]))
             if forgotten := await artists_.forget_unused(s):
                 log.info("tidy: %s artists nothing is of any more, forgotten: %s", len(forgotten), ", ".join(forgotten[:20]))
+        if ai.available():
+            async with session_scope() as s:
+                tag_budget = await ai.Budget.of_month(s)
+                await scan_tags.resolve_unknown_tags(s, tag_budget)
     finally:
         await progress.finish()
     dropped += checked.dropped

@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -20,7 +21,7 @@ from app.models.base import Base, utcnow
 TagMark = Literal["yes", "no"]  # a tag in a filter: the tracks must have it / must not
 
 
-TagGroup = Literal["lang", "genre", "own"]  # of a tag: a language, a genre — set by the Hub — or the user's own
+TagGroup = Literal["lang", "genre", "context", "mood", "own"]  # auto Hub groups or the user's own
 
 
 class Tag(Base):
@@ -69,3 +70,21 @@ class TagSelection(Base):
     scope: Mapped[str] = mapped_column(String(80))
     filter_json: Mapped[dict[str, TagMark]] = mapped_column(JSONB, default=dict)  # tag id / "untagged" -> its mark
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TagAlias(Base):
+    """Learned mapping of a raw service/file tag token to canonical `(group, name)` targets.
+
+    Unknown tokens accumulate with `status="pending"` and are never shown raw in the UI; the nightly AI pass
+    classifies them once into `status="mapped"` (with canonical targets) or `status="ignored"`.
+    """
+
+    __tablename__ = "tag_aliases"
+
+    raw_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    sample: Mapped[str] = mapped_column(String(128))
+    targets_json: Mapped[list[dict[str, str]]] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(String(16), index=True, default="pending")
+    by: Mapped[str] = mapped_column(String(16), default="pending")
+    seen_count: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

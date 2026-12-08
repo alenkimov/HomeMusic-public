@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import tag_taxonomy
 from app.ai.llm import LLMClient, LLMError, LLMUsage, configured
 from app.config import get_settings
 from app.models.accounts import AiUsage
@@ -194,6 +195,35 @@ _TASKS: dict[str, dict[str, Any]] = {
             "when you cannot tell what is hidden."
         ),
         "fields": {"words": {"type": "array", "items": {"type": "string"}, "description": "the hidden words, in order"}},
+    },
+    "tag_map": {
+        "prompt": (
+            "Each item is an unknown raw music tag string (`tag`) seen on `tracks` library tracks from ID3 tags or "
+            "streaming services. Map it to 1-3 canonical tags from the exact vocabulary below — using ONLY exact "
+            "group and name spellings from this list:\n"
+            + tag_taxonomy.prompt_vocabulary()
+            + "\n\n"
+            "Rules:\n"
+            "- One raw tag may map to multiple groups (e.g. a chill electronic subgenre -> genre Электроника + mood "
+            "Спокойное; an anime rock tag -> genre Рок + context Аниме).\n"
+            "- If the raw tag is noise, an artist/band/album/track name, a website, a record label, a year, a city, "
+            "or a meaningless personal tag, leave the item out (or return an empty `targets` list).\n"
+            "- Never invent new canonical tag names outside the list above."
+        ),
+        "fields": {
+            "targets": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "group": {"type": "string", "enum": ["genre", "context", "mood"]},
+                        "name": {"type": "string"},
+                    },
+                    "required": ["group", "name"],
+                },
+                "description": "0 to 3 canonical (group, name) targets from the allowed vocabulary",
+            },
+        },
     },
 }
 

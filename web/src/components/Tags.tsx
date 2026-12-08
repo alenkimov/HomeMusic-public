@@ -29,7 +29,8 @@ function Body({ songIds, title, pick }: { songIds: string[]; title: string; pick
   const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
   const [busy, setBusy] = useState(false);
   const genreSources = useGenreSources();
-  const origins = useMemo(() => genreSourcesFor(genreSources, pick ? undefined : songIds), [genreSources, songIds, pick]);
+  const genreIds = useMemo(() => new Set(tags.groups.find((g) => g.id === 'genre')?.tags.map((t) => t.id) ?? []), [tags.groups]);
+  const origins = useMemo(() => genreSourcesFor(genreSources, pick ? undefined : songIds, genreIds), [genreSources, songIds, pick, genreIds]);
 
   const counts = useMemo(() => {
     const out = new Map<number, number>();
@@ -143,7 +144,7 @@ function Body({ songIds, title, pick }: { songIds: string[]; title: string; pick
             );
           })}
           <p className="text-[11px] text-dim">
-            Хаб определяет язык по тексту песни, а жанры — по файлу и музыкальным сервисам. Снятые вручную теги сохраняются снятыми. Метка «Без слов» отключает поиск текста для трека.
+            Хаб определяет язык по тексту песни, жанры и контекст — по файлу и сервисам, а настроение — по тегам слушателей и звучанию. Снятые вручную теги сохраняются снятыми. Метка «Без слов» отключает поиск текста для трека.
           </p>
         </div>
       )}
@@ -186,7 +187,8 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
   const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
   const [whole, setWhole] = useState<string[]>([]); // groups opened by «ещё»
   const genreSources = useGenreSources();
-  const origins = useMemo(() => genreSourcesFor(genreSources, songIds), [genreSources, songIds]);
+  const genreIds = useMemo(() => new Set(tags.groups.find((g) => g.id === 'genre')?.tags.map((t) => t.id) ?? []), [tags.groups]);
+  const origins = useMemo(() => genreSourcesFor(genreSources, songIds, genreIds), [genreSources, songIds, genreIds]);
   if (!tags.loaded) return <Loading />;
   const needle = q.trim().toLocaleLowerCase('ru');
   const count = (t: Tag) => present.counts.get(t.id) ?? 0;

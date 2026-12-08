@@ -17,16 +17,17 @@ export type TagsData = Schemas['TagsOut'];
 /** Hub track id -> its genre tags -> the sources that tell each */
 export type GenreSourcesData = Record<string, TrackGenreSources>;
 
-export type GenreSource = 'spotify' | 'file' | 'deezer' | 'yandex' | 'hitmoz' | 'lastfm' | 'manual' | 'unknown';
+export type GenreSource = 'spotify' | 'file' | 'deezer' | 'applemusic' | 'yandex' | 'hitmoz' | 'lastfm' | 'embedder' | 'manual' | 'unknown';
 export type TrackGenreSources = Record<number, GenreSource[]>;
-export const GENRE_SOURCES: readonly GenreSource[] = ['file', 'spotify', 'deezer', 'yandex', 'hitmoz', 'lastfm', 'manual', 'unknown'];
+export const GENRE_SOURCES: readonly GenreSource[] = ['file', 'spotify', 'deezer', 'applemusic', 'yandex', 'hitmoz', 'lastfm', 'embedder', 'manual', 'unknown'];
 
-export function genreSourcesFor(data: GenreSourcesData, songIds?: readonly (string | null | undefined)[]) {
+export function genreSourcesFor(data: GenreSourcesData, songIds?: readonly (string | null | undefined)[], onlyIds?: ReadonlySet<number>) {
   const byGenre = new Map<number, Set<GenreSource>>();
   const rows = songIds ? songIds.flatMap((id) => id && data[id] ? [data[id]] : []) : Object.values(data);
   for (const row of rows) {
     for (const [id, sources] of Object.entries(row)) {
       const key = Number(id);
+      if (onlyIds && !onlyIds.has(key)) continue;
       const existing = byGenre.get(key) ?? new Set<GenreSource>();
       for (const source of sources) existing.add(source);
       byGenre.set(key, existing);

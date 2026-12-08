@@ -13,7 +13,9 @@ import { attempt, confirmDialog } from '../lib/ui';
 
 const GROUP_NOTE: Record<string, string> = {
   lang: 'ставит Хаб — по тексту песни; у песни может быть несколько языков',
-  genre: 'жанры из аудиофайлов и музыкальных сервисов',
+  genre: 'канонические жанры из аудиофайлов и музыкальных сервисов',
+  context: 'саундтреки, аниме, игры, акустика, концерты',
+  mood: 'настроение трека — по тегам слушателей и анализу звучания',
   own: 'ваши собственные',
 };
 const SCOPE: Record<string, string> = { liked: 'Любимое', library: 'Вся библиотека' };
@@ -28,7 +30,8 @@ export function TagsPage() {
   const [busy, setBusy] = useState(false);
   const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
   const genreSources = useGenreSources();
-  const origins = useMemo(() => genreSourcesFor(genreSources), [genreSources]);
+  const genreIds = useMemo(() => new Set(tags.groups.find((g) => g.id === 'genre')?.tags.map((t) => t.id) ?? []), [tags.groups]);
+  const origins = useMemo(() => genreSourcesFor(genreSources, undefined, genreIds), [genreSources, genreIds]);
   const own = tags.groups.find((g) => g.id === 'own')?.tags ?? [];
 
   const create = async () => {

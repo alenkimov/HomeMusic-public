@@ -9,7 +9,7 @@ from datetime import timedelta
 from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app import tags
+from app import tag_taxonomy, tags
 from app.catalog import release_matches
 from app.catalog.identity import matched_track
 from app.catalog.models import CatalogAlbum, CatalogNotFound
@@ -143,7 +143,7 @@ async def enrich_batch() -> int:
             if listener is not None:
                 known = tags.genre_evidence({**source_values, **updates})
                 updates["lastfm"] = tags.genre_names(
-                    [name for name in listener if name.casefold() in GENRE_WORDS or name.casefold() in known]
+                    [name for name in listener if tag_taxonomy.is_known_tag(name) or name.casefold() in known]
                 )
             source_values = {source: names for source, names in {**source_values, **updates}.items() if names}
             if source_values != (track.genre_sources or {}):

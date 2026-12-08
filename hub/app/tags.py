@@ -9,6 +9,7 @@ A tag the Hub set may be taken off a track by hand, and then stays off (`TagRemo
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from sqlalchemy import delete, func, select, tuple_
@@ -16,17 +17,84 @@ from sqlalchemy import text as sql
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import tag_taxonomy
 from app.lyrics import archive, translate
+from app.models.base import utcnow
 from app.models.library import Track
 from app.models.lyrics import Lyrics
-from app.models.tags import Tag, TagRemoved, TagSelection, TrackTag
+from app.models.tags import Tag, TagAlias, TagRemoved, TagSelection, TrackTag
 
-GROUPS = {"lang": "Язык", "genre": "Жанр", "own": "Теги"}
+GROUPS = {"lang": "Язык", "genre": "Жанр", "context": "Контекст", "mood": "Настроение", "own": "Теги"}
+AUTO_GROUPS = ("lang", "genre", "context", "mood")
+TAXONOMY_GROUPS = ("genre", "context", "mood")
 LANG_NAMES = {"ja": "японский", "en": "английский", "ru": "русский", "uk": "украинский", "ko": "корейский",
               "zh": "китайский"}
 NO_WORDS = ("instrumental", "без слов")
 CHUNK = 400
 RELEASE_GENRE_SOURCES = {"am": "applemusic", "dz": "deezer", "ym": "yandex", "hm": "hitmoz"}
+
+
+async def load_aliases(s: AsyncSession) -> dict[str, tuple[tag_taxonomy.TagTarget, ...]]:
+    """Resolved `TagAlias` rows (`mapped` -> canonical targets, `ignored` -> empty tuple)."""
+    rows = (await s.execute(
+        select(TagAlias.raw_key, TagAlias.status, TagAlias.targets_json)
+        .where(TagAlias.status.in_(("mapped", "ignored")))
+    )).all()
+    out: dict[str, tuple[tag_taxonomy.TagTarget, ...]] = {}
+    for raw_key, status, targets_json in rows:
+        if status == "ignored":
+            out[raw_key] = ()
+            continue
+        parsed: list[tag_taxonomy.TagTarget] = []
+        for item in targets_json or []:
+            if isinstance(item, dict):
+                target = tag_taxonomy.canonical_name(str(item.get("group") or ""), str(item.get("name") or ""))
+                if target is not None and target not in parsed:
+                    parsed.append(target)
+        out[raw_key] = tuple(parsed)
+    return out
+
+
+async def _record_unknowns(s: AsyncSession, unknowns: dict[str, tuple[str, int]], *, full_sync: bool) -> None:
+    """Queue unresolved raw tokens as `pending` in `tag_aliases` without overwriting decided entries."""
+    if not unknowns:
+        return
+    now = utcnow()
+    rows = [
+        {"raw_key": key, "sample": sample[:128], "targets_json": [], "status": "pending", "by": "pending",
+         "seen_count": count, "updated_at": now}
+        for key, (sample, count) in unknowns.items()
+    ]
+    for i in range(0, len(rows), 200):
+        stmt = insert(TagAlias).values(rows[i:i + 200])
+        seen_expr = (
+            func.greatest(TagAlias.seen_count, stmt.excluded.seen_count)
+            if full_sync
+            else TagAlias.seen_count + stmt.excluded.seen_count
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[TagAlias.raw_key],
+            set_={"seen_count": seen_expr, "updated_at": now},
+            where=TagAlias.status == "pending",
+        )
+        await s.execute(stmt)
+
+
+async def _prune_unused_auto_tags(s: AsyncSession) -> None:
+    """Delete legacy/non-canonical auto tags that no track references anymore."""
+    used_tt = select(TrackTag.tag_id)
+    used_rem = select(TagRemoved.tag_id)
+    candidates = list((await s.execute(
+        select(Tag).where(
+            Tag.group.in_(TAXONOMY_GROUPS),
+            Tag.user_id.is_(None),
+            ~Tag.id.in_(used_tt),
+            ~Tag.id.in_(used_rem),
+        )
+    )).scalars())
+    drop_ids = [t.id for t in candidates if not tag_taxonomy.is_canonical(t.group, t.name)]
+    for i in range(0, len(drop_ids), CHUNK):
+        await s.execute(delete(Tag).where(Tag.id.in_(drop_ids[i:i + CHUNK])))
 
 
 def genre_names(values: list[str]) -> list[str]:
@@ -72,8 +140,8 @@ def visible(user_id: int):
 
 
 async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
-    """Set the tags the Hub tells by itself — languages and genre — for these tracks (all of them by default), and
-    take off the ones it set that no longer hold (another text was chosen). What a user set or took off stays."""
+    """Set the tags the Hub tells by itself — languages, canonical genres, contexts, and moods — for these tracks
+    (all of them by default), and take off the ones it set that no longer hold. What a user set or took off stays."""
     await get_or_create(s, "lang", NO_WORDS[1], code=NO_WORDS[0])  # always there to be put on by hand
     q = (select(Track.id, Track.genre, Track.genre_sources, Lyrics.kind, Lyrics.pinned, Lyrics.search_text, Lyrics.source)
          .outerjoin(Lyrics, Lyrics.track_id == Track.id))
@@ -82,6 +150,7 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
     rows = (await s.execute(q)).all()
     if not rows:
         return
+    db_aliases = await load_aliases(s)
     cache: dict[tuple[str, str], int] = {}
 
     async def tag_id(group: str, name: str, code: str | None = None) -> int:
@@ -91,11 +160,22 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
         return cache[key]
 
     want: dict[int, set[int]] = {}
+    unknowns: dict[str, tuple[str, int]] = {}
     for track_id, genre, genres, kind, pinned, text, source in rows:
         ids: set[int] = set()
-        names = genre_names([*([genre] if genre else []), *(name for values in (genres or {}).values() for name in values)])
-        for name in names:
-            ids.add(await tag_id("genre", name))
+        raw_values = [*([genre] if genre else []), *(name for values in (genres or {}).values() if isinstance(values, list) for name in values)]
+        track_unknown_keys: set[str] = set()
+        for raw in raw_values:
+            if not isinstance(raw, str):
+                continue
+            res = tag_taxonomy.resolve(raw, db_aliases)
+            for group, cname in res.targets:
+                ids.add(await tag_id(group, cname))
+            for ukey, sample in res.unknowns:
+                if ukey not in track_unknown_keys:
+                    track_unknown_keys.add(ukey)
+                    prev = unknowns.get(ukey)
+                    unknowns[ukey] = (prev[0], prev[1] + 1) if prev else (sample, 1)
         if kind == "none" and (pinned or source == NO_WORDS[0]):  # said by the listener, or by a lyrics source
             ids.add(await tag_id("lang", NO_WORDS[1], NO_WORDS[0]))
         elif kind and kind != "none" and text:
@@ -103,7 +183,9 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
                 ids.add(await tag_id("lang", LANG_NAMES[code], code))
         want[track_id] = ids
 
-    auto_groups = select(Tag.id).where(Tag.group.in_(("lang", "genre")), Tag.user_id.is_(None))
+    await _record_unknowns(s, unknowns, full_sync=track_ids is None)
+
+    auto_groups = select(Tag.id).where(Tag.group.in_(AUTO_GROUPS), Tag.user_id.is_(None))
     ids = list(want)
     for i in range(0, len(ids), CHUNK):
         part = ids[i:i + CHUNK]
@@ -127,6 +209,9 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
             await s.execute(insert(TrackTag).values(add[j:j + 300]).on_conflict_do_nothing())
         if drop:
             await s.execute(delete(TrackTag).where(tuple_(TrackTag.track_id, TrackTag.tag_id).in_(drop)))
+
+    if track_ids is None:
+        await _prune_unused_auto_tags(s)
 
 
 async def catalog(s: AsyncSession, user_id: int) -> dict[str, Any]:
@@ -167,46 +252,58 @@ async def map_json(s: AsyncSession, user_id: int) -> str:
 
 
 async def sources_version(s: AsyncSession, user_id: int) -> str:
-    """What `genre_sources_json` is made of, said shortly: the genre tags of tracks and the genre evidence of theirs."""
+    """What `genre_sources_json` is made of, said shortly: canonical taxonomy tags of tracks, raw evidence, and aliases."""
     row = (await s.execute(sql(
         """SELECT count(*), coalesce(sum(hashtext(tt.track_id || ':' || tt.tag_id || ':' || tt.auto::text || ':'
-                                                    || g.name || ':' || coalesce(t.genre_sources::text, ''))), 0)
+                                                    || g."group" || ':' || g.name || ':' || coalesce(t.genre_sources::text, ''))), 0)
            FROM track_tags tt JOIN tags g ON g.id = tt.tag_id JOIN tracks t ON t.id = tt.track_id
-           WHERE g."group" = 'genre' AND (g.user_id IS NULL OR g.user_id = :u)"""), {"u": user_id})).one()
-    return "-".join(str(x) for x in row)
+           WHERE g."group" IN ('genre', 'context', 'mood') AND (g.user_id IS NULL OR g.user_id = :u)"""), {"u": user_id})).one()
+    aliases = (await s.execute(sql(
+        """SELECT count(*), coalesce(sum(hashtext(raw_key || ':' || status || ':' || targets_json::text)), 0)
+           FROM tag_aliases WHERE status IN ('mapped', 'ignored')"""))).one()
+    return "-".join(str(x) for x in (*row, *aliases))
 
 
 async def genre_sources_json(s: AsyncSession, user_id: int) -> str:
-    """track -> genre tag -> the sources that tell it (`genre_evidence`: a name the way `genre_names` writes it, its
-    letters' case aside; none tells it: «unknown» when the Hub put it on, «manual» when the user did), as JSON written
-    by the database."""
-    return (await s.execute(sql(
-        r"""WITH src_pairs AS (
-              SELECT t.id AS track_id,
-                     lower(left(btrim(regexp_replace(v.x, '\s+', ' ', 'g')), 64)) AS gname,
-                     e.key AS src, min(e.n) AS ord
-              FROM tracks t
-              CROSS JOIN LATERAL json_each(t.genre_sources) WITH ORDINALITY e(key, value, n)
-              CROSS JOIN LATERAL json_array_elements_text(
-                  CASE WHEN json_typeof(e.value) = 'array' THEN e.value ELSE '[]'::json END
-              ) v(x)
-              WHERE t.genre_sources IS NOT NULL AND json_typeof(t.genre_sources) = 'object'
-              GROUP BY t.id, gname, e.key
-            ),
-            by_pair AS MATERIALIZED (
-              SELECT track_id, gname, jsonb_agg(src ORDER BY ord) AS srcs
-              FROM src_pairs
-              GROUP BY track_id, gname
-            )
-            SELECT coalesce(jsonb_object_agg(track_id, src), '{}')::text FROM (
-              SELECT tt.track_id, jsonb_object_agg(tt.tag_id, coalesce(
-                  bp.srcs,
-                  CASE WHEN tt.auto THEN '["unknown"]'::jsonb ELSE '["manual"]'::jsonb END)) src
-              FROM track_tags tt
-              JOIN tags g ON g.id = tt.tag_id
-              LEFT JOIN by_pair bp ON bp.track_id = tt.track_id AND bp.gname = lower(g.name)
-              WHERE g."group" = 'genre' AND (g.user_id IS NULL OR g.user_id = :u)
-              GROUP BY tt.track_id) m"""), {"u": user_id})).scalar_one()
+    """track -> canonical tag -> the sources whose raw labels mapped into it (`spotify`, `deezer`, `yandex`,
+    `applemusic`, `lastfm`, `file`, `embedder`, or `unknown`/`manual` when no source matches)."""
+    db_aliases = await load_aliases(s)
+    rows = (await s.execute(
+        select(TrackTag.track_id, TrackTag.tag_id, Tag.group, Tag.name, TrackTag.auto)
+        .join(Tag, Tag.id == TrackTag.tag_id)
+        .where(Tag.group.in_(TAXONOMY_GROUPS), visible(user_id))
+    )).all()
+    if not rows:
+        return "{}"
+    track_ids = list({r[0] for r in rows})
+    sources_by_track: dict[int, dict[tuple[str, str], list[str]]] = {}
+    for i in range(0, len(track_ids), CHUNK):
+        part = track_ids[i:i + CHUNK]
+        for tid, raw_sources in (await s.execute(
+            select(Track.id, Track.genre_sources).where(Track.id.in_(part), Track.genre_sources.is_not(None))
+        )).all():
+            if not isinstance(raw_sources, dict):
+                continue
+            per_target: dict[tuple[str, str], list[str]] = {}
+            for src, values in raw_sources.items():
+                if not isinstance(values, list):
+                    continue
+                for val in values:
+                    if not isinstance(val, str):
+                        continue
+                    for group, cname in tag_taxonomy.resolve(val, db_aliases).targets:
+                        key = (group, cname.casefold())
+                        bucket = per_target.setdefault(key, [])
+                        if src not in bucket:
+                            bucket.append(src)
+            if per_target:
+                sources_by_track[tid] = per_target
+
+    out: dict[str, dict[str, list[str]]] = {}
+    for tid, tag_id, group, name, auto in rows:
+        origins = sources_by_track.get(tid, {}).get((group, name.casefold()))
+        out.setdefault(str(tid), {})[str(tag_id)] = origins if origins else (["unknown"] if auto else ["manual"])
+    return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
 
 
 async def known_tracks(s: AsyncSession, track_ids: list[int]) -> list[int]:

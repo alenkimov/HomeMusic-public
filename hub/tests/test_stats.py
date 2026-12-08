@@ -49,7 +49,7 @@ async def test_tops_of_a_period_and_the_column(c):
     assert [(x["name"], x["sub"], x["plays"], x["nd_song_id"]) for x in r["tracks"]["items"]] == [
         ("Группа крови", "Кино", 2, "ndK"), ("Своё", "Кто-то", 1, "ndX")]
     assert [(x["name"], x["plays"]) for x in r["artists"]["items"]] == [("Кино", 2), ("Кто-то", 1)]
-    assert [(x["name"], x["plays"]) for x in r["genres"]["items"]] == [("Rock", 2)]  # a track without a genre is not there
+    assert [(x["name"], x["plays"]) for x in r["genres"]["items"]] == [("Рок", 2)]  # a track without a genre is not there
     assert [(x["name"], x["sub"]) for x in r["albums"]["items"]] == [("Группа крови", "Кино")]
     assert sum(r["hours"]) == sum(r["weekdays"]) == 3
 

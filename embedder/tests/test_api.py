@@ -216,3 +216,30 @@ async def test_redirects_are_followed(client):
         await drain(client)
         assert target.called
     assert "decode failed" in (await status(client, "r"))["error"]
+
+
+async def test_classify_scores_and_caches_prompt_vectors(client):
+    await embed(
+        client,
+        {"key": "nd:a", "path": f"{LIB}/a440.wav"},
+        {"key": "nd:c", "path": f"{LIB}/c2000.wav"},
+    )
+    await drain(client)
+    payload = {
+        "keys": ["nd:a", "nd:c", "nd:missing"],
+        "labels": [
+            {"id": "calm", "prompts": ["calm peaceful music", "soft gentle ambient"]},
+            {"id": "energetic", "prompts": ["energetic upbeat driving music"]},
+        ],
+    }
+    r1 = await client.post("/classify", json=payload)
+    assert r1.status_code == 200, r1.text
+    body = r1.json()
+    assert body["model"] == "fake"
+    assert body["missing"] == ["nd:missing"]
+    assert set(body["scores"]) == {"nd:a", "nd:c"}
+    assert set(body["zscores"]["nd:a"]) == {"calm", "energetic"}
+    # Prompt vectors stay cached on app.state.text_cache for subsequent batches.
+    assert len(client.app.state.text_cache) == 3
+    r2 = await client.post("/classify", json=payload)
+    assert r2.status_code == 200 and r2.json() == body

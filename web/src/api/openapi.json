@@ -39907,6 +39907,8 @@
       "enum": [
        "lang",
        "genre",
+       "context",
+       "mood",
        "own"
       ],
       "title": "Id"
@@ -39955,6 +39957,8 @@
       "enum": [
        "lang",
        "genre",
+       "context",
+       "mood",
        "own"
       ],
       "title": "Group"

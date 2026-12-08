@@ -377,28 +377,28 @@ async def test_genre_sources_share_one_tag_and_respect_removal(env):
     track_id = await add_track("nd-genres")
     async with session_scope() as s:
         track = await s.get(Track, track_id)
-        track.genre = "Legacy"
-        track.genre_sources = {"spotify": ["Dance Pop"], "file": [" dance   pop "]}
+        track.genre = "Jazz"
+        track.genre_sources = {"spotify": ["Pop"], "file": [" pop "]}
         await s.flush()
         await tags.sync(s, [track_id])
 
     client = env["client"]
     data = (await client.get("/api/tags")).json()
     names = {t["name"]: str(t["id"]) for g in data["groups"] if g["id"] == "genre" for t in g["tags"]}
-    assert set(names) == {"Dance Pop", "Legacy"}
+    assert set(names) == {"Поп", "Джаз"}
     provenance = (await client.get("/api/tags/genre-sources")).json()[str(track_id)]
-    assert set(provenance[names["Dance Pop"]]) == {"spotify", "file"}
-    assert provenance[names["Legacy"]] == ["unknown"]
+    assert set(provenance[names["Поп"]]) == {"spotify", "file"}
+    assert provenance[names["Джаз"]] == ["unknown"]
 
-    response = await client.post("/api/tags/assign", json={"track_ids": [track_id], "remove": [int(names["Dance Pop"])]})
+    response = await client.post("/api/tags/assign", json={"track_ids": [track_id], "remove": [int(names["Поп"])]})
     assert response.status_code == 200
     async with session_scope() as s:
         track = await s.get(Track, track_id)
-        track.genre_sources = {**track.genre_sources, "lastfm": ["dance pop"]}
+        track.genre_sources = {**track.genre_sources, "lastfm": ["pop"]}
         await s.flush()
         await tags.sync(s, [track_id])
     sources = (await client.get("/api/tags/genre-sources")).json()
-    assert sources[str(track_id)] == {names["Legacy"]: ["unknown"]}
+    assert sources[str(track_id)] == {names["Джаз"]: ["unknown"]}
 
 
 async def test_tags_languages_genres_and_ones_own(env):
@@ -420,8 +420,8 @@ async def test_tags_languages_genres_and_ones_own(env):
     by = {g["id"]: {t["name"]: t for t in g["tags"]} for g in r["groups"]}
     # «без слов» is always there to be put on by hand, though no track has it yet
     assert set(by["lang"]) == {"японский", "английский", "без слов"} and by["lang"]["без слов"]["count"] == 0
-    assert set(by["genre"]) == {"Asian Music"} and by["own"] == {}
-    assert sorted((await by_songs(r["map"]))["nd1"]) == sorted([by["lang"]["японский"]["id"], by["lang"]["английский"]["id"], by["genre"]["Asian Music"]["id"]])
+    assert set(by["genre"]) == {"Азиатская"} and by["own"] == {}
+    assert sorted((await by_songs(r["map"]))["nd1"]) == sorted([by["lang"]["японский"]["id"], by["lang"]["английский"]["id"], by["genre"]["Азиатская"]["id"]])
     assert "nd2" not in (await by_songs(r["map"]))
 
     # a tag of one's own, on several tracks at once; the same name again is the same tag

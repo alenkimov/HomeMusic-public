@@ -102,6 +102,13 @@ class GeometryProjection(GeometrySpace):
     diagnostics: GeometryDiagnostics
 
 
+class ClassifyResult(BaseModel):
+    model: str
+    scores: dict[str, dict[str, FiniteFloat]]
+    zscores: dict[str, dict[str, FiniteFloat]]
+    missing: list[str]
+
+
 def _validate_coverage(requested: list[str], found: list[str], missing: list[str],
                        *, extra_missing: list[str] | None = None) -> None:
     wanted, present, absent = set(requested), set(found), set(missing)
@@ -183,6 +190,19 @@ class EmbedderClient:
         if not keys:
             return {}
         return dict((await self._post("/vectors", {"keys": keys[:MAX_ITEMS]})).get("vectors") or {})
+
+    async def classify(self, keys: list[str], labels: dict[str, list[str]]) -> ClassifyResult:
+        """Zero-shot audio-text scoring of stored track vectors against prompt groups (`/classify`)."""
+        if not keys or not labels:
+            return ClassifyResult(model="", scores={}, zscores={}, missing=list(keys))
+        payload = {
+            "keys": keys[:MAX_ITEMS],
+            "labels": [{"id": lid, "prompts": prompts} for lid, prompts in labels.items()],
+        }
+        try:
+            return ClassifyResult.model_validate(await self._post("/classify", payload))
+        except ValueError as e:
+            raise EmbedderDown(f"/classify: {e!r}") from e
 
     async def _geometry(self, path: str, body: dict[str, Any], schema, *, space: GeometrySpace | None = None):
         try:

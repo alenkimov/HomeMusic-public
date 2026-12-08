@@ -46,6 +46,7 @@ from app.mixes import core as mixes_core
 from app.mixes import discover, smart, wave
 from app.mixes.core import schedule_loop
 from app.mixes.discover import loop as discoveries_loop
+from app.moods import loop as moods_loop
 from app.outbound import PurposeMiddleware, set_purpose
 from app.playlists_mirror import loop as playlists_loop
 from app.plays import scrobbles_loop
@@ -124,6 +125,7 @@ async def lifespan(app: FastAPI):
         tasks.append(_loop_task(_sync_tags(), "tags"))
 
         tasks.append(_loop_task(genres_loop(), "genres"))
+        tasks.append(_loop_task(moods_loop(), "moods"))
 
         tasks.append(_loop_task(artist_pages_loop(), "artist-pages"))
 
