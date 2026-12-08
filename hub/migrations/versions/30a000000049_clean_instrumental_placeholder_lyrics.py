@@ -60,13 +60,21 @@ def upgrade() -> None:
     short_variants = bind.execute(
         sa.select(variants.c.id, variants.c.track_id, variants.c.lines_json, variants.c.plain).where(
             sa.func.coalesce(sa.func.length(variants.c.plain), 0) <= 200,
-            sa.or_(
-                variants.c.lines_json.is_(None),
-                sa.func.jsonb_array_length(variants.c.lines_json) <= 2,
-            ),
+            sa.case(
+                (
+                    sa.func.jsonb_typeof(variants.c.lines_json) == "array",
+                    sa.func.jsonb_array_length(variants.c.lines_json),
+                ),
+                else_=0,
+            )
+            <= 2,
         )
     ).all()
-    bad_variant_ids = [vid for vid, _tid, lines, plain in short_variants if is_instrumental(lines, plain)]
+    bad_variant_ids = [
+        vid
+        for vid, _tid, lines, plain in short_variants
+        if is_instrumental(lines if isinstance(lines, list) else None, plain)
+    ]
     bad_set = set(bad_variant_ids)
 
     # Mark source reads pointing to placeholder variants as `instrumental` instead of `found`.
