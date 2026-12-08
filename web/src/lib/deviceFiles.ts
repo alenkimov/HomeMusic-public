@@ -194,6 +194,21 @@ export function holdImage(url: string, file: Blob, stands: readonly (string | nu
   notifyImages();
 }
 
+/** Mark a newly saved OPFS cover as available so any mounted `<Cover>` loads it lazily without allocating
+ * thousands of unused `blob:` URLs during background list downloads. */
+export function noteCoverKept(url: string, stands: readonly (string | null | undefined)[] = []) {
+  const hadMissing = missingCovers.delete(url);
+  let aliasAdded = false;
+  for (const s of stands) {
+    if (s && s !== url) {
+      if (coverAliases.get(s) !== url) aliasAdded = true;
+      coverAliases.set(s, url);
+      if (missingCovers.delete(s)) aliasAdded = true;
+    }
+  }
+  if (hadMissing || aliasAdded) notifyImages();
+}
+
 /** Revoke all kept cover object URLs (called when offline storage is cleared). */
 export function clearKeptImages() {
   for (const local of images.values()) URL.revokeObjectURL(local);
@@ -235,14 +250,14 @@ function ensureKeptImage(src: string) {
 /** The address an <img> shows: the kept file of it, if the device has one. */
 export function useKeptImage(src: string | null | undefined): string | null | undefined {
   const online = useHubReachable();
-  useSyncExternalStore((cb) => {
+  const ver = useSyncExternalStore((cb) => {
     imageSubs.add(cb);
     return () => void imageSubs.delete(cb);
   }, () => imagesVersion, () => 0);
   useEffect(() => {
     if (!src) return;
     if (!images.has(src) && (online ? !missingCovers.has(src) : !standIns.has(src))) ensureKeptImage(src);
-  }, [src, online]);
+  }, [src, online, ver]);
   if (!src) return src;
   return images.get(src) ?? (online ? undefined : standIns.get(src)) ?? src;
 }

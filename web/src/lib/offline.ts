@@ -10,7 +10,7 @@ import { hubFetch, hubReachable, onHubBack } from './reach';
 import { translatePrefs, type LyricsOut, type LyricsTranslation } from './lyrics';
 import { startupFacts } from './startup';
 import { setDeviceLyrics } from './trackLyrics';
-import { clearKeptImages, filesSupported, holdImage, readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
+import { clearKeptImages, filesSupported, noteCoverKept, readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
 import { dropOldCache, moveFromCache } from './offlineCache';
 import { keptKey, tx, type KeptList, type KeptTrack } from './offlineDb';
 import { imageUrl } from './img';
@@ -334,15 +334,6 @@ export async function openKept(key: string): Promise<string | null> {
   return url;
 }
 
-/** A kept track's cover, from its file. */
-async function showCover(kept: KeptTrack) {
-  const url = kept.track.cover_small_url ?? kept.track.cover_url;
-  if (!url) return;
-  const file = await readFile('covers', url);
-  if (file) holdImage(url, file, [kept.track.cover_url]);
-  else kept.covered = false; // asked again by the next `keepCovers`
-}
-
 /** A kept track's cover kept with it, as small as the lists show it (the player shows it too when the Hub cannot be
  * reached); a cover several tracks share, once. */
 async function keepCover(kept: KeptTrack): Promise<void> {
@@ -356,7 +347,7 @@ async function keepCover(kept: KeptTrack): Promise<void> {
   if (tracks.get(kept.ref) !== kept) return;
   kept.covered = true;
   await tx('tracks', 'readwrite', (s) => s.put(kept));
-  await showCover(kept);
+  noteCoverKept(url, [kept.track.cover_url]);
 }
 
 /** Covers of the tracks kept before covers were kept with them, a few at a time. */
@@ -462,7 +453,9 @@ async function fetchOne(ref: string): Promise<void> {
   }
   const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: blob.size, at: Date.now(), type };
   await tx('tracks', 'readwrite', (s) => s.put(kept));
-  putAudioUrl(ref, URL.createObjectURL(blob.slice(0, blob.size, type)));
+  // Do NOT allocate/evict audio blob: URLs during background downloads: revoking an evicted URL mid-playback
+  // truncates the active <audio> element on Safari/iOS. `openKept()` opens URLs lazily on play/prefetch.
+  audioUrls.delete(ref);
   hold(kept);
   stale.delete(ref);
   void keepCover(kept).catch((e: unknown) => console.info('offline: a kept track\'s cover was not kept', ref, e));
