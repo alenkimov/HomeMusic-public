@@ -24,7 +24,7 @@ import numpy as np
 
 from .audio import AudioError, _run
 from .config import Settings
-from .models import pick_device
+from .models import GpuBusy, _drop_page_cache, ensure_gpu_idle, pick_device
 
 log = logging.getLogger("embedder.vocal")
 
@@ -345,7 +345,14 @@ class VocalEngine:
             feature_extractor=processor.feature_extractor,
             dtype=dtype,
             device=0 if device == "cuda" else -1,
+            ignore_warning=True,
         )
+        # Drop checkpoint file pages from host page cache once weights reside on GPU.
+        for base in (self.s.models_dir / "hf", self.s.models_dir / "torch"):
+            if base.is_dir():
+                for p in base.rglob("*"):
+                    if p.is_file() and p.suffix in (".safetensors", ".bin", ".pt"):
+                        _drop_page_cache(str(p))
         self._demucs, self._whisper, self._device = demucs, asr, device
         return demucs, asr, device
 
@@ -425,6 +432,17 @@ class VocalEngine:
             )
         stereo = await decode_stereo(path)
         async with self.lock:
+            # Brief settle pause between back-to-back tracks so nvidia-smi measures host/game GPU load cleanly.
+            since_last = time.monotonic() - self._last_used
+            if self._last_used > 0 and since_last < 1.5:
+                await asyncio.sleep(1.5 - since_last)
+            try:
+                await asyncio.to_thread(ensure_gpu_idle, self.s, check_min_free=not self.is_loaded)
+            except GpuBusy:
+                if self.is_loaded:
+                    log.info("vocal: yielding GPU to another application, unloading models")
+                    await asyncio.to_thread(self.close)
+                raise
             self._last_used = time.monotonic()
 
             def run_gpu() -> tuple[float, np.ndarray, list[WordStamp], str | None]:

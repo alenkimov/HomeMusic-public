@@ -15,7 +15,7 @@ import numpy as np
 from . import audio
 from .config import Settings
 from .db import Item, Store
-from .models import GpuBusy, Model
+from .models import GpuBusy, Model, ensure_gpu_idle
 
 log = logging.getLogger("embedder.worker")
 
@@ -85,6 +85,13 @@ class Engine:
 
     async def run(self, fn: Callable, *args):
         """A model call in a thread, one at a time."""
+        if self.model is not None and self.model.device == "cuda" and self.settings.device == "auto":
+            try:
+                await asyncio.to_thread(ensure_gpu_idle, self.settings)
+            except GpuBusy:
+                log.info("yielding GPU to another application, unloading %s", self.name)
+                await self.unload()
+                raise
         model = await self.ensure()
         async with self.busy:
             self.last_used = time.monotonic()

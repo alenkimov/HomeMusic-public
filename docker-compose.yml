@@ -160,6 +160,7 @@ services:
       DATA_DIR: /data
       MODELS_DIR: /models
       HF_HOME: /models/hf
+      TORCH_HOME: /models/torch
       MUSIC_ROOT: /music
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
@@ -167,11 +168,10 @@ services:
       # weights (~3 GB) are downloaded on the first job and kept here, not in the image
       - embedder-models:/models
       - ${MUSIC_ROOT}/library:/music:ro
-    # loading the model onto the GPU peaks at ~3.4 GB (with the checkpoint's page cache), working ~2.5 GB; a runaway
-    # is killed here, not the whole WSL VM and Docker Desktop with it (Windows' page file is small). No swap.
-    # EMBEDDER_DEVICE=cpu needs ~7 GB: raise both limits first.
-    mem_limit: 5g
-    memswap_limit: 5g
+    # loading MuQ-MuLan or HDEMUCS + Whisper peaks higher during weight load/batching; idle sits at ~55 MB.
+    # Capped well below WSL RAM so a runaway stays contained here. No swap.
+    mem_limit: 12g
+    memswap_limit: 12g
     deploy:
       resources:
         reservations:

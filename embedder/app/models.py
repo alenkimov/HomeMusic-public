@@ -2,10 +2,12 @@
 
 import contextlib
 import hashlib
+import importlib
 import json
 import logging
 import os
 import subprocess
+from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
@@ -65,26 +67,79 @@ class FakeModel:
         pass
 
 
+@dataclass(frozen=True)
+class GpuStatus:
+    used_mb: int
+    free_mb: int
+    util_pct: int
+
+
+def gpu_status() -> GpuStatus | None:
+    """Live GPU 0 memory & utilization from NVML (`nvidia-smi`), covering all Windows/host apps under WSL2."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.used,memory.free,utilization.gpu", "--format=csv,noheader,nounits", "-i", "0"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+        line = out.strip().splitlines()[0]
+        used_s, free_s, util_s = (part.strip() for part in line.split(",")[:3])
+        return GpuStatus(used_mb=int(used_s), free_mb=int(free_s), util_pct=int(util_s))
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
 def gpu_free_mb() -> int | None:
     """Free memory of GPU 0 as the driver sees it (NVML via nvidia-smi). Under WSL2 torch.cuda.mem_get_info()
     counts only this process and reports a card filled by Windows programs as free; WDDM then spills into shared
     system memory and both jobs crawl."""
+    st = gpu_status()
+    return st.free_mb if st is not None else None
+
+
+def own_gpu_mb() -> int:
+    """VRAM reserved by this Python process on CUDA (MB), or 0 if CUDA is unused."""
     try:
-        out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits", "-i", "0"],
-            capture_output=True, text=True, timeout=10, check=True,
-        ).stdout
-        return int(out.strip().splitlines()[0])
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
-        return None
+        torch = importlib.import_module("torch")
+        if torch.cuda.is_available():
+            return int(torch.cuda.memory_reserved() >> 20)
+    except (ImportError, RuntimeError):
+        return 0
+    return 0
 
 
 class GpuBusy(RuntimeError):
     """The card is taken by another job: the model is not loaded now (the worker retries later)."""
 
 
-def pick_device(settings: Settings, free_mb=gpu_free_mb) -> str:
-    """cuda | cpu as set; auto — the GPU when it has min_free_gpu_mb free, else GpuBusy. No fallback to CPU:
+def ensure_gpu_idle(
+    settings: Settings,
+    *,
+    own_vram_mb: int | None = None,
+    status_fn=gpu_status,
+    check_min_free: bool = False,
+) -> None:
+    """Yield the GPU to games / 3D applications when other processes use significant VRAM or compute."""
+    if settings.device != "auto":
+        return
+    st = status_fn()
+    if st is None:
+        return
+    mine = own_gpu_mb() if own_vram_mb is None else own_vram_mb
+    other_mb = max(0, st.used_mb - mine)
+    if settings.max_other_gpu_mb > 0 and other_mb > settings.max_other_gpu_mb:
+        raise GpuBusy(
+            f"GPU used by other apps ({other_mb} MB > {settings.max_other_gpu_mb} MB): yielding to user"
+        )
+    if settings.max_gpu_util > 0 and st.util_pct > settings.max_gpu_util:
+        raise GpuBusy(
+            f"GPU utilization is {st.util_pct}% (> {settings.max_gpu_util}%): yielding to user"
+        )
+    if check_min_free and st.free_mb < settings.min_free_gpu_mb:
+        raise GpuBusy(f"GPU has {st.free_mb} MB free (< {settings.min_free_gpu_mb} MB): waiting for the card")
+
+
+def pick_device(settings: Settings, free_mb=None, status_fn=gpu_status) -> str:
+    """cuda | cpu as set; auto — the GPU when idle and it has min_free_gpu_mb free, else GpuBusy. No fallback to CPU:
     there the model needs ~6 GB of RAM and is 50× slower, and the RAM is shared with Windows."""
     import torch
 
@@ -92,11 +147,20 @@ def pick_device(settings: Settings, free_mb=gpu_free_mb) -> str:
         return settings.device
     if not torch.cuda.is_available():
         raise GpuBusy("no CUDA device in the container (EMBEDDER_DEVICE=cpu to run on the CPU)")
-    free = free_mb()
-    if free is None:
+    if free_mb is not None:
+        free = free_mb()
+        if free is None:
+            free = torch.cuda.mem_get_info()[0] >> 20
+        if free < settings.min_free_gpu_mb:
+            raise GpuBusy(f"GPU has {free} MB free (< {settings.min_free_gpu_mb} MB): waiting for the card")
+        return "cuda"
+    st = status_fn()
+    if st is None:
         free = torch.cuda.mem_get_info()[0] >> 20
-    if free < settings.min_free_gpu_mb:
-        raise GpuBusy(f"GPU has {free} MB free (< {settings.min_free_gpu_mb} MB): waiting for the card")
+        if free < settings.min_free_gpu_mb:
+            raise GpuBusy(f"GPU has {free} MB free (< {settings.min_free_gpu_mb} MB): waiting for the card")
+        return "cuda"
+    ensure_gpu_idle(settings, own_vram_mb=own_gpu_mb(), status_fn=lambda: st, check_min_free=True)
     return "cuda"
 
 
