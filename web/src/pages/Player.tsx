@@ -331,7 +331,7 @@ export function PlayerPage() {
         </div>
       </div>
       <Credits track={track} info={info}
-        status={phase === 'error' || shownWaiting ? <PlayLine phase={phase} info={info} error={error} local={local} className="text-[13px] text-muted" /> : null} />
+        status={phase === 'error' || (shownWaiting && !(local && info?.source)) ? <PlayLine phase={phase} info={info} error={error} local={local} className="text-[13px] text-muted" /> : null} />
       <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} />
       {!isUpload(track) && <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} />}
       {!isUpload(track) && (versionTrackId != null || versionSongId) && (
