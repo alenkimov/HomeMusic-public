@@ -3,6 +3,7 @@ a name's tail says."""
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from itertools import combinations
 from typing import Any
@@ -41,6 +42,10 @@ def _same_song(songs: dict[int, int], a: int, b: int) -> bool:
 
 def _version_show(t: Track, of: Track, label: str, albums: dict[int, Album]) -> dict[str, Any]:
     return track_show(t, albums, title=t.title, of_title=of.title, of_artist=of.artist, label=label)
+
+
+def _label_key(label: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", label.casefold()))
 
 
 async def find_versions(s: AsyncSession, budget: ai.Budget | None, track_id: int | None = None) -> int:
@@ -91,15 +96,22 @@ async def find_versions(s: AsyncSession, budget: ai.Budget | None, track_id: int
             continue
         plain = [t for t in group if rules.version_of(t.title) is None]
         of = original(plain) if plain else scan_cross_versions.choose_anchor(group, song, with_file)
+        of_v = rules.version_of(of.title)
         for t in group:
             if t.id == of.id:
                 continue
             v = rules.version_of(t.title)
             if v is None or answered(of.id, t.id) or ("track", t.id) in busy:
                 continue
+            same_label = of_v is not None and _label_key(of_v.label) == _label_key(v.label)
+            why = (
+                f"Обе записи с меткой «{v.label}» — возможно, дубль или перезалив"
+                if same_label
+                else f"В названии: «{v.label}»"
+            )
             n += await kinds.offer(s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
                                    to={"of": of.id, "label": v.label}, show=_version_show(t, of, v.label, albums),
-                                   by="rule", sure=True, why=f"В названии: «{v.label}»")
+                                   by="rule", sure=not same_label, why=why)
     if budget is not None:
         # a name that goes on after the other's: «Trampoline slowed», «Song sped up version» — or «Song Part 2»
         by_artist: dict[int, list[tuple[str, Track]]] = defaultdict(list)

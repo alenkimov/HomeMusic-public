@@ -219,3 +219,40 @@ async def test_cross_artist_versions_by_whisper_lyrics_muq_and_ai(hub_env, monke
             assert len(cross_qs) == 1 and cross_qs[0]["other_artist"] == "neverbadagain"
     finally:
         await db.dispose()
+
+
+async def test_same_version_label_pair_requires_manual_review(hub_env):
+    """Two same-artist tracks with the same version label (`- Slowed` vs `(Slowed)`) must NOT auto-link (`sure=False`),
+    while distinct labels (`Slowed` vs `Super Slowed`) still auto-link (`sure=True`)."""
+    from app import db
+    from app.models.tidy import TidyProposal
+    from app.tidy import scan_versions
+
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            a = await _add_track(
+                s, artist="Alximo", title="Paparazzi (Dubstep) - Slowed",
+                spotify_plays=500_000, with_file=True, nd_song_id="nd-alx-1",
+            )
+            b = await _add_track(
+                s, artist="Alximo", title="Paparazzi (Dubstep) (Slowed)",
+                spotify_plays=100_000, with_file=True, nd_song_id="nd-alx-2",
+            )
+            c = await _add_track(
+                s, artist="Alximo", title="Paparazzi (Dubstep) - Super Slowed",
+                spotify_plays=50_000,
+            )
+            count = await scan_versions.find_versions(s, None)
+            assert count == 2
+            proposals = {
+                p.subject_id: p
+                for p in (await s.execute(select(TidyProposal).where(TidyProposal.kind == "version"))).scalars()
+            }
+            assert proposals[b.id].to_json["of"] == a.id
+            assert proposals[b.id].sure is False
+            assert "дубль" in proposals[b.id].why.lower()
+            assert proposals[c.id].to_json["of"] == a.id
+            assert proposals[c.id].sure is True
+    finally:
+        await db.dispose()
