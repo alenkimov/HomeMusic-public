@@ -10,7 +10,7 @@ from rapidfuzz import fuzz
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.library import Track
+from app.models.library import Track, TrackAudioAnalysis, TrackFile
 from app.models.lyrics import Lyrics
 
 _WORD_RE = re.compile(r"[\w']+", re.UNICODE)
@@ -104,6 +104,43 @@ async def similar_tracks(
     return hits[:limit]
 
 
+def _transcript_text(lines: list[dict[str, object]] | None) -> str:
+    if not lines:
+        return ""
+    return "\n".join(str(ln.get("text") or "").strip() for ln in lines if isinstance(ln, dict) and ln.get("text"))
+
+
+async def track_texts(s: AsyncSession, track_ids: set[int] | None = None) -> dict[int, str]:
+    """Best available text per track: `Lyrics.search_text`, falling back to Whisper vocal transcript."""
+    lq = select(Lyrics.track_id, Lyrics.search_text).where(Lyrics.kind != "none", Lyrics.search_text.is_not(None))
+    if track_ids is not None:
+        if not track_ids:
+            return {}
+        lq = lq.where(Lyrics.track_id.in_(track_ids))
+    texts: dict[int, str] = {}
+    for tid, stext in (await s.execute(lq)).all():
+        if stext and stext.strip():
+            texts[tid] = stext
+
+    # Fill missing tracks from GPU Whisper transcripts on their main file.
+    wq = (
+        select(TrackAudioAnalysis.track_id, TrackAudioAnalysis.transcript_json)
+        .join(TrackFile, TrackFile.uid == TrackAudioAnalysis.file_uid)
+        .where(TrackFile.main.is_(True), TrackAudioAnalysis.transcript_json.is_not(None))
+    )
+    if track_ids is not None:
+        missing = track_ids - set(texts)
+        if not missing:
+            return texts
+        wq = wq.where(TrackAudioAnalysis.track_id.in_(missing))
+    for tid, lines in (await s.execute(wq)).all():
+        if tid in texts:
+            continue
+        if rendered := _transcript_text(lines):
+            texts[tid] = rendered
+    return texts
+
+
 async def find_lyric_twin_pairs(
     s: AsyncSession,
     *,
@@ -111,18 +148,16 @@ async def find_lyric_twin_pairs(
     min_jaccard: float = 0.55,
     max_pairs: int = 200,
 ) -> list[tuple[int, int, float]]:
-    """Fast O(N) inverted-index discovery of distinct library tracks sharing essentially the same lyrics.
+    """Fast O(N) inverted-index discovery of distinct library tracks sharing essentially the same lyrics
+    (from `Lyrics` or Whisper vocal transcripts).
 
     Returns `(track_id_a, track_id_b, containment)` pairs (`a < b`).
     """
-    rows = (await s.execute(
-        select(Lyrics.track_id, Lyrics.search_text)
-        .where(Lyrics.kind != "none", Lyrics.search_text.is_not(None))
-    )).all()
+    texts = await track_texts(s)
 
     by_track: dict[int, set[str]] = {}
     posting: dict[str, list[int]] = defaultdict(list)
-    for tid, stext in rows:
+    for tid, stext in texts.items():
         if not stext or len(stext) < 80:
             continue
         toks = word_tokens(stext)

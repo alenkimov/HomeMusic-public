@@ -12,7 +12,7 @@ KINDS: list[tuple[str, str]] = [
     ("sped up", r"sped\s?up|speed\s?up|nightcore|ускор\w*"),
     ("8d", r"8d(?:\s+audio)?"),
     ("bass boosted", r"bass\s?boost\w*"),
-    ("remix", r"remix\w*|rmx|ремикс\w*|bootleg|rework|flip|(?<!original )(?<!album )mix|vip|dub"),
+    ("remix", r"remix\w*|rmx|ремикс\w*|bootleg|rework|flip|hoodtrap|breakcore|jersey\s?club|(?<!original )(?<!album )mix|vip|dub"),
     ("acoustic", r"acoustic\w*|акустик\w*|акустич\w*|unplugged|piano\s+version"),
     ("live", r"live|лайв|концерт\w*|concert|живой|живьем"),
     ("demo", r"demo|демо"),

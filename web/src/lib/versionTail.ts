@@ -8,6 +8,7 @@ const WORDS = new RegExp(
   String.raw`(?<![\p{L}\p{N}_])(?:live|ver\.?|version|versión|remix(?:ed)?|rmx|mix|edit|acoustic|acústico|demo|instrumentals?|` +
   String.raw`remaster(?:ed)?|sped[\s-]*up|speed[\s-]*up|slowed|reverb|nightcore|cover|unplugged|radio|extended|bootleg|` +
   String.raw`karaoke|a\s?cappella|acapella|session|dub|vip|flip|reprise|alternate|alt\.?|mono|stereo|remake|` +
+  String.raw`hoodtrap|breakcore|jersey[\s-]*club|` +
   String.raw`ремикс|версия|акустика|лайв|кавер)(?![\p{L}\p{N}_])`,
   'iu',
 );

@@ -18,7 +18,7 @@ from app.library.versions import manually_separated
 from app.models.artists import TrackArtist
 from app.models.library import Album, SongTrack, Track, TrackApart, TrackFile
 from app.models.tidy import TidyProposal
-from app.tidy import ai, kind_lyrics, kind_versions, kinds, rules, twins
+from app.tidy import ai, kind_lyrics, kind_versions, kinds, rules, scan_cross_versions, twins
 from app.tidy.scan_subjects import (
     albums_of,
     first_artist,
@@ -85,47 +85,49 @@ async def find_versions(s: AsyncSession, budget: ai.Budget | None, track_id: int
             by_song[(first[t.id], key)].append(t)
     n = 0
     for group in by_song.values():
+        if len(group) < 2:
+            continue
         if track_id is not None and all(t.id != track_id for t in group):
             continue
         plain = [t for t in group if rules.version_of(t.title) is None]
-        if not plain or len(group) < 2:
-            continue
-        of = original(plain)
+        of = original(plain) if plain else scan_cross_versions.choose_anchor(group, song, with_file)
         for t in group:
+            if t.id == of.id:
+                continue
             v = rules.version_of(t.title)
             if v is None or answered(of.id, t.id) or ("track", t.id) in busy:
                 continue
             n += await kinds.offer(s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
                                    to={"of": of.id, "label": v.label}, show=_version_show(t, of, v.label, albums),
                                    by="rule", sure=True, why=f"В названии: «{v.label}»")
-    if budget is None:
-        return n
-    # a name that goes on after the other's: «Trampoline slowed», «Song sped up version» — or «Song Part 2»
-    by_artist: dict[int, list[tuple[str, Track]]] = defaultdict(list)
-    for t in tracks.values():
-        if t.id not in pending:
-            by_artist[first[t.id]].append((rules.song_key(t.title), t))
-    pairs: list[tuple[Track, Track]] = []
-    for items in by_artist.values():
-        if len(items) < 2:
-            continue
-        focused = [(key, t) for key, t in items if t.id == track_id]
-        for key, base in items:
-            if not key or rules.version_of(base.title) is not None:
+    if budget is not None:
+        # a name that goes on after the other's: «Trampoline slowed», «Song sped up version» — or «Song Part 2»
+        by_artist: dict[int, list[tuple[str, Track]]] = defaultdict(list)
+        for t in tracks.values():
+            if t.id not in pending:
+                by_artist[first[t.id]].append((rules.song_key(t.title), t))
+        pairs: list[tuple[Track, Track]] = []
+        for items in by_artist.values():
+            if len(items) < 2:
                 continue
-            for other_key, t in items if track_id is None or base.id == track_id else focused:
-                if (t.id != base.id and other_key.startswith(key + " ") and len(other_key) - len(key) <= 30
-                        and rules.version_of(t.title) is None and not answered(base.id, t.id) and ("track", t.id) not in busy):
-                    pairs.append((base, t))
-    questions = [{"id": i, "artist": t.artist, "title": base.title, "other": t.title} for i, (base, t) in enumerate(pairs)]
-    for item in await ai.ask(s, budget, "version", questions):
-        base, t = pairs[item["id"]]
-        label = " ".join(str(item.get("label") or "").split())[:64]
-        if not label:
-            continue
-        n += await kinds.offer(s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
-                               to={"of": base.id, "label": label}, show=_version_show(t, base, label, albums),
-                               by="ai", sure=bool(item.get("sure")), why=str(item.get("why") or f"Версия: {label}"))
+            focused = [(key, t) for key, t in items if t.id == track_id]
+            for key, base in items:
+                if not key or rules.version_of(base.title) is not None:
+                    continue
+                for other_key, t in items if track_id is None or base.id == track_id else focused:
+                    if (t.id != base.id and other_key.startswith(key + " ") and len(other_key) - len(key) <= 30
+                            and rules.version_of(t.title) is None and not answered(base.id, t.id) and ("track", t.id) not in busy):
+                        pairs.append((base, t))
+        questions = [{"id": i, "artist": t.artist, "title": base.title, "other": t.title} for i, (base, t) in enumerate(pairs)]
+        for item in await ai.ask(s, budget, "version", questions):
+            base, t = pairs[item["id"]]
+            label = " ".join(str(item.get("label") or "").split())[:64]
+            if not label:
+                continue
+            n += await kinds.offer(s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
+                                   to={"of": base.id, "label": label}, show=_version_show(t, base, label, albums),
+                                   by="ai", sure=bool(item.get("sure")), why=str(item.get("why") or f"Версия: {label}"))
+    n += await scan_cross_versions.find(s, budget, track_id=track_id)
     return n
 
 

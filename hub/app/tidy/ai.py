@@ -122,6 +122,19 @@ _TASKS: dict[str, dict[str, Any]] = {
         ),
         "fields": {"label": {"type": "string", "description": "what the version is («Sped Up»)"}},
     },
+    "cross_version": {
+        "prompt": (
+            "Each item is a pair of tracks by DIFFERENT artists sharing the same song title (`base_artist`/`base_title` "
+            "and `other_artist`/`other_title`, where `other` has a derivative tag like Remix, Hoodtrap, Breakcore, "
+            "Slowed, Sped Up, Nightcore, Cover, Bootleg, Flip). Popularity (`base_plays`, `other_plays`) and album "
+            "names are given when known. Return ONLY items where `other` is genuinely a remix, sped-up/slowed edit, "
+            "bootleg, sample-remix, or cover of `base` (for example, viral TikTok/SoundCloud hoodtrap or breakcore "
+            "remixes uploaded under a remixer's own artist name). Leave out coincidental title collisions between "
+            "unrelated songs (especially generic titles like «Stay», «Home», «Alone», «Memories»). Always set "
+            "`sure`: false so a human confirms cross-artist links, and give `label` (e.g. «Hoodtrap», «Sped Up», «Cover»)."
+        ),
+        "fields": {"label": {"type": "string", "description": "what the version is («Hoodtrap», «Cover», «Remix»)"}},
+    },
     "catalog_version": {
         "prompt": (
             "Each item has an album, a track position and numbered names from structured release catalogs. "

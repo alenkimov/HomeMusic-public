@@ -66,6 +66,7 @@ TAIL_WORDS_PATTERN = (
     r"live|ver\.?|version|versión|remix(?:ed)?|rmx|mix|edit|acoustic|acústico|demo|instrumentals?|"
     r"remaster(?:ed)?|sped[\s-]*up|speed[\s-]*up|slowed|reverb|nightcore|cover|unplugged|radio|extended|bootleg|"
     r"karaoke|a\s?cappella|acapella|session|dub|vip|flip|reprise|alternate|alt\.?|mono|stereo|remake|"
+    r"hoodtrap|breakcore|jersey[\s-]*club|"
     r"ремикс|версия|акустика|лайв|кавер"
 )
 TAIL_WORDS = re.compile(rf"(?<![\w])(?:{TAIL_WORDS_PATTERN})(?![\w])", re.IGNORECASE)
