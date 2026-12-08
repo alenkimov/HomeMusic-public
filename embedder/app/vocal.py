@@ -396,11 +396,11 @@ class VocalEngine:
         kwargs: dict[str, object] = {"task": "transcribe"}
         if language and language in ("ru", "en", "ja", "uk", "ko", "zh", "de", "fr", "es", "it"):
             kwargs["language"] = language
+        # Native Whisper long-form segment timestamps stay under ~2.3 GB VRAM (transformers' experimental
+        # `return_timestamps="word"` + `chunk_length_s` explodes cross-attention memory on large-v3-turbo).
         result = asr(
             {"array": vocal_16k, "sampling_rate": WHISPER_SR},
-            chunk_length_s=30,
-            batch_size=8,
-            return_timestamps="word",
+            return_timestamps=True,
             generate_kwargs=kwargs,
         )
         words: list[WordStamp] = []
@@ -409,10 +409,20 @@ class VocalEngine:
             ts = chunk.get("timestamp")
             if not text or not isinstance(ts, (tuple, list)) or len(ts) != 2 or ts[0] is None:
                 continue
+            toks = _tokenize_line(text)
+            if not toks:
+                continue
             start_ms = max(0, round(float(ts[0]) * 1000))
-            end_ms = max(start_ms + 80, round(float(ts[1] if ts[1] is not None else float(ts[0]) + 0.25) * 1000))
-            for tok in _tokenize_line(text):
-                words.append(WordStamp(w=tok, start_ms=start_ms, end_ms=end_ms))
+            end_s = float(ts[1]) if ts[1] is not None else float(ts[0]) + max(0.3, len(toks) * 0.25)
+            end_ms = max(start_ms + len(toks) * 80, round(end_s * 1000))
+            weights = [max(1, len(tok)) for tok in toks]
+            total_w = sum(weights)
+            span_ms = end_ms - start_ms
+            cursor = start_ms
+            for idx, (tok, w) in enumerate(zip(toks, weights, strict=True)):
+                w_end = end_ms if idx == len(toks) - 1 else min(end_ms, cursor + max(60, round(span_ms * w / total_w)))
+                words.append(WordStamp(w=tok, start_ms=cursor, end_ms=max(cursor + 60, w_end)))
+                cursor = w_end
         return words, language
 
     async def analyze(
