@@ -362,7 +362,7 @@ function WaveBody({ w }: { w: WaveOut }) {
         </div>
       )}
       <Block title="Сессия">
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
           <dt className="text-muted">Место</dt>
           <dd>{w.restart ? `перезапуск${w.restart_of ? ` сессии ${w.restart_of}` : ''}` : waveOriginLabel(w.origin)}</dd>
           <dt className="text-muted">Сид</dt>

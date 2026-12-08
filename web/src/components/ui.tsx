@@ -378,7 +378,7 @@ export function Segmented<T extends string>({
   after?: ReactNode;
 }) {
   return (
-    <div role="tablist" aria-label={label} className="flex gap-2 overflow-x-auto no-scrollbar">
+    <div role="tablist" aria-label={label} className="no-scrollbar flex min-w-0 max-w-full gap-2 overflow-x-auto overscroll-x-contain">
       {options.map((o) => (
         <button
           key={o.value}

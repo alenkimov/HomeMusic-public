@@ -103,8 +103,8 @@ export function ArtistAnswers({ onMerge, onProject, onApart, busy, className }: 
 }) {
   const quiet = cx(pill, 'flex-1 whitespace-nowrap bg-ai/15 text-ai hover:bg-ai/25 disabled:opacity-50');
   return (
-    <div className={cx('flex gap-1.5', className)}>
-      <button type="button" disabled={busy} className={cx(pill, 'flex-1 bg-ai text-bg hover:opacity-90 disabled:opacity-50')} onClick={onMerge}>Привязать</button>
+    <div className={cx('flex flex-wrap gap-1.5', className)}>
+      <button type="button" disabled={busy} className={cx(pill, 'flex-1 whitespace-nowrap bg-ai text-bg hover:opacity-90 disabled:opacity-50')} onClick={onMerge}>Привязать</button>
       <button type="button" disabled={busy} className={quiet} onClick={onProject}>Это его проект</button>
       <button type="button" disabled={busy} className={quiet} onClick={onApart}>Это другой</button>
     </div>
@@ -248,8 +248,8 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
               </p>
               <p className="break-words text-[15px] font-semibold">{proposed.name}</p>
               {proposed.why && <p className="text-xs text-muted">{proposed.why}</p>}
-              <div className="flex gap-1.5">
-                <button type="button" disabled={busy} className={cx(pill, 'flex-1 bg-ai text-bg hover:opacity-90 disabled:opacity-50')} onClick={() => void takeProposed()}>Сделать основным</button>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" disabled={busy} className={cx(pill, 'flex-1 whitespace-nowrap bg-ai text-bg hover:opacity-90 disabled:opacity-50')} onClick={() => void takeProposed()}>Сделать основным</button>
                 <button type="button" disabled={busy} className={cx(pill, 'flex-1 whitespace-nowrap bg-ai/15 text-ai hover:bg-ai/25 disabled:opacity-50')} onClick={() => void keepName()}>Оставить как есть</button>
               </div>
             </div>

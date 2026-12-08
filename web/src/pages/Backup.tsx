@@ -56,8 +56,8 @@ export function BackupPage() {
           res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={3} />
         ) : !b.configured ? (
           <Notice kind="info">
-            Чтобы подключить Google Drive, добавьте в <code>.env</code> сервера <code>GOOGLE_DRIVE_CLIENT_ID</code> и{' '}
-            <code>GOOGLE_DRIVE_CLIENT_SECRET</code> и перезапустите Хаб. Как их получить — в README, раздел «Резервные копии».
+            Чтобы подключить Google Drive, добавьте в <code>.env</code> сервера <code className="wrap-anywhere">GOOGLE_DRIVE_CLIENT_ID</code> и{' '}
+            <code className="wrap-anywhere">GOOGLE_DRIVE_CLIENT_SECRET</code> и перезапустите Хаб. Как их получить — в README, раздел «Резервные копии».
           </Notice>
         ) : !b.connected ? (
           <Connect pending={b.pending} busy={busy === 'connect'} setBusy={(on) => setBusy(on ? 'connect' : null)} onConnected={(next) => res.setData(next)} />

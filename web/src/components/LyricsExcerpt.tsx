@@ -91,7 +91,7 @@ export function LyricsExcerpt({ p, track, actions }: { p: TidyProposalOut; track
           {p.kind === 'lyrics'
             ? (p.show.lines ?? []).map((line, i) => <Gone key={i} text={line} />)
             : (p.show.pairs ?? []).map((x, i) => (
-              <div key={i} className="text-[15px] font-bold leading-snug">
+              <div key={i} className="wrap-anywhere text-[15px] font-bold leading-snug">
                 <s className="block text-muted decoration-danger/70">{x.was}</s>
                 <span className="block text-ai">{x.to}</span>
               </div>
@@ -110,7 +110,7 @@ export function LyricsExcerpt({ p, track, actions }: { p: TidyProposalOut; track
                   <button key={i} type="button" onClick={() => play(i)}
                     title={ln ? `Слушать с ${fmtDuration((ln.t + offset) / 1000)}` : undefined}
                     className={cx('flex w-full items-baseline gap-3 rounded-lg px-2.5 py-1 text-left', ln ? 'hover:bg-fg/5' : 'cursor-default')}>
-                    <span className={cx('min-w-0 flex-1 text-[15px] font-bold leading-snug sm:text-[17px]',
+                    <span className={cx('min-w-0 flex-1 wrap-anywhere text-[15px] font-bold leading-snug sm:text-[17px]',
                       lit ? 'text-fg' : fix ? 'text-fg/90' : 'text-fg/50')}>
                       {fix && fix.to === null
                         ? (view === 'after' ? <Gone text={text[i]} inline /> : text[i] || '♪')
@@ -144,7 +144,7 @@ export function LyricsExcerpt({ p, track, actions }: { p: TidyProposalOut; track
 /** A line that goes: struck through, in red. */
 function Gone({ text, inline }: { text: string; inline?: boolean }) {
   return (
-    <s className={cx('rounded bg-danger/10 px-1 text-danger decoration-danger/70', inline ? '' : 'block text-[15px] font-bold leading-snug')}>
+    <s className={cx('wrap-anywhere rounded bg-danger/10 px-1 text-danger decoration-danger/70', inline ? '' : 'block text-[15px] font-bold leading-snug')}>
       {text || '♪'}
     </s>
   );

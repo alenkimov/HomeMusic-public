@@ -417,7 +417,7 @@ export function App() {
         <div inert={mobilePlayer}>
           {/* The frame over the desktop page keeps its corners round while the window scrolls beneath it. */}
           <div className={cx(panel && 'pl-[calc(var(--side-w)+8px)] pr-2 pt-(--page-top)')}>
-            <div className={cx('min-h-dvh', panel && 'hm-page')}>
+            <div className={cx('min-h-dvh overflow-x-clip', panel && 'hm-page')}>
               <main ref={page} className={cx('mx-auto', width, !playerPage && 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
                 {resolved?.node}
                 {!playerPage && <PlayerSpacer />}

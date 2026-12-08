@@ -138,7 +138,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
             <span key={i} className="block truncate text-[13px] text-muted line-through decoration-danger/70">{line}</span>
           ))}
         </span>
-        <span className="mt-1 block text-[13px] font-semibold">{p.to}</span>
+        <span className="mt-1 block wrap-anywhere text-[13px] font-semibold">{p.to}</span>
       </>
     );
   } else if (p.kind === 'uncensor') {
@@ -183,7 +183,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
           </span>
         );
       })}
-      <span className="mt-0.5 block text-[13px] font-semibold">{p.to}</span>
+      <span className="mt-0.5 block wrap-anywhere text-[13px] font-semibold">{p.to}</span>
     </>
   ) : p.kind === 'uncensor' ? (
     <>
@@ -213,9 +213,9 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
     p.state !== 'open' && (
       <span className="flex flex-wrap gap-2 max-sm:w-full">
         {p.state === 'accepted' && (
-          <Button small variant="outline" disabled={busy} onClick={() => onDecide('revert')} className="whitespace-nowrap max-sm:flex-1">Откатить</Button>
+          <Button small variant="outline" disabled={busy} onClick={() => onDecide('revert')} className="max-sm:flex-1">Откатить</Button>
         )}
-        <Button small variant="outline" busy={busy} onClick={() => onDecide('review')} className="whitespace-nowrap max-sm:flex-1"
+        <Button small variant="outline" busy={busy} onClick={() => onDecide('review')} className="max-sm:flex-1"
           title={p.state === 'accepted' ? 'Откатить и снова показать в «Наведении порядка»' : 'Снова показать в «Наведении порядка»'}>
           Вернуть на рассмотрение
         </Button>
@@ -259,7 +259,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
           ))}
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[13px] text-muted">{p.why}</p>
+          <p className="min-w-0 wrap-anywhere text-[13px] text-muted">{p.why}</p>
           {actions}
         </div>
       </div>
@@ -297,7 +297,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
         </button>
       </span>
     ) : (
-      <ArtistAnswers busy={busy} className="w-full sm:w-auto sm:min-w-[420px]"
+      <ArtistAnswers busy={busy} className="w-full sm:w-auto sm:min-w-0"
         onMerge={() => onDecide('accept')} onProject={() => onDecide('project')} onApart={() => onDecide('reject')} />
     );
     const count = (line?: string | null) => Number(/\d+/.exec(line ?? '')?.[0] ?? 0);
@@ -396,7 +396,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   if (p.subject_type === 'track' && pairOf(p) != null) {
     // both tracks as rows: a double's copy that goes and the one that stays, a version's original and the version
     const label = (text: string, more: string | null | undefined, tone: string) => (
-      <p className={cx('px-3 pt-2 text-[12px] font-semibold sm:px-4', tone)}>{text}{more ? <span className="font-normal text-muted"> · {more}</span> : null}</p>
+      <p className={cx('px-3 pt-2 wrap-anywhere text-[12px] font-semibold sm:px-4', tone)}>{text}{more ? <span className="font-normal text-muted"> · {more}</span> : null}</p>
     );
     const version = p.kind === 'version';
     const originalKept = p.show.keep_id === p.show.of_id;
@@ -487,7 +487,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
           </span>
         )}
       </div>
-      {actions && <div className="shrink-0 max-sm:w-full max-sm:pl-[60px]">{actions}</div>}
+      {actions && <div className="shrink-0 max-sm:w-full">{actions}</div>}
     </div>
   );
 }
@@ -508,7 +508,7 @@ function JoinedInto({ p }: { p: TidyProposalOut }) {
       <div className="min-w-0 space-y-0.5">
         <p className="font-semibold">Станут одним треком</p>
         <p className="text-muted">{moves.length ? `Перейдут на него: ${moves.join(', ')}` : 'Всё, что есть у копии, перейдёт на него'}</p>
-        <p className="text-muted">
+        <p className="wrap-anywhere text-muted">
           Файл копии{p.show.file ? ` (${p.show.file})` : ''} уйдёт в корзину — его можно вернуть в{' '}
           {p.show.keep_id ? <Link to={`/file/${p.show.keep_id}`} className="underline hover:text-fg">«Файлах трека»</Link> : '«Файлах трека»'}
         </p>

@@ -91,7 +91,7 @@ function Proxies({ res }: { res: HubQueryState<ProxiesOut> }) {
         Запрос с аккаунтом идёт через прокси аккаунта, остальные запросы к сервису — через прокси сервиса, иначе напрямую.
       </p>
       <form className="card mx-4 space-y-3 p-4 lg:mx-6" onSubmit={(e) => { e.preventDefault(); if (url.trim()) void add(); }}>
-        <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <Field label="Адрес">
             <input className="input font-mono text-sm" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="socks5://логин:пароль@хост:порт" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
           </Field>
@@ -115,7 +115,7 @@ function Proxies({ res }: { res: HubQueryState<ProxiesOut> }) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{proxyLabel(p)}</span>
                   <span className="block truncate font-mono text-xs text-muted">{proxyAddress(p)}</span>
-                  <span className={cx('block text-xs', p.check_ok === false ? 'text-danger' : 'text-dim')}>
+                  <span className={cx('block wrap-anywhere text-xs', p.check_ok === false ? 'text-danger' : 'text-dim')}>
                     {p.checked_at == null ? 'Не проверен' : p.check_ok ? `Работает · ${p.ip}${p.country_code ? ` · ${p.country_code}` : ''} · ${fmtWhen(p.checked_at)}` : `Не отвечает · ${p.check_error ?? ''}`}
                     {' · '}{usedBy(p.id) ? `используется: ${usedBy(p.id)}` : 'не используется'}
                   </span>

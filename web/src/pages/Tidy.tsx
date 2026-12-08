@@ -268,7 +268,7 @@ function EditionProposalCard({ proposals, lit, busy, onDecide }: {
   return <section className={cx('rounded-2xl bg-surface p-3 sm:p-4', lit && 'ring-2 ring-info')}>
     <h3 className="mb-2 text-base font-semibold">{proposals.every((p) => p.show.attachment) ? 'Добавить релиз к альбому?' : 'Связать издания?'}</h3>
     <div className="rounded-lg bg-raised p-2">
-      <Link to={albumPath({ ref: '', release_id: target.id })} className="flex items-center gap-3 hover:underline">
+      <Link to={albumPath({ ref: '', release_id: target.id })} className="flex min-w-0 items-center gap-3 hover:underline">
         <EditionDetails album={{ ...target, count: target.tracks }} />
         <span className="shrink-0 text-xs text-muted">Основное издание</span>
       </Link>
@@ -287,8 +287,8 @@ function EditionProposalCard({ proposals, lit, busy, onDecide }: {
           </div>
           <div className="mt-1 space-y-1 px-2">
             <EditionSources links={edition.links} sources={edition.sources} />
-            <p className="text-xs text-muted">{proposal.why}</p>
-            {proposal.show.edition_warning && <p className="text-xs text-warn">{proposal.show.edition_warning}</p>}
+            <p className="wrap-anywhere text-xs text-muted">{proposal.why}</p>
+            {proposal.show.edition_warning && <p className="wrap-anywhere text-xs text-warn">{proposal.show.edition_warning}</p>}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <EditionPreview release={String(edition.id)} compareWith={target.id} label="Сравнить треклисты" />
               {proposal.state === 'open'

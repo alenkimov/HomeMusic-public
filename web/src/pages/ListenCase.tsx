@@ -49,13 +49,13 @@ export function ListenCard({ p, track, pair, busy, onDecide, journal, lit, actio
         <Icon name="headphones" size={17} className="shrink-0 text-info" />
         {decided ? 'Сравнение файлов' : 'Это одна запись?'}
       </h3>
-      {p.why && <p className="mt-1 break-words text-sm text-muted">{p.why}</p>}
+      {p.why && <p className="mt-1 wrap-anywhere text-sm text-muted">{p.why}</p>}
 
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {sides.map((x) => {
           const on = !!x.t && playing === x.t.ref;
           return (
-            <div key={x.name} className="flex flex-wrap items-center gap-3 rounded-xl bg-raised px-3 py-3">
+            <div key={x.name} className="flex min-w-0 flex-wrap items-center gap-3 rounded-xl bg-raised px-3 py-3">
               <button type="button" disabled={!x.t} onClick={() => play(x.t)} aria-label={on ? `Пауза ${x.name}` : `Слушать ${x.name}`}
                 className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-40',
                   on ? 'bg-accent text-bg' : 'border border-line text-fg hover:bg-fg/10')}>
@@ -64,7 +64,7 @@ export function ListenCard({ p, track, pair, busy, onDecide, journal, lit, actio
               <Cover src={x.t?.cover_small_url ?? x.t?.cover_url} size={44} />
               <span className="min-w-0 flex-1 basis-28">
                 <span className={cx('block text-[12px] font-bold', on ? 'text-accent' : 'text-muted')}>{x.name}</span>
-                <span className="block break-words text-[15px] font-semibold">{x.title ?? x.t?.title}</span>
+                <span className="block wrap-anywhere text-[15px] font-semibold">{x.title ?? x.t?.title}</span>
                 <span className="block truncate text-[13px] text-muted">
                   {[x.t?.artist, x.album ? `«${x.album}»` : null, x.file].filter(Boolean).join(' · ')}
                 </span>

@@ -279,7 +279,7 @@ function InviteSheet({ invite, onClose }: { invite?: InviteOut; onClose: () => v
         <p className="text-sm text-muted">
           {invite.note ? `Для: ${invite.note}. ` : ''}Действует до {fmtDate(invite.expires_at)}, один раз.
         </p>
-        <pre className="whitespace-pre-wrap rounded-lg bg-bg p-3 text-left text-xs text-muted">{text}</pre>
+        <pre className="whitespace-pre-wrap wrap-anywhere rounded-lg bg-bg p-3 text-left text-xs text-muted">{text}</pre>
         <div className="flex gap-2">
           {canShare() && (
             <Button variant="primary" icon="send" block onClick={() => void shareText(text)}>

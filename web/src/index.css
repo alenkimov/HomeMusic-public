@@ -46,12 +46,16 @@
   body {
     margin: 0;
     min-height: 100dvh;
+    overflow-x: clip;
     background: var(--color-bg);
     color: var(--color-fg);
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
     overscroll-behavior-x: none;
+  }
+  :where([class*='overflow-x-auto']) {
+    overscroll-behavior-x: contain;
   }
   button,
   [role='button'],

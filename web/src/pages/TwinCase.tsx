@@ -42,18 +42,18 @@ export function TwinCard({ p, busy, onDecide, journal, lit, actions }: {
   const said = p.state === 'accepted' ? (p.show.answer === 'project' ? 'Его проект' : 'Объединено')
     : p.state === 'rejected' ? 'Разные люди' : p.state === 'reverted' ? 'Разъединено' : '';
   const who = (
-    <div className="flex items-center gap-3 max-sm:flex-col max-sm:items-start sm:gap-5">
+    <div className="flex items-center gap-3 max-sm:flex-col max-sm:items-stretch sm:gap-5">
       <Link to={other} className="flex min-w-0 flex-1 items-center gap-3">
         <Cover src={p.show.picture} size={56} round icon="user" />
-        <span className="min-w-0">
+        <span className="min-w-0 flex-1">
           <span className="block truncate text-[17px] font-bold">{p.show.name || p.was}</span>
           {p.show.line && <span className="block text-[13px] text-muted">{p.show.line}</span>}
         </span>
       </Link>
-      <Icon name="chevron" size={26} className="shrink-0 text-ai max-sm:ml-4 max-sm:rotate-90" />
+      <Icon name="chevron" size={26} className="shrink-0 text-ai max-sm:ml-4 max-sm:self-start max-sm:rotate-90" />
       <Link to={into} className="flex min-w-0 flex-1 items-center gap-3">
         <Cover src={p.show.into_picture} size={56} round icon="user" className="rounded-full ring-2 ring-ai ring-offset-[3px] ring-offset-surface" />
-        <span className="min-w-0">
+        <span className="min-w-0 flex-1">
           <span className="block truncate text-[17px] font-bold">{p.show.into_name || p.to}</span>
           {p.show.into_line && <span className="block text-[13px] font-semibold text-ai">{p.show.into_line}</span>}
         </span>
@@ -97,9 +97,9 @@ export function TwinCard({ p, busy, onDecide, journal, lit, actions }: {
       <ol className="mt-4">
         <Step n={1} last={!c.albums.length && !c.tracks.length} title="Исполнитель" checked={on('artist')} onChange={(v) => toggle(['artist'], v)}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-raised px-4 py-3 text-[14px]">
-            <s className="text-muted decoration-muted">{p.show.name}</s>
+            <s className="wrap-anywhere text-muted decoration-muted">{p.show.name}</s>
             <span className="text-dim">→</span>
-            <span className="font-semibold">{p.show.into_name}</span>
+            <span className="wrap-anywhere font-semibold">{p.show.into_name}</span>
             <span className="text-[13px] text-dim sm:ml-auto">старое имя останется вторым: по нему он тоже найдётся</span>
           </div>
         </Step>
