@@ -25,7 +25,18 @@ from app.library import artists as artists_
 from app.models.base import utcnow
 from app.models.system import AppSetting, Job
 from app.models.tidy import TidyRun
-from app.tidy import ai, areas, autopilot, editions, isrc_requests, kinds, progress, recordings, scan_tags
+from app.tidy import (
+    ai,
+    areas,
+    autopilot,
+    editions,
+    isrc_requests,
+    kinds,
+    progress,
+    recordings,
+    scan_tags,
+    scan_wrong_audio,
+)
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +90,7 @@ async def _save_status(s: AsyncSession, value: dict[str, Any]) -> None:
 
 
 async def running(s: AsyncSession) -> bool:
-    return (await s.scalar(select(func.count(Job.id)).where(Job.kind == JOB, Job.status.in_(("queued", "running"))))) > 0
+    return int(await s.scalar(select(func.count(Job.id)).where(Job.kind == JOB, Job.status.in_(("queued", "running")))) or 0) > 0
 
 
 async def request(s: AsyncSession) -> bool:
@@ -115,6 +126,8 @@ async def run() -> dict[str, Any]:
                 log.info("tidy: %s catalog pages of an artist with a guest credited anew: %s", len(split), ", ".join(split[:20]))
             if forgotten := await artists_.forget_unused(s):
                 log.info("tidy: %s artists nothing is of any more, forgotten: %s", len(forgotten), ", ".join(forgotten[:20]))
+        async with session_scope() as s:
+            found += await scan_wrong_audio.scan(s)
         if ai.available():
             async with session_scope() as s:
                 tag_budget = await ai.Budget.of_month(s)

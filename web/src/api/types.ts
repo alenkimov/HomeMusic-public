@@ -239,6 +239,10 @@ export type PickOut = Schemas['PickOut'];
 
 export type FileComparisonOut = Schemas['ComparisonOut'];
 
+export type FileAnalyzeOut = Schemas['AnalyzeOut'];
+
+export type AnalyzedCandidateOut = Schemas['AnalyzedCandidateOut'];
+
 /** A place where two files of one recording part — what a censor's cut shows as: `at`…`to` in the first file (the
  * track's own, the upper lane), `other_at`…`other_to` in the second; `quieter` — which of them falls quiet there. */
 export type FileGap = Schemas['FileGap'];

@@ -2171,6 +2171,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/quality/track/{track_id}/analyze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyze Candidates Endpoint
+         * @description Prepare up to 6 candidates, compare them against the catalog 30s preview and each other, cluster identical
+         *     recordings, detect censor-cut loudness gaps inside clusters, and pick the Hub's recommended candidate.
+         */
+        post: operations["analyze_candidates_endpoint_api_quality_track__track_id__analyze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/quality/track/{track_id}/take": {
         parameters: {
             query?: never;
@@ -6562,6 +6583,57 @@ export interface components {
             name: string;
             /** Source */
             source: string;
+        };
+        /** AnalyzeIn */
+        AnalyzeIn: {
+            /** Refs */
+            refs: string[];
+        };
+        /** AnalyzeOut */
+        AnalyzeOut: {
+            /** Has Preview */
+            has_preview: boolean;
+            /** Recommended Ref */
+            recommended_ref: string | null;
+            /** Items */
+            items: {
+                [key: string]: components["schemas"]["AnalyzedCandidateOut"];
+            };
+            /**
+             * Failed
+             * @default []
+             */
+            failed: string[];
+        };
+        /** AnalyzedCandidateOut */
+        AnalyzedCandidateOut: {
+            /** Ref */
+            ref: string;
+            prepared: components["schemas"]["PickOut"];
+            /** Cluster */
+            cluster: string;
+            /** Cluster Size */
+            cluster_size: number;
+            /** Recommended */
+            recommended: boolean;
+            /** Matches Preview */
+            matches_preview: boolean | null;
+            /** Preview Sim */
+            preview_sim: number | null;
+            /** Like Current */
+            like_current: number | null;
+            /** Verdict Current */
+            verdict_current: string | null;
+            /**
+             * Censored Gaps
+             * @default 0
+             */
+            censored_gaps: number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
         };
         /** Answer */
         Answer: {
@@ -14036,12 +14108,12 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "title" | "cyrillic" | "version" | "double" | "listen" | "artist" | "twin" | "profile" | "vtail" | "lyrics" | "uncensor" | "import_match" | "album_edition";
+            kind: "title" | "cyrillic" | "version" | "double" | "listen" | "artist" | "twin" | "profile" | "vtail" | "lyrics" | "uncensor" | "import_match" | "album_edition" | "wrong_file";
             /**
              * Section
              * @enum {string}
              */
-            section: "names" | "twins" | "versions" | "artists" | "albums" | "lyrics" | "imports";
+            section: "names" | "twins" | "versions" | "artists" | "albums" | "lyrics" | "imports" | "files";
             /**
              * Tab
              * @enum {string}
@@ -19511,6 +19583,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComparisonOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_candidates_endpoint_api_quality_track__track_id__analyze_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                track_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyzeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyzeOut"];
                 };
             };
             /** @description Validation Error */

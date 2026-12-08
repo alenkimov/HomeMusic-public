@@ -19,10 +19,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, utcnow
 
 TidyKind = Literal["title", "cyrillic", "version", "double", "listen", "artist", "twin", "profile", "vtail", "lyrics",
-                   "uncensor", "import_match", "album_edition"]  # `tidy.kinds.KINDS`
+                   "uncensor", "import_match", "album_edition", "wrong_file"]  # `tidy.kinds.KINDS`
 
 
-TidySection = Literal["names", "twins", "versions", "artists", "albums", "lyrics", "imports"]  # `tidy.kinds.SECTIONS`
+TidySection = Literal["names", "twins", "versions", "artists", "albums", "lyrics", "imports", "files"]  # `tidy.kinds.SECTIONS`
 
 
 TidySubjectType = Literal["track", "album", "artist", "release"]

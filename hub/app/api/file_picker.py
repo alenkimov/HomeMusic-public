@@ -36,13 +36,14 @@ from app.imports.core import reconcile_filed
 from app.jobs.download_items import item_links, item_out
 from app.jobs.queue import notify
 from app.jobs.scan_schedule import enqueue_scan
-from app.library import acoustic, probe, tagger, upgrade
+from app.library import acoustic, probe, tagger, upgrade, verify
 from app.library.catalog_tracks import of_catalog
 from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled, cleanup_dir, copy_limited, staging_dir_for
 from app.library.layout import library_abs
 from app.library.tracks import by_ref
 from app.listen import ahead, copies, state
+from app.matching.select import needs_uncensored, trusted_original
 from app.models.accounts import User
 from app.models.library import Track
 from app.providers.base import Candidate, TrackQuery, file_ref
@@ -108,6 +109,31 @@ class ComparisonOut(Schema):
     gaps: list[acoustic.FileGap]
     peaks: dict[str, list[int]]
     length: dict[str, float]
+
+
+class AnalyzeIn(Schema):
+    refs: list[str] = Field(min_length=1, max_length=6)
+
+
+class AnalyzedCandidateOut(Schema):
+    ref: str
+    prepared: PickOut
+    cluster: str
+    cluster_size: int
+    recommended: bool
+    matches_preview: bool | None = None
+    preview_sim: float | None = None
+    like_current: float | None = None
+    verdict_current: str | None = None
+    censored_gaps: int = 0
+    note: str = ""
+
+
+class AnalyzeOut(Schema):
+    has_preview: bool
+    recommended_ref: str | None = None
+    items: dict[str, AnalyzedCandidateOut]
+    failed: list[str] = []
 
 
 async def _track(s: AsyncSession, track_id: int) -> Track:
@@ -332,6 +358,90 @@ async def compare(track_id: int, body: CompareIn, user: User = Depends(current_u
     gaps = await acoustic.differences(mine, other) if verdict == "same" else []
     return ComparisonOut(likeness=alike, verdict=verdict, gaps=gaps, peaks={"mine": peaks_a, "other": peaks_b},
                          length={"mine": a.duration_s, "other": b.duration_s})
+
+
+@router.post("/{track_id}/analyze", response_model=AnalyzeOut)
+async def analyze_candidates_endpoint(track_id: int, body: AnalyzeIn, user: User = Depends(current_user),
+                                      s: AsyncSession = Depends(get_session, scope="function")):
+    """Prepare up to 6 candidates, compare them against the catalog 30s preview and each other, cluster identical
+    recordings, detect censor-cut loudness gaps inside clusters, and pick the Hub's recommended candidate."""
+    track = await _track(s, track_id)
+    current_file = await main_of(s, track_id)
+    current_path = library_abs(current_file.path) if current_file is not None else None
+    track_ref = track.ref
+    track_isrc = track.isrc
+    catalog_preview = (track.catalog or {}).get("preview_url") if isinstance(track.catalog, dict) else None
+    query = TrackQuery(artist=track.artist, title=track.title, duration_s=track.duration_s,
+                       isrc=track.isrc, explicit=track.explicit)
+    await s.commit()
+
+    refs = list(dict.fromkeys(body.refs))[:6]
+    gate = asyncio.Semaphore(3)
+    mcfg = get_settings().cfg.matching
+
+    async def prepare_one(ref: str) -> tuple[str, Candidate, copies.PreparedAudio, probe.ProbeInfo] | None:
+        async with gate:
+            try:
+                cand = await _candidate(ref)
+                audio = await copies.prepare_file(cand)
+                info = await _probe_audio(audio.path)
+                return (ref, cand, audio, info)
+            except (HTTPException, state.ListenError, probe.ProbeError, OSError, TimeoutError, ValueError) as exc:
+                log.debug("file_picker: analyze failed for %s: %r", ref, exc)
+                return None
+
+    preview_task = asyncio.create_task(verify.fetch_preview_ref(
+        ref=track_ref,
+        preview_url=catalog_preview if isinstance(catalog_preview, str) else None,
+        isrc=track_isrc,
+    ))
+    prepared_list = await asyncio.gather(*(prepare_one(ref) for ref in refs))
+    preview = await preview_task
+
+    ready_items = [item for item in prepared_list if item is not None]
+    failed = [ref for ref, item in zip(refs, prepared_list, strict=True) if item is None]
+    if not ready_items:
+        return AnalyzeOut(has_preview=preview is not None, recommended_ref=None, items={}, failed=failed)
+
+    samples = [
+        verify.CandidateSample(
+            key=ref,
+            path=audio.path,
+            bitrate_kbps=info.bitrate_kbps or cand.bitrate_kbps,
+            codec=info.codec,
+            duration_s=info.duration_s,
+            meta_score=cand.score,
+            trusted_uncensored=trusted_original(cand, mcfg),
+        )
+        for ref, cand, audio, info in ready_items
+    ]
+    verified = await verify.analyze_candidates(
+        samples,
+        preview=preview,
+        current_path=current_path,
+        guard_uncensored=needs_uncensored(query),
+    )
+    by_ref_ready = {ref: (cand, info) for ref, cand, _audio, info in ready_items}
+    out_items: dict[str, AnalyzedCandidateOut] = {}
+    recommended_ref: str | None = None
+    for v in verified:
+        cand, info = by_ref_ready[v.key]
+        if v.recommended:
+            recommended_ref = v.key
+        out_items[v.key] = AnalyzedCandidateOut(
+            ref=v.key,
+            prepared=_file_out(v.key, cand, info),
+            cluster=v.cluster,
+            cluster_size=v.cluster_size,
+            recommended=v.recommended,
+            matches_preview=v.matches_preview,
+            preview_sim=v.preview_sim,
+            like_current=v.like_current,
+            verdict_current=v.verdict_current,
+            censored_gaps=v.censored_gaps,
+            note=v.note,
+        )
+    return AnalyzeOut(has_preview=preview is not None, recommended_ref=recommended_ref, items=out_items, failed=failed)
 
 
 @router.post("/{track_id}/take")

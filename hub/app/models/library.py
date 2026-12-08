@@ -98,6 +98,7 @@ class Track(Base):
     genre_sources: Mapped[dict[str, list[str]] | None] = mapped_column(JSON)
     genres_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     moods_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    grey_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     isrc: Mapped[str | None] = mapped_column(String(16), index=True)
     # Source record used for the current metadata snapshot. Confirmed catalog refs are stored separately.
     ref: Mapped[str | None] = mapped_column(String(64), unique=True)
@@ -183,6 +184,8 @@ class TrackFile(Base):
     # the picture of its sound (app/library/acoustic.py): None — not drawn yet, empty — it could not be
     chroma: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     compared: Mapped[bool] = mapped_column(Boolean, default=False)  # its sound compared with the files of about its length
+    preview_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    preview_likeness: Mapped[float | None] = mapped_column(Float)
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     main: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 

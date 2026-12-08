@@ -11,11 +11,11 @@ from sqlalchemy import case
 from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
 
-SECTIONS = ("names", "twins", "versions", "artists", "albums", "lyrics", "imports")
+SECTIONS = ("names", "twins", "versions", "artists", "albums", "lyrics", "imports", "files")
 
 
 TITLES = {"names": "Названия", "twins": "Двойники", "versions": "Версии и дубли", "artists": "Исполнители", "albums": "Альбомы",
-          "lyrics": "Тексты", "imports": "Импорт"}
+          "lyrics": "Тексты", "imports": "Импорт", "files": "Записи"}
 
 
 # The page's tabs: what a question is about — the artist, the album, the track, the text — whatever is to be done of
@@ -41,6 +41,7 @@ FIXES: dict[str, tuple[str, str]] = {  # kind -> (fix, its title)
     "import_match": ("imports", "Импорт"),
     "lyrics": ("lines", "Лишние строки"),
     "uncensor": ("censored", "Цензура"),
+    "wrong_file": ("wrong_file", "Не та запись"),
 }
 
 

@@ -249,6 +249,45 @@ def likeness(a: list[int] | bytes, b: list[int] | bytes) -> float:
     return best
 
 
+def contains(full: list[int] | bytes, clip: list[int] | bytes) -> float:
+    """Best bit-agreement (0..1) of a shorter excerpt `clip` (e.g. a 30s catalog preview) sliding anywhere across
+    `full`. Uses a coarse stride-4 sweep followed by exact +/-4 frame refinement (~2-3 ms for a full song)."""
+    fb = full if isinstance(full, bytes) else pack(full)
+    cb = clip if isinstance(clip, bytes) else pack(clip)
+    nf, nc = len(fb) // 4, len(cb) // 4
+    if nf < 40 or nc < 40:
+        return 0.0
+    if nf < nc:
+        fb, cb, nf, nc = cb, fb, nc, nf
+    # Trim 12 frames (~1.5s) from both ends of the preview clip to avoid fade-in / fade-out mismatch.
+    trim = 12 if nc > 100 else 0
+    if trim:
+        cb = cb[trim * 4 : (nc - trim) * 4]
+        nc -= 2 * trim
+    x = int.from_bytes(fb[: nf * 4], "little")
+    y = int.from_bytes(cb[: nc * 4], "little")
+    mask = (1 << (32 * nc)) - 1
+    max_shift = nf - nc
+    best = 0.0
+    best_pos = 0
+    for shift in range(0, max_shift + 1, 4):
+        wrong = (((x >> (32 * shift)) ^ y) & mask).bit_count()
+        score = 1.0 - wrong / (32.0 * nc)
+        if score > best:
+            best = score
+            best_pos = shift
+            if best > 0.96:
+                break
+    lo = max(0, best_pos - 4)
+    hi = min(max_shift, best_pos + 4)
+    for shift in range(lo, hi + 1):
+        wrong = (((x >> (32 * shift)) ^ y) & mask).bit_count()
+        score = 1.0 - wrong / (32.0 * nc)
+        if score > best:
+            best = score
+    return best
+
+
 async def twin(s: AsyncSession, chroma: bytes | None, duration_s: float | None) -> tuple[Track, TrackFile, float] | None:
     """The library's file that sounds like this picture: (its track, the file, how alike) — the likest of them,
     when it is alike at least `ALIKE`. `SAME_AUDIO` and over is the same recording; between the two it is a recording

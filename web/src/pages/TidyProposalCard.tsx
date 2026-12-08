@@ -196,6 +196,10 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
       </span>
       ))}
     </>
+  ) : p.kind === 'wrong_file' ? (
+    <span className="block text-[14px] font-semibold text-danger">
+      Файл в библиотеке не похож на запись из каталога
+    </span>
   ) : (
     <>
       <span className="line-clamp-2 block break-words text-[14px] text-muted line-through decoration-danger/70">{p.was}</span>
@@ -206,7 +210,8 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   const double = p.kind === 'double';
   const merged = p.show.answer === 'duplicate';
   const done = p.auto ? (p.by === 'ai' ? 'Сделано само · решил ИИ' : 'Сделано само') :
-    double || merged || p.kind === 'album_edition' ? 'Объединено' : p.kind === 'version' ? 'Связаны как версии' : 'Принято';
+    double || merged || p.kind === 'album_edition' ? 'Объединено' : p.kind === 'version' ? 'Связаны как версии' :
+    p.kind === 'wrong_file' ? 'Подтверждено как верная запись' : 'Принято';
   const stateWord = p.state === 'accepted' ? done : p.state === 'rejected' ? (p.show.answer === 'different_song' ? 'Разные песни' : 'Отклонено') :
     p.state === 'reverted' ? (double ? 'Разъединено' : 'Откачено') : journal ? 'Снова на рассмотрении' : '';
   const actions = journal ? (
@@ -227,6 +232,16 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
       <button type="button" disabled={busy} onClick={() => onDecide(p.state === 'accepted' ? 'revert' : 'reopen')} className="min-h-9 px-2 underline hover:text-fg disabled:opacity-50">
         Отменить
       </button>
+    </span>
+  ) : p.kind === 'wrong_file' ? (
+    <span className="flex flex-wrap gap-2 max-sm:w-full">
+      <Button small variant="outline" busy={busy} onClick={() => onDecide('accept')} className="max-sm:flex-1">Это та запись</Button>
+      <Button small variant="primary" disabled={busy} onClick={() => openFindFile(track ? { ...track, has_file: true } : {
+        library_track_id: p.subject_id,
+        title: p.show.title_now ?? '',
+        artist: p.show.artist ?? '',
+        has_file: true,
+      })} className="max-sm:flex-1">Найти другой файл</Button>
     </span>
   ) : p.kind === 'version' ? (
     <span className="flex flex-wrap gap-2 max-sm:w-full max-sm:flex-col">

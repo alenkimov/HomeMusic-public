@@ -104,7 +104,7 @@ LOG_MAX = 120  # steps a download keeps (a retried one starts no new journal: th
 
 
 ORIGINS = {"import": " из импорта", "mix": " из микса", "wave": " из волны", "assistant": " от ассистента",
-           "upgrade": " — поиск лучшего файла"}
+           "upgrade": " — поиск лучшего файла", "grey": " — автопоиск для серого трека"}
 
 
 async def step(item_id: int, kind: str, text: str, cand: Candidate | None = None, *,

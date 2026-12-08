@@ -27,6 +27,7 @@ from app.db import session_scope
 from app.etag import ETagMiddleware
 from app.for_you import loop as for_you_loop
 from app.genres import loop as genres_loop
+from app.grey_tracks import loop as grey_tracks_loop
 from app.housekeeping import scheduler_loop
 from app.imports import core as imports_core
 from app.imports import import_create, import_fetch
@@ -125,6 +126,7 @@ async def lifespan(app: FastAPI):
         tasks.append(_loop_task(_sync_tags(), "tags"))
 
         tasks.append(_loop_task(genres_loop(), "genres"))
+        tasks.append(_loop_task(grey_tracks_loop(), "grey-tracks"))
         tasks.append(_loop_task(moods_loop(), "moods"))
 
         tasks.append(_loop_task(artist_pages_loop(), "artist-pages"))

@@ -6127,6 +6127,59 @@
     }
    }
   },
+  "/api/quality/track/{track_id}/analyze": {
+   "post": {
+    "tags": [
+     "file picker"
+    ],
+    "summary": "Analyze Candidates Endpoint",
+    "description": "Prepare up to 6 candidates, compare them against the catalog 30s preview and each other, cluster identical\nrecordings, detect censor-cut loudness gaps inside clusters, and pick the Hub's recommended candidate.",
+    "operationId": "analyze_candidates_endpoint_api_quality_track__track_id__analyze_post",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AnalyzeIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AnalyzeOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/quality/track/{track_id}/take": {
    "post": {
     "tags": [
@@ -18248,6 +18301,158 @@
      "source"
     ],
     "title": "AlternateNameOut"
+   },
+   "AnalyzeIn": {
+    "properties": {
+     "refs": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 6,
+      "minItems": 1,
+      "title": "Refs"
+     }
+    },
+    "type": "object",
+    "required": [
+     "refs"
+    ],
+    "title": "AnalyzeIn"
+   },
+   "AnalyzeOut": {
+    "properties": {
+     "has_preview": {
+      "type": "boolean",
+      "title": "Has Preview"
+     },
+     "recommended_ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Recommended Ref"
+     },
+     "items": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/AnalyzedCandidateOut"
+      },
+      "type": "object",
+      "title": "Items"
+     },
+     "failed": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Failed",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "has_preview",
+     "recommended_ref",
+     "items",
+     "failed"
+    ],
+    "title": "AnalyzeOut"
+   },
+   "AnalyzedCandidateOut": {
+    "properties": {
+     "ref": {
+      "type": "string",
+      "title": "Ref"
+     },
+     "prepared": {
+      "$ref": "#/components/schemas/PickOut"
+     },
+     "cluster": {
+      "type": "string",
+      "title": "Cluster"
+     },
+     "cluster_size": {
+      "type": "integer",
+      "title": "Cluster Size"
+     },
+     "recommended": {
+      "type": "boolean",
+      "title": "Recommended"
+     },
+     "matches_preview": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Matches Preview"
+     },
+     "preview_sim": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Preview Sim"
+     },
+     "like_current": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Like Current"
+     },
+     "verdict_current": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verdict Current"
+     },
+     "censored_gaps": {
+      "type": "integer",
+      "title": "Censored Gaps",
+      "default": 0
+     },
+     "note": {
+      "type": "string",
+      "title": "Note",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "ref",
+     "prepared",
+     "cluster",
+     "cluster_size",
+     "recommended",
+     "matches_preview",
+     "preview_sim",
+     "like_current",
+     "verdict_current",
+     "censored_gaps",
+     "note"
+    ],
+    "title": "AnalyzedCandidateOut"
    },
    "Answer": {
     "properties": {
@@ -40787,7 +40992,8 @@
        "lyrics",
        "uncensor",
        "import_match",
-       "album_edition"
+       "album_edition",
+       "wrong_file"
       ],
       "title": "Kind"
      },
@@ -40800,7 +41006,8 @@
        "artists",
        "albums",
        "lyrics",
-       "imports"
+       "imports",
+       "files"
       ],
       "title": "Section"
      },

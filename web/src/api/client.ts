@@ -108,6 +108,7 @@ import type {
   ArtistOtherIn,
   ArtistFindOut,
   PickOut,
+  FileAnalyzeOut,
   FileComparisonOut,
   QualityPeaks,
   QualityOut,
@@ -618,6 +619,8 @@ export const api = {
   },
   fileCompare: (id: number, pair: { ref: string; baseline_ref?: string; expected_file_uid?: string }, signal?: AbortSignal) =>
     request<FileComparisonOut>('POST', `/api/quality/track/${id}/compare`, { json: pair, signal }),
+  fileAnalyze: (id: number, refs: string[], signal?: AbortSignal) =>
+    request<FileAnalyzeOut>('POST', `/api/quality/track/${id}/analyze`, { json: { refs }, signal }),
   fileTake: (id: number, pick: { ref: string; expected_file_uid: string | null; sure?: boolean; import_review_id?: number }) =>
     request<OkOut>('POST', `/api/quality/track/${id}/take`, { json: pick }),
   /** Take back the file a track had before a better one was put in its place. */

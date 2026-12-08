@@ -49,7 +49,7 @@ from app.jobs.nd_scan import imports_done
 from app.jobs.queue import enqueue, handler, notify, on_final_failure, on_retry
 from app.jobs.scan_schedule import enqueue_scan
 from app.jobs.source_search import MAX_TRIES_PER_PROVIDER, search_provider
-from app.library import probe, upgrade
+from app.library import acoustic, probe, upgrade, verify
 from app.library import tracks as registry
 from app.library.files import main_of
 from app.library.importer import ImportSpec, cleanup_dir, import_file, staging_dir_for
@@ -239,7 +239,21 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
         return [c for c in candidates if same_recording(pq, c, duration_tolerance_s=mcfg.duration_tolerance_s)]
 
     guard = bool(meta) and not pick_only and not chosen and needs_uncensored(pq)
+    verify_strict = bool(qj.get("verify_strict"))
     held: list[Candidate] = []
+    preview: verify.PreviewRef | None = None
+    if bool(meta) and not pick_only and not chosen and not upgrade.of_meta(meta) and acoustic.available():
+        preview = await verify.fetch_preview_ref(
+            ref=meta.get("track_ref"),
+            deezer_track_id=meta.get("deezer_track_id"),
+            preview_url=meta.get("preview_url"),
+            isrc=q.isrc,
+        )
+    # Multi-candidate acoustic consensus pool: used when strict verification has no preview reference
+    # (grey-track autofill requires >= 2 agreeing providers when there is no catalog preview), or when
+    # comparing multiple fallback `held` copies for censor-cut loudness gaps.
+    want_consensus = verify_strict and preview is None
+    pool: list[tuple[Candidate, Path, probe.PostcheckResult, str | None]] = []
     try:
         if chosen:
             await step(item_id, "info", "Файл выбран вручную", Candidate(**chosen))
@@ -254,7 +268,10 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                 await step(item_id, "warn", "Файл, который вы слушали, отложен: возможно, это цензурная версия", heard)
             if heard and meta and not pick_only and automatic([heard]) and (not guard or trusted_original(heard, mcfg)):
                 await step(item_id, "info", "Сначала файл, который вы слушали", heard)
-                ok, last_reason = await try_candidates(item_id, user_id, q, meta, [heard], stage, force, match_query=pq)
+                ok, last_reason = await try_candidates(
+                    item_id, user_id, q, meta, [heard], stage, force, match_query=pq,
+                    preview=preview, verify_strict=verify_strict,
+                )
                 if ok:
                     return
             for p in providers:
@@ -277,31 +294,57 @@ async def _handle_download_item(job: Job, prepared: Path | None) -> None:
                         await step(item_id, "warn", f"Отложено как возможно цензурное: {files_word(len(doubtful))} из {p.name}")
                     if not tries:
                         continue
-                ok, reason = await try_candidates(item_id, user_id, q, meta, tries, stage, force, match_query=pq)
+                ok, reason = await try_candidates(
+                    item_id, user_id, q, meta, tries, stage, force, match_query=pq,
+                    preview=preview, verify_strict=verify_strict,
+                    collect_into=pool if want_consensus else None, collect_cap=3,
+                )
                 if ok:
                     return
                 last_reason = reason or last_reason
-            if guard:
+                if want_consensus and len(pool) >= 3:
+                    break
+            if guard and len(pool) < 3:
                 if reups := await search_reuploads(pq, item_id, source_states, searched=providers):
                     shown = all_cands[:MAX_SHOWN - min(MAX_SHOWN_REUPLOADS, len(reups))] + reups[:MAX_SHOWN_REUPLOADS]
                     all_cands.extend(reups)
                     await update_item(item_id, candidates_json=[c.model_dump(mode="json") for c in shown])
                     await step(item_id, "info", f"Перезаливы без цензуры: {files_word(len(reups))}")
-                    ok, reason = await try_candidates(item_id, user_id, q, meta, automatic(reups)[:MAX_TRIES_PER_PROVIDER],
-                                                      stage, force, match_query=pq)
+                    ok, reason = await try_candidates(
+                        item_id, user_id, q, meta, automatic(reups)[:MAX_TRIES_PER_PROVIDER],
+                        stage, force, match_query=pq, preview=preview, verify_strict=verify_strict,
+                        collect_into=pool if want_consensus else None, collect_cap=3,
+                    )
                     if ok:
                         return
                     last_reason = reason or last_reason
-                if held:
+                if held and len(pool) < 3:
                     await step(item_id, "warn", "Ничего надёжного не нашлось — беру отложенные файлы")
-                    ok, reason = await try_candidates(item_id, user_id, q, meta, held, stage, force,
-                                                      warning=MAYBE_CENSORED, match_query=pq)
+                    held_consensus = want_consensus or (len({c.provider for c in held}) >= 2 and acoustic.available())
+                    ok, reason = await try_candidates(
+                        item_id, user_id, q, meta, held, stage, force,
+                        warning=MAYBE_CENSORED, match_query=pq, preview=preview, verify_strict=verify_strict,
+                        collect_into=pool if held_consensus else None, collect_cap=3,
+                    )
                     if ok:
                         return
                     last_reason = reason or last_reason
+            if pool:
+                picked, reason = await _pick_from_pool(
+                    item_id, user_id, q, meta, pool, force,
+                    preview=preview, guard=guard, verify_strict=verify_strict,
+                )
+                if picked:
+                    return
+                last_reason = reason or last_reason
     finally:
         cleanup_dir(stage)
 
+    if verify_strict:
+        await update_item(item_id, status="cancelled", error=None)
+        await step(item_id, "info", "Подтверждённой записи не нашлось — трек остаётся без файла"
+                   + (f" ({last_reason})" if last_reason else ""))
+        return
     if upgrade.of_meta(meta):  # nothing better than the file there is: it stays, and nobody is asked anything
         await upgrade.mark(meta, state="none", note=last_reason or "в источниках ничего не нашлось")
         await update_item(item_id, status="cancelled", error=None)
@@ -382,16 +425,68 @@ async def search_reuploads(q: TrackQuery, item_id: int, states: dict[str, Source
     return rank_candidates(q, [c for cands, _ in found for c in cands if trusted_original(c, cfg)], cfg)
 
 
+async def _pick_from_pool(
+    item_id: int,
+    user_id: int,
+    q: TrackQuery,
+    meta: dict[str, object],
+    pool: list[tuple[Candidate, Path, probe.PostcheckResult, str | None]],
+    force: bool,
+    *,
+    preview: verify.PreviewRef | None,
+    guard: bool,
+    verify_strict: bool,
+) -> tuple[bool, str]:
+    """Choose the winning recording from a multi-source candidate pool via acoustic consensus & censor-gap checks."""
+    mcfg = get_settings().cfg.matching
+    samples = [
+        verify.CandidateSample(
+            key=str(idx),
+            path=path,
+            bitrate_kbps=check.info.bitrate_kbps if check.info else cand.bitrate_kbps,
+            codec=check.info.codec if check.info else None,
+            duration_s=check.info.duration_s if check.info else cand.duration_s,
+            meta_score=cand.score,
+            trusted_uncensored=trusted_original(cand, mcfg),
+            blown_from_kbps=check.blown_from_kbps,
+        )
+        for idx, (cand, path, check, _warn) in enumerate(pool)
+    ]
+    results = await verify.analyze_candidates(samples, preview=preview, guard_uncensored=guard)
+    winner = next((r for r in results if r.recommended), None)
+    if winner is None:
+        return False, "Ни одна из скачанных записей не совпала с эталоном каталога"
+    if verify_strict and winner.matches_preview is not True and winner.cluster_size < 2:
+        return False, "Недостаточно совпадений между источниками для автоматического принятия"
+
+    win_idx = int(winner.key)
+    cand, path, check, warning = pool[win_idx]
+    # If two copies of one recording differed by muted censor cuts and our winner had none, drop MAYBE_CENSORED.
+    if warning == MAYBE_CENSORED and winner.censored_gaps == 0 and any(
+        r.cluster == winner.cluster and r.censored_gaps > 0 for r in results
+    ):
+        warning = None
+    note = f"; {winner.note}" if winner.note else ""
+    await step(item_id, "ok", f"Выбран после сравнения {len(pool)} записей{note}", cand)
+    await import_downloaded(item_id, user_id, q, meta, cand, path, check, force, warning=warning)
+    return True, ""
+
+
 async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[str, Any], cands: list[Candidate],
                          stage: Path, force: bool, *, warning: str | None = None,
-                         prepared: Path | None = None, match_query: TrackQuery | None = None) -> tuple[bool, str]:
+                         prepared: Path | None = None, match_query: TrackQuery | None = None,
+                         preview: verify.PreviewRef | None = None, verify_strict: bool = False,
+                         collect_into: list[tuple[Candidate, Path, probe.PostcheckResult, str | None]] | None = None,
+                         collect_cap: int = 3) -> tuple[bool, str]:
     """Download candidates one by one until one passes the post-download check and is imported. `warning` goes
-    to the imported track's warnings."""
+    to the imported track's warnings. When `collect_into` is given, verified files are collected into the pool
+    for cross-source acoustic consensus and censor-gap comparison instead of importing the first file immediately."""
     pcfg = get_settings().cfg
     last_reason = ""
     # a file that says more than it sounds like (made of a poorer one) waits: another may be the real thing
     spare: tuple[Candidate, Path, Any] | None = None
     upgrade_of = upgrade.of_meta(meta)
+    collected_here = 0
     for cand in cands:
         provider = svc.providers.get(cand.provider)
         await update_item(item_id, status="tagging" if prepared else "downloading", provider=cand.provider,
@@ -461,6 +556,19 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
                 path.unlink(missing_ok=True)
                 await step(item_id, "warn", last_reason, cand)
                 continue
+        psim: float | None = None
+        if preview is not None and not upgrade_of:
+            psim = await verify.preview_likeness(path, preview)
+            if psim is not None and psim < verify.PREVIEW_WRONG:
+                last_reason = f"Запись не совпадает с превью каталога ({round(psim * 100)}%)"
+                path.unlink(missing_ok=True)
+                await step(item_id, "warn", last_reason, cand)
+                continue
+            if verify_strict and psim is not None and psim < verify.PREVIEW_MATCH and collect_into is None:
+                last_reason = f"Недостаточное сходство с каталогом ({round(psim * 100)}%)"
+                path.unlink(missing_ok=True)
+                await step(item_id, "warn", last_reason, cand)
+                continue
         if check.blown_from_kbps and upgrade_of and not meta.get("identify"):  # made of a poorer file: no better than what there is
             last_reason = f"{cand.provider}: по звуку около {check.blown_from_kbps} кбит/с"
             path.unlink(missing_ok=True)
@@ -469,7 +577,7 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
         # (a file fetched to tell what a track is — `identify` — is weighed as any other, below: it is there to be
         # compared by the sound, and is counted for what it sounds like, not for what it says. It is never put aside
         # to be brought in as a download of its own: that made a second track of the song)
-        if check.blown_from_kbps and not upgrade_of:
+        if check.blown_from_kbps and not upgrade_of and collect_into is None:
             said = check.info.bitrate_kbps if check.info else cand.bitrate_kbps
             await step(item_id, "warn", f"Отложен: заявлено {said} кбит/с, а по звуку около {check.blown_from_kbps}", cand)
             if spare is None:
@@ -490,10 +598,25 @@ async def try_candidates(item_id: int, user_id: int, q: TrackQuery, meta: dict[s
             if done == "replaced":
                 await after_import(user_id, linked=False)
             return True, ""
+        if collect_into is not None:
+            # Keep a unique staging copy per pooled candidate so later fetches don't overwrite the same filename.
+            pooled = stage / f"pool_{len(collect_into)}_{path.name}"
+            if pooled != path:
+                await asyncio.to_thread(path.rename, pooled)
+                path = pooled
+            collect_into.append((cand, path, check, warning))
+            collected_here += 1
+            extra = f", каталог {round(psim * 100)}%" if psim is not None else ""
+            await step(item_id, "info", f"Добавлен в сравнение (#{len(collect_into)}{extra})", cand)
+            # At most 1 candidate per provider pass so we compare across different providers when possible.
+            if len(collect_into) >= collect_cap or collected_here >= 1:
+                return False, last_reason
+            continue
         if spare is not None:
             spare[1].unlink(missing_ok=True)
         bitrate = f", {cand.bitrate_kbps} кбит/с" if cand.bitrate_kbps else ""
-        await step(item_id, "ok", f"Выбран: совпадение {cand.score:.2f}{bitrate}; проверка после скачивания пройдена", cand)
+        ref_note = f", каталог {round(psim * 100)}%" if psim is not None else ""
+        await step(item_id, "ok", f"Выбран: совпадение {cand.score:.2f}{bitrate}{ref_note}; проверка после скачивания пройдена", cand)
         await import_downloaded(item_id, user_id, q, meta, cand, path, check, force, warning=warning)
         return True, ""
     if spare is not None and not upgrade_of:

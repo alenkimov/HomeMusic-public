@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api, isAbort, withQuery } from '../api/client';
-import type { Candidate, FileComparisonOut, PickOut, SourceStatus } from '../api/types';
+import type { AnalyzedCandidateOut, Candidate, FileAnalyzeOut, FileComparisonOut, PickOut, SourceStatus } from '../api/types';
 import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
 import { closeFindFile, filePickerTarget, openFindFile, useFindFile, type FileSought } from '../lib/findFile';
@@ -223,6 +223,8 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   });
   const statuses = [...asked.sources, ...asked.reuploads];
   const [prepared, setPrepared] = useState<Record<string, PickOut>>({});
+  const [analysis, setAnalysis] = useState<FileAnalyzeOut | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
   const [extra, setExtra] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [comparisonRef, setComparisonRef] = useState<string | null>(null);
@@ -340,6 +342,44 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
     return result;
   }
 
+  async function analyzeTop() {
+    if (analyzing || saving) return;
+    // Pick up to 5 diverse candidates (spread across providers + reuploads) for consensus comparison.
+    const allCands = [...rows.values()].filter((r) => r.ref !== CURRENT && !r.ref.startsWith('upload:'));
+    const chosenRefs: string[] = [];
+    const seenProviders = new Set<string>();
+    for (const r of allCands) {
+      if (chosenRefs.length >= 5) break;
+      const prov = r.source ?? '';
+      if (!seenProviders.has(prov)) {
+        seenProviders.add(prov);
+        chosenRefs.push(r.ref);
+      }
+    }
+    for (const r of allCands) {
+      if (chosenRefs.length >= 5) break;
+      if (!chosenRefs.includes(r.ref)) chosenRefs.push(r.ref);
+    }
+    if (!chosenRefs.length) return;
+    setAnalyzing(true);
+    try {
+      const res = await attempt(() => api.fileAnalyze(id, chosenRefs));
+      if (!res) return;
+      setAnalysis(res);
+      setPrepared((prev) => {
+        const next = { ...prev };
+        for (const item of Object.values(res.items)) next[item.ref] = item.prepared;
+        return next;
+      });
+      if (res.recommended_ref && !selected) {
+        setSelected(res.recommended_ref);
+        if (current) setComparisonRef(CURRENT);
+      }
+    } finally {
+      setAnalyzing(false);
+    }
+  }
+
   async function download(row: FileRow, play = false) {
     const intent = ++latestAction.current;
     try {
@@ -446,6 +486,9 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
     ? '1.75rem minmax(0,1fr) minmax(7rem,.5fr) 3rem 8rem'
     : '1rem minmax(0,1fr) auto' };
   const searching = sources.loading || reuploads.loading;
+  const analyzableCount = [...rows.values()].filter((r) => r.ref !== CURRENT && !r.ref.startsWith('upload:')).length;
+  const clusterHasCensored = (cluster: string) =>
+    analysis != null && Object.values(analysis.items).some((it) => it.cluster === cluster && it.censored_gaps > 0);
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-labelledby={headingId}>
@@ -465,6 +508,13 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
           <div className="flex flex-wrap items-center gap-1 border-b border-line px-3 py-1">
             {statuses.length > 0 && <SourceStatuses sources={statuses} label="Источники поиска файла" />}
             <span className="flex-1" />
+            {analyzableCount > 0 && (
+              <Button variant="secondary" small icon="sparkle" busy={analyzing} disabled={pending.length > 0 || saving}
+                title="Скачать до 5 лучших вариантов, сравнить их с эталоном каталога и между собой"
+                onClick={() => void analyzeTop()}>
+                {analysis ? 'Проверить ещё раз' : 'Проверить варианты'}
+              </Button>
+            )}
             <Button variant="ghost" small icon="link" aria-expanded={showLink} onClick={() => setShowLink(!showLink)}>Скачать по ссылке</Button>
             <Button variant="ghost" small icon="upload" disabled={pending.length > 0} onClick={() => input.current?.click()}>Загрузить файл</Button>
             <input ref={input} type="file" accept="audio/*,.flac,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.aiff,.aif" hidden
@@ -483,6 +533,21 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
           )}
 
           {!mine.data && mine.error && <p role="alert" className="px-4 py-4 text-sm text-danger">{mine.error}</p>}
+          {analysis && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-accent/5 px-4 py-2 text-xs">
+              <span className="text-muted">
+                {analysis.recommended_ref
+                  ? <>Проверено вариантов: {Object.keys(analysis.items).length}. <strong className="text-fg">Хаб рекомендует лучший вариант</strong>{analysis.items[analysis.recommended_ref]?.note ? ` (${analysis.items[analysis.recommended_ref].note})` : ''}.</>
+                  : <>Проверено вариантов: {Object.keys(analysis.items).length}. Ни один не совпал с эталоном каталога — проверьте на слух.</>}
+              </span>
+              {analysis.recommended_ref && selected !== analysis.recommended_ref && rows.has(analysis.recommended_ref) && (
+                <Button variant="secondary" small onClick={() => {
+                  const rec = rows.get(analysis.recommended_ref!);
+                  if (rec) choose(rec);
+                }}>Выбрать рекомендацию</Button>
+              )}
+            </div>
+          )}
           {desktop && !!rows.size && (
             <div aria-hidden="true" className="grid items-center gap-3 border-b border-line px-4 py-2 text-xs text-dim" style={grid}>
               <span className="text-center">#</span><span>Название</span><span>Файл</span><span className="text-right">Время</span>
@@ -518,6 +583,9 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
                         <TrackTitle title={row.title} track={row.ref === CURRENT ? track : row} />
                       </div>
                       <div className="truncate text-[13px] text-muted">{row.artist}</div>
+                      {analysis?.items[row.ref] && (
+                        <CandidateAnalysisBadges info={analysis.items[row.ref]} peerCensored={clusterHasCensored(analysis.items[row.ref].cluster)} />
+                      )}
                       {!desktop && <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
                         <FileCell row={row} />{row.duration_s ? <span>{fmtDuration(row.duration_s)}</span> : null}
                       </div>}
@@ -591,4 +659,35 @@ function FileCell({ row }: { row: FileRow }) {
   return row.source === 'upload'
     ? <span className="inline-flex flex-wrap items-center gap-x-1.5"><ServiceBadge service="upload" label="Свой файл" />{fileWords(row, true)}</span>
     : <FileInfo info={row} />;
+}
+
+function CandidateAnalysisBadges({ info, peerCensored }: { info: AnalyzedCandidateOut; peerCensored: boolean }) {
+  const pill = 'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium';
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1">
+      {info.recommended && (
+        <span className={cx(pill, 'bg-accent/15 text-accent')}>
+          <Icon name="sparkle" size={11} />Выбор Хаба
+        </span>
+      )}
+      {info.cluster_size >= 2 && (
+        <span className={cx(pill, 'bg-fg/10 text-muted')}>
+          Группа {info.cluster} · {info.cluster_size}
+        </span>
+      )}
+      {info.preview_sim != null && (
+        <span className={cx(
+          pill,
+          info.matches_preview ? 'bg-accent/10 text-accent' : info.preview_sim >= 0.72 ? 'bg-warn/15 text-warn' : 'bg-danger/15 text-danger',
+        )}>
+          {info.matches_preview ? `Каталог ${Math.round(info.preview_sim * 100)}%` : info.preview_sim >= 0.72 ? `Похожа (${Math.round(info.preview_sim * 100)}%)` : `Не та запись (${Math.round(info.preview_sim * 100)}%)`}
+        </span>
+      )}
+      {info.censored_gaps > 0 ? (
+        <span className={cx(pill, 'bg-danger/15 text-danger')}>Вырезано: {info.censored_gaps}</span>
+      ) : peerCensored && info.cluster_size >= 2 ? (
+        <span className={cx(pill, 'bg-accent/10 text-accent')}>Без вырезок</span>
+      ) : null}
+    </div>
+  );
 }
