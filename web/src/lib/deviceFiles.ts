@@ -220,13 +220,16 @@ export function clearKeptImages() {
   notifyImages();
 }
 
-function ensureKeptImage(src: string) {
+export function ensureKeptImage(src: string) {
   if (!filesSupported()) return;
   if (images.has(src)) return;
   const alias = coverAliases.get(src);
   if (alias && images.has(alias)) {
-    standIns.set(src, images.get(alias) as string);
-    notifyImages();
+    const local = images.get(alias) as string;
+    if (standIns.get(src) !== local) {
+      standIns.set(src, local);
+      notifyImages();
+    }
     return;
   }
   const key = missingCovers.has(src) ? alias : src;
@@ -255,9 +258,12 @@ export function useKeptImage(src: string | null | undefined): string | null | un
     return () => void imageSubs.delete(cb);
   }, () => imagesVersion, () => 0);
   useEffect(() => {
-    if (!src) return;
-    if (!images.has(src) && (online ? !missingCovers.has(src) : !standIns.has(src))) ensureKeptImage(src);
+    if (!src || images.has(src) || standIns.has(src)) return;
+    if (!missingCovers.has(src) || coverAliases.has(src)) ensureKeptImage(src);
   }, [src, online, ver]);
   if (!src) return src;
   return images.get(src) ?? (online ? undefined : standIns.get(src)) ?? src;
 }
+
+/** Test-only helper to inspect image store version. */
+export const _keptImagesVersion = () => imagesVersion;

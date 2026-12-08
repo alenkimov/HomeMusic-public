@@ -29,10 +29,18 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
         <div className="text-base font-semibold">Что-то сломалось</div>
         <pre className="max-w-full overflow-auto whitespace-pre-wrap break-words text-xs opacity-60">{error.message || String(error)}</pre>
         <div className="flex gap-3">
-          <button type="button" className="rounded-full bg-white/10 px-4 py-2 text-sm" onClick={() => this.setState({ error: null })}>
+          <button
+            type="button"
+            className="cursor-pointer rounded-full bg-white/10 px-4 py-2 text-sm transition hover:bg-white/15 active:scale-95 active:bg-white/25"
+            onClick={() => this.setState({ error: null })}
+          >
             Попробовать снова
           </button>
-          <button type="button" className="rounded-full bg-white/10 px-4 py-2 text-sm" onClick={() => window.location.reload()}>
+          <button
+            type="button"
+            className="cursor-pointer rounded-full bg-white/10 px-4 py-2 text-sm transition hover:bg-white/15 active:scale-95 active:bg-white/25"
+            onClick={() => window.location.reload()}
+          >
             Перезагрузить
           </button>
         </div>

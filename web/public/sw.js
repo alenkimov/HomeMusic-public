@@ -14,11 +14,19 @@ let opened = null;
 const SHELL = `hm-shell-${BUILD_ID}`;
 const ASSETS = 'hm-assets-v1'; // hashed file names: safe to keep across builds
 const API = 'hm-api-v1'; // the last answer of the Hub to what a page reads: shown when the Hub cannot be reached
+const COVERS = 'hm-covers-v1'; // bounded hot cache for playlist/home/track covers (iOS PWA drops private HTTP image cache)
 /* A network that is there but does not carry (a VPN that does not connect, a train): what a page lists is shown as it
    was last answered after this long, the network's answer still taken when it comes. */
 const SLOW_NETWORK_MS = 3000;
-/* The answers of the Hub kept, at the most: the newest (a copy is put anew each time it is read). */
+/* Caps keep iOS WebKit Cache Storage fast and well below the thousands-of-entries threshold that triggers Internal error. */
 const API_MAX = 400;
+const COVERS_MAX = 1000;
+const isCoverPath = (p) =>
+  p === '/api/covers'
+  || /\/cover(\/|$)/.test(p)
+  || /^\/api\/library\/covers\/\d+\/image$/.test(p)
+  || /^\/api\/artists\/\d+\/(photo|banner)$/.test(p)
+  || /^\/api\/catalog\/artist\/[^/]+\/(photo|banner)$/.test(p);
 /* What a page reads to draw the library: kept as last answered, for when there is no network. */
 const KEPT = ['/api/auth/me', '/api/playlists', '/api/nd/', '/api/for-you', '/api/tags', '/api/starred', '/api/stats/counts',
   '/api/lyrics', '/api/mixes/today', '/api/plays/history', '/api/library/version-labels'];
@@ -94,7 +102,10 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname === '/api/listen/stream') return; // audio streams go straight to network; local copies use OPFS
   if (url.pathname.startsWith('/api/')) {
     housekeeping(event);
-    if (url.pathname === '/api/covers' || /\/cover(\/|$)/.test(url.pathname)) return;
+    if (isCoverPath(url.pathname)) {
+      event.respondWith(cover(event, req, url));
+      return;
+    }
     if (KEPT.some((x) => url.pathname.startsWith(x)) && !NOT_KEPT.some((x) => url.pathname.startsWith(x)))
       networkFirst(event, API, req.url, (res) => (res.headers.get('content-type') || '').includes('json'), SLOW_NETWORK_MS);
     return;
@@ -114,20 +125,59 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+async function trimCache(cacheName, max) {
+  const cache = await safeOpen(cacheName);
+  if (!cache) return;
+  try {
+    const keys = await cache.keys();
+    for (const req of keys.slice(0, Math.max(0, keys.length - max))) await cache.delete(req);
+  } catch (e) {
+    /* ignore broken storage */
+  }
+}
+
 /* Clean up retired Cache Storage buckets (hm-img-v1, hm-audio-v1, hm-heard-v1, hm-wave-audio-v1, old shells)
-   and trim hm-api-v1 once per worker waking, after startup settles. */
+   and trim hm-api-v1 and hm-covers-v1 once per worker waking, after startup settles. */
 let housekept = false;
 function housekeeping(event) {
   if (housekept) return;
   housekept = true;
   event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(async () => {
-    const used = new Set([SHELL, ASSETS, API]);
+    const used = new Set([SHELL, ASSETS, API, COVERS]);
     for (const key of await caches.keys()) if (!used.has(key)) await caches.delete(key);
-    const api = await safeOpen(API);
-    if (!api) return;
-    const keys = await api.keys();
-    for (const req of keys.slice(0, Math.max(0, keys.length - API_MAX))) await api.delete(req);
+    await trimCache(API, API_MAX);
+    await trimCache(COVERS, COVERS_MAX);
   }).catch(() => {}));
+}
+
+let coverWrites = 0;
+function storeCover(event, key, res) {
+  if (!res.ok || !(res.headers.get('content-type') || '').startsWith('image/')) return;
+  const copy = res.clone();
+  const work = safeOpen(COVERS).then(async (cache) => {
+    if (!cache) return;
+    await cache.put(key, copy);
+    if (++coverWrites % 100 === 0) await trimCache(COVERS, COVERS_MAX);
+  }).catch(() => {});
+  event.waitUntil(work);
+}
+
+/* Hot cover cache: versioned (?v=...) and /api/covers URLs are immutable -> cache-first (0 network trips on tab switch);
+   unversioned URLs (e.g. artist photos) serve cache immediately and refresh in the background. */
+async function cover(event, req, url) {
+  const key = req.url;
+  const hit = await safeMatch(COVERS, key);
+  const immutable = url.pathname === '/api/covers' || url.searchParams.has('v');
+  if (hit && immutable) return hit;
+  const net = fetch(req).then((res) => {
+    storeCover(event, key, res);
+    return res;
+  });
+  if (hit) {
+    event.waitUntil(net.catch(() => {}));
+    return hit;
+  }
+  return net;
 }
 
 async function shell(req) {
@@ -234,7 +284,7 @@ function networkFirst(event, cacheName, key, keep, waitMs = Infinity) {
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'hm-build' && event.ports[0]) event.ports[0].postMessage(BUILD_ID);
   if (event.data && event.data.type === 'hm-opened' && event.ports[0]) event.ports[0].postMessage(opened);
-  if (event.data && event.data.type === 'hm-forget') event.waitUntil(caches.delete(API).catch(() => {}));
+  if (event.data && event.data.type === 'hm-forget') event.waitUntil(Promise.all([caches.delete(API), caches.delete(COVERS)]).catch(() => {}));
 });
 
 // --- Web Share Target ------------------------------------------------------------------------------

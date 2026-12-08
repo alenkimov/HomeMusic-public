@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFile, resetHandles } from '../lib/deviceFiles';
+import {
+  _keptImagesVersion,
+  clearKeptImages,
+  ensureKeptImage,
+  holdImage,
+  readFile,
+  registerCoverAlias,
+  resetHandles,
+} from '../lib/deviceFiles';
 
 describe('deviceFiles OPFS handle recovery', () => {
   const originalStorage = navigator.storage;
@@ -58,5 +66,31 @@ describe('deviceFiles OPFS handle recovery', () => {
     expect(await readFile('audio', 'lib:missing')).toBeNull();
     expect(await readFile('audio', 'lib:still-missing')).toBeNull();
     expect(getDirectory).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not loop notifying subscribers when ensureKeptImage resolves an aliased cover already in standIns', () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:cover/small');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    Object.defineProperty(navigator, 'storage', { value: { getDirectory: vi.fn() }, configurable: true });
+    vi.stubGlobal('Worker', class {});
+    clearKeptImages();
+
+    const small = '/api/library/albums/1/cover?v=1&size=300';
+    const large = '/api/library/albums/1/cover?v=1';
+    holdImage(small, new Blob(['img'], { type: 'image/jpeg' }));
+    registerCoverAlias(large, small);
+
+    const before = _keptImagesVersion();
+    ensureKeptImage(large);
+    const afterFirst = _keptImagesVersion();
+    expect(afterFirst).toBe(before + 1);
+
+    // Calling again (e.g. re-render in Player while online) must be a no-op, never causing React error #185.
+    ensureKeptImage(large);
+    ensureKeptImage(large);
+    expect(_keptImagesVersion()).toBe(afterFirst);
+
+    clearKeptImages();
+    vi.unstubAllGlobals();
   });
 });

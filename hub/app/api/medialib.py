@@ -320,7 +320,8 @@ async def liked_artist(artist_id: int, summary: bool = False, user: User = Depen
 
 
 @router.get("/cover/{cover_id}", response_class=Response)
-async def cover(cover_id: str, size: int | None = Query(None, ge=32, le=1500), user: User = Depends(current_user)):
+async def cover(cover_id: str, size: int | None = Query(None, ge=32, le=1500), v: str | None = None,
+                user: User = Depends(current_user)):
     """A Navidrome cover (getCoverArt), so the page needs no Navidrome credentials."""
     nd = user_navidrome(user)
     try:
@@ -333,4 +334,5 @@ async def cover(cover_id: str, size: int | None = Query(None, ge=32, le=1500), u
     kind = r.headers.get("content-type", "")
     if r.status_code != 200 or not kind.startswith("image/"):
         raise HTTPException(404, "Нет обложки")
-    return Response(r.content, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
+    cache_control = "private, max-age=31536000, immutable" if v else "private, max-age=86400"
+    return Response(r.content, media_type=kind, headers={"Cache-Control": cache_control})

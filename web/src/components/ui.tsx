@@ -344,7 +344,7 @@ export function Cover({
       alt={alt}
       loading="lazy"
       decoding="async"
-      referrerPolicy="no-referrer"
+      referrerPolicy={src.startsWith('http') ? 'no-referrer' : undefined}
       onError={() => setFailedAt({ src, epoch })}
       className={cx('shrink-0 bg-raised object-cover', shape, className)}
       style={style}

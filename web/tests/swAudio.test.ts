@@ -148,7 +148,7 @@ describe('service worker', () => {
       },
       caches: {
         open: async () => ({ match: async () => undefined, put: async () => {}, keys: async () => [], delete: async () => true }),
-        keys: async () => ['hm-shell-__BUILD_ID__', 'hm-assets-v1', 'hm-api-v1', 'hm-audio-v1', 'hm-heard-v1', 'hm-wave-audio-v1', 'hm-img-v1'],
+        keys: async () => ['hm-shell-__BUILD_ID__', 'hm-assets-v1', 'hm-api-v1', 'hm-covers-v1', 'hm-audio-v1', 'hm-heard-v1', 'hm-wave-audio-v1', 'hm-img-v1'],
         delete: async (name: string) => { deleted.push(name); return true; },
       },
       fetch: async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
@@ -164,5 +164,63 @@ describe('service worker', () => {
     scheduled[0]();
     await Promise.all(waits);
     expect(deleted).toEqual(['hm-audio-v1', 'hm-heard-v1', 'hm-wave-audio-v1', 'hm-img-v1']);
+  });
+
+  it('caches versioned playlist and navidrome covers in hm-covers-v1 and serves them cache-first', async () => {
+    let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
+    const stored = new Map<string, Response>();
+    let networkCalls = 0;
+    runInNewContext(worker, {
+      Request,
+      Response,
+      Headers,
+      URL,
+      setTimeout: (fn: () => void) => { fn(); return 1; },
+      clearTimeout: () => {},
+      self: {
+        location: { origin },
+        addEventListener(name: string, callback: typeof onFetch) {
+          if (name === 'fetch') onFetch = callback;
+        },
+      },
+      caches: {
+        open: async () => ({
+          match: async (k: string) => stored.get(k)?.clone(),
+          put: async (k: string, v: Response) => { stored.set(k, v); },
+          keys: async () => [...stored.keys()],
+          delete: async (k: string) => stored.delete(k),
+        }),
+        keys: async () => ['hm-covers-v1'],
+        delete: async () => true,
+      },
+      fetch: async () => {
+        networkCalls += 1;
+        return new Response('jpeg-bytes', { status: 200, headers: { 'content-type': 'image/jpeg' } });
+      },
+    });
+
+    const ask = async (path: string) => {
+      let response: Promise<Response> | undefined;
+      const waits: Promise<unknown>[] = [];
+      onFetch?.({
+        request: new Request(`${origin}${path}`),
+        respondWith: (p) => { response = p; },
+        waitUntil: (p) => { waits.push(p); },
+      });
+      const res = await response;
+      await Promise.all(waits);
+      return res;
+    };
+
+    const url = '/api/playlists/11/cover?v=95089bcbe30b&size=160';
+    const first = await ask(url);
+    expect(first?.status).toBe(200);
+    expect(await first?.text()).toBe('jpeg-bytes');
+    expect(networkCalls).toBe(1);
+
+    const second = await ask(url);
+    expect(second?.status).toBe(200);
+    expect(await second?.text()).toBe('jpeg-bytes');
+    expect(networkCalls).toBe(1); // served from hm-covers-v1 without hitting the Hub
   });
 });
