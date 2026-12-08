@@ -39,6 +39,25 @@ const UNREACHABLE = new Set([502, 503, 504]);
 const fromGateway = (res) => UNREACHABLE.has(res.status) && !res.headers.has('x-homemusic-hub');
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
+/* Cache Storage on iOS WebKit can enter a broken state (`TypeError: Internal error`) after heavy storage pressure.
+   Every cache access goes through these guards so audio streaming and API requests still fall back to live network. */
+async function safeOpen(name) {
+  try {
+    return await caches.open(name);
+  } catch (e) {
+    return null;
+  }
+}
+
+async function safeMatch(cacheName, key) {
+  try {
+    const cache = await caches.open(cacheName);
+    return (await cache.match(key)) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
 // Same layout as src/lib/shareStore.ts
 const SHARE_DB = 'homemusic-share';
 const SHARE_STORE = 'shares';
@@ -137,9 +156,15 @@ async function shell(req) {
     opened = { woke: WOKE, asked, open: asked, found: Date.now(), hit: true };
     return new Response(SHELL_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } });
   }
-  const cache = await caches.open(SHELL);
-  const open = Date.now();
-  const hit = await cache.match('/');
+  let hit = null;
+  let open = Date.now();
+  try {
+    const cache = await caches.open(SHELL);
+    open = Date.now();
+    hit = await cache.match('/');
+  } catch (e) {
+    hit = null;
+  }
   opened = { woke: WOKE, asked, open, found: Date.now(), hit: !!hit };
   return hit || fetch(req);
 }
@@ -150,7 +175,7 @@ async function shell(req) {
    hangs. */
 async function asset(req) {
   const net = fetch(req);
-  const kept = () => caches.open(ASSETS).then((c) => c.match(req));
+  const kept = () => safeMatch(ASSETS, req);
   try {
     const res = await Promise.race([net, new Promise((resolve) => setTimeout(resolve, 2000, null))]);
     if (res && res.ok) return res;
@@ -163,11 +188,18 @@ async function asset(req) {
 }
 
 async function staleWhileRevalidate(req, cacheName) {
-  const cache = await caches.open(cacheName);
-  const hit = await cache.match(req);
+  const cache = await safeOpen(cacheName);
+  let hit = null;
+  if (cache) {
+    try {
+      hit = await cache.match(req);
+    } catch (e) {
+      hit = null;
+    }
+  }
   const net = fetch(req)
     .then((res) => {
-      if (res.ok) cache.put(req, res.clone());
+      if (res.ok && cache) cache.put(req, res.clone()).catch(() => {});
       return res;
     })
     .catch(() => hit);
@@ -184,17 +216,22 @@ async function audio(req, url) {
   const expectedAudio = url.searchParams.get('audio_ref');
   const valid = (res) => res && (!expectedAudio || res.headers.get('x-homemusic-audio-ref') === expectedAudio);
   const wave = url.searchParams.get('wave');
-  const reserved = wave ? await caches.match(url.href, { cacheName: WAVE_AUDIO }) : null;
+  const reserved = wave ? await safeMatch(WAVE_AUDIO, url.href) : null;
   // a track kept for offline the page plays from its file (`src/lib/deviceFiles.ts`), not by this address
   const kept = reserved;
   const heard = !valid(kept) && ref && url.searchParams.get('heard') === '1'
-    ? await (await caches.open(HEARD)).match(audioKey(ref)) : null;
+    ? await safeMatch(HEARD, audioKey(ref)) : null;
   const found = valid(kept) ? kept : valid(heard) ? heard : null;
   // a copy in a format the page says it cannot play (`cant`: Ogg Opus kept on an iPhone before the Hub served it
   // otherwise) is not played: the Hub's answer is, in a format it plays
   const hit = found && !cantPlay(found, url) ? found : null;
   if (!hit) return fetch(req);
-  const blob = await hit.blob();
+  let blob;
+  try {
+    blob = await hit.blob();
+  } catch (e) {
+    return fetch(req);
+  }
   const size = blob.size;
   const type = hit.headers.get('content-type') || 'audio/mpeg';
   const base = { 'content-type': type, 'accept-ranges': 'bytes', 'cache-control': 'no-store', 'x-homemusic-offline': '1' };
@@ -229,12 +266,22 @@ function marked(hit) {
    that cannot reach the Hub, or — given `waitMs` — is late (the answer still goes into the copy when it comes).
    Nothing kept: whatever the network gives. Used for the app shell and for what a page reads of the library. */
 function networkFirst(event, cacheName, key, keep, waitMs = Infinity) {
-  const cache = caches.open(cacheName);
-  const kept = () => cache.then((c) => c.match(key)).then((hit) => hit && marked(hit));
+  const cache = safeOpen(cacheName);
+  const kept = async () => {
+    try {
+      const c = await cache;
+      const hit = c ? await c.match(key) : null;
+      return hit ? marked(hit) : null;
+    } catch (e) {
+      return null;
+    }
+  };
   const net = fetch(event.request);
   // registered first: the copy is cloned before the page reads the body
   const stored = net.then(async (res) => {
-    if (res.ok && keep(res)) await (await cache).put(key, res.clone());
+    if (!res.ok || !keep(res)) return;
+    const c = await cache;
+    if (c) await c.put(key, res.clone());
   });
   event.waitUntil(stored.catch(() => {}));
   event.respondWith(

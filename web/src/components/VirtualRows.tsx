@@ -59,6 +59,9 @@ export function VirtualRows<T>({ items, rowKey, render, estimate = 56, rowHeight
   }, [average]);
 
   const [range, setRange] = useState<[number, number]>(() => [0, Math.min(items.length, 30)]);
+  const offsetsRef = useRef(offsets);
+  const overscanRef = useRef(overscan);
+  const placeRef = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
     const el = list.current;
@@ -66,31 +69,51 @@ export function VirtualRows<T>({ items, rowKey, render, estimate = 56, rowHeight
     const viewport = nested ? scrollContainer(el) : null;
     const place = () => {
       const screen = viewport?.clientHeight ?? window.innerHeight;
+      if (screen <= 0) return;
+      const curOffsets = offsetsRef.current;
+      const curOverscan = overscanRef.current;
       const viewportTop = viewport ? viewport.getBoundingClientRect().top + viewport.clientTop : 0;
-      const top = viewportTop - el.getBoundingClientRect().top - screen * overscan;
-      const bottom = top + screen * (1 + 2 * overscan);
-      const n = offsets.length - 1;
-      const start = Math.max(0, Math.min(n, firstAfter(offsets, top) - 1));
-      const end = Math.max(start, Math.min(n, firstAfter(offsets, bottom)));
+      const top = viewportTop - el.getBoundingClientRect().top - screen * curOverscan;
+      const bottom = top + screen * (1 + 2 * curOverscan);
+      const n = curOffsets.length - 1;
+      const start = Math.max(0, Math.min(n, firstAfter(curOffsets, top) - 1));
+      const end = Math.max(start, Math.min(n, firstAfter(curOffsets, bottom)));
       setRange((r) => (r[0] === start && r[1] === end ? r : [start, end]));
     };
+    placeRef.current = place;
     place();
     let frame = 0;
     const later = () => {
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); });
     };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') later();
+    };
     const scroller = viewport ?? window;
     scroller.addEventListener('scroll', later, { passive: true });
+    scroller.addEventListener('scrollend', later, { passive: true });
     window.addEventListener('resize', later);
+    window.addEventListener('pageshow', later);
+    document.addEventListener('visibilitychange', onVisible);
     const resize = viewport && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(later) : null;
     if (viewport) resize?.observe(viewport);
     return () => {
       cancelAnimationFrame(frame);
       resize?.disconnect();
       scroller.removeEventListener('scroll', later);
+      scroller.removeEventListener('scrollend', later);
       window.removeEventListener('resize', later);
+      window.removeEventListener('pageshow', later);
+      document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [nested, offsets, overscan]);
+  }, [nested]);
+
+  // Recompute visible slice when offsets/overscan change without detaching scroll listeners or cancelling rAF.
+  useLayoutEffect(() => {
+    offsetsRef.current = offsets;
+    overscanRef.current = overscan;
+    placeRef.current();
+  }, [offsets, overscan]);
 
   // each drawn row tells its height; a change of any is counted once a frame
   const observerRef = useRef<ResizeObserver | null>(null);

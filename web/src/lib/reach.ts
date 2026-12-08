@@ -27,7 +27,8 @@ const KEPT_HEADER = 'x-homemusic-kept';
 /** On every answer of the Hub itself (`hub/app/main.py`, `HubMark`). */
 const HUB_HEADER = 'x-homemusic-hub';
 
-let reachable = navigator.onLine;
+let reachable = typeof navigator === 'undefined' ? true : navigator.onLine;
+let reachEpoch = 0;
 const subs = new Set<(reachable: boolean) => void>();
 let pinging: Promise<void> | null = null;
 let retryTimer: number | undefined;
@@ -39,6 +40,7 @@ function set(next: boolean) {
   if (next === reachable) return;
   reachable = next;
   if (next) {
+    reachEpoch += 1;
     window.clearTimeout(retryTimer);
     retryTimer = undefined;
     retryDelay = RETRY_FIRST_MS;
@@ -155,12 +157,18 @@ export const onHubBack = (fn: () => void): (() => void) => onHubReach((r) => r &
 export const useHubReachable = (): boolean =>
   useSyncExternalStore((cb) => onHubReach(cb), hubReachable, () => true);
 
-window.addEventListener('offline', () => set(false));
-window.addEventListener('online', () => void ping());
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    window.clearTimeout(retryTimer);
-    retryTimer = undefined;
-  } else if (!reachable) void ping();
-});
-void ping();
+/** Increments each time the Hub transitions from unreachable to reachable (used to retry failed images). */
+export const useHubReachEpoch = (): number =>
+  useSyncExternalStore((cb) => onHubReach(cb), () => reachEpoch, () => 0);
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('offline', () => set(false));
+  window.addEventListener('online', () => void ping());
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      window.clearTimeout(retryTimer);
+      retryTimer = undefined;
+    } else if (!reachable) void ping();
+  });
+  void ping();
+}

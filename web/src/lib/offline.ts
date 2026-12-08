@@ -10,7 +10,7 @@ import { hubFetch, hubReachable, onHubBack } from './reach';
 import { translatePrefs, type LyricsOut, type LyricsTranslation } from './lyrics';
 import { startupFacts } from './startup';
 import { setDeviceLyrics } from './trackLyrics';
-import { filesSupported, holdImage, readFile, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
+import { clearKeptImages, filesSupported, holdImage, readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
 import { dropOldCache, moveFromCache } from './offlineCache';
 import { keptKey, tx, type KeptList, type KeptTrack } from './offlineDb';
 import { imageUrl } from './img';
@@ -47,7 +47,8 @@ import { imageUrl } from './img';
  * shows offline. The tracks kept before that are given theirs by the next `syncKept`. */
 
 const PARALLEL = 2;
-const CHECKED_AT_ONCE = 32; // kept tracks looked up in the cache together (`reconcile`)
+const CHECKED_AT_ONCE = 16; // kept tracks looked up in OPFS together (`reconcile`)
+const MAX_AUDIO_URLS = 24; // bounded LRU of live audio blob: URLs (avoid exhausting iOS WebKit memory/FDs)
 
 export const offlineSupported = (): boolean => typeof indexedDB !== 'undefined' && filesSupported() && 'serviceWorker' in navigator && window.isSecureContext;
 
@@ -57,11 +58,27 @@ const tracks = new Map<string, KeptTrack>();
 const audioUrls = new Map<string, string>(); // a kept track's key -> its file, as the player plays it (an object URL)
 const byRef = new Map<string, string>(); // a list's ref of a kept track -> its key: a row knows a track by its ref
 
+function putAudioUrl(key: string, url: string) {
+  const old = audioUrls.get(key);
+  if (old) {
+    audioUrls.delete(key);
+    if (old !== url) URL.revokeObjectURL(old);
+  }
+  audioUrls.set(key, url);
+  while (audioUrls.size > MAX_AUDIO_URLS) {
+    const oldest = audioUrls.entries().next().value as [string, string] | undefined;
+    if (!oldest) break;
+    audioUrls.delete(oldest[0]);
+    URL.revokeObjectURL(oldest[1]);
+  }
+}
+
 function hold(kept: KeptTrack) {
   const had = tracks.get(kept.ref);
   if (had && byRef.get(had.track.ref) === had.ref) byRef.delete(had.track.ref);
   tracks.set(kept.ref, kept);
   byRef.set(kept.track.ref, kept.ref);
+  registerCoverAlias(kept.track.cover_url, kept.track.cover_small_url);
   indexText(kept);
 }
 
@@ -241,16 +258,26 @@ async function reconcile() {
   const started = performance.now();
   const all = [...tracks.values()];
   const gone: KeptTrack[] = [];
+  let readErrors = 0;
   for (let i = 0; i < all.length; i += CHECKED_AT_ONCE) {
     const part = all.slice(i, i + CHECKED_AT_ONCE);
-    const files = await Promise.all(part.map((k) => readFile('audio', k.ref)));
+    const results = await Promise.all(part.map(async (k) => {
+      try {
+        return { ok: true as const, file: await readFile('audio', k.ref) };
+      } catch (e) {
+        console.debug('offline reconcile read failed', k.ref, e);
+        return { ok: false as const, file: null };
+      }
+    }));
     part.forEach((k, j) => {
-      const file = files[j];
+      const res = results[j];
+      if (!res.ok) {
+        readErrors += 1;
+        return;
+      }
       // a file cut short (the app closed as it was written) is no copy either
-      if (!file || file.size !== k.size) gone.push(k);
-      else if (!audioUrls.has(k.ref)) audioUrls.set(k.ref, URL.createObjectURL(file.slice(0, file.size, k.type || 'audio/mpeg')));
+      if (!res.file || res.file.size !== k.size) gone.push(k);
     });
-    await Promise.all(part.filter((k) => k.covered).map((k) => showCover(k)));
   }
   for (const kept of gone) {
     if (!wanted.has(kept.ref)) wanted.set(kept.ref, kept.track);
@@ -265,6 +292,7 @@ async function reconcile() {
   });
   startupFacts({
     offline_kept: tracks.size, offline_lost: gone.length, offline_checked_in: Math.round(performance.now() - started),
+    ...(readErrors ? { offline_read_errors: readErrors } : {}),
     ...(room?.usage != null ? { offline_usage_mb: Math.round(room.usage / 2 ** 20) } : {}),
     ...(room?.quota != null ? { offline_quota_mb: Math.round(room.quota / 2 ** 20) } : {}),
   });
@@ -275,23 +303,34 @@ async function reconcile() {
   }
 }
 
-/** The file a kept track plays from (an object URL), once the device has been read for it (`reconcile`); a track
- * not read yet: `openKept`. */
+/** The file a kept track plays from (an object URL), once opened on demand (`openKept`). */
 export const keptAudioUrl = (key: string): string | undefined => audioUrls.get(key);
 
-/** A kept track's file opened now: its URL, or null — the device has it no more (kept no more, fetched again). */
+/** A kept track's file opened now: its URL, or null — the device has it no more (kept no more, fetched again)
+ * or OPFS could not be read right now (track metadata preserved). */
 export async function openKept(key: string): Promise<string | null> {
   const had = audioUrls.get(key);
-  if (had) return had;
+  if (had) {
+    // refresh LRU order
+    audioUrls.delete(key);
+    audioUrls.set(key, had);
+    return had;
+  }
   const kept = tracks.get(key);
   if (!kept) return null;
-  const file = await readFile('audio', key);
+  let file: File | null;
+  try {
+    file = await readFile('audio', key);
+  } catch (e) {
+    console.warn('offline: kept file could not be read', key, e);
+    return null;
+  }
   if (!file || file.size !== kept.size) {
     await lose(key);
     return null;
   }
   const url = URL.createObjectURL(file.slice(0, file.size, kept.type || 'audio/mpeg'));
-  audioUrls.set(key, url);
+  putAudioUrl(key, url);
   return url;
 }
 
@@ -423,9 +462,7 @@ async function fetchOne(ref: string): Promise<void> {
   }
   const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: blob.size, at: Date.now(), type };
   await tx('tracks', 'readwrite', (s) => s.put(kept));
-  const old = audioUrls.get(ref);
-  if (old) URL.revokeObjectURL(old);
-  audioUrls.set(ref, URL.createObjectURL(blob.slice(0, blob.size, type)));
+  putAudioUrl(ref, URL.createObjectURL(blob.slice(0, blob.size, type)));
   hold(kept);
   stale.delete(ref);
   void keepCover(kept).catch((e: unknown) => console.info('offline: a kept track\'s cover was not kept', ref, e));
@@ -601,6 +638,7 @@ export async function clearOffline() {
   lists.clear();
   for (const url of audioUrls.values()) URL.revokeObjectURL(url);
   audioUrls.clear();
+  clearKeptImages();
   tracks.clear();
   byRef.clear();
   failed.clear();

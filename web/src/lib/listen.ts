@@ -233,7 +233,9 @@ function mediaFailed(a: HTMLAudioElement) {
   if (!a.getAttribute('src') || rt.resolving?.pending) return;
   const s = getListenState();
   const track = s.track;
-  if (a.src.startsWith('blob:') && track && keptPlays(track)) {
+  const code = a.error?.code;
+  if (a.src.startsWith('blob:') && track && keptPlays(track)
+    && (code === MediaError.MEDIA_ERR_DECODE || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)) {
     void dropKept(keptRef(track));
     if (hubReachable()) {
       setState({ local: false });
@@ -465,22 +467,27 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   });
   const { reserve, ref, url, info: deviceInfo } = source;
   a.muted = false;
+  const applySrc = (src: string) => {
+    a.src = src;
+    rt.srcSetAt = performance.now();
+    if (autoplay) playAudio(a); else a.load();
+  };
   if (!prepared && source.file) {
     const opening = resolution;
-    void openKept(source.file).then((local) => {
-      if (rt.resolving !== opening) return;
-      if (!local) setState({ local: false });
-      a.src = local ?? source.network;
-      rt.srcSetAt = performance.now();
-      if (autoplay) playAudio(a);
-      else a.load();
-    });
-  } else if (!prepared) {
-    a.src = url;
-    rt.srcSetAt = performance.now();
-    if (autoplay) playAudio(a);
-    else a.load();
-  }
+    // Bless the <audio> element synchronously inside the tap gesture on iOS before awaiting OPFS.
+    if (autoplay && !a.getAttribute('src')) a.load();
+    else if (!a.paused) hardPause(a);
+    void openKept(source.file)
+      .catch((e: unknown) => { console.warn('offline: failed to open kept audio', e); return null; })
+      .then((local) => {
+        if (rt.resolving !== opening) return;
+        if (!local) {
+          setState({ local: false });
+          if (!hubReachable()) return playbackFailed('Файл недоступен на устройстве');
+        }
+        applySrc(local ?? source.network);
+      });
+  } else if (!prepared) applySrc(url);
   const st = getListenState();
   updateMediaSession(track, {
     resume,

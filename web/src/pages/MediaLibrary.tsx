@@ -102,10 +102,11 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
   const setSort = onSort;
   const dated = useMemo(() => tracks.some((t) => t.added_at), [tracks]);
   const counts = usePlayCounts();
+  const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const rows = useMemo(() => {
     const list = found ? found.map((f) => ({ t: tracks[f.index], i: f.index, line: f.line })) : tracks.map((t, i) => ({ t, i, line: undefined as string | undefined }));
-    return byAdded(list, sort, counts);
-  }, [tracks, found, sort, counts]);
+    return byAdded(list, sort, sortCounts);
+  }, [tracks, found, sort, sortCounts]);
   const displayed = useMemo(() => rows.map(({ t }) => t), [rows]);
   const queue = useMemo(() => plays(found || sort ? rows.map((r) => r.t) : tracks), [rows, tracks, found, sort]);
   if (found && !rows.length) return <p className="px-4 py-10 text-center text-sm text-muted">Ничего не подходит — ни под поиск, ни под выбранные теги.</p>;

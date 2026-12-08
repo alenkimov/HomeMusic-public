@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react';
-import { hubReachable } from './reach';
+import { useEffect, useSyncExternalStore } from 'react';
+import { useHubReachable } from './reach';
 
 /** Files kept on the device: the site's own file system (OPFS, `navigator.storage.getDirectory()`), a folder for each
  * kind — the audio of the tracks kept for offline, their covers. Files, not a cache of answers: iOS's cache of a site
@@ -15,9 +15,17 @@ export const filesSupported = (): boolean =>
   typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory && typeof Worker !== 'undefined';
 
 const fileName = (key: string) => encodeURIComponent(key);
+const isNotFound = (e: unknown): boolean => e instanceof DOMException && e.name === 'NotFoundError';
 
 let root: Promise<FileSystemDirectoryHandle> | null = null;
 const folders = new Map<Folder, Promise<FileSystemDirectoryHandle>>();
+
+/** Drop cached OPFS directory handles (needed on iOS WebKit after `UnknownError: Connection is lost`). */
+export function resetHandles() {
+  root = null;
+  folders.clear();
+}
+
 function folder(name: Folder): Promise<FileSystemDirectoryHandle> {
   root ??= navigator.storage.getDirectory();
   let dir = folders.get(name);
@@ -28,9 +36,29 @@ function folder(name: Folder): Promise<FileSystemDirectoryHandle> {
   return dir;
 }
 
+async function withFolder<T>(name: Folder, run: (dir: FileSystemDirectoryHandle) => Promise<T>): Promise<T> {
+  try {
+    return await run(await folder(name));
+  } catch (e) {
+    if (isNotFound(e)) throw e;
+    // WebKit's StorageManager can restart under memory pressure, invalidating cached handles.
+    resetHandles();
+    return await run(await folder(name));
+  }
+}
+
 let writer: Worker | null = null;
 let asked = 0;
 const answers = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
+
+function resetWorker(err: Error) {
+  const dead = writer;
+  writer = null;
+  dead?.terminate();
+  for (const answer of answers.values()) answer.reject(err);
+  answers.clear();
+}
+
 function worker(): Worker {
   if (writer) return writer;
   writer = new Worker('/file-writer.js');
@@ -42,6 +70,8 @@ function worker(): Worker {
     // told by its name, as the browser said it: `QuotaExceededError` is «no more room» to the one who asked
     answer.reject(new DOMException(e.data.error.message, e.data.error.name));
   };
+  writer.onerror = (e) => resetWorker(new DOMException(e.message || 'file writer crashed', 'UnknownError'));
+  writer.onmessageerror = () => resetWorker(new DOMException('file writer message error', 'UnknownError'));
   return writer;
 }
 
@@ -49,8 +79,7 @@ function worker(): Worker {
 export const roomRanOut = (e: unknown): boolean =>
   e instanceof DOMException && (e.name === 'QuotaExceededError' || e.code === 22);
 
-/** The blob written as the file of this key in this folder (a file there before is written over). */
-export function writeFile(dir: Folder, key: string, blob: Blob): Promise<void> {
+function writeOnce(dir: Folder, key: string, blob: Blob): Promise<void> {
   const id = ++asked;
   return new Promise<void>((resolve, reject) => {
     answers.set(id, { resolve, reject });
@@ -58,60 +87,162 @@ export function writeFile(dir: Folder, key: string, blob: Blob): Promise<void> {
   });
 }
 
+/** The blob written as the file of this key in this folder (a file there before is written over). */
+export async function writeFile(dir: Folder, key: string, blob: Blob): Promise<void> {
+  try {
+    await writeOnce(dir, key, blob);
+  } catch (e) {
+    if (roomRanOut(e)) throw e;
+    resetHandles();
+    resetWorker(e instanceof Error ? e : new Error(String(e)));
+    await writeOnce(dir, key, blob);
+  }
+}
+
 /** The file of this key, or null when there is none. */
 export async function readFile(dir: Folder, key: string): Promise<File | null> {
   try {
-    return await (await (await folder(dir)).getFileHandle(fileName(key))).getFile();
+    return await withFolder(dir, async (d) => (await d.getFileHandle(fileName(key))).getFile());
   } catch (e) {
-    if (e instanceof DOMException && e.name === 'NotFoundError') return null;
+    if (isNotFound(e)) return null;
     throw e;
   }
 }
 
 export async function removeFile(dir: Folder, key: string): Promise<void> {
   try {
-    await (await folder(dir)).removeEntry(fileName(key));
+    await withFolder(dir, (d) => d.removeEntry(fileName(key)));
   } catch (e) {
-    if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e;
+    if (!isNotFound(e)) throw e;
   }
 }
 
 /** A whole folder gone (the account leaves the device). */
 export async function removeFolder(dir: Folder): Promise<void> {
-  root ??= navigator.storage.getDirectory();
-  folders.delete(dir);
-  try {
+  const drop = async () => {
+    root ??= navigator.storage.getDirectory();
+    folders.delete(dir);
     await (await root).removeEntry(dir, { recursive: true });
+  };
+  try {
+    await drop();
   } catch (e) {
-    if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e;
+    if (isNotFound(e)) return;
+    resetHandles();
+    try {
+      await drop();
+    } catch (retryErr) {
+      if (!isNotFound(retryErr)) throw retryErr;
+    }
   }
 }
 
 // --- covers kept: what an <img> shows from the device -------------------------------------------------------
 
-const images = new Map<string, string>(); // an image's address -> its kept file (an object URL)
+const MAX_KEPT_IMAGES = 300;
+const images = new Map<string, string>(); // an image's address -> its kept file (an object URL, LRU order)
 const standIns = new Map<string, string>(); // a larger image of the same cover -> the kept smaller one
+const coverAliases = new Map<string, string>(); // a larger cover URL -> the smaller OPFS key
+const missingCovers = new Set<string>(); // OPFS keys confirmed absent (cleared when holdImage writes them)
+const loadingCovers = new Set<string>(); // OPFS keys currently being read
 let imagesVersion = 0;
 const imageSubs = new Set<() => void>();
+
+function notifyImages() {
+  imagesVersion++;
+  imageSubs.forEach((f) => f());
+}
+
+/** Remember that `largeUrl` can fall back offline to the kept `smallUrl` cover in OPFS (strings only, no blob URLs). */
+export function registerCoverAlias(largeUrl: string | null | undefined, smallUrl: string | null | undefined) {
+  if (largeUrl && smallUrl && largeUrl !== smallUrl) {
+    coverAliases.set(largeUrl, smallUrl);
+    missingCovers.delete(largeUrl);
+  }
+}
+
+function evictOverflowImages() {
+  while (images.size > MAX_KEPT_IMAGES) {
+    const oldest = images.entries().next().value as [string, string] | undefined;
+    if (!oldest) break;
+    const [url, local] = oldest;
+    images.delete(url);
+    for (const [k, v] of standIns) if (v === local) standIns.delete(k);
+    URL.revokeObjectURL(local);
+  }
+}
 
 /** A cover kept on the device, shown for its address (`stands` — larger ones of the same cover: shown for them too
  * when the Hub cannot be reached, a smaller cover better than none). */
 export function holdImage(url: string, file: Blob, stands: readonly (string | null | undefined)[] = []) {
   const old = images.get(url);
-  if (old) URL.revokeObjectURL(old);
+  if (old) {
+    images.delete(url);
+    URL.revokeObjectURL(old);
+  }
   const local = URL.createObjectURL(file);
   images.set(url, local);
-  for (const s of stands) if (s && s !== url) standIns.set(s, local);
-  imagesVersion++;
-  imageSubs.forEach((f) => f());
+  missingCovers.delete(url);
+  for (const s of stands) {
+    if (s && s !== url) {
+      standIns.set(s, local);
+      coverAliases.set(s, url);
+      missingCovers.delete(s);
+    }
+  }
+  evictOverflowImages();
+  notifyImages();
+}
+
+/** Revoke all kept cover object URLs (called when offline storage is cleared). */
+export function clearKeptImages() {
+  for (const local of images.values()) URL.revokeObjectURL(local);
+  images.clear();
+  standIns.clear();
+  coverAliases.clear();
+  missingCovers.clear();
+  loadingCovers.clear();
+  notifyImages();
+}
+
+function ensureKeptImage(src: string) {
+  if (!filesSupported()) return;
+  if (images.has(src)) return;
+  const alias = coverAliases.get(src);
+  if (alias && images.has(alias)) {
+    standIns.set(src, images.get(alias) as string);
+    notifyImages();
+    return;
+  }
+  const key = missingCovers.has(src) ? alias : src;
+  if (!key || missingCovers.has(key) || loadingCovers.has(key)) return;
+  loadingCovers.add(key);
+  void readFile('covers', key)
+    .then((file) => {
+      if (file) {
+        holdImage(key, file, key !== src ? [src] : []);
+        return;
+      }
+      missingCovers.add(key);
+      if (key === src && alias && !missingCovers.has(alias)) ensureKeptImage(src);
+    })
+    .catch((e) => console.debug('offline cover read failed', key, e))
+    .finally(() => {
+      loadingCovers.delete(key);
+    });
 }
 
 /** The address an <img> shows: the kept file of it, if the device has one. */
 export function useKeptImage(src: string | null | undefined): string | null | undefined {
+  const online = useHubReachable();
   useSyncExternalStore((cb) => {
     imageSubs.add(cb);
     return () => void imageSubs.delete(cb);
   }, () => imagesVersion, () => 0);
+  useEffect(() => {
+    if (!src) return;
+    if (!images.has(src) && (online ? !missingCovers.has(src) : !standIns.has(src))) ensureKeptImage(src);
+  }, [src, online]);
   if (!src) return src;
-  return images.get(src) ?? (hubReachable() ? undefined : standIns.get(src)) ?? src;
+  return images.get(src) ?? (online ? undefined : standIns.get(src)) ?? src;
 }

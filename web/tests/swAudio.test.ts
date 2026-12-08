@@ -72,4 +72,56 @@ describe('service worker audio caches', () => {
     expect(await response?.text()).toBe('server bytes');
     expect(requests).toHaveLength(1);
   });
+
+  it('falls back to live network for audio and API when Cache Storage throws TypeError Internal error', async () => {
+    let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
+    const requests: string[] = [];
+    const broken = async () => { throw new TypeError('Internal error'); };
+    runInNewContext(worker, {
+      Request,
+      Response,
+      Headers,
+      URL,
+      setTimeout,
+      clearTimeout,
+      self: {
+        location: { origin },
+        addEventListener(name: string, callback: typeof onFetch) {
+          if (name === 'fetch') onFetch = callback;
+        },
+      },
+      caches: {
+        open: broken,
+        match: broken,
+        keys: broken,
+        delete: broken,
+      },
+      fetch: async (request: Request) => {
+        requests.push(new URL(request.url).pathname);
+        if (request.url.includes('/api/listen/stream')) {
+          return new Response('live audio', { status: 206, headers: { 'content-type': 'audio/mp4' } });
+        }
+        return new Response(JSON.stringify({ songs: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    });
+
+    const run = async (path: string) => {
+      let response: Promise<Response> | undefined;
+      onFetch?.({
+        request: new Request(`${origin}${path}`),
+        respondWith: (p) => { response = p; },
+        waitUntil: () => {},
+      });
+      return await response;
+    };
+
+    const audioRes = await run('/api/listen/stream?ref=lib%3A1&heard=1');
+    expect(audioRes?.status).toBe(206);
+    expect(await audioRes?.text()).toBe('live audio');
+
+    const apiRes = await run('/api/nd/liked');
+    expect(apiRes?.status).toBe(200);
+    expect(await apiRes?.json()).toEqual({ songs: [] });
+    expect(requests).toEqual(['/api/listen/stream', '/api/nd/liked']);
+  });
 });

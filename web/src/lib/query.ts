@@ -85,7 +85,7 @@ export function useHubQuery<T>({
 
   return {
     data: query.data,
-    error: query.error ? errorMessage(query.error) : undefined,
+    error: query.data === undefined && query.error ? errorMessage(query.error) : undefined,
     loading: enabled && query.data === undefined && (query.isPending || query.isFetching),
     reload,
     setData,

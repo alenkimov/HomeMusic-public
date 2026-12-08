@@ -39,9 +39,21 @@ function workerSteps(): Promise<Record<string, number | boolean>> {
 async function storeSizes(): Promise<Record<string, number | string>> {
   if (typeof caches === 'undefined') return {};
   const out: Record<string, number | string> = {};
-  for (const name of await caches.keys()) {
+  let names: string[];
+  try {
+    names = await caches.keys();
+  } catch (e) {
+    out.stores = e instanceof Error ? `${e.name} ${e.message}`.slice(0, 80) : String(e);
+    return out;
+  }
+  for (const name of names) {
     const key = `store ${name.replace(/^hm-/, '')}`;
-    // a store of thousands of tracks is not listed by iOS («TypeError: Internal error»): said so, the others counted
+    // Listing the retired multi-GB hm-audio-v1 cache crashes iOS WebKit's StorageManager/NetworkProcess,
+    // poisoning both Cache Storage and OPFS for the rest of the session — never enumerate it.
+    if (name === 'hm-audio-v1') {
+      out[key] = 'skipped';
+      continue;
+    }
     try {
       out[key] = (await (await caches.open(name)).keys()).length;
     } catch (e) {

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useDesktop } from '../lib/desktop';
 import { imageUrl } from '../lib/img';
 import { useKeptImage } from '../lib/deviceFiles';
+import { useHubReachEpoch } from '../lib/reach';
 import { goBack } from '../lib/router';
 import { downloadStatusLabel, percent } from '../lib/format';
 import { useBackDismiss } from '../lib/backDismiss';
@@ -322,10 +323,11 @@ export function Cover({
   className?: string;
   icon?: IconName;
 }) {
+  const epoch = useHubReachEpoch();
   const kept = useKeptImage(src); // a cover kept on the device shows from its file, with the network and without
   src = kept === src ? imageUrl(src) : kept;
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const failed = !!src && failedSrc === src;
+  const [failedAt, setFailedAt] = useState<{ src: string; epoch: number } | null>(null);
+  const failed = !!src && failedAt?.src === src && failedAt.epoch === epoch;
   const style = size ? { width: size, height: size } : undefined;
   const shape = round ? 'rounded-full' : 'rounded-md';
   if (!src || failed) {
@@ -343,7 +345,7 @@ export function Cover({
       loading="lazy"
       decoding="async"
       referrerPolicy="no-referrer"
-      onError={() => setFailedSrc(src)}
+      onError={() => setFailedAt({ src, epoch })}
       className={cx('shrink-0 bg-raised object-cover', shape, className)}
       style={style}
     />

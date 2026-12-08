@@ -51,14 +51,17 @@ export function refreshInfo() {
 /** Asks the Hub to pick the next track's file now (it remembers the pick), so it starts at once. */
 export function prefetchNext() {
   const s = getListenState();
-  if (!s.track || !hubReachable() || s.context === OFFLINE_WAVE) return;
+  if (!s.track || s.context === OFFLINE_WAVE) return;
   const ahead = s.manualQueue.filter((entry) => !rt.failedManualEntries.has(entry.key)).slice(0, AHEAD).map((entry) => entry.track);
   for (let k = s.index + 1; ahead.length < AHEAD && k < s.queue.length; k++) ahead.push(s.queue[k]);
   if (!ahead.length && s.repeat === 'all' && !onWave()) {
     const first = s.queue.find((track) => !track.queued);
     if (first) ahead.push(first);
   }
-  for (const t of ahead) if (keptPlays(t)) void openKept(keptRef(t));
+  for (const t of ahead) {
+    if (keptPlays(t)) void openKept(keptRef(t)).catch((e) => console.debug('openKept prefetch failed', e));
+  }
+  if (!hubReachable()) return;
   const want = new Map(ahead.flatMap((t, k) =>
     (s.context.startsWith('wave:') && waveAudio(t.ref)) || keptPlays(t) ? [] : [[playbackRef(t), k === 0 ? 'whole' : 'head'] as const]));
   for (const [ref, p] of prefetching) {
