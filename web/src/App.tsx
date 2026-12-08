@@ -5,7 +5,7 @@ import { useTidyMarksSync } from './lib/tidyMarks';
 import { setListeningAccount } from './lib/plays';
 import { resetQueryCache, setQueryAccount } from './lib/queryClient';
 import { startQuerySync } from './lib/querySync';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, isAbort, setApiAccount } from './api/client';
 import { clearAccountMessages, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
@@ -33,54 +33,65 @@ import { startActiveDownloads, stopActiveDownloads } from './lib/activeDownloads
 import { SessionContext } from './lib/session';
 import { RouteBackground, backgroundRoute, matchPath, navigate, parseHash, useRoute, type Route } from './lib/router';
 import { usePagePull } from './lib/topPull';
-import { AdminPage } from './pages/Admin';
-import { AdminUserPage } from './pages/AdminUser';
-import { TasteMatrixPage } from './pages/insights/Matrix';
-import { InsightsOverviewPage } from './pages/insights/Overview';
-import { MixDetailPage, WaveDetailPage } from './pages/insights/Recs';
-import { TrackWeightPage } from './pages/insights/Track';
 import { AlbumPage } from './pages/Album';
 import { ArtistNamedPage, ArtistPage } from './pages/Artist';
-import { DownloadDetailPage } from './pages/DownloadDetail';
-import { DownloadsPage } from './pages/Downloads';
-import { ArtistMapPage } from './pages/ArtistMapPage';
+import { ForYouPage } from './pages/ForYou';
+import { HistoryPage } from './pages/History';
 import { HomePage } from './pages/Home';
-import { ImportPage, ImportsPage } from './pages/Import';
-import { FilesPage } from './pages/Files';
-import { TidyJournalPage, TidyPage } from './pages/Tidy';
-import { TidyTrustPage } from './pages/TidyTrust';
-import { BackupPage } from './pages/Backup';
-import { OutboundPage } from './pages/Outbound';
-import { ServiceChecksPage } from './pages/ServiceChecks';
-import { AboutPage, WhatsNewPage } from './pages/WhatsNew';
-import { QualityPage } from './pages/Quality';
 import { LibraryPage, LibrarySearchPage } from './pages/Library';
 import { LoginPage } from './pages/Login';
-import { LyricsSettingsPage } from './pages/LyricsSettings';
 import { ArtistsPage, LikedPage, NdAlbumPage, NdAlbumsPage, NdArtistPage, PlaylistPage, SelectionPage } from './pages/MediaLibrary';
-import { TagsPage } from './pages/Tags';
-import { FileJournalPage } from './pages/FileJournal';
-import { DiscographyPage } from './pages/Discography';
-import { HiddenPage } from './pages/Hidden';
-import { HistoryPage } from './pages/History';
+import { MorePage } from './pages/More';
 import { OfflinePage } from './pages/Offline';
+import { MobilePlayerSheet, PlayerPage } from './pages/Player';
+import { PlaylistsPage } from './pages/Playlists';
+import { SearchPage, searchTab } from './pages/Search';
+import { TagsPage } from './pages/Tags';
 import { refreshDislikes, resetDislikes } from './lib/dislikes';
 import { forgetAccount, initOffline, syncKept } from './lib/offline';
 import { clearHeard, initHeard } from './lib/heard';
 import { setOfflineWaveAccount } from './lib/offlineWave';
-import { ForYouPage } from './pages/ForYou';
-import { TastePage } from './pages/Mix';
-import { MorePage } from './pages/More';
-import { OpenPage } from './pages/Open';
-import { MobilePlayerSheet, PlayerPage } from './pages/Player';
-import { PlaylistsPage } from './pages/Playlists';
-import { SearchPage, searchTab } from './pages/Search';
-import { SpotifyPlaylistPage } from './pages/SpotifyPlaylist';
-import { SharePage } from './pages/Share';
-import { IntegrationsPage } from './pages/Integrations';
-import { SubscriptionsPage } from './pages/Subscriptions';
-import { StatsPage } from './pages/Stats';
-import { UploadPage } from './pages/Upload';
+
+// Secondary, admin, and heavy tool routes are code-split so mobile PWA cold start only parses the listening core.
+const lazyNamed = <M, K extends keyof M>(load: () => Promise<M>, key: K) =>
+  lazy(async () => ({
+    default: (await load())[key] as M[K] extends ComponentType<infer P> ? ComponentType<P> : never,
+  }));
+
+const AdminPage = lazyNamed(() => import('./pages/Admin'), 'AdminPage');
+const AdminUserPage = lazyNamed(() => import('./pages/AdminUser'), 'AdminUserPage');
+const ArtistMapPage = lazyNamed(() => import('./pages/ArtistMapPage'), 'ArtistMapPage');
+const BackupPage = lazyNamed(() => import('./pages/Backup'), 'BackupPage');
+const DiscographyPage = lazyNamed(() => import('./pages/Discography'), 'DiscographyPage');
+const DownloadDetailPage = lazyNamed(() => import('./pages/DownloadDetail'), 'DownloadDetailPage');
+const DownloadsPage = lazyNamed(() => import('./pages/Downloads'), 'DownloadsPage');
+const FileJournalPage = lazyNamed(() => import('./pages/FileJournal'), 'FileJournalPage');
+const FilesPage = lazyNamed(() => import('./pages/Files'), 'FilesPage');
+const HiddenPage = lazyNamed(() => import('./pages/Hidden'), 'HiddenPage');
+const ImportPage = lazyNamed(() => import('./pages/Import'), 'ImportPage');
+const ImportsPage = lazyNamed(() => import('./pages/Import'), 'ImportsPage');
+const InsightsOverviewPage = lazyNamed(() => import('./pages/insights/Overview'), 'InsightsOverviewPage');
+const IntegrationsPage = lazyNamed(() => import('./pages/Integrations'), 'IntegrationsPage');
+const LyricsSettingsPage = lazyNamed(() => import('./pages/LyricsSettings'), 'LyricsSettingsPage');
+const MixDetailPage = lazyNamed(() => import('./pages/insights/Recs'), 'MixDetailPage');
+const OpenPage = lazyNamed(() => import('./pages/Open'), 'OpenPage');
+const OutboundPage = lazyNamed(() => import('./pages/Outbound'), 'OutboundPage');
+const QualityPage = lazyNamed(() => import('./pages/Quality'), 'QualityPage');
+const ServiceChecksPage = lazyNamed(() => import('./pages/ServiceChecks'), 'ServiceChecksPage');
+const SharePage = lazyNamed(() => import('./pages/Share'), 'SharePage');
+const SpotifyPlaylistPage = lazyNamed(() => import('./pages/SpotifyPlaylist'), 'SpotifyPlaylistPage');
+const StatsPage = lazyNamed(() => import('./pages/Stats'), 'StatsPage');
+const SubscriptionsPage = lazyNamed(() => import('./pages/Subscriptions'), 'SubscriptionsPage');
+const TasteMatrixPage = lazyNamed(() => import('./pages/insights/Matrix'), 'TasteMatrixPage');
+const TastePage = lazyNamed(() => import('./pages/Mix'), 'TastePage');
+const TidyJournalPage = lazyNamed(() => import('./pages/Tidy'), 'TidyJournalPage');
+const TidyPage = lazyNamed(() => import('./pages/Tidy'), 'TidyPage');
+const TidyTrustPage = lazyNamed(() => import('./pages/TidyTrust'), 'TidyTrustPage');
+const TrackWeightPage = lazyNamed(() => import('./pages/insights/Track'), 'TrackWeightPage');
+const UploadPage = lazyNamed(() => import('./pages/Upload'), 'UploadPage');
+const WaveDetailPage = lazyNamed(() => import('./pages/insights/Recs'), 'WaveDetailPage');
+const AboutPage = lazyNamed(() => import('./pages/WhatsNew'), 'AboutPage');
+const WhatsNewPage = lazyNamed(() => import('./pages/WhatsNew'), 'WhatsNewPage');
 
 /** How wide a page is on a computer. Nothing: the whole panel — a list of tracks, an artist, an album, a grid,
  * the home: they are made to fill what they are given. 'text': a column in the middle (`--app-w`) — settings, forms,
@@ -419,7 +430,9 @@ export function App() {
           <div className={cx(panel && 'pl-[calc(var(--side-w)+8px)] pr-2 pt-(--page-top)')}>
             <div className={cx('min-h-dvh overflow-x-clip', panel && 'hm-page')}>
               <main ref={page} className={cx('mx-auto', width, !playerPage && 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
-                {resolved?.node}
+                <Suspense fallback={<div className="flex justify-center py-20"><Spinner className="text-accent" /></div>}>
+                  {resolved?.node}
+                </Suspense>
                 {!playerPage && <PlayerSpacer />}
               </main>
             </div>

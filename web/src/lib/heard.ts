@@ -1,9 +1,11 @@
+import type { DBSchema } from 'idb';
 import { useSyncExternalStore } from 'react';
 import { api, listenStreamUrl } from '../api/client';
 import type { ListenOut } from '../api/types';
 import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
 import { readFile, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
 import { cantPlayType } from './formats';
+import { createCachedDb } from './idb';
 import { fileReplaced as keptFileReplaced, isKeptRef, offlineSupported } from './offline';
 import { hubReachable } from './reach';
 import type { LikeTarget } from './stars';
@@ -46,29 +48,13 @@ const subscribe = (cb: () => void) => {
   return () => void subs.delete(cb);
 };
 
-function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('tracks', { keyPath: 'ref' });
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-  });
+interface HeardSchema extends DBSchema {
+  tracks: { key: string; value: HeardTrack };
 }
 
-async function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
-  const db = await open();
-  try {
-    return await new Promise<T | undefined>((resolve, reject) => {
-      const t = db.transaction('tracks', mode);
-      const req = run(t.objectStore('tracks'));
-      t.oncomplete = () => resolve(req ? req.result : undefined);
-      t.onerror = () => reject(t.error);
-      t.onabort = () => reject(t.error);
-    });
-  } finally {
-    db.close();
-  }
-}
+const heardDb = createCachedDb<HeardSchema>(DB, 1, (db) => {
+  db.createObjectStore('tracks', { keyPath: 'ref' });
+});
 
 function put(h: HeardTrack) {
   index.set(h.ref, h);
@@ -100,7 +86,7 @@ export function initHeard(): Promise<void> {
   if (!offlineSupported()) return Promise.resolve();
   ready ??= (async () => {
     try {
-      for (const h of ((await tx<HeardTrack[]>('readonly', (s) => s.getAll())) ?? [])) put(h);
+      for (const h of await heardDb.run((db) => db.getAll('tracks'))) put(h);
     } catch (e) {
       console.warn('heard: what was kept could not be read', e);
     }
@@ -171,7 +157,7 @@ export function noteHeard(ref: string, alias: string, like: LikeTarget, songId: 
     if (h && heardPlays(ref, file, audioRef)) {
       const next = { ...h, at: Date.now(), like, songId: songId ?? h.songId };
       put(next);
-      void tx('readwrite', (s) => s.put(next)).catch((e) => console.debug('heard store write failed', e));
+      void heardDb.run((db) => db.put('tracks', next)).catch((e) => console.debug('heard store write failed', e));
       return;
     }
     if (isKeptRef(ref) || isKeptRef(alias) || queue.some((q) => q.ref === ref)) return;
@@ -217,7 +203,7 @@ async function fetchOne(ref: string, alias: string, like: LikeTarget, songId: st
   await writeFile('heard', ref, blob);
   releaseAudioBlob('heard', ref);
   const h: HeardTrack = { ref, alias, info: { ...info, audio_ref: audioRef }, like, songId, size: blob.size, type, at: Date.now() };
-  await tx('readwrite', (s) => s.put(h));
+  await heardDb.run((db) => db.put('tracks', h));
   // the same track kept under another address (heard from the catalog, now the library's): one copy of it is enough
   const before = byAlias.get(alias);
   put(h);
@@ -251,7 +237,7 @@ async function drop(ref: string) {
   releaseAudioBlob('heard', ref);
   try {
     await removeFile('heard', ref);
-    await tx('readwrite', (s) => s.delete(ref));
+    await heardDb.run((db) => db.delete('tracks', ref));
   } catch (e) {
     console.debug('heard: drop failed', ref, e);
   }
@@ -278,7 +264,7 @@ export async function clearHeard() {
   queue.length = 0;
   clearAudioBlobs('heard');
   try {
-    await tx('readwrite', (s) => s.clear());
+    await heardDb.run((db) => db.clear('tracks'));
     await removeFolder('heard');
     if (typeof caches !== 'undefined') await caches.delete(LEGACY_CACHE);
   } catch (e) {

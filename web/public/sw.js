@@ -154,7 +154,11 @@ async function asset(req) {
   const kept = () => safeMatch(ASSETS, req);
   try {
     const res = await Promise.race([net, new Promise((resolve) => setTimeout(resolve, 2000, null))]);
-    if (res && res.ok) return res;
+    if (res && res.ok) {
+      const copy = res.clone();
+      safeOpen(ASSETS).then((c) => c && c.put(req, copy)).catch(() => {});
+      return res;
+    }
     return (await kept()) || (res ?? (await net));
   } catch (e) {
     const hit = await kept();

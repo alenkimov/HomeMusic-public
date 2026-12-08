@@ -1,4 +1,6 @@
+import type { DBSchema } from 'idb';
 import type { ListenOut, TrackOut } from '../api/types';
+import { createCachedDb } from './idb';
 import type { LyricsOut, LyricsTranslation } from './lyrics';
 
 export interface KeptTrack {
@@ -29,7 +31,10 @@ export interface KeptList {
   at: number;
 }
 
-const DB = 'homemusic-offline';
+interface OfflineSchema extends DBSchema {
+  tracks: { key: string; value: KeptTrack };
+  lists: { key: string; value: KeptList };
+}
 
 /** The key a track is kept under: the Hub's track (`lib:<id>`) — it stays when the list's `ref` of it changes — else
  * its ref (a catalog's record, an upload, a file of the device). The Hub plays `lib:<id>` as its main file. */
@@ -37,29 +42,17 @@ export function keptKey(t: { ref: string; library_track_id?: number | null }): s
   return t.library_track_id && !t.ref.startsWith('file:') && !t.ref.startsWith('up:') ? `lib:${t.library_track_id}` : t.ref;
 }
 
-function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore('tracks', { keyPath: 'ref' });
-      r.result.createObjectStore('lists', { keyPath: 'key' });
-    };
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-  });
-}
+const offlineDb = createCachedDb<OfflineSchema>('homemusic-offline', 1, (db) => {
+  db.createObjectStore('tracks', { keyPath: 'ref' });
+  db.createObjectStore('lists', { keyPath: 'key' });
+});
 
-export async function tx<T>(store: 'tracks' | 'lists', mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
-  const db = await open();
-  try {
-    return await new Promise<T | undefined>((resolve, reject) => {
-      const t = db.transaction(store, mode);
-      const req = run(t.objectStore(store));
-      t.oncomplete = () => resolve(req ? req.result : undefined);
-      t.onerror = () => reject(t.error);
-      t.onabort = () => reject(t.error);
-    });
-  } finally {
-    db.close();
-  }
-}
+export const getAllTracks = (): Promise<KeptTrack[]> => offlineDb.run((db) => db.getAll('tracks'));
+export const putTrack = (track: KeptTrack): Promise<string> => offlineDb.run((db) => db.put('tracks', track));
+export const deleteTrack = (ref: string): Promise<void> => offlineDb.run((db) => db.delete('tracks', ref));
+export const clearTracks = (): Promise<void> => offlineDb.run((db) => db.clear('tracks'));
+
+export const getAllLists = (): Promise<KeptList[]> => offlineDb.run((db) => db.getAll('lists'));
+export const putList = (list: KeptList): Promise<string> => offlineDb.run((db) => db.put('lists', list));
+export const deleteList = (key: string): Promise<void> => offlineDb.run((db) => db.delete('lists', key));
+export const clearLists = (): Promise<void> => offlineDb.run((db) => db.clear('lists'));

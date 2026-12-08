@@ -83,13 +83,15 @@ export function startupFacts(facts: Record<string, number | boolean | string>) {
   if (sent) tell(facts);
   else extra = { ...extra, ...facts };
 }
-window.setTimeout(() => {
-  const started = performance.now();
-  storeSizes().then(
-    (sizes) => tell({ ...sizes, stores_counted_in: Math.round(performance.now() - started) }),
-    (e: unknown) => tell({ stores_failed: (e instanceof Error ? `${e.name} ${e.message}` : String(e)).slice(0, 200) }),
-  );
-}, 1000);
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    const started = performance.now();
+    storeSizes().then(
+      (sizes) => tell({ ...sizes, stores_counted_in: Math.round(performance.now() - started) }),
+      (e: unknown) => tell({ stores_failed: (e instanceof Error ? `${e.name} ${e.message}` : String(e)).slice(0, 200) }),
+    );
+  }, 1000);
+}
 
 function report() {
   const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
@@ -132,7 +134,7 @@ function once() {
 
 // after the first seconds, or when the app is put away sooner (a phone stops a page's timers in the background:
 // an app closed in ten seconds never told)
-if (__HM_BUILD__ !== 'dev') {
+if (__HM_BUILD__ !== 'dev' && typeof window !== 'undefined' && typeof document !== 'undefined') {
   window.setTimeout(once, REPORT_AFTER_MS);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') once(); });
   window.addEventListener('pagehide', once);

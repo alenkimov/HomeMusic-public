@@ -1,3 +1,6 @@
+import type { DBSchema } from 'idb';
+import { createCachedDb } from './idb';
+
 // Reads what the service worker stored on POST /share-target (see public/sw.js — same DB layout).
 interface SharedPayload {
   files: File[];
@@ -7,37 +10,21 @@ interface SharedPayload {
   ts: number;
 }
 
-const DB = 'homemusic-share';
-const STORE = 'shares';
+interface ShareSchema extends DBSchema {
+  shares: { key: string; value: SharedPayload };
+}
+
 const KEY = 'pending';
 
-function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await open();
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const r = fn(db.transaction(STORE, mode).objectStore(STORE));
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
-  } finally {
-    db.close();
-  }
-}
+const shareDb = createCachedDb<ShareSchema>('homemusic-share', 1, (db) => {
+  db.createObjectStore('shares');
+});
 
 export async function readShare(): Promise<SharedPayload | null> {
-  const v = await tx<SharedPayload | undefined>('readonly', (s) => s.get(KEY) as IDBRequest<SharedPayload | undefined>);
+  const v = await shareDb.run((db) => db.get('shares', KEY));
   return v ?? null;
 }
 
 export async function clearShare(): Promise<void> {
-  await tx('readwrite', (s) => s.delete(KEY));
+  await shareDb.run((db) => db.delete('shares', KEY));
 }

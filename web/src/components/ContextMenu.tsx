@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { autoUpdate, computePosition, flip, offset, shift, type Placement, type VirtualElement } from '@floating-ui/dom';
 import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
 import { Icon, type IconName } from './Icon';
@@ -225,34 +226,47 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
 
 type MenuPosition = { left: number; top: number };
 const MENU_GAP = 8;
-const UNMEASURED = { left: -9999, top: 0 };
+const UNMEASURED: MenuPosition = { left: -9999, top: 0 };
 
-function useFit(box: RefObject<HTMLDivElement | null>, want: (w: number, h: number) => MenuPosition, anchor?: Element) {
+function useFloatingPosition(
+  box: RefObject<HTMLDivElement | null>,
+  reference: VirtualElement,
+  placement: Placement,
+  mainOffset = 0,
+  crossOffset = 0,
+  watch?: Element | null,
+) {
   const [place, setPlace] = useState<MenuPosition>(UNMEASURED);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const fit = () => {
-      const { offsetWidth: w, offsetHeight: h } = el;
-      const p = want(w, h);
-      const left = Math.max(MENU_GAP, Math.min(p.left, window.innerWidth - w - MENU_GAP));
-      const top = Math.max(MENU_GAP, Math.min(p.top, window.innerHeight - h - MENU_GAP));
-      setPlace((old) => old.left === left && old.top === top ? old : { left, top });
+    let active = true;
+    const update = () => {
+      void computePosition(reference, el, {
+        strategy: 'fixed',
+        placement,
+        middleware: [
+          ...(mainOffset || crossOffset ? [offset({ mainAxis: mainOffset, crossAxis: crossOffset })] : []),
+          flip({ padding: MENU_GAP }),
+          shift({ padding: MENU_GAP }),
+        ],
+      }).then(({ x, y }) => {
+        if (!active) return;
+        const left = Math.round(x);
+        const top = Math.round(y);
+        setPlace((old) => (old.left === left && old.top === top ? old : { left, top }));
+      });
     };
-    fit();
-    window.addEventListener('resize', fit);
-    const observer = new ResizeObserver(fit);
-    observer.observe(el);
-    if (anchor) observer.observe(anchor);
+    const cleanup = autoUpdate(watch ?? reference, el, update);
     return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', fit);
+      active = false;
+      cleanup();
     };
-  }, [box, want, anchor]);
+  }, [box, reference, placement, mainOffset, crossOffset, watch]);
   return place;
 }
 
-/** A computer's menu: at the point, kept inside the window, scrolled when it is taller than the window. */
+/** A computer's menu: at the point, kept inside the window via Floating UI, scrolled when taller than viewport. */
 function Popover({ at, label, box, onClose, children, wide, submenu }: {
   at: MenuAt;
   label: string;
@@ -262,12 +276,10 @@ function Popover({ at, label, box, onClose, children, wide, submenu }: {
   wide: boolean;
   submenu: { row: Element; box: RefObject<HTMLDivElement | null>; label: string; content: ReactNode } | null;
 }) {
-  // below the point when it fits, else above it
-  const want = useCallback((w: number, h: number) => ({
-    left: at.right ? at.x - w : at.x,
-    top: at.y + h + MENU_GAP <= window.innerHeight ? at.y : at.y - h,
-  }), [at]);
-  const style = useFit(box, want);
+  const reference = useMemo<VirtualElement>(() => ({
+    getBoundingClientRect: () => ({ width: 0, height: 0, x: at.x, y: at.y, top: at.y, left: at.x, right: at.x, bottom: at.y }),
+  }), [at.x, at.y]);
+  const style = useFloatingPosition(box, reference, at.right ? 'bottom-end' : 'bottom-start');
   return createPortal(
     <>
       <div
@@ -289,7 +301,7 @@ function Popover({ at, label, box, onClose, children, wide, submenu }: {
       >
         {children}
       </div>
-      {submenu && <SubPanel row={submenu.row} parent={box} parentPlace={style} box={submenu.box} label={submenu.label}>
+      {submenu && <SubPanel row={submenu.row} parent={box} box={submenu.box} label={submenu.label}>
         {submenu.content}
       </SubPanel>}
     </>,
@@ -297,23 +309,33 @@ function Popover({ at, label, box, onClose, children, wide, submenu }: {
   );
 }
 
-/** The submenu beside its line: to the right of the menu, to the left when the window ends there. */
-function SubPanel({ row, parent, parentPlace, box, label, children }: {
+/** The submenu beside its line: to the right of the menu, flipped to the left when the window ends there. */
+function SubPanel({ row, parent, box, label, children }: {
   row: Element;
   parent: RefObject<HTMLDivElement | null>;
-  parentPlace: MenuPosition;
   box: RefObject<HTMLDivElement | null>;
   label: string;
   children: ReactNode;
 }) {
-  const want = useCallback((w: number) => {
-    const right = parentPlace.left + (parent.current?.offsetWidth ?? 0) + 4;
-    return {
-      left: right + w <= window.innerWidth - MENU_GAP ? right : parentPlace.left - w - 4,
-      top: row.getBoundingClientRect().top - 4,
-    };
-  }, [row, parent, parentPlace]);
-  const style = useFit(box, want, row);
+  const reference = useMemo<VirtualElement>(() => ({
+    getBoundingClientRect: () => {
+      const p = parent.current?.getBoundingClientRect();
+      const r = row.getBoundingClientRect();
+      if (!p) return r;
+      return {
+        width: p.width,
+        height: r.height,
+        x: p.left,
+        y: r.top,
+        top: r.top,
+        left: p.left,
+        right: p.right,
+        bottom: r.bottom,
+      };
+    },
+    contextElement: row,
+  }), [row, parent]);
+  const style = useFloatingPosition(box, reference, 'right-start', 4, -4, row);
   return (
     <div
       ref={box}

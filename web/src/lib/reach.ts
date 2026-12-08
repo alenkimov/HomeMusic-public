@@ -27,7 +27,7 @@ const KEPT_HEADER = 'x-homemusic-kept';
 /** On every answer of the Hub itself (`hub/app/main.py`, `HubMark`). */
 const HUB_HEADER = 'x-homemusic-hub';
 
-let reachable = typeof navigator === 'undefined' ? true : navigator.onLine;
+let reachable = typeof navigator === 'undefined' || navigator.onLine !== false;
 let reachEpoch = 0;
 const subs = new Set<(reachable: boolean) => void>();
 let pinging: Promise<void> | null = null;

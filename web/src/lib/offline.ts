@@ -13,7 +13,19 @@ import { setDeviceLyrics } from './trackLyrics';
 import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
 import { clearKeptImages, filesSupported, noteCoverKept, readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
 import { dropOldCache, moveFromCache } from './offlineCache';
-import { keptKey, tx, type KeptList, type KeptTrack } from './offlineDb';
+import {
+  clearLists,
+  clearTracks,
+  deleteList,
+  deleteTrack,
+  getAllLists,
+  getAllTracks,
+  keptKey,
+  putList,
+  putTrack,
+  type KeptList,
+  type KeptTrack,
+} from './offlineDb';
 import { imageUrl } from './img';
 
 /** «Офлайн»: lists kept on the device — a playlist, «Любимое», a list of «Для вас» — so they play without the network.
@@ -107,8 +119,8 @@ export function initOffline(): Promise<void> {
   if (!offlineSupported()) return Promise.resolve();
   ready ??= (async () => {
     try {
-      for (const t of ((await tx<KeptTrack[]>('tracks', 'readonly', (s) => s.getAll())) ?? [])) hold(t);
-      for (const l of ((await tx<KeptList[]>('lists', 'readonly', (s) => s.getAll())) ?? [])) lists.set(l.key, l);
+      for (const t of await getAllTracks()) hold(t);
+      for (const l of await getAllLists()) lists.set(l.key, l);
     } catch (e) {
       console.warn('offline: what is kept could not be read', e);
       startupFacts({ offline_failed: `read: ${e instanceof Error ? `${e.name} ${e.message}` : String(e)}`.slice(0, 200) });
@@ -155,11 +167,11 @@ async function rekey() {
     if (!tracks.has(key) && file) {
       await writeFile('audio', key, file);
       const now = { ...kept, ref: key };
-      await tx('tracks', 'readwrite', (s) => s.put(now));
+      await putTrack(now);
       hold(now);
     }
     await removeFile('audio', kept.ref);
-    await tx('tracks', 'readwrite', (s) => s.delete(kept.ref));
+    await deleteTrack(kept.ref);
     if (tracks.get(kept.ref) === kept) release(kept.ref);
   }
   if (!moved.size) return;
@@ -168,7 +180,7 @@ async function rekey() {
     if (refs.length === list.refs.length && refs.every((r, i) => r === list.refs[i])) continue;
     const now = { ...list, refs };
     lists.set(list.key, now);
-    await tx('lists', 'readwrite', (s) => s.put(now));
+    await putList(now);
   }
 }
 
@@ -178,7 +190,7 @@ async function moveOld() {
     const kept = tracks.get(ref);
     if (!kept) return;
     kept.size = size;
-    await tx('tracks', 'readwrite', (s) => s.put(kept));
+    await putTrack(kept);
   });
   if (done) startupFacts({ offline_moved: done.moved, offline_broken: done.broken });
 }
@@ -263,7 +275,7 @@ async function reconcile() {
   }
   for (const kept of gone) {
     if (!wanted.has(kept.ref)) wanted.set(kept.ref, kept.track);
-    await tx('tracks', 'readwrite', (s) => s.delete(kept.ref));
+    await deleteTrack(kept.ref);
     release(kept.ref);
     if (!busy.has(kept.ref) && !waiting.includes(kept.ref)) waiting.push(kept.ref);
   }
@@ -315,7 +327,7 @@ async function keepCover(kept: KeptTrack): Promise<void> {
   }
   if (tracks.get(kept.ref) !== kept) return;
   kept.covered = true;
-  await tx('tracks', 'readwrite', (s) => s.put(kept));
+  await putTrack(kept);
   noteCoverKept(url, [kept.track.cover_url]);
 }
 
@@ -343,7 +355,7 @@ async function lose(key: string) {
   if (!busy.has(key) && !waiting.includes(key)) waiting.push(key);
   emit();
   pump();
-  await tx('tracks', 'readwrite', (s) => s.delete(key));
+  await deleteTrack(key);
 }
 
 let reconciledAt = Date.now();
@@ -421,7 +433,7 @@ async function fetchOne(ref: string): Promise<void> {
     throw e;
   }
   const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: blob.size, at: Date.now(), type };
-  await tx('tracks', 'readwrite', (s) => s.put(kept));
+  await putTrack(kept);
   // Drop any stale cached blob URL safely (pinAudioBlob defers revoke if currently playing).
   releaseAudioBlob('audio', ref);
   hold(kept);
@@ -449,7 +461,7 @@ async function keepText(kept: KeptTrack): Promise<void> {
     kept.texted = true;
     kept.text = text.kind === 'none' ? null : text;
     kept.translation = translation;
-    await tx('tracks', 'readwrite', (s) => s.put(kept));
+    await putTrack(kept);
     indexText(kept);
   } catch (e) {
     console.info('offline: a kept track\'s text was not asked for', kept.ref, e);
@@ -504,7 +516,7 @@ function enqueue(items: readonly TrackOut[]) {
     if (kept && kept.track.ref !== t.ref) { // the list names it otherwise now: the same track, its copy stays
       const now = { ...kept, track: t };
       hold(now);
-      void tx('tracks', 'readwrite', (s) => s.put(now));
+      void putTrack(now).catch((e) => console.debug('offline: track ref update failed', e));
     }
     if (kept && outdated(kept, t)) stale.add(key);
     if ((!kept || stale.has(key)) && !busy.has(key) && !waiting.includes(key)) waiting.push(key);
@@ -545,7 +557,7 @@ async function sweep() {
   const gone = [...tracks.keys()].filter((r) => !keep.has(r));
   for (const ref of gone) {
     await removeFile('audio', ref);
-    await tx('tracks', 'readwrite', (s) => s.delete(ref));
+    await deleteTrack(ref);
     release(ref);
   }
   for (let i = waiting.length - 1; i >= 0; i--) if (!keep.has(waiting[i])) waiting.splice(i, 1);
@@ -564,7 +576,7 @@ export async function keepList(key: string, title: string, to: string, items: re
   await initOffline();
   const list: KeptList = { key, title, to, refs: [...new Set(items.map(keptKey))], at: Date.now() };
   lists.set(key, list);
-  await tx('lists', 'readwrite', (s) => s.put(list));
+  await putList(list);
   // the browser is asked not to clear this site's storage when the device runs short
   void navigator.storage?.persist?.().catch((e) => console.debug('storage persist failed', e));
   enqueue(items);
@@ -581,7 +593,7 @@ export async function syncList(key: string, title: string, items: readonly Track
   if (!same) {
     const list = { ...had, title, refs };
     lists.set(key, list);
-    await tx('lists', 'readwrite', (s) => s.put(list));
+    await putList(list);
     await sweep();
   }
   enqueue(items); // also what failed last time
@@ -590,7 +602,7 @@ export async function syncList(key: string, title: string, items: readonly Track
 export async function dropList(key: string) {
   await initOffline();
   if (!lists.delete(key)) return;
-  await tx('lists', 'readwrite', (s) => s.delete(key));
+  await deleteList(key);
   await sweep();
 }
 
@@ -605,8 +617,8 @@ export async function clearOffline() {
   waiting.length = 0;
   wanted = new Map();
   try {
-    await tx('lists', 'readwrite', (s) => s.clear());
-    await tx('tracks', 'readwrite', (s) => s.clear());
+    await clearLists();
+    await clearTracks();
     await removeFolder('audio');
     await removeFolder('covers');
     await dropOldCache();
