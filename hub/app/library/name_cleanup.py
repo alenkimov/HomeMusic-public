@@ -9,10 +9,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import audit
 from app.library import album_names, artists, editor, track_names
 from app.library.titles import clean, with_guests
 from app.matching.normalize import fingerprint
-from app.models.library import Album, Edit, Track
+from app.models.library import Album, LibraryEvent, Track
 
 
 async def pending(s: AsyncSession) -> list[dict[str, Any]]:
@@ -34,8 +35,11 @@ async def pending_albums(s: AsyncSession) -> list[tuple[int, str, str]]:
     """The library's albums whose names carry a credit («Superlove (feat. Oh Wonder)» of a single): (the album, its
     name, the name it would have). Not one a listener named by hand."""
 
-    by_hand = set((await s.execute(select(Edit.target_id).where(
-        Edit.target_type == "album", Edit.user_id.is_not(None), Edit.changes_json.has_key("title")))).scalars())
+    by_hand = set((await s.execute(select(LibraryEvent.entity_id).where(
+        LibraryEvent.entity_type == "album",
+        LibraryEvent.actor_kind == "user",
+        LibraryEvent.diff_json.has_key("title"),
+    ))).scalars())
     out = []
     for a in (await s.execute(select(Album).order_by(Album.id))).scalars():
         name, _, _ = clean(a.title)
@@ -71,13 +75,15 @@ async def apply(s: AsyncSession, user_id: int | None = None) -> int:
             await artists.credit_track(s, t)
         if "title" in fields:
             await track_names.add_title(s, t, row["was"], "renamed")
-        s.add(Edit(target_type="track", target_id=t.id, user_id=user_id, changes_json=changes))
+        audit.record_edit(s, "track", t.id, changes, user_id=user_id, reason="Очистка названия")
         n += 1
     for album_id, was, name in await pending_albums(s):
         a = await s.get(Album, album_id)
+        if a is None:
+            continue
         await editor.update_album(s, a, title=name)
         await album_names.renamed(s, a, was)
-        s.add(Edit(target_type="album", target_id=a.id, user_id=user_id, changes_json={"title": [was, name]}))
+        audit.record_edit(s, "album", a.id, {"title": [was, name]}, user_id=user_id, reason="Очистка названия альбома")
         n += 1
     await s.flush()
     return n

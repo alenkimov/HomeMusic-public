@@ -30,6 +30,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import audit
 from app.catalog import banners
 from app.catalog.banners import WIDTH
 from app.catalog.models import CatalogArtist, CatalogNotFound, split_ref
@@ -39,7 +40,7 @@ from app.library import artists
 from app.models.artists import AlbumArtist, Artist, ArtistLook, ArtistName, ArtistRef, TrackArtist
 from app.models.base import utcnow
 from app.models.catalog import CatalogCache
-from app.models.library import Album, Edit, Track
+from app.models.library import Album, Track
 from app.services import svc
 
 log = logging.getLogger(__name__)
@@ -282,7 +283,7 @@ async def choose_photo(s: AsyncSession, user_id: int | None, artist: Artist, cho
     elif choice not in (None, "album"):
         raise ValueError("Неизвестный вариант")
     look.photo_choice, look.at, look.by = choice, utcnow(), user_id
-    s.add(Edit(target_type="artist", target_id=artist.id, user_id=user_id, changes_json={"photo": [was, choice]}))
+    audit.record_edit(s, "artist", artist.id, {"photo": [was, choice]}, user_id=user_id)
     await s.flush()
 
 
@@ -316,5 +317,5 @@ async def choose_banner(s: AsyncSession, user_id: int | None, artist: Artist, ch
     else:
         raise ValueError("Неизвестный вариант")
     look.banner_choice, look.at, look.by = choice, utcnow(), user_id
-    s.add(Edit(target_type="artist", target_id=artist.id, user_id=user_id, changes_json={"banner": [was, choice]}))
+    audit.record_edit(s, "artist", artist.id, {"banner": [was, choice]}, user_id=user_id)
     await s.flush()

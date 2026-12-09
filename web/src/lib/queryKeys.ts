@@ -21,7 +21,8 @@ export const qk = {
     recent: () => ['library', 'recent'] as const,
     files: (filter?: unknown) => ['library', 'files', filter ?? 'all'] as const,
     file: (id: number) => ['library', 'file', id] as const,
-    fileJournal: (id: number) => ['library', 'file-journal', id] as const,
+    history: (kind: string, id: number, category?: string, actor?: string) =>
+      ['library', 'history', kind, id, category ?? 'all', actor ?? 'all'] as const,
     fileSteps: (trackId: number, fileId: number) => ['library', 'file-steps', trackId, fileId] as const,
     fileDoubles: () => ['library', 'file-doubles'] as const,
     trash: () => ['library', 'trash'] as const,

@@ -22,7 +22,7 @@ async def test_a_catalog_song_is_renamed_for_everyone_and_goes_back(env, monkeyp
     from app.catalog.models import CatalogTrack
     from app.db import session_scope
     from app.library.owned import annotate_tracks
-    from app.models.library import Edit, Track
+    from app.models.library import LibraryEvent, Track
 
     c = env["client"]
     cat = CatalogTrack(ref="dz:55", source="dz", id="55", title="Группа крови (Remastered 2019)", artist="Кино",
@@ -55,15 +55,15 @@ async def test_a_catalog_song_is_renamed_for_everyone_and_goes_back(env, monkeyp
         # a list the catalog answers shows the Hub's name of it
         out = (await annotate_tracks(s, [cat], 1))[0]
         assert (out.title, out.library_track_id) == ("Группа крови", tid)
-        edits = list((await s.execute(select(Edit).order_by(Edit.id))).scalars())
-        assert [(e.target_type, e.target_id, e.changes_json) for e in edits] == [
+        edits = list((await s.execute(select(LibraryEvent).where(LibraryEvent.diff_json != {}).order_by(LibraryEvent.id))).scalars())
+        assert [(e.entity_type, e.entity_id, e.diff_json) for e in edits] == [
             ("track", tid, {"title": ["Группа крови (Remastered 2019)", "Группа крови"]})]
         assert (await s.get(Track, tid)).fingerprint  # found by its new name
 
     # the same name again changes nothing and writes nothing down
     await c.patch(f"/api/library/tracks/{tid}", json={"title": "Группа крови"})
     async with session_scope() as s:
-        assert len(list((await s.execute(select(Edit))).scalars())) == 1
+        assert len(list((await s.execute(select(LibraryEvent).where(LibraryEvent.diff_json != {}))).scalars())) == 1
 
     # its own cover, and back to none
     r = await c.put(f"/api/library/tracks/{tid}/cover", files={"file": ("c.png", picture(), "image/png")})

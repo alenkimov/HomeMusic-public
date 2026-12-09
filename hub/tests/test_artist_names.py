@@ -66,7 +66,7 @@ async def test_detaching_a_profile_keeps_two_namesakes_separate(env, monkeypatch
     from app.catalog.models import ArtistPage, CatalogAlbum, CatalogArtist
     from app.db import session_scope
     from app.models.artists import Artist
-    from app.models.library import Edit
+    from app.models.library import LibraryEvent
 
     profiles = {
         "dz:50": CatalogArtist(ref="dz:50", source="dz", id="50", name="TAK", nb_fans=5103),
@@ -108,8 +108,10 @@ async def test_detaching_a_profile_keeps_two_namesakes_separate(env, monkeypatch
     assert bare_name["id"] == main["id"]
     async with session_scope() as s:
         assert len((await s.scalars(select(Artist).where(Artist.merged_into_id.is_(None)))).all()) == 2
-        edits = (await s.scalars(select(Edit).where(Edit.target_type == "artist", Edit.target_id == main["id"]))).all()
-        assert [e.changes_json["profile"] for e in edits if "profile" in e.changes_json] == [["dz:51", None]]
+        edits = (await s.scalars(select(LibraryEvent).where(
+            LibraryEvent.entity_type == "artist", LibraryEvent.entity_id == main["id"]
+        ))).all()
+        assert [e.diff_json["profile"] for e in edits if "profile" in e.diff_json] == [["dz:51", None]]
 
 
 async def test_discography_stream_reports_active_catalogs_and_pending_spotify(env, monkeypatch):

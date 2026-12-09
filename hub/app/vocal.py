@@ -24,7 +24,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import tags
+from app import audit, tags
 from app.db import session_scope
 from app.events import bus
 from app.library.layout import library_abs
@@ -197,6 +197,14 @@ async def apply_vocal_result(
             lyr.source = "instrumental"
             lyr.fetched_at = now
             tags_dirty = True
+        if tags_dirty:
+            audit.record(
+                s, "track", track.id, category="tags", kind="audio.analyzed",
+                diff={"instrumental": [False, True]},
+                meta={"vocal_ratio": round(float(res.vocal_ratio), 3)},
+                reason="В записи не обнаружен вокал — трек помечен «без слов»",
+                actor_kind="ai", actor_label="BS-RoFormer + Whisper",
+            )
 
     # 2. Missing lyrics with clear vocals -> save & activate Whisper word-level transcript.
     elif not has_lyrics and len(res.words) >= MIN_WHISPER_WORDS and transcript_lines:
@@ -212,6 +220,14 @@ async def apply_vocal_result(
                 await s.flush()
             archive.activate(lyr, variant)
             tags_dirty = True
+            audit.record(
+                s, "track", track.id, category="lyrics", kind="lyrics.updated",
+                diff={"lyrics_kind": ["none", "word"]},
+                meta={"source": "whisper", "kind": "word", "words": len(res.words), "language": res.language},
+                reason="Текст распознан по вокальной дорожке",
+                actor_kind="ai", actor_label="BS-RoFormer + Whisper",
+                ref_type="lyrics_variant", ref_id=variant.id,
+            )
 
     # 3. Existing lyrics verified against vocals.
     elif has_lyrics and lyr is not None:
@@ -227,6 +243,14 @@ async def apply_vocal_result(
                     details={"match_ratio": mratio},
                 )
                 archive.activate(lyr, variant)
+                audit.record(
+                    s, "track", track.id, category="lyrics", kind="lyrics.updated",
+                    diff={"lyrics_kind": ["plain", "word"]},
+                    meta={"source": "aligned", "kind": "word", "match_ratio": round(mratio, 2)},
+                    reason=f"Обычный текст синхронизирован по словам (совпадение {round(mratio * 100)}%)",
+                    actor_kind="ai", actor_label="Meta MMS Aligner",
+                    ref_type="lyrics_variant", ref_id=variant.id,
+                )
             # 3b. Auto-calibrate offset_ms for drifted synced lyrics (only if user hasn't manually set offset/pinned).
             elif (
                 lyr.kind == "synced"
@@ -236,6 +260,12 @@ async def apply_vocal_result(
                 and abs(res.suggested_offset_ms) >= OFFSET_MIN_APPLY_MS
             ):
                 lyr.offset_ms = res.suggested_offset_ms
+                audit.record(
+                    s, "track", track.id, category="lyrics", kind="lyrics.offset",
+                    diff={"offset_ms": [0, res.suggested_offset_ms]},
+                    reason=f"Автокалибровка сдвига караоке на {res.suggested_offset_ms:+d} мс",
+                    actor_kind="ai", actor_label="Meta MMS Aligner",
+                )
 
         # 3c. Lyrics clearly disagree with the vocal track -> two-stage check (Stage 1 math; grey zone handled by LLM in Tidy).
         else:

@@ -36,7 +36,7 @@ from app.library import presence
 from app.library.navidrome import SubsonicError
 from app.models.accounts import User
 from app.models.base import utcnow
-from app.models.library import Album, Track, TrackFileEvent
+from app.models.library import Album, LibraryEvent, Track
 from app.models.plays import FavoriteSubject, NavidromeSync, PlayEvent
 from app.play_events import FavoriteTarget
 
@@ -116,7 +116,11 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
                 key = index.root(("track", subject.canonical_key))
                 file_targets.setdefault(key, set()).update(a[3:] for a in subject.aliases if a.startswith("nd:"))
         moving = {index.root(("track", f"t:{track_id}")) for track_id in (
-            await s.scalars(select(TrackFileEvent.track_id).where(TrackFileEvent.star_from.is_not(None)).distinct())
+            await s.scalars(
+                select(LibraryEvent.entity_id)
+                .where(LibraryEvent.entity_type == "track", LibraryEvent.star_from.is_not(None))
+                .distinct()
+            )
         )}
         candidates = {key: {(st.target_type, nd_id) for nd_id in file_targets.get(key) or {st.nd_id}}
                       for key, st in dropped if key not in moving and (key not in file_targets or file_targets[key])}

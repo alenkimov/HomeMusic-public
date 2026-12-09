@@ -28,7 +28,7 @@ from app.library.owned import file_out
 from app.library.tracks import has_file
 from app.listen import forget
 from app.models.accounts import User
-from app.models.library import Track, TrackFile, TrackFileEvent, TrashedTrack
+from app.models.library import LibraryEvent, Track, TrackFile, TrashedTrack
 from app.schema import Schema
 
 router = APIRouter(tags=["library"])
@@ -145,9 +145,9 @@ async def track_keeping(track_id: int, user: User = Depends(current_user),
 async def _files_out(s: AsyncSession, t: Track) -> TrackFilesOut:
     have = await library_files.of_track(s, t.id)
     events = await library_files.history(s, t.id)
-    came = {e.file_id: e.download_item_id for e in events if e.kind == "added" and e.file_id and e.download_item_id}
+    came = {e.file_id: e.download_item_id for e in events if e.kind == "file.added" and e.file_id and e.download_item_id}
     told = await download_items.with_steps(s, set(came.values()))
-    people = await accounts.usernames(s, {e.user_id for e in events if e.user_id})
+    people = await accounts.usernames(s, {e.actor_user_id for e in events if e.actor_user_id})
     out = []
     for f in have:
         row = file_out(f)
@@ -156,12 +156,19 @@ async def _files_out(s: AsyncSession, t: Track) -> TrackFilesOut:
                                 download_id=came.get(f.id) if came.get(f.id) in told else None))
     lines = []
     for e in events:
-        data = e.file or {}
+        data = e.file_data
+        raw_path = data.get("path")
         lines.append(FileEventOut(
-            id=e.id, kind=e.kind, why=e.why, at=e.at, who=people.get(e.user_id), file_id=e.file_id,
-            file=FileOut(source=data.get("source"), codec=data.get("codec"), bitrate_kbps=data.get("bitrate_kbps"),
-                         uid=data.get("uid")),
-            name=PurePosixPath(data["path"]).name if data.get("path") else None,
+            id=e.id, kind=e.file_kind, why=e.why_code, at=e.at,
+            who=people.get(e.actor_user_id) if e.actor_user_id else e.actor_label,
+            file_id=e.file_id,
+            file=FileOut(
+                source=str(data["source"]) if data.get("source") else None,
+                codec=str(data["codec"]) if data.get("codec") else None,
+                bitrate_kbps=int(data["bitrate_kbps"]) if isinstance(data.get("bitrate_kbps"), int) else None,
+                uid=str(data["uid"]) if data.get("uid") else None,
+            ),
+            name=PurePosixPath(str(raw_path)).name if raw_path else None,
             can_restore=library_files.kept(e) is not None))
     return TrackFilesOut(track_id=t.id, artist=t.artist, title=t.title, files=out, events=lines,
                          trash_days=get_settings().cfg.library.trash_days)
@@ -229,8 +236,8 @@ async def restore_file(track_id: int, event_id: int, user: User = Depends(curren
     """A file of the track that went to the trash folder comes back as its main file."""
 
     t = await _track(s, track_id)
-    event = await s.get(TrackFileEvent, event_id)
-    if event is None or event.track_id != t.id:
+    event = await s.get(LibraryEvent, event_id)
+    if event is None or event.entity_type != "track" or event.entity_id != t.id or event.category != "file":
         raise HTTPException(404, "Записи нет")
     try:
         await library_files.restore(s, event, why="listener", user_id=user.id)

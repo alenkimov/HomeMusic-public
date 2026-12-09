@@ -66,7 +66,7 @@ const BackupPage = lazyNamed(() => import('./pages/Backup'), 'BackupPage');
 const DiscographyPage = lazyNamed(() => import('./pages/Discography'), 'DiscographyPage');
 const DownloadDetailPage = lazyNamed(() => import('./pages/DownloadDetail'), 'DownloadDetailPage');
 const DownloadsPage = lazyNamed(() => import('./pages/Downloads'), 'DownloadsPage');
-const FileJournalPage = lazyNamed(() => import('./pages/FileJournal'), 'FileJournalPage');
+const EntityHistoryPage = lazyNamed(() => import('./pages/EntityHistory'), 'EntityHistoryPage');
 const FilesPage = lazyNamed(() => import('./pages/Files'), 'FilesPage');
 const HiddenPage = lazyNamed(() => import('./pages/Hidden'), 'HiddenPage');
 const ImportPage = lazyNamed(() => import('./pages/Import'), 'ImportPage');
@@ -156,7 +156,11 @@ const ROUTES: RouteDef[] = [
   ['/quality', 'more', () => <QualityPage />],
   ['/upload', 'more', () => <UploadPage />],
   ['/playlists', 'library', () => <PlaylistsPage />],
-  ['/file/:id', 'library', (p) => <FileJournalPage key={p.id} id={Number(p.id)} />, 'text'],
+  ['/file/:id', 'library', (p) => <EntityHistoryPage key={`track:${p.id}`} kind="track" id={Number(p.id)} />, 'text'],
+  ['/history/:kind/:id', 'library', (p) => {
+    const kind = p.kind === 'album' || p.kind === 'artist' ? p.kind : 'track';
+    return <EntityHistoryPage key={`${kind}:${p.id}`} kind={kind} id={Number(p.id)} />;
+  }, 'text'],
   ['/import', 'more', (_, r) => <ImportsPage key={r.query.get('from') ?? ''} from={(['yandex', 'spotify', 'vk'] as const).find((x) => x === r.query.get('from')) ?? null} token={r.query.get('token') === '1'} />, 'text'],
   ['/import/:id', 'more', (p) => <ImportPage key={p.id} id={Number(p.id)} />, 'text'],
   ['/more', 'more', () => <MorePage />, 'text'],

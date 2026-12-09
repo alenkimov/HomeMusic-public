@@ -116,8 +116,8 @@ class Upgrade(Base):
     note: Mapped[str | None] = mapped_column(Text)
     was_codec: Mapped[str | None] = mapped_column(String(16))  # of the file it had
     was_kbps: Mapped[int | None] = mapped_column(Integer)
-    # that file gone to the trash folder (`TrackFileEvent` «trashed»): heard beside the new one, and brought back
+    # that file gone to the trash folder (`LibraryEvent` «file.trashed»): heard beside the new one, and brought back
     # from there while it is kept
-    was_event_id: Mapped[int | None] = mapped_column(ForeignKey("track_file_events.id", ondelete="SET NULL"), index=True)
+    was_event_id: Mapped[int | None] = mapped_column(ForeignKey("library_events.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

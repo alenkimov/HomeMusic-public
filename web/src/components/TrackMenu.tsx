@@ -215,6 +215,7 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
       icon: 'search', label: 'Найти другой файл', onSelect: () => openFindFile({ library_track_id: fileId, title: track.title, artist: track.artist, has_file: true }),
       detail: track.file ? <FileInfo info={track.file} className="whitespace-nowrap text-xs text-muted" /> : undefined,
     },
+    trackId != null && { icon: 'history', label: 'История трека', onSelect: () => navigate(`/file/${trackId}`) },
     'sep',
     track.has_file ? { icon: 'download', label: 'Скачано', active: true, done: true, disabled: true, onSelect: () => {} }
       : track.downloading ? { icon: 'download', label: 'Скачивается', disabled: true, onSelect: () => {} }

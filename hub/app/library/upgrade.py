@@ -54,7 +54,7 @@ from app.library.tracks import bind_refs, by_ref
 from app.lyrics.service import track_for
 from app.models.base import utcnow
 from app.models.downloads import DownloadBatch, DownloadItem, Upgrade
-from app.models.library import Track, TrackCover, TrackFile, TrackFileEvent
+from app.models.library import LibraryEvent, Track, TrackCover, TrackFile
 from app.providers.base import TrackQuery
 from app.tidy.recheck import request
 
@@ -313,7 +313,7 @@ async def mark_in(s: AsyncSession, meta: dict[str, Any], **fields: Any) -> None:
 async def put(s: AsyncSession, track_id: int, path: Path, *, user_id: int | None, codec: str | None,
               bitrate_kbps: int | None, provider: str | None, source_url: str | None, why: str = "upgrade",
               duration_s: float | None = None, attach: bool = False, expected_file_uid: str | None = None,
-              fallback_cover: bytes | None = None) -> TrackFileEvent | None:
+              fallback_cover: bytes | None = None) -> LibraryEvent | None:
     """Put the file under the track, tagged as the track is named, in the track's album, in the place of its main
     file (`files.replace_main`: that one goes to the trash folder, the track's other files stay). Returns the old
     main file's «trashed» event — what takes the replacement back. `attach`: the track has no file, this is its
@@ -386,9 +386,9 @@ async def accept(s: AsyncSession, row: Upgrade, user_id: int, *, take_file: bool
     row.state, row.staged_path = "replaced", None
 
 
-async def was(s: AsyncSession, row: Upgrade) -> TrackFileEvent | None:
+async def was(s: AsyncSession, row: Upgrade) -> LibraryEvent | None:
     """The file the track had before (its «trashed» event in the journal), while the trash folder keeps it."""
-    event = await s.get(TrackFileEvent, row.was_event_id) if row.was_event_id else None
+    event = await s.get(LibraryEvent, row.was_event_id) if row.was_event_id else None
     return event if event is not None and files.kept(event) is not None else None
 
 

@@ -31,6 +31,7 @@ from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import audit
 from app.catalog.credits import contains_multiple_credits
 from app.catalog.models import numeric_id
 from app.library.credits import composite, split_artists
@@ -38,7 +39,7 @@ from app.matching.normalize import normalize_title
 from app.matching.search_keys import fold_text
 from app.models.artists import AlbumArtist, Artist, ArtistApart, ArtistLink, ArtistName, ArtistRef, TrackArtist
 from app.models.base import utcnow
-from app.models.library import Album, Edit, Track, TrackCard, TrackCatalogRef
+from app.models.library import Album, Track, TrackCard, TrackCatalogRef
 
 
 class Taken(Exception):
@@ -596,7 +597,7 @@ async def find(s: AsyncSession, q: str, limit: int = 12) -> list[dict[str, Any]]
 
 
 def _journal(s: AsyncSession, user_id: int | None, artist_id: int, changes: dict[str, list[Any]]) -> None:
-    s.add(Edit(target_type="artist", target_id=artist_id, user_id=user_id, changes_json=changes))
+    audit.record_edit(s, "artist", artist_id, changes, user_id=user_id)
 
 
 async def add_name(s: AsyncSession, user_id: int | None, artist: Artist, name: str) -> ArtistName:
@@ -693,7 +694,14 @@ async def merge(s: AsyncSession, user_id: int | None, into: Artist, other: Artis
     for i in theirs - mine:
         s.add(ArtistLink(low_id=_pair(into.id, i)[0], high_id=_pair(into.id, i)[1]))
         was["added_links"].append(list(_pair(into.id, i)))
-    _journal(s, user_id, into.id, {"merged": [other.name, into.name]})
+    was["events"] = await audit.transfer_on_merge(
+        s,
+        "artist",
+        other.id,
+        into.id,
+        summary_diff={"merged": [other.name, into.name]},
+        user_id=user_id,
+    )
     await s.flush()
     await s.execute(update(Artist).where(Artist.merged_into_id == other.id).values(merged_into_id=into.id))
     other.merged_into_id = into.id
@@ -732,6 +740,7 @@ async def unmerge(s: AsyncSession, user_id: int | None, into: Artist, other: Art
     for table, rows in ((ArtistLink, was.get("links") or []), (ArtistApart, was.get("apart") or [])):
         for low, high in rows:
             await s.execute(insert(table).values(low_id=low, high_id=high).on_conflict_do_nothing())
+    await audit.revert_transfer(s, "artist", into.id, other.id, list(was.get("events") or []))
     _journal(s, user_id, into.id, {"unmerged": [into.name, other.name]})
     await s.flush()
 

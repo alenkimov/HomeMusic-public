@@ -8,10 +8,11 @@ from typing import Any
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import audit
 from app.library import files, trash
 from app.library.layout import lock_library
 from app.library.tracks import bind_merged, merge_into, unmerge
-from app.models.library import Album, Track, TrackCover, TrackFileEvent, TrackIsrc
+from app.models.library import Album, LibraryEvent, Track, TrackCover, TrackIsrc
 
 
 class Parted(ValueError):
@@ -27,8 +28,15 @@ async def join(s: AsyncSession, gone: Track, keep: Track, *, user_id: int | None
     last track. Returns what `part` takes back."""
     merged = await merge_into(s, gone, keep)
     record: dict[str, Any] = {"merged": merged, "track": trash.row_of(gone), "album": None, "cover": False}
-    record["journal"] = list((await s.execute(update(TrackFileEvent).where(TrackFileEvent.track_id == gone.id)
-                                              .values(track_id=keep.id).returning(TrackFileEvent.id))).scalars())
+    record["journal"] = await audit.transfer_on_merge(
+        s,
+        "track",
+        gone.id,
+        keep.id,
+        summary_diff={"merged": [f"{gone.artist} — {gone.title}", f"{keep.artist} — {keep.title}"]},
+        meta={"gone_artist": gone.artist, "gone_title": gone.title},
+        user_id=user_id,
+    )
     trashed = []
     for f in await files.of_track(s, gone.id):
         f.track_id, f.main = keep.id, False
@@ -66,16 +74,17 @@ async def part(s: AsyncSession, keep: Track, record: dict[str, Any], *, user_id:
     """`join` taken back: the track that went is again, its files back from the trash folder, its journal and all
     that was its own its again (`unmerge`). `Parted`: a file of it is not in the trash folder any more (brought back
     to `keep` from its journal, or stirred out). Returns the track and the playlists that changed."""
-    events = [await s.get(TrackFileEvent, i) for i in record["files"]]
-    if any(e is None or e.track_id != keep.id or files.kept(e) is None for e in events):
+    events = [await s.get(LibraryEvent, i) for i in record["files"]]
+    if any(e is None or e.entity_type != "track" or e.entity_id != keep.id or files.kept(e) is None for e in events):
         raise Parted("Файла копии уже нет в корзине: его вернули к этому треку или он стёрт")
 
     await lock_library(s)
     back = await trash.revive(s, record["track"], record.get("album"))
-    await s.execute(update(TrackFileEvent).where(TrackFileEvent.id.in_(record.get("journal") or []),
-                                                 TrackFileEvent.track_id == keep.id).values(track_id=back.id))
+    await audit.revert_transfer(s, "track", keep.id, back.id, list(record.get("journal") or []))
     for e in events:
-        e.track_id = back.id
+        assert e is not None
+        e.entity_id = back.id
+        e.merged_from_id = None
         await s.flush()
         await files.restore(s, e, why="revert", user_id=user_id)
     if record.get("cover"):

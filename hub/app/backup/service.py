@@ -22,7 +22,7 @@ from app.jobs.queue import PermanentError, enqueue, handler
 from app.library.importer import album_reldir
 from app.library.layout import library_abs
 from app.models.base import utcnow
-from app.models.library import Album, Edit, TrackFile
+from app.models.library import Album, LibraryEvent, TrackFile
 from app.models.system import AppSetting, BackupFile, Job
 from app.security import decrypt, encrypt
 
@@ -178,7 +178,10 @@ async def _wanted(s: AsyncSession) -> dict[str, tuple[Path, str]]:
         if p.is_file():
             st = p.stat()
             out[f"upload:{uid}"] = (p, f"{st.st_size}:{st.st_mtime_ns}")
-    covered = select(Edit.target_id).where(Edit.target_type == "album", Edit.changes_json.has_key("cover"))
+    covered = select(LibraryEvent.entity_id).where(
+        LibraryEvent.entity_type == "album",
+        LibraryEvent.kind == "cover.changed",
+    )
     for album in (await s.execute(select(Album).where(Album.id.in_(covered)))).scalars():
         p = library_abs(album.cover_path) if album.cover_path else library_abs(album_reldir(album)) / "cover.jpg"
         if p.is_file():

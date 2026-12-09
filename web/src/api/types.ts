@@ -79,6 +79,44 @@ export type TrackFilesOut = Schemas['TrackFilesOut'];
 /** How a file came: the journal of the download that brought it. */
 export type DownloadStepsOut = Schemas['DownloadStepsOut'];
 
+export type HistoryEntityType = 'track' | 'album' | 'artist';
+export type HistoryActorKind = 'user' | 'ai' | 'rule' | 'system';
+
+export interface HistoryEventOut {
+  id: number;
+  at: ISODateTime;
+  category: string;
+  kind: string;
+  actor_kind: HistoryActorKind;
+  actor_name: string | null;
+  actor_is_me: boolean;
+  via: string | null;
+  reason: string | null;
+  diff: Record<string, unknown>;
+  meta: Record<string, unknown>;
+  ref_type: string | null;
+  ref_id: number | null;
+  merged_from_id: number | null;
+  file_id: number | null;
+  download_id: number | null;
+  can_restore: boolean;
+  can_revert_proposal: boolean;
+}
+
+export interface EntityHistoryOut {
+  entity_type: HistoryEntityType;
+  entity_id: number;
+  title: string;
+  subtitle: string | null;
+  cover_url: string | null;
+  created_at: ISODateTime;
+  files: TrackFileOut[];
+  trash_days: number;
+  events: HistoryEventOut[];
+  has_more: boolean;
+  next_before_id: number | null;
+}
+
 export type TrackOut = Schemas['TrackOut'];
 
 export type AlbumOut = Schemas['AlbumOut'];

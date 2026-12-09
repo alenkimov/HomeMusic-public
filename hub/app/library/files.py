@@ -30,7 +30,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import auth, playlists
+from app import audit, auth, playlists
 from app.config import get_settings
 from app.errors import EXTERNAL_ERRORS
 from app.events import bus
@@ -39,7 +39,7 @@ from app.library.layout import library_abs, lock_library, move_file, remove_empt
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.downloads import DownloadItem
-from app.models.library import Track, TrackFile, TrackFileEvent
+from app.models.library import LibraryEvent, Track, TrackFile
 from app.models.playlists import Playlist, PlaylistItem
 from app.tidy.recheck import request
 
@@ -83,14 +83,48 @@ async def of_track(s: AsyncSession, track_id: int) -> list[TrackFile]:
                                  .order_by(TrackFile.main.desc(), TrackFile.id.desc()))).scalars())
 
 
+_WHY_LABEL: dict[str, str] = {
+    "download": "Загрузка",
+    "upload": "Загрузка файла",
+    "picked": "Выбор файла",
+    "upgrade": "Автоулучшение",
+    "double": "Наведение порядка",
+    "missing": "Проверка диска",
+    "revert": "Откат",
+}
+
+
 async def note(s: AsyncSession, track_id: int, kind: str, *, file: TrackFile | None = None,
                data: dict[str, Any] | None = None, why: str, user_id: int | None = None, trash_path: str | None = None,
-               star_from: str | None = None, download_item_id: int | None = None) -> TrackFileEvent:
-    event = TrackFileEvent(track_id=track_id, at=utcnow(), kind=kind, file_id=file.id if file is not None else None,
-                           file=data if data is not None else snapshot(file) if file is not None else {}, why=why,
-                           trash_path=trash_path, star_from=star_from, download_item_id=download_item_id,
-                           user_id=user_id)
-    s.add(event)
+               star_from: str | None = None, download_item_id: int | None = None) -> LibraryEvent:
+    file_snap = data if data is not None else snapshot(file) if file is not None else {}
+    ctx = audit.current_actor()
+    actor_kind = None
+    actor_label = _WHY_LABEL.get(why)
+    if ctx is None:
+        if user_id is not None:
+            actor_kind = "user"
+        elif why in ("upgrade", "double"):
+            actor_kind = "rule"
+        else:
+            actor_kind = "system"
+    event = audit.record(
+        s,
+        "track",
+        track_id,
+        category="file",
+        kind=f"file.{kind}",
+        meta={"file": file_snap, "why": why},
+        actor_kind=actor_kind,
+        actor_user_id=user_id,
+        actor_label=actor_label,
+        ref_type="download_item" if download_item_id is not None else None,
+        ref_id=download_item_id,
+        file_id=file.id if file is not None else None,
+        trash_path=trash_path,
+        star_from=star_from,
+        download_item_id=download_item_id,
+    )
     await s.flush()
     return event
 
@@ -137,7 +171,7 @@ def _trash_place(rel: str) -> Path:
 
 
 async def trash(s: AsyncSession, file: TrackFile, *, why: str, user_id: int | None = None,
-                promote: bool = True) -> TrackFileEvent:
+                promote: bool = True) -> LibraryEvent:
     """The file goes to the trash folder (kept there `library.trash_days`), its row with it; the journal keeps what
     it was and where it lies. The main one gone, the newest of the track's others is the main one (unless
     `promote` is False: one comes in its place)."""
@@ -179,28 +213,29 @@ async def lost(s: AsyncSession, file: TrackFile) -> None:
             await _check_recording(s, track_id)
 
 
-def kept(event: TrackFileEvent) -> Path | None:
+def kept(event: LibraryEvent) -> Path | None:
     """The file of a «trashed» event, while the trash folder keeps it (None: brought back, or purged)."""
-    if event.kind != "trashed" or not event.trash_path:
+    if event.kind != "file.trashed" or not event.trash_path:
         return None
     p = Path(event.trash_path)
     return p if p.is_file() else None
 
 
-async def restore(s: AsyncSession, event: TrackFileEvent, *, why: str = "listener", user_id: int | None = None) -> TrackFile:
+async def restore(s: AsyncSession, event: LibraryEvent, *, why: str = "listener", user_id: int | None = None) -> TrackFile:
     """A file of the trash folder (its «trashed» event) back into the library, beside the track's other files, as
     the main one. `FileGone`: the trash folder keeps it no more."""
 
     src = kept(event)
     if src is None:
         raise FileGone("Этого файла в корзине уже нет")
-    track = await s.get(Track, event.track_id)
+    track = await s.get(Track, event.entity_id)
     if track is None:
         raise FileGone("Трека уже нет")
-    data = dict(event.file or {})
+    data = dict(event.file_data)
     main = await main_of(s, track.id)
     # where it was; else beside the main file, named as the trash folder kept it
-    rel = data.get("path")
+    raw_rel = data.get("path")
+    rel = raw_rel if isinstance(raw_rel, str) and raw_rel else None
     if not rel and main is not None:
         rel = (PurePosixPath(main.path).parent / src.name).as_posix()
     if not rel:
@@ -211,17 +246,27 @@ async def restore(s: AsyncSession, event: TrackFileEvent, *, why: str = "listene
         dest = unique_path(dest.parent, dest.name)
     await asyncio.to_thread(dest.parent.mkdir, parents=True, exist_ok=True)
     await asyncio.to_thread(move_file, src, dest)
-    uid = data.get("uid")
+    raw_uid = data.get("uid")
+    uid = raw_uid if isinstance(raw_uid, str) and raw_uid else None
     if not uid or (await s.execute(select(TrackFile.id).where(TrackFile.uid == uid))).first() is not None:
         uid = str(uuid.uuid4())
     acquired = data.get("acquired_at")
     uploaded = data.get("source_upload_date")
+    raw_warnings = data.get("warnings")
+    warnings_list = [str(w) for w in raw_warnings] if isinstance(raw_warnings, list) else []
+    codec_v = data.get("codec")
+    kbps_v = data.get("bitrate_kbps")
+    source_v = data.get("source")
+    url_v = data.get("source_url")
+    added_v = data.get("added_by")
     file = TrackFile(track_id=track.id, uid=uid, path=dest.relative_to(library_abs("")).as_posix(), nd_song_id=None,
-                     codec=data.get("codec"), bitrate_kbps=data.get("bitrate_kbps"), source=data.get("source"),
-                     source_url=data.get("source_url"), locked=bool(data.get("locked")),
-                     source_upload_date=date.fromisoformat(uploaded) if uploaded else None,
-                     acquired_at=datetime.fromisoformat(acquired) if acquired else utcnow(),
-                     warnings=list(data.get("warnings") or []), added_by=data.get("added_by"), main=False)
+                     codec=codec_v if isinstance(codec_v, str) else None,
+                     bitrate_kbps=kbps_v if isinstance(kbps_v, int) else None,
+                     source=source_v if isinstance(source_v, str) else None,
+                     source_url=url_v if isinstance(url_v, str) else None, locked=bool(data.get("locked")),
+                     source_upload_date=date.fromisoformat(uploaded) if isinstance(uploaded, str) and uploaded else None,
+                     acquired_at=datetime.fromisoformat(acquired) if isinstance(acquired, str) and acquired else utcnow(),
+                     warnings=warnings_list, added_by=added_v if isinstance(added_v, int) else None, main=False)
     s.add(file)
     await s.flush()
     event.trash_path = None  # it is not there any more: brought back
@@ -230,33 +275,40 @@ async def restore(s: AsyncSession, event: TrackFileEvent, *, why: str = "listene
     return file
 
 
-async def history(s: AsyncSession, track_id: int) -> list[TrackFileEvent]:
-    """The journal of the track's files, the latest first."""
-    return list((await s.execute(select(TrackFileEvent).where(TrackFileEvent.track_id == track_id)
-                                 .order_by(TrackFileEvent.at.desc(), TrackFileEvent.id.desc()))).scalars())
+async def history(s: AsyncSession, track_id: int) -> list[LibraryEvent]:
+    """The file-lifecycle journal of the track, the latest first."""
+    return list((await s.execute(
+        select(LibraryEvent)
+        .where(
+            LibraryEvent.entity_type == "track",
+            LibraryEvent.entity_id == track_id,
+            LibraryEvent.category == "file",
+        )
+        .order_by(LibraryEvent.at.desc(), LibraryEvent.id.desc())
+    )).scalars())
 
 
 async def move_stars(s: AsyncSession) -> int:
     """The main files changed since Navidrome last scanned: a listener's ♥ on the track moves there from the old
     file's song to the new one's, once Navidrome has the new one (a change whose new song it has not got yet waits
     for the next scan). Returns how many changes were carried over."""
-    pending = list((await s.execute(select(TrackFileEvent).where(TrackFileEvent.star_from.is_not(None))
-                                    .order_by(TrackFileEvent.id))).scalars())
+    pending = list((await s.execute(select(LibraryEvent).where(LibraryEvent.star_from.is_not(None))
+                                    .order_by(LibraryEvent.id))).scalars())
     done = 0
     for event in pending:
-        main = await main_of(s, event.track_id)
+        main = await main_of(s, event.entity_id)
         if main is None:
             event.star_from = None
             continue
         if not main.nd_song_id:
             continue  # Navidrome has not scanned it yet
         old, new = event.star_from, main.nd_song_id
-        if old == new:
+        if old is None or old == new:
             event.star_from = None
             continue
         users = list((await s.execute(select(User).join(Playlist, Playlist.user_id == User.id)
                                       .join(PlaylistItem, PlaylistItem.playlist_id == Playlist.id)
-                                      .where(Playlist.kind == playlists.LIKED, PlaylistItem.track_id == event.track_id)
+                                      .where(Playlist.kind == playlists.LIKED, PlaylistItem.track_id == event.entity_id)
                                       .distinct())).scalars())
         moved = True
         for user in users:
@@ -267,7 +319,7 @@ async def move_stars(s: AsyncSession) -> int:
                 bus.publish(user.id, "library", {"kind": "starred", "song_ids": [new]})
             except EXTERNAL_ERRORS as e:  # Navidrome away: tried again after the next scan
                 moved = False
-                log.warning("♥ of track %s not moved to its new file for user %s: %r", event.track_id, user.id, e)
+                log.warning("♥ of track %s not moved to its new file for user %s: %r", event.entity_id, user.id, e)
             finally:
                 await nd.aclose()
         if moved:
@@ -292,7 +344,15 @@ async def of_song(s: AsyncSession, nd_song_id: str) -> TrackFile | None:
 
 async def came_by(s: AsyncSession, track_id: int, file_id: int) -> DownloadItem | None:
     """The download that brought this file of the track."""
-    return (await s.execute(select(DownloadItem).join(TrackFileEvent, TrackFileEvent.download_item_id == DownloadItem.id)
-                            .where(TrackFileEvent.track_id == track_id, TrackFileEvent.file_id == file_id,
-                                   TrackFileEvent.kind == "added")
-                            .order_by(TrackFileEvent.id.desc()).limit(1))).scalar_one_or_none()
+    return (await s.execute(
+        select(DownloadItem)
+        .join(LibraryEvent, LibraryEvent.download_item_id == DownloadItem.id)
+        .where(
+            LibraryEvent.entity_type == "track",
+            LibraryEvent.entity_id == track_id,
+            LibraryEvent.file_id == file_id,
+            LibraryEvent.kind == "file.added",
+        )
+        .order_by(LibraryEvent.id.desc())
+        .limit(1)
+    )).scalar_one_or_none()

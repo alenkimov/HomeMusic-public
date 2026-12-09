@@ -25,7 +25,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import listen, vocal
+from app import audit, listen, vocal
 from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
@@ -333,20 +333,28 @@ async def check_track_proposal(
                             or live_prop.state != "open"
                         ):
                             break
-                        await upgrade.take_picked(
-                            s,
-                            actor_id,
-                            live_track,
-                            dl_path,
-                            codec=info.codec,
-                            bitrate_kbps=info.bitrate_kbps,
-                            provider=cand.provider,
-                            source_url=cand.page_url,
-                            duration_s=info.duration_s,
-                            likeness=alike,
-                            expected_file_uid=snapshot_file.uid,
-                            note=f"автозамена версии без цензуры ({cand.provider}, {fmt})",
-                        )
+                        reason = f"Автозамена на версию без цензуры ({cand.provider}, {fmt})"
+                        with audit.as_actor(
+                            "ai",
+                            label="BS-RoFormer + Whisper",
+                            reason=reason,
+                            ref_type="tidy_proposal",
+                            ref_id=proposal_id,
+                        ):
+                            await upgrade.take_picked(
+                                s,
+                                actor_id,
+                                live_track,
+                                dl_path,
+                                codec=info.codec,
+                                bitrate_kbps=info.bitrate_kbps,
+                                provider=cand.provider,
+                                source_url=cand.page_url,
+                                duration_s=info.duration_s,
+                                likeness=alike,
+                                expected_file_uid=snapshot_file.uid,
+                                note=f"автозамена версии без цензуры ({cand.provider}, {fmt})",
+                            )
                         new_file = await main_of(s, live_track.id)
                         if new_file is not None:
                             new_req = await vocal.prepare_vocal_request(s, live_track, new_file)

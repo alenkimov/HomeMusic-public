@@ -64,6 +64,8 @@ import type {
   CatalogPlaylistOut,
   NamesakeOut,
   DownloadStepsOut,
+  EntityHistoryOut,
+  HistoryEntityType,
   TrackFilesOut,
   HistoryOut,
   ForYouItem,
@@ -557,6 +559,12 @@ export const api = {
   makeFileMain: (trackId: number, fileId: number) => request<TrackFilesOut>('POST', `/api/library/tracks/${trackId}/files/${fileId}/main`),
   trashFile: (trackId: number, fileId: number) => request<TrackFilesOut>('POST', `/api/library/tracks/${trackId}/files/${fileId}/trash`),
   restoreFile: (trackId: number, eventId: number) => request<TrackFilesOut>('POST', `/api/library/tracks/${trackId}/files/restore/${eventId}`),
+  entityHistory: (
+    entityType: HistoryEntityType,
+    entityId: number,
+    opts?: { category?: string; actor?: string; limit?: number; before_id?: number },
+    signal?: AbortSignal,
+  ) => request<EntityHistoryOut>('GET', withQuery(`/api/library/history/${entityType}/${entityId}`, opts ?? {}), { signal }),
   /** «Для вас»: the lists the Hub makes by itself, and one of them as its page shows it. */
   forYou: (signal?: AbortSignal) => request<ForYouItem[]>('GET', '/api/for-you', { signal }),
   /** The list's latest mix or issue was opened: it is not «новый» any more. */

@@ -16,7 +16,7 @@ from sqlalchemy import text as sql
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import tag_taxonomy
+from app import audit, tag_taxonomy
 from app.lyrics import translate
 from app.models.base import utcnow
 from app.models.library import Track
@@ -346,19 +346,27 @@ async def assign_tracks(s: AsyncSession, user_id: int, track_ids: list[int], add
             select(Tag).where(Tag.id.in_({*add, *remove}), Tag.group == "own", Tag.user_id == user_id)
         )).scalars()
     }
-    for tid in dict.fromkeys(add):
-        if tid not in allowed:
-            continue
+    add_ids = [tid for tid in dict.fromkeys(add) if tid in allowed]
+    rem_ids = [tid for tid in dict.fromkeys(remove) if tid in allowed and tid not in add]
+    for tid in add_ids:
         for i in range(0, len(track_ids), 300):
             part = track_ids[i:i + 300]
             await s.execute(insert(TrackTag).values([{"track_id": t, "tag_id": tid, "auto": False} for t in part])
                             .on_conflict_do_nothing())
-    for tid in dict.fromkeys(remove):
-        if tid not in allowed or tid in add:
-            continue
+    for tid in rem_ids:
         for i in range(0, len(track_ids), 300):
             part = track_ids[i:i + 300]
             await s.execute(delete(TrackTag).where(TrackTag.tag_id == tid, TrackTag.track_id.in_(part)))
+    if (add_ids or rem_ids) and track_ids:
+        diff: dict[str, object] = {}
+        if add_ids:
+            diff["tags_added"] = [allowed[tid].name for tid in add_ids]
+        if rem_ids:
+            diff["tags_removed"] = [allowed[tid].name for tid in rem_ids]
+        batch = audit.new_batch_id() if len(track_ids) > 1 else None
+        for t in track_ids:
+            audit.record(s, "track", t, category="tags", kind="tags.updated", diff=diff,
+                         actor_user_id=user_id, batch_id=batch)
     return len(track_ids)
 
 

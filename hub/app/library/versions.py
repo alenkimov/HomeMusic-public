@@ -23,13 +23,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app import audit
 from app.catalog import corrections
 from app.library import song_search
 from app.library.artwork import track_cover_url
 from app.library.files import mains
 from app.matching.normalize import split_version
 from app.models.catalog import CatalogCorrection, CatalogReleaseTrackLink
-from app.models.library import Album, Edit, Song, SongTrack, Track, TrackApart, TrackCatalogRef, TrackFile
+from app.models.library import Album, LibraryEvent, Song, SongTrack, Track, TrackApart, TrackCatalogRef, TrackFile
 from app.providers.base import TrackQuery
 
 
@@ -38,12 +39,13 @@ async def _row(s: AsyncSession, track_id: int) -> SongTrack | None:
 
 
 async def manually_separated(s: AsyncSession, track_ids: Iterable[int] | None = None) -> set[frozenset[int]]:
-    split = Edit.changes_json["different_song_from"]
-    query = select(Edit.target_id, split[1]).where(
-        Edit.target_type == "track", Edit.changes_json.has_key("different_song_from"),
+    split = LibraryEvent.diff_json["different_song_from"]
+    query = select(LibraryEvent.entity_id, split[1]).where(
+        LibraryEvent.entity_type == "track",
+        LibraryEvent.diff_json.has_key("different_song_from"),
     )
     if track_ids is not None:
-        query = query.where(Edit.target_id.in_(track_ids))
+        query = query.where(LibraryEvent.entity_id.in_(track_ids))
     return {frozenset((track_id, other)) for track_id, previous in await s.execute(query) for other in previous}
 
 
@@ -301,7 +303,7 @@ async def card(s: AsyncSession, track: Track) -> dict[str, Any]:
 
 
 def _journal(s: AsyncSession, user_id: int | None, track_id: int, changes: dict[str, list[Any]]) -> None:
-    s.add(Edit(target_type="track", target_id=track_id, user_id=user_id, changes_json=changes))
+    audit.record_edit(s, "track", track_id, changes, user_id=user_id)
 
 
 async def link(s: AsyncSession, user_id: int | None, of: Track, other: Track) -> None:
@@ -326,6 +328,18 @@ async def link(s: AsyncSession, user_id: int | None, of: Track, other: Track) ->
     else:
         return
     _journal(s, user_id, other.id, {"version_of": [None, of.title]})
+    audit.record(
+        s,
+        "track",
+        of.id,
+        category="link",
+        kind="version.added",
+        diff={"version_added": [None, other.title]},
+        meta={"version_track_id": other.id, "label": _guess(other.title)},
+        actor_user_id=user_id,
+        ref_type="track",
+        ref_id=other.id,
+    )
     await s.flush()
 
 

@@ -15,7 +15,7 @@ from datetime import timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import tags
+from app import audit, tags
 from app.db import session_scope
 from app.events import bus
 from app.mixes import embedder
@@ -198,8 +198,21 @@ async def infer_batch(limit: int = BATCH_SIZE) -> int:
             else:
                 source_values.pop("embedder", None)
             if source_values != (track.genre_sources or {}):
+                was_moods = list((track.genre_sources or {}).get("embedder") or [])
                 track.genre_sources = source_values or None
                 changed.append(track.id)
+                added_m = [x for x in inferred if x not in was_moods]
+                removed_m = [x for x in was_moods if x not in inferred]
+                if added_m or removed_m:
+                    audit.record(
+                        s, "track", track.id, category="tags", kind="audio.analyzed",
+                        diff={
+                            **({"tags_added": added_m} if added_m else {}),
+                            **({"tags_removed": removed_m} if removed_m else {}),
+                        },
+                        reason="Определены настроение и контекст по звучанию",
+                        actor_kind="ai", actor_label="MuQ-MuLan",
+                    )
             track.moods_checked_at = now
         if changed:
             await s.flush()

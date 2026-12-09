@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import tags
+from app import audit, tags
 from app.catalog import registry, release_links, release_matches
 from app.config import get_settings
 from app.library import acoustic, album_names, artists, covers_kept, files, importer, tagger, titles, track_names
@@ -40,7 +40,7 @@ from app.library.tracks import bind_refs, by_ref, catalog_bound, dz_id, dz_ref
 from app.matching.normalize import fingerprint, normalize_title
 from app.models.base import utcnow
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
-from app.models.library import Album, AlbumName, Track, TrackFile, TrackFileEvent
+from app.models.library import Album, AlbumName, LibraryEvent, Track, TrackFile
 
 log = logging.getLogger(__name__)
 
@@ -419,6 +419,15 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         file.chroma = got[0] if got else None
     s.add(track)
     await s.flush()
+    if known is None:
+        audit.record_birth(
+            s, "track", track.id,
+            actor_user_id=spec.added_by,
+            actor_label=None if spec.added_by else "Импорт / сканирование",
+            meta={"artist": track.artist, "title": track.title, "source": spec.source, "why": spec.why},
+            ref_type="download_item" if spec.download_item_id else None,
+            ref_id=spec.download_item_id,
+        )
     if album is None and cover and own is None:
         await covers_kept.keep_track_cover(s, track, image or cover, cover, {"source": spec.source or "file"}, spec.added_by)
     await bind_refs(s, track, [ref])
@@ -466,7 +475,7 @@ def cleanup_dir(d: Path) -> None:
 
 
 async def replace_main(s: AsyncSession, track_id: int, path: Path, spec: Any, *, why: str, user_id: int | None,
-                       expected_file_uid: str | None = None) -> TrackFileEvent | None:
+                       expected_file_uid: str | None = None) -> LibraryEvent | None:
     """`path` (in the staging folder) comes in the place of the track's main file, which goes to the trash folder
     (the track's other files stay). Returns the main file's «trashed» event (None: the track had no file): what
     takes the replacement back (`restore`). If the new file does not come in, the old one is put back where it
@@ -483,16 +492,26 @@ async def replace_main(s: AsyncSession, track_id: int, path: Path, spec: Any, *,
     except Exception:
         if gone is not None and (src := kept(gone)) is not None:
             # the library is still this transaction's (`trash` took it); the session may be broken: the disk alone
-            home = library_abs(gone.file["path"])
-            if not await asyncio.to_thread(home.exists):
-                await asyncio.to_thread(home.parent.mkdir, parents=True, exist_ok=True)
-                await asyncio.to_thread(move_file, src, home)
+            raw_home = gone.file_data.get("path")
+            if isinstance(raw_home, str) and raw_home:
+                home = library_abs(raw_home)
+                if not await asyncio.to_thread(home.exists):
+                    await asyncio.to_thread(home.parent.mkdir, parents=True, exist_ok=True)
+                    await asyncio.to_thread(move_file, src, home)
         raise
     if gone is not None:
         # the new file is the main one in the old one's place: the ♥ moves from the old file's song to it
-        came = (await s.execute(select(TrackFileEvent).where(TrackFileEvent.track_id == track_id,
-                                                             TrackFileEvent.kind == "added")
-                                .order_by(TrackFileEvent.id.desc()).limit(1))).scalar_one()
-        came.star_from = came.star_from or (gone.file or {}).get("nd_song_id")
+        came = (await s.execute(
+            select(LibraryEvent)
+            .where(
+                LibraryEvent.entity_type == "track",
+                LibraryEvent.entity_id == track_id,
+                LibraryEvent.kind == "file.added",
+            )
+            .order_by(LibraryEvent.id.desc())
+            .limit(1)
+        )).scalar_one()
+        old_song = gone.file_data.get("nd_song_id")
+        came.star_from = came.star_from or (str(old_song) if old_song else None)
         await s.flush()
     return gone

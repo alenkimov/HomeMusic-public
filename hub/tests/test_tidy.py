@@ -122,7 +122,7 @@ async def _open(c, section: str) -> list[dict]:
 
 async def test_a_name_is_put_right_written_down_and_taken_back(env):
     from app.db import session_scope
-    from app.models.library import Edit, Track
+    from app.models.library import LibraryEvent, Track
 
     c = env["client"]
     tid = await _add(artist="Jin", title="Kagerou Days (Official Video)")
@@ -140,7 +140,9 @@ async def test_a_name_is_put_right_written_down_and_taken_back(env):
     async with session_scope() as s:
         t = await s.get(Track, tid)
         assert t.title == "Kagerou Days" and t.renamed_at is not None
-        assert (await s.execute(Edit.__table__.select().where(Edit.target_id == tid))).first() is not None
+        assert (await s.execute(LibraryEvent.__table__.select().where(
+            LibraryEvent.entity_type == "track", LibraryEvent.entity_id == tid
+        ))).first() is not None
     (j,) = (await c.get("/api/tidy/journal")).json()
     assert j["id"] == p["id"] and j["decided_by"] == "admin"
 

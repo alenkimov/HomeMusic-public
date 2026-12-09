@@ -20,6 +20,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import audit
 from app.catalog import registry
 from app.config import get_settings
 from app.library import album_names, tagger, trash
@@ -32,7 +33,7 @@ from app.matching.normalize import fingerprint
 from app.models.artists import AlbumArtist, Artist, TrackArtist
 from app.models.base import utcnow
 from app.models.catalog import CatalogRelease
-from app.models.library import Album, AlbumName, Edit, Track, TrackCover, TrackFile
+from app.models.library import Album, AlbumName, Track, TrackCover, TrackFile
 
 log = logging.getLogger(__name__)
 
@@ -175,6 +176,14 @@ async def join_albums(s: AsyncSession, source: Album, target: Album) -> dict:
     title = source.title
     children = await registry.join_editions(s, source_release, target_release)
     record["editions"] = {"source": source_release.id, "target": target_release.id, "children": children}
+    record["events"] = await audit.transfer_on_merge(
+        s,
+        "album",
+        source.id,
+        target.id,
+        summary_diff={"merged": [source.title, target.title]},
+        meta={"source_artist": source.album_artist},
+    )
     await move_tracks(s, record["tracks"], target)
     if (await s.get(Album, source.id)) is not None:  # no track: `move_tracks` did not see it go
         await s.delete(source)
@@ -329,7 +338,7 @@ async def rewrite(s: AsyncSession, artist: Artist, user_id: int | None = None) -
         if new == album.album_artist:
             continue
         same = await find_album(s, title=album.title, album_artist=new, deezer_album_id=album.deezer_album_id)
-        s.add(Edit(target_type="album", target_id=album.id, user_id=user_id, changes_json={"album_artist": [album.album_artist, new]}))
+        audit.record_edit(s, "album", album.id, {"album_artist": [album.album_artist, new]}, user_id=user_id)
         if same is not None and same.id != album.id:
             await merge_albums(s, [album.id], same)
         else:
@@ -342,7 +351,7 @@ async def rewrite(s: AsyncSession, artist: Artist, user_id: int | None = None) -
         if len(theirs) == len(parts):
             new = credit_line(track.artist, parts, theirs)
             if new != track.artist:
-                s.add(Edit(target_type="track", target_id=track.id, user_id=user_id, changes_json={"artist": [track.artist, new]}))
+                audit.record_edit(s, "track", track.id, {"artist": [track.artist, new]}, user_id=user_id)
                 await update_track(s, track, artist=new)
                 track.fingerprint = fingerprint(track.artist, track.title)
                 changed += 1

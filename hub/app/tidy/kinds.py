@@ -17,6 +17,7 @@ from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import audit
 from app.catalog.registry import lock_editions
 from app.imports import review as import_review
 from app.library import artists
@@ -150,16 +151,32 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
         if not await s.get(TidyProposal, p.id, with_for_update=True, populate_existing=True) or p.state != "open":
             raise Changed("Это предложение уже решено")
     after = After(rewrite=set())
-    if p.kind == "album_edition" and automatic:
-        if not await edition_ties.still_confirmed(s, p):
-            raise NeedsReview("Нужна повторная проверка связи релиза с альбомом")
-        undo = await edition_ties.apply(s, user, p, after, skip, automatic=True)
-    elif not await holds(s, p):
-        await s.delete(p)
-        await s.flush()
-        raise Changed("С тех пор это уже изменили — предложение снято")
-    else:
-        undo = await version_duplicate(s, user, p, after) if duplicate else await KINDS[p.kind].apply(s, user, p, after, skip)
+    actor_kind = ("ai" if p.by == "ai" else "rule") if automatic else "user"
+    actor_label = (
+        ("ИИ · Наведение порядка" if p.by == "ai" else "Правило · Наведение порядка")
+        if automatic
+        else None
+    )
+    with audit.as_actor(
+        actor_kind,
+        user_id=None if automatic else user.id,
+        label=actor_label,
+        reason=p.why,
+        via=None if automatic else f"tidy:{p.by}",
+        ref_type="tidy_proposal",
+        ref_id=p.id,
+        batch_id=audit.new_batch_id(),
+    ):
+        if p.kind == "album_edition" and automatic:
+            if not await edition_ties.still_confirmed(s, p):
+                raise NeedsReview("Нужна повторная проверка связи релиза с альбомом")
+            undo = await edition_ties.apply(s, user, p, after, skip, automatic=True)
+        elif not await holds(s, p):
+            await s.delete(p)
+            await s.flush()
+            raise Changed("С тех пор это уже изменили — предложение снято")
+        else:
+            undo = await version_duplicate(s, user, p, after) if duplicate else await KINDS[p.kind].apply(s, user, p, after, skip)
     if p.kind in ("lyrics", "uncensor"):
         undo["after"] = text_hash(await s.get(Lyrics, p.subject_id))
     p.undo_json, p.state, p.decided_at, p.decided_by = undo, "accepted", utcnow(), user.id
@@ -269,10 +286,19 @@ async def revert(s: AsyncSession, user: User, p: TidyProposal) -> After:
     if p.state != "accepted":
         raise Changed("Это предложение не принято")
     after = After(rewrite=set())
-    if p.kind == "version" and (p.undo_json or {}).get("duplicate_keep"):
-        await version_duplicate_revert(s, user, p, after)
-    else:
-        await KINDS[p.kind].revert(s, user, p, after)
+    with audit.as_actor(
+        "user",
+        user_id=user.id,
+        reason=f"Откат: {p.why}" if p.why else "Откат правки",
+        via="tidy:revert",
+        ref_type="tidy_proposal",
+        ref_id=p.id,
+        batch_id=audit.new_batch_id(),
+    ):
+        if p.kind == "version" and (p.undo_json or {}).get("duplicate_keep"):
+            await version_duplicate_revert(s, user, p, after)
+        else:
+            await KINDS[p.kind].revert(s, user, p, after)
     p.state, p.decided_at, p.decided_by = "reverted", utcnow(), user.id
     await s.flush()
     return after

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import vocal
+from app import audit, vocal
 from app.ai import llm
 from app.auth import admin_user, current_user
 from app.db import get_session, session_scope
@@ -235,7 +235,8 @@ async def choose(body: ChooseIn, user: User = Depends(current_user),
     if body.source is not None and body.variant_id is not None:
         raise HTTPException(422, "Выберите один вариант текста")
     try:
-        row = await service.choose(s, await _own(s, body.track_id), body.source, variant_id=body.variant_id)
+        with audit.as_actor("user", user_id=user.id):
+            row = await service.choose(s, await _own(s, body.track_id), body.source, variant_id=body.variant_id)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     await s.commit()
@@ -252,7 +253,8 @@ async def reset(body: ResetIn, user: User = Depends(current_user),
     """Forget the choice made by hand («no lyrics for this track», another source's text) and look for the text
     again, as for a new track."""
     track = await _own(s, body.track_id)
-    row = await service.ensure(s, track, force=True)
+    with audit.as_actor("user", user_id=user.id):
+        row = await service.ensure(s, track, force=True)
     await s.commit()
     return _out(row)
 
@@ -264,7 +266,18 @@ async def offset(body: OffsetIn, user: User = Depends(current_user),
     row = await s.get(Lyrics, body.track_id)
     if row is None:
         raise HTTPException(404, "У этого трека нет текста")
+    prev = row.offset_ms
     row.offset_ms = body.offset_ms
+    if prev != body.offset_ms:
+        with audit.as_actor("user", user_id=user.id):
+            audit.record(
+                s,
+                "track",
+                body.track_id,
+                category="lyrics",
+                kind="lyrics.offset",
+                diff={"offset_ms": [prev, body.offset_ms]},
+            )
     await s.commit()
     return _out(row)
 

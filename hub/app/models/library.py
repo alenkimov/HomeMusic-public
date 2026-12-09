@@ -20,6 +20,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    column,
     event,
     select,
     text,
@@ -31,6 +32,9 @@ from app.matching.search_keys import album_search_folded, album_split_key, fold_
 from app.models.base import Base, utcnow
 
 FileEventKind = Literal["added", "main", "trashed", "restored", "lost"]  # a line of a track's files' journal
+EntityType = Literal["track", "album", "artist"]
+EventCategory = Literal["birth", "meta", "file", "cover", "tags", "lyrics", "link", "merge"]
+ActorKind = Literal["user", "ai", "rule", "system"]
 
 
 class Album(Base):
@@ -225,28 +229,59 @@ class RecordingLikeness(Base):
     likeness: Mapped[float] = mapped_column(Float)
 
 
-class TrackFileEvent(Base):
-    """The journal of a track's files (`app.library.files`): a file came (`added`: downloaded, uploaded, picked,
-    found better), was made the main one (`main`), went to the trash folder (`trashed`: where it lies, while it is
-    kept there) or came back from it (`restored`), or was found gone from the disk (`lost`). `file` is the file as it was then (its row's fields): a file in
-    the trash has no row of its own, and is brought back from this. `why` — what did it: `download`, `upload`,
-    `picked`, `upgrade`, `listener`, `revert`, `missing`."""
+class LibraryEvent(Base):
+    """Unified append-only audit log for tracks, albums, and artists (`app.audit`), replacing both `edits` and
+    `track_file_events`. Every mutation writes a row in the same DB transaction with who did it (`actor_kind`:
+    user / ai / rule / system «Высшие силы»), why (`reason`), structured `diff_json`, and optional file-lifecycle
+    columns (`file_id`, `trash_path`, `star_from`, `download_item_id`)."""
 
-    __tablename__ = "track_file_events"
+    __tablename__ = "library_events"
+    __table_args__ = (
+        Index("ix_library_events_entity_at", "entity_type", "entity_id", "at", "id"),
+        Index("ix_library_events_entity_cat", "entity_type", "entity_id", "category", "at"),
+        Index("ix_library_events_file_id", "file_id", postgresql_where=column("file_id").is_not(None)),
+        Index("ix_library_events_star_from", "id", postgresql_where=column("star_from").is_not(None)),
+        Index("ix_library_events_download_item_id", "download_item_id", postgresql_where=column("download_item_id").is_not(None)),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    entity_type: Mapped[str] = mapped_column(String(8))  # track | album | artist
+    entity_id: Mapped[int] = mapped_column(Integer)
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    kind: Mapped[FileEventKind] = mapped_column(String(12))
-    file_id: Mapped[int | None] = mapped_column(ForeignKey("track_files.id", ondelete="SET NULL"), index=True)
-    file: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
-    why: Mapped[str] = mapped_column(String(16), default="")
-    trash_path: Mapped[str | None] = mapped_column(String(2048))  # `trashed`: where the file lies (absolute)
-    # the main file before (`added` as the main one, `main`): its song — the ♥ of the track moves to the new one in
-    # Navidrome once it has scanned it (`files.move_stars`); None once moved, or when there was none
+
+    category: Mapped[str] = mapped_column(String(16))  # birth | meta | file | cover | tags | lyrics | link | merge
+    kind: Mapped[str] = mapped_column(String(32))
+
+    actor_kind: Mapped[str] = mapped_column(String(16), default="system")  # user | ai | rule | system
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    actor_label: Mapped[str | None] = mapped_column(String(80))
+
+    reason: Mapped[str | None] = mapped_column(Text)
+    diff_json: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+    meta_json: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+
+    ref_type: Mapped[str | None] = mapped_column(String(24))
+    ref_id: Mapped[int | None] = mapped_column(Integer)
+    batch_id: Mapped[str | None] = mapped_column(String(36))
+    merged_from_id: Mapped[int | None] = mapped_column(Integer)
+
+    file_id: Mapped[int | None] = mapped_column(ForeignKey("track_files.id", ondelete="SET NULL"))
+    trash_path: Mapped[str | None] = mapped_column(String(2048))
     star_from: Mapped[str | None] = mapped_column(String(64))
-    download_item_id: Mapped[int | None] = mapped_column(ForeignKey("download_items.id", ondelete="SET NULL"), index=True)
-    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    download_item_id: Mapped[int | None] = mapped_column(ForeignKey("download_items.id", ondelete="SET NULL"))
+
+    @property
+    def file_kind(self) -> str:
+        return self.kind.removeprefix("file.")
+
+    @property
+    def file_data(self) -> dict[str, object]:
+        raw = (self.meta_json or {}).get("file")
+        return raw if isinstance(raw, dict) else {}
+
+    @property
+    def why_code(self) -> str:
+        return str((self.meta_json or {}).get("why") or "")
 
 
 # What plays a track, read with the track: the Navidrome song and the path of its main file (none: the track has
@@ -313,21 +348,6 @@ class CoverVariant(Base):
     main: Mapped[bool] = mapped_column(Boolean, default=False)
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-class Edit(Base):
-    """A change a listener made to a track or an album (app/library/edits.py): who, when, and `changes_json`
-    {field: [what it was, what it is]}. The last one is shown beside the name; any can be read back."""
-
-    __tablename__ = "edits"
-    __table_args__ = (Index("ix_edits_target", "target_type", "target_id"),)
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    target_type: Mapped[str] = mapped_column(String(8))  # track / album
-    target_id: Mapped[int] = mapped_column(Integer)
-    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-    changes_json: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class TrashedTrack(Base):

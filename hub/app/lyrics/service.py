@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import checks, tags
+from app import audit, checks, tags
 from app.catalog import track_records
 from app.catalog.models import split_ref
 from app.config import get_settings
@@ -180,10 +180,19 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
     row = await s.get_one(Lyrics, track.id, with_for_update=True, populate_existing=True)
     if not force and (row.pinned or row.kind != "none"):
         return row
+    was_kind = row.kind
     archive.activate(row, variant, empty_source=INSTRUMENTAL if instrumental else None)
     if force:
         row.pinned = False
     await s.flush()
+    if variant is not None and (was_kind != variant.kind or force):
+        audit.record(
+            s, "track", track.id, category="lyrics", kind="lyrics.updated",
+            diff={"lyrics_kind": [was_kind, variant.kind]},
+            meta={"source": variant.source, "kind": variant.kind},
+            actor_kind="system", actor_label=variant.source,
+            ref_type="lyrics_variant", ref_id=variant.id,
+        )
     await _retag(s, track.id)
     if variant is not None:
         await check_recordings(s, {track.id})
@@ -332,12 +341,21 @@ async def choose(s: AsyncSession, track: Track, source: str | None, *, variant_i
     row = await s.get_one(Lyrics, track.id, with_for_update=True, populate_existing=True)
     if row.variant_id is None and row.kind != "none":
         await archive.selected(s, row)
+    was_kind = row.kind
     changed = (variant.id if variant else None) != row.variant_id
     if changed:
         row.offset_ms = 0
     archive.activate(row, variant)
     row.pinned = True
     await s.flush()
+    if changed:
+        audit.record(
+            s, "track", track.id, category="lyrics", kind="lyrics.updated",
+            diff={"lyrics_kind": [was_kind, variant.kind if variant else "none"]},
+            meta={"source": variant.source if variant else "none", "kind": variant.kind if variant else "none"},
+            ref_type="lyrics_variant" if variant else None,
+            ref_id=variant.id if variant else None,
+        )
     if variant is None:  # «no lyrics» said here outweighs a «без слов» tag taken off before
 
         await tags.forgive_no_words(s, [track.id])

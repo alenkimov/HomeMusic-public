@@ -299,6 +299,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
             'sep',
             names.card && { icon: 'user', label: 'Соцсети, проекты и псевдонимы', shortcut: 'F2', dot: !!artistHint(names.card), onSelect: () => setNaming('names') },
             names.card && { icon: 'image', label: 'Фото и обложка', onSelect: () => setNaming('looks') },
+            names.card && { icon: 'history', label: 'История исполнителя', onSelect: () => navigate(`/history/artist/${names.card!.id}`) },
             'sep',
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
             'sep',

@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import Date, DateTime, LargeBinary, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import audit
 from app.config import get_settings
 from app.library import files as library_files
 from app.library import versions
@@ -26,7 +27,7 @@ from app.library.layout import library_abs, lock_library, move_file, unique_path
 from app.lyrics import archive
 from app.models.accounts import User
 from app.models.base import utcnow
-from app.models.library import Album, Track, TrackCover, TrackFile, TrackFileEvent, TrashedTrack
+from app.models.library import Album, LibraryEvent, Track, TrackCover, TrackFile, TrashedTrack
 from app.models.playlists import Playlist, PlaylistItem
 from app.models.tags import Tag, TrackTag
 from app.schema import Schema
@@ -96,7 +97,9 @@ async def remember(s: AsyncSession, track: Track, moved: dict[int, str], user_id
         select(TrackFile).where(TrackFile.track_id == track.id))).scalars()]
     hung = await hung_on(s, track.id)
     cover = (await s.execute(select(TrackCover.image).where(TrackCover.track_id == track.id))).scalar_one_or_none()
-    journal = [row_of(e) for e in await library_files.history(s, track.id)]
+    all_events, _ = await audit.query_history(s, "track", track.id, limit=200)
+    journal = [row_of(e) for e in all_events]
+    await audit.delete_for(s, "track", track.id)
     s.add(TrashedTrack(
         track_id=track.id, title=track.title, artist=track.artist, album=track.album, deleted_by=user_id,
         data_json={"track": row_of(track), "files": files, "journal": journal, **hung,
@@ -174,15 +177,41 @@ async def restore(s: AsyncSession, row: TrashedTrack) -> Track:
     # its journal comes back with it, the files in it named by their new rows; the main one is the one that was,
     # else (it was not kept) the newest of those back
     journal = data.get("journal") or []
-    people = set((await s.execute(select(User.id).where(User.id.in_({e["user_id"] for e in journal if e.get("user_id")})))).scalars())
+    uid_set = {e.get("actor_user_id") or e.get("user_id") for e in journal if e.get("actor_user_id") or e.get("user_id")}
+    people = set((await s.execute(select(User.id).where(User.id.in_(uid_set)))).scalars()) if uid_set else set()
     for e in reversed(journal):  # written latest first
-        cols = back_of(TrackFileEvent, e)
-        cols.pop("id", None)
-        cols.update(track_id=track.id, file_id=new_ids.get(e.get("file_id")), download_item_id=None, star_from=None,
-                    user_id=e.get("user_id") if e.get("user_id") in people else None)
-        s.add(TrackFileEvent(**cols))
+        if "entity_type" in e:
+            cols = back_of(LibraryEvent, e)
+            cols.pop("id", None)
+            uid = cols.get("actor_user_id")
+            cols.update(
+                entity_type="track",
+                entity_id=track.id,
+                file_id=new_ids.get(e.get("file_id")),
+                download_item_id=None,
+                star_from=None,
+                actor_user_id=uid if uid in people else None,
+            )
+            s.add(LibraryEvent(**cols))
+        else:
+            # Legacy TrashedTrack snapshot from before library_events migration.
+            uid = e.get("user_id")
+            audit.record(
+                s,
+                "track",
+                track.id,
+                category="file",
+                kind=f"file.{e.get('kind') or 'added'}",
+                meta={"file": e.get("file") or {}, "why": e.get("why") or ""},
+                actor_user_id=uid if uid in people else None,
+                file_id=new_ids.get(e.get("file_id")),
+                trash_path=e.get("trash_path"),
+                at=datetime.fromisoformat(e["at"]) if isinstance(e.get("at"), str) else None,
+            )
     was_main = next((new_ids[f["id"]] for f in kept if f.get("main")), None)
     main = await s.get(TrackFile, was_main or max(new_ids.values()))
+    if main is None:
+        raise ValueError("Не удалось восстановить главный файл трека")
     main.main = True
     await s.flush()
     await library_files.note(s, track.id, "restored", file=main, why="listener")

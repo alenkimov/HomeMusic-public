@@ -223,6 +223,7 @@ export function AlbumPage({ refId }: { refId: string }) {
             own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },
             { icon: 'image', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
             { icon: 'merge', label: 'Слияние', onSelect: () => setEditionsOpen(true) },
+            album.library_album_id != null && { icon: 'history', label: 'История альбома', onSelect: () => navigate(`/history/album/${album.library_album_id}`) },
             'sep',
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
             // every service that has the release: the catalog its record is of, and the other one where it is too

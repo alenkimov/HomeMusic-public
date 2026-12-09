@@ -9,6 +9,7 @@ from datetime import timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import audit
 from app.db import session_scope
 from app.mixes import embedder
 from app.models.base import utcnow
@@ -53,9 +54,21 @@ async def extract_batch(limit: int = BATCH_SIZE) -> int:
                 f.features_checked_at = now - REFRESH + RETRY
                 continue
             feat = out.results[uid]
+            diff: dict[str, object] = {}
+            if feat.bpm != f.bpm and feat.bpm is not None:
+                diff["bpm"] = [f.bpm, feat.bpm]
+            if feat.musical_key != f.musical_key and feat.musical_key is not None:
+                diff["musical_key"] = [f.musical_key, feat.musical_key]
             f.bpm = feat.bpm
             f.musical_key = feat.musical_key
             f.features_checked_at = now
+            if diff:
+                audit.record(
+                    s, "track", f.track_id, category="tags", kind="audio.analyzed",
+                    diff=diff,
+                    reason="Определены темп (BPM) и тональность по аудио",
+                    actor_kind="ai", actor_label="Анализ аудио (BPM/Key)",
+                )
     return len(rows)
 
 

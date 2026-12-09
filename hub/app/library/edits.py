@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import audit
 from app.library import album_names, artists, covers_kept, editor, tagger, track_names
 from app.library.artwork import album_cover_url, track_cover_url
 from app.library.covers_kept import keep_track_cover
@@ -29,15 +30,14 @@ from app.library.layout import library_abs
 from app.models.accounts import User
 from app.models.artists import AlbumArtist, Artist, TrackArtist
 from app.models.base import utcnow
-from app.models.library import Album, Edit, Track
+from app.models.library import Album, EntityType, LibraryEvent, Track
 from app.schema import Schema
 
 NAMES = ("title", "artist")
 
 
-def _journal(s: AsyncSession, user_id: int, kind: str, target_id: int, changes: dict[str, list[Any]]) -> None:
-    if changes:
-        s.add(Edit(target_type=kind, target_id=target_id, user_id=user_id, changes_json=changes))
+def _journal(s: AsyncSession, user_id: int, kind: EntityType, target_id: int, changes: dict[str, list[Any]]) -> None:
+    audit.record_edit(s, kind, target_id, changes, user_id=user_id)
 
 
 async def update_track(s: AsyncSession, user: User, track: Track, **fields: Any) -> Track:
@@ -127,9 +127,25 @@ class EditOut(Schema):
 async def history(s: AsyncSession, track_id: int, limit: int = 30) -> list[EditOut]:
     """What was changed of the track, the latest first: who, when, and each field as it was and as it became."""
     rows = (await s.execute(
-        select(Edit, User.nd_username).join(User, User.id == Edit.user_id, isouter=True)
-        .where(Edit.target_type == "track", Edit.target_id == track_id).order_by(Edit.id.desc()).limit(limit))).all()
-    return [EditOut(id=e.id, by=who, at=e.created_at, changes=e.changes_json) for e, who in rows]
+        select(LibraryEvent, User.nd_username)
+        .join(User, User.id == LibraryEvent.actor_user_id, isouter=True)
+        .where(
+            LibraryEvent.entity_type == "track",
+            LibraryEvent.entity_id == track_id,
+            LibraryEvent.diff_json != {},
+        )
+        .order_by(LibraryEvent.id.desc())
+        .limit(limit)
+    )).all()
+    return [
+        EditOut(
+            id=e.id,
+            by=who or e.actor_label,
+            at=e.at,
+            changes={k: list(v) for k, v in (e.diff_json or {}).items() if isinstance(v, list)},
+        )
+        for e, who in rows
+    ]
 
 
 ARTIST_FIXED = ("Исполнитель из каталога — здесь его не переименовать. Чтобы он назывался иначе, переименуйте "
@@ -152,15 +168,23 @@ async def info(s: AsyncSession, track: Track) -> dict[str, Any]:
     """What the window of a track's names shows: the names, what the catalog calls it, who changed it last."""
     cat = track.catalog or {}
     last = (await s.execute(
-        select(Edit, User.nd_username).join(User, User.id == Edit.user_id, isouter=True)
-        .where(Edit.target_type == "track", Edit.target_id == track.id).order_by(Edit.id.desc()).limit(1))).first()
+        select(LibraryEvent, User.nd_username)
+        .join(User, User.id == LibraryEvent.actor_user_id, isouter=True)
+        .where(
+            LibraryEvent.entity_type == "track",
+            LibraryEvent.entity_id == track.id,
+            LibraryEvent.diff_json != {},
+        )
+        .order_by(LibraryEvent.id.desc())
+        .limit(1)
+    )).first()
     album = await s.get(Album, track.album_id) if track.album_id else None
     return {
         "track_id": track.id, "title": track.title, "artist": track.artist,
         "catalog_title": cat.get("title"), "catalog_artist": catalog_artist(track),
         "renamed": track.renamed_at is not None,
         "from_catalog": from_catalog(track),
-        "last_by": last[1] if last else None, "last_at": last[0].created_at if last else None,
+        "last_by": (last[1] or last[0].actor_label) if last else None, "last_at": last[0].at if last else None,
         "own_cover": track.cover_key is not None,
         "cover_url": track_cover_url(track) or (album_cover_url(album) if album else None)
                      or cat.get("cover_url") or cat.get("cover_small_url"),

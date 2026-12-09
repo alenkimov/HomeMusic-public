@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.db import session_scope
 from app.library import tagger
 from app.library.tracks import bind_refs
-from app.models.library import Track, TrackFileEvent
+from app.models.library import LibraryEvent, Track
 from tests.test_flow import env as env
 from tests.test_flow import make_mp3
 from tests.test_flow import pytestmark as pytestmark
@@ -42,8 +42,10 @@ async def test_manual_album_assignment_preserves_the_tracks_own_picture(env, tmp
     assert (await client.get(album_url)).json() == {"album_id": None, "title": None, "can_change": True}
     assert same_picture(pixels((await client.get(cover_url)).content), pixels(cover))
     async with session_scope() as s:
-        event = await s.scalar(select(TrackFileEvent).where(TrackFileEvent.track_id == track_id))
-        assert event.file["original_album"] == "Рекламная вставка"
+        event = await s.scalar(select(LibraryEvent).where(
+            LibraryEvent.entity_type == "track", LibraryEvent.entity_id == track_id, LibraryEvent.category == "file"
+        ))
+        assert event is not None and event.file_data["original_album"] == "Рекламная вставка"
 
     async def create(title: str, picture: bytes) -> int:
         response = await client.post("/api/library/albums", json={"title": title, "album_artist": "Пример"})

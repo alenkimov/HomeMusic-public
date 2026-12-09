@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import audit
 from app.catalog import release_links, release_matches
 from app.catalog.identity import recording_evidence
 from app.catalog.models import CatalogAlbum
@@ -22,7 +23,7 @@ from app.matching.normalize import normalize_title
 from app.models.accounts import User
 from app.models.artists import ArtistRef, TrackArtist
 from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
-from app.models.library import Album, CoverVariant, Edit, Track, TrackFileEvent
+from app.models.library import Album, CoverVariant, LibraryEvent, Track
 
 log = logging.getLogger(__name__)
 CATALOG_ALBUM_FIXED = "Альбом каталожного трека определяется каталогом"
@@ -70,8 +71,8 @@ async def assign(s: AsyncSession, user: User, tracks: list[Track], target: Album
                 await covers_kept.keep_track_cover(s, track, image, prepared, {"source": "file"}, user.id)
         track.track_no = track.disc_no = None
         await editor.relocate_track(s, track, target, cover=cover, clean_source=before is None)
-        s.add(Edit(target_type="track", target_id=track.id, user_id=user.id,
-                   changes_json={"album_id": [before, track.album_id]}))
+        audit.record_edit(s, "track", track.id, {"album_id": [before, track.album_id]}, user_id=user.id,
+                          meta={"album_title": target.title if target else None})
     await s.flush()
 
 
@@ -88,10 +89,13 @@ async def suggestions(s: AsyncSession, user: User, track: Track, query: str | No
     picture = await _pixels(await _track_picture(s, track))
     words = normalize_title(query).text.split() if query else []
 
-    original_album = TrackFileEvent.file["original_album"].as_string()
+    original_album = LibraryEvent.meta_json["file"]["original_album"].as_string()
     hint = normalize_title(await s.scalar(select(original_album).where(
-        TrackFileEvent.track_id == track.id, original_album.is_not(None),
-    ).order_by(TrackFileEvent.id.desc()).limit(1))).text
+        LibraryEvent.entity_type == "track",
+        LibraryEvent.entity_id == track.id,
+        LibraryEvent.category == "file",
+        original_album.is_not(None),
+    ).order_by(LibraryEvent.id.desc()).limit(1))).text
     local = list(await s.scalars(select(Album).where(access.albums_of(user)).order_by(Album.updated_at.desc())))
     local = [a for a in local if a.id != track.album_id and (
         not words or all(w in normalize_title(f"{a.title} {a.album_artist}").text for w in words))]
