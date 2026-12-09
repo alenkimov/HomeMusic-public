@@ -557,3 +557,20 @@ async def test_embedder_client_preserves_http_error_body_and_status(hub_env):
             await client.analyze_vocal("song.mp3")
         assert exc_info.value.status_code == 503
         assert "yielding to user" in str(exc_info.value)
+
+
+def test_words_to_lines_preserves_word_spaces():
+    from app import vocal
+    from app.mixes.embedder import VocalWord
+
+    lines = vocal.words_to_lines([
+        VocalWord(w="even", start_ms=100, end_ms=300),
+        VocalWord(w="like", start_ms=320, end_ms=520),
+        VocalWord(w="you", start_ms=550, end_ms=800),
+    ])
+    assert len(lines) == 1
+    assert lines[0]["text"] == "even like you"
+    words = lines[0]["words"]
+    assert isinstance(words, list)
+    assert "".join(str(w["text"]) for w in words) == "even like you"
+    assert [w["text"] for w in words] == ["even ", "like ", "you"]

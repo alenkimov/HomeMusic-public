@@ -60,7 +60,10 @@ def words_to_lines(words: list[embedder.VocalWord]) -> list[dict[str, object]]:
         lines.append({
             "t": buf[0].start_ms,
             "text": " ".join(w.w for w in buf),
-            "words": [{"t": w.start_ms, "end": w.end_ms, "text": w.w} for w in buf],
+            "words": [
+                {"t": w.start_ms, "end": w.end_ms, "text": f"{w.w} " if i < len(buf) - 1 else w.w}
+                for i, w in enumerate(buf)
+            ],
         })
         buf.clear()
 

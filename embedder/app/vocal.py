@@ -98,6 +98,15 @@ def _tokenize_line(line: str) -> list[str]:
     return [m.group(0) for m in _WORD_RE.finditer(line)]
 
 
+def _display_tokens(line: str) -> list[tuple[str, str]]:
+    """Return `(display_slice, raw_word)` per word so concatenating `display_slice` reproduces `line` verbatim."""
+    matches = list(_WORD_RE.finditer(line))
+    return [
+        (line[0 if i == 0 else m.start() : len(line) if i == len(matches) - 1 else matches[i + 1].start()], m.group(0))
+        for i, m in enumerate(matches)
+    ]
+
+
 async def decode_stereo(path: Path, *, sr: int = DEMUCS_SR, max_s: float = MAX_VOCAL_SECONDS) -> np.ndarray:
     """Decode up to `max_s` seconds as `(2, samples)` float32 stereo for HDEMUCS."""
     code, out, err = await _run(
@@ -170,7 +179,9 @@ def detect_censor_hits(
         for entry in words:
             if not isinstance(entry, dict):
                 continue
-            w = str(entry.get("text") or entry.get("w") or "")
+            raw_text = str(entry.get("text") or entry.get("w") or "")
+            m_word = _WORD_RE.search(raw_text)
+            w = m_word.group(0) if m_word else raw_text.strip()
             if _norm_word(w) not in watch_words:
                 continue
             start_ms = int(entry.get("t") or 0)
@@ -243,14 +254,11 @@ def align_lyrics(
         return AlignmentOut(match_ratio=0.0 if lyrics_lines else None, suggested_offset_ms=None,
                             aligned_lines=[], censor_hits=[])
 
-    # Flatten lyric tokens with (line_index, word_index_in_line, raw_word, norm_word).
+    # Flatten lyric tokens with (line_index, word_index_in_line, display_slice, norm_word).
     lyric_tokens: list[tuple[int, int, str, str]] = []
-    line_tokens: list[list[str]] = []
     for li, raw_line in enumerate(lyrics_lines):
-        toks = _tokenize_line(raw_line)
-        line_tokens.append(toks)
-        for wi, tok in enumerate(toks):
-            lyric_tokens.append((li, wi, tok, _norm_word(tok)))
+        for wi, (disp, tok) in enumerate(_display_tokens(raw_line)):
+            lyric_tokens.append((li, wi, disp, _norm_word(tok)))
 
     if not lyric_tokens:
         return AlignmentOut(match_ratio=None, suggested_offset_ms=None, aligned_lines=[], censor_hits=[])

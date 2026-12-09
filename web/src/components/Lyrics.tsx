@@ -455,11 +455,13 @@ function Blank({ text, children }: { text: string; children?: ReactNode }) {
 
 /** The sung line by its words: what has been sung is lit, the rest waits. */
 function Words({ line, ms }: { line: LyricsLine; ms: number }) {
+  const words = line.words ?? [];
+  const addSpace = words.length > 1 && /\s/.test(line.text) && words.every((w) => !/\s/.test(w.text));
   return (
     <>
-      {(line.words ?? []).map((w, i) => (
+      {words.map((w, i) => (
         <span key={i} className={cx('transition-colors duration-150', w.t <= ms ? 'text-fg' : 'text-fg/40')}>
-          {w.text}
+          {w.text}{addSpace && i < words.length - 1 ? ' ' : ''}
         </span>
       ))}
     </>

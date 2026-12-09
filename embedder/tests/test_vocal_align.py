@@ -17,7 +17,7 @@ def test_mms_romanize_multilingual():
 
 
 def test_align_lyrics_prefers_forced_spans_when_match_confirmed():
-    lines = ["hello world", "singing loud"]
+    lines = ["hello, world!", "singing loud"]
     whisper = [
         WordStamp(w="hello", start_ms=100, end_ms=500),
         WordStamp(w="world", start_ms=600, end_ms=900),
@@ -38,8 +38,9 @@ def test_align_lyrics_prefers_forced_spans_when_match_confirmed():
     assert len(out.aligned_lines) == 2
     first_words = out.aligned_lines[0]["words"]
     assert isinstance(first_words, list)
-    assert first_words[0] == {"t": 120, "end": 440, "text": "hello"}
-    assert first_words[1] == {"t": 460, "end": 820, "text": "world"}
+    assert first_words[0] == {"t": 120, "end": 440, "text": "hello, "}
+    assert first_words[1] == {"t": 460, "end": 820, "text": "world!"}
+    assert "".join(w["text"] for w in first_words) == "hello, world!"
 
     # Wrong lyrics (< 0.35 match) must ignore forced spans and return empty aligned_lines.
     wrong = align_lyrics(["completely different words here"], whisper, forced_spans=[(10, 50)] * 4)
