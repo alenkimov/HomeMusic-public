@@ -48,6 +48,13 @@ def test_taxonomy_cleans_mojibake_splits_composites_and_ignores_junk():
     assert tag_taxonomy.resolve("Alternative/Indie Pop/Indie Rock").targets == (
         ("genre", "Альтернатива"), ("genre", "Поп"), ("genre", "Инди"),
     )
+    # Dance / Club map to mood «Танцевальное» only (no redundant genre «Танцевальная», no false «Электроника»)
+    assert tag_taxonomy.canonical_name("genre", "Танцевальная") is None
+    assert tag_taxonomy.resolve("Club").targets == (("mood", "Танцевальное"),)
+    assert tag_taxonomy.resolve("Dance").targets == (("mood", "Танцевальное"),)
+    assert tag_taxonomy.resolve("Танцевальная").targets == (("mood", "Танцевальное"),)
+    assert tag_taxonomy.resolve("Dance Pop").targets == (("genre", "Поп"), ("mood", "Танцевальное"))
+    assert tag_taxonomy.resolve("EDM").targets == (("genre", "Электроника"), ("mood", "Танцевальное"))
 
     # Websites & generic junk are silently ignored (never queued as unknown)
     for junk in ("[gidmp3.ru]", "DriveMusic.me", "mp3xa.cc", "_Blnk", "Other", "Unknown", "2024"):

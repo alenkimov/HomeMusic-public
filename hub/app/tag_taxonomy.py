@@ -5,7 +5,7 @@ of overlapping, multilingual, composite, or corrupted tag strings. Raw evidence 
 while this module projects trusted service/GPU strings onto a small, curated canonical vocabulary split across three
 Hub-managed groups:
 
-- `genre`   («Жанр»)       — ~56 clean genres (Russian names + standard international names like K-Pop, J-Pop, R&B, Lo-Fi)
+- `genre`   («Жанр»)       — ~55 clean genres (Russian names + standard international names like K-Pop, J-Pop, R&B, Lo-Fi)
 - `context` («Контекст»)   — 10 contexts (Саундтрек, Аниме, Игры, Детская, Акустика, Концерт, А капелла, Азиатская, Африканская, Ближневосточная)
 - `mood`    («Настроение») — 8 moods (Спокойное, Энергичное, Грустное, Мрачное, Танцевальное, Романтичное, Агрессивное, Светлое)
 
@@ -28,7 +28,6 @@ CANONICAL_GENRES: tuple[str, ...] = (
     "Альтернатива",
     "Инди",
     "Электроника",
-    "Танцевальная",
     "Хип-хоп",
     "Трэп",
     "Фонк",
@@ -234,8 +233,10 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
         "поп-музыка", "поп музыка", "русский поп", "зарубежный поп", "эстрадная музыка", "pop ballad", "ballad",
         "баллада", "adult contemporary", "schlager", "cantopop", "mandopop", "french pop", "uk pop", "latin pop",
         "swedish pop", "german pop", "italian pop", "spanish pop", "turkish pop", "arabic pop", "c-pop", "cpop")
-    put((_g("Поп"), _g("Танцевальная")),
-        "dance pop", "dance-pop", "club pop", "disco pop")
+    put((_g("Поп"), _m("Танцевальное")),
+        "dance pop", "dance-pop", "club pop")
+    put((_g("Поп"), _g("Диско"), _m("Танцевальное")),
+        "disco pop")
     put((_g("Поп"), _g("Электроника")),
         "electropop", "electro pop", "electro-pop", "electronic pop", "future pop")
     put((_g("Поп"), _g("Рок")),
@@ -353,10 +354,11 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
         "electronic", "electro", "electronica", "electronics", "idm", "idmgenre", "glitch", "glitch hop",
         "electroclash", "minimalism", "minimal", "microhouse", "bassgenre", "bass", "bass music", "future bass",
         "uk bass", "leftfield", "modular", "electrotango", "электронная музыка", "электро", "электронная")
-    put((_g("Танцевальная"),),
-        "dance", "edm", "edmgenre", "club", "dance & edm", "dance/edm", "club music", "eurodance",
-        "dance music", "electro/dance", "танец", "танцевальная музыка", "клубная", "клубная музыка",
-        "taneční hudba", "tanecni hudba", "rave", "big room", "festival")
+    put((_m("Танцевальное"),),
+        "dance", "club", "club music", "dance music", "танец", "танцевальная", "танцевальная музыка",
+        "клубная", "клубная музыка", "taneční hudba", "tanecni hudba", "festival")
+    put((_g("Электроника"), _m("Танцевальное")),
+        "edm", "edmgenre", "dance & edm", "dance/edm", "eurodance", "electro/dance", "rave", "big room")
     put((_g("Хаус"),),
         "house", "electro house", "deep house", "tech house", "progressive house", "tropical house",
         "future house", "bass house", "slap house", "acid house", "french house", "chicago house",
