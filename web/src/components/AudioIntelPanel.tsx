@@ -167,7 +167,7 @@ export function AudioIntelPanel({ onPick }: { onPick: (tab: TidyTab, fix: string
 
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
-              <span className="font-medium text-fg">Вокал и слова (HDEMUCS + Whisper)</span>
+              <span className="font-medium text-fg">Вокал и слова (BS-RoFormer + Whisper + MMS)</span>
               <span className="tabular-nums text-muted">
                 <span className="font-medium text-fg">{num(d.vocal_done)}</span> из {num(d.total_files)}
                 <span className="ml-1.5 text-dim">· {pctLabel(d.vocal_done, d.total_files)}</span>
