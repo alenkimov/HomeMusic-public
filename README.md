@@ -10,7 +10,7 @@
 | `hub` | Хаб: API и PWA на `:8080`; при старте сам применяет миграции своей базы |
 | `postgres` | база Хаба |
 | `youtube-pot` | PO-токены для yt-dlp (только внутри сети Compose) |
-| `embedder` | звуковые векторы для миксов и «Моей волны» (GPU, по желанию — см. ниже) |
+| `embedder` | локальный GPU-анализ аудио: музыкальные векторы, отделение вокала, распознавание текста и пословное караоке (по желанию — см. «ИИ-модели в проекте») |
 | `tunnel` / `caddy` | доступ снаружи: профиль `tunnel` (через VPS) или `direct` (публичный IP), см. «Доступ снаружи» |
 
 В браузере Хаб — весь сервис: Главная, библиотека Navidrome («Понравившиеся», плейлисты, исполнители, альбомы)
@@ -322,32 +322,44 @@ curl http://localhost:8080/healthz
   записи, а при их недоступности сообщает об ошибке. ИИ-провайдер — `.env` (`LLM_BASE_URL`, `LLM_MODEL`;
   запасной вариант — Ollama `qwen3-vl:8b`).
 
-## Сервис `embedder` (звуковые векторы для миксов)
+## ИИ-модели в проекте
 
-Нейросеть MuQ-MuLan-large (`embedder/`, контейнер `homemusic_embedder`) превращает фрагмент песни (30 с из середины
-файла библиотеки или превью Deezer) и текст в векторы одного пространства; Хаб сравнивает по ним кандидатов миксов
-и «Моей волны» со вкусом пользователя. API — [hub/API.md](hub/API.md).
+HomeMusic сочетает **локальные нейросети на GPU** (в контейнере `embedder`, без облачных ключей и ограничений) и
+**опциональную внешнюю LLM** (в Хабе, через OpenRouter или локальную Ollama):
 
-- **Запуск:** `docker compose up -d --build embedder`, затем `docker image prune -f` (прежний образ — ~7 ГБ — иначе остаётся
-  без имени). Порт наружу не открыт: Хаб ходит в `http://embedder:8090`
-  (`EMBEDDER_URL` в `.env`; `EMBEDDER_TOKEN` — по желанию, тот же в обоих сервисах).
-- **Первая загрузка весов:** при первом задании (или `POST /text`) сервис скачивает с Hugging Face ~2,5 ГБ в том
-  `homemusic_embedder-models` — это несколько минут; дальше модель грузится из тома прямо на видеокарту за ~12 с
-  (пик RAM контейнера ~3,4 ГБ, лимит `mem_limit: 4g`). Без работы 5 минут модель выгружается из памяти
-  (`EMBEDDER_IDLE_UNLOAD_S`) — видеокарта общая. Веса подмоделей (`models--OpenMuQ--MuQ-large-msd-iter`,
-  `models--xlm-roberta-base`, ~2,4 ГБ) сервису больше не нужны — из них берутся только конфиги и токенизатор.
+| Модель | Где запускается | Откуда берётся | Для чего используется |
+|---|---|---|---|
+| **OpenMuQ/MuQ-MuLan-large** | `embedder` (GPU) | Hugging Face (~2,5 ГБ в `/models/hf`) | Музыкальные аудио↔текст эмбеддинги: «Моя волна», миксы по вкусу, теги настроения и контекста, поиск похожих треков и кросс-версий/ремиксов по звуку |
+| **BS-RoFormer Revive V3e** (`roformer-model-bs-roformer-vocals-revive-v3e-by-unwa`) | `embedder` (GPU, `fp16` батч) | Hugging Face через `bs-roformer-infer` с SHA-256 проверкой (~640 МБ в `/models/roformer`) | Высококачественное отделение вокальной дорожки от минуса (~13 дБ SDR): детекция инструменталов, чистый вход для распознавания слов и поиск вырезанных/запиканных фрагментов цензуры |
+| **Whisper large-v3-turbo** (`faster-whisper` / `CTranslate2`) | `embedder` (GPU, `fp16` `BatchedInferencePipeline`) | Hugging Face (`mobiuslabsgmbh/faster-whisper-large-v3-turbo`, ~1,6 ГБ в `/models/hf`) | Мультиязычное распознавание текста песен (~99 языков), определение языка, создание текстов для треков без лирики, сверка соответствия существующего текста аудио (`wrong_lyrics`) и поиск каверов/ремиксов по тексту |
+| **Silero VAD** | `embedder` (встроен в `faster-whisper`) | В комплекте с `faster-whisper` (~2 МБ) | Отсечение инструментальных проигрышей и тишины до распознавания (ускоряет ASR и убирает «галлюцинации» на проигрышах) |
+| **Meta MMS Forced Aligner (`MMS-300M`)** | `embedder` (GPU, `fp16` `Wav2Vec2ForCTC` + `torchaudio` CTC aligner) | Hugging Face (`MahmoudAshraf/mms-300m-1130-forced-aligner`, ~1,2 ГБ в `/models/hf`) | Фонетическое пословное выравнивание известного текста по вокальной дорожке (1130 языков, точность ±20–50 мс): апгрейд обычных текстов в пословное караоке, автокалибровка сдвига `offset_ms` и точные границы слов для детекции аудиоцензуры |
+| **LLM** (по умолчанию через OpenRouter; запасной вариант — Ollama `qwen3-vl:8b`) | `hub` (внешний API, опционально) | `.env` (`LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`) | Перевод текстов песен, составление миксов, сложные решения в «Наведении порядка» (кириллица, спорные ремиксы, очистка рекламы/цензуры в текстах — в пределах `TIDY_AI_USD_MONTH`) |
+
+### Сервис `embedder` (локальный GPU-анализ)
+
+Контейнер `homemusic_embedder` запускает все аудио-нейросети из таблицы выше. Порт наружу не открыт: Хаб ходит в
+`http://embedder:8090` (`EMBEDDER_URL` в `.env`; `EMBEDDER_TOKEN` — по желанию, тот же в обоих сервисах). API — [hub/API.md](hub/API.md).
+
+- **Запуск:** `docker compose up -d --build embedder`, затем `docker image prune -f` (прежний образ — ~10 ГБ — иначе остаётся
+  без имени).
+- **Первая загрузка весов:** при первом обращении веса моделей скачиваются один раз в постоянный том
+  `homemusic_embedder-models` (`/models/hf`, `/models/torch`, `/models/roformer`, суммарно ~6 ГБ). Дальше модели
+  грузятся с диска на GPU за несколько секунд (`mem_limit: 12g` в `docker-compose.yml`).
+- **Защита общей видеокарты (игры и 3D-приложения):** перед задачами сервис проверяет реальную загрузку видеокарты
+  через `nvidia-smi`. Если сторонние приложения заняли больше `EMBEDDER_MAX_OTHER_GPU_MB` (по умолчанию 2500 МБ VRAM),
+  нагрузка GPU выше `EMBEDDER_MAX_GPU_UTIL` (25%) или свободно меньше `EMBEDDER_MIN_FREE_GPU_MB` (5000 МБ), `embedder`
+  мгновенно выгружает модели из VRAM и ставит фон на паузу, а после освобождения карты продолжает сам. Без работы 5 минут
+  (`EMBEDDER_IDLE_UNLOAD_S`) модели также выгружаются. Ход фонового анализа виден в реальном времени в разделе
+  «Наведение порядка».
 - **Видеокарта:** нужен Docker Desktop с WSL2 и драйвер NVIDIA на Windows. Проверка, что GPU виден в контейнере:
   ```
   docker run --rm --gpus all nvidia/cuda:12.8.1-base-ubuntu24.04 nvidia-smi
   ```
-  Если на видеокарте меньше 5 ГБ свободно (по `nvidia-smi`, `EMBEDDER_MIN_FREE_GPU_MB`), модель не грузится и ждёт
-  карту: в `/healthz` — `state: error` с `GpuBusy`, очередь стоит, попытка раз в минуту; Хаб тем временем строит миксы и
-  волну без звука. Принудительно — `EMBEDDER_DEVICE=cuda|cpu`; на CPU модели нужно ~7 ГБ RAM (≈ 5 с на песню) —
-  сначала поднять `mem_limit`/`memswap_limit` в `docker-compose.yml`.
-- **Состояние:** `docker exec homemusic_embedder python -c "import urllib.request as u; print(u.urlopen('http://localhost:8090/healthz').read().decode())"` — модель, где она (`device`),
-  очередь, скорость последней пачки. Замер на файлах библиотеки:
-  `docker compose run --rm embedder python -m app.bench --songs 64`.
-- Тесты — в образе сервиса (модель в них — фейк):
+  Принудительный выбор устройства — `EMBEDDER_DEVICE=cuda|cpu` (на CPU медленнее в десятки раз; при отсутствии GPU Хаб
+  продолжает работать, строя миксы и «Мою волну» без аудио-векторов).
+- **Состояние и тесты:** `docker exec homemusic_embedder python -c "import urllib.request as u; print(u.urlopen('http://localhost:8090/healthz').read().decode())"` — модель, устройство (`device`), очередь и скорость. Замер на библиотеке:
+  `docker compose run --rm embedder python -m app.bench --songs 64`. Тесты (модель в них — фейк):
   ```
   docker run --rm -v "${PWD}\embedder:/src" -w /src homemusic-embedder:local bash -c "uv sync -q --frozen --extra gpu && uv run --no-sync pytest -q -p no:cacheprovider -n 6"
   ```

@@ -1,7 +1,7 @@
 """GPU vocal intelligence inside `embedder`:
-1. Vocal stem separation via `torchaudio.pipelines.HDEMUCS_HIGH_MUSDB_PLUS` (batched fp16 autocast on CUDA).
+1. Vocal stem separation via `BS-RoFormer` (`roformer-model-bs-roformer-vocals-revive-v3e-by-unwa`, batched fp16).
 2. Word-level speech recognition via `faster-whisper` (`CTranslate2` `large-v3-turbo`, `BatchedInferencePipeline` + VAD).
-3. Monotonic alignment of known lyrics onto word timestamps (`lyrics_match_ratio`, `suggested_offset_ms`, `word` lines).
+3. Phoneme-level forced alignment via Meta `MMS_FA` (`torchaudio.pipelines.MMS_FA`, 1100+ languages, ±20–50 ms karaoke).
 4. Audio censorship detection on the isolated vocal stem (muted/silenced words and ~1 kHz bleep tones).
 
 Respects the same GPU VRAM guard (`pick_device` / `nvidia-smi`) and unloads models on idle. When `EMBEDDER_MODEL=fake`,
@@ -11,7 +11,6 @@ runs a fast deterministic fake pipeline so unit tests require no model downloads
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import difflib
 import gc
 import importlib
@@ -26,11 +25,18 @@ import numpy as np
 from .audio import AudioError, _run
 from .config import Settings
 from .models import GpuBusy, _drop_page_cache, ensure_gpu_idle, gpu_status, own_gpu_mb, pick_device
+from .vocal_models import (
+    ROFORMER_MODEL,
+    ROFORMER_SR,
+    force_align_mms,
+    load_mms_fa,
+    load_roformer,
+    separate_vocals_roformer,
+)
 
 log = logging.getLogger("embedder.vocal")
 
-DEMUCS_SR = 44100
-DEMUCS_BATCH_CUDA = 8
+DEMUCS_SR = ROFORMER_SR
 WHISPER_SR = 16000
 WHISPER_BATCH_CUDA = 16
 MAX_VOCAL_SECONDS = 600.0  # cap at 10 minutes per track
@@ -182,6 +188,19 @@ def detect_censor_hits(
     return hits
 
 
+def whisper_match_ratio(lyrics_lines: list[str], whisper_words: list[WordStamp]) -> float:
+    """Quick lexical match ratio between known `lyrics_lines` and Whisper transcript words."""
+    if not lyrics_lines or not whisper_words:
+        return 0.0
+    l_norms = [_norm_word(tok) for raw_line in lyrics_lines for tok in _tokenize_line(raw_line)]
+    if not l_norms:
+        return 0.0
+    w_norms = [_norm_word(w.w) for w in whisper_words]
+    matcher = difflib.SequenceMatcher(a=l_norms, b=w_norms, autojunk=False)
+    matched = sum(block.size for block in matcher.get_matching_blocks())
+    return round(matched / len(l_norms), 4)
+
+
 def align_lyrics(
     lyrics_lines: list[str],
     whisper_words: list[WordStamp],
@@ -190,9 +209,10 @@ def align_lyrics(
     vocal_mono: np.ndarray | None = None,
     sr: int = WHISPER_SR,
     watch_words: set[str] | None = None,
+    forced_spans: list[tuple[int, int]] | None = None,
 ) -> AlignmentOut:
-    """Align known `lyrics_lines` onto `whisper_words`, returning match ratio, median timing offset, word-level
-    lines, and any audio censor-cut detections."""
+    """Align known `lyrics_lines` onto `whisper_words` (upgrading timestamps with phoneme-level `forced_spans` from
+    `MMS_FA` when available), returning match ratio, median timing offset, word-level lines, and censor-cut hits."""
     if not lyrics_lines or not whisper_words:
         return AlignmentOut(match_ratio=0.0 if lyrics_lines else None, suggested_offset_ms=None,
                             aligned_lines=[], censor_hits=[])
@@ -220,10 +240,12 @@ def align_lyrics(
 
     match_ratio = round(len(matched) / len(lyric_tokens), 4)
 
-    # Interpolate timestamps for unmatched words between matched anchors so every word gets a smooth timestamp.
+    use_forced = forced_spans is not None and len(forced_spans) == len(lyric_tokens) and match_ratio >= 0.35
     anchors = sorted(matched)
     stamped: list[tuple[int, int]] = []
-    if anchors:
+    if use_forced and forced_spans is not None:
+        stamped = forced_spans
+    elif anchors:
         for idx in range(len(lyric_tokens)):
             if idx in matched:
                 stamped.append((matched[idx].start_ms, matched[idx].end_ms))
@@ -250,7 +272,7 @@ def align_lyrics(
 
     aligned_lines: list[dict[str, object]] = []
     offsets: list[int] = []
-    if anchors:
+    if stamped:
         by_line: dict[int, list[dict[str, object]]] = {}
         line_first_ms: dict[int, int] = {}
         line_anchored: set[int] = set()
@@ -258,7 +280,7 @@ def align_lyrics(
             start_ms, end_ms = stamped[idx]
             by_line.setdefault(li, []).append({"t": start_ms, "end": max(start_ms + 80, end_ms), "text": tok})
             line_first_ms.setdefault(li, start_ms)
-            if idx in matched:
+            if use_forced or idx in matched:
                 line_anchored.add(li)
         for li, raw_line in enumerate(lyrics_lines):
             words_list = by_line.get(li)
@@ -289,12 +311,14 @@ def align_lyrics(
 
 
 class VocalEngine:
-    """Lazy-loaded GPU vocal separation + faster-whisper ASR engine with idle VRAM unloading."""
+    """Lazy-loaded GPU BS-RoFormer + faster-whisper + MMS_FA engine with idle VRAM unloading."""
 
     def __init__(self, settings: Settings) -> None:
         self.s = settings
         self.lock = asyncio.Lock()
-        self._demucs = None
+        self._roformer = None
+        self._roformer_chunk = 352800
+        self._mms_bundle = None
         self._whisper_model = None
         self._whisper = None
         self._device: str | None = None
@@ -306,11 +330,17 @@ class VocalEngine:
 
     @property
     def is_loaded(self) -> bool:
-        return self._demucs is not None or self._whisper is not None
+        return self._roformer is not None or self._whisper is not None or self._mms_bundle is not None
 
     def close(self) -> None:
-        if self._demucs is not None or self._whisper is not None or self._whisper_model is not None:
-            self._demucs = None
+        if (
+            self._roformer is not None
+            or self._whisper is not None
+            or self._whisper_model is not None
+            or self._mms_bundle is not None
+        ):
+            self._roformer = None
+            self._mms_bundle = None
             self._whisper = None
             self._whisper_model = None
             self._ct2_vram_mb = 0
@@ -335,10 +365,14 @@ class VocalEngine:
             if not self.lock.locked():
                 await self.unload()
 
-    def _ensure_loaded(self) -> tuple[object, object, str]:
-        if self._demucs is not None and self._whisper is not None and self._device is not None:
-            return self._demucs, self._whisper, self._device
-        ta_pipes = importlib.import_module("torchaudio.pipelines")
+    def _ensure_loaded(self):
+        if (
+            self._roformer is not None
+            and self._whisper is not None
+            and self._mms_bundle is not None
+            and self._device is not None
+        ):
+            return self._roformer, self._roformer_chunk, self._whisper, self._mms_bundle, self._device
         fw = importlib.import_module("faster_whisper")
 
         device = pick_device(self.s)
@@ -346,8 +380,12 @@ class VocalEngine:
         st_before_all = gpu_status() if device == "cuda" else None
         if st_before_all is not None:
             self._baseline_other_mb = max(0, st_before_all.used_mb - own_gpu_mb())
-        log.info("loading HDEMUCS + faster-whisper (%s, %s) on %s", WHISPER_MODEL, compute_type, device)
-        demucs = ta_pipes.HDEMUCS_HIGH_MUSDB_PLUS.get_model().to(device).eval()
+        log.info(
+            "loading BS-RoFormer (%s) + faster-whisper (%s, %s) + MMS_FA on %s",
+            ROFORMER_MODEL, WHISPER_MODEL, compute_type, device,
+        )
+        roformer, chunk_size = load_roformer(self.s.models_dir, device)
+        mms_bundle = load_mms_fa(self.s.models_dir, device)
         st_before_ct2 = gpu_status() if device == "cuda" else None
         whisper_model = fw.WhisperModel(
             WHISPER_MODEL,
@@ -361,68 +399,18 @@ class VocalEngine:
             self._ct2_vram_mb = max(0, st_after_ct2.used_mb - st_before_ct2.used_mb)
         self._ct2_calibrated = False
         # Drop checkpoint file pages from host page cache once weights reside on GPU.
-        for base in (self.s.models_dir / "hf", self.s.models_dir / "torch"):
+        for base in (self.s.models_dir / "hf", self.s.models_dir / "torch", self.s.models_dir / "roformer"):
             if base.is_dir():
                 for p in base.rglob("*"):
-                    if p.is_file() and p.suffix in (".safetensors", ".bin", ".pt"):
+                    if p.is_file() and p.suffix in (".safetensors", ".bin", ".pt", ".ckpt"):
                         _drop_page_cache(str(p))
-        self._demucs, self._whisper_model, self._whisper, self._device = demucs, whisper_model, asr, device
-        return demucs, asr, device
-
-    def _separate_vocals_sync(self, stereo: np.ndarray, demucs, device: str) -> np.ndarray:
-        """Batched HDEMUCS vocal separation (10s windows, 1s overlap, fp16 autocast on CUDA)."""
-        torch = importlib.import_module("torch")
-
-        n = stereo.shape[1]
-        chunk = DEMUCS_SR * 10
-        overlap = DEMUCS_SR * 1
-        step = chunk - overlap
-        out = np.zeros(n, dtype=np.float32)
-        weight = np.zeros(n, dtype=np.float32)
-        fade = np.linspace(0.0, 1.0, overlap, dtype=np.float32)
-
-        windows: list[tuple[int, int, int, np.ndarray]] = []
-        for pos in range(0, n, step):
-            end = min(n, pos + chunk)
-            seg = stereo[:, pos:end]
-            seg_len = seg.shape[1]
-            if seg_len < chunk:
-                padded = np.zeros((2, chunk), dtype=np.float32)
-                padded[:, :seg_len] = seg
-            else:
-                padded = seg
-            windows.append((pos, end, seg_len, padded))
-
-        batch_size = DEMUCS_BATCH_CUDA if device == "cuda" else 1
-        amp_ctx = (
-            torch.autocast(device_type="cuda", dtype=torch.float16)
-            if device == "cuda"
-            else contextlib.nullcontext()
-        )
-        with torch.inference_mode():
-            for i in range(0, len(windows), batch_size):
-                batch = windows[i : i + batch_size]
-                arr = np.stack([w[3] for w in batch], axis=0)
-                x = torch.from_numpy(arr).to(device, non_blocking=(device == "cuda"))
-                ref = x.mean(dim=1, keepdim=True)
-                mean = ref.mean(dim=-1, keepdim=True)
-                std = ref.std(dim=-1, keepdim=True).clamp_min(1e-5)
-                x_norm = (x - mean) / std
-                with amp_ctx:
-                    sources = demucs(x_norm)
-                sources = sources.float() * std[:, None, :, :] + mean[:, None, :, :]
-                # HDEMUCS source order: [drums, bass, other, vocals]
-                vocals_batch = sources[:, 3, :, :].mean(dim=1).cpu().numpy()
-                for (pos, end, seg_len, _), vocals_full in zip(batch, vocals_batch, strict=True):
-                    vocals = vocals_full[:seg_len]
-                    w = np.ones(seg_len, dtype=np.float32)
-                    if pos > 0 and seg_len > overlap:
-                        w[:overlap] = fade
-                    if end < n and seg_len > overlap:
-                        w[-overlap:] = fade[::-1]
-                    out[pos:end] += vocals * w
-                    weight[pos:end] += w
-        return out / np.maximum(weight, 1e-6)
+        self._roformer = roformer
+        self._roformer_chunk = chunk_size
+        self._mms_bundle = mms_bundle
+        self._whisper_model = whisper_model
+        self._whisper = asr
+        self._device = device
+        return roformer, chunk_size, asr, mms_bundle, device
 
     def _transcribe_sync(self, vocal_16k: np.ndarray, asr, language: str | None) -> tuple[list[WordStamp], str | None]:
         lang_arg = language if language in ("ru", "en", "ja", "uk", "ko", "zh", "de", "fr", "es", "it") else None
@@ -514,15 +502,18 @@ class VocalEngine:
                 raise
             self._last_used = time.monotonic()
 
-            def run_gpu() -> tuple[float, np.ndarray, list[WordStamp], str | None]:
-                demucs, asr, device = self._ensure_loaded()
-                vocal_44k = self._separate_vocals_sync(stereo, demucs, device)
+            def run_gpu() -> tuple[float, np.ndarray, list[WordStamp], str | None, list[tuple[int, int]] | None]:
+                roformer, chunk_size, asr, mms_bundle, device = self._ensure_loaded()
+                vocal_44k = separate_vocals_roformer(stereo, roformer, chunk_size, device)
                 mix_mono = stereo.mean(axis=0)
                 ratio = _compute_vocal_ratio(mix_mono, vocal_44k)
                 vocal_16k = _resample_linear(vocal_44k, DEMUCS_SR, WHISPER_SR)
                 if ratio < VOCAL_RATIO_INSTRUMENTAL:
-                    return ratio, vocal_16k, [], None
+                    return ratio, vocal_16k, [], None, None
                 words, lang = self._transcribe_sync(vocal_16k, asr, language)
+                forced_spans: list[tuple[int, int]] | None = None
+                if lyrics_lines and whisper_match_ratio(lyrics_lines, words) >= 0.35:
+                    forced_spans = force_align_mms(vocal_16k, lyrics_lines, mms_bundle, device)
                 # Calibrate CTranslate2's cached allocator footprint once after its first real run.
                 if device == "cuda" and not self._ct2_calibrated and self._baseline_other_mb is not None:
                     st_now = gpu_status()
@@ -530,9 +521,9 @@ class VocalEngine:
                         est_ct2 = st_now.used_mb - self._baseline_other_mb - own_gpu_mb()
                         self._ct2_vram_mb = max(self._ct2_vram_mb, min(4500, max(0, est_ct2)))
                         self._ct2_calibrated = True
-                return ratio, vocal_16k, words, lang
+                return ratio, vocal_16k, words, lang, forced_spans
 
-            ratio, vocal_16k, words, lang = await asyncio.to_thread(run_gpu)
+            ratio, vocal_16k, words, lang, forced_spans = await asyncio.to_thread(run_gpu)
             self._last_used = time.monotonic()
 
         alignment = await asyncio.to_thread(
@@ -543,6 +534,7 @@ class VocalEngine:
             vocal_mono=vocal_16k,
             sr=WHISPER_SR,
             watch_words=set(watch_words or []),
+            forced_spans=forced_spans,
         )
         return VocalResult(vocal_ratio=ratio, language=lang, words=words, alignment=alignment)
 
