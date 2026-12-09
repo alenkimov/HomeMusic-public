@@ -235,6 +235,8 @@ export type QualityRow = Schemas['QualityRow'];
 /** A track of the library and the file it plays from, as «Найти другой файл» shows it. */
 export type FindFileTrackOut = Schemas['FindFileTrackOut'];
 
+export type CandidateCheckOut = Schemas['CandidateCheckOut'];
+
 export type PickOut = Schemas['PickOut'];
 
 export type FileComparisonOut = Schemas['ComparisonOut'];

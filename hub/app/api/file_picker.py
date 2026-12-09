@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
-from app import listen
+from app import listen, uncensor_audio
 from app.api.quality import _cover
 from app.api.schemas.common import OkOut
 from app.auth import current_user
@@ -57,6 +57,14 @@ _UPLOAD_REF = re.compile(r"upload:([0-9a-f]{32}\.[a-z0-9]+)\Z")
 _take_lock = asyncio.Lock()
 
 
+class CandidateCheckOut(Schema):
+    verdict: str
+    likeness: float | None = None
+    censor_count: int = 0
+    detail: str = ""
+    checked_at: str
+
+
 class FindFileTrackOut(Schema):
     track_id: int
     file_uid: str | None
@@ -67,6 +75,7 @@ class FindFileTrackOut(Schema):
     codec: str | None = None
     bitrate_kbps: int | None = None
     source: str | None = None
+    checked: dict[str, CandidateCheckOut] = {}
 
 
 class PickIn(Schema):
@@ -176,9 +185,21 @@ async def track_file(track_id: int, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")):
     track = await _track(s, track_id)
     file = await main_of(s, track_id)
+    checks = await uncensor_audio.checks_for_track(s, track_id)
+    checked = {
+        c.ref: CandidateCheckOut(
+            verdict=c.verdict,
+            likeness=c.likeness,
+            censor_count=c.censor_count,
+            detail=c.detail,
+            checked_at=c.checked_at.isoformat(),
+        )
+        for c in checks
+    }
     return FindFileTrackOut(track_id=track_id, file_uid=file.uid if file else None, title=track.title, artist=track.artist,
                         duration_s=track.duration_s, cover_url=_cover(track), codec=file.codec if file else None,
-                        bitrate_kbps=file.bitrate_kbps if file else None, source=file.source if file else None)
+                        bitrate_kbps=file.bitrate_kbps if file else None, source=file.source if file else None,
+                        checked=checked)
 
 
 def _upload_path(user_id: int, track_id: int, ref: str) -> Path | None:
@@ -480,19 +501,25 @@ async def take(track_id: int, body: TakeIn, user: User = Depends(current_user),
             file = await main_of(s, track_id)
             if (file.uid if file else None) != body.expected_file_uid:
                 raise HTTPException(409, "Файл трека уже изменился. Откройте окно заново.")
-            fields = dict(codec=info.codec, bitrate_kbps=info.bitrate_kbps, provider=provider,
-                          source_url=page_url, duration_s=info.duration_s)
             if file is not None:
                 alike = await _likeness(library_abs(file.path), path)
                 if _verdict(alike) != "same" and not body.sure:
                     raise HTTPException(409, {"likeness": alike, "verdict": _verdict(alike)})
                 try:
-                    await upgrade.take_picked(s, user_id, track, path, **fields, likeness=alike, expected_file_uid=file.uid)
+                    await upgrade.take_picked(
+                        s, user_id, track, path, codec=info.codec, bitrate_kbps=info.bitrate_kbps,
+                        provider=provider, source_url=page_url, duration_s=info.duration_s,
+                        likeness=alike, expected_file_uid=file.uid,
+                    )
                 except TrackAlreadyFiled as exc:
                     raise HTTPException(409, "Файл трека уже изменился. Откройте окно заново.") from exc
             else:
                 try:
-                    await upgrade.put(s, track_id, path, user_id=user_id, **fields, attach=True, fallback_cover=fallback_cover)
+                    await upgrade.put(
+                        s, track_id, path, user_id=user_id, codec=info.codec, bitrate_kbps=info.bitrate_kbps,
+                        provider=provider, source_url=page_url, duration_s=info.duration_s,
+                        attach=True, fallback_cover=fallback_cover,
+                    )
                 except TrackAlreadyFiled as exc:
                     raise HTTPException(409, "У трека уже появился файл. Откройте окно заново.") from exc
             resolved = await reconcile_filed(s, track_id=track_id)

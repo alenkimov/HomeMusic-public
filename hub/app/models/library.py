@@ -433,3 +433,30 @@ class SongTrack(Base):
     song_id: Mapped[int] = mapped_column(ForeignKey("songs.id", ondelete="CASCADE"), index=True)
     label: Mapped[str | None] = mapped_column(String(64))
     joined_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class CandidateCheck(Base):
+    """Cached AI/acoustic evaluation of an external candidate file for a library track.
+
+    Candidate audio is downloaded into a temporary directory and deleted immediately after analysis; only this
+    lightweight verdict row stays in PostgreSQL so the worker never re-downloads rejected candidates and `FindFile`
+    can show AI badges («Без цензуры», «Цензура», «Другой звук») right inside the file picker.
+    """
+
+    __tablename__ = "candidate_checks"
+    __table_args__ = (UniqueConstraint("track_id", "ref", name="uq_candidate_checks_track_ref"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    ref: Mapped[str] = mapped_column(String(300))
+    provider: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(300), default="")
+    artist: Mapped[str] = mapped_column(String(300), default="")
+    duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    codec: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    bitrate_kbps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    verdict: Mapped[str] = mapped_column(String(24))  # clean | censored | wrong_audio | wrong_lyrics | error
+    likeness: Mapped[float | None] = mapped_column(Float, nullable=True)
+    censor_count: Mapped[int] = mapped_column(Integer, default=0)
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

@@ -56,6 +56,7 @@ from app.releases import loop as releases_loop
 from app.services import svc
 from app.tidy import lyric_sources, recordings, spotify_isrc
 from app.timings import TimingMiddleware
+from app.uncensor_audio import loop as uncensor_loop
 from app.updates import loop as updates_loop
 from app.vocal import loop as vocal_loop
 from app.watchdog import watchdog
@@ -132,6 +133,7 @@ async def lifespan(app: FastAPI):
         tasks.append(_loop_task(moods_loop(), "moods"))
         tasks.append(_loop_task(audio_features_loop(), "audio-features"))
         tasks.append(_loop_task(vocal_loop(), "vocal"))
+        tasks.append(_loop_task(uncensor_loop(), "uncensor-audio"))
 
         tasks.append(_loop_task(artist_pages_loop(), "artist-pages"))
 

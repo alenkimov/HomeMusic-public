@@ -11,11 +11,14 @@ runs a fast deterministic fake pipeline so unit tests require no model downloads
 from __future__ import annotations
 
 import asyncio
+import base64
 import difflib
 import gc
 import importlib
+import json
 import logging
 import re
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -593,3 +596,41 @@ class VocalEngine:
             watch_words=set(watch_words or []),
         )
         return VocalResult(vocal_ratio=ratio, language=language or "en", words=words, alignment=alignment)
+
+
+async def analyze_bytes(
+    engine: VocalEngine,
+    raw: bytes,
+    meta_b64: str,
+) -> VocalResult:
+    """Analyze uploaded temporary audio bytes (for candidate verification) inside an auto-cleaned TemporaryDirectory."""
+    if not raw or len(raw) > 150 * 1024 * 1024:
+        raise AudioError("invalid audio payload size")
+    meta: dict[str, object] = {}
+    if meta_b64:
+        try:
+            parsed = json.loads(base64.b64decode(meta_b64.encode("ascii")).decode("utf-8"))
+            if isinstance(parsed, dict):
+                meta = parsed
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise AudioError("invalid vocal metadata header") from exc
+    suffix = str(meta.get("suffix") or ".audio")
+    if not re.fullmatch(r"\.[a-z0-9]{1,8}", suffix.lower()):
+        suffix = ".audio"
+    raw_lyrics = meta.get("lyrics_lines")
+    lyrics_lines = [str(x) for x in raw_lyrics] if isinstance(raw_lyrics, list) else []
+    raw_starts = meta.get("line_starts_ms")
+    line_starts = [int(x) for x in raw_starts] if isinstance(raw_starts, list) else None
+    language = str(meta.get("language")) if meta.get("language") else None
+    raw_watch = meta.get("watch_words")
+    watch_words = [str(x) for x in raw_watch] if isinstance(raw_watch, list) else []
+    with tempfile.TemporaryDirectory(prefix="vocal-cand-") as tmp:
+        audio_path = Path(tmp) / f"candidate{suffix}"
+        await asyncio.to_thread(audio_path.write_bytes, raw)
+        return await engine.analyze(
+            audio_path,
+            lyrics_lines=lyrics_lines,
+            line_starts_ms=line_starts,
+            language=language,
+            watch_words=watch_words,
+        )

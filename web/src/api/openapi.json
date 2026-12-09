@@ -20520,6 +20520,48 @@
     ],
     "title": "Candidate"
    },
+   "CandidateCheckOut": {
+    "properties": {
+     "verdict": {
+      "type": "string",
+      "title": "Verdict"
+     },
+     "likeness": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Likeness"
+     },
+     "censor_count": {
+      "type": "integer",
+      "title": "Censor Count",
+      "default": 0
+     },
+     "detail": {
+      "type": "string",
+      "title": "Detail",
+      "default": ""
+     },
+     "checked_at": {
+      "type": "string",
+      "title": "Checked At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "verdict",
+     "likeness",
+     "censor_count",
+     "detail",
+     "checked_at"
+    ],
+    "title": "CandidateCheckOut"
+   },
    "CandidateOut": {
     "properties": {
      "source": {
@@ -23855,6 +23897,14 @@
        }
       ],
       "title": "Source"
+     },
+     "checked": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/CandidateCheckOut"
+      },
+      "type": "object",
+      "title": "Checked",
+      "default": {}
      }
     },
     "type": "object",
@@ -23867,7 +23917,8 @@
      "cover_url",
      "codec",
      "bitrate_kbps",
-     "source"
+     "source",
+     "checked"
     ],
     "title": "FindFileTrackOut"
    },

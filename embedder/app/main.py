@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 import httpx
 import numpy as np
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from .audio import AudioError, decode, library_path
@@ -23,7 +23,7 @@ from .geometry import MAX_DIM, Geometry, facet_cosines, facets, fit_axes, projec
 from .geometry import similarity as similarity_v2
 from .models import Model, load_model
 from .search import Index, _center, score
-from .vocal import VocalEngine
+from .vocal import VocalEngine, analyze_bytes
 from .worker import Engine, Worker
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -179,6 +179,21 @@ class VocalAnalyzeOut(BaseModel):
     suggested_offset_ms: int | None = None
     aligned_lines: list[dict[str, object]]
     censor_hits: list[CensorHitOut]
+
+
+def _vocal_out(res) -> VocalAnalyzeOut:
+    return VocalAnalyzeOut(
+        vocal_ratio=res.vocal_ratio,
+        language=res.language,
+        words=[WordStampOut(w=w.w, start_ms=w.start_ms, end_ms=w.end_ms) for w in res.words],
+        match_ratio=res.alignment.match_ratio,
+        suggested_offset_ms=res.alignment.suggested_offset_ms,
+        aligned_lines=res.alignment.aligned_lines,
+        censor_hits=[
+            CensorHitOut(at_ms=h.at_ms, end_ms=h.end_ms, word=h.word, kind=h.kind, confidence=h.confidence)
+            for h in res.alignment.censor_hits
+        ],
+    )
 
 
 class VectorsIn(BaseModel):
@@ -544,18 +559,17 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
             )
         except (AudioError, RuntimeError, ValueError, OSError) as exc:
             raise HTTPException(503, f"vocal analysis unavailable: {exc}") from exc
-        return VocalAnalyzeOut(
-            vocal_ratio=res.vocal_ratio,
-            language=res.language,
-            words=[WordStampOut(w=w.w, start_ms=w.start_ms, end_ms=w.end_ms) for w in res.words],
-            match_ratio=res.alignment.match_ratio,
-            suggested_offset_ms=res.alignment.suggested_offset_ms,
-            aligned_lines=res.alignment.aligned_lines,
-            censor_hits=[
-                CensorHitOut(at_ms=h.at_ms, end_ms=h.end_ms, word=h.word, kind=h.kind, confidence=h.confidence)
-                for h in res.alignment.censor_hits
-            ],
-        )
+        return _vocal_out(res)
+
+    @app.post("/vocal/analyze-bytes", response_model=VocalAnalyzeOut, dependencies=[Depends(auth)])
+    async def vocal_analyze_bytes(request: Request, x_vocal_meta: str = Header(default=""), st=Depends(state)):
+        if settings.model != "fake":
+            await st.engine.unload()
+        try:
+            res = await analyze_bytes(st.vocal, await request.body(), x_vocal_meta)
+        except (AudioError, RuntimeError, ValueError, OSError) as exc:
+            raise HTTPException(503, f"vocal analysis unavailable: {exc}") from exc
+        return _vocal_out(res)
 
     @app.post("/vectors", response_model=VectorsOut, dependencies=[Depends(auth)])
     async def vectors(body: VectorsIn, st=Depends(state)):

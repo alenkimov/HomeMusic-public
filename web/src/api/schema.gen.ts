@@ -7421,6 +7421,25 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** CandidateCheckOut */
+        CandidateCheckOut: {
+            /** Verdict */
+            verdict: string;
+            /** Likeness */
+            likeness: number | null;
+            /**
+             * Censor Count
+             * @default 0
+             */
+            censor_count: number;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Checked At */
+            checked_at: string;
+        };
         /** CandidateOut */
         CandidateOut: {
             /** Source */
@@ -8517,6 +8536,13 @@ export interface components {
             bitrate_kbps: number | null;
             /** Source */
             source: string | null;
+            /**
+             * Checked
+             * @default {}
+             */
+            checked: {
+                [key: string]: components["schemas"]["CandidateCheckOut"];
+            };
         };
         /**
          * FollowOut

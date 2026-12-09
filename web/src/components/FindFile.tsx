@@ -14,6 +14,7 @@ import { invalidateTrackEdited } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { fileRef } from './candidate';
+import { CandidateAiBadges } from './CandidateAiBadges';
 import { FileInfo, fileWords } from './FileInfo';
 import { Icon } from './Icon';
 import { AudioServiceList, ServiceBadge } from './ServiceBadge';
@@ -586,6 +587,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
                       {analysis?.items[row.ref] && (
                         <CandidateAnalysisBadges info={analysis.items[row.ref]} peerCensored={clusterHasCensored(analysis.items[row.ref].cluster)} />
                       )}
+                      {row.ref !== CURRENT && <CandidateAiBadges check={mine.data?.checked?.[row.ref]} />}
                       {!desktop && <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
                         <FileCell row={row} />{row.duration_s ? <span>{fmtDuration(row.duration_s)}</span> : null}
                       </div>}

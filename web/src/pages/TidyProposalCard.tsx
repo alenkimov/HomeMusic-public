@@ -216,7 +216,7 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   const done = p.auto ? (p.by === 'ai' ? 'Сделано само · решил ИИ' : 'Сделано само') :
     double || merged || p.kind === 'album_edition' ? 'Объединено' : p.kind === 'version' ? 'Связаны как версии' :
     p.kind === 'wrong_file' ? 'Подтверждено как верная запись' :
-    p.kind === 'censored_audio' ? 'Оставлено как есть' :
+    p.kind === 'censored_audio' ? (p.auto ? 'Заменено на версию без цензуры' : 'Оставлено как есть') :
     p.kind === 'wrong_lyrics' ? 'Заменено на расшифровку по аудио' : 'Принято';
   const stateWord = p.state === 'accepted' ? done : p.state === 'rejected' ? (p.show.answer === 'different_song' ? 'Разные песни' : 'Отклонено') :
     p.state === 'reverted' ? (double ? 'Разъединено' : 'Откачено') : journal ? 'Снова на рассмотрении' : '';

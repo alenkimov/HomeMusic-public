@@ -358,3 +358,118 @@ async def test_reconcile_wrong_lyrics_drops_false_and_arbitrates_grey(hub_env, m
             assert "японский" in remaining[0].why
     finally:
         await db.dispose()
+
+
+async def test_uncensor_audio_records_candidate_checks_and_auto_replaces(hub_env, monkeypatch, tmp_path):
+    """Auto-hunter evaluates candidates, saves verdicts in `candidate_checks`, deletes temp files, and auto-replaces
+    on a verified clean match while moving the old censored file to `.trash`."""
+    from sqlalchemy import select
+
+    from app import db, uncensor_audio
+    from app.library import probe, upgrade
+    from app.library.layout import library_abs
+    from app.mixes import embedder
+    from app.models.accounts import User
+    from app.models.library import Track, TrackFile
+    from app.models.lyrics import Lyrics
+    from app.models.tidy import TidyProposal
+    from app.providers.base import Candidate, file_ref
+    from app.security import encrypt
+    from app.services import svc
+    from app.tidy import kinds
+
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            admin = User(nd_username="admin", nd_password_enc=encrypt("x"), is_admin=True)
+            s.add(admin)
+            t = Track(artist="Artist", title="Разлука", duration_s=180, fingerprint="artist|разлука", explicit=True)
+            s.add(t)
+            await s.flush()
+            rel = "Artist/Разлука.mp3"
+            abs_p = library_abs(rel)
+            abs_p.parent.mkdir(parents=True, exist_ok=True)
+            abs_p.write_bytes(b"FAKE-OLD-AUDIO")
+            f = TrackFile(track_id=t.id, path=rel, uid="uid-cens-1", codec="mp3", bitrate_kbps=320, main=True)
+            s.add(f)
+            s.add(Lyrics(track_id=t.id, kind="plain", source="lrclib", plain="слово мат текст песня строка еще"))
+            await s.flush()
+            await kinds.offer(
+                s, kind="censored_audio", subject_type="track", subject_id=t.id,
+                was={"file_uid": f.uid}, to={"action": "replace"}, show={"title": t.title},
+                by="rule", sure=False, why="В вокальной дорожке обнаружена цензура: 0:42 («мат», тишина)",
+            )
+            prop = (await s.execute(select(TidyProposal).where(TidyProposal.kind == "censored_audio"))).scalar_one()
+            prop_id, track_id = prop.id, t.id
+
+        c_wrong = Candidate(provider="soundcloud", provider_id="wrong1", artist="Artist", title="Разлука", duration_s=180, page_url="https://sc/w")
+        c_cens = Candidate(provider="soundcloud", provider_id="cens1", artist="Artist", title="Разлука", duration_s=180, page_url="https://sc/c")
+        c_clean = Candidate(provider="soundcloud", provider_id="clean1", artist="Artist", title="Разлука", duration_s=180, page_url="https://sc/ok")
+
+        class FakeProvider:
+            name = "soundcloud"
+
+            async def search(self, _q, limit=10):
+                return [c_wrong, c_cens, c_clean][:limit]
+
+            async def fetch(self, c, dest_dir, on_progress=None):
+                p = dest_dir / f"{c.provider_id}.mp3"
+                p.write_bytes(f"AUDIO-{c.provider_id}".encode())
+                return p
+
+        class FakeClient(embedder.EmbedderClient):
+            def __init__(self):
+                pass
+
+            async def analyze_vocal_bytes(self, data: bytes, **_kwargs) -> embedder.VocalAnalysis:
+                if b"cens1" in data:
+                    return embedder.VocalAnalysis(
+                        vocal_ratio=0.45,
+                        language="ru",
+                        words=[embedder.VocalWord(w=w, start_ms=i * 200, end_ms=i * 200 + 180)
+                               for i, w in enumerate(["слово", "мат", "текст", "песня", "строка", "еще"] * 3)],
+                        match_ratio=0.9,
+                        censor_hits=[embedder.VocalCensorHit(at_ms=42000, end_ms=42400, word="мат", kind="mute", confidence=0.92)],
+                    )
+                return embedder.VocalAnalysis(
+                    vocal_ratio=0.45,
+                    language="ru",
+                    words=[embedder.VocalWord(w=w, start_ms=i * 200, end_ms=i * 200 + 180)
+                           for i, w in enumerate(["слово", "мат", "текст", "песня", "строка", "еще"] * 3)],
+                    match_ratio=0.95,
+                    censor_hits=[],
+                )
+
+        async def fake_probe(_path):
+            return probe.ProbeInfo(codec="mp3", bitrate_kbps=320, duration_s=180.0, sample_rate=44100, channels=2)
+
+        async def fake_likeness(_mine, other):
+            return 0.25 if "wrong1" in other.name else 0.96
+
+        replaced_calls: list[dict[str, object]] = []
+
+        async def fake_take_picked(s, user_id, track, path, **kwargs):
+            replaced_calls.append({"track_id": track.id, "provider": kwargs.get("provider"), "note": kwargs.get("note")})
+            return None
+
+        monkeypatch.setattr(svc, "reupload_providers", lambda: [FakeProvider()])
+        monkeypatch.setattr(svc, "providers", {"soundcloud": FakeProvider()})
+        monkeypatch.setattr(probe, "probe", fake_probe)
+        monkeypatch.setattr(uncensor_audio, "_likeness", fake_likeness)
+        monkeypatch.setattr(upgrade, "take_picked", fake_take_picked)
+
+        checked, replaced = await uncensor_audio.check_track_proposal(prop_id, client=FakeClient())
+        assert checked == 3
+        assert replaced is True
+        assert len(replaced_calls) == 1 and replaced_calls[0]["provider"] == "soundcloud"
+
+        async with db.session_scope() as s:
+            rows = {c.ref: c for c in await uncensor_audio.checks_for_track(s, track_id)}
+            assert rows[file_ref("soundcloud", "wrong1")].verdict == "wrong_audio"
+            assert rows[file_ref("soundcloud", "cens1")].verdict == "censored"
+            assert rows[file_ref("soundcloud", "cens1")].censor_count == 1
+            assert rows[file_ref("soundcloud", "clean1")].verdict == "clean"
+            prop = await s.get(TidyProposal, prop_id)
+            assert prop is not None and prop.state == "accepted" and prop.auto is True
+    finally:
+        await db.dispose()

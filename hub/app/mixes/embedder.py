@@ -7,6 +7,8 @@ term.
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -272,6 +274,39 @@ class EmbedderClient:
             return VocalAnalysis.model_validate(r.json())
         except (httpx.HTTPError, ValueError) as e:
             raise EmbedderDown(f"/vocal/analyze: {e!r}") from e
+
+    async def analyze_vocal_bytes(
+        self,
+        data: bytes,
+        *,
+        suffix: str = ".audio",
+        lyrics_lines: list[str] | None = None,
+        line_starts_ms: list[int] | None = None,
+        language: str | None = None,
+        watch_words: list[str] | None = None,
+    ) -> VocalAnalysis:
+        """Stream temporary audio bytes to `/vocal/analyze-bytes` for candidate censor/lyrics verification."""
+        meta: dict[str, object] = {
+            "suffix": suffix,
+            "lyrics_lines": lyrics_lines or [],
+            "watch_words": watch_words or [],
+        }
+        if line_starts_ms is not None:
+            meta["line_starts_ms"] = line_starts_ms
+        if language:
+            meta["language"] = language
+        header_val = base64.b64encode(json.dumps(meta, ensure_ascii=False).encode("utf-8")).decode("ascii")
+        try:
+            r = await self._client.post(
+                f"{self.base_url}/vocal/analyze-bytes",
+                content=data,
+                headers={"Content-Type": "application/octet-stream", "X-Vocal-Meta": header_val},
+                timeout=180.0,
+            )
+            r.raise_for_status()
+            return VocalAnalysis.model_validate(r.json())
+        except (httpx.HTTPError, ValueError) as e:
+            raise EmbedderDown(f"/vocal/analyze-bytes: {e!r}") from e
 
     async def _geometry(self, path: str, body: dict[str, Any], schema, *, space: GeometrySpace | None = None):
         try:

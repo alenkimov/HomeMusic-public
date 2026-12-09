@@ -15,7 +15,7 @@
   "ts.any": 5,
   "ts.empty_catch": 0,
   "hub.ruff": 166,
-  "hub.ty": 1400,
+  "hub.ty": 1388,
   "embedder.ruff": 0,
   "embedder.ty": 15,
   "web.oxlint": 0
