@@ -181,6 +181,8 @@ _reference: dict[str, Any] = {}  # the known song as a catalog told it: the lyri
 def _catalog(service: str) -> Callable[[Recorder], Awaitable[None]]:
     async def probe(rec: Recorder) -> None:
         t0 = time.monotonic()
+        fallback_album: str | None = None
+        fallback_artist: str | None = None
         try:
             if service == "deezer":
                 tracks = await svc.deezer.search_tracks(REF_ARTIST, REF_TITLE)
@@ -188,7 +190,10 @@ def _catalog(service: str) -> Callable[[Recorder], Awaitable[None]]:
                 tracks = (await svc.spotify.search(f"{REF_ARTIST} {REF_TITLE}", kinds=("track",), limit=5)).tracks
             elif service == "apple":
                 assert svc.apple is not None
-                tracks = (await svc.apple.search(f"{REF_ARTIST} {REF_TITLE}", kinds=("track",), limit=5)).tracks
+                res = await svc.apple.search(f"{REF_ARTIST} {REF_TITLE}", kinds=("artist", "album", "track"), limit=5)
+                tracks = res.tracks
+                fallback_album = res.albums[0].ref if res.albums else None
+                fallback_artist = res.artists[0].ref if res.artists else None
             else:
                 tracks = (await svc.yandex.search(f"{REF_ARTIST} {REF_TITLE}")).tracks
         except _PROBE_ERRORS as e:
@@ -205,9 +210,9 @@ def _catalog(service: str) -> Callable[[Recorder], Awaitable[None]]:
         _reference.setdefault("duration_s", t.duration_s)
         _reference.setdefault("isrc", getattr(t, "isrc", None))
         steps: list[tuple[str, str | None, Callable[[str], Awaitable[Any]]]] = [
-            (f"{service}.album", t.album_ref, lambda ref: svc.album(ref)),
+            (f"{service}.album", t.album_ref or fallback_album, lambda ref: svc.album(ref)),
             (f"{service}.track", t.ref, lambda ref: svc.track(ref)),
-            (f"{service}.artist", t.artist_ref, lambda ref: svc.artist_page(ref)),
+            (f"{service}.artist", t.artist_ref or fallback_artist, lambda ref: svc.artist_page(ref)),
         ]
         for check, ref, read in steps:
             if check not in rec.todo:
@@ -316,11 +321,23 @@ async def _translate(rec: Recorder) -> None:
 
 
 async def _llm(rec: Recorder) -> None:
-    """The model's server answers with its list of models: nothing is spent on it."""
+    """The model's server answers with its list of models (nothing spent); gateways that disable GET /models (404/405,
+    such as Cloudflare AI Gateway /compat) fall back to a 1-token chat completion ping."""
     t0 = time.monotonic()
     try:
         async with llm.LLMClient() as c:
-            models = await c._client.models.list()
+            try:
+                models = await c._client.models.list()
+            except openai.APIStatusError as e:
+                if e.status_code not in (404, 405):
+                    raise
+                await c._client.chat.completions.create(
+                    model=c.model,
+                    messages=[{"role": "user", "content": "ok"}],
+                    max_tokens=1,
+                )
+                await rec("llm.api", True, c.model, t0)
+                return
         listed = {m.id for m in models.data}
         await rec("llm.api", True, c.model if c.model in listed or not listed else f"{c.model} (нет в списке моделей)", t0)
     except (*_PROBE_ERRORS, openai.OpenAIError) as e:

@@ -247,6 +247,8 @@ def test_shape_observation_filters_mixed_search_variants():
     assert checks.should_observe_cache_key("dz:search:album:10|кино") is False
     assert checks.should_observe_cache_key("sp:search:artist,album,track,playlist:10:кино") is True
     assert checks.should_observe_cache_key("sp:search:track:5:кино") is False
+    assert checks.should_observe_cache_key("am:search:artists,albums,songs:10:кино") is True
+    assert checks.should_observe_cache_key("am:search:songs:5:кино") is False
 
 
 @pytest.mark.asyncio

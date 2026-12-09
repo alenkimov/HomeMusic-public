@@ -141,11 +141,13 @@ def check_of_cache_key(key: str) -> str | None:
 
 def should_observe_cache_key(key: str) -> bool:
     """Whether `key`'s cached response has the canonical shape for its check's `ServiceShape`.
-    Avoids mixing partial-kind Spotify searches (`kinds=('track',)`) or non-track Deezer searches (`artist`/`album`)
+    Avoids mixing partial-kind Spotify/Apple searches or non-track Deezer searches (`artist`/`album`)
     into the same shape, which otherwise triggers false 'missing field' alerts."""
     parts = key.split(":")
     if len(parts) >= 3 and parts[0] == "sp" and parts[1] == "search":
         return {"artist", "album", "track", "playlist"} <= set(parts[2].split(","))
+    if len(parts) >= 3 and parts[0] == "am" and parts[1] == "search":
+        return {"artists", "albums", "songs"} <= set(parts[2].split(","))
     if len(parts) >= 3 and parts[0] == "dz" and parts[1] == "search":
         return parts[2] == "track"
     return True
