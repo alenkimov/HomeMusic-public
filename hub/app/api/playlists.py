@@ -29,11 +29,13 @@ from app.api.schemas.playlists import (
 )
 from app.auth import current_user
 from app.db import get_session
+from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.jobs.queue import notify
 from app.library import cards
 from app.models.accounts import User
 from app.models.playlists import Playlist, PlaylistCover
+from app.net import make_client
 from app.playlists_mirror import MIX, drop_mirror, enqueue_mirror
 from app.schema import Schema
 from app.tags import known_tracks
@@ -72,6 +74,8 @@ async def _outs(s: AsyncSession, rows: list[Playlist]) -> list[PlaylistOut]:
             cover = f"/api/playlists/{p.id}/cover?v={key}"
         elif p.nd_cover and filed:
             cover = f"/api/nd/cover/{quote(p.nd_cover, safe='')}?v={filed}"  # it changes with the songs
+        elif total:
+            cover = f"/api/playlists/{p.id}/collage?v={total}"
         else:
             cover = None
         out.append(PlaylistOut(id=str(p.id), name=p.name, editable=p.kind == playlists.USER, song_count=filed, pending_count=total - filed,
@@ -302,6 +306,36 @@ async def drop_cover(playlist_id: str, user: User = Depends(current_user),
     return await _out(s, p)
 
 
+_COLLAGE_CACHE: dict[tuple[tuple[str, ...], int], bytes] = {}
+_COLLAGE_CACHE_MAX = 128
+
+
+def _collage_jpeg(raws: list[bytes], size: int) -> bytes:
+    """Build a square 2x2 collage (when >= 4 images decoded) or single cropped square cover."""
+    imgs: list[Image.Image] = []
+    for raw in raws:
+        try:
+            imgs.append(ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB"))
+        except (OSError, ValueError, Image.DecompressionBombError) as e:
+            log.debug("playlist collage: skipping unreadable image: %r", e)
+            continue
+    if not imgs:
+        raise ValueError("no valid cover images")
+    px = max(48, min(size, COVER_PX))
+    if len(imgs) >= 4:
+        half = px // 2
+        px = half * 2
+        canvas = Image.new("RGB", (px, px))
+        for idx, im in enumerate(imgs[:4]):
+            tile = ImageOps.fit(im, (half, half), Image.Resampling.LANCZOS)
+            canvas.paste(tile, ((idx % 2) * half, (idx // 2) * half))
+    else:
+        canvas = ImageOps.fit(imgs[0], (px, px), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    canvas.save(out, "JPEG", quality=86)
+    return out.getvalue()
+
+
 @router.get("/{playlist_id}/cover", response_class=Response)
 async def get_cover(playlist_id: str, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
@@ -310,3 +344,40 @@ async def get_cover(playlist_id: str, user: User = Depends(current_user),
     if row is None:
         raise HTTPException(404, "У плейлиста нет своей обложки")
     return Response(row.image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@router.get("/{playlist_id}/collage", response_class=Response)
+async def get_collage(playlist_id: str, size: int = 300, user: User = Depends(current_user),
+                      s: AsyncSession = Depends(get_session, scope="function")):
+    """2x2 collage built from catalog track covers for playlists without downloaded files in Navidrome."""
+    p = await _own(s, user, playlist_id)
+    px = max(48, min(size, COVER_PX))
+    urls = await playlists.collage_cover_urls(s, p.id, limit=4)
+    if not urls:
+        raise HTTPException(404, "У треков плейлиста нет обложек")
+    cache_key = (tuple(urls), px)
+    if cached_img := _COLLAGE_CACHE.get(cache_key):
+        return Response(cached_img, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    async def fetch_one(client, url: str) -> bytes | None:
+        try:
+            r = await client.get(url)
+            r.raise_for_status()
+            return r.content if len(r.content) <= COVER_MAX_BYTES else None
+        except (*EXTERNAL_ERRORS, ValueError) as e:
+            log.debug("playlist collage: cover fetch failed for %s: %r", url, e)
+            return None
+
+    async with make_client(timeout=12) as client:
+        got = await asyncio.gather(*(fetch_one(client, u) for u in urls))
+    raws = [b for b in got if b]
+    if not raws:
+        raise HTTPException(404, "Не удалось загрузить обложки плейлиста")
+    try:
+        image = await asyncio.to_thread(_collage_jpeg, raws, px)
+    except ValueError as e:
+        raise HTTPException(404, "Не удалось собрать обложку плейлиста") from e
+    if len(_COLLAGE_CACHE) >= _COLLAGE_CACHE_MAX:
+        _COLLAGE_CACHE.pop(next(iter(_COLLAGE_CACHE)))
+    _COLLAGE_CACHE[cache_key] = image
+    return Response(image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

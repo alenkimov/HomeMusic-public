@@ -9,7 +9,8 @@ import { Icon } from './Icon';
 import { Button, Cover, Field, Sheet } from './ui';
 
 /** The picture of a playlist is the user's own, not the one made of its albums' covers. */
-export const ownCover = (url: string | null | undefined): boolean => !!url && url.startsWith('/api/playlists/');
+export const ownCover = (url: string | null | undefined): boolean =>
+  !!url && url.startsWith('/api/playlists/') && !url.includes('/collage');
 
 /** The menu of a playlist one keeps (`lib/playlistMenu.ts`): its name, its picture, and deleting it. What it changes
  * the Hub tells every page that lists playlists (the «library» event). */

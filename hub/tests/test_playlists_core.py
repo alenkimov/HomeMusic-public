@@ -115,3 +115,36 @@ async def test_there_is_one_liked_playlist_however_it_is_asked_for(s):
     s.add(Playlist(user_id=1, kind=playlists.USER, name="Любимое"))  # a playlist of one's own may be called so
     await s.flush()
     assert (await s.execute(select(func.count()).select_from(Playlist).where(Playlist.kind == playlists.LIKED))).scalar_one() == 1
+
+
+async def test_catalog_only_playlist_gets_collage_cover_url_and_2x2_jpeg(s):
+    import io
+
+    from PIL import Image
+
+    from app import playlists
+    from app.api import playlists as api_playlists
+    from app.library import catalog_tracks
+
+    tids = []
+    for n in (1, 2, 3, 4):
+        c = cat(n)
+        c.cover_url = f"https://img.test/album-{n}.jpg"
+        tids.append((await catalog_tracks.of_catalog(s, c)).id)
+    p = await playlists.create(s, 1, "Онлайн-плейлист")
+    await playlists.add(s, p, tids)
+
+    urls = await playlists.collage_cover_urls(s, p.id, limit=4)
+    assert urls == [f"https://img.test/album-{n}.jpg" for n in (1, 2, 3, 4)]
+
+    out = await api_playlists._out(s, p)
+    assert out.cover_url == f"/api/playlists/{p.id}/collage?v=4"
+
+    tiles = []
+    for color in ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)):
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color).save(buf, "JPEG")
+        tiles.append(buf.getvalue())
+    collage = api_playlists._collage_jpeg(tiles, 160)
+    im = Image.open(io.BytesIO(collage))
+    assert im.size == (160, 160)

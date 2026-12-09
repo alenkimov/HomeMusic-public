@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.artists import TrackArtist
 from app.models.base import utcnow
-from app.models.library import Track, TrackFile
+from app.models.library import Track, TrackCard, TrackFile
 from app.models.playlists import Playlist, PlaylistCover, PlaylistItem
 
 LIKED = "liked"
@@ -201,3 +201,31 @@ async def song_ids(s: AsyncSession, playlist_id: int) -> set[str]:
     return {song for song in (await s.execute(
         select(TrackFile.nd_song_id).join(PlaylistItem, PlaylistItem.track_id == TrackFile.track_id)
         .where(PlaylistItem.playlist_id == playlist_id).distinct())).scalars() if song}
+
+
+async def collage_cover_urls(s: AsyncSession, playlist_id: int, limit: int = 4) -> list[str]:
+    """Up to `limit` distinct external cover URLs from a playlist's catalog tracks (for 2x2 collage when Navidrome has
+    no downloaded files for the playlist)."""
+    rows = (await s.execute(
+        select(TrackCard.card, Track.catalog)
+        .select_from(PlaylistItem)
+        .join(Track, Track.id == PlaylistItem.track_id)
+        .outerjoin(TrackCard, TrackCard.track_id == Track.id)
+        .where(PlaylistItem.playlist_id == playlist_id)
+        .order_by(PlaylistItem.position, PlaylistItem.id)
+        .limit(80)
+    )).all()
+    urls: list[str] = []
+    seen: set[str] = set()
+    for card, catalog in rows:
+        for src in (card, catalog):
+            if not isinstance(src, dict):
+                continue
+            url = src.get("cover_small_url") or src.get("cover_url")
+            if isinstance(url, str) and url.startswith(("http://", "https://")) and url not in seen:
+                seen.add(url)
+                urls.append(url)
+                break
+        if len(urls) >= limit:
+            break
+    return urls
