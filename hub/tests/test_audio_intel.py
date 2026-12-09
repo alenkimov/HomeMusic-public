@@ -473,3 +473,87 @@ async def test_uncensor_audio_records_candidate_checks_and_auto_replaces(hub_env
             assert prop is not None and prop.state == "accepted" and prop.auto is True
     finally:
         await db.dispose()
+
+
+async def test_vocal_process_batch_skips_missing_files_and_404(hub_env, monkeypatch):
+    from app import db, vocal
+    from app.library.layout import library_abs
+    from app.mixes import embedder
+    from app.models.library import Track, TrackAudioAnalysis, TrackFile
+
+    called_paths: list[str] = []
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def analyze_vocal(self, path: str, **_kwargs) -> embedder.VocalAnalysis:
+            called_paths.append(path)
+            if path == "vanished.mp3":
+                raise embedder.EmbedderDown("/vocal/analyze: HTTP 404: audio file not found", status_code=404)
+            return embedder.VocalAnalysis(vocal_ratio=0.5, language="en", words=[])
+
+    monkeypatch.setattr(embedder, "configured", lambda: True)
+    monkeypatch.setattr(embedder, "EmbedderClient", FakeClient)
+
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            t_miss = Track(artist="A", title="Missing", fingerprint="a|missing")
+            t_404 = Track(artist="B", title="Vanished", fingerprint="b|vanished")
+            t_ok = Track(artist="C", title="Present", fingerprint="c|present")
+            s.add_all([t_miss, t_404, t_ok])
+            await s.flush()
+            s.add_all([
+                TrackFile(track_id=t_miss.id, path="missing.mp3", uid="uid-m-1", main=True),
+                TrackFile(track_id=t_404.id, path="vanished.mp3", uid="uid-m-2", main=True),
+                TrackFile(track_id=t_ok.id, path="present.mp3", uid="uid-m-3", main=True),
+            ])
+            await s.flush()
+
+        for rel in ("vanished.mp3", "present.mp3"):
+            p = library_abs(rel)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"AUDIO")
+
+        processed = await vocal.process_batch(limit=16)
+        assert processed == 3
+        assert "missing.mp3" not in called_paths
+        assert set(called_paths) == {"vanished.mp3", "present.mp3"}
+
+        async with db.session_scope() as s:
+            r_miss = await s.get(TrackAudioAnalysis, "uid-m-1")
+            r_404 = await s.get(TrackAudioAnalysis, "uid-m-2")
+            r_ok = await s.get(TrackAudioAnalysis, "uid-m-3")
+            assert r_miss is not None and r_miss.vocal_ratio is None
+            assert r_404 is not None and r_404.vocal_ratio is None
+            assert r_ok is not None and r_ok.vocal_ratio == 0.5
+
+        # Sentinel rows keep missing files out of subsequent batches.
+        assert await vocal.process_batch(limit=16) == 0
+    finally:
+        await db.dispose()
+
+
+async def test_embedder_client_preserves_http_error_body_and_status(hub_env):
+    import httpx
+    import pytest
+
+    from app.mixes import embedder
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503,
+            json={"detail": "vocal analysis unavailable: GPU used by other apps (2800 MB > 2500 MB): yielding to user"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = embedder.EmbedderClient(client=http)
+        client.base_url = "http://embedder.test"
+        with pytest.raises(embedder.EmbedderDown) as exc_info:
+            await client.analyze_vocal("song.mp3")
+        assert exc_info.value.status_code == 503
+        assert "yielding to user" in str(exc_info.value)

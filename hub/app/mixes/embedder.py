@@ -25,7 +25,17 @@ MAX_ITEMS = 5000  # the service's limit per request
 
 
 class EmbedderDown(ExternalError):
-    pass
+    def __init__(self, message: str, *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _http_down(path: str, e: Exception) -> EmbedderDown:
+    if isinstance(e, httpx.HTTPStatusError):
+        body = (e.response.text or "").strip()[:300]
+        detail = f"HTTP {e.response.status_code}: {body}" if body else f"HTTP {e.response.status_code}"
+        return EmbedderDown(f"{path}: {detail}", status_code=e.response.status_code)
+    return EmbedderDown(f"{path}: {e!r}")
 
 
 class EmbedderSpaceExpired(EmbedderDown):
@@ -191,7 +201,7 @@ class EmbedderClient:
             r.raise_for_status()
             return r.json()
         except (httpx.HTTPError, ValueError) as e:
-            raise EmbedderDown(f"{path}: {e!r}") from e
+            raise _http_down(path, e) from e
 
     async def health(self) -> dict[str, Any]:
         try:
@@ -199,7 +209,7 @@ class EmbedderClient:
             r.raise_for_status()
             return r.json()
         except (httpx.HTTPError, ValueError) as e:
-            raise EmbedderDown(f"/healthz: {e!r}") from e
+            raise _http_down("/healthz", e) from e
 
     async def embed(self, items: list[dict[str, str]]) -> int:
         """`[{key, url|path}]` into the service's queue (known ones are skipped there). Returns how many were queued."""
@@ -273,7 +283,7 @@ class EmbedderClient:
             r.raise_for_status()
             return VocalAnalysis.model_validate(r.json())
         except (httpx.HTTPError, ValueError) as e:
-            raise EmbedderDown(f"/vocal/analyze: {e!r}") from e
+            raise _http_down("/vocal/analyze", e) from e
 
     async def analyze_vocal_bytes(
         self,
@@ -306,7 +316,7 @@ class EmbedderClient:
             r.raise_for_status()
             return VocalAnalysis.model_validate(r.json())
         except (httpx.HTTPError, ValueError) as e:
-            raise EmbedderDown(f"/vocal/analyze-bytes: {e!r}") from e
+            raise _http_down("/vocal/analyze-bytes", e) from e
 
     async def _geometry(self, path: str, body: dict[str, Any], schema, *, space: GeometrySpace | None = None):
         try:
@@ -337,7 +347,7 @@ class EmbedderClient:
             return result
         except (httpx.HTTPError, ValueError) as e:
             # An older service (404), unavailable service, or malformed response all use the usual down fallback.
-            raise EmbedderDown(f"{path}: {e!r}") from e
+            raise _http_down(path, e) from e
 
     async def profile_v2(self, positives: dict[str, float], negatives: list[str]) -> GeometryProfile:
         """Compute facets from s>=1 tracks. Unsupported v2 raises EmbedderDown for caller fallback."""

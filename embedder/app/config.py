@@ -29,7 +29,7 @@ class Settings:
     # the model takes ~4 GB of the card by nvidia-smi with clip_batch 4 (3.4 GB reserved by torch)
     min_free_gpu_mb: int = field(default_factory=lambda: int(_env("EMBEDDER_MIN_FREE_GPU_MB", "5000")))
     # yield the GPU to games / 3D apps when other processes use more VRAM or GPU utilization than this
-    max_other_gpu_mb: int = field(default_factory=lambda: int(_env("EMBEDDER_MAX_OTHER_GPU_MB", "2500")))
+    max_other_gpu_mb: int = field(default_factory=lambda: int(_env("EMBEDDER_MAX_OTHER_GPU_MB", "4000")))
     max_gpu_util: int = field(default_factory=lambda: int(_env("EMBEDDER_MAX_GPU_UTIL", "25")))
     # fp16 — the audio tower on the GPU under fp16 autocast (vectors as fp32 ones); fp32 — off
     precision: str = field(default_factory=lambda: _env("EMBEDDER_PRECISION", "fp16"))

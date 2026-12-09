@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import tags
 from app.db import session_scope
 from app.events import bus
+from app.library.layout import library_abs
 from app.lyrics import archive, parse, translate
 from app.mixes import embedder
 from app.models.base import utcnow
@@ -317,6 +318,28 @@ async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
     return await apply_vocal_result(s, track, file, req, res)
 
 
+async def _mark_missing_file(s: AsyncSession, track_id: int, file_uid: str) -> None:
+    """Record a checked sentinel row for a TrackFile missing on disk so it stops blocking the vocal queue."""
+    now = utcnow()
+    stmt = insert(TrackAudioAnalysis).values(
+        file_uid=file_uid,
+        track_id=track_id,
+        vocal_ratio=None,
+        transcript_json=[],
+        censor_hits_json=[],
+        checked_at=now,
+    ).on_conflict_do_update(
+        index_elements=[TrackAudioAnalysis.file_uid],
+        set_={
+            "vocal_ratio": None,
+            "transcript_json": [],
+            "censor_hits_json": [],
+            "checked_at": now,
+        },
+    )
+    await s.execute(stmt)
+
+
 async def process_batch(limit: int = 16) -> int:
     """Run GPU vocal analysis on up to `limit` due library tracks (plain & explicit first, then others),
     overlapping the next track's ffmpeg decode with the GPU run of the current track."""
@@ -348,15 +371,21 @@ async def process_batch(limit: int = 16) -> int:
         return 0
 
     reqs: list[VocalRequest] = []
+    skipped = 0
     async with session_scope() as s:
         for track_id, file_id in rows:
             track = await s.get(Track, track_id)
             file = await s.get(TrackFile, file_id)
             if track is None or file is None or not file.main:
                 continue
+            if not await asyncio.to_thread(library_abs(file.path).is_file):
+                log.info("vocal: skipping missing file %s (track %s)", file.path, track.id)
+                await _mark_missing_file(s, track.id, file.uid)
+                skipped += 1
+                continue
             reqs.append(await prepare_vocal_request(s, track, file))
     if not reqs:
-        return 0
+        return skipped
 
     def _submit(client: embedder.EmbedderClient, req: VocalRequest) -> asyncio.Task[embedder.VocalAnalysis]:
         return asyncio.create_task(
@@ -379,7 +408,19 @@ async def process_batch(limit: int = 16) -> int:
                 assert cur_task is not None
                 # Start decoding the next track inside embedder while the GPU finishes the current one.
                 inflight = _submit(client, reqs[idx + 1]) if idx + 1 < len(reqs) else None
-                res = await cur_task
+                try:
+                    res = await cur_task
+                except embedder.EmbedderDown as e:
+                    if e.status_code == 404:
+                        log.info(
+                            "vocal: embedder reported missing file %s (track %s), skipping",
+                            req.file_path, req.track_id,
+                        )
+                        async with session_scope() as s:
+                            await _mark_missing_file(s, req.track_id, req.file_uid)
+                        skipped += 1
+                        continue
+                    raise
                 async with session_scope() as s:
                     track = await s.get(Track, req.track_id)
                     file = await s.get(TrackFile, req.file_id)
@@ -392,10 +433,10 @@ async def process_batch(limit: int = 16) -> int:
                 if not inflight.done():
                     inflight.cancel()
                 await asyncio.gather(inflight, return_exceptions=True)
-            await audio_status.set_live("idle")
+    await audio_status.set_live("idle")
     if done:
         bus.broadcast("tidy", {"kind": "checked"})
-    return done
+    return done + skipped
 
 
 async def loop() -> None:
