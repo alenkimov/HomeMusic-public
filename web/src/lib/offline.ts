@@ -12,20 +12,25 @@ import { startupFacts } from './startup';
 import { setDeviceLyrics } from './trackLyrics';
 import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
 import { clearKeptImages, filesSupported, noteCoverKept, readFile, registerCoverAlias, removeFile, removeFolder, roomRanOut, writeFile } from './deviceFiles';
+import { offlineLimitBytes, onOfflineLimitChanged, recordOfflineEvent, type OfflineAuditReason } from './offlineAudit';
 import { dropOldCache, moveFromCache } from './offlineCache';
 import {
   clearLists,
   clearTracks,
   deleteList,
   deleteTrack,
+  estimateTracksBytes,
   getAllLists,
   getAllTracks,
+  isTrackOutdated,
   keptKey,
   putList,
   putTrack,
+  translationKey,
   type KeptList,
   type KeptTrack,
 } from './offlineDb';
+export { translationKey };
 import { imageUrl } from './img';
 
 /** «Офлайн»: lists kept on the device — a playlist, «Любимое», a list of «Для вас» — so they play without the network.
@@ -214,10 +219,6 @@ async function refetchUnplayable() {
 
 // --- texts kept with the tracks ------------------------------------------------------------------------------
 
-/** How the player asks for a translation: of this text, into this language, without these sources. */
-export const translationKey = (trackId: number, lang: string, skip: readonly string[], variantId?: number | null) =>
-  `${trackId}|${lang}|${skip.toSorted().join(',')}|${variantId ?? ''}`;
-
 const textBySong = new Map<string, KeptTrack>(); // a kept track by its Navidrome song (the player asks by it)
 const textByTrack = new Map<number, KeptTrack>(); // … by the Hub's track the text is of
 
@@ -242,7 +243,9 @@ setDeviceLyrics(keptLyrics, keptTranslation);
 // --- what is on the device, and the room for it --------------------------------------------------------------
 
 let full = false; // the browser said there is no more room (`QuotaExceededError`)
+let limitReached = false; // user's own GB cap (`offlineLimitBytes`) was reached
 let lost = 0; // kept tracks whose audio the browser no longer had (`reconcile`), since the app opened
+const keptBytes = (): number => [...tracks.values()].reduce((n, t) => n + t.size, 0);
 
 /** What the list of kept tracks says against what the browser has: a browser may clear a site's caches by itself
  * (iOS, when they grow large), the list staying. A track whose audio is gone is kept no more — it is fetched again
@@ -292,6 +295,9 @@ async function reconcile() {
   });
   emit();
   if (gone.length) {
+    const usageMb = room?.usage != null ? Math.round(room.usage / 2 ** 20) : null;
+    const quotaMb = room?.quota != null ? Math.round(room.quota / 2 ** 20) : null;
+    recordOfflineEvent('ios_evicted', gone.length, usageMb != null && quotaMb != null ? `${usageMb}/${quotaMb} МБ` : undefined);
     console.warn(`offline: ${gone.length} kept tracks had no file on the device any more: fetched again`);
     pump();
   }
@@ -352,6 +358,7 @@ async function lose(key: string) {
   if (!wanted.has(key)) wanted.set(key, kept.track);
   release(key);
   lost += 1;
+  recordOfflineEvent('ios_evicted', 1, key);
   if (!busy.has(key) && !waiting.includes(key)) waiting.push(key);
   emit();
   pump();
@@ -371,11 +378,13 @@ interface DeviceRoom {
   quota: number | null;
   /** the browser said there is no more room: fetching stopped */
   full: boolean;
+  /** the user's configured GB cap was reached: fetching paused */
+  limitReached: boolean;
   /** tracks the browser cleared by itself since the app opened (fetched again) */
   lost: number;
 }
 
-let room: DeviceRoom = { usage: null, quota: null, full: false, lost: 0 };
+let room: DeviceRoom = { usage: null, quota: null, full: false, limitReached: false, lost: 0 };
 let roomAsked = 0;
 /** The room on the device (read again at most every few seconds, as what is kept changes). */
 export function useDeviceRoom(): DeviceRoom {
@@ -385,24 +394,17 @@ export function useDeviceRoom(): DeviceRoom {
     roomAsked = Date.now();
     void navigator.storage.estimate().then(
       (e) => {
-        room = { usage: e.usage ?? null, quota: e.quota ?? null, full, lost };
+        room = { usage: e.usage ?? null, quota: e.quota ?? null, full, limitReached, lost };
         emit();
       },
       (e) => console.debug('storage estimate failed', e),
     );
   }, [ver]);
-  return { ...room, full, lost };
+  return { ...room, full, limitReached, lost };
 }
 
 /** About how much a list takes on the device, as it is fetched (`fetchOne`: a light copy of a heavy file). */
-export function sizeOf(items: readonly TrackOut[]): number {
-  return items.reduce((n, t) => {
-    if (tracks.has(keptKey(t))) return n;
-    const own = t.file?.bitrate_kbps;
-    const kbps = own && own <= 192 ? own : 160; // a heavier file comes as its light copy
-    return n + (t.duration_s || 210) * kbps * 125;
-  }, 0);
-}
+export const sizeOf = (items: readonly TrackOut[]): number => estimateTracksBytes(items, (k) => tracks.has(k));
 
 // --- fetching -----------------------------------------------------------------------------------------------
 
@@ -424,12 +426,23 @@ async function fetchOne(ref: string): Promise<void> {
   const blob = await res.blob();
   if (!blob.size) throw new Error('пустой файл');
   if (!needed().has(ref)) return; // its list was let go meanwhile
+  const cap = offlineLimitBytes();
+  if (cap != null && keptBytes() + blob.size > cap) {
+    if (!limitReached) {
+      limitReached = true;
+      recordOfflineEvent('limit_reached', tracks.size, `${Math.round(cap / 2 ** 30)} ГБ`);
+    }
+    return;
+  }
   const type = res.headers.get('content-type') || 'audio/mpeg';
   const audioRef = res.headers.get('x-homemusic-audio-ref');
   try {
     await writeFile('audio', ref, blob);
   } catch (e) {
-    if (roomRanOut(e)) full = true; // the browser gives no more room: nothing more is fetched (`pump`), and it is said
+    if (roomRanOut(e)) {
+      full = true; // the browser gives no more room: nothing more is fetched (`pump`), and it is said
+      recordOfflineEvent('quota_full', tracks.size, ref);
+    }
     throw e;
   }
   const kept: KeptTrack = { ref, info: { ...info, audio_ref: audioRef }, track, size: blob.size, at: Date.now(), type };
@@ -479,8 +492,16 @@ async function keepTexts(): Promise<void> {
 }
 
 function pump() {
-  if (full) {
-    waiting.length = 0; // no room: what waits would only fail in turn
+  if (full || limitReached) {
+    waiting.length = 0; // no room or user cap reached: what waits would only fail in turn
+    return;
+  }
+  const cap = offlineLimitBytes();
+  if (cap != null && keptBytes() >= cap) {
+    limitReached = true;
+    waiting.length = 0;
+    recordOfflineEvent('limit_reached', tracks.size, `${Math.round(cap / 2 ** 30)} ГБ`);
+    emit();
     return;
   }
   while (busy.size < PARALLEL && waiting.length && hubReachable()) {
@@ -501,13 +522,6 @@ function pump() {
   }
 }
 
-/** The file a kept track was fetched with is not the track's file now. (A track without its file said — a list
- * that does not tell — is taken to be the same.) */
-function outdated(kept: KeptTrack, track: Pick<ListenTrack, 'file' | 'verified_audio_ref'>): boolean {
-  if (track.file?.uid) return kept.info.file_uid !== track.file.uid;
-  return !!track.verified_audio_ref && kept.info.audio_ref !== track.verified_audio_ref;
-}
-
 function enqueue(items: readonly TrackOut[]) {
   for (const t of items) {
     const key = keptKey(t);
@@ -518,7 +532,7 @@ function enqueue(items: readonly TrackOut[]) {
       hold(now);
       void putTrack(now).catch((e) => console.debug('offline: track ref update failed', e));
     }
-    if (kept && outdated(kept, t)) stale.add(key);
+    if (kept && isTrackOutdated(kept, t)) stale.add(key);
     if ((!kept || stale.has(key)) && !busy.has(key) && !waiting.includes(key)) waiting.push(key);
   }
   pump();
@@ -544,7 +558,7 @@ export function fileReplaced(track: { ref?: string | null; library_track_id?: nu
 export function keptPlays(t: Pick<ListenTrack, 'ref' | 'library_track_id' | 'file' | 'verified_audio_ref'>): boolean {
   const kept = tracks.get(keptKey(t)) ?? keptOf(t.ref);
   if (!kept || cantPlayType(kept.type)) return false;
-  return !hubReachable() || !(stale.has(kept.ref) || outdated(kept, t));
+  return !hubReachable() || !(stale.has(kept.ref) || isTrackOutdated(kept, t));
 }
 
 /** The address a kept track plays by (the service worker answers it from the device): its key. */
@@ -552,7 +566,7 @@ export const keptRef = (t: Pick<ListenTrack, 'ref' | 'library_track_id'>): strin
   (tracks.get(keptKey(t)) ?? keptOf(t.ref))?.ref ?? t.ref;
 
 /** Tracks no kept list has any more leave the device. */
-async function sweep() {
+async function sweep(reason: OfflineAuditReason = 'sweep', detail?: string) {
   const keep = needed();
   const gone = [...tracks.keys()].filter((r) => !keep.has(r));
   for (const ref of gone) {
@@ -560,9 +574,11 @@ async function sweep() {
     await deleteTrack(ref);
     release(ref);
   }
+  if (gone.length) recordOfflineEvent(reason, gone.length, detail);
   for (let i = waiting.length - 1; i >= 0; i--) if (!keep.has(waiting[i])) waiting.splice(i, 1);
-  if (gone.length && full) {
+  if (gone.length && (full || limitReached)) {
     full = false; // room was made: what still waits is fetched
+    limitReached = false;
     for (const ref of keep) if (!tracks.has(ref) && wanted.has(ref) && !waiting.includes(ref)) waiting.push(ref);
     pump();
   }
@@ -588,13 +604,16 @@ export async function syncList(key: string, title: string, items: readonly Track
   await initOffline();
   const had = lists.get(key);
   if (!had || !hubReachable()) return;
+  // Never wipe an existing non-empty kept list on an empty snapshot (loading skeleton or transient empty API response);
+  // explicit removal goes through `dropList`.
+  if (!items.length && had.refs.length > 0) return;
   const refs = [...new Set(items.map(keptKey))];
   const same = had.title === title && had.refs.length === refs.length && had.refs.every((r, i) => r === refs[i]);
   if (!same) {
     const list = { ...had, title, refs };
     lists.set(key, list);
     await putList(list);
-    await sweep();
+    await sweep('sweep', key);
   }
   enqueue(items); // also what failed last time
 }
@@ -603,11 +622,12 @@ export async function dropList(key: string) {
   await initOffline();
   if (!lists.delete(key)) return;
   await deleteList(key);
-  await sweep();
+  await sweep('user_drop', key);
 }
 
 /** Everything kept leaves the device (and what the pages read for this account: `forget` of the service worker). */
-export async function clearOffline() {
+export async function clearOffline(reason: OfflineAuditReason = 'user_drop') {
+  const prevCount = tracks.size;
   lists.clear();
   clearAudioBlobs('audio');
   clearKeptImages();
@@ -616,6 +636,9 @@ export async function clearOffline() {
   failed.clear();
   waiting.length = 0;
   wanted = new Map();
+  full = false;
+  limitReached = false;
+  if (prevCount > 0) recordOfflineEvent(reason, prevCount);
   try {
     await clearLists();
     await clearTracks();
@@ -629,9 +652,9 @@ export async function clearOffline() {
 }
 
 /** The account leaves this device: nothing of it stays for the next one. */
-export function forgetAccount() {
+export function forgetAccount(reason: OfflineAuditReason = 'account_logout') {
   if (!offlineSupported()) return;
-  void clearOffline();
+  void clearOffline(reason);
   navigator.serviceWorker.controller?.postMessage({ type: 'hm-forget' });
 }
 
@@ -685,6 +708,13 @@ export function useKeptLists(): { lists: KeptList[]; bytes: number; tracks: numb
 // the Hub is reachable again: what was waiting is fetched
 onHubBack(() => {
   for (const ref of needed()) if ((!tracks.has(ref) || stale.has(ref)) && !waiting.includes(ref) && wanted.has(ref)) waiting.push(ref);
+  pump();
+});
+
+onOfflineLimitChanged(() => {
+  limitReached = false;
+  for (const ref of needed()) if ((!tracks.has(ref) || stale.has(ref)) && !waiting.includes(ref) && wanted.has(ref)) waiting.push(ref);
+  emit();
   pump();
 });
 

@@ -14,7 +14,7 @@ import { IconButton, Spinner, cx } from './ui';
 export function OfflineButton({ listKey, title, to, tracks }: { listKey: string; title: string; to: string; tracks: readonly TrackOut[] }) {
   const st = useKeptList(listKey);
   useEffect(() => {
-    if (st.kept) void syncList(listKey, title, tracks);
+    if (st.kept && tracks.length > 0) void syncList(listKey, title, tracks);
   }, [st.kept, listKey, title, tracks]);
   if (!tracks.length && !st.kept) return null;
 

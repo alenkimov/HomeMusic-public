@@ -185,7 +185,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   return (
     <div>
       {saving && <SaveSelection scope="liked" filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
-      <ListBar title={title} back={back} tracks={playing} context="liked" offline={scoped ? undefined : { key: 'liked', to: '/liked', tracks: plays(songs) }} search={songs.length ? search : undefined} tags={songs.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : songs.length } : undefined} />
+      <ListBar title={title} back={back} tracks={playing} context="liked" offline={!scoped && res.data ? { key: 'liked', to: '/liked', tracks: plays(songs) } : undefined} search={songs.length ? search : undefined} tags={songs.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : songs.length } : undefined} />
       {res.data && !search.alone && (
         <PlaylistHero
           playlist={{ title, kind: by ? 'Из «Любимого»' : 'Плейлист', owners: [me.username], mark: LIKED_MARK }}

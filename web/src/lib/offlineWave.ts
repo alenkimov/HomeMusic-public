@@ -123,21 +123,23 @@ async function checkFiles(active: Scope) {
   });
 }
 
-export function setOfflineWaveAccount(account: number | null) {
+export function setOfflineWaveAccount(account: number | null, clearPrevious = false) {
   if (scope?.account === account || (!scope && account == null)) return;
   const previous = scope;
   if (previous) {
     previous.job?.abort();
-    const prevEntries = read(previous.account).entries;
-    void withLock(previous, async () => {
-      if (scope?.account === previous.account) return;
-      localStorage.removeItem(KEY + previous.account);
-      for (const entry of prevEntries) await deleteEntryFile(previous.account, entry.track.ref);
-      clearAudioBlobs('wave');
-      if (typeof caches !== 'undefined') {
-        await caches.delete(LEGACY_CACHE).catch((e) => console.debug('offline wave: legacy cache delete failed', e));
-      }
-    }).catch(console.warn);
+    if (clearPrevious || (account != null && previous.account !== account)) {
+      const prevEntries = read(previous.account).entries;
+      void withLock(previous, async () => {
+        if (scope?.account === previous.account) return;
+        localStorage.removeItem(KEY + previous.account);
+        for (const entry of prevEntries) await deleteEntryFile(previous.account, entry.track.ref);
+        clearAudioBlobs('wave');
+        if (typeof caches !== 'undefined') {
+          await caches.delete(LEGACY_CACHE).catch((e) => console.debug('offline wave: legacy cache delete failed', e));
+        }
+      }).catch(console.warn);
+    }
   }
   scope = account != null && offlineSupported() ? { account, attemptedAt: 0 } : null;
   saved = scope ? read(scope.account) : EMPTY;

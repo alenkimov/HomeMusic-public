@@ -49,6 +49,7 @@ import { SearchPage, searchTab } from './pages/Search';
 import { TagsPage } from './pages/Tags';
 import { refreshDislikes, resetDislikes } from './lib/dislikes';
 import { forgetAccount, initOffline, syncKept } from './lib/offline';
+import { getOfflineOwner, setOfflineOwner } from './lib/offlineAudit';
 import { clearHeard, initHeard } from './lib/heard';
 import { setOfflineWaveAccount } from './lib/offlineWave';
 
@@ -221,15 +222,24 @@ export function App() {
   const accountChannel = useRef<BroadcastChannel | null>(null);
 
   // who is signed in is told to what outlives a logout in the page's memory, before that user's screens are shown
-  const updateSession = useCallback((next: MeOut | null) => {
+  const updateSession = useCallback((next: MeOut | null, opts?: { clearDevice?: boolean }) => {
     const account = next?.id ?? null;
-    if (accountRef.current !== account) {
-      if (accountRef.current != null) {
+    const clearDevice = opts?.clearDevice === true;
+    const prevOwner = getOfflineOwner();
+    const switchedUser = account != null && prevOwner != null && prevOwner !== account;
+    if (accountRef.current !== account || clearDevice || switchedUser) {
+      if (accountRef.current != null || clearDevice || switchedUser) {
         hubEvents.stop();
         stopListening();
         resetQueryCache();
-        forgetAccount();
-        void clearHeard();
+        if (clearDevice) {
+          forgetAccount('account_logout');
+          void clearHeard();
+          setOfflineOwner(null);
+        } else if (switchedUser) {
+          forgetAccount('account_switch');
+          void clearHeard();
+        }
         resetStars();
         resetDislikes();
         resetInPlaylists();
@@ -242,9 +252,10 @@ export function App() {
         clearAccountMessages();
         for (const tab of Object.keys(lastByTab) as Tab[]) delete lastByTab[tab];
       }
+      if (account != null) setOfflineOwner(account);
       accountRef.current = account;
       setApiAccount(account);
-      setOfflineWaveAccount(account);
+      setOfflineWaveAccount(account, clearDevice || switchedUser);
     }
     rememberMe(next);
     setMe(next);
@@ -285,6 +296,7 @@ export function App() {
     if (initialKnown && accountRef.current !== initialKnown.id) {
       startupStep('opened_for_known');
       accountRef.current = initialKnown.id;
+      setOfflineOwner(initialKnown.id);
       setApiAccount(initialKnown.id);
       setQueryAccount(initialKnown.id);
       setOfflineWaveAccount(initialKnown.id);
@@ -385,7 +397,7 @@ export function App() {
       return;
     }
     if (accountRef.current != null && accountRef.current !== account) return;
-    updateSession(null);
+    updateSession(null, { clearDevice: true });
     accountChannel.current?.postMessage(null);
     navigate(START, { replace: true });
   }, [updateSession]);

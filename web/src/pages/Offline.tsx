@@ -7,6 +7,14 @@ import { clearHeard, HEARD_LIMITS_GB, setHeardLimit, useHeardUsage } from '../li
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { clearOffline, dropList, keepLiked, offlineSupported, useDeviceRoom, useKeptLists, useLikedKept } from '../lib/offline';
+import {
+  auditReasonLabel,
+  clearOfflineAudit,
+  OFFLINE_LIMITS_GB,
+  setOfflineLimitGb,
+  useOfflineAudit,
+  useOfflineLimitGb,
+} from '../lib/offlineAudit';
 import { attempt } from '../lib/ui';
 import { useHubReachable } from '../lib/reach';
 import { refreshWaveReserve, setWaveReserveSize, useWaveReserve, waveBudget, WAVE_SIZES } from '../lib/offlineWave';
@@ -22,6 +30,8 @@ import { isDesktop } from '../lib/desktop';
 export function OfflinePage() {
   const kept = useKeptLists();
   const device = useDeviceRoom();
+  const offlineLimitGb = useOfflineLimitGb();
+  const audit = useOfflineAudit();
   const heard = useHeardUsage();
   const likedKept = useLikedKept();
   const [likedBusy, setLikedBusy] = useState(false);
@@ -142,6 +152,9 @@ export function OfflinePage() {
           <>
             {!online && <Notice kind="info">Сети нет: играет то, что скачано. Недостающее докачается, когда сеть вернётся.</Notice>}
             {device.full && <Notice kind="warn">Место кончилось: браузер не даёт приложению хранить больше{device.quota ? ` (${fmtSize(device.quota)})` : ''}. Остальное не скачивается — уберите с устройства список, который не нужен без сети.</Notice>}
+            {device.limitReached && !device.full && offlineLimitGb > 0 && (
+              <Notice kind="info">Достигнут ваш лимит скачанного ({offlineLimitGb} ГБ) — новые треки не загружаются. Увеличьте лимит или уберите лишний список.</Notice>
+            )}
             {device.lost > 0 && !device.full && <Notice kind="info">Браузер сам удалил с устройства {tracksWord(device.lost)} — они скачиваются заново.</Notice>}
             <ul className="overflow-hidden rounded-2xl bg-surface">
               {kept.lists.map((l) => {
@@ -171,6 +184,54 @@ export function OfflinePage() {
               </p>
             ) : null}
           </>
+        )}
+        {offlineSupported() && (
+          <section aria-label="Лимит скачанных списков" className="space-y-3 rounded-2xl bg-surface px-4 py-4">
+            <div className="flex items-center gap-2">
+              <Icon name="download" size={20} className="text-accent" />
+              <h2 className="font-semibold">Лимит скачанных списков</h2>
+            </div>
+            <p className="text-sm text-muted">
+              Ограничивает объём «Любимого» и скачанных плейлистов на этом устройстве. Уже скачанные треки не удаляются, но сверх лимита новые не грузятся.
+            </p>
+            <div role="group" aria-label="Лимит скачанных списков" className="flex flex-wrap gap-2">
+              {OFFLINE_LIMITS_GB.map((gb) => (
+                <button key={gb} type="button" aria-pressed={offlineLimitGb === gb}
+                  className={`rounded-full px-3 py-2 text-sm ${offlineLimitGb === gb ? 'bg-fg font-semibold text-bg' : 'bg-raised hover:bg-hover'}`}
+                  onClick={() => setOfflineLimitGb(gb)}>
+                  {gb ? `${gb} ГБ` : 'Без лимита'}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        {offlineSupported() && (
+          <section aria-label="Журнал сохранности" className="space-y-2 rounded-2xl bg-surface px-4 py-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-semibold">Журнал сохранности</h2>
+              {audit.length > 0 && (
+                <button type="button" onClick={clearOfflineAudit} className="text-xs text-muted hover:text-fg">
+                  Очистить
+                </button>
+              )}
+            </div>
+            {audit.length === 0 ? (
+              <p className="text-sm text-muted">Потерь и очисток не зафиксировано — все скачанные файлы на месте.</p>
+            ) : (
+              <ul className="space-y-1.5 text-xs text-muted">
+                {audit.slice(0, 10).map((e, idx) => (
+                  <li key={`${e.at}-${idx}`} className="flex flex-wrap items-baseline justify-between gap-x-2 border-b border-fg/5 pb-1.5 last:border-0 last:pb-0">
+                    <span className={e.reason === 'ios_evicted' || e.reason === 'quota_full' ? 'text-warn' : 'text-fg/85'}>
+                      {auditReasonLabel(e.reason)} · {tracksWord(e.count)}{e.detail ? ` (${e.detail})` : ''}
+                    </span>
+                    <span className="tabular-nums text-dim">
+                      {new Date(e.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         )}
         {server.data && (
           <section aria-label="На сервере" className="space-y-1 rounded-2xl bg-surface px-4 py-4">

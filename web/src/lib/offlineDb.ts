@@ -56,3 +56,26 @@ export const getAllLists = (): Promise<KeptList[]> => offlineDb.run((db) => db.g
 export const putList = (list: KeptList): Promise<string> => offlineDb.run((db) => db.put('lists', list));
 export const deleteList = (key: string): Promise<void> => offlineDb.run((db) => db.delete('lists', key));
 export const clearLists = (): Promise<void> => offlineDb.run((db) => db.clear('lists'));
+
+/** How the player asks for a translation: of this text, into this language, without these sources. */
+export const translationKey = (trackId: number, lang: string, skip: readonly string[], variantId?: number | null) =>
+  `${trackId}|${lang}|${skip.toSorted().join(',')}|${variantId ?? ''}`;
+
+/** The file a kept track was fetched with is not the track's file now. */
+export function isTrackOutdated(
+  kept: KeptTrack,
+  track: { file?: { uid?: string | null } | null; verified_audio_ref?: string | null },
+): boolean {
+  if (track.file?.uid) return kept.info.file_uid !== track.file.uid;
+  return !!track.verified_audio_ref && kept.info.audio_ref !== track.verified_audio_ref;
+}
+
+/** Estimate bytes needed for tracks not yet kept (`q=mobile`: ~160 kbps when heavier). */
+export function estimateTracksBytes(items: readonly TrackOut[], hasKept: (key: string) => boolean): number {
+  return items.reduce((n, t) => {
+    if (hasKept(keptKey(t))) return n;
+    const own = t.file?.bitrate_kbps;
+    const kbps = own && own <= 192 ? own : 160;
+    return n + (t.duration_s || 210) * kbps * 125;
+  }, 0);
+}
