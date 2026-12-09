@@ -45,6 +45,14 @@ VOCAL_RATIO_INSTRUMENTAL = 0.04
 UTIL_CHECK_INTERVAL_S = 15.0
 
 _WORD_RE = re.compile(r"[\w']+", re.UNICODE)
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_HALLUCINATION_RE = re.compile(
+    r"(?:субтитр\w*\s+(?:с?делал|создавал|подготовил|добавил)\w*|редактор\s+субтитр\w*|dimatorzok"
+    r"|продолжение\s+следует|подписывайтесь\s+на\s+(?:мой\s+)?канал|спасибо\s+за\s+просмотр"
+    r"|thanks?\s+for\s+watching|please\s+subscribe|like\s+and\s+subscribe"
+    r"|ご\s*視\s*聴\s*あ\s*り\s*が\s*と\s*う|mbc\s*뉴스)",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -188,17 +196,32 @@ def detect_censor_hits(
     return hits
 
 
+def _ngrams(text: str, n: int) -> set[str]:
+    if len(text) < n:
+        return {text} if text else set()
+    return {text[i : i + n] for i in range(len(text) - n + 1)}
+
+
 def whisper_match_ratio(lyrics_lines: list[str], whisper_words: list[WordStamp]) -> float:
-    """Quick lexical match ratio between known `lyrics_lines` and Whisper transcript words."""
+    """Short-side n-gram containment between known `lyrics_lines` and Whisper words (CJK-aware & typo-tolerant)."""
     if not lyrics_lines or not whisper_words:
         return 0.0
-    l_norms = [_norm_word(tok) for raw_line in lyrics_lines for tok in _tokenize_line(raw_line)]
-    if not l_norms:
+    l_raw = " ".join(lyrics_lines).casefold().replace("ё", "е")
+    w_raw = " ".join(w.w for w in whisper_words).casefold().replace("ё", "е")
+    l_letters = [c for c in l_raw if c.isalpha()]
+    w_letters = [c for c in w_raw if c.isalpha()]
+    l_cjk = (len(_CJK_RE.findall(l_raw)) / len(l_letters)) if l_letters else 0.0
+    w_cjk = (len(_CJK_RE.findall(w_raw)) / len(w_letters)) if w_letters else 0.0
+    if l_cjk >= 0.25 and w_cjk >= 0.25:
+        g_l = _ngrams("".join(re.findall(r"\w+", l_raw)), 2)
+        g_w = _ngrams("".join(re.findall(r"\w+", w_raw)), 2)
+    else:
+        g_l = _ngrams(" ".join(_WORD_RE.findall(l_raw)), 4)
+        g_w = _ngrams(" ".join(_WORD_RE.findall(w_raw)), 4)
+    denom = min(len(g_l), len(g_w))
+    if denom == 0:
         return 0.0
-    w_norms = [_norm_word(w.w) for w in whisper_words]
-    matcher = difflib.SequenceMatcher(a=l_norms, b=w_norms, autojunk=False)
-    matched = sum(block.size for block in matcher.get_matching_blocks())
-    return round(matched / len(l_norms), 4)
+    return round(len(g_l & g_w) / denom, 4)
 
 
 def align_lyrics(
@@ -238,7 +261,7 @@ def align_lyrics(
         for k in range(block.size):
             matched[block.a + k] = whisper_words[block.b + k]
 
-    match_ratio = round(len(matched) / len(lyric_tokens), 4)
+    match_ratio = max(round(len(matched) / len(lyric_tokens), 4), whisper_match_ratio(lyrics_lines, whisper_words))
 
     use_forced = forced_spans is not None and len(forced_spans) == len(lyric_tokens) and match_ratio >= 0.35
     anchors = sorted(matched)
@@ -427,6 +450,9 @@ class VocalEngine:
         )
         words: list[WordStamp] = []
         for seg in segments:
+            seg_text = str(getattr(seg, "text", "") or "")
+            if _HALLUCINATION_RE.search(seg_text):
+                continue
             seg_words = getattr(seg, "words", None) or []
             if seg_words:
                 for sw in seg_words:

@@ -36,6 +36,7 @@ from app.tidy import (
     recordings,
     scan_tags,
     scan_wrong_audio,
+    vocal_match,
 )
 
 log = logging.getLogger(__name__)
@@ -128,6 +129,11 @@ async def run() -> dict[str, Any]:
                 log.info("tidy: %s artists nothing is of any more, forgotten: %s", len(forgotten), ", ".join(forgotten[:20]))
         async with session_scope() as s:
             found += await scan_wrong_audio.scan(s)
+        async with session_scope() as s:
+            vocal_budget = await ai.Budget.of_month(s) if ai.available() else None
+            vocal_found, vocal_dropped = await vocal_match.reconcile_wrong_lyrics(s, vocal_budget)
+            found += vocal_found
+            dropped += vocal_dropped
         if ai.available():
             async with session_scope() as s:
                 tag_budget = await ai.Budget.of_month(s)

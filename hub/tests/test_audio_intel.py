@@ -221,3 +221,139 @@ async def test_audio_status_snapshot_and_live_states(hub_env, monkeypatch):
             assert snap2.state == "paused_gpu" and snap2.note == "Игра на GPU"
     finally:
         await db.dispose()
+
+
+def test_vocal_match_partial_cjk_hallucinations_and_wrong():
+    from app.tidy import vocal_match
+
+    # Partial Russian match ("Луч" case: Whisper captured 2 verses out of many) -> same!
+    luch_lyrics = [
+        "Где ты, мой посланник солнечных миров",
+        "Расскажи мне тайну самых светлых снов",
+        "Отзовись скорее, слышишь, я кричу",
+        "Ждать я не умею, не хочу",
+        "Вечную разлуку верить не хочу",
+        "Протяни мне руку как к лучу",
+        "Ещё длинный куплет которого нет в расшифровке совсем и снова припев",
+        "И ещё один куплет и повторение финала песни много раз подряд",
+    ]
+    luch_whisper = [
+        "Субтитры сделал DimaTorzok",
+        "Где ты мой посланник солнечных миров",
+        "Расскажи мне тайну самых светлых снов",
+        "Отзовись скорее слышишь я кричу Ждать я не умею не хочу",
+    ]
+    bucket, score = vocal_match.classify_match(luch_lyrics, luch_whisper)
+    assert bucket == "same" and score >= 0.7
+
+    # Space-less Japanese lyrics vs space-separated Whisper CJK tokens -> same!
+    jp_lyrics = ["想いは輝き", "涙の跡乾いたら", "そっと迎えに行くよ", "ときに些細なすれ違いで"]
+    jp_whisper = ["ご 視 聴 ありがとうございました", "思 い は 輝 き 涙 の 跡 乾 い た ら そ っ と 迎 え に 行 く よ"]
+    bucket_jp, score_jp = vocal_match.classify_match(jp_lyrics, jp_whisper)
+    assert bucket_jp == "same" and score_jp >= 0.6
+
+    # Whisper hallucination / repetition loop -> unusable (must never raise wrong_lyrics!)
+    bucket_noise, _ = vocal_match.classify_match(
+        ["Some real song lyrics with many different words"],
+        ["Субтитры создавал DimaTorzok", "Thank you Thank you Thank you Thank you"],
+    )
+    assert bucket_noise == "unusable"
+
+    # Cross-script CJK (Romaji or wrong-language vs Japanese) -> grey zone for LLM arbiter
+    bucket_xs, _ = vocal_match.classify_match(
+        ["言えないことばかり増えてくから", "後悔多めの今日の数", "どうか触れちゃうなら抱きしめて"],
+        ["I didn't ask for much I just wanted to feel your touch when your eyes met mine"],
+    )
+    assert bucket_xs == "grey"
+
+    # Clear placeholder lyrics vs real same-script song -> wrong
+    bucket_wrong, score_wrong = vocal_match.classify_match(
+        ["EM BREVE"],
+        ["Esse e meu mano original chegando na pista cantando sem parar toda a noite inteira"],
+    )
+    assert bucket_wrong == "wrong" and score_wrong < 0.14
+
+
+async def test_reconcile_wrong_lyrics_drops_false_and_arbitrates_grey(hub_env, monkeypatch):
+    from sqlalchemy import select
+
+    from app import db
+    from app.models.library import Track, TrackAudioAnalysis, TrackFile
+    from app.models.lyrics import Lyrics
+    from app.models.tidy import TidyProposal
+    from app.tidy import ai, kinds, vocal_match
+
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            # 1. False open proposal (partial Russian match like "Луч") -> dropped by Stage 1 math
+            t_same = Track(artist="Жанна Агузарова", title="Луч", fingerprint="жанна агузарова|луч")
+            # 2. Grey open proposal cleared by LLM as same song -> dropped by Stage 2 AI
+            t_grey_ok = Track(artist="Phonk Artist", title="Night Drive", fingerprint="phonk artist|night drive")
+            # 3. Grey open proposal confirmed by LLM as different song -> kept with updated AI explanation
+            t_grey_bad = Track(artist="Mimi", title="gyutte", fingerprint="mimi|gyutte")
+            s.add_all([t_same, t_grey_ok, t_grey_bad])
+            await s.flush()
+            for idx, t in enumerate((t_same, t_grey_ok, t_grey_bad), 1):
+                s.add(TrackFile(track_id=t.id, path=f"t{idx}.mp3", uid=f"uid-rec-{idx}", main=True))
+            await s.flush()
+            s.add(Lyrics(
+                track_id=t_same.id, kind="plain", source="lrclib",
+                plain="Где ты мой посланник солнечных миров\nРасскажи мне тайну самых светлых снов\nОтзовись скорее слышишь я кричу\nДолгий куплет и финал песни",
+            ))
+            s.add(Lyrics(
+                track_id=t_grey_ok.id, kind="plain", source="lrclib",
+                plain="Driving fast through midnight neon shadows\nKeep my engine roaring down the highway tonight\nNever looking back at yesterday",
+            ))
+            s.add(Lyrics(
+                track_id=t_grey_bad.id, kind="plain", source="lrclib",
+                plain="言えないことばかり増えてくから\n後悔多めの今日の数\nどうか触れちゃうなら抱きしめて",
+            ))
+            s.add(TrackAudioAnalysis(
+                file_uid="uid-rec-1", track_id=t_same.id, vocal_ratio=0.4, lyrics_match_ratio=0.22,
+                transcript_json=[
+                    {"t": 0, "text": "Где ты мой посланник солнечных миров Расскажи мне тайну самых светлых снов Отзовись скорее"},
+                ],
+            ))
+            s.add(TrackAudioAnalysis(
+                file_uid="uid-rec-2", track_id=t_grey_ok.id, vocal_ratio=0.35, lyrics_match_ratio=0.18,
+                transcript_json=[
+                    {"t": 0, "text": "Driving through bright shadows engine burning on highway maybe looking for tomorrow something else"},
+                ],
+            ))
+            s.add(TrackAudioAnalysis(
+                file_uid="uid-rec-3", track_id=t_grey_bad.id, vocal_ratio=0.6, lyrics_match_ratio=0.0,
+                transcript_json=[
+                    {"t": 0, "text": "I didn't ask for much I just wanted to feel your touch when your eyes met mine tonight"},
+                ],
+            ))
+            await s.flush()
+            for t in (t_same, t_grey_ok, t_grey_bad):
+                await kinds.offer(
+                    s, kind="wrong_lyrics", subject_type="track", subject_id=t.id,
+                    was={"hash": "h"}, to={"variant_id": 1}, show={"title": t.title},
+                    by="rule", sure=False, why="old rule",
+                )
+
+            asked_ids: list[int] = []
+
+            async def fake_ask(_s, _budget, task, questions):
+                assert task == "vocal_lyrics"
+                asked_ids.extend(q["id"] for q in questions)
+                return [
+                    {"id": t_grey_bad.id, "verdict": "wrong_song", "sure": False, "why": "В файле английский текст, а в базе японский"},
+                ]
+
+            monkeypatch.setattr(ai, "ask", fake_ask)
+            created, dropped = await vocal_match.reconcile_wrong_lyrics(s, ai.Budget(0.0, 1.0))
+            assert created == 0
+            assert dropped == 2
+            assert set(asked_ids) == {t_grey_ok.id, t_grey_bad.id}
+
+            remaining = list((await s.execute(select(TidyProposal).where(TidyProposal.kind == "wrong_lyrics"))).scalars())
+            assert len(remaining) == 1
+            assert remaining[0].subject_id == t_grey_bad.id
+            assert remaining[0].by == "ai"
+            assert "японский" in remaining[0].why
+    finally:
+        await db.dispose()

@@ -32,7 +32,7 @@ from app.mixes import embedder
 from app.models.base import utcnow
 from app.models.library import Track, TrackAudioAnalysis, TrackFile
 from app.models.lyrics import Lyrics
-from app.tidy import audio_status, kind_common, kinds, profanity
+from app.tidy import audio_status, kind_common, kinds, profanity, vocal_match
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
 
 log = logging.getLogger(__name__)
@@ -147,7 +147,8 @@ async def apply_vocal_result(
     has_lyrics = lyr is not None and lyr.kind != "none"
     lhash = kind_common.text_hash(lyr) if has_lyrics else req.lhash
     now = utcnow()
-    transcript_lines = words_to_lines(res.words)
+    raw_transcript = words_to_lines(res.words)
+    transcript_lines = [ln for ln in raw_transcript if not vocal_match.is_hallucination_line(str(ln.get("text") or ""))]
     censor_dicts: list[dict[str, object]] = [
         {"at_ms": h.at_ms, "end_ms": h.end_ms, "word": h.word, "kind": h.kind, "confidence": float(h.confidence)}
         for h in res.censor_hits
@@ -232,39 +233,40 @@ async def apply_vocal_result(
             ):
                 lyr.offset_ms = res.suggested_offset_ms
 
-        # 3c. Lyrics clearly disagree with the vocal track -> offer `wrong_lyrics` in Tidy.
-        elif (
-            mratio is not None
-            and mratio < WRONG_LYRICS_MAX_MATCH
-            and float(res.vocal_ratio) >= 0.08
-            and len(res.words) >= MIN_WHISPER_WORDS
-            and transcript_lines
-        ):
-            busy_wrong = await with_open_proposal(s, "wrong_lyrics", {track.id})
-            if ("track", track.id) not in busy_wrong:
-                plain_w = parse.plain_of(transcript_lines, None)
-                w_variant = await archive.keep(
-                    s, track.id, "whisper", "word", transcript_lines, plain_w,
-                    details={"vocal_ratio": float(res.vocal_ratio)},
-                )
-                albums = await albums_of(s, [track])
-                pct = round(mratio * 100)
-                await kinds.offer(
-                    s,
-                    kind="wrong_lyrics",
-                    subject_type="track",
-                    subject_id=track.id,
-                    was={"hash": lhash, "variant_id": lyr.variant_id},
-                    to={"variant_id": w_variant.id},
-                    show={
-                        **track_show(track, albums),
-                        "match_ratio": mratio,
-                        "whisper_preview": "\n".join(str(x.get("text") or "") for x in transcript_lines[:4]),
-                    },
-                    by="rule",
-                    sure=False,
-                    why=f"Текст не совпадает с голосом в записи (совпало {pct}% слов) — можно заменить на расшифровку по аудио",
-                )
+        # 3c. Lyrics clearly disagree with the vocal track -> two-stage check (Stage 1 math; grey zone handled by LLM in Tidy).
+        else:
+            whisper_texts = [str(x.get("text") or "") for x in transcript_lines]
+            bucket, sim_score = vocal_match.classify_match(req.lines, whisper_texts)
+            if (
+                bucket == "wrong"
+                and float(res.vocal_ratio) >= 0.08
+                and transcript_lines
+            ):
+                busy_wrong = await with_open_proposal(s, "wrong_lyrics", {track.id})
+                if ("track", track.id) not in busy_wrong:
+                    plain_w = parse.plain_of(transcript_lines, None)
+                    w_variant = await archive.keep(
+                        s, track.id, "whisper", "word", transcript_lines, plain_w,
+                        details={"vocal_ratio": float(res.vocal_ratio)},
+                    )
+                    albums = await albums_of(s, [track])
+                    pct = round(sim_score * 100)
+                    await kinds.offer(
+                        s,
+                        kind="wrong_lyrics",
+                        subject_type="track",
+                        subject_id=track.id,
+                        was={"hash": lhash, "variant_id": lyr.variant_id},
+                        to={"variant_id": w_variant.id},
+                        show={
+                            **track_show(track, albums),
+                            "match_ratio": sim_score,
+                            "whisper_preview": "\n".join(whisper_texts[:4]),
+                        },
+                        by="rule",
+                        sure=False,
+                        why=f"Текст не совпадает с голосом в записи (сходство {pct}%) — можно заменить на расшифровку по аудио",
+                    )
 
     # 4. Audio censorship detected on isolated vocal stem -> offer `censored_audio` in Tidy.
     if censor_dicts:

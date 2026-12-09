@@ -209,6 +209,31 @@ _TASKS: dict[str, dict[str, Any]] = {
         ),
         "fields": {"words": {"type": "array", "items": {"type": "string"}, "description": "the hidden words, in order"}},
     },
+    "vocal_lyrics": {
+        "prompt": (
+            "Each item is a track where automated local Whisper transcription of the isolated vocal stem partially "
+            "diverged from the stored lyrics (`artist`, `title`, `lyrics` excerpt, `whisper` excerpt, `similarity`). "
+            "Remember that Whisper frequently mishears words over loud music, phonk, rock, metal, distortion or heavy "
+            "reverb, may transcribe only part of a song, and transcribes Japanese/Korean in native script even when "
+            "stored lyrics are valid Romaji/romanization. "
+            "LEAVE OUT any item that is actually the SAME song (including Romaji/romanized lyrics of the same song, "
+            "partial transcription, or noisy Whisper mishearings). "
+            "Return ONLY items with a real problem, setting `verdict` to:\n"
+            "- `wrong_song`: stored lyrics clearly belong to a completely different song, a wrong language, or a "
+            "placeholder («EM BREVE», «Instrumental», «No lyrics registered»).\n"
+            "- `different_version`: same base song, but clearly a different edit/remix/verse/censored recording where "
+            "the sung lyrics substantially differ.\n"
+            "- `has_ads`: stored lyrics are mostly right but contain obvious site spam/advertisements.\n"
+            "Write `why` concisely in Russian and always set `sure`: false so a human reviews before replacing lyrics."
+        ),
+        "fields": {
+            "verdict": {
+                "type": "string",
+                "enum": ["wrong_song", "different_version", "has_ads"],
+                "description": "type of real discrepancy between stored lyrics and sung vocals",
+            },
+        },
+    },
     "tag_map": {
         "prompt": (
             "Each item is an unknown raw music tag string (`tag`) seen on `tracks` library tracks from ID3 tags or "
