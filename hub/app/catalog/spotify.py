@@ -401,13 +401,18 @@ class SpotifyCatalog:
             artist = _artist(row)
             visuals = raw.get("visuals") or {}
             wide = (raw.get("visualIdentity") or {}).get("wideFullBleedImage") or {}
-            sources = wide.get("sources") or (visuals.get("headerImage") or {}).get("sources") or []
+            header_v2 = ((raw.get("headerImage") or {}).get("data") or {}).get("sources") or []
+            wide_v2 = (wide.get("image") or {}).get("sources") or []
+            sources = header_v2 or wide_v2 or wide.get("sources") or (visuals.get("headerImage") or {}).get("sources") or []
             if not sources:
-                sources = [image for item in (visuals.get("gallery") or {}).get("items", [])
-                           for image in item.get("sources", []) if (image.get("width") or 0) >= 640
-                           and 0 < (image.get("height") or 0) <= image["width"] / 1.5]
+                sources = [
+                    image for item in (visuals.get("gallery") or {}).get("items", [])
+                    for image in item.get("sources", [])
+                    if (w := image.get("width") or image.get("maxWidth") or 0) >= 640
+                    and 0 < (image.get("height") or image.get("maxHeight") or 0) <= w / 1.5
+                ]
             if sources:
-                artist.banner_url = max(sources, key=lambda image: image.get("width") or 0).get("url")
+                artist.banner_url = max(sources, key=lambda image: image.get("width") or image.get("maxWidth") or 0).get("url")
             disc = row.discography
             releases = [r for group in (disc.albums, disc.singles, disc.compilations) if group
                         for item in group.items for r in item.releases.items] if disc else []
@@ -488,7 +493,7 @@ class SpotifyCatalog:
 
     async def track(self, id_: str) -> CatalogTrack:
         async def read() -> dict:
-            async with self._gate, asyncio.timeout(15):
+            async with self._gate, asyncio.timeout(25):
                 row = await (await self._get()).get_track(f"spotify:track:{id_}")
             return _track(row).model_dump(mode="json")
 

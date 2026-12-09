@@ -117,8 +117,8 @@ PROVIDER_CHECKS = {"ytdlp": "ytdlp", "yt_reupload": "ytdlp", "soundcloud": "soun
                    "hitmos_fm": "hitmos_fm", "hitmoz": "hitmoz"}
 # a catalog's record by its cache key («sp:album:…»): the catalog, then the kind of the record
 _CACHE_SOURCES = {"dz": "deezer", "sp": "spotify", "am": "apple", "ym": "yandex", "mb": "musicbrainz", "hm": "hitmoz", "lfm": "lastfm"}
-_CACHE_KINDS = {"album3": "album", "recordings": "recordings", "search": "search", "album": "album", "track": "track",
-                "artist": "artist"}
+_CACHE_KINDS = {"album3": "album", "recordings": "recordings", "search": "search", "search_tracks": "search",
+                "album": "album", "track": "track", "artist": "artist"}
 
 
 def check_of_cache_key(key: str) -> str | None:
@@ -137,6 +137,18 @@ def check_of_cache_key(key: str) -> str | None:
     name = _CACHE_KINDS.get(kind)
     key_ = f"{service}.{name}" if service and name else None
     return key_ if key_ in BY_KEY else None
+
+
+def should_observe_cache_key(key: str) -> bool:
+    """Whether `key`'s cached response has the canonical shape for its check's `ServiceShape`.
+    Avoids mixing partial-kind Spotify searches (`kinds=('track',)`) or non-track Deezer searches (`artist`/`album`)
+    into the same shape, which otherwise triggers false 'missing field' alerts."""
+    parts = key.split(":")
+    if len(parts) >= 3 and parts[0] == "sp" and parts[1] == "search":
+        return {"artist", "album", "track", "playlist"} <= set(parts[2].split(","))
+    if len(parts) >= 3 and parts[0] == "dz" and parts[1] == "search":
+        return parts[2] == "track"
+    return True
 
 
 # --- the fields of an answer ------------------------------------------------------------------------------------
@@ -304,7 +316,9 @@ class Watched:
             raise
         if found:  # nothing found tells nothing
             note(f"{self._prefix}.find", True, None, _ms(t0))
-            observe(f"{self._prefix}.find", [c.model_dump(mode="json") for c in found[:10]])
+            # Keep one uniform search shape per provider (skip re-upload alias and rare enriched fallback).
+            if self.name == self._prefix and not any(getattr(c, "enriched", False) for c in found):
+                observe(f"{self._prefix}.find", [c.model_dump(mode="json") for c in found[:10]])
         return found
 
     async def fetch(self, c: Any, dest_dir: Any, *args: Any, **kwargs: Any) -> Any:

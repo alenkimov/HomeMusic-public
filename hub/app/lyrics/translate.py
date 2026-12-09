@@ -38,8 +38,9 @@ TITLES = {"llm": "ИИ Хаба", "google": "Google Translate", "mymemory": "MyM
 
 LLM_BATCH = 20  # lines per request: a small model loses count on more
 GOOGLE_CHARS = 1800  # per request (it is a GET)
-GOOGLE_URL = "https://translate.googleapis.com/translate_a/single"
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+GOOGLE_URL = "https://clients5.google.com/translate_a/t"
+GOOGLE_FALLBACK_URL = "https://translate.googleapis.com/translate_a/single"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 _EN = frozenset("the and you that for with are this have not but what all your from they will one when there can "
                 "love know just like don't it's i'm me my we be to of in is on so no oh".split())
@@ -150,9 +151,22 @@ def _same_shape(got: list[str] | None, want: int) -> bool:
 async def google(lines: list[str], target: str) -> list[str]:
     """Google Translate without a key. Newlines survive a request, so a chunk of lines comes back line for line;
     a chunk that did not is sent again a line at a time."""
+    tl = "zh-CN" if target == "zh" else target
+
     async def ask(c: Any, text: str) -> str:
-        r = await c.get(GOOGLE_URL, params={"client": "gtx", "sl": "auto", "tl": "zh-CN" if target == "zh" else target,
-                                           "dt": "t", "q": text})
+        try:
+            r = await c.get(GOOGLE_URL, params={"client": "dict-chrome-ex", "sl": "auto", "tl": tl, "q": text})
+            r.raise_for_status()
+            body = r.json()
+            if isinstance(body, list) and body:
+                first = body[0]
+                if isinstance(first, list) and first and isinstance(first[0], str):
+                    return first[0]
+                if isinstance(first, str):
+                    return first
+        except (*EXTERNAL_ERRORS, ValueError, KeyError, IndexError, TypeError) as e:
+            log.debug("translate: clients5 google endpoint failed, falling back to gtx: %r", e)
+        r = await c.get(GOOGLE_FALLBACK_URL, params={"client": "gtx", "sl": "auto", "tl": tl, "dt": "t", "q": text})
         r.raise_for_status()
         return "".join(part[0] for part in (r.json()[0] or []) if part and part[0])
 

@@ -235,3 +235,44 @@ async def test_the_translators_and_apple_music_are_known_by_the_real_work(env, m
     rows = {(r.check, r.ok) for r in await _rows()}
     assert rows == {("translate.google", False), ("translate.mymemory", True)}
     assert checks.check_of_cache_key("itunes:editions:v1:artist=Queen") == "itunes.editions"
+
+
+def test_shape_observation_filters_mixed_search_variants():
+    from app import checks
+
+    assert checks.check_of_cache_key("dz:search_tracks:10|кино|группа крови") == "deezer.search"
+    assert checks.should_observe_cache_key("dz:search_tracks:10|кино|группа крови") is True
+    assert checks.should_observe_cache_key("dz:search:track:10|кино") is True
+    assert checks.should_observe_cache_key("dz:search:artist:10|кино") is False
+    assert checks.should_observe_cache_key("dz:search:album:10|кино") is False
+    assert checks.should_observe_cache_key("sp:search:artist,album,track,playlist:10:кино") is True
+    assert checks.should_observe_cache_key("sp:search:track:5:кино") is False
+
+
+@pytest.mark.asyncio
+async def test_google_translate_uses_clients5_and_falls_back(monkeypatch):
+    import httpx
+
+    from app.lyrics import translate
+
+    calls: list[str] = []
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.host)
+        return httpx.Response(200, json=[["Line one\nLine two", "ru"]])
+
+    monkeypatch.setattr(translate, "make_client", lambda **_kw: httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)))
+    assert await translate.google(["Строка один", "Строка два"], "en") == ["Line one", "Line two"]
+    assert calls == ["clients5.google.com"]
+
+    calls.clear()
+
+    def fallback_handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.host)
+        if request.url.host == "clients5.google.com":
+            return httpx.Response(429, text="Sorry...")
+        return httpx.Response(200, json=[[["Fallback line", "Строка", None, None, 1]]])
+
+    monkeypatch.setattr(translate, "make_client", lambda **_kw: httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)))
+    assert await translate.google(["Строка"], "en") == ["Fallback line"]
+    assert calls == ["clients5.google.com", "translate.googleapis.com"]

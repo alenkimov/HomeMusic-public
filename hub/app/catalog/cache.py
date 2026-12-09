@@ -98,7 +98,8 @@ async def produced(key: str, producer: Callable[[], Awaitable[Any]]) -> Any:
         raise
     if value:  # nothing found tells nothing
         checks.note(check, True, None, int((time.monotonic() - t0) * 1000))
-        checks.observe(check, value)
+        if checks.should_observe_cache_key(key):
+            checks.observe(check, value)
     return value
 
 
