@@ -226,6 +226,7 @@ _TASKS: dict[str, dict[str, Any]] = {
             "- `has_ads`: stored lyrics are mostly right but contain obvious site spam/advertisements.\n"
             "Write `why` concisely in Russian and always set `sure`: false so a human reviews before replacing lyrics."
         ),
+        "batch": 15,
         "fields": {
             "verdict": {
                 "type": "string",
@@ -288,12 +289,13 @@ async def ask(s: AsyncSession, budget: Budget, task: str, questions: list[dict[s
     if not todo or not available():
         return []
     out: list[dict[str, Any]] = []
+    batch_size = int(_TASKS[task].get("batch") or BATCH)
     async with LLMClient() as client:
-        for start in range(0, len(todo), BATCH):
+        for start in range(0, len(todo), batch_size):
             if not budget.left:
                 log.info("tidy: the AI allowance of the month is spent (%.4f of %.2f)", budget.spent, budget.limit)
                 break
-            batch = todo[start:start + BATCH]
+            batch = todo[start:start + batch_size]
             ids = {q["id"] for q in batch}
             try:
                 got, usage = await client.call_tool(

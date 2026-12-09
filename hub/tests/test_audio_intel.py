@@ -340,6 +340,7 @@ async def test_reconcile_wrong_lyrics_drops_false_and_arbitrates_grey(hub_env, m
             async def fake_ask(_s, _budget, task, questions):
                 assert task == "vocal_lyrics"
                 asked_ids.extend(q["id"] for q in questions)
+                await ai.mark_asked(_s, task, questions)
                 return [
                     {"id": t_grey_bad.id, "verdict": "wrong_song", "sure": False, "why": "В файле английский текст, а в базе японский"},
                 ]

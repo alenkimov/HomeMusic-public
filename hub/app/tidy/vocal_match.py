@@ -213,8 +213,8 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
             "artist": track.artist,
             "title": track.title,
             "similarity": score,
-            "lyrics": "\n".join(l_lines[:18])[:700],
-            "whisper": "\n".join(w_lines[:18])[:700],
+            "lyrics": "\n".join(l_lines[:12])[:450],
+            "whisper": "\n".join(w_lines[:12])[:450],
         })
     for tid, (track, _, _, score, l_lines, w_lines) in grey_new.items():
         questions.append({
@@ -222,21 +222,20 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
             "artist": track.artist,
             "title": track.title,
             "similarity": score,
-            "lyrics": "\n".join(l_lines[:18])[:700],
-            "whisper": "\n".join(w_lines[:18])[:700],
+            "lyrics": "\n".join(l_lines[:12])[:450],
+            "whisper": "\n".join(w_lines[:12])[:450],
         })
 
     if budget is not None and budget.left and questions:
-        to_ask = await ai.unasked(s, "vocal_lyrics", questions)
-        asked_ids = {int(q["id"]) for q in to_ask}
         answers = await ai.ask(s, budget, "vocal_lyrics", questions)
+        still_unasked = {int(q["id"]) for q in await ai.unasked(s, "vocal_lyrics", questions)}
         by_id = {int(item["id"]): item for item in answers if isinstance(item.get("id"), int)}
 
-        # Open grey-zone proposals that were evaluated by the AI and NOT flagged as wrong -> confirmed same song!
+        # Open grey-zone proposals that were actually evaluated by the AI (not in `still_unasked`) and NOT flagged -> same song!
         for tid, (prop, _track, _lyr, _analysis, score, _l_lines, _w_lines) in grey_open.items():
             ans = by_id.get(tid)
             if ans is None:
-                if tid in asked_ids or not any(int(q["id"]) == tid for q in to_ask):
+                if tid not in still_unasked:
                     await s.delete(prop)
                     dropped += 1
                 continue
