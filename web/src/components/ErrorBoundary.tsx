@@ -1,17 +1,37 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { report } from '../lib/ui';
 
+const CHUNK_ERR = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError/i;
+const RELOAD_KEY = 'hm:chunk-reload';
+
+/** Reload once on a stale lazy-loaded chunk after a server deploy; returns true if a reload was triggered. */
+export function reloadOnStaleChunk(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  if (!CHUNK_ERR.test(msg)) return false;
+  try {
+    const prev = Number(sessionStorage.getItem(RELOAD_KEY) || '0');
+    if (Date.now() - prev < 15_000) return false;
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+  } catch {
+    // private mode or disabled storage — still reload once
+  }
+  window.location.reload();
+  return true;
+}
+
 /** The last word of the page: an error thrown while drawing unmounts the whole React tree, and what is left is the
  * manifest's background — a black screen with nothing to tap. Here the error is said, with a way back. Kept plain
  * (no shared components): whatever threw may be among them. */
-export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  state: { error: Error | null } = { error: null };
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null; reloading: boolean }> {
+  state: { error: Error | null; reloading: boolean } = { error: null, reloading: false };
 
   static getDerivedStateFromError(error: Error) {
-    return { error };
+    return { error, reloading: CHUNK_ERR.test(error.message || '') };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    if (reloadOnStaleChunk(error)) return;
+    if (this.state.reloading) this.setState({ reloading: false });
     console.error('render failed', error, info.componentStack);
     // the Hub's log is told where it broke too — the bundle's place of the throw and the components around it — so
     // that «что-то сломалось» is looked up there, not asked of the listener's console
@@ -21,8 +41,16 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   }
 
   render() {
-    const { error } = this.state;
+    const { error, reloading } = this.state;
     if (!error) return this.props.children;
+    if (reloading) {
+      return (
+        <div className="flex min-h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
+          <img src="/icons/icon.svg" alt="" width={56} height={56} className="rounded-2xl opacity-60" />
+          <div className="text-sm text-muted">Обновляем приложение…</div>
+        </div>
+      );
+    }
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
         <img src="/icons/icon.svg" alt="" width={56} height={56} className="rounded-2xl opacity-60" />
