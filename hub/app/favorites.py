@@ -10,7 +10,7 @@ import hashlib
 import logging
 import uuid
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -64,10 +64,25 @@ def aliases(obj: Any) -> set[str]:
                         f"t:{track}" if track else None) if x}
 
 
+@dataclass(slots=True)
+class SubjectView:
+    """In-memory subject metadata derived from the library without SQLAlchemy ORM instrumentation."""
+
+    target_type: str
+    canonical_key: str
+    ref: str | None = None
+    nd_id: str | None = None
+    aliases: list[str] = field(default_factory=list)
+    data: dict[str, object] = field(default_factory=dict)
+
+
+Subject = FavoriteSubject | SubjectView
+
+
 class AliasIndex:
     """Union of explicit ref/ND pairs and persisted verified aliases, isolated by type."""
 
-    def __init__(self, events: Iterable[Any] = (), subjects: Iterable[FavoriteSubject] = ()):
+    def __init__(self, events: Iterable[Any] = (), subjects: Iterable[Subject] = ()):
         self.parent: dict[tuple[str, str], tuple[str, str]] = {}
         for subject in subjects:
             self.join(subject.target_type, set(subject.aliases or []))
@@ -182,7 +197,7 @@ def _decision_inputs(events, subjects, now):
     return rows, index, active, roots, ordered, redundant
 
 
-def effective_decisions(events: Iterable[PlayEvent], subjects: Iterable[FavoriteSubject] = (),
+def effective_decisions(events: Iterable[PlayEvent], subjects: Iterable[Subject] = (),
                         now: datetime | None = None) -> list[PlayEvent]:
     """Effective independent rows only; causal nodes and legacy redundant retries are not actions."""
     _rows, _index, active, _roots, ordered, redundant = _decision_inputs(events, list(subjects), now)
@@ -190,7 +205,7 @@ def effective_decisions(events: Iterable[PlayEvent], subjects: Iterable[Favorite
             (e.user_id, e.event_id) in active and (e.user_id, e.event_id) not in redundant]
 
 
-def fold(events: Iterable[PlayEvent], subjects: Iterable[FavoriteSubject] = (),
+def fold(events: Iterable[PlayEvent], subjects: Iterable[Subject] = (),
          now: datetime | None = None) -> dict[tuple[str, str], State]:
     """Pure fold. Rollbacks remove their exact decision, even if delivered before it.
 
@@ -201,7 +216,7 @@ def fold(events: Iterable[PlayEvent], subjects: Iterable[FavoriteSubject] = (),
 
 
 def fold_with_aliases(
-    events: Iterable[PlayEvent], subjects: list[FavoriteSubject], now: datetime | None,
+    events: Iterable[PlayEvent], subjects: Sequence[Subject], now: datetime | None,
 ) -> tuple[dict[tuple[str, str], State], AliasIndex]:
     rows, index, active, roots, ordered, redundant = _decision_inputs(events, subjects, now)
     def identity(e):
@@ -265,7 +280,7 @@ async def favorite_events(s: AsyncSession, user_id: int, now: datetime, only: st
 
 
 async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iterable[str] = (),
-                      songs: Iterable[str] = (), names: Iterable[tuple[str, str]] = ()) -> list[FavoriteSubject]:
+                      songs: Iterable[str] = (), names: Iterable[tuple[str, str]] = ()) -> list[Subject]:
     """What ties the names of one thing together, for `AliasIndex`.
 
     An album or an artist: the verified pairs kept in `favorite_subjects` (a catalog ref and a Navidrome id that
@@ -278,17 +293,17 @@ async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iter
     its track (`PlayEvent.track_id`) ties whatever else it called it (a provider's file, say) to that track by
     itself."""
     events = list(events)
-    out = list((await s.execute(select(FavoriteSubject).where(FavoriteSubject.target_type != "track"))).scalars())
+    out: list[Subject] = list((await s.execute(select(FavoriteSubject).where(FavoriteSubject.target_type != "track"))).scalars())
     # after the kept ones: the address of an artist is what their state is told by (`fold`)
-    out += [FavoriteSubject(target_type="artist", canonical_key=f"ref:{group[0]}", ref=group[0],
-                            aliases=sorted(f"ref:{r}" for r in group), data={})
+    out += [SubjectView(target_type="artist", canonical_key=f"ref:{group[0]}", ref=group[0],
+                        aliases=sorted(f"ref:{r}" for r in group), data={})
             for group in await _artist_records(s, out, {*(a for e in events if e.target_type == "artist"
                                                           for a in aliases(e)),
                                                         *(name for typ, name in names if typ == "artist")})]
     return out + await _track_subjects(s, events, refs=refs, songs=songs)
 
 
-async def _artist_records(s: AsyncSession, kept: list[FavoriteSubject], seen: set[str]) -> list[list[str]]:
+async def _artist_records(s: AsyncSession, kept: Sequence[Subject], seen: set[str]) -> list[list[str]]:
     """The records of the artists these names come to (`artists.records`): a name a kept pair ties to another is
     followed too, and a record of an artist found leads on in turn, until nothing new comes. Given at the end in
     one reading, in the order the library keeps them (the last subject of a thing is what `fold` tells it by)."""
@@ -304,10 +319,10 @@ async def _artist_records(s: AsyncSession, kept: list[FavoriteSubject], seen: se
 
 
 async def _track_subjects(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iterable[str] = (),
-                          songs: Iterable[str] = ()) -> list[FavoriteSubject]:
+                          songs: Iterable[str] = ()) -> list[SubjectView]:
     """The names of the tracks these events, `refs` and `songs` speak of (`subjects_of`), read from the library."""
 
-    out: list[FavoriteSubject] = []
+    out: list[SubjectView] = []
     ids: set[int] = set()
     refs, songs = {x for x in refs if x}, {x for x in songs if x}
     for e in events:
@@ -342,9 +357,9 @@ async def _track_subjects(s: AsyncSession, events: Iterable[Any] = (), *, refs: 
         own = files.get(track_id, [])
         names = [f"t:{track_id}", *([f"ref:{ref}"] if ref else []), *(f"nd:{x}" for x in own)]
         data = {k: v for k, v in (("title", title), ("artist", artist), ("duration_s", duration)) if v}
-        out.append(FavoriteSubject(target_type="track", canonical_key=f"t:{track_id}", ref=ref,
-                                   nd_id=own[-1] if own else None,  # the main file's song (the last) is the one that plays
-                                   aliases=sorted(names), data=data))
+        out.append(SubjectView(target_type="track", canonical_key=f"t:{track_id}", ref=ref,
+                               nd_id=own[-1] if own else None,  # the main file's song (the last) is the one that plays
+                               aliases=sorted(names), data=data))
     return out
 
 
@@ -373,13 +388,13 @@ async def nd_artist_id(s: AsyncSession, nd: Any, name: str, ref: str | None = No
     return same[0].get("id") if len(same) == 1 else None
 
 
-async def remember(s: AsyncSession, target: FavoriteTarget, *, extra_aliases: Iterable[str] = ()) -> FavoriteSubject:
+async def remember(s: AsyncSession, target: FavoriteTarget, *, extra_aliases: Iterable[str] = ()) -> Subject:
     """Keep the verified names of an album or an artist together. A track is not kept here (`subjects_of`): what
     is known of it is told, nothing is written."""
     typ = target.target_type
     if typ == "track":
         known = await _track_subjects(s, refs=[target.ref or ""], songs=[target.nd_song_id or ""])
-        return known[0] if known else FavoriteSubject(
+        return known[0] if known else SubjectView(
             target_type=typ, canonical_key=min(aliases(target)), ref=target.ref, nd_id=target.nd_song_id,
             aliases=sorted(aliases(target)), data=subject_data(target.target_data))
     keys = aliases(target) | set(extra_aliases)

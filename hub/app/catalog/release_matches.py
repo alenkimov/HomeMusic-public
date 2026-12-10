@@ -8,6 +8,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
+from datetime import date
 from itertools import chain, combinations, product
 
 from PIL import Image, ImageOps
@@ -149,16 +150,6 @@ def _same_artist(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader) -> bo
     """Whose the two are: one artist here among those they credit (`Reader.who`) — a joint single listed under the
     other artist by one catalog («K-POP» of Travis Scott on Spotify, of The Weeknd on Deezer) is theirs alike."""
     return bool(people.credited(a) & people.credited(b))
-
-
-def _priority(a: CatalogAlbum, b: CatalogAlbum) -> int:
-    if _upc(a) and _upc(a) == _upc(b):
-        return 0
-    if a.release_date and a.release_date == b.release_date:
-        return 1 if artists.fold(a.title) != artists.fold(b.title) else 2
-    if (a.year or a.release_date) and (b.year or b.release_date):
-        return 3
-    return 4
 
 
 def _ordered(a: CatalogAlbum) -> list[CatalogTrack]:
@@ -392,6 +383,110 @@ async def save_pairs(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlb
         await s.commit()
 
 
+@dataclass(frozen=True, slots=True)
+class _AlbumKey:
+    album: CatalogAlbum
+    ref: str
+    source: str
+    kind: str
+    record_type: str
+    n_tracks: int | None
+    upc: str | None
+    release_date: date | None
+    year: int | None
+    has_time: bool
+    explicit: bool | None
+    folded_title: str
+    edition: tuple[frozenset[str], str]
+    credited: frozenset[str]
+    saved_peers: frozenset[str]
+    has_full_tracks: bool
+
+
+def _album_key(a: CatalogAlbum, saved: dict[str, list[CatalogAlbum]], people: artists.Reader) -> _AlbumKey:
+    n_tracks = track_count(a)
+    year = a.release_date.year if a.release_date else a.year
+    return _AlbumKey(
+        album=a,
+        ref=a.ref,
+        source=a.source,
+        kind=release_kind(a),
+        record_type=a.record_type,
+        n_tracks=n_tracks,
+        upc=_upc(a),
+        release_date=a.release_date,
+        year=year,
+        has_time=bool(a.year or a.release_date),
+        explicit=a.explicit,
+        folded_title=artists.fold(a.title),
+        edition=(versions.edition_marks(a.title), names.version(versions.release_title(a.title))),
+        credited=frozenset(people.credited(a)),
+        saved_peers=frozenset(p.ref for p in saved.get(a.ref, ())),
+        has_full_tracks=bool(a.tracks and len(a.tracks) == n_tracks),
+    )
+
+
+def _pair_priority(a: _AlbumKey, b: _AlbumKey) -> int:
+    if a.upc and a.upc == b.upc:
+        return 0
+    if a.release_date and a.release_date == b.release_date:
+        return 1 if a.folded_title != b.folded_title else 2
+    if a.has_time and b.has_time:
+        return 3
+    return 4
+
+
+def _pick_candidate_pairs(
+    candidates: list[CatalogAlbum],
+    saved: dict[str, list[CatalogAlbum]],
+    people: artists.Reader,
+    affected: set[str] | None,
+) -> list[tuple[CatalogAlbum, CatalogAlbum]]:
+    """Precompute per-album comparison keys and select the top 24 compatible pairs (runs off the event loop)."""
+    keys = [_album_key(a, saved, people) for a in candidates]
+    comparisons: Iterable[tuple[_AlbumKey, _AlbumKey]] = combinations(keys, 2)
+    if affected is not None:
+        expanded = affected | {a.ref for ref in affected for a in saved.get(ref, [])}
+        touched = [k for k in keys if k.ref in expanded]
+        untouched = [k for k in keys if k.ref not in expanded]
+        comparisons = chain(combinations(touched, 2), product(touched, untouched))
+
+    ranked: list[tuple[int, CatalogAlbum, CatalogAlbum]] = []
+    for a, b in comparisons:
+        if a.source == b.source or b.ref in a.saved_peers:
+            continue
+        if a.edition != b.edition:
+            continue
+        if a.n_tracks and b.n_tracks and a.n_tracks != b.n_tracks:
+            continue
+        if a.upc and b.upc and a.upc != b.upc:
+            continue
+        if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
+            continue
+        if not (
+            a.kind == b.kind
+            or (a.source == "ym" and a.record_type == "album" and b.record_type == "ep")
+            or (b.source == "ym" and b.record_type == "album" and a.record_type == "ep")
+        ):
+            continue
+        prio = _pair_priority(a, b)
+        if prio >= 4:
+            continue
+        if a.credited.isdisjoint(b.credited):
+            continue
+        date_mismatch = bool(a.release_date and b.release_date and a.release_date != b.release_date)
+        year_mismatch = bool(a.year and b.year and a.year != b.year)
+        if date_mismatch or year_mismatch:
+            if not _catalog_dates(a.album, b.album):
+                if not (a.album.tracks and b.album.tracks and _same_content(a.album, b.album, None)):
+                    continue
+        if a.has_full_tracks and b.has_full_tracks and _tracklist_veto(a.album, b.album, None) is not None:
+            continue
+        ranked.append((prio, a.album, b.album))
+    ranked.sort(key=lambda item: item[0])
+    return [(a, b) for _, a, b in ranked[:24]]
+
+
 async def discover(
     s: AsyncSession, albums: Iterable[CatalogAlbum], fetch: Callable[[CatalogAlbum], Awaitable[CatalogAlbum]],
     *, affected: set[str] | None = None,
@@ -401,18 +496,9 @@ async def discover(
     known = {a.ref: a for group in saved.values() for a in group}
     fresh = {a.ref: a for a in albums}
     candidates = list(({**fresh, **known} if affected is None else {**known, **fresh}).values())
-    comparisons: Iterable[tuple[CatalogAlbum, CatalogAlbum]] = combinations(candidates, 2)
-    if affected is not None:
-        affected = affected | {a.ref for ref in affected for a in saved.get(ref, [])}
-        touched = [a for a in candidates if a.ref in affected]
-        untouched = [a for a in candidates if a.ref not in affected]
-        comparisons = chain(combinations(touched, 2), product(touched, untouched))
     people = await artists.reader_of(s, candidates)
-    pairs = [
-        (a, b) for a, b in comparisons
-        if not (a.ref in saved and any(p.ref == b.ref for p in saved[a.ref]))
-        and _priority(a, b) < 4 and _same_artist(a, b, people) and compatible(a, b)
-    ]
+    # Keep catalog lookups bounded and off the asyncio loop: prolific artists across 4 catalogs have O(N²) pairs.
+    pairs = await asyncio.to_thread(_pick_candidate_pairs, candidates, saved, people, affected)
     if not pairs:
         return saved
     gate = asyncio.Semaphore(6)
@@ -452,8 +538,6 @@ async def discover(
             covers[a.ref] = group.create_task(cover(a))
         return await covers[a.ref]
 
-    # Keep catalog lookups bounded. A later request can verify releases whose metadata was unavailable.
-    pairs = sorted(pairs, key=lambda pair: _priority(*pair))[:24]
     try:
         async with asyncio.timeout(9), asyncio.TaskGroup() as group:
             for a, b in pairs:

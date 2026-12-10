@@ -6,9 +6,10 @@ import { useSyncExternalStore } from 'react';
  * the Hub itself:
  * - every request made with `hubFetch`: an answer says it is reachable; not so a 502/503/504 without the Hub's
  *   mark (`x-homemusic-hub`: the gateway on the VPS answering for a Hub it cannot reach — the Hub's own 502 of a
- *   catalog that did not answer is an answer) or a copy the service worker gave instead (`x-homemusic-kept`);
- * - a request that fails or hangs past `SLOW_MS` and the event stream dropping (`lib/events.ts`) make it ask
- *   `/api/ping`, which decides (while the Hub is known not to answer, they say nothing new: the retries ask);
+ *   catalog that did not answer is an answer);
+ * - a copy the service worker gave after a slow network (`x-homemusic-kept`), a request that fails or hangs past
+ *   `SLOW_MS`, and the event stream dropping (`lib/events.ts`) make it ask `/api/ping`, which decides (while the
+ *   Hub is known not to answer, they say nothing new: the retries ask);
  * - while the Hub is not reachable it is asked again, less and less often, and at once when the page comes back on
  *   screen or the device says it has a network again. The device saying it has none is taken at its word.
  * Nothing is asked while the Hub answers: the requests the app makes anyway tell. */
@@ -83,10 +84,15 @@ export async function recheckHub(): Promise<boolean> {
 }
 
 /** Something answered a request to the Hub (`header` reads the answer's headers): reachable, unless it was the
- * gateway or the service worker's copy. */
+ * gateway (unreachable) or the service worker's cached copy after a slow network (ask `/api/ping` instead of
+ * declaring the Hub gone). */
 export function noteAnswer(status: number, header: (name: string) => string | null) {
+  if (header(KEPT_HEADER) !== null) {
+    suspect();
+    return;
+  }
   const gateway = GATEWAY_FAILED.has(status) && header(HUB_HEADER) === null;
-  set(status !== 0 && !gateway && header(KEPT_HEADER) === null);
+  set(status !== 0 && !gateway);
 }
 
 /** A request to the Hub failed or is late: asked whether the Hub is there — unless it is known not to be. */

@@ -1,0 +1,65 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const headerOf = (map: Record<string, string>) => (name: string) => map[name.toLowerCase()] ?? null;
+
+describe('reach.noteAnswer', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+
+  beforeEach(() => {
+    vi.resetModules();
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.stubGlobal('document', { hidden: false, addEventListener: vi.fn() });
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn(),
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('verifies via /api/ping instead of dropping offline on a slow SW cached copy', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    const reach = await import('../lib/reach');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    const changes: boolean[] = [];
+    const off = reach.onHubReach((r) => changes.push(r));
+
+    reach.noteAnswer(200, headerOf({ 'x-homemusic-kept': '1' }));
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    expect(reach.hubReachable()).toBe(true);
+    expect(changes).toEqual([]);
+    off();
+  });
+
+  it('goes offline when SW kept copy is followed by two failed pings', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 204 })) // initial startup ping
+      .mockRejectedValueOnce(new TypeError('network down'))
+      .mockRejectedValueOnce(new TypeError('network down'));
+    const reach = await import('../lib/reach');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    reach.noteAnswer(200, headerOf({ 'x-homemusic-kept': '1' }));
+    await vi.waitFor(() => expect(reach.hubReachable()).toBe(false));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('distinguishes gateway 502 from a Hub-marked 502', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    const reach = await import('../lib/reach');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    reach.noteAnswer(502, headerOf({}));
+    expect(reach.hubReachable()).toBe(false);
+
+    reach.noteAnswer(502, headerOf({ 'x-homemusic-hub': '1' }));
+    expect(reach.hubReachable()).toBe(true);
+  });
+});
