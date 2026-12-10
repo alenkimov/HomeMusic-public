@@ -66,7 +66,11 @@ class MainActivity : AppCompatActivity() {
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { /* playback works regardless; notification shows automatically if granted */ }
+    ) { granted ->
+        if (granted) {
+            MediaPlaybackService.sync(applicationContext)
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,6 +111,7 @@ class MainActivity : AppCompatActivity() {
 
         configureWebView()
         registerBackHandler()
+        requestNotificationPermissionIfNeeded()
 
         MediaSessionHub.actionSink = { action, arg ->
             runOnUiThread { dispatchToJs(action, arg) }
@@ -420,8 +425,9 @@ class HomeMusicBridge(private val activity: MainActivity) {
             hasNext = hasNext,
         )
         activity.runOnUiThread {
-            activity.requestNotificationPermissionIfNeeded()
-            MediaPlaybackService.sync(activity.applicationContext)
+            if (MediaSessionHub.currentPlayback.state != "stopped") {
+                MediaPlaybackService.sync(activity.applicationContext)
+            }
         }
     }
 

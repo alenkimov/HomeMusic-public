@@ -12,8 +12,6 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
@@ -83,8 +81,12 @@ class MediaPlaybackService : Service() {
         private const val ACTION_NEXT = "ru.homemusic.app.action.NEXT"
 
         fun sync(context: Context) {
+            if (MediaSessionHub.currentMeta == null || MediaSessionHub.currentPlayback.state == "stopped") {
+                return
+            }
             val intent = Intent(context, MediaPlaybackService::class.java).setAction(ACTION_SYNC)
-            if (MediaSessionHub.currentPlayback.state == "playing" || MediaSessionHub.currentPlayback.state == "buffering") {
+            val active = MediaSessionHub.currentPlayback.state == "playing" || MediaSessionHub.currentPlayback.state == "buffering"
+            if (active) {
                 ContextCompat.startForegroundService(context, intent)
             } else {
                 try {
@@ -105,11 +107,8 @@ class MediaPlaybackService : Service() {
     }
 
     private lateinit var mediaSession: MediaSessionCompat
-    private lateinit var audioManager: AudioManager
     private lateinit var notificationManager: NotificationManager
     private var wakeLock: PowerManager.WakeLock? = null
-    private var focusRequest: AudioFocusRequest? = null
-    private var pausedByTransientFocus = false
     private var isForeground = false
     private var noisyRegistered = false
 
@@ -129,32 +128,8 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                pausedByTransientFocus = false
-                if (MediaSessionHub.currentPlayback.state == "playing") {
-                    MediaSessionHub.dispatch("pause")
-                }
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                if (MediaSessionHub.currentPlayback.state == "playing") {
-                    pausedByTransientFocus = true
-                    MediaSessionHub.dispatch("pause")
-                }
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                if (pausedByTransientFocus) {
-                    pausedByTransientFocus = false
-                    MediaSessionHub.dispatch("play")
-                }
-            }
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
-        audioManager = getSystemService(AudioManager::class.java)
         notificationManager = getSystemService(NotificationManager::class.java)
         ensureChannel()
 
@@ -180,7 +155,6 @@ class MediaPlaybackService : Service() {
                 }
 
                 override fun onPause() {
-                    pausedByTransientFocus = false
                     MediaSessionHub.dispatch("pause")
                 }
 
@@ -197,7 +171,6 @@ class MediaPlaybackService : Service() {
                 }
 
                 override fun onStop() {
-                    pausedByTransientFocus = false
                     MediaSessionHub.dispatch("pause")
                     stopPlaybackService()
                 }
@@ -222,7 +195,6 @@ class MediaPlaybackService : Service() {
             ACTION_PREV -> MediaSessionHub.dispatch("prev")
             ACTION_PLAY_PAUSE -> {
                 if (MediaSessionHub.currentPlayback.state == "playing") {
-                    pausedByTransientFocus = false
                     MediaSessionHub.dispatch("pause")
                 } else {
                     MediaSessionHub.dispatch("play")
@@ -245,7 +217,6 @@ class MediaPlaybackService : Service() {
 
         val playing = pb.state == "playing" || pb.state == "buffering"
         if (playing) {
-            requestAudioFocus()
             acquireWakeLock()
             registerNoisy()
         } else {
@@ -253,18 +224,18 @@ class MediaPlaybackService : Service() {
             unregisterNoisy()
         }
 
-        updatePlaybackState(meta, pb)
-        updateMetadata(meta, currentArt)
-        postNotification(meta, pb)
-
-        if (meta.coverUrl.isNotBlank() && meta.coverUrl != lastArtUrl) {
+        // Audio focus is owned by WebView's Chromium <audio> engine; requesting a separate focus here would steal it
+        // from our own audio element and immediately trigger a pause event.
+        if (meta.coverUrl.isBlank()) {
+            lastArtUrl = null
+            currentArt = null
+        } else if (meta.coverUrl != lastArtUrl) {
             lastArtUrl = meta.coverUrl
             val cached = artCache.get(meta.coverUrl)
             if (cached != null) {
                 currentArt = cached
-                updateMetadata(meta, cached)
-                postNotification(meta, pb)
             } else {
+                currentArt = null
                 artJob?.cancel()
                 val targetUrl = meta.coverUrl
                 artJob = scope.launch {
@@ -281,12 +252,11 @@ class MediaPlaybackService : Service() {
                     }
                 }
             }
-        } else if (meta.coverUrl.isBlank()) {
-            lastArtUrl = null
-            currentArt = null
-            updateMetadata(meta, null)
-            postNotification(meta, pb)
         }
+
+        updatePlaybackState(meta, pb)
+        updateMetadata(meta, currentArt)
+        postNotification(meta, pb)
     }
 
     private fun updateMetadata(meta: TrackMeta, art: Bitmap?) {
@@ -370,6 +340,9 @@ class MediaPlaybackService : Service() {
             .setContentTitle(meta.title)
             .setContentText(meta.artist)
             .setSubText(meta.album.takeIf { it.isNotBlank() })
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setColorized(true)
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(currentArt)
             .setContentIntent(contentIntent)
@@ -450,25 +423,6 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun requestAudioFocus() {
-        if (focusRequest == null) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-            focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attrs)
-                .setOnAudioFocusChangeListener(focusListener)
-                .setAcceptsDelayedFocusGain(true)
-                .build()
-        }
-        focusRequest?.let { audioManager.requestAudioFocus(it) }
-    }
-
-    private fun abandonAudioFocus() {
-        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-    }
-
     private fun acquireWakeLock() {
         val wl = wakeLock ?: return
         if (!wl.isHeld) wl.acquire(6 * 60 * 60 * 1000L)
@@ -496,7 +450,6 @@ class MediaPlaybackService : Service() {
         artJob?.cancel()
         releaseWakeLock()
         unregisterNoisy()
-        abandonAudioFocus()
         if (isForeground) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             isForeground = false
@@ -509,7 +462,6 @@ class MediaPlaybackService : Service() {
         scope.cancel()
         releaseWakeLock()
         unregisterNoisy()
-        abandonAudioFocus()
         mediaSession.isActive = false
         mediaSession.release()
         super.onDestroy()
