@@ -117,7 +117,7 @@ export function LyricsVariants({ trackId, current, onClose, onPicked }: { trackI
                     {!a ? <Spinner size={16} /> : <Icon name={a.status === 'found' ? 'check' : a.status === 'none' ? 'minus' : 'alert'} size={18} className={a.status === 'found' ? 'text-accent' : a.status === 'none' ? 'text-dim' : 'text-warn'} />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2">
+                    <div className="flex flex-wrap items-center gap-x-2">
                       <ServiceBadge service={r.id} label={r.title} className="text-sm font-semibold" />
                       <span className="text-xs tabular-nums text-muted">
                         {!a

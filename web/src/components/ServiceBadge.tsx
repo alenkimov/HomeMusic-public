@@ -62,10 +62,20 @@ export function ServiceIcon({ service, size = 14, className }: { service: string
   const initials = SERVICES[id]?.initials;
   if (initials) {
     return (
-      <span aria-hidden="true" className={box + ' rounded-sm bg-fg/10 text-center font-bold text-muted'}
-        style={{ width: size, height: size, lineHeight: size + 'px', fontSize: size * (initials.length > 2 ? 0.36 : 0.48) }}>
-        {initials}
-      </span>
+      <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className={box + ' text-muted'}>
+        <rect width="24" height="24" rx="5" fill="currentColor" fillOpacity="0.16" />
+        <text
+          x="12"
+          y="12.5"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="currentColor"
+          fontWeight="700"
+          fontSize={initials.length > 2 ? 9.5 : 12}
+        >
+          {initials}
+        </text>
+      </svg>
     );
   }
   return <Icon name={id === 'upload' ? 'upload' : id === 'file' ? 'lyrics' : id === 'homemusic' ? 'disc' : 'link'} size={size} className={box} />;
@@ -77,8 +87,8 @@ export function ServiceBadge({ service, label, iconOnly = false, size, className
   if (!service) return label ?? null;
   const name = label ?? serviceName(service);
   return (
-    <span className={['inline-flex max-w-full items-baseline gap-1.5 align-baseline', className].filter(Boolean).join(' ')} title={name}>
-      <span className="shrink-0 leading-none"><ServiceIcon service={service} size={size} /></span>
+    <span className={['inline-flex max-w-full items-center gap-1.5 align-bottom', className].filter(Boolean).join(' ')} title={name}>
+      <ServiceIcon service={service} size={size} className="block !align-baseline" />
       <span className={iconOnly ? 'sr-only' : 'min-w-0 truncate'}>{name}</span>
     </span>
   );
