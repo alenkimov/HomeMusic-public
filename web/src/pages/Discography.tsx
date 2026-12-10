@@ -264,7 +264,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
     <div>
       <ListBar plain title={d.artist.name} back={back} end={sourceMarks} toolbar={toolbar} search={{
         found: null, open: sf.open, alone: sf.alone, show: sf.show, close: sf.close,
-        field: <>{sf.field(needle ? (foundReleases?.length ?? 0) + (foundTracks?.length ?? 0) : undefined)}{sf.alone && sourceMarks}</>,
+        field: sf.field(needle ? (foundReleases?.length ?? 0) + (foundTracks?.length ?? 0) : undefined),
       }} />
       {needle ? (
         foundReleases?.length || foundTracks?.length ? (

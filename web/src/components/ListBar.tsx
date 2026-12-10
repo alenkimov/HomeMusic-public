@@ -3,11 +3,12 @@ import { OfflineButton } from './Offline';
 import { createPortal } from 'react-dom';
 import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
+import { useClaimMobileSearch } from '../lib/mobileSearch';
 import { goBack } from '../lib/router';
 import { filterActive } from '../lib/tags';
 import { playAll } from '../lib/playList';
 import { Icon, type IconName } from './Icon';
-import type { ListSearch } from './ListSearch';
+import { SearchDockContext, type ListSearch } from './ListSearch';
 import { TagFilterBody, type ListTags } from './Tags';
 import { Button, IconButton, PageBar, Sheet, cx } from './ui';
 
@@ -32,7 +33,8 @@ function useHeadGone(bar: RefObject<HTMLElement | null>): boolean {
   return gone;
 }
 
-/** How much of the screen's bottom the keyboard takes (0: it is not up). */
+/** How much of the layout viewport's bottom sits below the visual viewport (iOS keyboard offset; 0 on Android
+ * where `interactive-widget=resizes-content` shrinks the layout viewport natively). */
 function useKeyboard(): number {
   const [h, setH] = useState(0);
   useEffect(() => {
@@ -42,28 +44,94 @@ function useKeyboard(): number {
     look();
     vv.addEventListener('resize', look);
     vv.addEventListener('scroll', look);
+    window.addEventListener('scroll', look, { passive: true });
     return () => {
       vv.removeEventListener('resize', look);
       vv.removeEventListener('scroll', look);
+      window.removeEventListener('scroll', look);
     };
   }, []);
   return h;
 }
 
-/** «Закрыть поиск» of a phone, at the right just above the keyboard: the thumb is there, the bar's own «back» is at
- * the far corner. With the keyboard down it stays above the player. */
-function SearchDown({ onClose }: { onClose: () => void }) {
+/** Bottom search bar for phones: pill input + circular close button right above the keyboard (or docked at the
+ * bottom edge once the keyboard collapses). Automatically blurs the input as soon as the user starts scrolling the
+ * results list so the keyboard folds away cleanly. */
+function SearchDock({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const keyboard = useKeyboard();
-  return (
-    <button
-      type="button"
-      aria-label="Закрыть поиск"
-      onClick={onClose}
-      style={keyboard > 80 ? { bottom: keyboard + 12 } : undefined}
-      className="fixed bottom-[calc(var(--tabbar-h)+var(--player-h,0px)+16px+env(safe-area-inset-bottom))] right-3 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-raised text-fg shadow-2xl active:scale-95"
+  const dockRef = useRef<HTMLDivElement>(null);
+
+  // Collapse the keyboard as soon as the user drags/scrolls the results list outside the dock.
+  useEffect(() => {
+    let startY: number | null = null;
+    const blurIfFocused = () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && dockRef.current?.contains(active)) active.blur();
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      const target = e.target;
+      if (target instanceof Node && dockRef.current?.contains(target)) {
+        startY = null;
+        return;
+      }
+      startY = e.touches[0]?.clientY ?? null;
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (startY === null) return;
+      const y = e.touches[0]?.clientY;
+      if (y !== undefined && Math.abs(y - startY) >= 10) {
+        startY = null;
+        blurIfFocused();
+      }
+    };
+    const onTouchEnd = () => { startY = null; };
+    const onWheel = (e: WheelEvent) => {
+      const target = e.target;
+      if (target instanceof Node && dockRef.current?.contains(target)) return;
+      blurIfFocused();
+    };
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('wheel', onWheel);
+    };
+  }, []);
+
+  const raised = keyboard > 40;
+  return createPortal(
+    <div
+      ref={dockRef}
+      style={raised ? { transform: `translate3d(0, -${keyboard}px, 0)`, paddingBottom: 10 } : undefined}
+      className={cx(
+        'pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pt-4',
+        !raised && 'pb-[max(12px,env(safe-area-inset-bottom))]',
+      )}
     >
-      <Icon name="down" size={24} />
-    </button>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-28 bg-gradient-to-t from-bg via-bg/85 to-transparent"
+      />
+      <div className="pointer-events-auto mx-auto flex max-w-(--app-w) items-center gap-2">
+        <SearchDockContext.Provider value={true}>{children}</SearchDockContext.Provider>
+        <button
+          type="button"
+          aria-label="Закрыть поиск"
+          title="Закрыть поиск"
+          onClick={onClose}
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-fg/15 bg-raised/95 text-fg shadow-2xl backdrop-blur-xl transition active:scale-95"
+        >
+          <Icon name="x" size={20} />
+        </button>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -108,6 +176,7 @@ export function ListBar({ title, back, tracks, context, search, tags, extra, end
   const [tagsOpen, setTagsOpen] = useState(false);
   const narrowed = !!tags && filterActive(tags.filter);
   const solid = gone || !!search?.alone;
+  useClaimMobileSearch(!!search?.alone);
   const play = gone && !!tracks?.length && (
     <button
       type="button"
@@ -127,7 +196,8 @@ export function ListBar({ title, back, tracks, context, search, tags, extra, end
         {search?.alone ? (
           <>
             <IconButton icon="back" label="Закрыть поиск" onClick={search.close} />
-            <div className="flex min-w-0 flex-1 pr-2">{search.field}</div>
+            <h1 className="min-w-0 flex-1 truncate px-1 text-lg font-bold">{title}</h1>
+            {end}
           </>
         ) : (
           <>
@@ -180,7 +250,7 @@ export function ListBar({ title, back, tracks, context, search, tags, extra, end
           <TagFilterBody {...tags} wrap={false} />
         </Sheet>
       )}
-      {search?.alone && <SearchDown onClose={search.close} />}
+      {search?.alone && <SearchDock onClose={search.close}>{search.field}</SearchDock>}
     </>
   );
 }

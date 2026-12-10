@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
 import { isCommittedEnter } from '../lib/keys';
 import { Icon } from './Icon';
+
+/** Provided by `ListBar`'s mobile bottom `SearchDock` so the input renders as a pill beside the separate close button. */
+export const SearchDockContext = createContext(false);
 
 /** A row the search of a list found: its place in the whole list and, when the words were found in its lyrics,
  * the line they are in. */
@@ -25,6 +28,81 @@ export interface ListSearch {
   field: ReactNode;
 }
 
+function SearchFieldView({
+  inputRef,
+  open,
+  q,
+  setQ,
+  placeholder,
+  count,
+  onClose,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  open: boolean;
+  q: string;
+  setQ: (v: string) => void;
+  placeholder: string;
+  count?: number | null;
+  onClose: () => void;
+}) {
+  const inDock = useContext(SearchDockContext);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (el.value) el.select();
+  }, [open, inputRef]);
+
+  return (
+    <div
+      className={
+        inDock
+          ? 'flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full border border-fg/15 bg-raised/95 pl-3.5 pr-1.5 shadow-2xl backdrop-blur-xl focus-within:border-fg/30'
+          : 'flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl bg-fg/10 pl-3 pr-1'
+      }
+      role="search"
+    >
+      <Icon name="search" size={18} className="shrink-0 text-muted" />
+      <input
+        ref={inputRef}
+        autoFocus
+        type="search"
+        enterKeyHint="search"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => isCommittedEnter(e) && e.currentTarget.blur()}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        className={
+          inDock
+            ? 'min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden'
+            : 'min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden'
+        }
+      />
+      {q.trim() && count !== null && count !== undefined && (
+        <span className="shrink-0 text-xs tabular-nums text-muted">{count}</span>
+      )}
+      {(!inDock || q) && (
+        <button
+          type="button"
+          aria-label={q ? 'Стереть' : 'Закрыть поиск'}
+          title={q ? 'Стереть' : 'Закрыть поиск'}
+          onClick={() => {
+            if (!q) return onClose();
+            setQ('');
+            inputRef.current?.focus({ preventScroll: true });
+          }}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:text-fg"
+        >
+          <Icon name="x" size={16} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** The field of a bar's search, and what is typed in it: the magnifier of the bar or Ctrl+F (instead of the browser's
  * own find, which sees only the rows on the page) opens it in the bar itself; Esc closes it and clears it. What is
  * searched, and how, is the page's: a list of tracks looks through its own rows (`useListSearch`), «История» asks the
@@ -36,14 +114,15 @@ export function useSearchField(placeholder: string): { q: string; open: boolean;
   const input = useRef<HTMLInputElement>(null);
 
   const show = () => {
-    if (!desktop) window.scrollTo(0, 0); // what is found starts right under the field
+    if (!desktop) window.scrollTo(0, 0); // what is found starts right under the bar
     setOpen(true);
-    window.setTimeout(() => {
-      input.current?.focus();
-      input.current?.select();
-    }, 0);
+    if (input.current) {
+      input.current.focus({ preventScroll: true });
+      input.current.select();
+    }
   };
   const close = () => {
+    input.current?.blur();
     setOpen(false);
     setQ('');
   };
@@ -61,35 +140,15 @@ export function useSearchField(placeholder: string): { q: string; open: boolean;
   }, [open, desktop]);
 
   const field = (count?: number | null) => (
-    <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl bg-fg/10 pl-3 pr-1" role="search">
-      <Icon name="search" size={18} className="shrink-0 text-muted" />
-      <input
-        ref={input}
-        autoFocus
-        type="search"
-        enterKeyHint="search"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => isCommittedEnter(e) && e.currentTarget.blur()}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-dim [&::-webkit-search-cancel-button]:hidden"
-      />
-      {q.trim() && count !== null && count !== undefined && <span className="shrink-0 text-xs tabular-nums text-muted">{count}</span>}
-      <button
-        type="button"
-        aria-label={q ? 'Стереть' : 'Закрыть поиск'}
-        title={q ? 'Стереть' : 'Закрыть поиск'}
-        onClick={() => {
-          if (!q) return close();
-          setQ('');
-          input.current?.focus();
-        }}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:text-fg"
-      >
-        <Icon name="x" size={16} />
-      </button>
-    </div>
+    <SearchFieldView
+      inputRef={input}
+      open={open}
+      q={q}
+      setQ={setQ}
+      placeholder={placeholder}
+      count={count}
+      onClose={close}
+    />
   );
   return { q, open, alone: open && !desktop, show, close, field };
 }

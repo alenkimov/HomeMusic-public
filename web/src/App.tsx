@@ -18,6 +18,7 @@ import { SelectionBar } from './components/SelectionBar';
 import { TabBar, type Tab } from './components/TabBar';
 import { ErrorState, Spinner, cx } from './components/ui';
 import { useDesktop } from './lib/desktop';
+import { useMobileSearchActive } from './lib/mobileSearch';
 import { hubEvents } from './lib/events';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
 import { watchPlaybackDevices } from './lib/playbackDevices';
@@ -362,8 +363,9 @@ export function App() {
 
   const fullPlayer = route.path === '/player';
   const mobilePlayer = !desktop && fullPlayer;
+  const mobileSearch = useMobileSearchActive();
   const page = useRef<HTMLElement>(null);
-  usePagePull(page, me != null && !desktop && !fullPlayer, route.full);
+  usePagePull(page, me != null && !desktop && !fullPlayer && !mobileSearch, route.full);
   const background = mobilePlayer ? backgroundRoute() ?? parseHash(START) : null;
   // Keep the previous screen mounted so it shows through as the mobile player slides away.
   const resolved = background ? resolve(background) ?? resolve(parseHash(START)) : resolve(route);
@@ -461,12 +463,12 @@ export function App() {
               <Sidebar active={resolved?.tab ?? null} last={lastByTab} />
               <DesktopPlayer />
             </>
-          ) : (
+          ) : !mobileSearch ? (
             <>
               <MiniPlayer />
               <TabBar active={resolved?.tab ?? null} last={lastByTab} />
             </>
-          ))}
+          ) : null)}
           {!fullPlayer && <SelectionBar />}
         </div>
       </RouteBackground.Provider>

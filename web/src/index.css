@@ -30,6 +30,9 @@
   --tabbar-h: 64px; /* TabBar height; fixed bottom bars sit above it */
   /* --player-h: MiniPlayer height while it shows (set by it); fixed bottom bars sit above it too */
 }
+html[data-mobile-search='1'] {
+  --tabbar-h: 72px; /* bottom SearchDock height while TabBar/MiniPlayer are hidden */
+}
 
 @layer base {
   html {
