@@ -1,6 +1,14 @@
 import { imageUrl } from './img';
 import { getListenState, rt, setState } from './listenState';
 import type { ListenTrack } from './listenTrack';
+import {
+  clearNativeSession,
+  isNativeAndroid,
+  pushNativeMetadata,
+  pushNativePlaybackState,
+  pushNativePosition,
+  setNativeMediaHandlers,
+} from './nativeAndroid';
 import { subscribeVersionLabels, titleWithVersion } from './versionLabels';
 
 // --- a soft start and stop -------------------------------------------------------------------------------------------
@@ -111,9 +119,29 @@ function mediaTitle(track: ListenTrack) {
   });
 }
 
+let lastNativeDurationMs = 0;
+let lastNativeHasNext = false;
+
+function pushCurrentNativeMetadata(track: ListenTrack, durationMs: number, hasNext: boolean) {
+  if (!isNativeAndroid()) return;
+  lastNativeDurationMs = durationMs;
+  lastNativeHasNext = hasNext;
+  const cover = track.cover_url ? absUrl(imageUrl(track.cover_url)) : '';
+  pushNativeMetadata({
+    title: mediaTitle(track),
+    artist: track.artist,
+    album: track.album ?? '',
+    coverUrl: cover,
+    durationMs,
+    hasNext,
+  });
+}
+
 export function updateMediaTitle() {
   const track = getListenState().track;
-  if (track && navigator.mediaSession?.metadata) navigator.mediaSession.metadata.title = mediaTitle(track);
+  if (!track) return;
+  if (navigator.mediaSession?.metadata) navigator.mediaSession.metadata.title = mediaTitle(track);
+  pushCurrentNativeMetadata(track, lastNativeDurationMs, lastNativeHasNext);
 }
 
 subscribeVersionLabels(updateMediaTitle);
@@ -136,6 +164,9 @@ function artworkOf(track: ListenTrack): MediaImage[] {
 }
 
 export function setMediaPlaybackState(state: MediaSessionPlaybackState) {
+  if (isNativeAndroid()) {
+    pushNativePlaybackState(state === 'none' ? 'stopped' : state);
+  }
   if (!('mediaSession' in navigator)) return;
   try {
     navigator.mediaSession.playbackState = state;
@@ -145,10 +176,21 @@ export function setMediaPlaybackState(state: MediaSessionPlaybackState) {
 }
 
 export function updateMediaPosition(duration: number, position: number, playbackRate = 1) {
-  if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') return;
-  if (!Number.isFinite(duration) || duration <= 0) return;
-  const pos = Number.isFinite(position) ? Math.min(duration, Math.max(0, position)) : 0;
+  const validDur = Number.isFinite(duration) && duration > 0;
+  const pos = validDur && Number.isFinite(position) ? Math.min(duration, Math.max(0, position)) : 0;
   const rate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  if (isNativeAndroid()) {
+    if (validDur) {
+      const durMs = Math.round(duration * 1000);
+      if (Math.abs(durMs - lastNativeDurationMs) > 1000) {
+        const track = getListenState().track;
+        if (track) pushCurrentNativeMetadata(track, durMs, lastNativeHasNext);
+      }
+    }
+    pushNativePosition(pos * 1000, rate);
+  }
+  if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') return;
+  if (!validDur) return;
   try {
     navigator.mediaSession.setPositionState({ duration, playbackRate: rate, position: pos });
   } catch {
@@ -157,6 +199,8 @@ export function updateMediaPosition(duration: number, position: number, playback
 }
 
 export function clearMediaSession() {
+  lastNativeDurationMs = 0;
+  clearNativeSession();
   if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession;
   ms.metadata = null;
@@ -178,6 +222,11 @@ export function updateMediaSession(
     prev: () => void;
   },
 ) {
+  const durMs = track.duration_s && track.duration_s > 0 ? Math.round(track.duration_s * 1000) : 0;
+  setNativeMediaHandlers(handlers);
+  pushCurrentNativeMetadata(track, durMs, handlers.next !== null);
+  if (isNativeAndroid()) pushNativePlaybackState('buffering', 0, 1);
+
   if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
   const ms = navigator.mediaSession;
   ms.metadata = new MediaMetadata({

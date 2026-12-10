@@ -16970,6 +16970,27 @@
      }
     }
    }
+  },
+  "/api/android/latest": {
+   "get": {
+    "tags": [
+     "android"
+    ],
+    "summary": "Latest",
+    "operationId": "latest_api_android_latest_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AndroidLatestOut"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -18854,6 +18875,78 @@
      "note"
     ],
     "title": "AnalyzedCandidateOut"
+   },
+   "AndroidLatestOut": {
+    "properties": {
+     "available": {
+      "type": "boolean",
+      "title": "Available"
+     },
+     "package_id": {
+      "type": "string",
+      "title": "Package Id"
+     },
+     "version_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version Name"
+     },
+     "version_code": {
+      "type": "integer",
+      "title": "Version Code",
+      "default": 0
+     },
+     "size_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size Bytes"
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     },
+     "download_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Download Url"
+     }
+    },
+    "type": "object",
+    "required": [
+     "available",
+     "package_id",
+     "version_name",
+     "version_code",
+     "size_bytes",
+     "sha256",
+     "download_url"
+    ],
+    "title": "AndroidLatestOut"
    },
    "Answer": {
     "properties": {

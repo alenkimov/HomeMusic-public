@@ -11,6 +11,7 @@ import type {
   AboutOut,
   UpdatesOut,
   ServiceChecksOut,
+  AndroidLatestOut,
   HubVersionOut,
   OutboundFilter,
   OutboundSummaryOut,
@@ -359,6 +360,7 @@ export const api = {
   /** «Резервные копии» (admins): Google Drive, the last copy, the copies kept. */
   backup: (signal?: AbortSignal) => request<BackupOut>('GET', '/api/backup', { signal }),
   version: (signal?: AbortSignal) => request<HubVersionOut>('GET', '/api/version', { signal }),
+  androidLatest: (signal?: AbortSignal) => request<AndroidLatestOut>('GET', '/api/android/latest', { signal }),
   about: (signal?: AbortSignal) => request<AboutOut>('GET', '/api/admin/about', { signal }),
   /** What the Hub is built of that is behind (the worker asks PyPI and GitHub once a day). */
   updates: (signal?: AbortSignal) => request<UpdatesOut>('GET', '/api/admin/updates', { signal }),

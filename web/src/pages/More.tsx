@@ -12,6 +12,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { PageHeader, cx, Badge } from '../components/ui';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link } from '../lib/router';
+import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
 import { WEB_VERSION, useVersion } from '../lib/version';
 import { confirmDialog } from '../lib/ui';
 
@@ -53,6 +54,22 @@ export function MorePage() {
   const weak = quality.data?.weak ?? 0;
   const telegramLabel = telegram.data?.ready ? 'подключён' : telegram.data?.configured ? 'не подключён' : telegram.data ? 'не настроен' : undefined;
   const standalone = window.matchMedia('(display-mode: standalone)').matches;
+  const nativeApp = getNativeAndroid();
+  const androidBrowser = isAndroidBrowser();
+  const androidLatest = useHubQuery({
+    queryKey: qk.system.androidLatest(),
+    queryFn: (s) => api.androidLatest(s),
+    enabled: nativeApp !== null || androidBrowser,
+    keep: 'menu:android',
+  }).data;
+  const nativeVersionCode = nativeApp?.getVersionCode() ?? 0;
+  const nativeVersionName = nativeApp?.getVersionName() ?? '';
+  const androidHasUpdate = Boolean(
+    nativeApp && androidLatest?.available && androidLatest.version_code > nativeVersionCode,
+  );
+  const apkSizeLabel = androidLatest?.size_bytes
+    ? `${(androidLatest.size_bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} МБ`
+    : undefined;
 
   useEffect(() => {
     const on = () => setCanInstall(!!deferredInstall);
@@ -131,9 +148,41 @@ export function MorePage() {
               <Item icon="external" brand="navidrome" href={me.public_music_url} title="Navidrome" />
             </Group>
           )}
-          <Group title="Это устройство">
-            {canInstall && !standalone && <Item icon="install" tint="bg-[#30b85c]" title="Установить приложение" onClick={install} />}
-          </Group>
+          {(nativeApp || (androidBrowser && androidLatest?.available) || (canInstall && !standalone)) && (
+            <Group title="Это устройство">
+              {nativeApp && (
+                <>
+                  <Item
+                    icon="install"
+                    tint="bg-[#30b85c]"
+                    title="Приложение Android"
+                    value={androidHasUpdate ? undefined : `v${nativeVersionName}`}
+                    badge={androidHasUpdate ? `Обновить до v${androidLatest?.version_name ?? androidLatest?.version_code}` : undefined}
+                    onClick={androidHasUpdate ? () => nativeApp.installUpdate(androidLatest?.download_url ?? '/api/android/apk') : undefined}
+                  />
+                  <Item
+                    icon="sliders"
+                    tint="bg-[#6b7a8f]"
+                    title="Работа в фоне (батарея)"
+                    value="Настройки"
+                    onClick={() => nativeApp.openBatterySettings()}
+                  />
+                </>
+              )}
+              {!nativeApp && androidBrowser && androidLatest?.available && (
+                <Item
+                  icon="download"
+                  tint="bg-[#30b85c]"
+                  title="Приложение для Android"
+                  value={[androidLatest.version_name ? `v${androidLatest.version_name}` : null, apkSizeLabel].filter(Boolean).join(' · ') || 'HomeMusic.apk'}
+                  href={androidLatest.download_url ?? '/api/android/apk'}
+                />
+              )}
+              {!nativeApp && canInstall && !standalone && (
+                <Item icon="install" tint="bg-[#30b85c]" title="Установить веб-приложение" onClick={install} />
+              )}
+            </Group>
+          )}
         </div>
       </div>
 

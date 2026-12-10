@@ -25,6 +25,14 @@ hub/app/static/
 # local data
 .agent-work/
 data/
+
+# android build artifacts and signing keys
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
 eval/screenshots/
 eval/results/
 # manual design-review screenshots (only screenshot-test baselines go into git)

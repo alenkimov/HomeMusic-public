@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HomeMusic</string>
+    <string name="channel_playback_name">Воспроизведение</string>
+    <string name="channel_playback_desc">Управление текущим треком на экране блокировки и в шторке</string>
+    <string name="offline_title">Нет связи с сервером</string>
+    <string name="offline_hint">Проверьте интернет или доступность сервера HomeMusic</string>
+    <string name="retry">Повторить</string>
+</resources>

@@ -1,0 +1,79 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "HomeMusic server URL baked into APK"
+        required: false
+        default: "https://music.pleasedonthackme.ru"
+      version_code:
+        description: "Android versionCode (optional; auto-derived from VERSION)"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Decode signing keystore (when configured)
+        if: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Compute version metadata
+        run: |
+          VNAME=$(tr -d '\r\n' < VERSION)
+          VCODE="${{ inputs.version_code }}"
+          if [ -z "$VCODE" ]; then
+            VCODE=$(python3 -c "import re; m=re.match(r'^(\d{4})\.(\d{1,2})\.(\d{1,2})$', '$VNAME'); print(int(m[1])*10000+int(m[2])*100+int(m[3]) if m else 1)")
+          fi
+          echo "HM_VERSION_NAME=$VNAME" >> "$GITHUB_ENV"
+          echo "HM_VERSION_CODE=$VCODE" >> "$GITHUB_ENV"
+          echo "HM_SERVER_URL=${{ inputs.server_url || 'https://music.pleasedonthackme.ru' }}" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Prepare HomeMusic.apk artifact
+        run: |
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
+          cp "$APK" HomeMusic.apk
+          ls -lh HomeMusic.apk
+
+      - name: Upload HomeMusic.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: HomeMusic-apk-${{ env.HM_VERSION_NAME }}
+          path: HomeMusic.apk
+
+      - name: Attach to GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: HomeMusic.apk

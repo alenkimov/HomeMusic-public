@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api import (
     admin,
+    android,
     artists,
     auth,
     backup,
@@ -57,5 +58,6 @@ ROUTERS: tuple[APIRouter, ...] = (
     artists.router, insights.router, telegram.router, lyrics.router, links.router, tags.router, stats.router,
     releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router, subsonic.router,
     integrations.router, tidy.router, backup.router, outbound.router, version.router, checks.router, diag.router,
+    android.router, android.well_known_router,
     integrations.callback_router,
 )

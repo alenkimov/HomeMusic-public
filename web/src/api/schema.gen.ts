@@ -6127,6 +6127,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/android/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Latest */
+        get: operations["latest_api_android_latest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6774,6 +6791,26 @@ export interface components {
              * @default
              */
             note: string;
+        };
+        /** AndroidLatestOut */
+        AndroidLatestOut: {
+            /** Available */
+            available: boolean;
+            /** Package Id */
+            package_id: string;
+            /** Version Name */
+            version_name: string | null;
+            /**
+             * Version Code
+             * @default 0
+             */
+            version_code: number;
+            /** Size Bytes */
+            size_bytes: number | null;
+            /** Sha256 */
+            sha256: string | null;
+            /** Download Url */
+            download_url: string | null;
         };
         /** Answer */
         Answer: {
@@ -27166,6 +27203,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceChecksOut"];
+                };
+            };
+        };
+    };
+    latest_api_android_latest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AndroidLatestOut"];
                 };
             };
         };

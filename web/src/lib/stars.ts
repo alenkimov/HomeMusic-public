@@ -53,10 +53,11 @@ function emit() {
   version++;
   for (const fn of subscribers) fn();
 }
-function subscribe(fn: () => void) {
+export function subscribeStars(fn: () => void) {
   subscribers.add(fn);
   return () => { subscribers.delete(fn); };
 }
+const subscribe = subscribeStars;
 function subjectAliases(s: FavoriteSubject): string[] {
   return [...new Set([...(s.aliases ?? []), ...(s.ref ? [`ref:${s.ref}`] : []), ...(s.nd_id ? [`nd:${s.nd_id}`] : [])])]
     .map((a) => typedKey(s.target_type, a));

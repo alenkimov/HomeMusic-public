@@ -135,6 +135,7 @@ export const qk = {
     updates: () => ['system', 'updates'] as const,
     whatsNew: () => ['system', 'whats-new'] as const,
     version: () => ['system', 'version'] as const,
+    androidLatest: () => ['system', 'android-latest'] as const,
     serviceChecks: () => ['system', 'service-checks'] as const,
     adminUsers: () => ['system', 'admin-users'] as const,
     adminInvites: () => ['system', 'admin-invites'] as const,

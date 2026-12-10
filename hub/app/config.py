@@ -182,6 +182,10 @@ class Settings(BaseSettings):
     # The GitHub repository whose release tags tell «О сервере» that a newer Hub is out (app/updates.py); a fork
     # names its own. Empty: the Hub is not compared.
     release_repo: str = "alenkimov/HomeMusic-public"
+    # Native Android companion app package id and optional comma-separated SHA-256 cert fingerprints for App Links
+    # (`/.well-known/assetlinks.json`; also auto-loaded from `/data/android/sha256.txt`).
+    android_app_package: str = "ru.homemusic.app"
+    android_app_sha256: str = ""
 
     hub_secret_key: str = ""
     telegram_bot_token: str = ""

@@ -691,6 +691,7 @@ export interface OutboundFilter {
 
 export type HubReleaseOut = Schemas['HubReleaseOut'];
 
+export type AndroidLatestOut = Schemas['AndroidLatestOut'];
 export type HubVersionOut = Schemas['HubVersionOut'];
 
 export type AboutOut = Schemas['AboutOut'];

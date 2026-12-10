@@ -20,12 +20,16 @@ import { ErrorState, Spinner, cx } from './components/ui';
 import { useDesktop } from './lib/desktop';
 import { useMobileSearchActive } from './lib/mobileSearch';
 import { hubEvents } from './lib/events';
+import { isDismissEntry } from './lib/backDismiss';
+import { getListenState } from './lib/listenState';
+import { isUpload } from './lib/listenTrack';
+import { initNativeAndroidBridge, isNativeAndroid, pushNativeLiked } from './lib/nativeAndroid';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
 import { watchPlaybackDevices } from './lib/playbackDevices';
 import { restoreWave } from './lib/wave';
 import { resetInPlaylists, setInPlaylistsAccount } from './lib/inPlaylists';
 import { resetReleases } from './lib/releases';
-import { resetStars, setStarsAccount } from './lib/stars';
+import { isLiked, resetStars, setStarsAccount, subscribeStars, toggleLike } from './lib/stars';
 import { refreshLoadedTags, resetTags } from './lib/tags';
 import { resetPlayCounts } from './lib/stats';
 import { clearSelection } from './lib/selection';
@@ -225,6 +229,40 @@ export function App() {
   const desktop = useDesktop();
   const accountRef = useRef<number | null>(null);
   const accountChannel = useRef<BroadcastChannel | null>(null);
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    const currentLikeTarget = () => {
+      const { track, info } = getListenState();
+      if (!track || isUpload(track)) return null;
+      return {
+        trackId: info?.track_id ?? track.library_track_id,
+        songId: info?.nd_song_id ?? track.nd_song_id,
+        ref: track.ref,
+      };
+    };
+    const currentLiked = () => {
+      const target = currentLikeTarget();
+      return target ? isLiked(target) : false;
+    };
+    initNativeAndroidBridge({
+      getCurrentLiked: currentLiked,
+      onToggleLike: () => {
+        const target = currentLikeTarget();
+        if (target) void toggleLike(target, true);
+      },
+      onBack: () => {
+        const st = window.history.state as { idx?: number } | null;
+        if (isDismissEntry() || (typeof st?.idx === 'number' && st.idx > 0)) {
+          window.history.back();
+          return true;
+        }
+        return false;
+      },
+      onOpenRoute: (path) => navigate(path),
+    });
+    return subscribeStars(() => pushNativeLiked(currentLiked()));
+  }, []);
 
   // who is signed in is told to what outlives a logout in the page's memory, before that user's screens are shown
   const updateSession = useCallback((next: MeOut | null, opts?: { clearDevice?: boolean }) => {
