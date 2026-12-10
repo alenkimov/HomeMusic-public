@@ -248,7 +248,7 @@ function useFloatingPosition(
         middleware: [
           ...(mainOffset || crossOffset ? [offset({ mainAxis: mainOffset, crossAxis: crossOffset })] : []),
           flip({ padding: MENU_GAP }),
-          shift({ padding: MENU_GAP }),
+          shift({ padding: MENU_GAP, crossAxis: true }),
         ],
       }).then(({ x, y }) => {
         if (!active) return;
