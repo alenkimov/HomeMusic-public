@@ -8,7 +8,13 @@ import { LikeButton } from '../components/LikeButton';
 import { PlaybackDevicesButton } from '../components/PlaybackDevices';
 import { Lyrics } from '../components/Lyrics';
 import { SaveButton } from '../components/PlaylistsButton';
+import { ContextMenu, useContextMenu } from '../components/ContextMenu';
+import { AlbumMenu, CreditedArtistMenu, NdAlbumMenu } from '../components/EntityMenus';
 import { TrackMenuButton, menuTrackOf } from '../components/TrackMenu';
+import { trackMenuAt } from '../lib/trackMenu';
+import { imageUrl } from '../lib/img';
+import { copyImage, copyText } from '../lib/share';
+import { toast } from '../lib/ui';
 import { QueueList } from '../components/QueueList';
 import { OtherVersions } from '../components/Versions';
 import { ServiceBadge } from '../components/ServiceBadge';
@@ -203,6 +209,7 @@ export function PlayerPage() {
   // what the right column of a wide screen holds; a narrow one has the text in the cover's place and the queue in a sheet
   const side = !wide ? null : queueOpen ? 'queue' : lyrics ? 'lyrics' : null;
   const text = <Lyrics refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />;
+  const trackCtx = !isUpload(track) ? trackMenuAt(menuTrackOf(track, info), undefined, true) : undefined;
 
   return (
     <div className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', side && 'lg:max-w-6xl')}>
@@ -246,7 +253,7 @@ export function PlayerPage() {
         <div className="min-w-0">
       <div className={cx('px-6 pt-2', lyrics && !wide && 'hidden')}>
         {/* the line of the text aimed at while seeking lies over the foot of the cover */}
-        <div className="relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-md shadow-2xl">
+        <div onContextMenu={trackCtx} className="relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-md shadow-2xl">
           <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
           <SeekLine aim={aim} refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} time over className="absolute inset-x-0 bottom-0" />
         </div>
@@ -254,7 +261,7 @@ export function PlayerPage() {
 
       <div className="flex items-center gap-2 px-6 pt-6">
         <div className="min-w-0 flex-1">
-          <PlayingTitle track={track} info={info} mark className="block truncate text-xl font-bold" />
+          <PlayingTitle track={track} info={info} mark onContextMenu={trackCtx} className="block truncate text-xl font-bold" />
           <div className="flex items-center gap-1.5 text-[15px] text-muted">
             <PlayingMarks track={track} onWave={onWave} size={16} />
             {/* every credited artist opens their own page */}
@@ -406,6 +413,7 @@ function Credits({ track, info, phase, error, waiting, local }: {
   track: ListenTrack; info: ListenOut | null | undefined; phase: string; error: string | null; waiting: boolean; local: boolean;
 }) {
   const people = creditedOf(track);
+  const albumMenu = useContextMenu();
   const albumTo = track.album_ref || track.release_id ? albumPath({ ref: track.album_ref ?? '', release_id: track.release_id })
     : track.nd_album_id ? `/lib/album/${enc(track.nd_album_id)}` : null;
   const album = track.album ? (
@@ -425,12 +433,62 @@ function Credits({ track, info, phase, error, waiting, local }: {
       ? { library_track_id: libraryId, title: track.title, artist: track.artist, has_file: true }
       : filePickerTarget({ ...track, library_track_id: libraryId });
   const findFile = target ? () => openFindFile(target) : undefined;
+  const albumCover = track.cover_url ?? track.cover_small_url;
   return (
     <section aria-label="Исполнители, альбом и файл" className="mx-4 mt-5 rounded-2xl bg-surface px-4 py-1.5">
       <ul>
         {people.map((a, i) => <li key={`${a.ref ?? a.name}:${i}`}><Credit a={a} /></li>)}
       </ul>
-      {album && (albumTo ? <Link to={albumTo} className={albumRow}>{album}</Link> : <div className={albumRow}>{album}</div>)}
+      {album && (albumTo
+        ? <Link to={albumTo} onContextMenu={albumMenu.fromMouse} className={albumRow}>{album}</Link>
+        : <div onContextMenu={albumMenu.fromMouse} className={albumRow}>{album}</div>)}
+      {albumMenu.shown && track.album && (
+        track.album_ref || track.release_id ? (
+          <AlbumMenu
+            album={{
+              ref: track.album_ref ?? '',
+              release_id: track.release_id ?? null,
+              title: track.album,
+              artist: track.artist,
+              artist_ref: track.artist_ref ?? null,
+              hub_artist_id: track.hub_artist_id ?? null,
+              cover_url: track.cover_url ?? null,
+              cover_small_url: track.cover_small_url ?? null,
+            }}
+            at={albumMenu.at}
+            onClose={albumMenu.close}
+          />
+        ) : track.nd_album_id ? (
+          <NdAlbumMenu
+            album={{
+              id: track.nd_album_id,
+              title: track.album,
+              artist: track.artist,
+              artist_id: track.nd_artist_id ?? null,
+              cover_url: albumCover ?? null,
+            }}
+            at={albumMenu.at}
+            onClose={albumMenu.close}
+          />
+        ) : (
+          <ContextMenu
+            at={albumMenu.at}
+            head={{ title: track.album, sub: track.artist, cover: <Cover src={albumCover ?? null} size={44} icon="disc" /> }}
+            onClose={albumMenu.close}
+            entries={[
+              { icon: 'copy', label: 'Скопировать название', onSelect: () => void copyText(track.album!).then((ok) => ok && toast('Название скопировано', 'success')) },
+              albumCover && {
+                icon: 'image',
+                label: 'Скопировать обложку',
+                onSelect: () => {
+                  const url = imageUrl(albumCover);
+                  if (url) void copyImage(url).then((r) => r && toast(r === 'image' ? 'Обложка скопирована' : 'Ссылка на обложку скопирована', 'success'));
+                },
+              },
+            ]}
+          />
+        )
+      )}
       <FileRow info={info} file={track.file} trackId={libraryId} phase={phase} error={error} waiting={waiting} local={local} onFind={findFile} />
     </section>
   );
@@ -440,6 +498,7 @@ function Credits({ track, info, phase, error, waiting, local }: {
  * own (`id`); else by the name alone — any of its spellings the Hub keeps («Михаил Круг» of the artist kept as
  * «Mikhail Krug»), else the catalog's artist of that very name — as the link of a bare name finds them. */
 function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | null; id?: number | null } }) {
+  const menu = useContextMenu();
   const known = a.ref ?? (a.id ? String(a.id) : undefined);
   const named = useHubQuery({
     queryKey: qk.system.player('artist-named', a.name),
@@ -456,12 +515,22 @@ function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | n
   // a catalog's record is followed by its ♥; the Hub's own number is no such record
   const followed = a.ref ?? (who && !/^\d+$/.test(who) ? who : undefined);
   return (
-    <ArtistRow
-      artist={{ name: a.name, to: artistTo(a.ref || a.id ? a : who ? { ...a, ref: who } : a) }}
-      picture={<Cover src={photo.data?.url} size={48} round alt="" icon="user" />}
-      actions={followed && <LikeButton targetType="artist" refId={followed} title={a.name} data={{ name: a.name }} className="-mr-2" />}
-      className="!px-0"
-    />
+    <div onContextMenu={menu.fromMouse}>
+      <ArtistRow
+        artist={{ name: a.name, to: artistTo(a.ref || a.id ? a : who ? { ...a, ref: who } : a) }}
+        picture={<Cover src={photo.data?.url} size={48} round alt="" icon="user" />}
+        actions={followed && <LikeButton targetType="artist" refId={followed} title={a.name} data={{ name: a.name }} className="-mr-2" />}
+        className="!px-0"
+      />
+      {menu.shown && (
+        <CreditedArtistMenu
+          artist={{ ...a, ref: followed ?? a.ref }}
+          picture={photo.data?.url}
+          at={menu.at}
+          onClose={menu.close}
+        />
+      )}
+    </div>
   );
 }
 

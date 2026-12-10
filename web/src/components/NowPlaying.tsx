@@ -1,7 +1,10 @@
+import { useState, type MouseEvent } from 'react';
 import type { ListenOut } from '../api/types';
 import { artistTo, creditedOf, type ListenTrack } from '../lib/listenTrack';
 import { Link, albumPath } from '../lib/router';
 import type { VersionIdentity } from '../lib/versionLabels';
+import { type MenuAt } from './ContextMenu';
+import { CreditedArtistMenu } from './EntityMenus';
 import { Icon } from './Icon';
 import { TrackTitle } from './TrackTitle';
 import { cx } from './ui';
@@ -25,12 +28,21 @@ const albumOf = (t: ListenTrack) => (t.album_ref || t.release_id ? albumPath({ r
 
 /** The track's name; `link`: it leads to its album (not where the whole player is a link already); `mark`: with the
  * mark of «Наведение порядка». */
-export function PlayingTitle({ track, info, link = true, mark = false, className }: { track: ListenTrack; info: ListenOut | null | undefined; link?: boolean; mark?: boolean; className?: string }) {
+export function PlayingTitle({ track, info, link = true, mark = false, className, onContextMenu }: {
+  track: ListenTrack;
+  info: ListenOut | null | undefined;
+  link?: boolean;
+  mark?: boolean;
+  className?: string;
+  onContextMenu?: (e: MouseEvent) => void;
+}) {
   const identity = playingIdentity(track, info);
   // the mark of «Наведение порядка»: the full player and a computer's bar (the mini player has no room for it)
   const name = <TrackTitle title={track.title} track={identity} mark={mark ? identity.library_track_id : null} />;
   const to = link ? albumOf(track) : null;
-  return to ? <Link to={to} className={cx('hover:underline', className)}>{name}</Link> : <span className={className}>{name}</span>;
+  return to
+    ? <Link to={to} onContextMenu={onContextMenu} className={cx('hover:underline', className)}>{name}</Link>
+    : <span onContextMenu={onContextMenu} className={className}>{name}</span>;
 }
 
 /** The marks before the artists: the wave plays it, it is a recommendation. `size`: the icons' pixels. */
@@ -43,16 +55,26 @@ export function PlayingMarks({ track, onWave, size = 14 }: { track: ListenTrack;
   );
 }
 
-/** Every credited artist; `link`: each with their page (not where the whole player is a link already). */
+/** Every credited artist; `link`: each with their page and context menu (not where the whole player is a link already). */
 export function PlayingArtists({ track, link = true }: { track: ListenTrack; link?: boolean }) {
+  const [picked, setPicked] = useState<{ artist: ReturnType<typeof creditedOf>[number]; at: MenuAt } | null>(null);
+  const openArtist = (artist: ReturnType<typeof creditedOf>[number]) => (e: MouseEvent) => {
+    if (!link) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setPicked({ artist, at: { x: e.clientX, y: e.clientY } });
+  };
   return (
     <>
       {creditedOf(track).map((a, i) => (
         <span key={`${a.name}:${i}`}>
           {i > 0 && ', '}
-          {link && artistTo(a) ? <Link to={artistTo(a)!} className="hover:text-fg hover:underline">{a.name}</Link> : a.name}
+          {link && artistTo(a)
+            ? <Link to={artistTo(a)!} onContextMenu={openArtist(a)} className="hover:text-fg hover:underline">{a.name}</Link>
+            : <span onContextMenu={link ? openArtist(a) : undefined}>{a.name}</span>}
         </span>
       ))}
+      {picked && <CreditedArtistMenu artist={picked.artist} at={picked.at} onClose={() => setPicked(null)} />}
     </>
   );
 }

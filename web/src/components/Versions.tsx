@@ -14,11 +14,13 @@ import { isCommittedEnter } from '../lib/keys';
 import { listen, useListen } from '../lib/listen';
 import { attempt, toast } from '../lib/ui';
 import { closeVersions, useVersions, type VersionsOf } from '../lib/versions';
+import { trackMenuAt } from '../lib/trackMenu';
+import { type MenuTrack } from './TrackMenu';
 import { Icon } from './Icon';
 import { Cover, ErrorState, Sheet, Spinner, cx } from './ui';
 
-function playVersion(v: VersionOut, ref: string) {
-  listen({
+function versionListen(v: VersionOut, ref: string) {
+  return {
     ref,
     nd_song_id: v.nd_song_id,
     library_track_id: v.track_id,
@@ -29,7 +31,25 @@ function playVersion(v: VersionOut, ref: string) {
     cover_small_url: v.cover_url,
     album: v.album ?? undefined,
     duration_s: v.duration_s ?? null,
-  });
+  };
+}
+
+function versionMenuTrack(v: VersionOut, ref: string | null): MenuTrack {
+  return {
+    title: v.title,
+    artist: v.artist,
+    ref: v.ref ?? ref,
+    nd_song_id: v.nd_song_id,
+    library_track_id: v.track_id,
+    has_file: v.has_file,
+    album_title: v.album,
+    cover: v.cover_url,
+    listen: ref ? versionListen(v, ref) : undefined,
+  };
+}
+
+function playVersion(v: VersionOut, ref: string) {
+  listen(versionListen(v, ref));
 }
 
 /** The versions linked to the recording playing now. A known id lets the player look them up without registering a catalog track. */
@@ -50,7 +70,7 @@ export function OtherVersions({ trackId, songId }: { trackId?: number | null; so
           // Play the linked recording directly when it has a file indexed by Navidrome.
           const ref = v.nd_song_id ? `nd:${v.nd_song_id}` : v.ref ?? (v.has_file ? `lib:${v.track_id}` : null);
           return (
-            <li key={v.track_id} className="flex items-center">
+            <li key={v.track_id} onContextMenu={trackMenuAt(versionMenuTrack(v, ref), undefined, true)} className="flex items-center">
               <button
                 type="button"
                 aria-label={`Слушать: ${[v.title, v.label, v.artist].filter(Boolean).join(' · ')}`}
@@ -127,7 +147,7 @@ function Window({ of }: { of: VersionsOf }) {
     const ref = v.ref ?? (v.nd_song_id ? `nd:${v.nd_song_id}` : null);
     const on = !!ref && playing === ref;
     return (
-      <li key={v.track_id} className="flex items-center gap-3 border-b border-line/60 py-1.5 last:border-0">
+      <li key={v.track_id} onContextMenu={trackMenuAt(versionMenuTrack(v, ref), undefined, false)} className="flex items-center gap-3 border-b border-line/60 py-1.5 last:border-0">
         <button type="button" disabled={!ref} aria-label={`Слушать: ${v.title}`} onClick={() => ref && playVersion(v, ref)} className="group/c relative flex h-10 w-10 shrink-0 items-center justify-center">
           <Cover src={imageUrl(v.cover_url)} size={40} alt="" />
           {ref && (

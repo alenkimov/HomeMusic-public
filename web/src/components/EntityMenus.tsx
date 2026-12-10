@@ -3,8 +3,10 @@ import type { AlbumOut, CatalogArtist, NdAlbumOut, NdArtistOut } from '../api/ty
 import { startDownload } from '../lib/actions';
 import { setDisliked, useDisliked } from '../lib/dislikes';
 import { albumPath, artistPath, enc, navigate } from '../lib/router';
+import { artistTo } from '../lib/listenTrack';
+import { imageUrl } from '../lib/img';
 import { useSession } from '../lib/session';
-import { copyText } from '../lib/share';
+import { copyImage, copyText } from '../lib/share';
 import { toggleLike, useLiked } from '../lib/stars';
 import { attempt, toast } from '../lib/ui';
 import { startWave } from '../lib/wave';
@@ -21,9 +23,21 @@ const copyLink = async (path: string, what: string) => {
   toast((await copyText(url)) ? `Ссылка на ${what} скопирована` : url, 'success');
 };
 
-const serviceName = (s: string) => (s === 'yandex' ? 'Открыть в Яндекс Музыке' : s === 'spotify' ? 'Открыть в Spotify' : 'Открыть в Deezer');
+const copyCover = async (src: string | null | undefined) => {
+  const url = src ? imageUrl(src) : null;
+  if (!url) return;
+  const r = await copyImage(url);
+  if (r) toast(r === 'image' ? 'Обложка скопирована' : 'Ссылка на обложку скопирована', 'success');
+};
 
-export function AlbumMenu({ album, at, onClose }: { album: AlbumOut; at: MenuAt | null; onClose: () => void }) {
+const serviceName = (s: string) => (s === 'yandex' ? 'Открыть в Яндекс Музыке' : s === 'spotify' ? 'Открыть в Spotify' : s === 'applemusic' ? 'Открыть в Apple Music' : 'Открыть в Deezer');
+
+type MenuAlbum = Pick<AlbumOut, 'ref' | 'title' | 'artist'> & Partial<Pick<AlbumOut, 'release_id' | 'artist_ref' | 'hub_artist_id' | 'cover_small_url' | 'cover_url' | 'owned_status' | 'links'>>;
+type MenuArtist = Pick<CatalogArtist, 'ref' | 'name'> & Partial<Pick<CatalogArtist, 'hub_artist_id' | 'picture_small_url' | 'picture_url'>>;
+type MenuNdAlbum = Pick<NdAlbumOut, 'id' | 'title' | 'artist'> & Partial<Pick<NdAlbumOut, 'artist_id' | 'cover_url'>>;
+type MenuNdArtist = Pick<NdArtistOut, 'id' | 'name'> & Partial<Pick<NdArtistOut, 'cover_url'>>;
+
+export function AlbumMenu({ album, at, onClose }: { album: MenuAlbum; at: MenuAt | null; onClose: () => void }) {
   const to = albumPath(album);
   const artistTo = album.artist_ref || album.hub_artist_id ? artistPath({ ref: album.artist_ref ?? '', hub_artist_id: album.hub_artist_id }) : null;
   const artistDestination = useMenuDestination('artist', { refId: album.hub_artist_id || album.artist_ref }, album.artist);
@@ -44,6 +58,8 @@ export function AlbumMenu({ album, at, onClose }: { album: AlbumOut; at: MenuAt 
         },
         album.artist_ref && { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ artist_ref: album.artist_ref! }, 'artist_menu') },
         'sep',
+        { icon: 'copy', label: 'Скопировать название', onSelect: () => void copyText(album.title).then((ok) => ok && toast('Название скопировано', 'success')) },
+        (album.cover_url || album.cover_small_url) && { icon: 'image', label: 'Скопировать обложку', onSelect: () => void copyCover(album.cover_url || album.cover_small_url) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'релиз') },
         ...(album.links ?? []).map((x) => ({ glyph: <BrandIcon service={x.service} size={18} />, label: serviceName(x.service), onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer') })),
       ]}
@@ -52,7 +68,7 @@ export function AlbumMenu({ album, at, onClose }: { album: AlbumOut; at: MenuAt 
 }
 
 export function ArtistMenu({ artist, at, onClose, search }: {
-  artist: CatalogArtist;
+  artist: MenuArtist;
   at: MenuAt | null;
   onClose: () => void;
   /** in the search: whether the profile is hidden from it by hand, and what follows a change */
@@ -76,13 +92,14 @@ export function ArtistMenu({ artist, at, onClose, search }: {
         { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ artist_ref: artist.ref }, 'artist_menu') },
         canMap && artist.ref.startsWith('dz:') && { icon: 'nodes', label: 'Карта похожих', onSelect: () => navigate(`/map/${enc(artist.ref)}`) },
         'sep',
+        { icon: 'copy', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'исполнителя') },
         'sep',
         { icon: 'ban', label: 'Не включать исполнителя', active: hidden, done: hidden, onSelect: () => void setDisliked(off, !hidden) },
         search && {
           icon: search.hidden ? 'search' : 'clear',
           label: search.hidden ? 'Вернуть в поиск' : 'Скрыть из поиска',
-          onSelect: () => void attempt(() => (search.hidden ? api.showArtist(artist.ref) : api.hideArtist(artist)).then(() => true),
+          onSelect: () => void attempt(() => (search.hidden ? api.showArtist(artist.ref) : api.hideArtist({ ref: artist.ref, name: artist.name, picture_url: artist.picture_url ?? artist.picture_small_url ?? null })).then(() => true),
             search.hidden ? 'Исполнитель снова в поиске' : 'Скрыт из поиска — вернуть можно в «Скрытом»')
             .then((ok) => ok && search.onChange(!search.hidden)),
         },
@@ -91,7 +108,7 @@ export function ArtistMenu({ artist, at, onClose, search }: {
   );
 }
 
-export function NdAlbumMenu({ album, at, onClose }: { album: NdAlbumOut; at: MenuAt | null; onClose: () => void }) {
+export function NdAlbumMenu({ album, at, onClose }: { album: MenuNdAlbum; at: MenuAt | null; onClose: () => void }) {
   const to = `/lib/album/${enc(album.id)}`;
   const artistDestination = useMenuDestination('artist', { ndId: album.artist_id }, album.artist);
   return (
@@ -107,13 +124,15 @@ export function NdAlbumMenu({ album, at, onClose }: { album: NdAlbumOut; at: Men
         },
         album.artist_id && { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ nd_artist_id: album.artist_id! }, 'artist_menu') },
         'sep',
+        { icon: 'copy', label: 'Скопировать название', onSelect: () => void copyText(album.title).then((ok) => ok && toast('Название скопировано', 'success')) },
+        album.cover_url && { icon: 'image', label: 'Скопировать обложку', onSelect: () => void copyCover(album.cover_url) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'альбом') },
       ]}
     />
   );
 }
 
-export function NdArtistMenu({ artist, at, onClose }: { artist: NdArtistOut; at: MenuAt | null; onClose: () => void }) {
+export function NdArtistMenu({ artist, at, onClose }: { artist: MenuNdArtist; at: MenuAt | null; onClose: () => void }) {
   const to = `/lib/artist/${enc(artist.id)}`;
   const follow = { targetType: 'artist' as const, ndId: artist.id, data: { name: artist.name } };
   const followed = useLiked(follow);
@@ -128,7 +147,44 @@ export function NdArtistMenu({ artist, at, onClose }: { artist: NdArtistOut; at:
         'sep',
         { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ nd_artist_id: artist.id }, 'artist_menu') },
         'sep',
+        { icon: 'copy', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'исполнителя') },
+      ]}
+    />
+  );
+}
+
+/** Context menu for a credited artist entry (from player title/credits) regardless of whether we have a catalog ref,
+ * Navidrome id, Hub id, or only a bare name. */
+export function CreditedArtistMenu({ artist, picture, at, onClose }: {
+  artist: { name: string; ref?: string | null; nd?: string | null; id?: number | null };
+  picture?: string | null;
+  at: MenuAt | null;
+  onClose: () => void;
+}) {
+  if (artist.ref) {
+    return (
+      <ArtistMenu
+        artist={{ ref: artist.ref, name: artist.name, hub_artist_id: artist.id ?? null, picture_url: picture ?? null, picture_small_url: picture ?? null }}
+        at={at}
+        onClose={onClose}
+      />
+    );
+  }
+  if (artist.nd) {
+    return <NdArtistMenu artist={{ id: artist.nd, name: artist.name, cover_url: picture ?? null }} at={at} onClose={onClose} />;
+  }
+  const to = artistTo(artist);
+  return (
+    <ContextMenu
+      at={at}
+      head={{ title: artist.name, sub: 'Исполнитель', cover: <Cover src={picture ?? null} size={44} round icon="user" /> }}
+      onClose={onClose}
+      entries={[
+        to && { icon: 'user', label: 'Открыть исполнителя', onSelect: () => navigate(to) },
+        'sep',
+        { icon: 'copy', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },
+        to && { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'исполнителя') },
       ]}
     />
   );

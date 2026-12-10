@@ -14,7 +14,10 @@ import { type ListenTrack } from '../lib/listenTrack';
 import { addToQueue } from '../lib/manualQueue';
 import { albumPath, artistPath, enc, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
+import { imageUrl } from '../lib/img';
+import { copyImage, copyText } from '../lib/share';
 import { openShare } from '../lib/shareTrack';
+import { toast } from '../lib/ui';
 import { toggleLike, useLiked, type LikeTarget } from '../lib/stars';
 import { openTagsSheet, tagKey, useTags } from '../lib/tags';
 import { tidyPath, useTidyMarks } from '../lib/tidyMarks';
@@ -173,6 +176,8 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
       if (ok && !on && playing && !next()) stopListening();
     });
 
+  const coverRaw = track.listen?.cover_url ?? track.cover ?? track.listen?.cover_small_url;
+  const fullCover = coverRaw ? imageUrl(coverRaw) : null;
   const entries: MenuEntry[] = [
     keepable && { icon: 'playlist', label: 'Добавить в плейлист', shortcut: 'P', submenu: (close) => <PlaylistsSubmenu track={track} onClose={close} />, onSelect: onPlaylists },
     keepable && { icon: 'heart', label: liked ? 'Убрать из «Любимого»' : 'Добавить в «Любимое»', shortcut: 'L', active: liked, onSelect: () => void toggleLike(like) },
@@ -225,6 +230,12 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
     { icon: 'ban', label: 'Не нравится', active: disliked, done: disliked, onSelect: () => dislike(target, disliked) },
     artist && { label: 'Не включать исполнителя', active: artistDisliked, done: artistDisliked, onSelect: () => dislike(artist, artistDisliked) },
     'sep',
+    { icon: 'copy', label: 'Скопировать название', onSelect: () => void copyText(track.title).then((ok) => ok && toast('Название скопировано', 'success')) },
+    fullCover && {
+      icon: 'image',
+      label: 'Скопировать обложку',
+      onSelect: () => void copyImage(fullCover).then((r) => r && toast(r === 'image' ? 'Обложка скопирована' : 'Ссылка на обложку скопирована', 'success')),
+    },
     !track.unknown && keepable && { icon: 'share', label: 'Поделиться', shortcut: 'S', onSelect: () => openShare(track) },
   ];
 
