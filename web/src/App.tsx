@@ -23,9 +23,9 @@ import { hubEvents } from './lib/events';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
 import { watchPlaybackDevices } from './lib/playbackDevices';
 import { restoreWave } from './lib/wave';
-import { resetInPlaylists } from './lib/inPlaylists';
+import { resetInPlaylists, setInPlaylistsAccount } from './lib/inPlaylists';
 import { resetReleases } from './lib/releases';
-import { resetStars } from './lib/stars';
+import { resetStars, setStarsAccount } from './lib/stars';
 import { refreshLoadedTags, resetTags } from './lib/tags';
 import { resetPlayCounts } from './lib/stats';
 import { clearSelection } from './lib/selection';
@@ -260,6 +260,8 @@ export function App() {
       if (account != null) setOfflineOwner(account);
       accountRef.current = account;
       setApiAccount(account);
+      setStarsAccount(account);
+      setInPlaylistsAccount(account);
       setOfflineWaveAccount(account, clearDevice || switchedUser);
     }
     rememberMe(next);
@@ -304,6 +306,8 @@ export function App() {
       setOfflineOwner(initialKnown.id);
       setApiAccount(initialKnown.id);
       setQueryAccount(initialKnown.id);
+      setStarsAccount(initialKnown.id);
+      setInPlaylistsAccount(initialKnown.id);
       setOfflineWaveAccount(initialKnown.id);
     }
   }, [initialKnown]);

@@ -192,7 +192,7 @@ export function PlayerPage() {
   const onWave = context.startsWith('wave:');
   const waiting = phase === 'resolving' || phase === 'loading';
   const playing = phase === 'playing' || waiting;
-  const owned = info?.kind === 'library';
+  const owned = info?.kind === 'library' || !!track.nd_song_id || !!track.file;
   const versionTrackId = info?.track_id ?? track.library_track_id;
   const versionSongId = versionTrackId == null ? (info?.nd_song_id ?? track.nd_song_id) : null;
   const download = async () => {

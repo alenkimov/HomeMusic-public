@@ -96,8 +96,17 @@ async function reload(): Promise<void> {
     return undefined;
   });
   if (sw && registration && newer && (await workerBuild(sw)) !== newer) {
-    const taken = new Promise<void>((resolve) => sw.addEventListener('controllerchange', () => resolve(), { once: true }));
-    await Promise.race([registration.update().then(() => taken), new Promise((r) => setTimeout(r, 15_000))]).catch((e) => console.debug('service worker update failed', e));
+    let changed = false;
+    const taken = new Promise<void>((resolve) =>
+      sw.addEventListener('controllerchange', () => {
+        changed = true;
+        resolve();
+      }, { once: true }),
+    );
+    await Promise.race([
+      registration.update().then(() => (!changed && (registration.installing || registration.waiting) ? taken : undefined)),
+      new Promise((r) => setTimeout(r, 15_000)),
+    ]).catch((e) => console.debug('service worker update failed', e));
   }
   window.location.reload();
 }

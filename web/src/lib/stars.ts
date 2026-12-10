@@ -1,9 +1,10 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { ApiError, api } from '../api/client';
 import { invalidateFavorite, onFavoriteChanged } from './queryClient';
-import type { FavoriteSubject, FavoriteTarget, FavoriteType, StarIn, StarOut } from '../api/types';
+import type { FavoriteSubject, FavoriteTarget, FavoriteType, StarIn, StarOut, StarredOut } from '../api/types';
 import { typedFavoritesSupported } from './capabilities';
 import { hubEvents } from './events';
+import { readLast, writeLast } from './lastStore';
 import { markQueued } from './listen';
 import { newEventId, playEvent, routeContext } from './plays';
 import { toast, toastError, type Toast } from './ui';
@@ -31,6 +32,8 @@ const busy = new Set<string>();
 const retries = new Map<string, { eventId: string; ts: string; liked: boolean }>();
 let version = 0;
 let loadedAt = 0;
+let hydrated = false;
+let account: number | null = null;
 let loading: Promise<void> | null = null;
 let refreshAgain = false;
 let acknowledged = 0;
@@ -63,6 +66,46 @@ const FORCED_GAP_MS = 3000;
 let answeredAt = 0;
 let forcedLater: number | undefined;
 
+function applyStarred(r: StarredOut, acknowledgedBeforeRequest?: number) {
+  const next = new Map<string, boolean>();
+  for (const [type, ids] of [['track', r.song_ids ?? []], ['album', r.album_ids ?? []], ['artist', r.artist_ids ?? []]] as const) {
+    for (const id of ids) next.set(typedKey(type, `nd:${id}`), true);
+  }
+  for (const ref of r.refs ?? []) next.set(typedKey('track', `ref:${ref}`), true);
+  const decisions = new Map<string, boolean>();
+  const links = new Map<string, string[]>();
+  for (const s of r.subjects ?? []) {
+    const keys = subjectAliases(s);
+    for (const key of keys) links.set(key, keys);
+    for (const key of keys) (s.provenance === 'own' ? decisions : next).set(key, s.liked);
+    if (acknowledgedBeforeRequest !== undefined && s.provenance === 'own') {
+      for (const [key, value] of local) {
+        if (!busy.has(key) && value.aliases.some((a) => keys.includes(a)) &&
+          (value.eventId === s.event_id || (value.acknowledgedAt !== undefined && value.acknowledgedAt <= acknowledgedBeforeRequest))) local.delete(key);
+      }
+    }
+  }
+  snapshot = next;
+  own = decisions;
+  linkedAliases = links;
+  showWaiting();
+  emit();
+}
+
+/** Hydrate the last known starred snapshot from IndexedDB on cold start, then refresh from the Hub in the background. */
+export function setStarsAccount(next: number | null) {
+  if (next === account) return;
+  account = next;
+  if (next == null) return;
+  const generation = epoch;
+  void readLast(`sticky:${next}:starred`).then((kept) => {
+    if (generation !== epoch || loadedAt > 0 || !kept || typeof kept !== 'object') return;
+    hydrated = true;
+    applyStarred(kept as StarredOut);
+  });
+  void refreshStars();
+}
+
 /** Own decisions (including unlike) override delayed Navidrome/import snapshots. */
 function refreshStars(force = false): Promise<void> {
   if (loading) { if (force) refreshAgain = true; return loading; }
@@ -74,33 +117,14 @@ function refreshStars(force = false): Promise<void> {
     return Promise.resolve();
   }
   const generation = epoch;
+  const forAccount = account;
   const acknowledgedBeforeRequest = acknowledged;
   loading = api.starred().then((r) => {
     if (generation !== epoch) return;
-    const next = new Map<string, boolean>();
-    for (const [type, ids] of [['track', r.song_ids], ['album', r.album_ids], ['artist', r.artist_ids ?? []]] as const) {
-      for (const id of ids) next.set(typedKey(type, `nd:${id}`), true);
-    }
-    for (const ref of r.refs ?? []) next.set(typedKey('track', `ref:${ref}`), true);
-    const decisions = new Map<string, boolean>();
-    const links = new Map<string, string[]>();
-    for (const s of r.subjects ?? []) {
-      const keys = subjectAliases(s);
-      for (const key of keys) links.set(key, keys);
-      for (const key of keys) (s.provenance === 'own' ? decisions : next).set(key, s.liked);
-      if (s.provenance === 'own') {
-        for (const [key, value] of local) {
-          if (!busy.has(key) && value.aliases.some((a) => keys.includes(a)) &&
-            (value.eventId === s.event_id || (value.acknowledgedAt !== undefined && value.acknowledgedAt <= acknowledgedBeforeRequest))) local.delete(key);
-        }
-      }
-    }
-    snapshot = next;
-    own = decisions;
-    linkedAliases = links;
     loadedAt = Date.now();
-    showWaiting();
-    emit();
+    hydrated = true;
+    applyStarred(r, acknowledgedBeforeRequest);
+    if (forAccount != null) void writeLast(`sticky:${forAccount}:starred`, r);
   }, () => { /* offline or logged out: keep the last known state */ }).finally(() => {
     loading = null;
     answeredAt = Date.now();
@@ -122,7 +146,7 @@ export function isLiked(t: LikeTarget): boolean {
 export function useLikesKnown(): boolean {
   useEffect(() => { void refreshStars(); }, []);
   useSyncExternalStore(subscribe, () => version);
-  return loadedAt > 0;
+  return loadedAt > 0 || hydrated;
 }
 
 export function useLiked(t: LikeTarget): boolean {
@@ -354,11 +378,13 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
 });
 export function resetStars() {
   epoch++;
+  account = null;
   if (loading) refreshAgain = true;
   snapshot = new Map();
   own = new Map();
   linkedAliases.clear();
   local.clear(); pendingRefs.clear(); refSongs.clear(); busy.clear(); retries.clear();
   loadedAt = 0;
+  hydrated = false;
   emit();
 }

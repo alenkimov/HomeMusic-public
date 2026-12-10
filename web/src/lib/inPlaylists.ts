@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import { hubEvents } from './events';
+import { readLast, writeLast } from './lastStore';
 import { toastError } from './ui';
 import { keep as keepChange, onDropped, onSettled, waiting, waits } from './outbox';
 
@@ -10,6 +11,8 @@ import { keep as keepChange, onDropped, onSettled, waiting, waits } from './outb
 let ids = new Set<string>();
 let version = 0;
 let loadedAt = 0;
+let epoch = 0;
+let account: number | null = null;
 let loading: Promise<void> | null = null;
 let again = false;
 const subs = new Set<() => void>();
@@ -24,18 +27,35 @@ function emit() {
   subs.forEach((f) => f());
 }
 
+export function setInPlaylistsAccount(next: number | null) {
+  if (next === account) return;
+  account = next;
+  if (next == null) return;
+  const generation = epoch;
+  void readLast(`sticky:${next}:in-playlists`).then((kept) => {
+    if (generation !== epoch || loadedAt > 0 || !Array.isArray(kept)) return;
+    ids = new Set(kept.map(String));
+    emit();
+  });
+  void refreshInPlaylists();
+}
+
 function refreshInPlaylists(force = false): Promise<void> {
   if (loading) {
     if (force) again = true;
     return loading;
   }
   if (!force && Date.now() - loadedAt < REFRESH_MS) return Promise.resolve();
+  const generation = epoch;
+  const forAccount = account;
   loading = api
     .playlistMembers(AbortSignal.timeout(15_000))
     .then(
       (r) => {
+        if (generation !== epoch) return;
         ids = new Set(r.track_ids.map(String));
         loadedAt = Date.now();
+        if (forAccount != null) void writeLast(`sticky:${forAccount}:in-playlists`, r.track_ids);
         emit();
       },
       () => undefined, // offline, or an older Hub: what is known stays
@@ -72,6 +92,8 @@ hubEvents.on('library', () => void refreshInPlaylists(true));
 hubEvents.on('reconnect', () => void refreshInPlaylists(true));
 
 export function resetInPlaylists() {
+  epoch++;
+  account = null;
   ids = new Set();
   loadedAt = 0;
   emit();

@@ -4,6 +4,33 @@ import { report } from '../lib/ui';
 const CHUNK_ERR = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError/i;
 const RELOAD_KEY = 'hm:chunk-reload';
 
+/** Update the controlling service worker first (otherwise `sw.js` serves the old hardcoded SHELL_HTML with the same
+ * stale chunk hashes again), then reload the page. */
+async function reloadWithFreshWorker(): Promise<void> {
+  const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+  if (sw) {
+    try {
+      const reg = await sw.getRegistration();
+      if (reg) {
+        let changed = false;
+        const taken = new Promise<void>((resolve) =>
+          sw.addEventListener('controllerchange', () => {
+            changed = true;
+            resolve();
+          }, { once: true }),
+        );
+        await Promise.race([
+          reg.update().then(() => (!changed && (reg.installing || reg.waiting) ? taken : undefined)),
+          new Promise<void>((r) => setTimeout(r, 6000)),
+        ]);
+      }
+    } catch {
+      /* offline or SW blocked — still reload below */
+    }
+  }
+  window.location.reload();
+}
+
 /** Reload once on a stale lazy-loaded chunk after a server deploy; returns true if a reload was triggered. */
 export function reloadOnStaleChunk(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
@@ -15,7 +42,7 @@ export function reloadOnStaleChunk(err: unknown): boolean {
   } catch {
     // private mode or disabled storage — still reload once
   }
-  window.location.reload();
+  void reloadWithFreshWorker();
   return true;
 }
 
@@ -67,7 +94,10 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
           <button
             type="button"
             className="cursor-pointer rounded-full bg-white/10 px-4 py-2 text-sm transition hover:bg-white/15 active:scale-95 active:bg-white/25"
-            onClick={() => window.location.reload()}
+            onClick={() => {
+              this.setState({ reloading: true });
+              void reloadWithFreshWorker();
+            }}
           >
             Перезагрузить
           </button>

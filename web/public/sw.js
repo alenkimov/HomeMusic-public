@@ -31,6 +31,12 @@ const isCoverPath = (p) =>
 const KEPT = ['/api/auth/me', '/api/playlists', '/api/nd/', '/api/for-you', '/api/tags', '/api/starred', '/api/stats/counts',
   '/api/lyrics', '/api/mixes/today', '/api/plays/history', '/api/library/version-labels'];
 const NOT_KEPT = ['/api/lyrics/candidates', '/api/lyrics/search', '/api/lyrics/probe', '/api/lyrics/sources', '/api/lyrics/settings', '/api/lyrics/translators'];
+/* Core library endpoints that must never be evicted from hm-api-v1 by hundreds of per-track /api/lyrics entries. */
+const PINNED_API = new Set([
+  '/api/auth/me', '/api/starred', '/api/playlists', '/api/playlists/members',
+  '/api/nd/liked', '/api/tags', '/api/for-you', '/api/stats/counts',
+  '/api/mixes/today', '/api/library/version-labels',
+]);
 /* Caddy on the VPS answers for a Hub it cannot reach (the computer or the tunnel is down) with 502/503/504 and
    without the Hub's mark: that is no answer. The Hub's own 502 (a catalog behind it did not answer) is one. */
 const UNREACHABLE = new Set([502, 503, 504]);
@@ -125,12 +131,13 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-async function trimCache(cacheName, max) {
+async function trimCache(cacheName, max, pinned) {
   const cache = await safeOpen(cacheName);
   if (!cache) return;
   try {
     const keys = await cache.keys();
-    for (const req of keys.slice(0, Math.max(0, keys.length - max))) await cache.delete(req);
+    const evictable = pinned ? keys.filter((req) => !pinned.has(new URL(req.url).pathname)) : keys;
+    for (const req of evictable.slice(0, Math.max(0, evictable.length - max))) await cache.delete(req);
   } catch (e) {
     /* ignore broken storage */
   }
@@ -145,7 +152,7 @@ function housekeeping(event) {
   event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(async () => {
     const used = new Set([SHELL, ASSETS, API, COVERS]);
     for (const key of await caches.keys()) if (!used.has(key)) await caches.delete(key);
-    await trimCache(API, API_MAX);
+    await trimCache(API, API_MAX, PINNED_API);
     await trimCache(COVERS, COVERS_MAX);
   }).catch(() => {}));
 }
@@ -257,7 +264,10 @@ function networkFirst(event, cacheName, key, keep, waitMs = Infinity) {
   const stored = net.then(async (res) => {
     if (!res.ok || !keep(res)) return;
     const c = await cache;
-    if (c) await c.put(key, res.clone());
+    if (!c) return;
+    // Delete first so refreshed entries move to the end (LRU rather than FIFO).
+    await c.delete(key);
+    await c.put(key, res.clone());
   });
   event.waitUntil(stored.catch(() => {}));
   event.respondWith(

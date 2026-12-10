@@ -9,6 +9,7 @@ import { createCachedDb } from './idb';
  * An answer is of the build of the app that kept it (`build`): another build's answer is not shown and is dropped. */
 
 const KEEP = 80;
+const STICKY = 'sticky:';
 const BUILD: string = __HM_BUILD__;
 
 interface Kept { value: unknown; at: number; build?: string }
@@ -24,7 +25,7 @@ const lastDb = createCachedDb<LastSchema>('homemusic-last', 1, (db) => {
 export async function readLast(key: string): Promise<unknown> {
   try {
     const kept = await lastDb.run((db) => db.get('answers', key));
-    if (kept && kept.build !== BUILD) {
+    if (kept && !key.startsWith(STICKY) && kept.build !== BUILD) {
       void dropLast(key);
       return undefined;
     }
@@ -45,19 +46,18 @@ export async function writeLast(key: string, value: unknown): Promise<void> {
   }
 }
 
-/** Past `KEEP` answers, the ones written longest ago go (walked by the time alone: the answers are not read). */
+/** Past `KEEP` answers, the ones written longest ago go (sticky entries like stars/playlists are never pruned). */
 async function prune() {
   await lastDb.run(async (db) => {
     const tx = db.transaction('answers', 'readwrite');
-    let extra = (await tx.store.count()) - KEEP;
-    if (extra <= 0) {
-      await tx.done;
-      return;
-    }
+    const evictable: string[] = [];
     let cursor = await tx.store.index('at').openKeyCursor();
-    while (cursor && extra-- > 0) {
-      await tx.store.delete(cursor.primaryKey);
+    while (cursor) {
+      if (!cursor.primaryKey.startsWith(STICKY)) evictable.push(cursor.primaryKey);
       cursor = await cursor.continue();
+    }
+    for (const key of evictable.slice(0, Math.max(0, evictable.length - KEEP))) {
+      await tx.store.delete(key);
     }
     await tx.done;
   });
