@@ -9,7 +9,8 @@ from app.lyrics import archive
 from app.mixes.embedder import VocalAnalysis, VocalWord
 from app.models.library import LibraryEvent, Track, TrackFile
 from app.models.lyrics import Lyrics, LyricsVariant
-from app.vocal import apply_vocal_result, prepare_vocal_request
+from app.models.tidy import TidyProposal
+from app.vocal import apply_vocal_result, is_intentional_cut, prepare_vocal_request
 from tests.test_plays import env as env  # pytest fixture
 
 _ALIGNED = [
@@ -113,3 +114,76 @@ async def test_synced_upgrade_word_offset_drift_repair_and_pinned(env):
         assert by_track[t2.id].kind == "lyrics.offset"
         assert by_track[t3.id].kind == "lyrics.updated"
         assert t4.id not in by_track
+
+
+async def test_trimmed_cut_trims_lyrics_and_flags_unlabeled_truncated_audio(env):
+    assert is_intentional_cut("Sir, This Is A Cut Throat Fashion (cut)") is True
+    assert is_intentional_cut("Opening Song (TV Size)") is True
+    assert is_intentional_cut("Normal Track", version="Radio Edit") is True
+    assert is_intentional_cut("Normal Track") is False
+
+    async with session_scope() as s:
+        # 1. Intentionally labeled `(cut)` track -> lyrics trimmed & aligned, NO `truncated_audio` proposal.
+        t_cut = Track(
+            title="Sir, This Is A Cut Throat Fashion (cut)",
+            artist="Her Words Kill",
+            version="cut",
+            fingerprint="hwk|cutthroat-cut",
+        )
+        s.add(t_cut)
+        await s.flush()
+        f_cut = TrackFile(track_id=t_cut.id, uid="uid-cut-1", path="HWK/cut.mp3", main=True)
+        s.add(f_cut)
+        orig_cut = await archive.keep(s, t_cut.id, "ovh", "plain", None, "full lyrics\n" * 21)
+        l_cut = Lyrics(track_id=t_cut.id, kind="none")
+        s.add(l_cut)
+        await s.flush()
+        archive.activate(l_cut, orig_cut)
+        req_cut = await prepare_vocal_request(s, t_cut, f_cut)
+        await apply_vocal_result(
+            s, t_cut, f_cut, req_cut,
+            VocalAnalysis(
+                vocal_ratio=0.36, language="en", words=_WORDS, match_ratio=0.72,
+                forced_aligned=True, trimmed=True, total_lines=21, kept_lines=10,
+                trimmed_start_lines=6, trimmed_end_lines=5, aligned_lines=_ALIGNED,
+            ),
+        )
+        assert l_cut.kind == "word"
+        assert l_cut.source == "aligned"
+        v_cut = await s.get(LyricsVariant, l_cut.variant_id)
+        assert v_cut is not None and v_cut.parent_id == orig_cut.id
+        assert (v_cut.details or {}).get("trimmed") is True
+
+        # 2. Normal track WITHOUT cut/edit label -> lyrics trimmed AND `truncated_audio` proposal offered.
+        t_norm = Track(title="Full Song Name", artist="Some Band", fingerprint="band|full-song")
+        s.add(t_norm)
+        await s.flush()
+        f_norm = TrackFile(track_id=t_norm.id, uid="uid-trunc-2", path="Band/full.mp3", main=True)
+        s.add(f_norm)
+        orig_norm = await archive.keep(s, t_norm.id, "lrclib", "word", _ALIGNED, "hello world\nsinging loud")
+        l_norm = Lyrics(track_id=t_norm.id, kind="none")
+        s.add(l_norm)
+        await s.flush()
+        archive.activate(l_norm, orig_norm)
+        req_norm = await prepare_vocal_request(s, t_norm, f_norm)
+        await apply_vocal_result(
+            s, t_norm, f_norm, req_norm,
+            VocalAnalysis(
+                vocal_ratio=0.41, language="en", words=_WORDS, match_ratio=0.80,
+                forced_aligned=True, trimmed=True, total_lines=20, kept_lines=9,
+                trimmed_start_lines=0, trimmed_end_lines=11, aligned_lines=_ALIGNED,
+            ),
+        )
+        assert l_norm.source == "aligned"
+
+        props = (await s.scalars(
+            select(TidyProposal).where(
+                TidyProposal.kind == "truncated_audio",
+                TidyProposal.subject_id.in_([t_cut.id, t_norm.id]),
+            )
+        )).all()
+        assert len(props) == 1
+        assert props[0].subject_id == t_norm.id
+        assert props[0].show_json["kept_lines"] == 9
+        assert props[0].show_json["total_lines"] == 20
+        assert "обрезан конец" in props[0].why

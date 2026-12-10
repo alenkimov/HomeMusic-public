@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import audit, tags
 from app.db import session_scope
 from app.events import bus
+from app.library import versions
 from app.library.layout import library_abs
 from app.lyrics import archive, parse, translate
 from app.mixes import embedder
@@ -46,8 +47,37 @@ SYNCED_UPGRADE_MIN_MATCH = 0.65
 OFFSET_MIN_APPLY_MS = 450
 OFFSET_MAX_APPLY_MS = 30_000
 TIMING_DRIFT_IQR_MS = 1200
+TRUNCATED_MIN_DROPPED_LINES = 4
+TRUNCATED_MIN_DROPPED_RATIO = 0.25
 REFRESH = timedelta(days=180)
 _WORD_RE = re.compile(r"[\w']+", re.UNICODE)
+_INTENTIONAL_CUT_RE = re.compile(
+    r"\b(?:cut|short(?:\s+ver(?:sion)?)?|tv\s*size|tv\s*ver(?:sion)?|radio\s*edit|single\s*edit"
+    r"|edit|snippet|preview|intro|outro|interlude|skit|demo|teaser|excerpt|abridged|sped\s*up|tiktok)\b"
+    r"|(?:обрез\w*|коротк\w*|укороч\w*|интро|аутро|сниппет|отрывок|фрагмент|радио[\s-]*верси\w*)",
+    re.I,
+)
+
+
+def is_intentional_cut(title: str, version: str | None = None, label: str | None = None) -> bool:
+    """True when the track's title, version tag, or song-version label already marks it as a cut/short/edit."""
+    return any(bool(part and _INTENTIONAL_CUT_RE.search(part)) for part in (title, version, label))
+
+
+def _trim_where(start_n: int, end_n: int) -> str:
+    if start_n > 0 and end_n > 0:
+        return "начало и конец"
+    if start_n > 0:
+        return "начало"
+    return "конец"
+
+
+def _trim_phrase(start_n: int, end_n: int) -> str:
+    if start_n > 0 and end_n > 0:
+        return "обрезаны начало и конец"
+    if start_n > 0:
+        return "обрезано начало"
+    return "обрезан конец"
 
 
 def words_to_lines(words: list[embedder.VocalWord]) -> list[dict[str, object]]:
@@ -289,8 +319,29 @@ async def apply_vocal_result(
                 can_upgrade = bool(res.aligned_lines) and (res.forced_aligned or mratio >= SYNCED_UPGRADE_MIN_MATCH)
                 pct = round(mratio * 100)
 
+                # 3.0 Cut/shortened version -> trim lyrics to the sung slice and build word-level karaoke.
+                if res.trimmed and res.aligned_lines:
+                    where = _trim_where(res.trimmed_start_lines, res.trimmed_end_lines)
+                    diff_key = "lyrics_source" if lyr.kind == "word" else "lyrics_kind"
+                    diff_was = lyr.source if lyr.kind == "word" else lyr.kind
+                    diff_to = "aligned" if lyr.kind == "word" else "word"
+                    await _activate_aligned(
+                        s, track, lyr, res, mratio,
+                        diff={diff_key: [diff_was, diff_to]},
+                        reason=(
+                            f"Обнаружена обрезанная версия ({where}): оставлено {res.kept_lines} из "
+                            f"{res.total_lines} строк и синхронизировано по словам (совпадение {pct}%)"
+                        ),
+                        extra_details={
+                            "trimmed": True,
+                            "kept_lines": res.kept_lines,
+                            "total_lines": res.total_lines,
+                            "trimmed_start_lines": res.trimmed_start_lines,
+                            "trimmed_end_lines": res.trimmed_end_lines,
+                        },
+                    )
                 # 3a. Plain text (no timings) -> word-level karaoke (`aligned`).
-                if lyr.kind == "plain" and res.aligned_lines:
+                elif lyr.kind == "plain" and res.aligned_lines:
                     await _activate_aligned(
                         s, track, lyr, res, mratio,
                         diff={"lyrics_kind": ["plain", "word"]},
@@ -406,6 +457,43 @@ async def apply_vocal_result(
                 sure=False,
                 why=f"В вокальной дорожке обнаружена цензура: {places}",
             )
+
+    # 5. Significant cut on a track NOT labeled as a cut/edit/short version -> offer `truncated_audio` in Tidy.
+    dropped_lines = max(0, res.total_lines - res.kept_lines)
+    if (
+        res.trimmed
+        and res.total_lines >= 6
+        and dropped_lines >= TRUNCATED_MIN_DROPPED_LINES
+        and (dropped_lines / res.total_lines) >= TRUNCATED_MIN_DROPPED_RATIO
+    ):
+        song_label = await versions.label_of(s, track.id)
+        if not is_intentional_cut(track.title, track.version, song_label):
+            busy_trunc = await with_open_proposal(s, "truncated_audio", {track.id})
+            if ("track", track.id) not in busy_trunc:
+                albums = await albums_of(s, [track])
+                phrase = _trim_phrase(res.trimmed_start_lines, res.trimmed_end_lines)
+                await kinds.offer(
+                    s,
+                    kind="truncated_audio",
+                    subject_type="track",
+                    subject_id=track.id,
+                    was={"file_uid": file.uid},
+                    to={"action": "replace"},
+                    show={
+                        **track_show(track, albums),
+                        "file_uid": file.uid,
+                        "kept_lines": res.kept_lines,
+                        "total_lines": res.total_lines,
+                        "trimmed_start_lines": res.trimmed_start_lines,
+                        "trimmed_end_lines": res.trimmed_end_lines,
+                    },
+                    by="rule",
+                    sure=False,
+                    why=(
+                        f"В аудио звучит только часть текста ({res.kept_lines} из {res.total_lines} строк — "
+                        f"{phrase}). Если это не укороченная версия, можно найти полный файл"
+                    ),
+                )
 
     if tags_dirty:
         await s.flush()

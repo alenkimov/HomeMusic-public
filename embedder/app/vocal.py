@@ -1,7 +1,7 @@
 """GPU vocal intelligence inside `embedder`:
 1. Vocal stem separation via `BS-RoFormer` (`roformer-model-bs-roformer-vocals-revive-v3e-by-unwa`, batched fp16).
 2. Word-level speech recognition via `faster-whisper` (`CTranslate2` `large-v3-turbo`, `BatchedInferencePipeline` + VAD).
-3. Phoneme-level forced alignment via Meta `MMS_FA` (`torchaudio.pipelines.MMS_FA`, 1100+ languages, ±20–50 ms karaoke).
+3. Cut/shortened version detection + phoneme-level forced alignment via Meta `MMS_FA` (`torchaudio.pipelines.MMS_FA`).
 4. Audio censorship detection on the isolated vocal stem (muted/silenced words and ~1 kHz bleep tones).
 
 Respects the same GPU VRAM guard (`pick_device` / `nvidia-smi`) and unloads models on idle. When `EMBEDDER_MODEL=fake`,
@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import difflib
 import gc
 import importlib
 import json
@@ -28,6 +27,18 @@ import numpy as np
 from .audio import AudioError, _run
 from .config import Settings
 from .models import GpuBusy, _drop_page_cache, ensure_gpu_idle, gpu_status, own_gpu_mb, pick_device
+from .vocal_align import (
+    WHISPER_SR,
+    AlignmentOut,
+    CensorHit,
+    TrimSpan,
+    WordStamp,
+    _tokenize_line,
+    align_lyrics,
+    detect_censor_hits,
+    detect_trimmed_slice,
+    whisper_match_ratio,
+)
 from .vocal_models import (
     ROFORMER_MODEL,
     ROFORMER_SR,
@@ -37,18 +48,30 @@ from .vocal_models import (
     separate_vocals_roformer,
 )
 
+__all__ = [
+    "AlignmentOut",
+    "CensorHit",
+    "TrimSpan",
+    "VocalEngine",
+    "VocalResult",
+    "WordStamp",
+    "align_lyrics",
+    "analyze_bytes",
+    "decode_stereo",
+    "detect_censor_hits",
+    "detect_trimmed_slice",
+    "whisper_match_ratio",
+]
+
 log = logging.getLogger("embedder.vocal")
 
 DEMUCS_SR = ROFORMER_SR
-WHISPER_SR = 16000
 WHISPER_BATCH_CUDA = 16
 MAX_VOCAL_SECONDS = 600.0  # cap at 10 minutes per track
 WHISPER_MODEL = "turbo"  # faster-whisper large-v3-turbo (CTranslate2)
 VOCAL_RATIO_INSTRUMENTAL = 0.04
 UTIL_CHECK_INTERVAL_S = 15.0
 
-_WORD_RE = re.compile(r"[\w']+", re.UNICODE)
-_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 _HALLUCINATION_RE = re.compile(
     r"(?:субтитр\w*\s+(?:с?делал|создавал|подготовил|добавил)\w*|редактор\s+субтитр\w*|dimatorzok"
     r"|продолжение\s+следует|подписывайтесь\s+на\s+(?:мой\s+)?канал|спасибо\s+за\s+просмотр"
@@ -59,32 +82,6 @@ _HALLUCINATION_RE = re.compile(
 
 
 @dataclass(frozen=True)
-class WordStamp:
-    w: str
-    start_ms: int
-    end_ms: int
-
-
-@dataclass(frozen=True)
-class CensorHit:
-    at_ms: int
-    end_ms: int
-    word: str
-    kind: str  # "mute" | "bleep"
-    confidence: float
-
-
-@dataclass(frozen=True)
-class AlignmentOut:
-    match_ratio: float | None
-    suggested_offset_ms: int | None
-    aligned_lines: list[dict[str, object]]
-    censor_hits: list[CensorHit]
-    offset_iqr_ms: int | None = None
-    forced_aligned: bool = False
-
-
-@dataclass(frozen=True)
 class VocalResult:
     vocal_ratio: float
     language: str | None
@@ -92,25 +89,8 @@ class VocalResult:
     alignment: AlignmentOut
 
 
-def _norm_word(word: str) -> str:
-    return word.casefold().replace("ё", "е").strip("'")
-
-
-def _tokenize_line(line: str) -> list[str]:
-    return [m.group(0) for m in _WORD_RE.finditer(line)]
-
-
-def _display_tokens(line: str) -> list[tuple[str, str]]:
-    """Return `(display_slice, raw_word)` per word so concatenating `display_slice` reproduces `line` verbatim."""
-    matches = list(_WORD_RE.finditer(line))
-    return [
-        (line[0 if i == 0 else m.start() : len(line) if i == len(matches) - 1 else matches[i + 1].start()], m.group(0))
-        for i, m in enumerate(matches)
-    ]
-
-
 async def decode_stereo(path: Path, *, sr: int = DEMUCS_SR, max_s: float = MAX_VOCAL_SECONDS) -> np.ndarray:
-    """Decode up to `max_s` seconds as `(2, samples)` float32 stereo for HDEMUCS."""
+    """Decode up to `max_s` seconds as `(2, samples)` float32 stereo for BS-RoFormer."""
     code, out, err = await _run(
         "ffmpeg", "-nostdin", "-v", "error", "-t", f"{max_s:.2f}", "-i", str(path),
         "-vn", "-ac", "2", "-ar", str(sr), "-f", "f32le", "-",
@@ -140,216 +120,6 @@ def _compute_vocal_ratio(mix_mono: np.ndarray, vocal_mono: np.ndarray) -> float:
     if mix_rms < 1e-6:
         return 0.0
     return round(min(1.0, voc_rms / mix_rms), 4)
-
-
-def _detect_bleep(segment: np.ndarray, sr: int) -> bool:
-    """True when a short vocal window is dominated by a narrowband ~700..1600 Hz censor bleep tone."""
-    if len(segment) < 256:
-        return False
-    rms = float(np.sqrt(np.mean(segment.astype(np.float64) ** 2)))
-    if rms < 0.015:
-        return False
-    win = segment * np.hanning(len(segment))
-    power = np.abs(np.fft.rfft(win)) ** 2
-    total = float(power.sum())
-    if total <= 1e-9:
-        return False
-    freqs = np.fft.rfftfreq(len(win), d=1.0 / sr)
-    peak_idx = int(np.argmax(power))
-    peak_freq = float(freqs[peak_idx])
-    if not (700.0 <= peak_freq <= 1650.0):
-        return False
-    band = (freqs >= peak_freq - 60.0) & (freqs <= peak_freq + 60.0)
-    return float(power[band].sum()) / total >= 0.65
-
-
-def detect_censor_hits(
-    vocal_mono: np.ndarray,
-    sr: int,
-    aligned_lines: list[dict[str, object]],
-    watch_words: set[str],
-) -> list[CensorHit]:
-    """Inspect vocal stem energy and spectrum at expected timestamps of watched (profane) words."""
-    if len(vocal_mono) < sr or not aligned_lines or not watch_words:
-        return []
-    hits: list[CensorHit] = []
-    n_samples = len(vocal_mono)
-    for line in aligned_lines:
-        words = line.get("words")
-        if not isinstance(words, list):
-            continue
-        for entry in words:
-            if not isinstance(entry, dict):
-                continue
-            raw_text = str(entry.get("text") or entry.get("w") or "")
-            m_word = _WORD_RE.search(raw_text)
-            w = m_word.group(0) if m_word else raw_text.strip()
-            if _norm_word(w) not in watch_words:
-                continue
-            start_ms = int(entry.get("t") or 0)
-            end_ms = int(entry.get("end") or start_ms + 300)
-            if end_ms <= start_ms:
-                end_ms = start_ms + 250
-            s0 = max(0, int(start_ms * sr / 1000))
-            s1 = min(n_samples, int(end_ms * sr / 1000))
-            if s1 - s0 < int(0.08 * sr):
-                continue
-            seg = vocal_mono[s0:s1]
-            # Context window: 2.0s before and after, excluding the word itself.
-            c0 = max(0, s0 - 2 * sr)
-            c1 = min(n_samples, s1 + 2 * sr)
-            ctx_parts = [p for p in (vocal_mono[c0:s0], vocal_mono[s1:c1]) if len(p) > 0]
-            if not ctx_parts:
-                continue
-            ctx = np.concatenate(ctx_parts)
-            ctx_rms = float(np.sqrt(np.mean(ctx.astype(np.float64) ** 2)))
-            seg_rms = float(np.sqrt(np.mean(seg.astype(np.float64) ** 2)))
-            if _detect_bleep(seg, sr):
-                hits.append(CensorHit(at_ms=start_ms, end_ms=end_ms, word=w, kind="bleep", confidence=0.9))
-            elif ctx_rms >= 0.015 and seg_rms < ctx_rms * 0.18:
-                conf = round(max(0.5, min(0.98, 1.0 - seg_rms / max(ctx_rms * 0.25, 1e-6))), 2)
-                hits.append(CensorHit(at_ms=start_ms, end_ms=end_ms, word=w, kind="mute", confidence=conf))
-    return hits
-
-
-def _ngrams(text: str, n: int) -> set[str]:
-    if len(text) < n:
-        return {text} if text else set()
-    return {text[i : i + n] for i in range(len(text) - n + 1)}
-
-
-def whisper_match_ratio(lyrics_lines: list[str], whisper_words: list[WordStamp]) -> float:
-    """Short-side n-gram containment between known `lyrics_lines` and Whisper words (CJK-aware & typo-tolerant)."""
-    if not lyrics_lines or not whisper_words:
-        return 0.0
-    l_raw = " ".join(lyrics_lines).casefold().replace("ё", "е")
-    w_raw = " ".join(w.w for w in whisper_words).casefold().replace("ё", "е")
-    l_letters = [c for c in l_raw if c.isalpha()]
-    w_letters = [c for c in w_raw if c.isalpha()]
-    l_cjk = (len(_CJK_RE.findall(l_raw)) / len(l_letters)) if l_letters else 0.0
-    w_cjk = (len(_CJK_RE.findall(w_raw)) / len(w_letters)) if w_letters else 0.0
-    if l_cjk >= 0.25 and w_cjk >= 0.25:
-        g_l = _ngrams("".join(re.findall(r"\w+", l_raw)), 2)
-        g_w = _ngrams("".join(re.findall(r"\w+", w_raw)), 2)
-    else:
-        g_l = _ngrams(" ".join(_WORD_RE.findall(l_raw)), 4)
-        g_w = _ngrams(" ".join(_WORD_RE.findall(w_raw)), 4)
-    denom = min(len(g_l), len(g_w))
-    if denom == 0:
-        return 0.0
-    return round(len(g_l & g_w) / denom, 4)
-
-
-def align_lyrics(
-    lyrics_lines: list[str],
-    whisper_words: list[WordStamp],
-    *,
-    existing_line_starts_ms: list[int] | None = None,
-    vocal_mono: np.ndarray | None = None,
-    sr: int = WHISPER_SR,
-    watch_words: set[str] | None = None,
-    forced_spans: list[tuple[int, int]] | None = None,
-) -> AlignmentOut:
-    """Align known `lyrics_lines` onto `whisper_words` (upgrading timestamps with phoneme-level `forced_spans` from
-    `MMS_FA` when available), returning match ratio, median timing offset, word-level lines, and censor-cut hits."""
-    if not lyrics_lines or not whisper_words:
-        return AlignmentOut(match_ratio=0.0 if lyrics_lines else None, suggested_offset_ms=None,
-                            aligned_lines=[], censor_hits=[])
-
-    # Flatten lyric tokens with (line_index, word_index_in_line, display_slice, norm_word).
-    lyric_tokens: list[tuple[int, int, str, str]] = []
-    for li, raw_line in enumerate(lyrics_lines):
-        for wi, (disp, tok) in enumerate(_display_tokens(raw_line)):
-            lyric_tokens.append((li, wi, disp, _norm_word(tok)))
-
-    if not lyric_tokens:
-        return AlignmentOut(match_ratio=None, suggested_offset_ms=None, aligned_lines=[], censor_hits=[])
-
-    w_norms = [_norm_word(w.w) for w in whisper_words]
-    l_norms = [t[3] for t in lyric_tokens]
-
-    matcher = difflib.SequenceMatcher(a=l_norms, b=w_norms, autojunk=False)
-    matched: dict[int, WordStamp] = {}
-    for block in matcher.get_matching_blocks():
-        for k in range(block.size):
-            matched[block.a + k] = whisper_words[block.b + k]
-
-    match_ratio = max(round(len(matched) / len(lyric_tokens), 4), whisper_match_ratio(lyrics_lines, whisper_words))
-
-    use_forced = forced_spans is not None and len(forced_spans) == len(lyric_tokens) and match_ratio >= 0.35
-    anchors = sorted(matched)
-    stamped: list[tuple[int, int]] = []
-    if use_forced and forced_spans is not None:
-        stamped = forced_spans
-    elif anchors:
-        for idx in range(len(lyric_tokens)):
-            if idx in matched:
-                stamped.append((matched[idx].start_ms, matched[idx].end_ms))
-                continue
-            prev_a = max((a for a in anchors if a < idx), default=None)
-            next_a = min((a for a in anchors if a > idx), default=None)
-            if prev_a is not None and next_a is not None:
-                frac = (idx - prev_a) / (next_a - prev_a)
-                t0 = matched[prev_a].end_ms
-                t1 = max(t0 + 100, matched[next_a].start_ms)
-                start = round(t0 + frac * (t1 - t0))
-                step = max(120, round((t1 - t0) / max(1, next_a - prev_a)))
-                stamped.append((start, start + step))
-            elif next_a is not None:
-                gap = (next_a - idx) * 280
-                start = max(0, matched[next_a].start_ms - gap)
-                stamped.append((start, start + 260))
-            elif prev_a is not None:
-                gap = (idx - prev_a) * 280
-                start = matched[prev_a].end_ms + gap - 280
-                stamped.append((start, start + 260))
-            else:
-                stamped.append((0, 260))
-
-    aligned_lines: list[dict[str, object]] = []
-    offsets: list[int] = []
-    if stamped:
-        by_line: dict[int, list[dict[str, object]]] = {}
-        line_first_ms: dict[int, int] = {}
-        line_anchored: set[int] = set()
-        for idx, (li, _wi, tok, _norm) in enumerate(lyric_tokens):
-            start_ms, end_ms = stamped[idx]
-            by_line.setdefault(li, []).append({"t": start_ms, "end": max(start_ms + 80, end_ms), "text": tok})
-            line_first_ms.setdefault(li, start_ms)
-            if use_forced or idx in matched:
-                line_anchored.add(li)
-        for li, raw_line in enumerate(lyrics_lines):
-            words_list = by_line.get(li)
-            if not words_list:
-                continue
-            line_start = line_first_ms[li]
-            aligned_lines.append({"t": line_start, "text": raw_line, "words": words_list})
-            if existing_line_starts_ms and li < len(existing_line_starts_ms) and li in line_anchored:
-                offsets.append(line_start - existing_line_starts_ms[li])
-
-    suggested_offset_ms: int | None = None
-    offset_iqr_ms: int | None = None
-    if len(offsets) >= 4:
-        arr = np.array(offsets, dtype=np.float64)
-        med = round(float(np.median(arr)))
-        q25, q75 = np.percentile(arr, [25, 75])
-        offset_iqr_ms = round(float(q75 - q25))
-        if abs(med) <= 60_000:
-            suggested_offset_ms = med
-
-    censor_hits = (
-        detect_censor_hits(vocal_mono, sr, aligned_lines, {_norm_word(w) for w in watch_words})
-        if vocal_mono is not None and watch_words and match_ratio >= 0.35
-        else []
-    )
-    return AlignmentOut(
-        match_ratio=match_ratio,
-        suggested_offset_ms=suggested_offset_ms,
-        aligned_lines=aligned_lines if match_ratio >= 0.35 else [],
-        censor_hits=censor_hits,
-        offset_iqr_ms=offset_iqr_ms,
-        forced_aligned=bool(use_forced and aligned_lines and match_ratio >= 0.35),
-    )
 
 
 class VocalEngine:
@@ -514,7 +284,7 @@ class VocalEngine:
         language: str | None = None,
         watch_words: list[str] | None = None,
     ) -> VocalResult:
-        """Full vocal analysis: Demucs -> faster-whisper -> lyrics alignment -> censor-cut check."""
+        """Full vocal analysis: BS-RoFormer -> faster-whisper -> trim/MMS_FA alignment -> censor-cut check."""
         if self.s.model == "fake":
             return await self._fake_analyze(
                 path, lyrics_lines=lyrics_lines, line_starts_ms=line_starts_ms,
@@ -547,18 +317,22 @@ class VocalEngine:
                 raise
             self._last_used = time.monotonic()
 
-            def run_gpu() -> tuple[float, np.ndarray, list[WordStamp], str | None, list[tuple[int, int]] | None]:
+            def run_gpu() -> tuple[float, np.ndarray, list[WordStamp], str | None, list[tuple[int, int]] | None, TrimSpan | None]:
                 roformer, chunk_size, asr, mms_bundle, device = self._ensure_loaded()
                 vocal_44k = separate_vocals_roformer(stereo, roformer, chunk_size, device)
                 mix_mono = stereo.mean(axis=0)
                 ratio = _compute_vocal_ratio(mix_mono, vocal_44k)
                 vocal_16k = _resample_linear(vocal_44k, DEMUCS_SR, WHISPER_SR)
                 if ratio < VOCAL_RATIO_INSTRUMENTAL:
-                    return ratio, vocal_16k, [], None, None
+                    return ratio, vocal_16k, [], None, None, None
                 words, lang = self._transcribe_sync(vocal_16k, asr, language)
+                trim: TrimSpan | None = None
                 forced_spans: list[tuple[int, int]] | None = None
-                if lyrics_lines and whisper_match_ratio(lyrics_lines, words) >= 0.35:
-                    forced_spans = force_align_mms(vocal_16k, lyrics_lines, mms_bundle, device)
+                if lyrics_lines:
+                    trim = detect_trimmed_slice(lyrics_lines, words, vocal_mono=vocal_16k, sr=WHISPER_SR)
+                    active_lines = lyrics_lines[trim.start_idx : trim.end_idx] if trim.trimmed else lyrics_lines
+                    if active_lines and whisper_match_ratio(active_lines, words) >= 0.35:
+                        forced_spans = force_align_mms(vocal_16k, active_lines, mms_bundle, device)
                 # Calibrate CTranslate2's cached allocator footprint once after its first real run.
                 if device == "cuda" and not self._ct2_calibrated and self._baseline_other_mb is not None:
                     st_now = gpu_status()
@@ -566,20 +340,31 @@ class VocalEngine:
                         est_ct2 = st_now.used_mb - self._baseline_other_mb - own_gpu_mb()
                         self._ct2_vram_mb = max(self._ct2_vram_mb, min(4500, max(0, est_ct2)))
                         self._ct2_calibrated = True
-                return ratio, vocal_16k, words, lang, forced_spans
+                return ratio, vocal_16k, words, lang, forced_spans, trim
 
-            ratio, vocal_16k, words, lang, forced_spans = await asyncio.to_thread(run_gpu)
+            ratio, vocal_16k, words, lang, forced_spans, trim = await asyncio.to_thread(run_gpu)
             self._last_used = time.monotonic()
 
+        active_lines = (
+            lyrics_lines[trim.start_idx : trim.end_idx]
+            if (lyrics_lines and trim is not None and trim.trimmed)
+            else (lyrics_lines or [])
+        )
+        active_starts = (
+            line_starts_ms[trim.start_idx : trim.end_idx]
+            if (line_starts_ms is not None and trim is not None and trim.trimmed)
+            else line_starts_ms
+        )
         alignment = await asyncio.to_thread(
             align_lyrics,
-            lyrics_lines or [],
+            active_lines,
             words,
-            existing_line_starts_ms=line_starts_ms,
+            existing_line_starts_ms=active_starts,
             vocal_mono=vocal_16k,
             sr=WHISPER_SR,
             watch_words=set(watch_words or []),
             forced_spans=forced_spans,
+            trim=trim,
         )
         return VocalResult(vocal_ratio=ratio, language=lang, words=words, alignment=alignment)
 

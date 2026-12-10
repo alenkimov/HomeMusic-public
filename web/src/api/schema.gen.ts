@@ -1829,6 +1829,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/history/{entity_type}/{entity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Entity History
+         * @description Unified history timeline for a track, album, or artist (including live file cards for tracks).
+         */
+        get: operations["entity_history_api_library_history__entity_type___entity_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/starred": {
         parameters: {
             query?: never;
@@ -2078,6 +2098,26 @@ export interface paths {
         };
         /** Track File */
         get: operations["track_file_api_quality_track__track_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/track/{track_id}/peaks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Track Peaks
+         * @description Loudness bars of the track's main file, so cards can draw a waveform with clickable markers.
+         */
+        get: operations["track_peaks_api_quality_track__track_id__peaks_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2565,6 +2605,26 @@ export interface paths {
          * @description Back to the picture Navidrome makes of the playlist's albums.
          */
         delete: operations["drop_cover_api_playlists__playlist_id__cover_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlist_id}/collage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Collage
+         * @description 2x2 collage built from catalog track covers for playlists without downloaded files in Navidrome.
+         */
+        get: operations["get_collage_api_playlists__playlist_id__collage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7152,6 +7212,11 @@ export interface components {
              * @default 0
              */
             censored_audio_open: number;
+            /**
+             * Truncated Audio Open
+             * @default 0
+             */
+            truncated_audio_open: number;
             /** Rate Per Hour */
             rate_per_hour: number | null;
             /** Eta Minutes */
@@ -7546,6 +7611,25 @@ export interface components {
              * @default 0
              */
             skipped: number;
+        };
+        /**
+         * CensorHitOut
+         * @description A censored word window detected on the isolated vocal stem.
+         */
+        CensorHitOut: {
+            /** At Ms */
+            at_ms: number;
+            /** End Ms */
+            end_ms: number;
+            /** Word */
+            word: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Confidence
+             * @default 0
+             */
+            confidence: number;
         };
         /** CheckIn */
         CheckIn: {
@@ -8177,6 +8261,49 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** EntityHistoryOut */
+        EntityHistoryOut: {
+            /**
+             * Entity Type
+             * @enum {string}
+             */
+            entity_type: "track" | "album" | "artist";
+            /** Entity Id */
+            entity_id: number;
+            /** Title */
+            title: string;
+            /** Subtitle */
+            subtitle: string | null;
+            /** Cover Url */
+            cover_url: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["TrackFileOut"][];
+            /**
+             * Trash Days
+             * @default 30
+             */
+            trash_days: number;
+            /**
+             * Events
+             * @default []
+             */
+            events: components["schemas"]["HistoryEventOut"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Before Id */
+            next_before_id: number | null;
+        };
         /** EvidenceEditionOut */
         EvidenceEditionOut: {
             /** Id */
@@ -8749,6 +8876,67 @@ export interface components {
              * @default 0
              */
             ms: number;
+        };
+        /** HistoryEventOut */
+        HistoryEventOut: {
+            /** Id */
+            id: number;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Category */
+            category: string;
+            /** Kind */
+            kind: string;
+            /** Actor Kind */
+            actor_kind: string;
+            /** Actor Name */
+            actor_name: string | null;
+            /**
+             * Actor Is Me
+             * @default false
+             */
+            actor_is_me: boolean;
+            /** Via */
+            via: string | null;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Diff
+             * @default {}
+             */
+            diff: {
+                [key: string]: unknown;
+            };
+            /**
+             * Meta
+             * @default {}
+             */
+            meta: {
+                [key: string]: unknown;
+            };
+            /** Ref Type */
+            ref_type: string | null;
+            /** Ref Id */
+            ref_id: number | null;
+            /** Merged From Id */
+            merged_from_id: number | null;
+            /** File Id */
+            file_id: number | null;
+            /** Download Id */
+            download_id: number | null;
+            /**
+             * Can Restore
+             * @default false
+             */
+            can_restore: boolean;
+            /**
+             * Can Revert Proposal
+             * @default false
+             */
+            can_revert_proposal: boolean;
         };
         /**
          * HistoryItemOut
@@ -14323,7 +14511,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "title" | "cyrillic" | "version" | "double" | "listen" | "artist" | "twin" | "profile" | "vtail" | "lyrics" | "uncensor" | "import_match" | "album_edition" | "wrong_file" | "wrong_lyrics" | "censored_audio";
+            kind: "title" | "cyrillic" | "version" | "double" | "listen" | "artist" | "twin" | "profile" | "vtail" | "lyrics" | "uncensor" | "import_match" | "album_edition" | "wrong_file" | "wrong_lyrics" | "censored_audio" | "truncated_audio";
             /**
              * Section
              * @enum {string}
@@ -14515,6 +14703,18 @@ export interface components {
             drop_at: number[] | null;
             /** Fix At */
             fix_at: number[] | null;
+            /** File Uid */
+            file_uid: string | null;
+            /** Hits */
+            hits: components["schemas"]["CensorHitOut"][] | null;
+            /** Kept Lines */
+            kept_lines: number | null;
+            /** Total Lines */
+            total_lines: number | null;
+            /** Trimmed Start Lines */
+            trimmed_start_lines: number | null;
+            /** Trimmed End Lines */
+            trimmed_end_lines: number | null;
         };
         /** TidyTrustIn */
         TidyTrustIn: {
@@ -14879,6 +15079,16 @@ export interface components {
             genre?: string | null;
             /** Explicit */
             explicit?: boolean | null;
+        };
+        /**
+         * TrackPeaksOut
+         * @description Loudness bars along the track's main file, and its length in seconds.
+         */
+        TrackPeaksOut: {
+            /** Peaks */
+            peaks: number[];
+            /** Length */
+            length: number | null;
         };
         /**
          * TrackSourceOut
@@ -19268,6 +19478,43 @@ export interface operations {
             };
         };
     };
+    entity_history_api_library_history__entity_type___entity_id__get: {
+        parameters: {
+            query?: {
+                category?: string | null;
+                actor?: string | null;
+                limit?: number;
+                before_id?: number | null;
+            };
+            header?: never;
+            path: {
+                entity_type: "track" | "album" | "artist";
+                entity_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntityHistoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     starred_api_starred_get: {
         parameters: {
             query?: never;
@@ -19645,6 +19892,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FindFileTrackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    track_peaks_api_quality_track__track_id__peaks_get: {
+        parameters: {
+            query?: {
+                file_uid?: string | null;
+            };
+            header?: never;
+            path: {
+                track_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackPeaksOut"];
                 };
             };
             /** @description Validation Error */
@@ -20635,6 +20915,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PlaylistOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_collage_api_playlists__playlist_id__collage_get: {
+        parameters: {
+            query?: {
+                size?: number;
+            };
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

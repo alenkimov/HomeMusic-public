@@ -24,6 +24,7 @@ export const KIND_TITLE: Record<TidyProposalOut['kind'], string> = {
   wrong_file: 'Не та запись',
   wrong_lyrics: 'Текст не совпадает с аудио',
   censored_audio: 'Цензура в аудио',
+  truncated_audio: 'Обрезанный файл',
 };
 
 /** Who says so: a rule, the AI, the AI unsure (in yellow — a person decides). */

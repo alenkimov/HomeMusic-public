@@ -88,11 +88,12 @@ async def snapshot(s: AsyncSession) -> AudioIntelStatusOut:
 
     proposal_counts = dict((await s.execute(
         select(TidyProposal.kind, func.count(TidyProposal.id))
-        .where(kinds.visible_open(), TidyProposal.kind.in_(("wrong_lyrics", "censored_audio")))
+        .where(kinds.visible_open(), TidyProposal.kind.in_(("wrong_lyrics", "censored_audio", "truncated_audio")))
         .group_by(TidyProposal.kind)
     )).all())
     wrong_lyrics_open = int(proposal_counts.get("wrong_lyrics", 0))
     censored_audio_open = int(proposal_counts.get("censored_audio", 0))
+    truncated_audio_open = int(proposal_counts.get("truncated_audio", 0))
 
     # Measure recent processing pace over the last 60 minutes.
     window_start = now - timedelta(minutes=60)
@@ -168,6 +169,7 @@ async def snapshot(s: AsyncSession) -> AudioIntelStatusOut:
         instrumental_count=instrumental_count,
         wrong_lyrics_open=wrong_lyrics_open,
         censored_audio_open=censored_audio_open,
+        truncated_audio_open=truncated_audio_open,
         rate_per_hour=rate_per_hour,
         eta_minutes=eta_minutes,
         last_at=last_at,

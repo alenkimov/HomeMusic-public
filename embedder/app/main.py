@@ -179,6 +179,11 @@ class VocalAnalyzeOut(BaseModel):
     suggested_offset_ms: int | None = None
     offset_iqr_ms: int | None = None
     forced_aligned: bool = False
+    trimmed: bool = False
+    total_lines: int = 0
+    kept_lines: int = 0
+    trimmed_start_lines: int = 0
+    trimmed_end_lines: int = 0
     aligned_lines: list[dict[str, object]]
     censor_hits: list[CensorHitOut]
 
@@ -192,6 +197,11 @@ def _vocal_out(res) -> VocalAnalyzeOut:
         suggested_offset_ms=res.alignment.suggested_offset_ms,
         offset_iqr_ms=res.alignment.offset_iqr_ms,
         forced_aligned=res.alignment.forced_aligned,
+        trimmed=res.alignment.trimmed,
+        total_lines=res.alignment.total_lines,
+        kept_lines=res.alignment.kept_lines,
+        trimmed_start_lines=res.alignment.trimmed_start_lines,
+        trimmed_end_lines=res.alignment.trimmed_end_lines,
         aligned_lines=res.alignment.aligned_lines,
         censor_hits=[
             CensorHitOut(at_ms=h.at_ms, end_ms=h.end_ms, word=h.word, kind=h.kind, confidence=h.confidence)

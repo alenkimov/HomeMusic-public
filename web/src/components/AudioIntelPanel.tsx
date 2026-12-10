@@ -181,7 +181,7 @@ export function AudioIntelPanel({ onPick }: { onPick: (tab: TidyTab, fix: string
             />
           </div>
 
-          {(d.aligned_count > 0 || d.whisper_count > 0 || d.instrumental_count > 0 || d.wrong_lyrics_open > 0 || d.censored_audio_open > 0) && (
+          {(d.aligned_count > 0 || d.whisper_count > 0 || d.instrumental_count > 0 || d.wrong_lyrics_open > 0 || d.censored_audio_open > 0 || d.truncated_audio_open > 0) && (
             <div className="flex flex-wrap gap-1.5 text-xs">
               {d.aligned_count > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-fg/8 px-2.5 py-1 text-fg/90">
@@ -215,6 +215,15 @@ export function AudioIntelPanel({ onPick }: { onPick: (tab: TidyTab, fix: string
                   className="inline-flex items-center gap-1 rounded-full bg-danger/15 px-2.5 py-1 font-medium text-danger transition hover:bg-danger/25"
                 >
                   Цензура в аудио <span className="tabular-nums">{num(d.censored_audio_open)}</span>
+                </button>
+              )}
+              {d.truncated_audio_open > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onPick('tracks', 'truncated_audio')}
+                  className="inline-flex items-center gap-1 rounded-full bg-warn/15 px-2.5 py-1 font-medium text-warn transition hover:bg-warn/25"
+                >
+                  Обрезанный файл <span className="tabular-nums">{num(d.truncated_audio_open)}</span>
                 </button>
               )}
             </div>

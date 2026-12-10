@@ -71,6 +71,7 @@ class AudioIntelStatusOut(Schema):
     instrumental_count: int = 0
     wrong_lyrics_open: int = 0
     censored_audio_open: int = 0
+    truncated_audio_open: int = 0
     rate_per_hour: float | None = None
     eta_minutes: int | None = None
     last_at: datetime | None = None
@@ -277,9 +278,13 @@ class TidyShowOut(Schema):
     evidence: list[LineEvidenceOut] | None = None
     drop_at: list[int] | None = None
     fix_at: list[int] | None = None
-    # censored_audio: main file uid and detected vocal censorship windows
+    # censored_audio / truncated_audio: main file uid, detected vocal censorship windows, and trimmed line counts
     file_uid: str | None = None
     hits: list[CensorHitOut] | None = None
+    kept_lines: int | None = None
+    total_lines: int | None = None
+    trimmed_start_lines: int | None = None
+    trimmed_end_lines: int | None = None
 
 
 class TidyProposalOut(Schema):

@@ -47,6 +47,9 @@ from app.tidy.kind_files import (
     censored_audio_apply,
     censored_audio_now,
     censored_audio_revert,
+    truncated_audio_apply,
+    truncated_audio_now,
+    truncated_audio_revert,
     wrong_file_apply,
     wrong_file_now,
     wrong_file_revert,
@@ -126,6 +129,7 @@ KINDS: dict[str, Kind] = {
     "import_match": Kind("imports", import_now, import_apply, import_revert),  # a transfer's probable match
     "wrong_file": Kind("files", wrong_file_now, wrong_file_apply, wrong_file_revert),  # audio mismatches catalog preview
     "censored_audio": Kind("files", censored_audio_now, censored_audio_apply, censored_audio_revert),  # vocal censor cuts
+    "truncated_audio": Kind("files", truncated_audio_now, truncated_audio_apply, truncated_audio_revert),  # cut/partial audio
     "wrong_lyrics": Kind("lyrics", wrong_lyrics_now, wrong_lyrics_apply, wrong_lyrics_revert),  # lyrics disagree with vocals
 }
 

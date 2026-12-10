@@ -44,6 +44,7 @@ FIXES: dict[str, tuple[str, str]] = {  # kind -> (fix, its title)
     "wrong_lyrics": ("wrong_lyrics", "Не тот текст"),
     "wrong_file": ("wrong_file", "Не та запись"),
     "censored_audio": ("censored_audio", "Цензура в аудио"),
+    "truncated_audio": ("truncated_audio", "Обрезанный файл"),
 }
 
 

@@ -84,6 +84,21 @@ async def censored_audio_revert(s: AsyncSession, user: User, p: TidyProposal, af
         row.censor_hits_json = undo["prev_hits"]
 
 
+async def truncated_audio_now(s: AsyncSession, p: TidyProposal) -> dict[str, object] | None:
+    """Open while the track still plays the same `file_uid` that appears truncated against its lyrics."""
+    return await wrong_file_now(s, p)
+
+
+async def truncated_audio_apply(s: AsyncSession, user: User, p: TidyProposal, after: After,
+                                skip: frozenset[str]) -> dict[str, object]:
+    """Listener confirmed this shortened recording is intentional: keep as-is (proposal key prevents re-asking)."""
+    return {"file_uid": str((p.was_json or {}).get("file_uid") or "")}
+
+
+async def truncated_audio_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
+    return None
+
+
 async def wrong_lyrics_now(s: AsyncSession, p: TidyProposal) -> dict[str, object] | None:
     """Open while the track still holds the same lyrics that disagreed with the vocal track."""
     row = await s.get(Lyrics, p.subject_id)

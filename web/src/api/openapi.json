@@ -5250,6 +5250,123 @@
     }
    }
   },
+  "/api/library/history/{entity_type}/{entity_id}": {
+   "get": {
+    "tags": [
+     "history"
+    ],
+    "summary": "Entity History",
+    "description": "Unified history timeline for a track, album, or artist (including live file cards for tracks).",
+    "operationId": "entity_history_api_library_history__entity_type___entity_id__get",
+    "parameters": [
+     {
+      "name": "entity_type",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "enum": [
+        "track",
+        "album",
+        "artist"
+       ],
+       "type": "string",
+       "title": "Entity Type"
+      }
+     },
+     {
+      "name": "entity_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Entity Id"
+      }
+     },
+     {
+      "name": "category",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Category"
+      }
+     },
+     {
+      "name": "actor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Actor"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 80,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "before_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EntityHistoryOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/starred": {
    "get": {
     "tags": [
@@ -5795,6 +5912,65 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/FindFileTrackOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/quality/track/{track_id}/peaks": {
+   "get": {
+    "tags": [
+     "file picker"
+    ],
+    "summary": "Track Peaks",
+    "description": "Loudness bars of the track's main file, so cards can draw a waveform with clickable markers.",
+    "operationId": "track_peaks_api_quality_track__track_id__peaks_get",
+    "parameters": [
+     {
+      "name": "track_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Track Id"
+      }
+     },
+     {
+      "name": "file_uid",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "File Uid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TrackPeaksOut"
         }
        }
       }
@@ -7247,6 +7423,52 @@
       "schema": {
        "type": "string",
        "title": "Playlist Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playlists/{playlist_id}/collage": {
+   "get": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Get Collage",
+    "description": "2x2 collage built from catalog track covers for playlists without downloaded files in Navidrome.",
+    "operationId": "get_collage_api_playlists__playlist_id__collage_get",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 300,
+       "title": "Size"
       }
      }
     ],
@@ -19737,6 +19959,11 @@
       "title": "Censored Audio Open",
       "default": 0
      },
+     "truncated_audio_open": {
+      "type": "integer",
+      "title": "Truncated Audio Open",
+      "default": 0
+     },
      "rate_per_hour": {
       "anyOf": [
        {
@@ -19788,6 +20015,7 @@
      "instrumental_count",
      "wrong_lyrics_open",
      "censored_audio_open",
+     "truncated_audio_open",
      "rate_per_hour",
      "eta_minutes",
      "last_at"
@@ -20891,6 +21119,41 @@
      "skipped"
     ],
     "title": "CatalogPlaylistOut"
+   },
+   "CensorHitOut": {
+    "properties": {
+     "at_ms": {
+      "type": "integer",
+      "title": "At Ms"
+     },
+     "end_ms": {
+      "type": "integer",
+      "title": "End Ms"
+     },
+     "word": {
+      "type": "string",
+      "title": "Word"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "confidence": {
+      "type": "number",
+      "title": "Confidence",
+      "default": 0.0
+     }
+    },
+    "type": "object",
+    "required": [
+     "at_ms",
+     "end_ms",
+     "word",
+     "kind",
+     "confidence"
+    ],
+    "title": "CensorHitOut",
+    "description": "A censored word window detected on the isolated vocal stem."
    },
    "CheckIn": {
     "properties": {
@@ -22748,6 +23011,106 @@
     ],
     "title": "EmailRegisterIn"
    },
+   "EntityHistoryOut": {
+    "properties": {
+     "entity_type": {
+      "type": "string",
+      "enum": [
+       "track",
+       "album",
+       "artist"
+      ],
+      "title": "Entity Type"
+     },
+     "entity_id": {
+      "type": "integer",
+      "title": "Entity Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "subtitle": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subtitle"
+     },
+     "cover_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover Url"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "files": {
+      "items": {
+       "$ref": "#/components/schemas/TrackFileOut"
+      },
+      "type": "array",
+      "title": "Files",
+      "default": []
+     },
+     "trash_days": {
+      "type": "integer",
+      "title": "Trash Days",
+      "default": 30
+     },
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/HistoryEventOut"
+      },
+      "type": "array",
+      "title": "Events",
+      "default": []
+     },
+     "has_more": {
+      "type": "boolean",
+      "title": "Has More",
+      "default": false
+     },
+     "next_before_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Before Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "entity_type",
+     "entity_id",
+     "title",
+     "subtitle",
+     "cover_url",
+     "created_at",
+     "files",
+     "trash_days",
+     "events",
+     "has_more",
+     "next_before_id"
+    ],
+    "title": "EntityHistoryOut"
+   },
    "EvidenceEditionOut": {
     "properties": {
      "id": {
@@ -24513,6 +24876,168 @@
      "ms"
     ],
     "title": "HistoryDayOut"
+   },
+   "HistoryEventOut": {
+    "properties": {
+     "id": {
+      "type": "integer",
+      "title": "Id"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     },
+     "category": {
+      "type": "string",
+      "title": "Category"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "actor_kind": {
+      "type": "string",
+      "title": "Actor Kind"
+     },
+     "actor_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Actor Name"
+     },
+     "actor_is_me": {
+      "type": "boolean",
+      "title": "Actor Is Me",
+      "default": false
+     },
+     "via": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Via"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     },
+     "diff": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Diff",
+      "default": {}
+     },
+     "meta": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Meta",
+      "default": {}
+     },
+     "ref_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref Type"
+     },
+     "ref_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ref Id"
+     },
+     "merged_from_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Merged From Id"
+     },
+     "file_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Id"
+     },
+     "download_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Download Id"
+     },
+     "can_restore": {
+      "type": "boolean",
+      "title": "Can Restore",
+      "default": false
+     },
+     "can_revert_proposal": {
+      "type": "boolean",
+      "title": "Can Revert Proposal",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "at",
+     "category",
+     "kind",
+     "actor_kind",
+     "actor_name",
+     "actor_is_me",
+     "via",
+     "reason",
+     "diff",
+     "meta",
+     "ref_type",
+     "ref_id",
+     "merged_from_id",
+     "file_id",
+     "download_id",
+     "can_restore",
+     "can_revert_proposal"
+    ],
+    "title": "HistoryEventOut"
    },
    "HistoryItemOut": {
     "properties": {
@@ -41479,7 +42004,8 @@
        "album_edition",
        "wrong_file",
        "wrong_lyrics",
-       "censored_audio"
+       "censored_audio",
+       "truncated_audio"
       ],
       "title": "Kind"
      },
@@ -42241,6 +42767,75 @@
        }
       ],
       "title": "Fix At"
+     },
+     "file_uid": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Uid"
+     },
+     "hits": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/CensorHitOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hits"
+     },
+     "kept_lines": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kept Lines"
+     },
+     "total_lines": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total Lines"
+     },
+     "trimmed_start_lines": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Trimmed Start Lines"
+     },
+     "trimmed_end_lines": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Trimmed End Lines"
      }
     },
     "type": "object",
@@ -42288,7 +42883,13 @@
      "coverage",
      "evidence",
      "drop_at",
-     "fix_at"
+     "fix_at",
+     "file_uid",
+     "hits",
+     "kept_lines",
+     "total_lines",
+     "trimmed_start_lines",
+     "trimmed_end_lines"
     ],
     "title": "TidyShowOut",
     "description": "What a page draws of a proposal's subject; which of the fields there are depends on the kind. Kept as\n`show_json` by the scan and completed as it is listed (`_out`); keys only the scan reads are not sent."
@@ -43449,6 +44050,35 @@
     },
     "type": "object",
     "title": "TrackPatchIn"
+   },
+   "TrackPeaksOut": {
+    "properties": {
+     "peaks": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Peaks"
+     },
+     "length": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Length"
+     }
+    },
+    "type": "object",
+    "required": [
+     "peaks",
+     "length"
+    ],
+    "title": "TrackPeaksOut",
+    "description": "Loudness bars along the track's main file, and its length in seconds."
    },
    "TrackSourceOut": {
     "properties": {

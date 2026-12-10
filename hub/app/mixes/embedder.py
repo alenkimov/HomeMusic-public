@@ -153,6 +153,11 @@ class VocalAnalysis(BaseModel):
     suggested_offset_ms: int | None = None
     offset_iqr_ms: int | None = None
     forced_aligned: bool = False
+    trimmed: bool = False
+    total_lines: int = 0
+    kept_lines: int = 0
+    trimmed_start_lines: int = 0
+    trimmed_end_lines: int = 0
     aligned_lines: list[dict[str, object]] = []
     censor_hits: list[VocalCensorHit] = []
 
