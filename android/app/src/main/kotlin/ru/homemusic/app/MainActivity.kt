@@ -54,6 +54,9 @@ class MainActivity : AppCompatActivity() {
     private var pageReady = false
     private var askedNotifPerm = false
     private var pendingRoute: String? = null
+    @Volatile
+    var safeTopDp: Int = 0
+        private set
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val fileChooserLauncher = registerForActivityResult(
@@ -77,7 +80,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = Color.parseColor("#0B0B0B")
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
         window.navigationBarColor = Color.parseColor("#0B0B0B")
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.isAppearanceLightStatusBars = false
@@ -100,12 +105,21 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime(),
+            val topBars = insets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout(),
             )
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val bottomBars = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.ime(),
+            )
+            // Keep top padding 0 so page/hero gradients bleed edge-to-edge behind the transparent status bar
+            // just like iOS, while passing the exact status bar height via `--hm-safe-top`.
+            v.setPadding(bottomBars.left, 0, bottomBars.right, bottomBars.bottom)
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val nextTop = (topBars.top / density + 0.5f).toInt()
+            if (nextTop != safeTopDp) {
+                safeTopDp = nextTop
+                if (pageReady) injectSafeArea()
+            }
             insets
         }
 
@@ -165,6 +179,7 @@ class MainActivity : AppCompatActivity() {
                 CookieManager.getInstance().flush()
                 if (offlineView.visibility != View.VISIBLE) {
                     pageReady = true
+                    injectSafeArea()
                     pendingRoute?.let { route ->
                         pendingRoute = null
                         dispatchToJs("openRoute", route)
@@ -297,6 +312,14 @@ class MainActivity : AppCompatActivity() {
         return null
     }
 
+    private fun injectSafeArea() {
+        val px = safeTopDp
+        webView.evaluateJavascript(
+            "document.documentElement.style.setProperty('--hm-safe-top', '${px}px');",
+            null,
+        )
+    }
+
     private fun dispatchToJs(action: String, arg: String?) {
         val jsAction = JSONObject.quote(action)
         val jsArg = if (arg != null) JSONObject.quote(arg) else "undefined"
@@ -404,6 +427,9 @@ class HomeMusicBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun getVersionName(): String = BuildConfig.VERSION_NAME
+
+    @JavascriptInterface
+    fun getSafeTop(): Int = activity.safeTopDp
 
     @JavascriptInterface
     fun setMetadata(

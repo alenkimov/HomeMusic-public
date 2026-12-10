@@ -9,6 +9,7 @@
 export interface HomeMusicAndroidBridge {
   getVersionCode(): number;
   getVersionName(): string;
+  getSafeTop?: () => number;
   setMetadata(
     title: string,
     artist: string,
@@ -55,6 +56,13 @@ let lastState: 'playing' | 'paused' | 'buffering' | 'stopped' = 'stopped';
 export function getNativeAndroid(): HomeMusicAndroidBridge | null {
   if (typeof window === 'undefined') return null;
   return (window as AndroidWindow).HomeMusicAndroid ?? null;
+}
+
+if (typeof window !== 'undefined') {
+  const top = getNativeAndroid()?.getSafeTop?.();
+  if (typeof top === 'number' && top > 0) {
+    document.documentElement.style.setProperty('--hm-safe-top', `${top}px`);
+  }
 }
 
 export function isNativeAndroid(): boolean {
@@ -152,6 +160,10 @@ export function clearNativeSession() {
 export function initNativeAndroidBridge(callbacks: NativeAppCallbacks) {
   appCallbacks = callbacks;
   if (typeof window === 'undefined') return;
+  const top = getNativeAndroid()?.getSafeTop?.();
+  if (typeof top === 'number' && top > 0) {
+    document.documentElement.style.setProperty('--hm-safe-top', `${top}px`);
+  }
   const win = window as AndroidWindow;
   win.__hmNativeAction = (action: string, arg?: string) => {
     switch (action) {

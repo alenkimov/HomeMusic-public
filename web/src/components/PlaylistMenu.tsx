@@ -124,7 +124,7 @@ export function CoverView({ src, title, playlistId, own, onClose, onChange }: { 
   return (
     <div className="pt-safe pb-safe fixed inset-0 z-50 flex flex-col items-center justify-center gap-5 bg-bg/95 px-6" role="dialog" aria-modal="true" aria-label={`Обложка: ${title}`}>
       <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <button type="button" aria-label="Закрыть" onClick={onClose} className="absolute left-3 top-[calc(env(safe-area-inset-top)+8px)] flex h-11 w-11 items-center justify-center rounded-full text-fg hover:bg-fg/10">
+      <button type="button" aria-label="Закрыть" onClick={onClose} className="absolute left-3 top-[calc(var(--hm-safe-top)+8px)] flex h-11 w-11 items-center justify-center rounded-full text-fg hover:bg-fg/10">
         <Icon name="x" size={24} />
       </button>
       <Cover src={src} alt={title} icon={playlistId ? 'playlist' : 'disc'} className="relative aspect-square w-[min(86vw,58dvh)] shadow-2xl" />
