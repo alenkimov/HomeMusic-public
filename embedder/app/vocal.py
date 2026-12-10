@@ -80,6 +80,8 @@ class AlignmentOut:
     suggested_offset_ms: int | None
     aligned_lines: list[dict[str, object]]
     censor_hits: list[CensorHit]
+    offset_iqr_ms: int | None = None
+    forced_aligned: bool = False
 
 
 @dataclass(frozen=True)
@@ -326,9 +328,13 @@ def align_lyrics(
                 offsets.append(line_start - existing_line_starts_ms[li])
 
     suggested_offset_ms: int | None = None
+    offset_iqr_ms: int | None = None
     if len(offsets) >= 4:
-        med = round(float(np.median(np.array(offsets, dtype=np.float64))))
-        if abs(med) <= 15_000:
+        arr = np.array(offsets, dtype=np.float64)
+        med = round(float(np.median(arr)))
+        q25, q75 = np.percentile(arr, [25, 75])
+        offset_iqr_ms = round(float(q75 - q25))
+        if abs(med) <= 60_000:
             suggested_offset_ms = med
 
     censor_hits = (
@@ -341,6 +347,8 @@ def align_lyrics(
         suggested_offset_ms=suggested_offset_ms,
         aligned_lines=aligned_lines if match_ratio >= 0.35 else [],
         censor_hits=censor_hits,
+        offset_iqr_ms=offset_iqr_ms,
+        forced_aligned=bool(use_forced and aligned_lines and match_ratio >= 0.35),
     )
 
 

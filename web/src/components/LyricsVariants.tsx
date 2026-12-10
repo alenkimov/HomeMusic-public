@@ -155,19 +155,26 @@ export function LyricsVariants({ trackId, current, onClose, onPicked }: { trackI
             <section className="border-t border-line/60">
               <h3 className="px-4 pb-1 pt-3 text-xs text-muted">Сохранённые варианты</h3>
               <ul>
-                {archived.map((v) => (
-                  <li key={v.variant_id} className="flex items-start gap-3 border-t border-line/60 px-4 py-3 first:border-t-0">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold">{v.source_title}</div>
-                      <div className="text-xs text-muted">
-                        {v.coverage ? `Восстановлено строк ${v.coverage.fixed} из ${v.coverage.total}` : v.date}
+                {archived.map((v) => {
+                  const ai = v.source === 'aligned' || v.source === 'whisper';
+                  return (
+                    <li key={v.variant_id} className="flex items-start gap-3 border-t border-line/60 px-4 py-3 first:border-t-0">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-1.5 text-sm font-semibold">
+                          {ai && <Icon name="sparkle" size={14} filled className="shrink-0 text-ai" />}
+                          <span>{v.source_title}</span>
+                          {v.kind && <span className="text-xs font-normal text-muted">· {KIND_LABEL[v.kind]}</span>}
+                        </div>
+                        <div className="text-xs text-muted">
+                          {v.coverage ? `Восстановлено строк ${v.coverage.fixed} из ${v.coverage.total}` : v.date}
+                        </div>
+                        <p className="mt-1 line-clamp-3 whitespace-pre-line text-xs text-muted">{v.preview}</p>
                       </div>
-                      <p className="mt-1 line-clamp-3 whitespace-pre-line text-xs text-muted">{v.preview}</p>
-                    </div>
-                    <MainStar main={v.variant_id === current} onMake={() => void pick(v.variant_id)} busy={busy === v.variant_id}
-                      disabled={busy !== null} label={`Выбрать: ${v.source_title}`} />
-                  </li>
-                ))}
+                      <MainStar main={v.variant_id === current} onMake={() => void pick(v.variant_id)} busy={busy === v.variant_id}
+                        disabled={busy !== null} label={`Выбрать: ${v.source_title}`} />
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

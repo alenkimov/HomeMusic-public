@@ -42,7 +42,10 @@ VOCAL_INSTRUMENTAL_MAX = 0.04
 MIN_WHISPER_WORDS = 20
 WRONG_LYRICS_MAX_MATCH = 0.25
 ALIGN_MIN_MATCH = 0.55
+SYNCED_UPGRADE_MIN_MATCH = 0.65
 OFFSET_MIN_APPLY_MS = 450
+OFFSET_MAX_APPLY_MS = 30_000
+TIMING_DRIFT_IQR_MS = 1200
 REFRESH = timedelta(days=180)
 _WORD_RE = re.compile(r"[\w']+", re.UNICODE)
 
@@ -136,6 +139,50 @@ async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) 
         lhash=lhash,
         lang_hint=lang_hint,
         watch=watch,
+    )
+
+
+async def _activate_aligned(
+    s: AsyncSession,
+    track: Track,
+    lyr: Lyrics,
+    res: embedder.VocalAnalysis,
+    mratio: float,
+    *,
+    reason: str,
+    diff: dict[str, object],
+    extra_details: dict[str, object] | None = None,
+) -> None:
+    parent = await archive.selected(s, lyr)
+    plain = parse.plain_of(res.aligned_lines, lyr.plain)
+    details: dict[str, object] = {
+        "match_ratio": round(mratio, 4),
+        "from_kind": lyr.kind,
+        "forced": bool(res.forced_aligned),
+        **(extra_details or {}),
+    }
+    variant = await archive.keep(
+        s, track.id, "aligned", "word", res.aligned_lines, plain,
+        parent_id=parent.id if parent else None,
+        details=details,
+    )
+    archive.activate(lyr, variant)
+    lyr.offset_ms = 0
+    audit.record(
+        s, "track", track.id, category="lyrics", kind="lyrics.updated",
+        diff=diff,
+        meta={
+            "source": "aligned",
+            "kind": "word",
+            "match_ratio": round(mratio, 2),
+            "forced": bool(res.forced_aligned),
+            **{k: v for k, v in (extra_details or {}).items() if v is not None},
+        },
+        reason=reason,
+        actor_kind="ai",
+        actor_label="Meta MMS Aligner" if res.forced_aligned else "BS-RoFormer + Whisper",
+        ref_type="lyrics_variant",
+        ref_id=variant.id,
     )
 
 
@@ -233,39 +280,70 @@ async def apply_vocal_result(
     elif has_lyrics and lyr is not None:
         mratio = float(res.match_ratio) if res.match_ratio is not None else None
         if mratio is not None and mratio >= ALIGN_MIN_MATCH:
-            # 3a. Upgrade plain -> word karaoke automatically (original plain stays in variants for 1-click revert).
-            if lyr.kind == "plain" and res.aligned_lines:
-                parent = await archive.selected(s, lyr)
-                plain = parse.plain_of(res.aligned_lines, lyr.plain)
-                variant = await archive.keep(
-                    s, track.id, "aligned", "word", res.aligned_lines, plain,
-                    parent_id=parent.id if parent else None,
-                    details={"match_ratio": mratio},
-                )
-                archive.activate(lyr, variant)
-                audit.record(
-                    s, "track", track.id, category="lyrics", kind="lyrics.updated",
-                    diff={"lyrics_kind": ["plain", "word"]},
-                    meta={"source": "aligned", "kind": "word", "match_ratio": round(mratio, 2)},
-                    reason=f"Обычный текст синхронизирован по словам (совпадение {round(mratio * 100)}%)",
-                    actor_kind="ai", actor_label="Meta MMS Aligner",
-                    ref_type="lyrics_variant", ref_id=variant.id,
-                )
-            # 3b. Auto-calibrate offset_ms for drifted synced lyrics (only if user hasn't manually set offset/pinned).
-            elif (
-                lyr.kind == "synced"
-                and not lyr.pinned
-                and lyr.offset_ms == 0
-                and res.suggested_offset_ms is not None
-                and abs(res.suggested_offset_ms) >= OFFSET_MIN_APPLY_MS
-            ):
-                lyr.offset_ms = res.suggested_offset_ms
-                audit.record(
-                    s, "track", track.id, category="lyrics", kind="lyrics.offset",
-                    diff={"offset_ms": [0, res.suggested_offset_ms]},
-                    reason=f"Автокалибровка сдвига караоке на {res.suggested_offset_ms:+d} мс",
-                    actor_kind="ai", actor_label="Meta MMS Aligner",
-                )
+            if not lyr.pinned and lyr.source not in ("aligned", "whisper"):
+                iqr = res.offset_iqr_ms
+                off = res.suggested_offset_ms
+                non_uniform = iqr is not None and iqr >= TIMING_DRIFT_IQR_MS
+                huge_shift = off is not None and abs(off) > OFFSET_MAX_APPLY_MS
+                broken_timing = non_uniform or huge_shift
+                can_upgrade = bool(res.aligned_lines) and (res.forced_aligned or mratio >= SYNCED_UPGRADE_MIN_MATCH)
+                pct = round(mratio * 100)
+
+                # 3a. Plain text (no timings) -> word-level karaoke (`aligned`).
+                if lyr.kind == "plain" and res.aligned_lines:
+                    await _activate_aligned(
+                        s, track, lyr, res, mratio,
+                        diff={"lyrics_kind": ["plain", "word"]},
+                        reason=f"Обычный текст синхронизирован по словам (совпадение {pct}%)",
+                    )
+                # 3b. Line-only synced lyrics -> upgrade to word-level karaoke (and fix any broken timings).
+                elif lyr.kind == "synced" and res.aligned_lines and (broken_timing or can_upgrade):
+                    why = (
+                        f"Пересинхронизированы сбитые тайминги и добавлено пословное караоке "
+                        f"(разброс {round((iqr or 0) / 1000, 1)} с, совпадение {pct}%)"
+                        if non_uniform
+                        else f"Пересинхронизированы сбитые тайминги (сдвиг {round((off or 0) / 1000, 1):+.1f} с, совпадение {pct}%)"
+                        if huge_shift
+                        else f"Построчный текст синхронизирован по словам (совпадение {pct}%)"
+                    )
+                    await _activate_aligned(
+                        s, track, lyr, res, mratio,
+                        diff={"lyrics_kind": ["synced", "word"]},
+                        reason=why,
+                        extra_details={"offset_iqr_ms": iqr, "realigned": broken_timing},
+                    )
+                # 3c. Word-level karaoke from a service with broken/drifting timings -> re-align on vocal stem.
+                elif lyr.kind == "word" and broken_timing and can_upgrade:
+                    why = (
+                        f"Пересинхронизированы сбитые пословные тайминги "
+                        f"(разброс {round((iqr or 0) / 1000, 1)} с, совпадение {pct}%)"
+                        if non_uniform
+                        else f"Пересинхронизированы сбитые пословные тайминги "
+                        f"(сдвиг {round((off or 0) / 1000, 1):+.1f} с, совпадение {pct}%)"
+                    )
+                    await _activate_aligned(
+                        s, track, lyr, res, mratio,
+                        diff={"lyrics_source": [lyr.source, "aligned"]},
+                        reason=why,
+                        extra_details={"offset_iqr_ms": iqr, "realigned": True},
+                    )
+                # 3d. Constant uniform shift on synced or word lyrics -> auto-calibrate offset_ms.
+                elif (
+                    lyr.kind in ("synced", "word")
+                    and not broken_timing
+                    and lyr.offset_ms == 0
+                    and off is not None
+                    and OFFSET_MIN_APPLY_MS <= abs(off) <= OFFSET_MAX_APPLY_MS
+                ):
+                    lyr.offset_ms = off
+                    audit.record(
+                        s, "track", track.id, category="lyrics", kind="lyrics.offset",
+                        diff={"offset_ms": [0, off]},
+                        meta={"lyrics_kind": lyr.kind, "offset_iqr_ms": iqr},
+                        reason=f"Автокалибровка сдвига караоке на {off:+d} мс",
+                        actor_kind="ai",
+                        actor_label="Meta MMS Aligner" if res.forced_aligned else "BS-RoFormer + Whisper",
+                    )
 
         # 3c. Lyrics clearly disagree with the vocal track -> two-stage check (Stage 1 math; grey zone handled by LLM in Tidy).
         else:

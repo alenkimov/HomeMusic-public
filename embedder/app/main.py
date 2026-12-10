@@ -177,6 +177,8 @@ class VocalAnalyzeOut(BaseModel):
     words: list[WordStampOut]
     match_ratio: float | None = None
     suggested_offset_ms: int | None = None
+    offset_iqr_ms: int | None = None
+    forced_aligned: bool = False
     aligned_lines: list[dict[str, object]]
     censor_hits: list[CensorHitOut]
 
@@ -188,6 +190,8 @@ def _vocal_out(res) -> VocalAnalyzeOut:
         words=[WordStampOut(w=w.w, start_ms=w.start_ms, end_ms=w.end_ms) for w in res.words],
         match_ratio=res.alignment.match_ratio,
         suggested_offset_ms=res.alignment.suggested_offset_ms,
+        offset_iqr_ms=res.alignment.offset_iqr_ms,
+        forced_aligned=res.alignment.forced_aligned,
         aligned_lines=res.alignment.aligned_lines,
         censor_hits=[
             CensorHitOut(at_ms=h.at_ms, end_ms=h.end_ms, word=h.word, kind=h.kind, confidence=h.confidence)

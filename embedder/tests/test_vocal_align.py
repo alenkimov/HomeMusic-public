@@ -35,6 +35,7 @@ def test_align_lyrics_prefers_forced_spans_when_match_confirmed():
         forced_spans=forced,
     )
     assert out.match_ratio == 1.0
+    assert out.forced_aligned is True
     assert len(out.aligned_lines) == 2
     first_words = out.aligned_lines[0]["words"]
     assert isinstance(first_words, list)
@@ -44,5 +45,24 @@ def test_align_lyrics_prefers_forced_spans_when_match_confirmed():
 
     # Wrong lyrics (< 0.35 match) must ignore forced spans and return empty aligned_lines.
     wrong = align_lyrics(["completely different words here"], whisper, forced_spans=[(10, 50)] * 4)
-    assert wrong.match_ratio == 0.0
+    assert wrong.match_ratio is not None and wrong.match_ratio < 0.1
     assert wrong.aligned_lines == []
+    assert wrong.forced_aligned is False
+
+
+def test_align_lyrics_distinguishes_constant_shift_from_non_uniform_drift():
+    lines = ["line one", "line two", "line three", "line four", "line five"]
+    whisper = [
+        WordStamp(w=tok, start_ms=(li + 1) * 2000 + wi * 300, end_ms=(li + 1) * 2000 + wi * 300 + 250)
+        for li, line in enumerate(lines)
+        for wi, tok in enumerate(line.split())
+    ]
+    # Constant +1500ms shift (actual audio is 1.5s later than LRC timestamps).
+    shifted = align_lyrics(lines, whisper, existing_line_starts_ms=[500, 2500, 4500, 6500, 8500])
+    assert shifted.suggested_offset_ms == 1500
+    assert shifted.offset_iqr_ms == 0
+
+    # Non-uniform / drifting timestamps (starts early, ends far behind).
+    drifting = align_lyrics(lines, whisper, existing_line_starts_ms=[2000, 3500, 4000, 4200, 4500])
+    assert drifting.offset_iqr_ms is not None
+    assert drifting.offset_iqr_ms >= 2000

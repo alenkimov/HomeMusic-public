@@ -151,6 +151,8 @@ class VocalAnalysis(BaseModel):
     words: list[VocalWord] = []
     match_ratio: FiniteFloat | None = None
     suggested_offset_ms: int | None = None
+    offset_iqr_ms: int | None = None
+    forced_aligned: bool = False
     aligned_lines: list[dict[str, object]] = []
     censor_hits: list[VocalCensorHit] = []
 
