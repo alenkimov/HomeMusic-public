@@ -212,6 +212,16 @@ class LineEvidenceOut(Schema):
     sources: list[LineSourceOut]
 
 
+class CensorHitOut(Schema):
+    """A censored word window detected on the isolated vocal stem."""
+
+    at_ms: int
+    end_ms: int
+    word: str
+    kind: str  # "mute" | "bleep"
+    confidence: float = 0.0
+
+
 class TidyShowOut(Schema):
     """What a page draws of a proposal's subject; which of the fields there are depends on the kind. Kept as
     `show_json` by the scan and completed as it is listed (`_out`); keys only the scan reads are not sent."""
@@ -267,6 +277,9 @@ class TidyShowOut(Schema):
     evidence: list[LineEvidenceOut] | None = None
     drop_at: list[int] | None = None
     fix_at: list[int] | None = None
+    # censored_audio: main file uid and detected vocal censorship windows
+    file_uid: str | None = None
+    hits: list[CensorHitOut] | None = None
 
 
 class TidyProposalOut(Schema):

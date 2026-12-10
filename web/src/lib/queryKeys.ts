@@ -144,6 +144,7 @@ export const qk = {
     lyricsTranslators: () => ['system', 'lyrics-translators'] as const,
     quality: (filter?: unknown) => ['system', 'quality', filter ?? 'all'] as const,
     qualityPeaks: (id: number) => ['system', 'quality-peaks', id] as const,
+    trackPeaks: (trackId: number, fileUid?: string | null) => ['system', 'track-peaks', trackId, fileUid ?? 'main'] as const,
     uploads: (status: string) => ['system', 'uploads', status] as const,
     coverImage: (key: string) => ['system', 'cover-image', key] as const,
     open: (url: string) => ['system', 'open', url] as const,

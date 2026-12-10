@@ -152,6 +152,13 @@ async def _track(s: AsyncSession, track_id: int) -> Track:
     return track
 
 
+class TrackPeaksOut(Schema):
+    """Loudness bars along the track's main file, and its length in seconds."""
+
+    peaks: list[int]
+    length: float | None = None
+
+
 class TrackIdOut(Schema):
     track_id: int
 
@@ -238,6 +245,28 @@ async def _audio_file(audio: copies.PreparedAudio, start: float | None, end: flo
         if not ready:
             cleanup_dir(folder)
     return FileResponse(dest, media_type="audio/wav", headers=headers, background=BackgroundTask(cleanup_dir, folder))
+
+
+@router.get("/{track_id}/peaks", response_model=TrackPeaksOut)
+async def track_peaks(track_id: int, file_uid: str | None = None, user: User = Depends(current_user),
+                      s: AsyncSession = Depends(get_session, scope="function")) -> TrackPeaksOut:
+    """Loudness bars of the track's main file, so cards can draw a waveform with clickable markers."""
+    track = await _track(s, track_id)
+    file = await main_of(s, track_id)
+    if file is None or (file_uid is not None and file.uid != file_uid):
+        raise HTTPException(404, "Файл трека изменился")
+    path = library_abs(file.path)
+    duration_fallback = float(track.duration_s) if track.duration_s else None
+    await s.commit()
+    bars = await upgrade.peaks(path)
+    length = duration_fallback
+    try:
+        info = await probe.probe(path)
+        if info.duration_s:
+            length = float(info.duration_s)
+    except (probe.ProbeError, TimeoutError, OSError) as exc:
+        log.debug("track peaks probe fallback for track %s: %r", track_id, exc)
+    return TrackPeaksOut(peaks=bars, length=length)
 
 
 @router.get("/{track_id}/audio", response_class=FileResponse)

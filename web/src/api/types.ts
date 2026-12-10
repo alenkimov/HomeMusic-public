@@ -289,6 +289,19 @@ export type FileGap = Schemas['FileGap'];
 
 export type QualityPeaks = Schemas['PeaksOut'];
 
+export interface TrackPeaksOut {
+  peaks: number[];
+  length: number | null;
+}
+
+export interface CensorHitOut {
+  at_ms: number;
+  end_ms: number;
+  word: string;
+  kind: string;
+  confidence: number;
+}
+
 export type QualityOut = Schemas['QualityOut'];
 
 // --- playlists --------------------------------------------------------------------------------
@@ -638,7 +651,12 @@ export type TwinTrack = Schemas['TwinTrackOut'];
 
 export type TidyShow = Schemas['TidyShowOut'];
 
-export type TidyProposalOut = Schemas['TidyProposalOut'];
+export type TidyProposalOut = Omit<Schemas['TidyProposalOut'], 'show'> & {
+  show: Schemas['TidyProposalOut']['show'] & {
+    file_uid?: string | null;
+    hits?: CensorHitOut[] | null;
+  };
+};
 
 export type TidyWaitingOut = Schemas['WaitingOut'];
 

@@ -114,6 +114,7 @@ import type {
   FileAnalyzeOut,
   FileComparisonOut,
   QualityPeaks,
+  TrackPeaksOut,
   QualityOut,
   FindFileTrackOut,
   SplitAlbums,
@@ -636,6 +637,8 @@ export const api = {
   /** Take back the file a track had before a better one was put in its place. */
   qualityRevert: (id: number) => request<OkOut>('POST', `/api/quality/${id}/revert`),
   qualityPeaks: (id: number, signal?: AbortSignal) => request<QualityPeaks>('GET', `/api/quality/${id}/peaks`, { signal }),
+  trackPeaks: (trackId: number, fileUid?: string | null, signal?: AbortSignal) =>
+    request<TrackPeaksOut>('GET', withQuery(`/api/quality/track/${trackId}/peaks`, { file_uid: fileUid ?? undefined }), { signal }),
   /** Which record of the catalog an uploaded file is: `ref` — this one, picked by hand; none — look for it again. */
   matchUpload: (id: number, ref?: string | null) => request<UploadOut>('POST', `/api/uploads/${id}/match`, { json: { ref: ref ?? null } }),
 

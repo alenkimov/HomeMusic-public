@@ -2,6 +2,7 @@ import { type ReactNode } from 'react';
 import { api, type TidyDecision } from '../api/client';
 import type { ImportSource, TidyProposalOut, TrackOut } from '../api/types';
 import { ArtistAnswers } from '../components/ArtistNames';
+import { CensorWaveform } from '../components/CensorWaveform';
 import { catalogService } from '../components/CatalogSourceMarks';
 import { Icon } from '../components/Icon';
 import { LyricsExcerpt } from '../components/LyricsExcerpt';
@@ -471,12 +472,31 @@ export function ProposalCard({ p, busy, onDecide, journal, lit, cards }: {
   if (p.subject_type === 'track') {
     // the track's own row, as in a playlist or an album; under it what changes
     const text = p.kind === 'lyrics' || p.kind === 'uncensor';
+    const censorHits = p.kind === 'censored_audio' ? (p.show.hits ?? []) : [];
+    const showCensorWave = p.kind === 'censored_audio' && !journal && censorHits.length > 0;
     return (
       <div className={cx('rounded-xl bg-raised/60 pb-2 pt-1 transition', lit && 'bg-ai/10 ring-2 ring-ai', decided && !journal && 'opacity-60')}>
         {row(track, p.show.title_now)}
         <div className="mt-2 px-2 sm:px-3">
           {text && !journal && track ? (
             <LyricsExcerpt p={p} track={track} actions={actions} />
+          ) : showCensorWave ? (
+            <div className="space-y-3 rounded-xl bg-raised px-3 py-3 sm:px-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="text-[14px] font-semibold text-danger">Цензура в аудио</span>
+                  <ByMark p={p} />
+                </span>
+                <span className="text-xs text-dim">Нажмите на красный участок, чтобы послушать</span>
+              </div>
+              <CensorWaveform
+                trackId={p.subject_id}
+                fileUid={p.show.file_uid ?? null}
+                durationS={track?.duration_s ?? p.show.duration_s ?? null}
+                hits={censorHits}
+              />
+              {actions && <div className="flex justify-end max-sm:w-full">{actions}</div>}
+            </div>
           ) : (
             <div className="flex flex-wrap items-center gap-3 rounded-xl bg-raised px-3 py-2.5 sm:px-4">
               <div className="min-w-0 flex-1 basis-60">
