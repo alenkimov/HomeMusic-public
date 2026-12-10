@@ -5,47 +5,68 @@ import { cx } from './ui';
 const MIN_WORD_MS = 120;
 const EMPHASIS_MS = 1000;
 
-interface SyllableGroup {
-  items: { w: LyricsWord; end: number }[];
+export interface SyllableGroup {
+  items: { w: LyricsWord; text: string; end: number }[];
+  spaceBefore: boolean;
   spaceAfter: boolean;
 }
 
 /** Group syllables belonging to the same word (`part: true`) so a multi-syllable word never line-breaks mid-word,
- * while each syllable still sweeps smoothly on its own `[t, end]` window. */
-function groupWords(words: readonly LyricsWord[], lineText: string, lineEnd?: number | null): SyllableGroup[] {
+ * while each syllable still sweeps smoothly on its own `[t, end]` window.
+ *
+ * Leading/trailing spaces inside `w.text` (common in legacy stored LRC/LyricsPlus/Lyricsfile words like `"Мы "`) are
+ * always hoisted outside the `inline-block` syllable spans, because CSS collapses trailing whitespace at the edge of
+ * an `inline-block` formatting context. */
+export function groupWords(words: readonly LyricsWord[], lineText: string, lineEnd?: number | null): SyllableGroup[] {
   const hasPart = words.some((w) => w.part === true);
   const legacySpace = !hasPart && words.length > 1 && /\s/.test(lineText) && words.every((w) => !/\s/.test(w.text));
 
   const groups: SyllableGroup[] = [];
-  let cur: { w: LyricsWord; end: number }[] = [];
+  let cur: { w: LyricsWord; text: string; end: number }[] = [];
+  let curSpaceBefore = false;
 
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     const next = words[i + 1];
+    const leadSpace = /^\s/.test(w.text);
+    const trailSpace = /\s$/.test(w.text);
+    const clean = w.text.trim();
+    if (!clean) {
+      // Standalone whitespace token: ensure a space after the previous group
+      if (cur.length) {
+        groups.push({ items: cur, spaceBefore: curSpaceBefore, spaceAfter: true });
+        cur = [];
+        curSpaceBefore = false;
+      } else if (groups.length) {
+        groups[groups.length - 1].spaceAfter = true;
+      }
+      continue;
+    }
+
     const fallbackEnd = next && next.t > w.t ? next.t : lineEnd && lineEnd > w.t ? lineEnd : w.t + 380;
     const end = Math.max(w.t + MIN_WORD_MS, w.end && w.end > w.t ? w.end : fallbackEnd);
-    cur.push({ w, end });
+    if (!cur.length) curSpaceBefore = leadSpace && groups.length > 0 && !groups[groups.length - 1].spaceAfter;
+    cur.push({ w, text: clean, end });
 
-    const continues = Boolean(w.part) && i < words.length - 1;
+    const continues = Boolean(w.part) && !trailSpace && i < words.length - 1;
     if (!continues) {
-      const endsWithSpace = /\s$/.test(w.text);
-      const nextStartsWithSpace = next ? /^\s/.test(next.text) : false;
-      const spaceAfter = i < words.length - 1 && (hasPart ? !endsWithSpace && !nextStartsWithSpace : legacySpace);
-      groups.push({ items: cur, spaceAfter });
+      const spaceAfter = i < words.length - 1 && (trailSpace || hasPart || legacySpace);
+      groups.push({ items: cur, spaceBefore: curSpaceBefore, spaceAfter });
       cur = [];
+      curSpaceBefore = false;
     }
   }
-  if (cur.length) groups.push({ items: cur, spaceAfter: false });
+  if (cur.length) groups.push({ items: cur, spaceBefore: curSpaceBefore, spaceAfter: false });
   return groups;
 }
 
-function SyllableSpan({ w, end, ms, subtle }: { w: LyricsWord; end: number; ms: number; subtle?: boolean }) {
+function SyllableSpan({ w, text, end, ms, subtle }: { w: LyricsWord; text: string; end: number; ms: number; subtle?: boolean }) {
   const dur = Math.max(MIN_WORD_MS, end - w.t);
   const raw = (ms - w.t) / dur;
   const p = raw <= 0 ? 0 : raw >= 1 ? 1 : raw;
 
   if (p <= 0) {
-    return <span className={subtle ? 'text-fg/30' : 'text-fg/35'}>{w.text}</span>;
+    return <span className={subtle ? 'text-fg/30' : 'text-fg/35'}>{text}</span>;
   }
   if (p >= 1) {
     return (
@@ -53,7 +74,7 @@ function SyllableSpan({ w, end, ms, subtle }: { w: LyricsWord; end: number; ms: 
         className={cx('inline-block transition-[transform,filter] duration-200', subtle ? 'text-fg/75' : 'text-fg')}
         style={!subtle ? { textShadow: '0 0 10px rgba(255, 255, 255, 0.16)' } : undefined}
       >
-        {w.text}
+        {text}
       </span>
     );
   }
@@ -76,7 +97,7 @@ function SyllableSpan({ w, end, ms, subtle }: { w: LyricsWord; end: number; ms: 
         filter: glow,
       }}
     >
-      {w.text}
+      {text}
     </span>
   );
 }
@@ -89,9 +110,10 @@ export function KaraokeWords({ line, ms }: { line: LyricsLine; ms: number }) {
     <>
       {groups.map((g, gi) => (
         <Fragment key={gi}>
+          {g.spaceBefore ? ' ' : ''}
           <span className={g.items.length > 1 ? 'inline-block whitespace-nowrap' : undefined}>
-            {g.items.map(({ w, end }, si) => (
-              <SyllableSpan key={si} w={w} end={end} ms={ms} />
+            {g.items.map(({ w, text, end }, si) => (
+              <SyllableSpan key={si} w={w} text={text} end={end} ms={ms} />
             ))}
           </span>
           {g.spaceAfter ? ' ' : ''}
@@ -114,9 +136,10 @@ export function BackgroundVocals({ items, ms, active, opposite }: { items: reado
             <span key={idx} className="block text-fg/55">
               {groups.map((g, gi) => (
                 <Fragment key={gi}>
+                  {g.spaceBefore ? ' ' : ''}
                   <span className={g.items.length > 1 ? 'inline-block whitespace-nowrap' : undefined}>
-                    {g.items.map(({ w, end }, si) => (
-                      <SyllableSpan key={si} w={w} end={end} ms={ms} subtle />
+                    {g.items.map(({ w, text, end }, si) => (
+                      <SyllableSpan key={si} w={w} text={text} end={end} ms={ms} subtle />
                     ))}
                   </span>
                   {g.spaceAfter ? ' ' : ''}

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { activeLine, breakAt, type LyricsLine } from '../lib/lyrics';
+import { activeLine, breakAt, type LyricsLine, type LyricsWord } from '../lib/lyrics';
+import { groupWords } from '../components/LyricsKaraoke';
 
 const sample: LyricsLine[] = [
   { t: 10_000, end: 13_000, text: 'First line', words: null, opposite: false, bg: null },
   { t: 14_000, end: 17_000, text: 'Second line', words: null, opposite: true, bg: null },
   { t: 30_000, end: 33_000, text: 'After instrumental', words: null, opposite: false, bg: null },
 ];
+
+const renderGroups = (words: LyricsWord[], text: string) =>
+  groupWords(words, text)
+    .map((g) => `${g.spaceBefore ? ' ' : ''}${g.items.map((x) => x.text).join('')}${g.spaceAfter ? ' ' : ''}`)
+    .join('');
 
 describe('lyrics timing helpers', () => {
   it('finds the active line with binary search', () => {
@@ -24,5 +30,36 @@ describe('lyrics timing helpers', () => {
     expect(breakAt(sample, 1, 16_000)).toBeNull();
     expect(breakAt(sample, 1, 18_000)).toEqual({ left: 12_000, total: 13_000 });
     expect(breakAt(sample, 2, 35_000)).toBeNull();
+  });
+
+  it('preserves word spaces outside inline-block spans for legacy, bare, and syllable formats', () => {
+    // Legacy stored words with trailing spaces inside w.text
+    const legacy: LyricsWord[] = [
+      { t: 0, text: 'Мы ', end: null, part: false },
+      { t: 300, text: 'психопаты ', end: null, part: false },
+      { t: 700, text: '(whoa), ', end: null, part: false },
+      { t: 1000, text: 'флексим', end: null, part: false },
+    ];
+    const gLegacy = groupWords(legacy, 'Мы психопаты (whoa), флексим');
+    expect(gLegacy.every((g) => g.items.every((x) => !/\s/.test(x.text)))).toBe(true);
+    expect(renderGroups(legacy, 'Мы психопаты (whoa), флексим')).toBe('Мы психопаты (whoa), флексим');
+
+    // Bare GPU-aligned words with no spaces in w.text
+    const bare: LyricsWord[] = [
+      { t: 0, text: 'Мы', end: 250, part: false },
+      { t: 300, text: 'психопаты', end: 650, part: false },
+    ];
+    expect(renderGroups(bare, 'Мы психопаты')).toBe('Мы психопаты');
+
+    // Syllable-split TTML/Spicy words using part: true
+    const syllables: LyricsWord[] = [
+      { t: 0, text: 'good', end: 250, part: true },
+      { t: 250, text: 'bye', end: 600, part: false },
+      { t: 700, text: 'now', end: 1000, part: false },
+    ];
+    const gSyl = groupWords(syllables, 'goodbye now');
+    expect(gSyl).toHaveLength(2);
+    expect(gSyl[0].items.map((x) => x.text)).toEqual(['good', 'bye']);
+    expect(renderGroups(syllables, 'goodbye now')).toBe('goodbye now');
   });
 });
