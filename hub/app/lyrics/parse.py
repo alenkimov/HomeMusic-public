@@ -9,7 +9,35 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.lyrics.parse_rich import (
+    _finalize_words,
+    _is_opposite_agent,
+    _normalize_opposite,
+    parse_krc,
+    parse_musixmatch_richsync,
+    parse_spicy,
+    parse_spotify,
+    parse_ttml,
+)
 from app.models.lyrics import LyricsKind
+
+__all__ = [
+    "Line",
+    "drop_credits",
+    "has_timestamps",
+    "is_instrumental",
+    "kind_of",
+    "parse_krc",
+    "parse_lrc",
+    "parse_lyricsfile",
+    "parse_lyricsplus",
+    "parse_musixmatch_richsync",
+    "parse_spicy",
+    "parse_spotify",
+    "parse_ttml",
+    "parse_yrc",
+    "plain_of",
+]
 
 Line = dict[str, Any]
 
@@ -90,12 +118,22 @@ def parse_yrc(text: str) -> list[Line]:
         if not m:
             continue
         start, dur, body = int(m[1]), int(m[2]), m[3]
-        words = [{"t": int(w[0]), "text": w[2]} for w in _YRC_WORD_RE.findall(body) if w[2]]
-        text_ = "".join(w["text"] for w in words).strip()
+        raw_words: list[tuple[int, int | None, str, bool]] = []
+        for wt_s, wdur_s, chunk in _YRC_WORD_RE.findall(body):
+            if not chunk:
+                continue
+            wt, wdur = int(wt_s), int(wdur_s)
+            if not chunk.strip():
+                if raw_words:
+                    pt, pe, ptxt, _ = raw_words[-1]
+                    raw_words[-1] = (pt, pe, ptxt, True)
+                continue
+            raw_words.append((wt, wt + wdur if wdur > 0 else None, chunk, chunk.endswith((" ", "\t"))))
+        words, text_ = _finalize_words(raw_words)
         if not text_:
             continue
         line: Line = {"t": start, "end": start + dur, "text": text_}
-        if len(words) > 1:
+        if len(words) > 1 or any(w.get("end") for w in words):
             line["words"] = words
         out.append(line)
     return drop_credits(out)
@@ -110,9 +148,18 @@ def parse_lyricsfile(doc: Any) -> list[Line]:
         line: Line = {"t": int(ln["start_ms"]), "text": str(ln["text"]).strip()}
         if ln.get("end_ms") is not None:
             line["end"] = int(ln["end_ms"])
-        words = [{"t": int(w["start_ms"]), "text": str(w.get("text") or "")}
-                 for w in ln.get("words") or [] if isinstance(w, dict) and w.get("start_ms") is not None and w.get("text")]
-        if len(words) > 1:
+        raw_words: list[tuple[int, int | None, str, bool]] = []
+        for w in ln.get("words") or []:
+            if not isinstance(w, dict) or w.get("start_ms") is None or not w.get("text"):
+                continue
+            txt = str(w["text"])
+            if not txt.strip():
+                continue
+            st = int(w["start_ms"])
+            en = int(w["end_ms"]) if w.get("end_ms") is not None else None
+            raw_words.append((st, en, txt, txt.endswith((" ", "\t"))))
+        words, _ = _finalize_words(raw_words)
+        if len(words) > 1 or any(w.get("end") for w in words):
             line["words"] = words
         out.append(line)
     out.sort(key=lambda x: x["t"])
@@ -120,25 +167,57 @@ def parse_lyricsfile(doc: Any) -> list[Line]:
 
 
 def parse_lyricsplus(rows: Any) -> list[Line]:
-    """LyricsPlus: lines `{time, duration, text, syllabus: [{time, duration, text}]}`, in ms."""
+    """LyricsPlus: lines `{time, duration, text, element: {singer}, syllabus: [{time, duration, text, isBackground}]}`."""
     out: list[Line] = []
     for ln in rows or []:
         if not isinstance(ln, dict) or not isinstance(ln.get("time"), (int, float)):
             continue
-        text = str(ln.get("text") or "").strip()
-        if not text:
+        fallback_text = str(ln.get("text") or "").strip()
+        if not fallback_text:
             continue
+        lead_raw: list[tuple[int, int | None, str, bool]] = []
+        bg_raw: list[tuple[int, int | None, str, bool]] = []
+        for w in ln.get("syllabus") or []:
+            if not isinstance(w, dict) or not isinstance(w.get("time"), (int, float)) or not w.get("text"):
+                continue
+            txt = str(w["text"])
+            if not txt.strip():
+                continue
+            st = int(w["time"])
+            dur = w.get("duration")
+            en = int(st + dur) if isinstance(dur, (int, float)) and dur > 0 else None
+            entry = (st, en, txt, txt.endswith((" ", "\t")))
+            if w.get("isBackground"):
+                bg_raw.append(entry)
+            else:
+                lead_raw.append(entry)
+
+        lead_words, lead_text = _finalize_words(lead_raw) if lead_raw else ([], fallback_text)
+        text = lead_text or fallback_text
         line: Line = {"t": int(ln["time"]), "text": text}
-        if isinstance(ln.get("duration"), (int, float)):
+        if isinstance(ln.get("duration"), (int, float)) and ln["duration"] > 0:
             line["end"] = int(ln["time"] + ln["duration"])
-        words = [{"t": int(w["time"]), "text": str(w.get("text") or "")}
-                 for w in ln.get("syllabus") or []
-                 if isinstance(w, dict) and isinstance(w.get("time"), (int, float)) and w.get("text")]
-        if len(words) > 1:
-            line["words"] = words
+        if len(lead_words) > 1 or any(w.get("end") for w in lead_words):
+            line["words"] = lead_words
+
+        el = ln.get("element")
+        singer = el.get("singer") if isinstance(el, dict) else None
+        if _is_opposite_agent(str(singer) if singer else None):
+            line["opposite"] = True
+
+        if bg_raw:
+            bg_words, bg_text = _finalize_words(bg_raw)
+            if bg_text:
+                bg_entry: Line = {"t": bg_words[0]["t"], "text": bg_text}
+                bg_ends = [e for w in bg_words if isinstance(e := w.get("end"), int)]
+                if bg_ends:
+                    bg_entry["end"] = max(bg_ends)
+                if len(bg_words) > 1 or any(w.get("end") for w in bg_words):
+                    bg_entry["words"] = bg_words
+                line["bg"] = [bg_entry]
         out.append(line)
     out.sort(key=lambda x: x["t"])
-    return out
+    return _normalize_opposite(out)
 
 
 def kind_of(lines: list[Line] | None, plain: str | None) -> LyricsKind:

@@ -223,6 +223,10 @@ class Settings(BaseSettings):
     apple_catalog: bool = True
     # Verified YouTube Music & SoundCloud profile links on artist pages (app/catalog/external_profiles.py)
     external_artist_links: bool = True
+    # Optional API keys / tokens for extra lyrics sources (app/lyrics/sources_extra.py):
+    # Spicy Lyrics official developer API (`developers.spicylyrics.org`, `sl_sk_...`) and Musixmatch desktop token.
+    spicy_lyrics_api_key: str = ""
+    musixmatch_token: str = ""
     # the audio vector service in the compose network; empty, or it doesn't answer — mixes are built
     # without the audio term
     embedder_url: str = "http://embedder:8090"

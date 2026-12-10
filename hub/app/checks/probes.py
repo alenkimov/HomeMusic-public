@@ -36,7 +36,7 @@ from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.jobs.queue import enqueue, handler, notify
 from app.listenbrainz import API
-from app.lyrics import providers, translate
+from app.lyrics import providers, sources_extra, translate
 from app.mixes.sources import lastfm_artist_tags, lastfm_configured
 from app.models.base import utcnow
 from app.models.outbound import ServiceCheck
@@ -59,8 +59,13 @@ GROUP_TIMEOUT_S = 180
 FIRST_BYTES = 512 * 1024
 ENOUGH_BYTES = 64 * 1024
 REF_ARTIST, REF_TITLE = "Кино", "Группа крови"
-LYRICS_SOURCES = ("lrclib", "lrcred", "lyricsplus", "netease", "ovh")
+LYRICS_SOURCES = (
+    "spicylyrics", "lrclib", "lrcred", "lyricsplus", "karalyr", "yandex", "spotify",
+    "kugou", "netease", "qqmusic", "musixmatch", "genius", "ovh",
+)
 LYRICS_SPARE = ("Queen", "Bohemian Rhapsody", "A Night at the Opera", 355)  # artist, title, album, seconds
+LYRICS_SPARE_ISRC = "GBUM71029604"
+LYRICS_SPARE_SPOTIFY = "4u7EnebtmKWzUH433cf5Qv"
 
 
 class Recorder:
@@ -251,8 +256,11 @@ async def _lastfm(rec: Recorder) -> None:
 
 async def _lyrics(rec: Recorder) -> None:
     # a source that has not got the Russian song may have the English one: either says it works
-    songs = [providers.Query(artist=REF_ARTIST, title=REF_TITLE, album=_reference.get("album"), duration_s=_reference.get("duration_s"),
-                   isrc=_reference.get("isrc")), providers.Query(*LYRICS_SPARE)]
+    songs = [
+        providers.Query(artist=REF_ARTIST, title=REF_TITLE, album=_reference.get("album"),
+                        duration_s=_reference.get("duration_s"), isrc=_reference.get("isrc")),
+        providers.Query(*LYRICS_SPARE, isrc=LYRICS_SPARE_ISRC, spotify_id=LYRICS_SPARE_SPOTIFY),
+    ]
     for source in LYRICS_SOURCES:
         check = f"lyrics.{source}"
         if check not in rec.todo or source not in providers.PROVIDERS:
@@ -403,6 +411,11 @@ async def unavailable() -> dict[str, str]:
         log.info("checks: Last.fm not looked up: %r", e)
     if not llm.configured(get_settings()):
         no(("llm.api",), "ИИ не настроен")
+    try:
+        for src, why in (await sources_extra.source_unavailability()).items():
+            no((f"lyrics.{src}",), why)
+    except (SQLAlchemyError, *EXTERNAL_ERRORS, RuntimeError) as e:
+        log.info("checks: lyrics availability not looked up: %r", e)
     return off
 
 

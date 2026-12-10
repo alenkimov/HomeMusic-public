@@ -40,6 +40,7 @@ HEADERS = {"X-Yandex-Music-Client": "YandexMusicAndroid/24023621", "Accept-Langu
 # the file of a track is signed by the desktop app's key, checked together with its own client header
 FILE_SIGN_KEY = "kzqU4XhfCaY6B6JTHODeq5"
 FILE_CLIENT = "YandexMusicDesktopAppWindows/5.95.0"
+LYRICS_SIGN_KEY = "p93jhgh689SBReK6ghtw62"
 TIMEOUT_S = 20
 RATE_PER_S = 5.0
 
@@ -244,6 +245,29 @@ class YandexMusic:
         return wrap(await self._request("GET", "/get-file-info", params={
             "ts": ts, "trackId": track_id, "quality": quality, "codecs": ",".join(codecs), "transports": transport,
             "sign": sign}, headers={"X-Yandex-Music-Client": FILE_CLIENT}))
+
+    async def tracks_lyrics(self, track_id: str | int, fmt: str = "LRC") -> Obj:
+        """Signed request for a track's lyrics (`LRC` or `TEXT`): returns Obj with `download_url`."""
+        ts = int(time.time())
+        sign = base64.b64encode(
+            hmac.new(LYRICS_SIGN_KEY.encode(), f"{track_id}{ts}".encode(), hashlib.sha256).digest()
+        ).decode()
+        return await self.get(f"/tracks/{track_id}/lyrics", {"format": fmt, "timeStamp": ts, "sign": sign})
+
+    async def tracks_supplement(self, track_id: str | int) -> Obj:
+        """Track supplement (contains plain `lyrics.full_lyrics` when available)."""
+        return await self.get(f"/tracks/{track_id}/supplement")
+
+    async def download_text(self, url: str) -> str:
+        """Download a short UTF-8 text payload (e.g. Yandex LRC from `download_url`)."""
+        with account(self.connection_id) if self.connection_id is not None else nullcontext():
+            try:
+                r = await _client().get(url, timeout=TIMEOUT_S)
+            except httpx.HTTPError as e:
+                raise YandexError("unavailable", f"Яндекс Музыка: текст не скачан: {type(e).__name__}") from e
+        if r.status_code != 200:
+            raise YandexError("unavailable", f"Яндекс Музыка: текст не отдан (HTTP {r.status_code})", r.status_code)
+        return r.text
 
     async def download(self, url: str, dest: Path) -> int:
         """The file at `url` (of `tracks_file_info`, «raw»: not encrypted) into `dest`, streamed; its size."""

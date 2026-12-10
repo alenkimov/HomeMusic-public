@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -25,72 +24,37 @@ import mutagen
 import yaml
 from rapidfuzz import fuzz
 
-from app.identity.recordings import ROUNDING_S, SAME_RECORDING_S, Recording, compare, version_of
-from app.lyrics import parse
-from app.matching.normalize import normalize_artist, version_kind
-from app.models.lyrics import LyricsKind
+from app.errors import EXTERNAL_ERRORS
+from app.identity.recordings import ROUNDING_S, Recording, compare
+from app.lyrics import parse, sources_extra
+from app.lyrics.base import DURATION_TOLERANCE_S, ISRC_TOLERANCE_S, UA, Found, Query
+from app.lyrics.base import from_text as _from_text
+from app.lyrics.base import make_found as _found
+from app.matching.normalize import normalize_artist
 from app.net import make_client
 
 log = logging.getLogger(__name__)
 
-UA = "HomeMusicHub/0.1 (self-hosted music server; https://github.com/justman-1/HomeMusic-public)"
-DURATION_TOLERANCE_S = SAME_RECORDING_S
-TITLES = {"file": "Теги файла", "lrclib": "LRCLIB", "lrcred": "lrc.red", "lyricsplus": "LyricsPlus",
-          "netease": "NetEase", "ovh": "lyrics.ovh"}
-ORDER = ["file", "lrclib", "lrcred", "lyricsplus", "netease", "ovh"]
-ISRC_TOLERANCE_S = 5  # an ISRC names the recording: the length only guards against a wrong record
-
-
-@dataclass
-class Query:
-    artist: str  # the main artist
-    title: str
-    album: str | None = None
-    duration_s: int | None = None
-    path: Path | None = None  # the file in the library
-    isrc: str | None = None  # the recording's code: a source that knows it needs no guessing by names
-    version: str | None = None
-    explicit: bool | None = None
-
-    def recording(self) -> Recording:
-        return Recording(self.title, (self.artist,), version=self.version, explicit=self.explicit, duration=self.duration_s)
-
-    def versioned(self) -> bool:
-        return bool(self.version or version_kind(version_of(self.recording())))
-
-
-@dataclass
-class Found:
-    source: str
-    lines: list[parse.Line] | None = None
-    plain: str | None = None
-    instrumental: bool = False  # the source says the track has no words at all (then there is no text)
-    variant_id: int | None = None
-
-    @property
-    def kind(self) -> LyricsKind:
-        return parse.kind_of(self.lines, self.plain)
-
-
-def _found(source: str, *, lines: list[parse.Line] | None = None, plain: str | None = None) -> Found | None:
-    if parse.is_instrumental(lines, plain):
-        return Found(source, instrumental=True)
-    if lines:
-        return Found(source, lines=lines)
-    if (plain or "").strip():
-        return Found(source, plain=plain)
-    return None
-
-
-def _from_text(source: str, text: str | None) -> Found | None:
-    text = (text or "").strip()
-    if not text:
-        return None
-    if parse.has_timestamps(text):
-        lines = parse.parse_lrc(text)
-        if lines:
-            return _found(source, lines=lines)
-    return _found(source, plain=text)
+TITLES = {
+    "file": "Теги файла",
+    "spicylyrics": "Spicy Lyrics",
+    "lrcred": "lrc.red",
+    "lyricsplus": "LyricsPlus",
+    "karalyr": "Karalyr",
+    "yandex": "Яндекс Музыка",
+    "spotify": "Spotify",
+    "lrclib": "LRCLIB",
+    "kugou": "Kugou",
+    "netease": "NetEase",
+    "qqmusic": "QQ Music",
+    "musixmatch": "Musixmatch",
+    "genius": "Genius",
+    "ovh": "lyrics.ovh",
+}
+ORDER = [
+    "file", "spicylyrics", "lrcred", "lyricsplus", "karalyr", "yandex", "spotify",
+    "lrclib", "kugou", "netease", "qqmusic", "musixmatch", "genius", "ovh",
+]
 
 
 # --- the file itself ----------------------------------------------------------------------------------
@@ -211,6 +175,10 @@ async def from_lrcred(q: Query) -> Found | None:
         if not _length_agrees(q, meta.get("duration"), ISRC_TOLERANCE_S):
             return None
         files = meta.get("files") or {}
+        if url := files.get("ttml"):
+            r = await c.get(url)
+            if r.status_code == 200 and (lines := parse.parse_ttml(r.text)):
+                return _found("lrcred", lines=lines)
         if url := files.get("lyricsfile"):
             r = await c.get(url)
             if r.status_code == 200:
@@ -229,7 +197,11 @@ async def from_lrcred(q: Query) -> Found | None:
 
 # --- LyricsPlus ---------------------------------------------------------------------------------------
 
-LYRICSPLUS_URL = "https://lyricsplus.prjktla.my.id/v2/lyrics/get"
+LYRICSPLUS_URLS = (
+    "https://lyricsplus.binimum.org/v2/lyrics/get",
+    "https://lyricsplus.prjktla.my.id/v2/lyrics/get",
+)
+LYRICSPLUS_URL = LYRICSPLUS_URLS[0]
 
 
 async def from_lyricsplus(q: Query) -> Found | None:
@@ -242,8 +214,28 @@ async def from_lyricsplus(q: Query) -> Found | None:
         params["duration"] = q.duration_s
         if q.album:
             params["album"] = q.album
-    async with make_client(headers={"User-Agent": UA}, timeout=25) as c:
-        r = await c.get(LYRICSPLUS_URL, params=params)
+    r = None
+    async with make_client(headers={"User-Agent": UA}, timeout=20) as c:
+        last_err: Exception | None = None
+        for url in LYRICSPLUS_URLS:
+            try:
+                cand = await c.get(url, params=params)
+                if cand.status_code in (200, 404):
+                    r = cand
+                    break
+                if cand.status_code >= 500:
+                    last_err = None
+                    r = cand
+                    continue
+                r = cand
+                break
+            except (*EXTERNAL_ERRORS, ValueError) as e:
+                last_err = e
+                continue
+        if r is None:
+            if last_err is not None:
+                raise last_err
+            return None
     if r.status_code == 404:
         return None
     r.raise_for_status()
@@ -327,6 +319,18 @@ async def from_ovh(q: Query) -> Found | None:
 
 
 PROVIDERS: dict[str, Callable[[Query], Awaitable[Found | None]]] = {
-    "file": from_file, "lrclib": from_lrclib, "lrcred": from_lrcred, "lyricsplus": from_lyricsplus,
-    "netease": from_netease, "ovh": from_ovh,
+    "file": from_file,
+    "spicylyrics": sources_extra.from_spicylyrics,
+    "lrcred": from_lrcred,
+    "lyricsplus": from_lyricsplus,
+    "karalyr": sources_extra.from_karalyr,
+    "yandex": sources_extra.from_yandex,
+    "spotify": sources_extra.from_spotify,
+    "lrclib": from_lrclib,
+    "kugou": sources_extra.from_kugou,
+    "netease": from_netease,
+    "qqmusic": sources_extra.from_qqmusic,
+    "musixmatch": sources_extra.from_musixmatch,
+    "genius": sources_extra.from_genius,
+    "ovh": from_ovh,
 }

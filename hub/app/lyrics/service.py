@@ -37,7 +37,7 @@ from app.library.versions import label_of
 from app.lyrics import archive, parse, providers
 from app.lyrics.providers import ORDER, TITLES, Found, Query
 from app.models.base import utcnow
-from app.models.library import Track, TrackFile
+from app.models.library import Track, TrackCatalogRef, TrackFile, TrackLink
 from app.models.lyrics import Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant
 from app.models.system import AppSetting, Job
 from app.tidy.recheck import request as check_recordings
@@ -98,11 +98,46 @@ def enabled(settings: dict[str, Any]) -> list[str]:
 # --- finding ------------------------------------------------------------------------------------------
 
 
+async def _external_ids(s: AsyncSession, track: Track) -> tuple[str | None, str | None]:
+    """Resolve confirmed Spotify and Yandex track IDs from `Track.ref`, `TrackCatalogRef`, and `TrackLink`."""
+    sp_id: str | None = None
+    ym_id: str | None = None
+
+    def take_ref(ref: str | None) -> None:
+        nonlocal sp_id, ym_id
+        if not ref:
+            return
+        src, ident = split_ref(ref)
+        if src == "sp" and not sp_id:
+            sp_id = ident
+        elif src == "ym" and not ym_id:
+            ym_id = ident
+
+    take_ref(track.ref)
+    if not sp_id or not ym_id:
+        refs = await s.scalars(select(TrackCatalogRef.ref).where(TrackCatalogRef.track_id == track.id))
+        for r in refs:
+            take_ref(r)
+    if not sp_id or not ym_id:
+        links = (await s.execute(
+            select(TrackLink.service, TrackLink.external_id)
+            .where(TrackLink.track_id == track.id, TrackLink.service.in_(("spotify", "yandex")))
+        )).all()
+        for svc, ext_id in links:
+            if svc == "spotify" and not sp_id and ext_id:
+                sp_id = ext_id
+            elif svc == "yandex" and not ym_id and ext_id:
+                ym_id = ext_id
+    return sp_id, ym_id
+
+
 async def query_of(s: AsyncSession, track: Track, album: str | None = None) -> Query:
     main = track.artist.split(",")[0].strip() or track.artist
+    sp_id, ym_id = await _external_ids(s, track)
     return Query(artist=main, title=track.title, album=album, duration_s=track.duration_s,
                  path=get_settings().library_dir / track.path if track.path else None, isrc=track.isrc,
-                 version=await label_of(s, track.id) or track.version, explicit=track.explicit)
+                 version=await label_of(s, track.id) or track.version, explicit=track.explicit,
+                 spotify_id=sp_id, yandex_id=ym_id)
 
 
 async def track_of(s: AsyncSession, *, nd_song_id: str | None = None, ref: str | None = None) -> Track | None:
@@ -159,7 +194,13 @@ async def find(s: AsyncSession, track: Track, sources: list[str], *, refresh: bo
 
 
 RANK = {"plain": 1, "synced": 2, "word": 3}
-AT_BEST = {"ovh": "plain"}  # the best kind of text a source ever has, where that is not «timed by the word»
+AT_BEST = {
+    "yandex": "synced",
+    "spotify": "synced",
+    "qqmusic": "synced",
+    "genius": "plain",
+    "ovh": "plain",
+}  # the best kind of text a source ever has, where that is not «timed by the word»
 
 
 INSTRUMENTAL = "instrumental"  # `Lyrics.source` of a track a source called an instrumental
@@ -273,6 +314,10 @@ class SourceResult:
 
 async def source_key(s: AsyncSession, track: Track, query: Query, source: str) -> str:
     identity: list[Any] = [query.artist, query.title, query.album, query.duration_s, query.isrc, query.version, query.explicit]
+    if source in ("spotify", "spicylyrics"):
+        identity.append(query.spotify_id)
+    elif source == "yandex":
+        identity.append(query.yandex_id)
     if source == "file":
         main = await main_of(s, track.id)
         identity.append(main.uid if main else None)

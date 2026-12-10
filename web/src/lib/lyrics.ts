@@ -5,6 +5,8 @@ import type { Schemas } from '../api/types';
 
 export type LyricsWord = Schemas['LyricsWord'];
 
+export type LyricsBg = Schemas['LyricsBg'];
+
 export type LyricsLine = Schemas['LyricsLine'];
 
 export type LyricsKind = 'word' | 'synced' | 'plain' | 'none';
@@ -35,15 +37,16 @@ export function activeLine(lines: readonly LyricsLine[], ms: number): number {
 
 /** Where the singing stops for a while (an intro, a solo): shown as a countdown instead of a line that hangs lit.
  * A line with no end of its own is taken to last as long as its words would take to sing. */
-const BREAK_MS = 7000;
+const BREAK_MS = 6000;
 
-export function breakAt(lines: readonly LyricsLine[], at: number, ms: number): { left: number } | null {
+export function breakAt(lines: readonly LyricsLine[], at: number, ms: number): { left: number; total: number } | null {
   const next = lines[at + 1];
   if (!next) return null;
-  if (at < 0) return next.t >= BREAK_MS && ms < next.t ? { left: next.t - ms } : null;
+  if (at < 0) return next.t >= BREAK_MS && ms < next.t ? { left: next.t - ms, total: next.t } : null;
   const line = lines[at];
   const sung = line.end ?? line.t + Math.min(6000, 1500 + line.text.length * 120);
-  return next.t - sung >= BREAK_MS && ms >= sung ? { left: next.t - ms } : null;
+  const gap = next.t - sung;
+  return gap >= BREAK_MS && ms >= sung ? { left: next.t - ms, total: gap } : null;
 }
 
 // --- the look of the text -------------------------------------------------------------------------------

@@ -24,6 +24,12 @@ const BRANDS: Record<string, { color: string; d: string; box?: number; plate?: s
   // Apple Music: no path of its own is kept here — a note on its red rounded square, as the app's icon reads
   applemusic: { color: '#FFFFFF', plate: '#FA243C', d: 'M16.5 5.2v8.6a2.4 2.4 0 1 1-1.4-2.2V8.3l-5.6 1.2v6.3a2.4 2.4 0 1 1-1.4-2.2V7.2Z' },
   listenbrainz: { color: '#353070', box: 40, plate: '#F4F1EA', d: 'M19.5 6 7.5 13v14l12 7Z', color2: '#EB743B', d2: 'M20.5 6l12 7v14l-12 7Z' },
+  // Lyrics sources: distinct solid brand plates matching each service's palette
+  genius: { color: '#111111', plate: '#FFFF64', d: 'M12.2 5.4c-3.7 0-6.6 2.8-6.6 6.6s2.8 6.6 6.7 6.6c2.2 0 4-.7 5.2-2v-5.3h-5.4v2.3h2.8v1.8c-.6.5-1.5.8-2.5.8-2.3 0-3.9-1.6-3.9-4.2 0-2.5 1.7-4.2 3.9-4.2 1.3 0 2.4.5 3.1 1.4l1.9-1.7c-1.2-1.3-2.9-2.1-5.2-2.1Z' },
+  spicylyrics: { color: '#FFFFFF', plate: '#FF4B4B', d: 'M13.5 4.2c.6 1.9-.2 3.4-1.3 4.6 1.5-.2 2.9.6 3.7 1.9 1.1 1.8.8 4.4-.7 6.1-1.3 1.5-3.4 2.3-5.4 1.8-2.3-.5-3.9-2.6-3.8-5 .1-2.1 1.3-3.8 2.8-5.1 1.6-1.4 3.4-2.4 4.7-4.3Zm-1.4 8.3c-.9.8-1.6 1.7-1.5 2.9.1 1 .9 1.8 1.9 1.8 1.1 0 2-.9 2-2.1 0-1.1-.8-2-2.4-2.6Z' },
+  musixmatch: { color: '#FFFFFF', plate: '#FF0E5A', d: 'M5.4 17.5V6.5h2.7l3.9 5.5 3.9-5.5h2.7v11h-2.5v-6.7L12 16.4l-4.1-5.6v6.7H5.4Z' },
+  qqmusic: { color: '#111111', plate: '#FFCD00', d: 'M15.8 5.2v9.1a2.7 2.7 0 1 1-1.6-2.4V8.4l-5.2 1.1v6.6a2.7 2.7 0 1 1-1.6-2.4V7.3l8.4-2.1Z' },
+  kugou: { color: '#FFFFFF', plate: '#00A9FF', d: 'M7.2 6h2.7v5.2L14.7 6h3.2l-5 5.4L18.2 18h-3.3l-4-5.2-1 1.1V18H7.2V6Z' },
 };
 
 const LOGOS: Record<string, string> = { navidrome, soulseek };

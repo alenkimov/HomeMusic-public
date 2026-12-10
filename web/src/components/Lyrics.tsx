@@ -11,6 +11,7 @@ import { dropMark, tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { fixesOf, type Fix } from '../lib/lyricsFixes';
 import { TidyMarkButton } from './TidyMark';
 import { Icon } from './Icon';
+import { BackgroundVocals, InterludeDots, KaraokeWords } from './LyricsKaraoke';
 import { LyricsVariants } from './LyricsVariants';
 import { ServiceBadge } from './ServiceBadge';
 import { Button, Checkbox, IconButton, Sheet, Spinner, cx } from './ui';
@@ -309,31 +310,49 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
         >
           {timed ? (
             <>
-              {pause && at < 0 && <Break left={pause.left} />}
-              {lines.map((ln, i) => (
-                <div key={i} className={fixes.has(i) ? 'flex items-center gap-1' : undefined}>
-                  <button
-                    type="button"
-                    data-line={i}
-                    onClick={() => {
-                      held.current = 0;
-                      setHolding(false);
-                      seek(Math.max(0, (ln.t + offset) / 1000));
-                    }}
-                    style={far(i)}
-                    className={cx(
-                      'block w-full min-w-0 origin-left rounded-lg px-3 py-1.5 text-left text-2xl font-bold leading-snug transition-[color,opacity,transform] duration-300 hover:bg-fg/5',
-                      i === at && !pause ? 'scale-100 text-fg' : 'scale-[0.97] text-fg/40 hover:text-fg/70',
-                    )}
-                  >
-                    {fixes.has(i) && !(replace && tl?.[i]) ? <FixedLine text={ln.text} fix={fixes.get(i)!} preview={shownPreview} /> : replace && tl?.[i] ? tl[i] : i === at && ln.words && !pause ? <Words line={ln} ms={now - offset} /> : ruby?.[i]?.length ? <Ruby pieces={ruby[i]} /> : ln.text || '♪'}
-                    {latin?.[i] && <span className="mt-0.5 block text-sm font-medium leading-snug tracking-wide text-fg/55">{latin[i]}</span>}
-                    {!replace && tl?.[i] && <span className="mt-0.5 block text-base font-semibold leading-snug text-fg/60">{tl[i]}</span>}
-                  </button>
-                  {fixes.has(i) && !shownPreview && <TidyMarkButton proposals={[fixes.get(i)!.p]} size="md" className="mr-2" />}
-                  {pause && i === at && <Break left={pause.left} />}
-                </div>
-              ))}
+              {pause && at < 0 && <InterludeDots left={pause.left} total={pause.total} opposite={lines[0]?.opposite} />}
+              {lines.map((ln, i) => {
+                const opp = Boolean(ln.opposite);
+                const isActive = i === at && !pause;
+                return (
+                  <div key={i} className={fixes.has(i) ? 'flex items-center gap-1' : undefined}>
+                    <button
+                      type="button"
+                      data-line={i}
+                      onClick={() => {
+                        held.current = 0;
+                        setHolding(false);
+                        seek(Math.max(0, (ln.t + offset) / 1000));
+                      }}
+                      style={far(i)}
+                      className={cx(
+                        'block min-w-0 rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,opacity,transform] duration-300 hover:bg-fg/5',
+                        opp ? 'ml-auto w-[92%] origin-right text-right' : 'w-full origin-left text-left',
+                        isActive ? 'scale-100 text-fg' : 'scale-[0.97] text-fg/40 hover:text-fg/70',
+                      )}
+                    >
+                      {fixes.has(i) && !(replace && tl?.[i]) ? (
+                        <FixedLine text={ln.text} fix={fixes.get(i)!} preview={shownPreview} />
+                      ) : replace && tl?.[i] ? (
+                        tl[i]
+                      ) : isActive && ln.words ? (
+                        <KaraokeWords line={ln} ms={now - offset} />
+                      ) : ruby?.[i]?.length ? (
+                        <Ruby pieces={ruby[i]} />
+                      ) : (
+                        ln.text || '♪'
+                      )}
+                      {ln.bg && ln.bg.length > 0 && !(replace && tl?.[i]) && (
+                        <BackgroundVocals items={ln.bg} ms={now - offset} active={isActive} opposite={opp} />
+                      )}
+                      {latin?.[i] && <span className="mt-0.5 block text-sm font-medium leading-snug tracking-wide text-fg/55">{latin[i]}</span>}
+                      {!replace && tl?.[i] && <span className="mt-0.5 block text-base font-semibold leading-snug text-fg/60">{tl[i]}</span>}
+                    </button>
+                    {fixes.has(i) && !shownPreview && <TidyMarkButton proposals={[fixes.get(i)!.p]} size="md" className="mr-2" />}
+                    {pause && i === at && <InterludeDots left={pause.left} total={pause.total} opposite={lines[i + 1]?.opposite} />}
+                  </div>
+                );
+              })}
             </>
           ) : (
             tl ? (
@@ -449,35 +468,6 @@ function Blank({ text, children }: { text: string; children?: ReactNode }) {
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted">
       {text}
       {children}
-    </div>
-  );
-}
-
-/** The sung line by its words: what has been sung is lit, the rest waits. */
-function Words({ line, ms }: { line: LyricsLine; ms: number }) {
-  const words = line.words ?? [];
-  const addSpace = words.length > 1 && /\s/.test(line.text) && words.every((w) => !/\s/.test(w.text));
-  return (
-    <>
-      {words.map((w, i) => (
-        <span key={i} className={cx('transition-colors duration-150', w.t <= ms ? 'text-fg' : 'text-fg/40')}>
-          {w.text}{addSpace && i < words.length - 1 ? ' ' : ''}
-        </span>
-      ))}
-    </>
-  );
-}
-
-/** A break in the singing: how long until the next line. */
-function Break({ left }: { left: number }) {
-  return (
-    <div className="flex items-center gap-3 px-3 py-2 text-fg/70" aria-label="Проигрыш">
-      <span className="flex gap-1.5" aria-hidden="true">
-        {[0, 1, 2].map((i) => (
-          <span key={i} className="h-2 w-2 animate-pulse rounded-full bg-current" style={{ animationDelay: `${i * 220}ms` }} />
-        ))}
-      </span>
-      <span className="text-sm tabular-nums">{Math.max(1, Math.ceil(left / 1000))} с</span>
     </div>
   );
 }

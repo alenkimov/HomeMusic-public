@@ -14,7 +14,7 @@ from app.auth import admin_user, current_user
 from app.db import get_session, session_scope
 from app.jobs.queue import notify
 from app.library.files import main_of
-from app.lyrics import archive, reading, service, similarity, translate, translations
+from app.lyrics import archive, reading, service, similarity, sources_extra, translate, translations
 from app.lyrics.providers import TITLES
 from app.lyrics.reading import Reading
 from app.mixes import embedder
@@ -29,6 +29,17 @@ router = APIRouter(prefix="/api/lyrics", tags=["lyrics"])
 class LyricsWord(Schema):
     t: int  # ms from the start of the track
     text: str
+    end: int | None = None
+    part: bool = False  # True when this syllable continues directly into the next without a space
+
+
+class LyricsBg(Schema):
+    """Timed background/harmony vocal line attached to a lead line."""
+
+    t: int
+    text: str
+    end: int | None = None
+    words: list[LyricsWord] | None = None
 
 
 class LyricsLine(Schema):
@@ -36,6 +47,8 @@ class LyricsLine(Schema):
     text: str
     end: int | None = None
     words: list[LyricsWord] | None = None  # only where the source times the parts of the line
+    opposite: bool = False  # True for the duet partner (right-aligned, Spicy Lyrics / Apple Music style)
+    bg: list[LyricsBg] | None = None  # timed background vocals belonging to this line
 
 
 class LyricsOut(Schema):
@@ -104,6 +117,7 @@ class SourceSwitchOut(Schema):
     id: str
     title: str
     on: bool
+    unavailable: str | None = None
 
 
 class LangOut(Schema):
@@ -396,8 +410,13 @@ async def save_translators(body: TranslatorsIn, user: User = Depends(admin_user)
 
 async def _settings_out(s: AsyncSession) -> SettingsOut:
     v = await service.get_settings_row(s)
-    return SettingsOut(sources=[SourceSwitchOut(**x, title=TITLES[x["id"]]) for x in v["sources"]], retry_days=v["retry_days"],
-                       on_add=v["on_add"], stats=await service.stats(s))
+    unavail = await sources_extra.source_unavailability()
+    return SettingsOut(
+        sources=[SourceSwitchOut(**x, title=TITLES[x["id"]], unavailable=unavail.get(x["id"])) for x in v["sources"]],
+        retry_days=v["retry_days"],
+        on_add=v["on_add"],
+        stats=await service.stats(s),
+    )
 
 
 @router.get("/settings", response_model=SettingsOut)

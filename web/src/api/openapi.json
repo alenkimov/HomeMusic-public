@@ -32645,6 +32645,52 @@
     ],
     "title": "LoginIn"
    },
+   "LyricsBg": {
+    "properties": {
+     "t": {
+      "type": "integer",
+      "title": "T"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "end": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End"
+     },
+     "words": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/LyricsWord"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Words"
+     }
+    },
+    "type": "object",
+    "required": [
+     "t",
+     "text",
+     "end",
+     "words"
+    ],
+    "title": "LyricsBg",
+    "description": "Timed background/harmony vocal line attached to a lead line."
+   },
    "LyricsCoverageOut": {
     "properties": {
      "fixed": {
@@ -32740,6 +32786,25 @@
        }
       ],
       "title": "Words"
+     },
+     "opposite": {
+      "type": "boolean",
+      "title": "Opposite",
+      "default": false
+     },
+     "bg": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/LyricsBg"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bg"
      }
     },
     "type": "object",
@@ -32747,7 +32812,9 @@
      "t",
      "text",
      "end",
-     "words"
+     "words",
+     "opposite",
+     "bg"
     ],
     "title": "LyricsLine"
    },
@@ -32909,12 +32976,30 @@
      "text": {
       "type": "string",
       "title": "Text"
+     },
+     "end": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End"
+     },
+     "part": {
+      "type": "boolean",
+      "title": "Part",
+      "default": false
      }
     },
     "type": "object",
     "required": [
      "t",
-     "text"
+     "text",
+     "end",
+     "part"
     ],
     "title": "LyricsWord"
    },
@@ -40234,13 +40319,25 @@
      "on": {
       "type": "boolean",
       "title": "On"
+     },
+     "unavailable": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Unavailable"
      }
     },
     "type": "object",
     "required": [
      "id",
      "title",
-     "on"
+     "on",
+     "unavailable"
     ],
     "title": "SourceSwitchOut",
     "description": "A source of lyrics or a translator, and whether it is asked."

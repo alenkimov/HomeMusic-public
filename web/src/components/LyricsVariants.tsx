@@ -18,10 +18,18 @@ interface Asked {
 
 const SOURCE_HINT: Record<string, string> = {
   file: 'теги и .lrc рядом с файлом',
+  spicylyrics: 'api.spicylyrics.org — послоговый, дуэты, бэк-вокал',
   lrclib: 'lrclib.net',
-  lrcred: 'lrc.red — по коду записи',
-  lyricsplus: 'lyricsplus — по коду записи или названию',
-  netease: 'music.163.com',
+  lrcred: 'lrc.red — TTML с дуэтами и бэк-вокалом по ISRC',
+  lyricsplus: 'lyricsplus — Apple Music TTML, дуэты и бэк-вокал',
+  karalyr: 'karalyr.com — открытая база караоке по словам',
+  yandex: 'Яндекс Музыка — построчные тексты (с Плюсом)',
+  spotify: 'Spotify — официальные построчные тексты',
+  kugou: 'Kugou — пословное караоке (KRC)',
+  netease: 'music.163.com — пословное караоке (YRC)',
+  qqmusic: 'y.qq.com — построчные тексты',
+  musixmatch: 'Musixmatch — пословные и построчные тексты',
+  genius: 'genius.com — обычный текст (силён в русском и андерграунде)',
   ovh: 'api.lyrics.ovh',
 };
 const secs = (n: number) => `${n.toFixed(1).replace('.', ',')} с`;

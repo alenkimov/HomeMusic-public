@@ -14,8 +14,18 @@ import { ServiceBadge } from '../components/ServiceBadge';
 
 const HINTS: Record<string, { text: string; tag: string; warn?: boolean }> = {
   file: { text: 'Текст, вшитый в сам файл или лежащий рядом (.lrc)', tag: 'всегда доступен' },
+  spicylyrics: { text: 'Послоговые тексты с дуэтами и бэк-вокалом (SPICY_LYRICS_API_KEY в .env)', tag: 'Developer API' },
+  lrcred: { text: 'Apple Music TTML по ISRC: слоги, дуэты (лево/право) и бэк-вокал', tag: 'по слогам' },
+  lyricsplus: { text: 'Послоговые тексты, дуэты и бэк-вокал из открытого зеркала YouLy+', tag: 'по слогам' },
+  karalyr: { text: 'Открытая караоке-база (LRCLIB-совместимая, только пословные тексты)', tag: 'открытая база' },
+  yandex: { text: 'Построчные тексты Яндекс Музыки (база Musixmatch) через подключённый Плюс', tag: 'аккаунт Яндекса' },
+  spotify: { text: 'Официальные построчные тексты через подключённый аккаунт Spotify', tag: 'аккаунт Spotify' },
   lrclib: { text: 'Построчные и частично пословные тексты, без ключа', tag: 'открытая база' },
-  netease: { text: 'Сильная база азиатской музыки, есть пословные «караоке»', tag: 'неофициальный API', warn: true },
+  kugou: { text: 'Пословные «караоке»-тексты (KRC), огромная база мировых и азиатских хитов', tag: 'по словам', warn: true },
+  netease: { text: 'Сильная база азиатской и мировой музыки, есть пословные «караоке» (YRC)', tag: 'по словам', warn: true },
+  qqmusic: { text: 'Построчные тексты QQ Music, без ключа', tag: 'неофициальный API', warn: true },
+  musixmatch: { text: 'Пословные и построчные тексты (авто-токен или MUSIXMATCH_TOKEN в .env)', tag: 'неофициальный API', warn: true },
+  genius: { text: 'Обычный текст без таймингов — лучший для русского, андерграунда и нецензурных версий; GPU подтянет караоке', tag: 'без таймингов' },
   ovh: { text: 'Только обычный текст без таймингов — последний запасной', tag: 'открытый' },
 };
 
@@ -72,7 +82,11 @@ export function LyricsSettingsPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 font-semibold">
                       <ServiceBadge service={s.id} label={s.title} />
-                      {h && <span className={cx('rounded-full px-2 py-0.5 text-[11px] font-normal', h.warn ? 'bg-warn/15 text-warn' : 'bg-accent/15 text-accent')}>{h.tag}</span>}
+                      {s.unavailable ? (
+                        <Badge tone="warn">{s.unavailable}</Badge>
+                      ) : (
+                        h && <span className={cx('rounded-full px-2 py-0.5 text-[11px] font-normal', h.warn ? 'bg-warn/15 text-warn' : 'bg-accent/15 text-accent')}>{h.tag}</span>
+                      )}
                     </div>
                     {h && <div className="text-xs text-muted">{h.text}</div>}
                   </div>

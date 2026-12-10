@@ -11478,6 +11478,20 @@ export interface components {
             /** Password */
             password: string;
         };
+        /**
+         * LyricsBg
+         * @description Timed background/harmony vocal line attached to a lead line.
+         */
+        LyricsBg: {
+            /** T */
+            t: number;
+            /** Text */
+            text: string;
+            /** End */
+            end: number | null;
+            /** Words */
+            words: components["schemas"]["LyricsWord"][] | null;
+        };
         /** LyricsCoverageOut */
         LyricsCoverageOut: {
             /** Fixed */
@@ -11509,6 +11523,13 @@ export interface components {
             end: number | null;
             /** Words */
             words: components["schemas"]["LyricsWord"][] | null;
+            /**
+             * Opposite
+             * @default false
+             */
+            opposite: boolean;
+            /** Bg */
+            bg: components["schemas"]["LyricsBg"][] | null;
         };
         /** LyricsOut */
         LyricsOut: {
@@ -11560,6 +11581,13 @@ export interface components {
             t: number;
             /** Text */
             text: string;
+            /** End */
+            end: number | null;
+            /**
+             * Part
+             * @default false
+             */
+            part: boolean;
         };
         /** MeOut */
         MeOut: {
@@ -13847,6 +13875,8 @@ export interface components {
             title: string;
             /** On */
             on: boolean;
+            /** Unavailable */
+            unavailable: string | null;
         };
         /** SplitAlbumsOut */
         SplitAlbumsOut: {

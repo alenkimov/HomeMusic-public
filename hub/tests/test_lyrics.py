@@ -34,8 +34,16 @@ def test_netease_and_lrclib_formats():
     assert [x["t"] for x in parse.parse_lrc(lrc)] == [7710, 8810]
     yrc = "[100,900](100,400,0)He(500,500,0)llo\n[2000,500](2000,500,0)x"
     lines = parse.parse_yrc(yrc)
-    assert lines[0] == {"t": 100, "end": 1000, "text": "Hello", "words": [{"t": 100, "text": "He"}, {"t": 500, "text": "llo"}]}
-    assert "words" not in lines[1]
+    assert lines[0] == {
+        "t": 100,
+        "end": 1000,
+        "text": "Hello",
+        "words": [
+            {"t": 100, "end": 500, "text": "He", "part": True},
+            {"t": 500, "end": 1000, "text": "llo"},
+        ],
+    }
+    assert lines[1]["words"] == [{"t": 2000, "end": 2500, "text": "x"}]
     doc = {"lines": [{"text": "a b", "start_ms": 10, "end_ms": 90, "words": [{"text": "a ", "start_ms": 10}, {"text": "b", "start_ms": 50}]},
                      {"text": "one", "start_ms": 100, "words": [{"text": "one", "start_ms": 100}]}, {"text": " ", "start_ms": 5}]}
     lines = parse.parse_lyricsfile(doc)
@@ -105,8 +113,9 @@ async def test_sources_in_order_then_the_database(env):
                    ovh=Found("ovh", plain="просто текст"))
     r = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()
     assert (r["track_id"], r["kind"], r["source"], r["source_title"]) == (track_id, "synced", "netease", "NetEase")
-    # the sources that may have the words timed are still asked; one that only has plain texts no longer is
-    assert r["lines"] == [{"t": 1000, "text": "строка", "end": None, "words": None}] and calls == ["file", "lrclib", "lrcred", "lyricsplus", "netease"]
+    # the sources that may have the words timed are still asked; one that only has synced/plain texts after netease is skipped
+    assert r["lines"] == [{"t": 1000, "text": "строка", "end": None, "words": None, "opposite": False, "bg": None}]
+    assert "ovh" not in calls and "genius" not in calls and "qqmusic" not in calls and "netease" in calls
 
     calls.clear()
     assert (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()["kind"] == "synced"
@@ -125,12 +134,12 @@ async def test_sources_in_order_then_the_database(env):
 
 
 async def test_not_found_is_remembered_and_a_choice_is_kept(env):
-    from app.lyrics.providers import Found
+    from app.lyrics.providers import ORDER, Found
 
     c, calls, answers = env["client"], env["calls"], env["answers"]
     track_id = await add_track()
     r = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()
-    assert r["kind"] == "none" and len(calls) == 6
+    assert r["kind"] == "none" and len(calls) == len(ORDER)
     calls.clear()
     assert (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()["kind"] == "none" and calls == []
 
@@ -142,7 +151,7 @@ async def test_not_found_is_remembered_and_a_choice_is_kept(env):
     assert [(x["source"], x["kind"], x["preview"]) for x in found] == [("lrclib", "synced", "a"), ("ovh", "plain", "b\nc")]
 
     # «Другой вариант» asks each source on its own: what it has, or that it failed, and how long it took
-    assert [x["id"] for x in (await c.get("/api/lyrics/sources")).json()] == ["file", "lrclib", "lrcred", "lyricsplus", "netease", "ovh"]
+    assert [x["id"] for x in (await c.get("/api/lyrics/sources")).json()] == ORDER
     r = (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "ovh"})).json()
     assert (r["status"], r["kind"], r["preview"], r["source_title"]) == ("found", "plain", "b\nc", "lyrics.ovh") and r["seconds"] >= 0
     assert (await c.get("/api/lyrics/probe", params={"track_id": track_id, "source": "netease"})).json()["status"] == "none"
@@ -225,19 +234,20 @@ async def test_settings_order_and_the_background_scan(env):
 
     from app.db import session_scope
     from app.jobs.queue import run_job
-    from app.lyrics.providers import Found
+    from app.lyrics.providers import ORDER, Found
     from app.models.system import Job
 
     c, calls, answers = env["client"], env["calls"], env["answers"]
     await add_track("nd1")
     await add_track("nd2")
     r = (await c.get("/api/lyrics/settings")).json()
-    assert [x["id"] for x in r["sources"]] == ["file", "lrclib", "lrcred", "lyricsplus", "netease", "ovh"] and r["on_add"] and r["retry_days"] == 7
+    assert [x["id"] for x in r["sources"]] == ORDER and r["on_add"] and r["retry_days"] == 7
     assert r["stats"] == {"total": 2, "word": 0, "synced": 0, "plain": 0, "none": 0, "unchecked": 2}
 
     r = (await c.put("/api/lyrics/settings", json={"sources": [{"id": "ovh", "on": True}, {"id": "lrclib", "on": False},
                                                               {"id": "bogus", "on": True}], "retry_days": 30, "on_add": False})).json()
-    assert [(x["id"], x["on"]) for x in r["sources"]] == [("ovh", True), ("lrclib", False), ("file", True), ("lrcred", True), ("lyricsplus", True), ("netease", True)]
+    expected = [("ovh", True), ("lrclib", False)] + [(s, True) for s in ORDER if s not in ("ovh", "lrclib")]
+    assert [(x["id"], x["on"]) for x in r["sources"]] == expected
     assert r["retry_days"] == 30 and r["on_add"] is False
 
     answers["ovh"] = Found("ovh", plain="text")
@@ -532,12 +542,12 @@ async def test_the_kind_of_a_text_matters_more_than_its_source(env):
                    netease=Found("netease", lines=[{"t": 0, "text": "не спросят"}]))
     r = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()
     assert (r["kind"], r["source"], r["source_title"]) == ("word", "lyricsplus", "LyricsPlus")
-    assert calls == ["file", "lrclib", "lrcred", "lyricsplus"]  # words in hand: nobody else is asked
+    assert calls == ["file", "spicylyrics", "lrcred", "lyricsplus"]  # words in hand: nobody else is asked
 
     answers.pop("lyricsplus")
     answers.pop("netease")
     r = (await c.post("/api/lyrics/reset", json={"track_id": r["track_id"]})).json()
-    assert (r["kind"], r["source"]) == ("synced", "lrclib")  # of two texts timed by the line, the earlier source's
+    assert (r["kind"], r["source"]) == ("synced", "lrcred")  # of two texts timed by the line, the earlier source's
 
 
 def test_lyricsplus_lines():
@@ -548,8 +558,10 @@ def test_lyricsplus_lines():
                                                                          {"time": 2700, "duration": 800, "text": "line"}]},
         {"time": 0, "duration": 900, "text": "first", "syllabus": [{"time": 0, "duration": 900, "text": "first"}]},
         {"time": 5000, "duration": 10, "text": "  "}, {"text": "no time"}, "junk"])
-    assert lines == [{"t": 0, "end": 900, "text": "first"},
-                     {"t": 2000, "end": 3500, "text": "second line", "words": [{"t": 2000, "text": "second "}, {"t": 2700, "text": "line"}]}]
+    assert lines == [
+        {"t": 0, "end": 900, "text": "first", "words": [{"t": 0, "end": 900, "text": "first"}]},
+        {"t": 2000, "end": 3500, "text": "second line", "words": [{"t": 2000, "end": 2700, "text": "second"}, {"t": 2700, "end": 3500, "text": "line"}]},
+    ]
     assert parse.kind_of(lines, None) == "word"
 
 
@@ -565,7 +577,7 @@ async def test_sources_that_know_a_recording_by_its_isrc():
             "lines:\n  - text: Is this the real life?\n    start_ms: 0\n    end_ms: 2906\n    words:\n"
             "      - {text: 'Is ', start_ms: 0, end_ms: 458}\n      - {text: 'this', start_ms: 458, end_ms: 806}\n")))
         found = await providers.from_lrcred(q)
-        assert found is not None and found.kind == "word" and found.lines[0]["words"][1] == {"t": 458, "text": "this"}
+        assert found is not None and found.kind == "word" and found.lines[0]["words"][1] == {"t": 458, "end": 806, "text": "this"}
         # no ISRC: nothing to ask; a record of another length is not this recording
         assert await providers.from_lrcred(Query(artist="Queen", title="Bohemian Rhapsody", duration_s=355)) is None
         assert await providers.from_lrcred(Query(artist="Queen", title="x", duration_s=200, isrc="GBUM71029604")) is None
