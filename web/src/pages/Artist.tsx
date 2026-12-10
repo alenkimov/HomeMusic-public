@@ -242,7 +242,6 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
               className={buttonClass('outline', true, 'gap-1.5')}
             >
               <Icon name="heart" size={15} filled className="text-accent" />
-              <span className="hidden lg:inline">Вам нравится ·</span>
               {tracksWord(likedBy)}
             </Link>
           )}

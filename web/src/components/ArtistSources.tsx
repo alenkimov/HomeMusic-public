@@ -13,6 +13,12 @@ const NAMES: Record<string, string> = {
   deezer: 'Deezer', yandex: 'Яндекс Музыка', spotify: 'Spotify', applemusic: 'Apple Music',
   ytm: 'YouTube Music', soundcloud: 'SoundCloud', catalog: 'Каталог',
 };
+const SERVICE_ORDER: readonly string[] = ['spotify', 'yandex', 'applemusic', 'deezer'];
+
+export function artistServiceRank(service: string): number {
+  const index = SERVICE_ORDER.indexOf(service);
+  return index === -1 ? SERVICE_ORDER.length : index;
+}
 const monthly = (n: number) => `${num(n)} ${plural(n, ['слушатель', 'слушателя', 'слушателей'])} в месяц`;
 const people = (s: ArtistSourceOut) =>
   s.monthly_listeners != null ? monthly(s.monthly_listeners)
@@ -30,7 +36,7 @@ const people = (s: ArtistSourceOut) =>
  * there and its own followers — and a tap on one opens that page. The list hangs under the button on a computer and
  * is a window at the foot of the screen on a phone. */
 export function ArtistServiceButtons({ sources, compact = false }: { sources: ArtistSourceOut[]; compact?: boolean }) {
-  const services = [...new Set(sources.map((s) => s.service))];
+  const services = [...new Set(sources.map((s) => s.service))].sort((a, b) => artistServiceRank(a) - artistServiceRank(b));
   if (!services.length) return null;
   return (
     <>

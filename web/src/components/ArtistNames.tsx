@@ -13,7 +13,7 @@ import { Link, artistPath } from '../lib/router';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
 import { ArtistRow } from './Artist';
-import { ArtistServiceButtons } from './ArtistSources';
+import { ArtistServiceButtons, artistServiceRank } from './ArtistSources';
 import { ServiceBadge, serviceName } from './ServiceBadge';
 import { Button, Sheet, cx } from './ui';
 
@@ -76,7 +76,7 @@ const heading = 'pb-1 text-[12px] font-semibold uppercase tracking-wider text-mu
 const cross = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-dim hover:bg-fg/10 hover:text-fg';
 const pill = 'min-h-9 rounded-full px-3 text-[13px] font-semibold transition active:scale-95';
 /** a catalog's record -> its service (`app/catalog/models.py` CATALOG_SERVICES) */
-const SERVICE_OF: Record<string, string> = { dz: 'deezer', ym: 'yandex', sp: 'spotify', hm: 'hitmoz', mb: 'musicbrainz' };
+const SERVICE_OF: Record<string, string> = { dz: 'deezer', ym: 'yandex', sp: 'spotify', am: 'applemusic', hm: 'hitmoz', mb: 'musicbrainz' };
 const fans = (n: number) => `${n.toLocaleString('ru-RU')} ${plural(n, ['поклонник', 'поклонника', 'поклонников'])}`;
 const pageOf = (x: { ref?: string | null; name: string }) => (x.ref ? `/artist/${enc(x.ref)}` : `/artist-named/${enc(x.name)}`);
 
@@ -368,7 +368,9 @@ function LinkedProfiles({ card, onDetach }: { card: ArtistCardOut; onDetach: (pr
     queryFn: (signal) => api.artistProfiles(card.id, signal),
     enabled: refs.length > 0,
   });
-  const profiles = (res.data ?? []).filter((p) => refs.includes(p.ref));
+  const profiles = (res.data ?? [])
+    .filter((p) => refs.includes(p.ref))
+    .sort((a, b) => artistServiceRank(a.service) - artistServiceRank(b.service));
   return (
     <>
       {!refs.length && <p className="text-sm text-muted">Привязанных профилей нет</p>}
