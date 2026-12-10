@@ -118,6 +118,56 @@ export function updateMediaTitle() {
 
 subscribeVersionLabels(updateMediaTitle);
 
+function absUrl(src: string): string {
+  try {
+    return typeof window !== 'undefined' ? new URL(src, window.location.origin).href : src;
+  } catch {
+    return src;
+  }
+}
+
+function artworkOf(track: ListenTrack): MediaImage[] {
+  const out: MediaImage[] = [];
+  const main = track.cover_url ? absUrl(imageUrl(track.cover_url)) : '';
+  const small = track.cover_small_url ? absUrl(imageUrl(track.cover_small_url)) : '';
+  if (small && small !== main) out.push({ src: small, sizes: '192x192' });
+  if (main) out.push({ src: main, sizes: '512x512' });
+  return out;
+}
+
+export function setMediaPlaybackState(state: MediaSessionPlaybackState) {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.playbackState = state;
+  } catch {
+    /* unsupported state */
+  }
+}
+
+export function updateMediaPosition(duration: number, position: number, playbackRate = 1) {
+  if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') return;
+  if (!Number.isFinite(duration) || duration <= 0) return;
+  const pos = Number.isFinite(position) ? Math.min(duration, Math.max(0, position)) : 0;
+  const rate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  try {
+    navigator.mediaSession.setPositionState({ duration, playbackRate: rate, position: pos });
+  } catch {
+    /* browser rejected position state */
+  }
+}
+
+export function clearMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  const ms = navigator.mediaSession;
+  ms.metadata = null;
+  setMediaPlaybackState('none');
+  try {
+    ms.setPositionState?.();
+  } catch {
+    /* ignore */
+  }
+}
+
 export function updateMediaSession(
   track: ListenTrack,
   handlers: {
@@ -133,8 +183,10 @@ export function updateMediaSession(
   ms.metadata = new MediaMetadata({
     title: mediaTitle(track),
     artist: track.artist,
-    artwork: track.cover_url ? [{ src: imageUrl(track.cover_url), sizes: '500x500' }] : [],
+    album: track.album ?? '',
+    artwork: artworkOf(track),
   });
+  if (track.duration_s && track.duration_s > 0) updateMediaPosition(track.duration_s, 0, 1);
   try {
     ms.setActionHandler('play', handlers.resume);
     ms.setActionHandler('pause', handlers.pause);

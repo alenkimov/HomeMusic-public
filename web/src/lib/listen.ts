@@ -15,12 +15,15 @@ import {
   FADE_IN_MS,
   FADE_OUT_MS,
   applyVolume,
+  clearMediaSession,
   consumeFadeInOnPlaying,
   fade,
   hardPause,
   playAudio,
   setFadeGain,
   setFadeInOnPlaying,
+  setMediaPlaybackState,
+  updateMediaPosition,
   updateMediaSession,
   updateMediaTitle,
 } from './listenMedia';
@@ -175,6 +178,11 @@ function makeAudio(): HTMLAudioElement {
     const s = getListenState();
     if (a === rt.audio) setState({ position: rt.pendingSeek || a.currentTime, duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : s.duration });
   };
+  const syncMediaPos = () => {
+    if (a !== rt.audio) return;
+    const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : getListenState().duration;
+    updateMediaPosition(dur, rt.pendingSeek || a.currentTime, a.playbackRate || 1);
+  };
   a.addEventListener('loadedmetadata', () => {
     if (a !== rt.audio) return;
     if (rt.pendingPosition) {
@@ -186,13 +194,15 @@ function makeAudio(): HTMLAudioElement {
       rt.pendingSeek = 0;
     }
     sync();
+    syncMediaPos();
   });
   a.addEventListener('timeupdate', sync);
-  a.addEventListener('durationchange', sync);
+  a.addEventListener('durationchange', () => { sync(); syncMediaPos(); });
   a.addEventListener('playing', () => { if (a === rt.audio) nowPlaying(); });
   a.addEventListener('seeking', () => { if (a === rt.audio) suspendClock(); });
   a.addEventListener('seeked', () => {
     if (a !== rt.audio) return;
+    syncMediaPos();
     const played = getPlayed();
     if (played?.started && !a.paused && a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) played.anchor = performance.now();
   });
@@ -206,16 +216,20 @@ function makeAudio(): HTMLAudioElement {
     if (a !== rt.audio) return;
     suspendClock();
     const s = getListenState();
-    if (!a.ended && (s.phase === 'playing' || s.phase === 'loading')) setState({ phase: 'paused' });
+    if (!a.ended && (s.phase === 'playing' || s.phase === 'loading')) {
+      setState({ phase: 'paused' });
+      setMediaPlaybackState('paused');
+      syncMediaPos();
+    }
   });
   a.addEventListener('ended', () => {
     if (a !== rt.audio) return;
     if (endedEarly(a)) return;
     reportEnd(true);
     const s = getListenState();
-    if (rt.pendingPlayback || rt.manualOpening) setState({ phase: 'ended' });
+    if (rt.pendingPlayback || rt.manualOpening) { setState({ phase: 'ended' }); setMediaPlaybackState('paused'); }
     else if (s.repeat === 'one') { because('repeat-one'); start(s.queue, s.index, { auto: true }); }
-    else if (!(because('ended'), advance(true))) { rt.cause = null; setState({ phase: 'ended' }); }
+    else if (!(because('ended'), advance(true))) { rt.cause = null; setState({ phase: 'ended' }); setMediaPlaybackState('paused'); }
   });
   a.addEventListener('error', () => { if (a === rt.audio) mediaFailed(a); });
   return a;
@@ -236,6 +250,11 @@ function nowPlaying() {
   if (consumeFadeInOnPlaying()) fade(1, FADE_IN_MS);
   if (rt.resolving) rt.resolving.retryMedia = false;
   setState({ phase: 'playing', error: null });
+  setMediaPlaybackState('playing');
+  if (rt.audio) {
+    const dur = Number.isFinite(rt.audio.duration) && rt.audio.duration > 0 ? rt.audio.duration : getListenState().duration;
+    updateMediaPosition(dur, rt.pendingSeek || rt.audio.currentTime, rt.audio.playbackRate || 1);
+  }
   confirmManualPlayback();
   refreshInfo();
   reportStart();
@@ -681,7 +700,7 @@ export function stopListening() {
   rt.unshuffled = null;
   rt.smartHooks?.end();
   setState({ track: null, queue: [], index: 0, info: null, error: null, phase: 'paused', position: 0, duration: 0, smart: false });
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+  clearMediaSession();
 }
 
 // Wire runtime hooks shared across listen* modules
