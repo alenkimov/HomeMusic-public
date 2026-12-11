@@ -122,7 +122,7 @@ async def test_the_real_work_is_written_down_and_tells_the_state(env):
     assert body["attention"] == 1
     keys = {x["key"] for x in body["services"]}
     assert "telegram" not in keys  # only the version of its library is watched («О сервере»)
-    assert {"lrclib", "netease", "itunes", "listenbrainz", "googletranslate", "llm"} <= keys  # each a service of its own
+    assert {"lrclib", "netease", "itunes", "listenbrainz", "llm"} <= keys  # each a service of its own
     llm = next(x for x in body["services"] if x["key"] == "llm")
     assert llm["state"] == "off" and llm["checks"][0]["off"] == "ИИ не настроен"
 
@@ -216,24 +216,9 @@ def test_the_next_night():
     assert next_night(datetime(2026, 11, 27, 2, 0, tzinfo=UTC), zone) == 23 * 3600  # 05:00: tomorrow
 
 
-@pytest.mark.asyncio
-async def test_the_translators_and_apple_music_are_known_by_the_real_work(env, monkeypatch):
+def test_apple_music_cache_key_maps_to_check():
     from app import checks
-    from app.lyrics import translate
 
-    async def google(lines, target):
-        raise translate.TranslateError("Google Translate отказывает запросам с этого адреса")
-
-    async def mymemory(lines, target, source):
-        return ["Blood type on the sleeve"]
-
-    monkeypatch.setattr(translate, "google", google)
-    monkeypatch.setattr(translate, "mymemory", mymemory)
-    got, by = await translate.translate(["Группа крови на рукаве"], "en", ["google", "mymemory"])
-    assert (got, by) == (["Blood type on the sleeve"], "mymemory")
-    await checks.flush()
-    rows = {(r.check, r.ok) for r in await _rows()}
-    assert rows == {("translate.google", False), ("translate.mymemory", True)}
     assert checks.check_of_cache_key("itunes:editions:v1:artist=Queen") == "itunes.editions"
 
 
@@ -249,32 +234,3 @@ def test_shape_observation_filters_mixed_search_variants():
     assert checks.should_observe_cache_key("sp:search:track:5:кино") is False
     assert checks.should_observe_cache_key("am:search:artists,albums,songs:10:кино") is True
     assert checks.should_observe_cache_key("am:search:songs:5:кино") is False
-
-
-@pytest.mark.asyncio
-async def test_google_translate_uses_clients5_and_falls_back(monkeypatch):
-    import httpx
-
-    from app.lyrics import translate
-
-    calls: list[str] = []
-
-    def ok_handler(request: httpx.Request) -> httpx.Response:
-        calls.append(request.url.host)
-        return httpx.Response(200, json=[["Line one\nLine two", "ru"]])
-
-    monkeypatch.setattr(translate, "make_client", lambda **_kw: httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)))
-    assert await translate.google(["Строка один", "Строка два"], "en") == ["Line one", "Line two"]
-    assert calls == ["clients5.google.com"]
-
-    calls.clear()
-
-    def fallback_handler(request: httpx.Request) -> httpx.Response:
-        calls.append(request.url.host)
-        if request.url.host == "clients5.google.com":
-            return httpx.Response(429, text="Sorry...")
-        return httpx.Response(200, json=[[["Fallback line", "Строка", None, None, 1]]])
-
-    monkeypatch.setattr(translate, "make_client", lambda **_kw: httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)))
-    assert await translate.google(["Строка"], "en") == ["Fallback line"]
-    assert calls == ["clients5.google.com", "translate.googleapis.com"]

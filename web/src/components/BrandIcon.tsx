@@ -33,14 +33,12 @@ const BRANDS: Record<string, { color: string; d: string; box?: number; plate?: s
 };
 
 const LOGOS: Record<string, string> = { navidrome, soulseek };
-const brandKey = (service: string) => service === 'googletranslate' ? 'google' : service;
-export const hasBrand = (service: string): boolean => Object.hasOwn(BRANDS, brandKey(service)) || Object.hasOwn(LOGOS, service);
+export const hasBrand = (service: string): boolean => Object.hasOwn(BRANDS, service) || Object.hasOwn(LOGOS, service);
 
 export function BrandIcon({ service, size = 22, className = '' }: { service: string; size?: number; className?: string }) {
   if (Object.hasOwn(LOGOS, service)) return <img src={LOGOS[service]} width={size} height={size} className={className} alt="" />;
-  const key = brandKey(service);
-  if (!Object.hasOwn(BRANDS, key)) return null;
-  const b = BRANDS[key];
+  if (!Object.hasOwn(BRANDS, service)) return null;
+  const b = BRANDS[service];
   return (
     <svg width={size} height={size} viewBox={`0 0 ${b.box ?? 24} ${b.box ?? 24}`} aria-hidden="true" className={className} fill={b.color}>
       {b.plate && <rect width={b.box ?? 24} height={b.box ?? 24} rx={(b.box ?? 24) * 0.285} fill={b.plate} />}

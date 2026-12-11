@@ -12922,7 +12922,7 @@
      "lyrics"
     ],
     "summary": "Retranslate",
-    "description": "Translate again (with another translator): the lines corrected by hand stay.",
+    "description": "Translate again with the Hub's LLM: the lines corrected by hand stay.",
     "operationId": "retranslate_api_lyrics_translation_redo_post",
     "requestBody": {
      "content": {
@@ -13014,45 +13014,6 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/TranslatorsOut"
-        }
-       }
-      }
-     }
-    }
-   },
-   "put": {
-    "tags": [
-     "lyrics"
-    ],
-    "summary": "Save Translators",
-    "operationId": "save_translators_api_lyrics_translators_put",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/TranslatorsIn"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/TranslatorsOut"
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
         }
        }
       }
@@ -44551,22 +44512,6 @@
     ],
     "title": "TranslationOut"
    },
-   "TranslatorsIn": {
-    "properties": {
-     "providers": {
-      "items": {
-       "$ref": "#/components/schemas/SourceIn"
-      },
-      "type": "array",
-      "title": "Providers"
-     }
-    },
-    "type": "object",
-    "required": [
-     "providers"
-    ],
-    "title": "TranslatorsIn"
-   },
    "TranslatorsOut": {
     "properties": {
      "providers": {
@@ -44586,13 +44531,19 @@
      "llm": {
       "type": "boolean",
       "title": "Llm"
+     },
+     "model": {
+      "type": "string",
+      "title": "Model",
+      "default": ""
      }
     },
     "type": "object",
     "required": [
      "providers",
      "langs",
-     "llm"
+     "llm",
+     "model"
     ],
     "title": "TranslatorsOut"
    },

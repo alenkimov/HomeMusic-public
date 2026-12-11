@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import audit, vocal
 from app.ai import llm
 from app.auth import admin_user, current_user
+from app.config import get_settings
 from app.db import get_session, session_scope
 from app.jobs.queue import notify
 from app.library.files import main_of
@@ -322,18 +323,16 @@ class TranslationLineIn(Schema):
 
 
 class TranslatorsOut(Schema):
-    providers: list[SourceSwitchOut]  # in the order they are tried
+    providers: list[SourceSwitchOut]
     langs: list[LangOut]
     llm: bool  # the Hub's LLM is set up
-
-
-class TranslatorsIn(Schema):
-    providers: list[SourceIn]
+    model: str = ""  # active LLM model used for lyrics translation
 
 
 def _translation_out(r: translations.Result) -> TranslationOut:
+    title = translate.TITLES.get(r.provider or "") or translate.LEGACY_TITLES.get(r.provider or "")
     return TranslationOut(status=r.status, lang=r.lang, detected=r.detected, provider=r.provider,
-                          provider_title=translate.TITLES.get(r.provider or ""), lines=r.lines, edited=r.edited)
+                          provider_title=title, lines=r.lines, edited=r.edited)
 
 
 def _lang(code: str) -> str:
@@ -362,14 +361,13 @@ async def translation(track_id: int, lang: str, skip: str = "", force: bool = Fa
 @router.post("/translation/redo", response_model=TranslationOut)
 async def retranslate(body: RetranslateIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
-    """Translate again (with another translator): the lines corrected by hand stay."""
+    """Translate again with the Hub's LLM: the lines corrected by hand stay."""
     if body.provider is not None and body.provider not in translate.PROVIDERS:
         raise HTTPException(400, "Неизвестный переводчик")
     track = await _own(s, body.track_id)
-    order = [x["id"] for x in (await translations.get_settings(s))["providers"] if x["on"]]
     try:
         r = await translations.get(s, track, _lang(body.lang), force=True,
-                                   provider=body.provider or (order[0] if order else "llm"), variant_id=body.variant_id)
+                                   provider="llm", variant_id=body.variant_id)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     except translate.TranslateError as e:
@@ -388,24 +386,19 @@ async def edit_translation(body: TranslationLineIn, user: User = Depends(current
     return _translation_out(r)
 
 
-async def _translators_out(s: AsyncSession) -> TranslatorsOut:
-    v = await translations.get_settings(s)
-    return TranslatorsOut(providers=[SourceSwitchOut(**x, title=translate.TITLES[x["id"]]) for x in v["providers"]],
-                          langs=[LangOut(code=code, title=names[0]) for code, names in translate.LANGS.items()],
-                          llm=llm.configured())
+async def _translators_out() -> TranslatorsOut:
+    cfg = get_settings()
+    return TranslatorsOut(
+        providers=[SourceSwitchOut(id="llm", title=translate.TITLES["llm"], on=True)],
+        langs=[LangOut(code=code, title=names[0]) for code, names in translate.LANGS.items()],
+        llm=llm.configured(cfg),
+        model=cfg.llm_model if llm.configured(cfg) else "",
+    )
 
 
 @router.get("/translators", response_model=TranslatorsOut)
-async def translators(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    return await _translators_out(s)
-
-
-@router.put("/translators", response_model=TranslatorsOut)
-async def save_translators(body: TranslatorsIn, user: User = Depends(admin_user),
-                           s: AsyncSession = Depends(get_session, scope="function")):
-    await translations.save_settings(s, body.model_dump())
-    await s.commit()
-    return await _translators_out(s)
+async def translators(user: User = Depends(current_user)):
+    return await _translators_out()
 
 
 async def _settings_out(s: AsyncSession) -> SettingsOut:

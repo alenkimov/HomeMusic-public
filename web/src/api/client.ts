@@ -761,7 +761,6 @@ export const api = {
   lyricsTranslationLine: (track_id: number, lang: string, index: number, text: string, variant_id?: number | null) =>
     request<LyricsTranslation>('PUT', '/api/lyrics/translation/line', { json: { track_id, lang, index, text, variant_id } }),
   lyricsTranslators: (signal?: AbortSignal) => request<LyricsTranslators>('GET', '/api/lyrics/translators', { signal }),
-  lyricsSaveTranslators: (providers: { id: string; on: boolean }[]) => request<LyricsTranslators>('PUT', '/api/lyrics/translators', { json: { providers } }),
   lyricsSources: () => request<Answer<'/api/lyrics/sources', 'get'>>('GET', '/api/lyrics/sources'),
   lyricsProbe: (track_id: number, source: string, refresh = false) =>
     request<Answer<'/api/lyrics/probe', 'get'>>(

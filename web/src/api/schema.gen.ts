@@ -4498,7 +4498,7 @@ export interface paths {
         put?: never;
         /**
          * Retranslate
-         * @description Translate again (with another translator): the lines corrected by hand stay.
+         * @description Translate again with the Hub's LLM: the lines corrected by hand stay.
          */
         post: operations["retranslate_api_lyrics_translation_redo_post"];
         delete?: never;
@@ -4536,8 +4536,7 @@ export interface paths {
         };
         /** Translators */
         get: operations["translators_api_lyrics_translators_get"];
-        /** Save Translators */
-        put: operations["save_translators_api_lyrics_translators_put"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -15261,11 +15260,6 @@ export interface components {
              */
             edited: number[];
         };
-        /** TranslatorsIn */
-        TranslatorsIn: {
-            /** Providers */
-            providers: components["schemas"]["SourceIn"][];
-        };
         /** TranslatorsOut */
         TranslatorsOut: {
             /** Providers */
@@ -15274,6 +15268,11 @@ export interface components {
             langs: components["schemas"]["LangOut"][];
             /** Llm */
             llm: boolean;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
         };
         /** TrashRestoredOut */
         TrashRestoredOut: {
@@ -24552,39 +24551,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TranslatorsOut"];
-                };
-            };
-        };
-    };
-    save_translators_api_lyrics_translators_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TranslatorsIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TranslatorsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

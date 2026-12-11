@@ -303,19 +303,16 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
     c, answers = env["client"], env["answers"]
     track_id = await add_track()
     asked: list[tuple[str, str, list[str]]] = []
+    version = {"n": 0}
 
     async def fake_llm(lines, target, **kw):
         asked.append(("llm", target, list(lines)))
         if target == "de":
             raise translate.TranslateError("ИИ не ответил вовремя")
-        return [f"{target}:{x}" for x in lines]
-
-    async def fake_google(lines, target):
-        asked.append(("google", target, list(lines)))
-        return [f"g-{target}:{x}" for x in lines]
+        prefix = f"v{version['n']}-{target}" if version["n"] else target
+        return [f"{prefix}:{x}" for x in lines]
 
     monkeypatch.setattr(translate, "llm", fake_llm)
-    monkeypatch.setattr(translate, "google", fake_google)
     answers["lrclib"] = Found("lrclib", lines=[{"t": 0, "text": "君はつぶやいた"}, {"t": 5, "text": ""},
                                                  {"t": 9, "text": "猫の後を"}, {"t": 12, "text": "君はつぶやいた"}])
     r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()
@@ -326,9 +323,8 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
     asked.clear()
     assert (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()["lines"] == r["lines"]
     assert asked == []  # the second time it comes from the database
-    # another language is another translation; a translator that fails gives way to the next
-    r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "de"})).json()
-    assert (r["provider"], r["lines"][0]) == ("google", "g-de:君はつぶやいた")
+    # LLM error surfaces cleanly as 502
+    assert (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "de"})).status_code == 502
     # the song's own language, and a language the listener reads, are left alone — unless asked
     assert (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ja"})).json()["status"] == "same"
     q = {"track_id": track_id, "lang": "en", "skip": "ja,ru"}
@@ -339,11 +335,14 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
     # a line corrected by hand stays through a new translation
     r = (await c.put("/api/lyrics/translation/line", json={"track_id": track_id, "lang": "ru", "index": 2, "text": " вслед за котом "})).json()
     assert r["lines"][2] == "вслед за котом" and r["edited"] == [2]
-    r = (await c.post("/api/lyrics/translation/redo", json={"track_id": track_id, "lang": "ru", "provider": "google"})).json()
-    assert (r["provider"], r["lines"][0], r["lines"][2], r["edited"]) == ("google", "g-ru:君はつぶやいた", "вслед за котом", [2])
+    version["n"] = 2
+    r = (await c.post("/api/lyrics/translation/redo", json={"track_id": track_id, "lang": "ru", "provider": "llm"})).json()
+    assert (r["provider"], r["lines"][0], r["lines"][2], r["edited"]) == ("llm", "v2-ru:君はつぶやいた", "вслед за котом", [2])
+    assert (await c.post("/api/lyrics/translation/redo", json={"track_id": track_id, "lang": "ru", "provider": "google"})).status_code == 400
     assert (await c.put("/api/lyrics/translation/line", json={"track_id": track_id, "lang": "ru", "index": 9, "text": "x"})).status_code == 404
 
     # another text for the track: its translation is made again
+    version["n"] = 0
     answers["ovh"] = Found("ovh", plain="one\ntwo")
     await c.post("/api/lyrics/choose", json={"track_id": track_id, "source": "ovh"})
     r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()
@@ -356,16 +355,14 @@ async def test_a_translation_is_made_once_kept_per_language_and_corrected_by_han
     chosen = (await c.post("/api/lyrics/choose", json={"track_id": track_id, "variant_id": variant["variant_id"]})).json()
     r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru",
                                                        "variant_id": chosen["variant_id"]})).json()
-    assert (r["provider"], r["lines"][2], r["edited"]) == ("google", "вслед за котом", [2])
+    assert (r["provider"], r["lines"][2], r["edited"]) == ("llm", "вслед за котом", [2])
     assert not asked
     r = (await c.get("/api/lyrics/translation", params={"track_id": track_id, "lang": "ru"})).json()
     assert r["lines"][2] == "вслед за котом"
 
-    # the admin's order of translators
+    # translator metadata: LLM only
     r = (await c.get("/api/lyrics/translators")).json()
-    assert [x["id"] for x in r["providers"]] == ["llm", "google", "mymemory"] and {"code": "en", "title": "English"} in r["langs"]
-    r = (await c.put("/api/lyrics/translators", json={"providers": [{"id": "google", "on": True}, {"id": "llm", "on": False}]})).json()
-    assert [(x["id"], x["on"]) for x in r["providers"]] == [("google", True), ("llm", False), ("mymemory", True)]
+    assert [x["id"] for x in r["providers"]] == ["llm"] and {"code": "en", "title": "English"} in r["langs"]
 
 
 def test_a_song_may_be_in_several_languages():

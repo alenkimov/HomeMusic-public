@@ -36,7 +36,7 @@ from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.jobs.queue import enqueue, handler, notify
 from app.listenbrainz import API
-from app.lyrics import providers, sources_extra, translate
+from app.lyrics import providers, sources_extra
 from app.mixes.sources import lastfm_artist_tags, lastfm_configured
 from app.models.base import utcnow
 from app.models.outbound import ServiceCheck
@@ -315,19 +315,6 @@ async def _listenbrainz(rec: Recorder) -> None:
         await rec("listenbrainz.api", False, checks.error_words(e), t0)
 
 
-async def _translate(rec: Recorder) -> None:
-    for check, ask in (("translate.google", lambda: translate.google(["Группа крови на рукаве"], "en")),
-                       ("translate.mymemory", lambda: translate.mymemory(["Группа крови на рукаве"], "en", "ru"))):
-        if check not in rec.todo:
-            continue
-        t0 = time.monotonic()
-        try:
-            got = await ask()
-            await rec(check, bool(got and got[0]), f"«{got[0]}»" if got and got[0] else "пустой перевод", t0)
-        except _PROBE_ERRORS as e:
-            await rec(check, False, checks.error_words(e), t0)
-
-
 async def _llm(rec: Recorder) -> None:
     """The model's server answers with its list of models (nothing spent); gateways that disable GET /models (404/405,
     such as Cloudflare AI Gateway /compat) fall back to a 1-token chat completion ping."""
@@ -369,7 +356,6 @@ GROUPS: tuple[tuple[tuple[str, ...], Callable[[Recorder], Awaitable[None]]], ...
     (("itunes.editions",), _itunes),
     (("listenbrainz.api",), _listenbrainz),
     (tuple(f"lyrics.{s}" for s in LYRICS_SOURCES), _lyrics),
-    (("translate.google", "translate.mymemory"), _translate),
     (("llm.api",), _llm),
 )
 

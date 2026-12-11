@@ -82,7 +82,7 @@ class LyricsTranslation(Base):
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
     lang: Mapped[str] = mapped_column(String(8), primary_key=True)  # ru/en/...
     source_sig: Mapped[str] = mapped_column(String(40), primary_key=True)
-    provider: Mapped[str | None] = mapped_column(String(16))  # llm/google/mymemory
+    provider: Mapped[str | None] = mapped_column(String(16))  # llm (legacy: google/mymemory)
     lines_json: Mapped[list[Any] | None] = mapped_column(JSONB)  # line for line with the text it was made of
     edited_json: Mapped[list[Any] | None] = mapped_column(JSONB)  # the lines a listener corrected by hand
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

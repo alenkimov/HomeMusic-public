@@ -77,7 +77,7 @@ SERVICES: dict[str, tuple[str, ...]] = {
     "google": ("*.googleapis.com", "accounts.google.com", "*.google.com"),
     "telegram": ("api.telegram.org",),
     "lyrics": ("lrclib.net", "*.lrclib.net", "lrc.red", "*.lrc.red", "music.163.com", "*.music.163.com",
-               "api.lyrics.ovh", "lyricsplus.prjktla.my.id", "api.mymemory.translated.net"),
+               "api.lyrics.ovh", "lyricsplus.prjktla.my.id", "lyricsplus.binimum.org"),
     "ipinfo": ("ipinfo.io",),
 }
 # what the admin page offers to give a proxy of its own

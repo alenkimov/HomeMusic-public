@@ -17,7 +17,7 @@ from app.models.lyrics import Lyrics, LyricsTranslation, LyricsVariant
 from app.models.system import AppSetting
 
 SETTINGS_KEY = "lyrics_translate"
-DEFAULT_ORDER = ("llm", "google", "mymemory")
+DEFAULT_ORDER = ("llm",)
 
 _locks: dict[tuple[int, str, str], asyncio.Lock] = {}
 

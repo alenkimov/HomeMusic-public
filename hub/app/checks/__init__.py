@@ -69,7 +69,7 @@ SERVICES: dict[str, str] = {
     "spicylyrics": "Spicy Lyrics", "lrclib": "LRCLIB", "lrcred": "lrc.red", "lyricsplus": "LyricsPlus",
     "karalyr": "Karalyr", "kugou": "Kugou", "netease": "NetEase", "qqmusic": "QQ Music",
     "musixmatch": "Musixmatch", "genius": "Genius", "ovh": "lyrics.ovh",
-    "googletranslate": "Google Translate", "mymemory": "MyMemory", "llm": "ИИ Хаба",
+    "llm": "ИИ Хаба",
 }
 
 CHECKS: tuple[Check, ...] = (
@@ -116,8 +116,6 @@ CHECKS: tuple[Check, ...] = (
     Check("lyrics.musixmatch", "musixmatch", "Текст песни"),
     Check("lyrics.genius", "genius", "Текст песни"),
     Check("lyrics.ovh", "ovh", "Текст песни"),
-    Check("translate.google", "googletranslate", "Перевод текста"),
-    Check("translate.mymemory", "mymemory", "Перевод текста"),
     Check("llm.api", "llm", "Модель отвечает"),
 )
 BY_KEY = {c.key: c for c in CHECKS}

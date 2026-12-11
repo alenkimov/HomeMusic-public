@@ -544,7 +544,7 @@ function TranslateSheet({ trackId, variantId, prefs, tr, busy, error, original, 
   onClose: () => void;
 }) {
   const [info, setInfo] = useState<LyricsTranslators | null>(null);
-  const [redoing, setRedoing] = useState<string | null>(null);
+  const [redoing, setRedoing] = useState(false);
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -555,10 +555,10 @@ function TranslateSheet({ trackId, variantId, prefs, tr, busy, error, original, 
   }, []);
   const langs = info?.langs ?? LANG_FALLBACK;
   const name = (code?: string | null) => langs.find((l) => l.code === code)?.title ?? code ?? '';
-  const redo = async (provider: string) => {
-    setRedoing(provider);
-    const r = await attempt(() => api.lyricsRetranslate(trackId, prefs.lang, provider, variantId));
-    setRedoing(null);
+  const redo = async () => {
+    setRedoing(true);
+    const r = await attempt(() => api.lyricsRetranslate(trackId, prefs.lang, 'llm', variantId));
+    setRedoing(false);
     if (r) onChanged(r);
   };
   const saveLine = async (index: number, text: string) => {
@@ -635,12 +635,11 @@ function TranslateSheet({ trackId, variantId, prefs, tr, busy, error, original, 
         {prefs.on && tr?.status === 'ready' && (
           <div className="space-y-2 border-t border-line/60 pt-3">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-              Перевести заново:
-              {(info?.providers ?? []).filter((x) => x.on && (x.id !== 'llm' || info?.llm)).map((x) => (
-                <Button key={x.id} small busy={redoing === x.id} disabled={!!redoing} onClick={() => void redo(x.id)}>
-                  <ServiceBadge service={x.id} label={x.title} />
+              {info?.llm && (
+                <Button small icon="refresh" busy={redoing} disabled={redoing} onClick={() => void redo()}>
+                  Перевести заново
                 </Button>
-              ))}
+              )}
               <Button small icon="edit" onClick={() => setEditing((v) => !v)}>
                 {editing ? 'Скрыть правку' : 'Править строки'}
               </Button>
