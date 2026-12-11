@@ -44,6 +44,7 @@ from app.library.cards import keep_fresh
 from app.library.tracks import fold_known
 from app.listenbrainz import loop as listenbrainz_loop
 from app.logging_setup import log_file, setup_logging
+from app.lyrics.bg_translate import loop as lyrics_translate_loop
 from app.mixes import core as mixes_core
 from app.mixes import discover, smart, wave
 from app.mixes.core import schedule_loop
@@ -134,6 +135,7 @@ async def lifespan(app: FastAPI):
         tasks.append(_loop_task(audio_features_loop(), "audio-features"))
         tasks.append(_loop_task(vocal_loop(), "vocal"))
         tasks.append(_loop_task(uncensor_loop(), "uncensor-audio"))
+        tasks.append(_loop_task(lyrics_translate_loop(), "lyrics-translate"))
 
         tasks.append(_loop_task(artist_pages_loop(), "artist-pages"))
 

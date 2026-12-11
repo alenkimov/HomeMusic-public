@@ -602,7 +602,7 @@ function TranslateSheet({ trackId, variantId, prefs, tr, busy, error, original, 
               <span className="text-warn">{error}</span>
             ) : tr?.status === 'ready' ? (
               <span className="text-muted">
-                Перевёл: <ServiceBadge service={tr.provider} label={tr.provider_title} />
+                Перевёл: <ServiceBadge service={tr.provider} label={tr.model || tr.provider_title} />
                 {tr.detected ? ` · с языка: ${name(tr.detected)}` : ''}
                 {tr.edited.length ? ` · исправлено строк: ${tr.edited.length}` : ''}
               </span>

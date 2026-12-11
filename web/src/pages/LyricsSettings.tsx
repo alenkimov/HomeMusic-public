@@ -140,27 +140,122 @@ export function LyricsSettingsPage() {
   );
 }
 
-/** Lyrics translation status: powered solely by the Hub's LLM (`LLM_*` in .env). */
+function formatEta(minutes: number | null | undefined): string | null {
+  if (!minutes || minutes <= 0) return null;
+  if (minutes < 60) return `≈ ${minutes} мин`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h >= 24) {
+    const d = Math.floor(h / 24);
+    const rh = h % 24;
+    return rh ? `≈ ${d} д ${rh} ч` : `≈ ${d} д`;
+  }
+  return m ? `≈ ${h} ч ${m} мин` : `≈ ${h} ч`;
+}
+
+const BG_STATE_META: Record<string, { label: string; tone: 'accent' | 'warn' | 'muted' }> = {
+  working: { label: 'Идёт перевод', tone: 'accent' },
+  waiting_embedder: { label: 'Ждёт анализа аудио', tone: 'muted' },
+  paused_gpu: { label: 'GPU занят', tone: 'warn' },
+  waiting_model: { label: 'Ожидает модель', tone: 'warn' },
+  paused_user: { label: 'На паузе', tone: 'muted' },
+  done: { label: 'Всё переведено', tone: 'accent' },
+  idle: { label: 'В ожидании', tone: 'muted' },
+  off: { label: 'Не настроен', tone: 'warn' },
+};
+
+/** Lyrics translation status and gradual background replacement / translation progress. */
 function Translators() {
-  const res = useHubQuery({ queryKey: qk.system.lyricsTranslators(), queryFn: (s) => api.lyricsTranslators(s) });
+  const res = useHubQuery({ queryKey: qk.system.lyricsTranslateBg(), queryFn: (s) => api.lyricsTranslateBg(s) });
+  const [toggling, setToggling] = useState(false);
   const v = res.data;
+  const activePoll = v && v.configured && v.enabled && v.state !== 'done' && v.state !== 'off';
+  useInterval(() => res.reload(true), activePoll ? 5000 : null);
   if (!v) return null;
+
+  const pct = v.total > 0 ? Math.min(100, Math.round((v.fresh / v.total) * 100)) : 0;
+  const eta = formatEta(v.eta_minutes);
+  const meta = BG_STATE_META[v.state] ?? BG_STATE_META.idle;
+
+  const onToggle = async (next: boolean) => {
+    setToggling(true);
+    const r = await attempt(() => api.lyricsTranslateBgToggle(next));
+    setToggling(false);
+    if (r) {
+      res.setData(r);
+      toast(next ? 'Фоновый перевод включён' : 'Фоновый перевод поставлен на паузу', 'success');
+    }
+  };
+
   return (
     <>
       <h3 className="px-4 pb-1 pt-6 text-base font-bold">Перевод текстов</h3>
-      <p className="px-4 pb-3 text-sm text-muted">Тексты переводит ИИ Хаба; готовый перевод хранится в базе отдельно для каждого языка. Язык слушатель выбирает сам — в плеере, кнопкой «Перевод» под текстом.</p>
+      <p className="px-4 pb-3 text-sm text-muted">
+        Тексты переводит ИИ Хаба; старые переводы остаются доступны до замены, а ручные правки строк сохраняются.
+      </p>
       <div className="px-4">
-        <div className="card flex items-center gap-3 p-3">
-          <div className="min-w-0 flex-1">
+        <div className="card space-y-3 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 font-semibold">
               <ServiceBadge service="llm" label="ИИ Хаба" />
-              {v.llm ? (
-                <Badge tone="accent">{v.model || 'настроен'}</Badge>
+              {v.configured ? (
+                <>
+                  <Badge tone="accent">{v.model || 'настроен'}</Badge>
+                  <Badge tone="muted">{v.is_local ? 'локально · GPU' : 'облако'}</Badge>
+                </>
               ) : (
                 <Badge tone="warn">ИИ не настроен</Badge>
               )}
             </div>
-            <div className="mt-0.5 text-xs text-muted">Модель из настроек ИИ Хаба (`LLM_*` в `.env`): переводит по смыслу, с учётом контекста песни и сленга.</div>
+            <div className="flex items-center gap-2.5">
+              <Badge tone={meta.tone}>{meta.label}</Badge>
+              {v.configured && (
+                <Toggle on={v.enabled} label="Фоновый перевод текстов" disabled={toggling} onChange={(on) => void onToggle(on)} />
+              )}
+            </div>
+          </div>
+
+          {v.state === 'working' && v.current_artist && v.current_title && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-accent/10 px-3 py-2 text-xs">
+              <span className="truncate text-fg">
+                Переводит: <span className="font-semibold">{v.current_artist} — {v.current_title}</span>
+              </span>
+              {v.rate_per_hour != null && <span className="shrink-0 font-medium text-accent">~{Math.round(v.rate_per_hour)} тр/ч</span>}
+            </div>
+          )}
+
+          {v.note && v.state !== 'working' && (
+            <div className="rounded-xl bg-fg/5 px-3 py-2 text-xs text-muted">{v.note}</div>
+          )}
+
+          {v.configured && v.total > 0 && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                <span className="font-medium text-fg">Актуальных переводов ({v.target.toUpperCase()})</span>
+                <span className="text-muted">
+                  {v.fresh.toLocaleString('ru-RU')} из {v.total.toLocaleString('ru-RU')} · {pct}%
+                  {eta ? ` · осталось ${eta}` : ''}
+                </span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-fg/10">
+                <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <span className="rounded-full bg-accent/15 px-2.5 py-0.5 text-accent">Новой моделью: {v.fresh.toLocaleString('ru-RU')}</span>
+                {v.outdated > 0 && (
+                  <span className="rounded-full bg-warn/15 px-2.5 py-0.5 text-warn">Старых к замене: {v.outdated.toLocaleString('ru-RU')}</span>
+                )}
+                {v.untranslated > 0 && (
+                  <span className="rounded-full bg-fg/10 px-2.5 py-0.5 text-muted">Без перевода: {v.untranslated.toLocaleString('ru-RU')}</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="text-[11px] text-dim">
+            {v.is_local
+              ? 'Настройки LYRICS_LLM_* в .env · при запуске игры или анализа аудио GPU освобождается автоматически'
+              : 'Настройки LYRICS_LLM_* / LLM_* в .env · фоновый перевод включается вручную'}
           </div>
         </div>
       </div>

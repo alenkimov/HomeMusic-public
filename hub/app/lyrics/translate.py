@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
-from typing import Any
 
 import openai
 
@@ -32,11 +31,19 @@ PROVIDERS = ("llm",)
 TITLES = {"llm": "ИИ Хаба"}
 LEGACY_TITLES = {"google": "Google Translate", "mymemory": "MyMemory"}
 
-LLM_BATCH = 20  # lines per request: a small model loses count on more
+PROMPT_VERSION = 2
+LLM_BATCH = 80  # send the whole song in one request for full context; halves automatically on miscount
 
 _EN = frozenset("the and you that for with are this have not but what all your from they will one when there can "
                 "love know just like don't it's i'm me my we be to of in is on so no oh".split())
 _WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+_VOCALIZATIONS = frozenset(
+    "oh ooh oooh ooooh ah aah aaah uh uhh huh yeah yea yay hey yo woah whoa la na da ba ha mm mmm hm hmm "
+    "ay ayy ayyy skrrt brr eh ey oho aha o a i ya ye".split()
+)
+_CYR_TARGETS = frozenset(("ru", "uk", "be", "kk"))
+_CYR_RE = re.compile(r"[\u0400-\u04FF]")
+_FOREIGN_SCRIPT_RE = re.compile(r"[A-Za-z\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]")
 
 
 class TranslateError(ExternalError):
@@ -136,54 +143,135 @@ def languages(text: str) -> list[str]:
     return [code for _, code in sorted(found, reverse=True)]
 
 
+def active_model() -> str:
+    """Configured model id for lyrics translation (empty if LLM is not configured)."""
+    if not ai_llm.lyrics_configured():
+        return ""
+    return ai_llm.lyrics_config()[2]
+
+
 def _same_shape(got: list[str] | None, want: int) -> bool:
     return isinstance(got, list) and len(got) == want and all(isinstance(x, str) for x in got)
 
 
-SYSTEM = """You translate song lyrics into {language}.
-You are given the lines of a song as a numbered list. Translate every line into {language}:
-- by meaning, in natural {language}, the way a good subtitle would: keep the mood, the imagery and the slang;
-- one line in, one line out, in the same order: never merge, split, drop or add lines;
-- a line that is already {language}, a name, or a sound («la la la», «oh») stays as it is;
-- no notes, no transliteration, no quotes around the lines.
-Answer with JSON only: {{"lines": ["...", "..."]}} — exactly as many strings as there are numbered lines."""
+def _norm_words(line: str) -> list[str]:
+    return [w.lower() for w in _WORD.findall(line)]
+
+
+def _needs_retranslate(src: str, dst: str, target: str) -> bool:
+    """True when `dst` looks like a foreign sentence accidentally left untranslated."""
+    if target not in _CYR_TARGETS:
+        return False
+    if _CYR_RE.search(dst):
+        return False
+    if not _FOREIGN_SCRIPT_RE.search(src):
+        return False
+    src_words = [w for w in _norm_words(src) if w not in _VOCALIZATIONS]
+    if len(src_words) < 3:
+        return False
+    dst_words = _norm_words(dst)
+    if not dst_words:
+        return True
+    if " ".join(src_words) == " ".join(w for w in dst_words if w not in _VOCALIZATIONS):
+        return True
+    overlap = sum(1 for w in src_words if w in set(dst_words))
+    return overlap >= 0.75 * len(src_words)
+
+
+SYSTEM = """You are a skilled literary translator adapting song lyrics into natural, idiomatic {language}.
+You are given numbered lines of a song. Translate EVERY line into {language}:
+- convey the real meaning, emotion, imagery, metaphors, slang and profanity naturally — never censor or soften harsh words, and never produce stiff word-for-word calques;
+- keep grammatical gender, speaker perspective and formal/informal address consistent across the whole song;
+- preserve exact 1-to-1 line alignment in the same order: never merge, split, drop or add lines;
+- translate every foreign line fully — do NOT leave English or foreign sentences untranslated;
+- keep a line unchanged ONLY if it is already in {language}, a proper name, or a pure vocalization/interjection («la la la», «oh», «yeah», «ooh», «na na»);
+- no explanations, no transliteration, no quotes or line numbers inside the strings.
+Answer with JSON only: {{"lines": ["...", "..."]}} — strictly as many strings as there are numbered lines."""
+
+FIX_SYSTEM = """You translate missed song lyric lines into natural, idiomatic {language}.
+These lines were accidentally left untranslated in a previous pass. Translate EVERY numbered line into {language}
+naturally (preserving slang, emotion and profanity, no literal calques).
+Keep exact 1-to-1 order and count. Answer with JSON only: {{"lines": ["...", "..."]}}."""
 
 
 async def llm(lines: list[str], target: str, *, artist: str = "", title: str = "") -> list[str]:
-    """The Hub's LLM, a batch of lines at a time; each batch knows the song and the lines just before it.
-    A local reasoning model is told not to reason: thinking a translation over takes it minutes and the whole
-    answer, where the plain translation takes seconds and reads the same."""
-    if not ai_llm.configured():
-        raise TranslateError("ИИ не настроен в Хабе (LLM_BASE_URL / LLM_API_KEY в .env)")
+    """Translate `lines` with the dedicated lyrics LLM (`LYRICS_LLM_*` or fallback `LLM_*`), sending the whole song
+    at once whenever possible for full context. Automatically retries lines accidentally left untranslated."""
+    if not ai_llm.lyrics_configured():
+        raise TranslateError("ИИ для перевода не настроен (LYRICS_LLM_* или LLM_* в .env)")
+    base_url, api_key, model, timeout_s = ai_llm.lyrics_config()
     language = LANGS[target][1]
     out: list[str] = []
     try:
-        async with ai_llm.LLMClient() as client:
-            extra = {"reasoning_effort": "none"} if ai_llm.is_local(client.base_url) else None
+        async with ai_llm.LLMClient(base_url=base_url, api_key=api_key, model=model, timeout_s=timeout_s) as client:
+            local = ai_llm.is_local(client.base_url)
+            extra: dict[str, object] | None = {"reasoning_effort": "none", "temperature": 0.25} if local else None
+
+            async def _call(system_prompt: str, user_prompt: str, want: int, max_tokens: int) -> list[str] | None:
+                resp = await client._client.chat.completions.create(
+                    model=client.model,
+                    extra_body=extra,
+                    **ai_llm.completion_limit(client.base_url, max_tokens),
+                    response_format={"type": "json_object"},
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                )
+                got = (ai_llm.extract_json_object(resp.choices[0].message.content or "") or {}).get("lines")
+                if _same_shape(got, want) and all(x.strip() for x in got):
+                    return [re.sub(r"^\d+\.\s*", "", x).strip() for x in got]
+                return None
+
+            async def _fix_missed(batch: list[str], translated: list[str]) -> list[str]:
+                missed = [i for i, (s, d) in enumerate(zip(batch, translated, strict=True)) if _needs_retranslate(s, d, target)]
+                if not missed:
+                    return translated
+                user = (
+                    f"Song: {artist} — {title}\n"
+                    f"Translate these {len(missed)} missed lines into {language}:\n"
+                    + "\n".join(f"{k + 1}. {batch[idx]}" for k, idx in enumerate(missed))
+                )
+                fixed = await _call(FIX_SYSTEM.format(language=language), user, len(missed), max(1500, len(missed) * 90))
+                if fixed is None:
+                    return translated
+                merged = list(translated)
+                for idx, line in zip(missed, fixed, strict=True):
+                    if line.strip():
+                        merged[idx] = line
+                return merged
+
             async def ask(start: int, count: int) -> list[str]:
                 """`count` lines from `start`, translated. An answer that is not line for line with them — a
                 wrong number of lines, a line left empty — is asked for once more; still wrong, the lines are
-                halved and each half asked for on its own, down to a single line: one stubborn line does not
-                cost the whole song its translation."""
+                halved and each half asked for on its own, down to a single line."""
                 batch = lines[start:start + count]
-                before = "\n".join(lines[max(0, start - 4):start])
-                user = (f"Song: {artist} — {title}\n"
-                        + (f"The lines just before these (for context only, do not translate them):\n{before}\n\n" if before else "")
-                        + f"Translate these {len(batch)} lines:\n"
-                        + "\n".join(f"{i + 1}. {x}" for i, x in enumerate(batch)))
-                got: Any = None
-                for _ in range(2):  # a miscount is usually a one-off
-                    resp = await client._client.chat.completions.create(
-                        model=client.model, extra_body=extra, **ai_llm.completion_limit(client.base_url, 4000),
-                        response_format={"type": "json_object"},
-                        messages=[{"role": "system", "content": SYSTEM.format(language=language)},
-                                  {"role": "user", "content": user}])
-                    got = (ai_llm.extract_json_object(resp.choices[0].message.content or "") or {}).get("lines")
-                    if _same_shape(got, len(batch)) and all(x.strip() for x in got):
-                        return [re.sub(r"^\d+\.\s*", "", x).strip() for x in got]
+                before = "\n".join(lines[max(0, start - 6):start])
+                user = (
+                    f"Song: {artist} — {title}\n"
+                    + (f"Previous lines (for context only, do not translate them):\n{before}\n\n" if before else "")
+                    + f"Translate these {len(batch)} lines into {language}:\n"
+                    + "\n".join(f"{i + 1}. {x}" for i, x in enumerate(batch))
+                )
+                budget = max(4000, len(batch) * 90)
+                for _ in range(2):
+                    got = await _call(SYSTEM.format(language=language), user, len(batch), budget)
+                    if got is not None:
+                        return await _fix_missed(batch, got)
                 if count == 1:
-                    if _same_shape(got, 1):
-                        return [re.sub(r"^\d+\.\s*", "", got[0]).strip() or batch[0]]  # a sound the model left alone
+                    resp = await client._client.chat.completions.create(
+                        model=client.model,
+                        extra_body=extra,
+                        **ai_llm.completion_limit(client.base_url, 600),
+                        response_format={"type": "json_object"},
+                        messages=[
+                            {"role": "system", "content": SYSTEM.format(language=language)},
+                            {"role": "user", "content": user},
+                        ],
+                    )
+                    raw = (ai_llm.extract_json_object(resp.choices[0].message.content or "") or {}).get("lines")
+                    if isinstance(raw, list) and _same_shape(raw, 1):
+                        return [re.sub(r"^\d+\.\s*", "", raw[0]).strip() or batch[0]]
                     raise TranslateError("ИИ вернул не столько строк, сколько в тексте")
                 half = count // 2
                 log.info("lyrics: the model miscounted %d lines, asking for them in halves", count)
@@ -194,7 +282,7 @@ async def llm(lines: list[str], target: str, *, artist: str = "", title: str = "
     except openai.APITimeoutError as e:
         raise TranslateError("ИИ не ответил вовремя") from e
     except openai.APIConnectionError as e:
-        raise TranslateError("Нет связи с ИИ Хаба — запущен ли он?") from e
+        raise TranslateError("Нет связи с ИИ для перевода — запущен ли он?") from e
     except openai.APIError as e:
         raise TranslateError(f"ИИ ответил ошибкой ({type(e).__name__})") from e
     return out

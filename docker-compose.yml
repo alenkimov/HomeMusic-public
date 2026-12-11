@@ -187,6 +187,38 @@ services:
       start_period: 20s
     logging: *logging
 
+  # Local LLM server (Ollama) for high-quality lyrics translation on GPU.
+  # Enable with COMPOSE_PROFILES=...,ollama in .env and set LYRICS_LLM_BASE_URL=http://ollama:11434/v1.
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    container_name: homemusic_ollama
+    restart: unless-stopped
+    expose:
+      - "11434"
+    environment:
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-2m}
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: q8_0
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama-models:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging: *logging
+
   # Reverse SSH tunnel: the VPS listens on 127.0.0.1:4533 / 127.0.0.1:8080 and Caddy serves them over HTTPS.
   # The tunnel key only allows these two remote listens.
   tunnel:
@@ -251,3 +283,4 @@ volumes:
   hub-data:
   embedder-data:
   embedder-models:
+  ollama-models:

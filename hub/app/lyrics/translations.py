@@ -28,6 +28,7 @@ class Result:
     lang: str
     detected: str | None = None
     provider: str | None = None
+    model: str | None = None
     lines: list[str] = field(default_factory=list)
     edited: list[int] = field(default_factory=list)
 
@@ -73,7 +74,20 @@ async def save_settings(s: AsyncSession, value: dict[str, Any]) -> dict[str, Any
 
 
 def _result(row: LyricsTranslation, detected: str | None) -> Result:
-    return Result("ready", row.lang, detected, row.provider, list(row.lines_json or []), list(row.edited_json or []))
+    return Result(
+        "ready", row.lang, detected, row.provider, row.model,
+        list(row.lines_json or []), list(row.edited_json or []),
+    )
+
+
+def is_current(row: LyricsTranslation, model: str) -> bool:
+    """True if `row` was produced by the active LLM `model` with the current prompt version."""
+    return (
+        row.provider == "llm"
+        and bool(model)
+        and row.model == model
+        and int(row.prompt_ver or 0) >= translate.PROMPT_VERSION
+    )
 
 
 async def _variant(s: AsyncSession, track_id: int, variant_id: int) -> LyricsVariant:
@@ -167,9 +181,14 @@ async def get(s: AsyncSession, track: Track, lang: str, *, skip: frozenset[str] 
                     got[i] = base[i]
         else:
             got, by = await translate.translate(lines, lang, providers, artist=artist, title=title, source=detected)
+        used_model = translate.active_model() or None if by == "llm" else None
+        pver = translate.PROMPT_VERSION if by == "llm" else 1
         if kept is None:
-            stmt = insert(LyricsTranslation).values(track_id=track_id, lang=lang, source_sig=sig,
-                                                    provider=by, lines_json=got, edited_json=edited)
+            stmt = insert(LyricsTranslation).values(
+                track_id=track_id, lang=lang, source_sig=sig,
+                provider=by, model=used_model, prompt_ver=pver,
+                lines_json=got, edited_json=edited,
+            )
             await s.execute(stmt.on_conflict_do_nothing())
         kept = await s.get_one(LyricsTranslation, key, populate_existing=True, with_for_update=True)
         if provider is not None:
@@ -177,7 +196,8 @@ async def get(s: AsyncSession, track: Track, lang: str, *, skip: frozenset[str] 
             for i in kept.edited_json or []:
                 if 0 <= i < min(len(got), len(old)):
                     got[i] = old[i]
-            kept.provider, kept.lines_json, kept.updated_at = by, got, utcnow()
+            kept.provider, kept.model, kept.prompt_ver = by, used_model, pver
+            kept.lines_json, kept.updated_at = got, utcnow()
         await s.commit()
         return _result(kept, detected)
 

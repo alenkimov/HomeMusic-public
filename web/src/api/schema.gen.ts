@@ -4544,6 +4544,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lyrics/translation/bg": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Translation Bg Status */
+        get: operations["translation_bg_status_api_lyrics_translation_bg_get"];
+        /** Translation Bg Toggle */
+        put: operations["translation_bg_toggle_api_lyrics_translation_bg_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/lyrics/settings": {
         parameters: {
             query?: never;
@@ -7357,6 +7375,68 @@ export interface components {
             user_code: string;
             /** Url */
             url: string;
+        };
+        /** BgTranslateIn */
+        BgTranslateIn: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** BgTranslateStatusOut */
+        BgTranslateStatusOut: {
+            /** Configured */
+            configured: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Is Local */
+            is_local: boolean;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /**
+             * Target
+             * @default ru
+             */
+            target: string;
+            /**
+             * State
+             * @default off
+             * @enum {string}
+             */
+            state: "working" | "waiting_embedder" | "paused_gpu" | "waiting_model" | "paused_user" | "done" | "idle" | "off";
+            /** Note */
+            note: string | null;
+            /** Current Artist */
+            current_artist: string | null;
+            /** Current Title */
+            current_title: string | null;
+            /**
+             * Fresh
+             * @default 0
+             */
+            fresh: number;
+            /**
+             * Outdated
+             * @default 0
+             */
+            outdated: number;
+            /**
+             * Untranslated
+             * @default 0
+             */
+            untranslated: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /** Rate Per Hour */
+            rate_per_hour: number | null;
+            /** Eta Minutes */
+            eta_minutes: number | null;
+            /** Last At */
+            last_at: string | null;
         };
         /** Body_import_history_api_stats_import_post */
         Body_import_history_api_stats_import_post: {
@@ -15249,6 +15329,8 @@ export interface components {
             provider: string | null;
             /** Provider Title */
             provider_title: string | null;
+            /** Model */
+            model: string | null;
             /**
              * Lines
              * @default []
@@ -15273,6 +15355,11 @@ export interface components {
              * @default
              */
             model: string;
+            /**
+             * Is Local
+             * @default false
+             */
+            is_local: boolean;
         };
         /** TrashRestoredOut */
         TrashRestoredOut: {
@@ -24551,6 +24638,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TranslatorsOut"];
+                };
+            };
+        };
+    };
+    translation_bg_status_api_lyrics_translation_bg_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BgTranslateStatusOut"];
+                };
+            };
+        };
+    };
+    translation_bg_toggle_api_lyrics_translation_bg_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BgTranslateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BgTranslateStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

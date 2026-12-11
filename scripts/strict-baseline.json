@@ -1,6 +1,6 @@
 {
   "py.suppressions": 43,
-  "py.any": 770,
+  "py.any": 769,
   "py.cast": 3,
   "py.broad_except": 50,
   "py.silent_except": 0,

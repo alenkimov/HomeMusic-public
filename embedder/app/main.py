@@ -21,7 +21,7 @@ from .db import Store
 from .features import extract_features
 from .geometry import MAX_DIM, Geometry, facet_cosines, facets, fit_axes, project
 from .geometry import similarity as similarity_v2
-from .models import Model, load_model
+from .models import Model, gpu_status, load_model
 from .search import Index, _center, score
 from .vocal import VocalEngine, analyze_bytes
 from .worker import Engine, Worker
@@ -396,17 +396,26 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
     async def healthz(st=Depends(state)):
         e: Engine = st.engine
         w: Worker = st.worker
+        v: VocalEngine = st.vocal
+        gpu = await asyncio.to_thread(gpu_status) if settings.model != "fake" else None
         return {
             "status": "ok",
             "model": e.name,
             # idle — not in memory (loaded on the next job), loading, ready, error
             "state": e.state,
             "loaded": e.model is not None,
+            "vocal_loaded": v.is_loaded,
+            "vocal_busy": v.lock.locked(),
             "device": e.model.device if e.model else None,
             "dim": e.model.dim if e.model else None,
             "error": e.error,
             "queue": st.store.counts(),
             "songs_per_s": round(w.stats.last_rate, 2) if w.stats.last_rate else None,
+            "gpu": (
+                {"used_mb": gpu.used_mb, "free_mb": gpu.free_mb, "util_pct": gpu.util_pct}
+                if gpu is not None
+                else None
+            ),
         }
 
     @app.post("/embed", response_model=EmbedOut, dependencies=[Depends(auth)])

@@ -103,6 +103,8 @@ export type LyricsTranslation = Schemas['TranslationOut'];
 
 export type LyricsTranslators = Schemas['TranslatorsOut'];
 
+export type LyricsBgTranslateStatus = Schemas['BgTranslateStatusOut'];
+
 /** How this listener wants translations (kept in the browser): on or off, into what language, under each line or
  * in its place, and the languages they read — songs in those are left alone. */
 export interface TranslatePrefs {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,7 +16,7 @@ from app.config import get_settings
 from app.db import get_session, session_scope
 from app.jobs.queue import notify
 from app.library.files import main_of
-from app.lyrics import archive, reading, service, similarity, sources_extra, translate, translations
+from app.lyrics import archive, bg_translate, reading, service, similarity, sources_extra, translate, translations
 from app.lyrics.providers import TITLES
 from app.lyrics.reading import Reading
 from app.mixes import embedder
@@ -303,6 +304,7 @@ class TranslationOut(Schema):
     detected: str | None = None  # the language of the lyrics, where the Hub can tell
     provider: str | None = None
     provider_title: str | None = None
+    model: str | None = None
     lines: list[str] = []  # line for line with the lyrics (`lines`, or the lines of `plain`)
     edited: list[int] = []  # the lines corrected by hand
 
@@ -327,12 +329,38 @@ class TranslatorsOut(Schema):
     langs: list[LangOut]
     llm: bool  # the Hub's LLM is set up
     model: str = ""  # active LLM model used for lyrics translation
+    is_local: bool = False  # True when using local Ollama / GPU
+
+
+class BgTranslateIn(Schema):
+    enabled: bool
+
+
+class BgTranslateStatusOut(Schema):
+    configured: bool
+    enabled: bool
+    is_local: bool
+    model: str = ""
+    target: str = "ru"
+    state: bg_translate.LiveState = "off"
+    note: str | None = None
+    current_artist: str | None = None
+    current_title: str | None = None
+    fresh: int = 0
+    outdated: int = 0
+    untranslated: int = 0
+    total: int = 0
+    rate_per_hour: float | None = None
+    eta_minutes: int | None = None
+    last_at: datetime | None = None
 
 
 def _translation_out(r: translations.Result) -> TranslationOut:
     title = translate.TITLES.get(r.provider or "") or translate.LEGACY_TITLES.get(r.provider or "")
-    return TranslationOut(status=r.status, lang=r.lang, detected=r.detected, provider=r.provider,
-                          provider_title=title, lines=r.lines, edited=r.edited)
+    return TranslationOut(
+        status=r.status, lang=r.lang, detected=r.detected, provider=r.provider,
+        provider_title=title, model=r.model, lines=r.lines, edited=r.edited,
+    )
 
 
 def _lang(code: str) -> str:
@@ -388,17 +416,55 @@ async def edit_translation(body: TranslationLineIn, user: User = Depends(current
 
 async def _translators_out() -> TranslatorsOut:
     cfg = get_settings()
+    ok = llm.lyrics_configured(cfg)
+    base_url, _, model, _ = llm.lyrics_config(cfg)
     return TranslatorsOut(
         providers=[SourceSwitchOut(id="llm", title=translate.TITLES["llm"], on=True)],
         langs=[LangOut(code=code, title=names[0]) for code, names in translate.LANGS.items()],
-        llm=llm.configured(cfg),
-        model=cfg.llm_model if llm.configured(cfg) else "",
+        llm=ok,
+        model=model if ok else "",
+        is_local=ok and llm.is_local(base_url),
     )
 
 
 @router.get("/translators", response_model=TranslatorsOut)
 async def translators(user: User = Depends(current_user)):
     return await _translators_out()
+
+
+def _bg_out(st: bg_translate.BgStatus) -> BgTranslateStatusOut:
+    return BgTranslateStatusOut(
+        configured=st.configured,
+        enabled=st.enabled,
+        is_local=st.is_local,
+        model=st.model,
+        target=st.target,
+        state=st.state,
+        note=st.note,
+        current_artist=st.current_artist,
+        current_title=st.current_title,
+        fresh=st.fresh,
+        outdated=st.outdated,
+        untranslated=st.untranslated,
+        total=st.total,
+        rate_per_hour=st.rate_per_hour,
+        eta_minutes=st.eta_minutes,
+        last_at=st.last_at,
+    )
+
+
+@router.get("/translation/bg", response_model=BgTranslateStatusOut)
+async def translation_bg_status(user: User = Depends(admin_user),
+                                s: AsyncSession = Depends(get_session, scope="function")):
+    return _bg_out(await bg_translate.snapshot(s))
+
+
+@router.put("/translation/bg", response_model=BgTranslateStatusOut)
+async def translation_bg_toggle(body: BgTranslateIn, user: User = Depends(admin_user),
+                                s: AsyncSession = Depends(get_session, scope="function")):
+    await bg_translate.set_enabled(s, body.enabled)
+    await s.commit()
+    return _bg_out(await bg_translate.snapshot(s))
 
 
 async def _settings_out(s: AsyncSession) -> SettingsOut:

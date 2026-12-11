@@ -213,6 +213,14 @@ class Settings(BaseSettings):
     llm_price_in: float = 0.10
     llm_price_out: float = 0.50
     llm_timeout_s: float = 90
+    # Optional dedicated LLM for lyrics translation (e.g. local Ollama container `http://ollama:11434/v1` + `gemma4:12b`).
+    # Empty values fall back to `llm_*` above.
+    lyrics_llm_base_url: str = ""
+    lyrics_llm_api_key: str = ""
+    lyrics_llm_model: str = ""
+    lyrics_llm_timeout_s: float = 300
+    # Default target language for gradual background lyrics translation & re-translation.
+    lyrics_translate_target: str = "ru"
     # what «Наведение порядка» may spend on the AI in a calendar month (app/tidy); 0 — rules only
     tidy_ai_usd_month: float = 2.0
 

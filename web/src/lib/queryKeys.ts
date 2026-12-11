@@ -143,6 +143,7 @@ export const qk = {
     outbound: (kind: string, params?: unknown) => ['system', 'outbound', kind, params ?? null] as const,
     lyricsSettings: () => ['system', 'lyrics-settings'] as const,
     lyricsTranslators: () => ['system', 'lyrics-translators'] as const,
+    lyricsTranslateBg: () => ['system', 'lyrics-translate-bg'] as const,
     quality: (filter?: unknown) => ['system', 'quality', filter ?? 'all'] as const,
     qualityPeaks: (id: number) => ['system', 'quality-peaks', id] as const,
     trackPeaks: (trackId: number, fileUid?: string | null) => ['system', 'track-peaks', trackId, fileUid ?? 'main'] as const,

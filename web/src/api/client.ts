@@ -1,7 +1,7 @@
 import type { ListenTrack } from '../lib/listenTrack';
 import type { RemoteQueueEntry } from '../lib/manualQueue';
 import { formats, type Formats } from '../lib/formats';
-import type { LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators, LyricsVariant } from '../lib/lyrics';
+import type { LyricsBgTranslateStatus, LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators, LyricsVariant } from '../lib/lyrics';
 import type { StatsBy, StatsImportOut, StatsOut, StatsPeriod, StatsTrackOut } from '../lib/statsTypes';
 import { timeZone } from '../lib/statsTypes';
 import { hubFetch } from '../lib/reach';
@@ -761,6 +761,9 @@ export const api = {
   lyricsTranslationLine: (track_id: number, lang: string, index: number, text: string, variant_id?: number | null) =>
     request<LyricsTranslation>('PUT', '/api/lyrics/translation/line', { json: { track_id, lang, index, text, variant_id } }),
   lyricsTranslators: (signal?: AbortSignal) => request<LyricsTranslators>('GET', '/api/lyrics/translators', { signal }),
+  lyricsTranslateBg: (signal?: AbortSignal) => request<LyricsBgTranslateStatus>('GET', '/api/lyrics/translation/bg', { signal }),
+  lyricsTranslateBgToggle: (enabled: boolean) =>
+    request<LyricsBgTranslateStatus>('PUT', '/api/lyrics/translation/bg', { json: { enabled } }),
   lyricsSources: () => request<Answer<'/api/lyrics/sources', 'get'>>('GET', '/api/lyrics/sources'),
   lyricsProbe: (track_id: number, source: string, refresh = false) =>
     request<Answer<'/api/lyrics/probe', 'get'>>(
