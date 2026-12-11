@@ -1,6 +1,6 @@
 import { PlayingArtists, PlayingMarks, PlayingTitle } from './NowPlaying';
 import { askForLyrics, askForQueue } from '../lib/playerQueue';
-import { openTagsSheet, tagKey, useTrackTags } from '../lib/tags';
+import { openTagsSheet, tagKey } from '../lib/tags';
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { fmtDuration } from '../lib/format';
 import { cycleRepeat, cycleShuffle, getListenState, hasNext, hasPrev, next, prev, setVolume, toggle, useListen } from '../lib/listen';
@@ -60,7 +60,6 @@ export function DesktopPlayer() {
   // what the menu of the track gets: the same whether it is opened here or from a row (`components/TrackMenu.tsx`)
   const menuTrack: MenuTrack | null = track && !isUpload(track) ? menuTrackOf(track, info) : null;
   const trackTags = track ? tagKey({ library_track_id: info?.track_id ?? track.library_track_id }) : null;
-  const { noWords } = useTrackTags(track ? info?.track_id ?? track.library_track_id : null);
   return (
     <div className="pb-safe fixed inset-x-0 bottom-0 z-40 bg-bg" role="region" aria-label="Плеер">
       <SeekLine aim={aim} refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} className="absolute bottom-full left-1/2 mb-3 w-[min(90vw,40rem)] -translate-x-1/2" />
@@ -177,15 +176,9 @@ export function DesktopPlayer() {
           )}
           <PlaybackDevicesButton />
           {/* the full player, opened with the text of the song */}
-          {noWords ? (
-            <span role="img" aria-label="Без слов" title="Без слов" className="flex h-9 w-9 items-center justify-center text-dim">
-              <Icon name="domra" size={19} />
-            </span>
-          ) : (
-            <Link to="/player" onClick={askForLyrics} title="Текст песни" aria-label="Текст песни" className={cx('flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg', !track && 'pointer-events-none opacity-40')}>
-              <Icon name="lyrics" size={19} />
-            </Link>
-          )}
+          <Link to="/player" onClick={askForLyrics} title="Текст песни" aria-label="Текст песни" className={cx('flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg', !track && 'pointer-events-none opacity-40')}>
+            <Icon name="lyrics" size={19} />
+          </Link>
           <Link to="/player" onClick={askForQueue} title="Очередь" aria-label="Очередь" className={cx('flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg', !track && !hasManual && 'pointer-events-none opacity-40')}>
             <Icon name="queue" size={20} />
           </Link>

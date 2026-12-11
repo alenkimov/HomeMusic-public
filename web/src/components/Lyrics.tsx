@@ -8,11 +8,12 @@ import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useL
 import { attempt, toast } from '../lib/ui';
 import { copyText } from '../lib/share';
 import { navigate } from '../lib/router';
+import { useTrackTags } from '../lib/tags';
 import { dropMark, tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { fixesOf, type Fix } from '../lib/lyricsFixes';
 import { ContextMenu, menuPressProps, type MenuAt, type MenuEntry } from './ContextMenu';
 import { TidyMarkButton } from './TidyMark';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { BackgroundVocals, InterludeDots, KaraokeWords } from './LyricsKaraoke';
 import { LyricsVariants } from './LyricsVariants';
 import { ServiceBadge } from './ServiceBadge';
@@ -193,6 +194,8 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   };
 
   const trackId = data?.track_id ?? null;
+  const { noWords } = useTrackTags(trackId);
+  const isInstrumental = data?.source === 'instrumental' || noWords;
   const variantId = data?.variant_id;
   const textKey = data ? `${data.kind}:${variantId ?? data.source ?? ''}` : '';
   const skipKey = prefs.skip.join(',');
@@ -291,7 +294,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
       </div>
     );
   if (!data || data.track_id === null)
-    return <Blank text="Не удалось узнать, что это за трек, — искать текст не по чему." />;
+    return <Blank title="Неизвестный трек" text="Не удалось узнать, что это за трек — искать текст не по чему." />;
 
   const footer = (
     <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-1 gap-y-1 pt-2 text-xs text-muted">
@@ -343,21 +346,39 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   return (
     <div className="flex h-full flex-col">
       {data.kind === 'none' ? (
-        <Blank text={data.pinned ? 'Вы отметили, что у этого трека нет текста.' : 'Текст не нашёлся ни в одном источнике.'}>
-          {/* no text was found: the search is run again where its progress is seen — every source on its own line */}
-          <div className="flex flex-wrap items-center justify-center gap-2">
+        <Blank
+          icon={isInstrumental && !data.pinned ? 'domra' : 'lyrics'}
+          title={data.pinned ? 'Текст скрыт' : isInstrumental ? 'Инструментальный трек' : 'Текста пока нет'}
+          text={data.pinned ? 'Вы отметили, что у этого трека нет текста' : isInstrumental ? 'Похоже, в этой композиции нет слов' : 'Не нашёлся ни в одном источнике'}
+        >
+          <div className="flex flex-col items-center gap-2 pt-1">
             {data.pinned ? (
-              <Button small busy={restoring} onClick={() => void restore()}>
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={() => void restore()}
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-fg/12 px-5 text-sm font-semibold text-fg/95 backdrop-blur-md transition hover:bg-fg/18 active:scale-[0.98] disabled:opacity-50"
+              >
+                {restoring && <Spinner size={14} />}
                 Вернуть текст
-              </Button>
+              </button>
             ) : (
-              <Button small onClick={() => setPicking('list')}>
-                Поискать ещё раз
-              </Button>
+              <button
+                type="button"
+                onClick={() => setPicking('manual')}
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-fg/12 px-5 text-sm font-semibold text-fg/95 backdrop-blur-md transition hover:bg-fg/18 active:scale-[0.98]"
+              >
+                <Icon name="edit" size={15} />
+                Добавить текст
+              </button>
             )}
-            <Button small icon="edit" onClick={() => setPicking('manual')}>
-              Добавить свой текст
-            </Button>
+            <button
+              type="button"
+              onClick={() => setPicking(data.pinned ? 'manual' : 'list')}
+              className="px-2 py-1 text-xs font-medium text-fg/55 transition hover:text-fg/90"
+            >
+              {data.pinned ? 'или вставить свой текст' : 'Поискать в источниках'}
+            </button>
           </div>
         </Blank>
       ) : (
@@ -538,10 +559,16 @@ export function FixedLine({ text, fix, preview }: { text: string; fix: Fix; prev
   );
 }
 
-function Blank({ text, children }: { text: string; children?: ReactNode }) {
+function Blank({ icon = 'lyrics', title, text, children }: { icon?: IconName; title?: string; text: string; children?: ReactNode }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted">
-      {text}
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-fg/10 text-fg/75 backdrop-blur-sm">
+        <Icon name={icon} size={24} />
+      </span>
+      <div className="max-w-xs space-y-1">
+        {title && <p className="text-lg font-semibold leading-snug text-fg/90">{title}</p>}
+        <p className="text-sm leading-relaxed text-fg/55">{text}</p>
+      </div>
       {children}
     </div>
   );

@@ -132,10 +132,9 @@ export function PlayerPage() {
       return false;
     }
   });
-  // a track tagged «Без слов» has no text to show: its button is a domra, grey, not pressed
   const libraryId = info?.track_id ?? track?.library_track_id;
-  const { tags: trackTags, noWords } = useTrackTags(libraryId);
-  const lyrics = lyricsOn && !noWords;
+  const { tags: trackTags } = useTrackTags(libraryId);
+  const lyrics = lyricsOn;
   const wide = useWide();
   const [queueOpen, setQueueOpen] = useState(() => queueAsked() && !lyricsWanted);
   // «Во весь экран» (a wide screen): the page takes the whole screen and keeps it awake. What is so is read from the
@@ -223,13 +222,7 @@ export function PlayerPage() {
         <PlayingFrom context={context} page={page} />
         {/* as much on the right as on the left: the name stays in the middle */}
         {wide && canFull && <span className="w-11 shrink-0" />}
-        {noWords ? (
-          <span role="img" aria-label="Без слов" title="Без слов" className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-dim">
-            <Icon name="domra" size={22} />
-          </span>
-        ) : (
-          <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />
-        )}
+        <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />
       </div>
 
       <div className={cx(side && 'lg:grid lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] lg:items-start lg:gap-x-8 lg:px-4')}>
