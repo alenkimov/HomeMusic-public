@@ -7306,6 +7306,8 @@ export interface components {
              * @enum {string}
              */
             stage: "waiting" | "validating" | "connected" | "failed";
+            /** Error */
+            error: string | null;
         };
         /** AutoListOut */
         AutoListOut: {

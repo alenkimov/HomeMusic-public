@@ -105,6 +105,7 @@ export function IntegrationsPage() {
   const [busy, setBusy] = useState(false);
   const [grant, setGrant] = useState<IntegrationGrant | null>(null);
   const [stage, setStage] = useState('');
+  const [stageError, setStageError] = useState<string | null>(null);
   const [pasted, setPasted] = useState(''); // the address after a sign-in to Spotify on a phone
   const [playlist, setPlaylist] = useState('');
   const [checked, setChecked] = useState<string>();
@@ -124,6 +125,7 @@ export function IntegrationsPage() {
     setSecret('');
     setGrant(null);
     setStage('');
+    setStageError(null);
     setPlaylist('');
     setChecked(undefined);
   }
@@ -144,10 +146,16 @@ export function IntegrationsPage() {
           toast('Аккаунт подключён', 'success');
           return;
         }
-        if (result.stage === 'failed') return;
+        if (result.stage === 'failed') {
+          setStageError(result.error ?? null);
+          return;
+        }
         timer = window.setTimeout(() => void poll(), grant!.interval * 1000);
       } catch {
-        if (!controller.signal.aborted) setStage('failed');
+        if (!controller.signal.aborted) {
+          setStage('failed');
+          setStageError(null);
+        }
       }
     }
     timer = window.setTimeout(() => void poll(), grant.interval * 1000);
@@ -178,6 +186,7 @@ export function IntegrationsPage() {
     }
     setGrant(next);
     setStage('waiting');
+    setStageError(null);
   }
 
   async function finishSpotify() {
@@ -188,6 +197,7 @@ export function IntegrationsPage() {
     setPasted('');
     if (result.stage !== 'connected') {
       setStage('failed');
+      setStageError(result.error ?? null);
       return;
     }
     setGrant(null);
@@ -272,7 +282,7 @@ export function IntegrationsPage() {
     </div>;
   } else if ((panel === 'spotify' || panel === 'yandex') && editing) {
     body = <div className="space-y-3 px-4 pb-4">
-      {stage === 'failed' && <Notice kind="error">Вход не завершился. Попробуйте ещё раз.</Notice>}
+      {stage === 'failed' && <Notice kind="error">{stageError || 'Вход не завершился. Попробуйте ещё раз.'}</Notice>}
       <ShareScope shared={shared} onChange={setShared} />
       <Button variant="primary" busy={busy} onClick={() => void connectAccount(panel)}>Войти через {panel === 'spotify' ? 'Spotify' : 'Яндекс'}</Button>
     </div>;

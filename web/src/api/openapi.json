@@ -20176,11 +20176,23 @@
               "failed"
             ],
             "title": "Stage"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
           }
         },
         "type": "object",
         "required": [
-          "stage"
+          "stage",
+          "error"
         ],
         "title": "AuthStageOut"
       },

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timedelta
+from html import escape
 from secrets import token_urlsafe
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
@@ -159,6 +160,26 @@ class IntegrationGrantOut(Schema):
 
 class AuthStageOut(Schema):
     stage: AuthStage
+    error: str | None = None
+
+
+_SPOTIFY_ERROR_MESSAGES: dict[str, str] = {
+    "TravelRestriction": (
+        "Spotify отклонил вход: страна прокси не совпадает со страной профиля аккаунта (TravelRestriction). "
+        "На Free-аккаунте смените страну в профиле Spotify или выберите прокси той же страны."
+    ),
+    "BadCredentials": "Spotify не принял токен входа. Попробуйте войти ещё раз.",
+    "CouldNotValidateCredentials": "Spotify не смог проверить токен входа. Попробуйте войти ещё раз.",
+    "ExtraVerificationRequired": "Spotify запросил дополнительную проверку аккаунта — подтвердите её на сайте Spotify и повторите вход.",
+    "PremiumAccountRequired": "Spotify потребовал подписку Premium для этого входа.",
+    "TryAnotherAP": "Сервер Spotify временно недоступен — попробуйте войти ещё раз.",
+}
+
+
+def _spotify_error_message(reason: object) -> str | None:
+    if not isinstance(reason, str) or not reason:
+        return None
+    return _SPOTIFY_ERROR_MESSAGES.get(reason, f"Spotify не завершил вход ({reason}).")
 
 
 @router.post("/{provider}/connect")
@@ -218,7 +239,8 @@ async def poll_auth(body: TicketIn, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")) -> AuthStageOut:
     row = await _auth(s, body.ticket, owner_id=user.id)
     if row.provider == "spotify" or row.stage != "waiting" or (row.next_poll_at and row.next_poll_at > utcnow()):
-        return AuthStageOut(stage=row.stage)
+        err = row.payload.get("error") if row.stage == "failed" and isinstance(row.payload, dict) else None
+        return AuthStageOut(stage=row.stage, error=err if isinstance(err, str) else None)
     if not await integrations.advance(s, row, "waiting", "validating"):
         return AuthStageOut(stage="validating")
     pending = None
@@ -244,19 +266,22 @@ async def poll_auth(body: TicketIn, user: User = Depends(current_user),
     return AuthStageOut(stage=current.stage)
 
 
-async def _finish_spotify(s: AsyncSession, state: str, code: str, owner_id: int | None = None) -> bool:
-    """The end of a sign-in to Spotify: its `code` for the session, the account kept. Whether it is connected."""
+async def _finish_spotify(s: AsyncSession, state: str, code: str,
+                          owner_id: int | None = None) -> tuple[bool, str | None]:
+    """The end of a sign-in to Spotify: its `code` for the session, the account kept. Returns (ok, error_message)."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", state):
         raise HTTPException(400, "Ссылка для входа недействительна")
     row = await _auth(s, state, provider="spotify", owner_id=owner_id)
     if not await integrations.advance(s, row, "waiting", "validating"):
         raise HTTPException(403, "Ссылка для входа уже использована")
     identity = None
+    err_msg: str | None = None
     try:
         if code:
             identity = await spotify_session.exchange(code, security.decrypt(row.payload["verifier"]))
     except (*EXTERNAL_ERRORS, RuntimeError, ValueError, KeyError) as error:
         reason = getattr(error, "reason", None)
+        err_msg = _spotify_error_message(reason)
         log.info("Spotify sign-in failed (%s%s)", type(error).__name__, f": {reason}" if reason else "")
     if (current := await integrations.pending_result(s, row.digest)) is None:
         raise HTTPException(404, "Ссылка для подключения истекла")
@@ -266,8 +291,9 @@ async def _finish_spotify(s: AsyncSession, state: str, code: str, owner_id: int 
                                 secret=identity["credential"])
         if current.shared:
             await isrc_requests.request(s)
-    current.stage, current.payload = ("connected" if identity else "failed"), {}
-    return bool(identity)
+    current.stage = "connected" if identity else "failed"
+    current.payload = {} if identity else ({"error": err_msg} if err_msg else {})
+    return bool(identity), err_msg
 
 
 @callback_router.get("/login")
@@ -278,12 +304,13 @@ async def spotify_callback(request: Request, state: str = Query(default="", max_
     client allows no other address). Elsewhere (a phone) the address is pasted into the Hub (`finish`)."""
     if request.headers.get("host") != f"127.0.0.1:{spotify_session.PORT}":
         raise HTTPException(404, "Страница не найдена")
-    ok = await _finish_spotify(s, state, code)
+    ok, err_msg = await _finish_spotify(s, state, code)
     message = "Spotify подключён" if ok else "Вход в Spotify не завершился"
+    detail = f"<p>{escape(err_msg)}</p>" if not ok and err_msg else ""
     return HTMLResponse(
         "<!doctype html><html lang='ru'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
         "<title>Spotify · Хаб</title><body style='color-scheme:dark;font:1rem system-ui;margin:4rem 1.5rem'>"
-        f"<h1>{message}</h1><p>Закройте вкладку и вернитесь в Хаб.</p></body></html>",
+        f"<h1>{message}</h1>{detail}<p>Закройте вкладку и вернитесь в Хаб.</p></body></html>",
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
 
@@ -306,8 +333,8 @@ async def spotify_finish(body: SpotifyFinishIn, user: User = Depends(current_use
     state, code = (query.get("state") or [""])[0], (query.get("code") or [""])[0]
     if not code:
         raise HTTPException(422, "В адресе нет кода входа — скопируйте его целиком")
-    ok = await _finish_spotify(s, state, code, owner_id=user.id)
-    return AuthStageOut(stage="connected" if ok else "failed")
+    ok, err_msg = await _finish_spotify(s, state, code, owner_id=user.id)
+    return AuthStageOut(stage="connected" if ok else "failed", error=err_msg)
 
 
 class ConnectionCheckOut(Schema):
