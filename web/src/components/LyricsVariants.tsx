@@ -17,7 +17,6 @@ interface Asked {
 }
 
 const SOURCE_HINT: Record<string, string> = {
-  file: 'теги и .lrc рядом с файлом',
   spicylyrics: 'api.spicylyrics.org — послоговый, дуэты, бэк-вокал',
   lrclib: 'lrclib.net',
   lrcred: 'lrc.red — TTML с дуэтами и бэк-вокалом по ISRC',
@@ -133,43 +132,6 @@ export function LyricsVariants({
   const found = rows?.filter((r) => r.answer?.status === 'found').length ?? 0;
   const listed = new Set(rows?.map((row) => row.answer?.variant_id));
   const archived = saved.filter((v) => !listed.has(v.variant_id));
-  const hasFileRow = rows?.some((r) => r.id === 'file') ?? false;
-
-  const manualEditor = manualOpen ? (
-    <div className="space-y-2.5 border-t border-line/60 bg-raised/50 px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold">Свой текст песни</span>
-        {initialText && !manualText.trim() && (
-          <button
-            type="button"
-            onClick={() => setManualText(initialText)}
-            className="text-xs text-accent hover:underline"
-          >
-            Подставить текущий
-          </button>
-        )}
-      </div>
-      <textarea
-        className="input min-h-44 w-full resize-y font-sans text-sm leading-relaxed"
-        rows={9}
-        value={manualText}
-        onChange={(e) => setManualText(e.target.value)}
-        placeholder="Вставьте обычный текст песни или LRC с таймингами [00:12.34]…"
-        aria-label="Текст песни"
-      />
-      <p className="text-xs text-muted">
-        После сохранения нейросеть в фоне синхронизирует слова для караоке и переведёт иностранный текст.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button small variant="primary" busy={busy === 'manual'} disabled={busy !== null || !manualText.trim()} onClick={() => void saveManual()}>
-          Сохранить
-        </Button>
-        <Button small variant="ghost" disabled={busy !== null} onClick={() => setManualOpen(false)}>
-          Отмена
-        </Button>
-      </div>
-    </div>
-  ) : null;
 
   return (
     <Sheet open onClose={onClose} title="Варианты текста">
@@ -177,66 +139,88 @@ export function LyricsVariants({
         <Loading />
       ) : (
         <div className="-mx-4 -my-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-1 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-3">
             <p className="text-xs text-muted" aria-live="polite">
               {waiting ? `Опрашиваю одновременно · осталось ${waiting} из ${rows.length}` : found ? `Готово: текст есть в ${found} из ${rows.length}` : 'Готово: текста нет ни в одном источнике'}
             </p>
-            {!hasFileRow && (
-              <Button small icon="edit" disabled={busy !== null} onClick={() => setManualOpen((v) => !v)}>
-                Свой текст
-              </Button>
-            )}
+            <Button small icon="edit" disabled={busy !== null} onClick={() => setManualOpen((v) => !v)}>
+              {manualOpen ? 'Скрыть' : 'Свой текст'}
+            </Button>
           </div>
-          {!hasFileRow && manualEditor}
+          {manualOpen && (
+            <div className="space-y-2.5 border-t border-line/60 bg-raised/50 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold">Свой текст песни</span>
+                {initialText && !manualText.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setManualText(initialText)}
+                    className="text-xs text-accent hover:underline"
+                  >
+                    Подставить текущий
+                  </button>
+                )}
+              </div>
+              <textarea
+                className="input min-h-44 w-full resize-y font-sans text-sm leading-relaxed"
+                rows={9}
+                value={manualText}
+                onChange={(e) => setManualText(e.target.value)}
+                placeholder="Вставьте обычный текст песни или LRC с таймингами [00:12.34]…"
+                aria-label="Текст песни"
+              />
+              <p className="text-xs text-muted">
+                После сохранения нейросеть в фоне синхронизирует слова для караоке и переведёт иностранный текст.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button small variant="primary" busy={busy === 'manual'} disabled={busy !== null || !manualText.trim()} onClick={() => void saveManual()}>
+                  Сохранить
+                </Button>
+                <Button small variant="ghost" disabled={busy !== null} onClick={() => setManualOpen(false)}>
+                  Отмена
+                </Button>
+              </div>
+            </div>
+          )}
           <ul>
             {rows.map((r) => {
               const a = r.answer;
-              const isFile = r.id === 'file';
               return (
-                <li key={r.id} className="border-t border-line/60 first:border-t-0">
-                  <div className="flex items-start gap-3 px-4 py-3">
-                    <span className="flex h-6 w-5 shrink-0 items-center justify-center">
-                      {!a ? <Spinner size={16} /> : <Icon name={a.status === 'found' ? 'check' : a.status === 'none' ? 'minus' : 'alert'} size={18} className={a.status === 'found' ? 'text-accent' : a.status === 'none' ? 'text-dim' : 'text-warn'} />}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2">
-                        <ServiceBadge service={r.id} label={r.title} className="text-sm font-semibold" />
-                        <span className="text-xs tabular-nums text-muted">
-                          {!a
-                            ? `ищу… ${secs(Math.max(0, (now - r.since) / 1000))}`
-                            : a.status === 'found'
-                              ? `${a.kind ? KIND_LABEL[a.kind] : ''} · ${a.cached ? 'сохранён' : secs(a.seconds)}`
-                              : a.status === 'none'
-                                ? `текста нет · ${secs(a.seconds)}`
-                                : a.status === 'timeout'
-                                  ? `не ответил за ${Math.round(a.seconds)} с`
-                                  : `ошибка · ${secs(a.seconds)}`}
-                        </span>
-                      </div>
-                      {a?.status === 'found' && a.preview ? (
-                        <p className="mt-1 line-clamp-3 whitespace-pre-line text-xs text-muted">{a.preview}</p>
-                      ) : (
-                        !a && <p className="text-xs text-dim">{SOURCE_HINT[r.id] ?? ''}</p>
-                      )}
+                <li key={r.id} className="flex items-start gap-3 border-t border-line/60 px-4 py-3">
+                  <span className="flex h-6 w-5 shrink-0 items-center justify-center">
+                    {!a ? <Spinner size={16} /> : <Icon name={a.status === 'found' ? 'check' : a.status === 'none' ? 'minus' : 'alert'} size={18} className={a.status === 'found' ? 'text-accent' : a.status === 'none' ? 'text-dim' : 'text-warn'} />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2">
+                      <ServiceBadge service={r.id} label={r.title} className="text-sm font-semibold" />
+                      <span className="text-xs tabular-nums text-muted">
+                        {!a
+                          ? `ищу… ${secs(Math.max(0, (now - r.since) / 1000))}`
+                          : a.status === 'found'
+                            ? `${a.kind ? KIND_LABEL[a.kind] : ''} · ${a.cached ? 'сохранён' : secs(a.seconds)}`
+                            : a.status === 'none'
+                              ? `текста нет · ${secs(a.seconds)}`
+                              : a.status === 'timeout'
+                                ? `не ответил за ${Math.round(a.seconds)} с`
+                                : `ошибка · ${secs(a.seconds)}`}
+                      </span>
                     </div>
-                    {a?.variant_id && (
-                      <MainStar main={a.variant_id === current} onMake={() => void pick(a.variant_id!)}
-                        busy={busy === a.variant_id} disabled={busy !== null}
-                        className="-my-2" label={a.variant_id === current ? `Текст сейчас: ${r.title}` : `Взять текст: ${r.title}`} />
-                    )}
-                    {isFile ? (
-                      <Button small icon="edit" disabled={busy !== null} onClick={() => setManualOpen((v) => !v)}>
-                        {manualOpen ? 'Скрыть' : 'Свой текст'}
-                      </Button>
+                    {a?.status === 'found' && a.preview ? (
+                      <p className="mt-1 line-clamp-3 whitespace-pre-line text-xs text-muted">{a.preview}</p>
                     ) : (
-                      (a?.cached || a?.status === 'timeout' || a?.status === 'error') && (
-                        <Button small disabled={busy !== null} onClick={() => ask(r.id, true)}>
-                          {a.cached ? 'Обновить' : 'Ещё раз'}
-                        </Button>
-                      )
+                      !a && <p className="text-xs text-dim">{SOURCE_HINT[r.id] ?? ''}</p>
                     )}
                   </div>
-                  {isFile && manualEditor}
+                  {a?.variant_id && (
+                    <MainStar main={a.variant_id === current} onMake={() => void pick(a.variant_id!)}
+                      busy={busy === a.variant_id} disabled={busy !== null}
+                      className="-my-2" label={a.variant_id === current ? `Текст сейчас: ${r.title}` : `Взять текст: ${r.title}`} />
+                  )}
+                  {(a?.cached || a?.status === 'timeout' || a?.status === 'error') && (
+                    <Button small disabled={busy !== null} onClick={() => ask(r.id, true)}>
+                      {a.cached ? 'Обновить' : 'Ещё раз'}
+                    </Button>
+                  )}
                 </li>
               );
             })}

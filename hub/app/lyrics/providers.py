@@ -1,6 +1,5 @@
 """Where lyrics come from. A provider takes what the Hub knows of a track and returns a `Found` or None.
 
-- `file`    — the text in the file's own tags, or an .lrc next to it: what the owner put there comes first;
 - `lrclib`  — LRCLIB, a free and open database (line-synced, some word-synced), no key;
 - `lrcred`  — lrc.red: word-synced texts found by the recording's ISRC, no key;
 - `lyricsplus` — LyricsPlus (a public instance of the open YouLy+ backend): word-synced texts by ISRC or by the
@@ -13,14 +12,11 @@ Each is asked in the order of the settings (`service.py`); a provider that fails
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-import mutagen
 import yaml
 from rapidfuzz import fuzz
 
@@ -28,7 +24,6 @@ from app.errors import EXTERNAL_ERRORS
 from app.identity.recordings import ROUNDING_S, Recording, compare
 from app.lyrics import parse, sources_extra
 from app.lyrics.base import DURATION_TOLERANCE_S, ISRC_TOLERANCE_S, UA, Found, Query
-from app.lyrics.base import from_text as _from_text
 from app.lyrics.base import make_found as _found
 from app.matching.normalize import normalize_artist
 from app.net import make_client
@@ -36,7 +31,6 @@ from app.net import make_client
 log = logging.getLogger(__name__)
 
 TITLES = {
-    "file": "Теги файла",
     "spicylyrics": "Spicy Lyrics",
     "lrcred": "lrc.red",
     "lyricsplus": "LyricsPlus",
@@ -52,46 +46,9 @@ TITLES = {
     "ovh": "lyrics.ovh",
 }
 ORDER = [
-    "file", "spicylyrics", "lrcred", "lyricsplus", "karalyr", "yandex", "spotify",
+    "spicylyrics", "lrcred", "lyricsplus", "karalyr", "yandex", "spotify",
     "lrclib", "kugou", "netease", "qqmusic", "musixmatch", "genius", "ovh",
 ]
-
-
-# --- the file itself ----------------------------------------------------------------------------------
-
-
-def _read_tags(path: Path) -> str | None:
-    f = mutagen.File(path)
-    if f is None or f.tags is None:
-        return None
-    tags = f.tags
-    for key in list(tags.keys()):
-        k = str(key)
-        low = k.lower()
-        if k.startswith("USLT") or k == "\xa9lyr" or low in ("lyrics", "unsyncedlyrics", "syncedlyrics") or low.endswith(":lyrics"):
-            v = tags[key]
-            v = v[0] if isinstance(v, list) and v else v
-            text = getattr(v, "text", v)
-            if isinstance(text, list):
-                text = text[0] if text else ""
-            if isinstance(text, bytes):
-                text = text.decode("utf-8", "replace")
-            if str(text).strip():
-                return str(text)
-    return None
-
-
-async def from_file(q: Query) -> Found | None:
-    if q.path is None or not q.path.is_file():
-        return None
-    side = q.path.with_suffix(".lrc")
-    if side.is_file():
-        try:
-            if (found := _from_text("file", side.read_text(encoding="utf-8-sig", errors="replace"))) is not None:
-                return found
-        except OSError as e:
-            log.debug("lyrics: sidecar %s unreadable: %r", side, e)
-    return _from_text("file", await asyncio.to_thread(_read_tags, q.path))
 
 
 # --- LRCLIB -------------------------------------------------------------------------------------------
@@ -319,7 +276,6 @@ async def from_ovh(q: Query) -> Found | None:
 
 
 PROVIDERS: dict[str, Callable[[Query], Awaitable[Found | None]]] = {
-    "file": from_file,
     "spicylyrics": sources_extra.from_spicylyrics,
     "lrcred": from_lrcred,
     "lyricsplus": from_lyricsplus,

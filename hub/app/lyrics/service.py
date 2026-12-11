@@ -26,7 +26,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import audit, checks, tags
 from app.catalog import track_records
 from app.catalog.models import split_ref
-from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.jobs.queue import RetryLater, enqueue, handler
@@ -135,8 +134,7 @@ async def query_of(s: AsyncSession, track: Track, album: str | None = None) -> Q
     main = track.artist.split(",")[0].strip() or track.artist
     sp_id, ym_id = await _external_ids(s, track)
     return Query(artist=main, title=track.title, album=album, duration_s=track.duration_s,
-                 path=get_settings().library_dir / track.path if track.path else None, isrc=track.isrc,
-                 version=await label_of(s, track.id) or track.version, explicit=track.explicit,
+                 isrc=track.isrc, version=await label_of(s, track.id) or track.version, explicit=track.explicit,
                  spotify_id=sp_id, yandex_id=ym_id)
 
 
@@ -186,7 +184,7 @@ async def find(s: AsyncSession, track: Track, sources: list[str], *, refresh: bo
         if variant is None:
             instrumental |= read.status == "instrumental"
             continue
-        if source == "file" or variant.kind == "word":
+        if variant.kind == "word":
             return variant, False
         if best is None or RANK[variant.kind] > RANK[best.kind]:
             best = variant
@@ -318,15 +316,6 @@ async def source_key(s: AsyncSession, track: Track, query: Query, source: str) -
         identity.append(query.spotify_id)
     elif source == "yandex":
         identity.append(query.yandex_id)
-    if source == "file":
-        main = await main_of(s, track.id)
-        identity.append(main.uid if main else None)
-        if query.path:
-            for path in (query.path, query.path.with_suffix(".lrc")):
-                try:
-                    identity.append(path.stat().st_mtime_ns)
-                except OSError:
-                    identity.append(None)
     return archive.digest_of(identity)
 
 

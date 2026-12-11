@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from app.identity.recordings import SAME_RECORDING_S, Recording, version_of
 from app.lyrics import parse
@@ -21,7 +20,6 @@ class Query:
     title: str
     album: str | None = None
     duration_s: int | None = None
-    path: Path | None = None  # the file in the library
     isrc: str | None = None  # the recording's code: a source that knows it needs no guessing by names
     version: str | None = None
     explicit: bool | None = None
@@ -56,14 +54,3 @@ def make_found(source: str, *, lines: list[parse.Line] | None = None, plain: str
     if (plain or "").strip():
         return Found(source, plain=plain)
     return None
-
-
-def from_text(source: str, text: str | None) -> Found | None:
-    text = (text or "").strip()
-    if not text:
-        return None
-    if parse.has_timestamps(text):
-        lines = parse.parse_lrc(text)
-        if lines:
-            return make_found(source, lines=lines)
-    return make_found(source, plain=text)

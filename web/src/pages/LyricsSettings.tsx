@@ -13,7 +13,6 @@ import { ServiceBadge } from '../components/ServiceBadge';
  * search for the whole library. The sources are the server's: every user gets the texts they find. */
 
 const HINTS: Record<string, { text: string; tag: string; warn?: boolean }> = {
-  file: { text: 'Текст, вшитый в сам файл или лежащий рядом (.lrc)', tag: 'всегда доступен' },
   spicylyrics: { text: 'Послоговые тексты с дуэтами и бэк-вокалом (SPICY_LYRICS_API_KEY в .env)', tag: 'Developer API' },
   lrcred: { text: 'Apple Music TTML по ISRC: слоги, дуэты (лево/право) и бэк-вокал', tag: 'по слогам' },
   lyricsplus: { text: 'Послоговые тексты, дуэты и бэк-вокал из открытого зеркала YouLy+', tag: 'по слогам' },

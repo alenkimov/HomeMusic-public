@@ -539,7 +539,7 @@ async def test_the_kind_of_a_text_matters_more_than_its_source(env):
                    netease=Found("netease", lines=[{"t": 0, "text": "не спросят"}]))
     r = (await c.get("/api/lyrics", params={"nd_song_id": "nd1"})).json()
     assert (r["kind"], r["source"], r["source_title"]) == ("word", "lyricsplus", "LyricsPlus")
-    assert calls == ["file", "spicylyrics", "lrcred", "lyricsplus"]  # words in hand: nobody else is asked
+    assert calls == ["spicylyrics", "lrcred", "lyricsplus"]  # words in hand: nobody else is asked
 
     answers.pop("lyricsplus")
     answers.pop("netease")
