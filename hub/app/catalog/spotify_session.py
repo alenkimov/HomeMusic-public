@@ -9,15 +9,18 @@ import json
 import logging
 import os
 import re
+import socket
+import ssl
 import sys
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
-from urllib.parse import quote, unquote_plus, urlencode, urlsplit
+from urllib.parse import quote, unquote, unquote_plus, urlencode, urlsplit
 
 import requests
+import socks
 from librespot.core import ApiClient, Session
 from librespot.mercury import MercuryRequests
 from librespot.metadata import AlbumId, ArtistId, TrackId
@@ -45,9 +48,10 @@ _BATCH = 100
 
 
 class SessionError(ExternalError):
-    def __init__(self, *, expired: bool = False):
+    def __init__(self, *, expired: bool = False, reason: str | None = None):
         super().__init__("Spotify session expired" if expired else "Spotify client request failed")
         self.expired = expired
+        self.reason = reason
 
 
 def authorize(state: str, verifier: str) -> str:
@@ -136,18 +140,21 @@ async def _run(operation: str, payload: dict[str, Any], *, seconds: int = 25) ->
         except ValueError:
             result = None
         if error is None and (result is None or process.returncode or "error" in result):
-            error = f"session: {(result or {}).get('error') or f'exit {process.returncode}'}"
+            kind = (result or {}).get("error") or f"exit {process.returncode}"
+            detail = (result or {}).get("reason")
+            error = f"session: {kind} ({detail})" if detail else f"session: {kind}"
         outbound.record(service="spotify", method="SESSION", host="librespot", path=operation,
                         elapsed_s=time.monotonic() - t0, error=error, proxy_id=pid)
     if not isinstance(result, dict):
         raise SessionError()
     if process.returncode or "error" in result:
-        raise SessionError(expired=result.get("error") == "expired")
+        reason = result.get("reason")
+        raise SessionError(expired=result.get("error") == "expired", reason=reason if isinstance(reason, str) else None)
     return result
 
 
 def _get(api: ApiClient, path: str) -> dict[str, Any]:
-    response = api.send("GET", path, {"Accept": "application/json"}, None)
+    response = api.send("GET", path, CaseInsensitiveDict({"Accept": "application/json"}), None)
     response.raise_for_status()
     return response.json()
 
@@ -190,7 +197,7 @@ def _playlist(api: ApiClient, ident: str, first_only: bool) -> tuple[str, list[d
 def _liked_rows(api: ApiClient, username: str) -> list[dict[str, Any]]:
     """Read the saved library, including local entries omitted from the playback context."""
     request = spotify_collection_pb2.PageRequest(username=username, set="collection", limit=_COLLECTION_PAGE_SIZE)
-    headers = {"Accept": _COLLECTION_MIME, "Content-Type": _COLLECTION_MIME}
+    headers = CaseInsensitiveDict({"Accept": _COLLECTION_MIME, "Content-Type": _COLLECTION_MIME})
     visited = set()
     saved = {}
     while True:
@@ -322,10 +329,77 @@ def _perform(session: Session, operation: str, payload: dict[str, Any]) -> dict[
     return {**account, "title": title, "tracks": _tracks(api, rows), "expected": len(rows)}
 
 
+_NON_EXPIRED_AP_ERRORS = frozenset({"TravelRestriction", "TryAnotherAP", "ProtocolError", "BadConnectionId"})
+
+
+def _open_ap_socket(host: str, port: int, proxy_url: str | None) -> socket.socket:
+    """Open a TCP socket to a Spotify access point, tunneling through `proxy_url` when set."""
+    if not proxy_url:
+        sock = socket.create_connection((host, port), timeout=10)
+        sock.settimeout(None)
+        return sock
+    parsed = urlsplit(proxy_url)
+    scheme = (parsed.scheme or "").lower()
+    proxy_host = parsed.hostname
+    if not proxy_host:
+        raise ValueError("Invalid proxy host")
+    username = unquote(parsed.username) if parsed.username is not None else None
+    password = unquote(parsed.password) if parsed.password is not None else None
+    if scheme in {"socks5", "socks5h"}:
+        sock = socks.create_connection(
+            (host, port),
+            timeout=10,
+            proxy_type=socks.SOCKS5,
+            proxy_addr=proxy_host,
+            proxy_port=parsed.port or 1080,
+            proxy_rdns=True,
+            proxy_username=username,
+            proxy_password=password,
+        )
+        sock.settimeout(None)
+        return sock
+    if scheme in {"http", "https"}:
+        proxy_port = parsed.port or (443 if scheme == "https" else 8080)
+        sock = socket.create_connection((proxy_host, proxy_port), timeout=10)
+        try:
+            if scheme == "https":
+                sock = ssl.create_default_context().wrap_socket(sock, server_hostname=proxy_host)
+            target = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            lines = [f"CONNECT {target} HTTP/1.1", f"Host: {target}"]
+            if username is not None:
+                auth = base64.b64encode(f"{username}:{password or ''}".encode()).decode("ascii")
+                lines.append(f"Proxy-Authorization: Basic {auth}")
+            sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii"))
+            head = bytearray()
+            while not head.endswith(b"\r\n\r\n"):
+                byte = sock.recv(1)
+                if not byte or len(head) >= 16384:
+                    raise ConnectionError("Incomplete HTTP CONNECT response from proxy")
+                head.extend(byte)
+            status_line = head.split(b"\r\n", 1)[0].decode("latin1", "replace")
+            parts = status_line.split(" ", 2)
+            if len(parts) < 2 or not parts[1].startswith("2"):
+                raise ConnectionError(f"Proxy CONNECT rejected: {status_line}")
+        except OSError:
+            sock.close()
+            raise
+        sock.settimeout(None)
+        return sock
+    raise ValueError(f"Unsupported proxy scheme: {scheme}")
+
+
+def _connect_ap(address: str, _conf: object = None, *, proxy_url: str | None = None) -> Session.ConnectionHolder:
+    ap_host, sep, ap_port = address.rpartition(":")
+    if not sep or not ap_host.endswith(".spotify.com") or not ap_port.isdigit():
+        raise ValueError("Expected a Spotify access point")
+    return Session.ConnectionHolder(_open_ap_socket(ap_host, int(ap_port), proxy_url))
+
+
 def _main() -> None:
     logging.disable(logging.CRITICAL)
     # These requests run inside the worker, including redirects and Librespot's authentication traffic.
     send = requests.Session.send
+    proxy_url = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or None
 
     def send_spotify(client, req, **kwargs):
         url = urlsplit(req.url)
@@ -334,7 +408,11 @@ def _main() -> None:
         kwargs["timeout"] = (8, 15)
         return send(client, req, **kwargs)
 
+    def create_ap(address: str, conf) -> Session.ConnectionHolder:
+        return _connect_ap(address, conf, proxy_url=proxy_url)
+
     requests.Session.send = send_spotify
+    Session.ConnectionHolder.create = create_ap
     session = None
     try:
         operation = sys.argv[1]
@@ -352,12 +430,14 @@ def _main() -> None:
             builder.stored(base64.b64encode(secret.encode("utf-8")).decode("ascii"))
         session = builder.create()
         result = _perform(session, operation, payload)
-    except Session.SpotifyAuthenticationException:
-        result = {"error": "expired"}
+    except Session.SpotifyAuthenticationException as error:
+        code = str(error) or None
+        expired = code not in _NON_EXPIRED_AP_ERRORS
+        result = {"error": "expired" if expired else "unavailable", **({"reason": code} if code else {})}
     except SessionError as error:
-        result = {"error": "expired" if error.expired else "unavailable"}
-    except Exception:
-        result = {"error": "unavailable"}
+        result = {"error": "expired" if error.expired else "unavailable", **({"reason": error.reason} if error.reason else {})}
+    except Exception as error:
+        result = {"error": "unavailable", "reason": type(error).__name__}
     sys.stdout.buffer.write(json.dumps(result).encode("utf-8"))
     sys.stdout.buffer.flush()
     if session:

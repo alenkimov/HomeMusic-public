@@ -256,7 +256,8 @@ async def _finish_spotify(s: AsyncSession, state: str, code: str, owner_id: int 
         if code:
             identity = await spotify_session.exchange(code, security.decrypt(row.payload["verifier"]))
     except (*EXTERNAL_ERRORS, RuntimeError, ValueError, KeyError) as error:
-        log.info("Spotify sign-in failed (%s)", type(error).__name__)
+        reason = getattr(error, "reason", None)
+        log.info("Spotify sign-in failed (%s%s)", type(error).__name__, f": {reason}" if reason else "")
     if (current := await integrations.pending_result(s, row.digest)) is None:
         raise HTTPException(404, "Ссылка для подключения истекла")
     if identity:

@@ -275,7 +275,7 @@ export function IntegrationsPage() {
           <p className="text-sm text-muted">Подтвердите вход в открывшемся окне Spotify.</p>
           {/* Spotify sends the browser back to 127.0.0.1 — the Hub only on its own computer; on a phone a blank page */}
           <form className="space-y-2 rounded-xl bg-raised px-3.5 py-3" onSubmit={(event) => { event.preventDefault(); void finishSpotify(); }}>
-            <p className="text-[13px] text-muted">Если после входа открылась пустая страница или ошибка (так бывает на телефоне) — скопируйте её адрес из адресной строки и вставьте сюда.</p>
+            <p className="text-[13px] text-muted">Если после входа открылась ошибка 127.0.0.1 (на телефоне так и должно быть) — скопируйте полный адрес страницы (на iPhone: «Поделиться» → «Скопировать») и вставьте сюда. Либо один раз войдите с ПК, где работает Хаб — сессия сохранится для всех устройств.</p>
             <input className="input" value={pasted} onChange={(event) => setPasted(event.target.value)} placeholder="http://127.0.0.1:4381/login?code=…" inputMode="url" autoComplete="off" aria-label="Адрес страницы после входа" />
             <Button small type="submit" busy={busy} disabled={!pasted.trim()}>Завершить вход</Button>
           </form>

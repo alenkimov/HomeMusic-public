@@ -1,7 +1,11 @@
+import base64
+import socket
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import socks
 
 from app.catalog import spotify_collection_pb2 as wire
 from app.catalog import spotify_session
@@ -85,3 +89,87 @@ def test_recording_isrc_batch_uses_only_exact_unambiguous_spotify_records():
     assert result == {"isrcs": {ids[0]: "USABC1900001"}}
     api.get_ext_metadata_batched.assert_called_once_with([spotify_session.extension.TRACK_V4] * len(ids),
                                                         [f"spotify:track:{ident}" for ident in ids])
+
+
+def test_open_ap_socket_tunnels_http_connect_with_auth():
+    received: list[bytes] = []
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+
+    def serve() -> None:
+        conn, _ = server.accept()
+        with conn:
+            data = conn.recv(4096)
+            received.append(data)
+            conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\nOK")
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        sock = spotify_session._open_ap_socket("ap-gew1.spotify.com", 443, f"http://u%3A1:p%402@127.0.0.1:{port}")
+        try:
+            assert sock.recv(2) == b"OK"
+            assert sock.gettimeout() is None
+        finally:
+            sock.close()
+    finally:
+        thread.join(timeout=2)
+        server.close()
+
+    request_text = received[0].decode("ascii")
+    expected_auth = base64.b64encode(b"u:1:p@2").decode("ascii")
+    assert request_text.startswith("CONNECT ap-gew1.spotify.com:443 HTTP/1.1\r\n")
+    assert f"Proxy-Authorization: Basic {expected_auth}\r\n" in request_text
+
+
+def test_open_ap_socket_rejects_non_2xx_http_connect():
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+
+    def serve() -> None:
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(ConnectionError, match="407"):
+            spotify_session._open_ap_socket("ap-gew1.spotify.com", 443, f"http://127.0.0.1:{port}")
+    finally:
+        thread.join(timeout=2)
+        server.close()
+
+
+def test_open_ap_socket_uses_socks5_with_remote_dns(monkeypatch):
+    fake_sock = MagicMock()
+    calls: list[dict[str, object]] = []
+
+    def fake_create(dest, **kwargs):
+        calls.append({"dest": dest, **kwargs})
+        return fake_sock
+
+    monkeypatch.setattr(socks, "create_connection", fake_create)
+    result = spotify_session._open_ap_socket("ap-gew1.spotify.com", 4070, "socks5h://user:pass%21@10.0.0.2:1080")
+    assert result is fake_sock
+    fake_sock.settimeout.assert_called_once_with(None)
+    assert calls == [{
+        "dest": ("ap-gew1.spotify.com", 4070),
+        "timeout": 10,
+        "proxy_type": socks.SOCKS5,
+        "proxy_addr": "10.0.0.2",
+        "proxy_port": 1080,
+        "proxy_rdns": True,
+        "proxy_username": "user",
+        "proxy_password": "pass!",
+    }]
+
+
+def test_connect_ap_rejects_non_spotify_hosts():
+    with pytest.raises(ValueError, match="Spotify access point"):
+        spotify_session._connect_ap("example.com:443")
