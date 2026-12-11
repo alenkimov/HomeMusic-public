@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
-import type { BuiltInIntegration, IntegrationConnection, IntegrationGrant, IntegrationProvider } from '../api/types';
+import type { IntegrationConnection, IntegrationGrant, IntegrationProvider } from '../api/types';
 import { Icon } from '../components/Icon';
 import { ServiceBadge, ServiceIcon, serviceName } from '../components/ServiceBadge';
 import { Button, ErrorState, Field, IconButton, Notice, PageHeader, Sheet, SkeletonRows, cx } from '../components/ui';
@@ -80,18 +80,6 @@ function Rows({ title, rows, username, onOpen }: {
       </ul>
     </section>
   );
-}
-
-function Sources({ title, sources }: { title: string; sources: BuiltInIntegration[] }) {
-  return <section className="min-w-0 space-y-1">
-    <h2 className="py-1 text-sm font-semibold">{title}</h2>
-    <ul>{sources.map(({ service, available }) => (
-      <li key={service} className="flex min-h-9 items-center justify-between gap-2 text-sm">
-        <ServiceBadge service={service} size={16} />
-        <span className="text-xs text-muted">{available ? 'Доступен' : 'Выключен'}</span>
-      </li>
-    ))}</ul>
-  </section>;
 }
 
 function ShareScope({ shared, onChange }: { shared: boolean; onChange: (next: boolean) => void }) {
@@ -337,18 +325,13 @@ export function IntegrationsPage() {
     <PageHeader title="Сторонние сервисы" back="/more" right={<Button variant="primary" icon="plus" small onClick={() => open('picker')}>Подключить</Button>} />
     {response.error ? <ErrorState text={response.error} onRetry={() => reload()} /> : !response.data ? <SkeletonRows n={4} /> : (
       <div className="space-y-4 px-4 lg:px-6">
-        {!!accounts.length && <div className={cx(GRID, 'hidden px-3 text-xs text-muted')}>
-          <span>Сервис</span><span>Пользователь</span><span>Добавлен</span><span>Состояние</span><span />
-        </div>}
-        <Rows title="Мои подключения" username={me.username} rows={accounts.filter((row) => !row.shared)} onOpen={(row) => open(row.provider, row)} />
-        <Rows title="Доступно всем в Хабе" username={me.username} rows={accounts.filter((row) => row.shared)} onOpen={(row) => open(row.provider, row)} />
-        <details className="rounded-2xl bg-surface">
-          <summary className="cursor-pointer px-4 py-3.5 font-semibold">Каталоги и источники файлов</summary>
-          <div className="grid gap-3 border-t border-line px-4 py-3 sm:grid-cols-2">
-            <Sources title="Каталоги" sources={response.data.catalogs} />
-            <Sources title="Источники файлов" sources={response.data.sources} />
+        {accounts.length ? <>
+          <div className={cx(GRID, 'hidden px-3 text-xs text-muted')}>
+            <span>Сервис</span><span>Пользователь</span><span>Добавлен</span><span>Состояние</span><span />
           </div>
-        </details>
+          <Rows title="Мои подключения" username={me.username} rows={accounts.filter((row) => !row.shared)} onOpen={(row) => open(row.provider, row)} />
+          <Rows title="Доступно всем в Хабе" username={me.username} rows={accounts.filter((row) => row.shared)} onOpen={(row) => open(row.provider, row)} />
+        </> : <p className="rounded-2xl bg-surface px-4 py-6 text-center text-sm text-muted">Подключённых сервисов пока нет.</p>}
       </div>
     )}
     <Sheet open={panel !== null} onClose={() => open(null)}
