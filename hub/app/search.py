@@ -40,6 +40,7 @@ from app.library.owned import annotate_albums, annotate_tracks
 from app.library.tracks import track_out, tracks_by_refs
 from app.listen import state
 from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title
+from app.matching.search_keys import fuzzy_word_edits, swap_keyboard_layout
 from app.matching.select import rank_candidates
 from app.models.accounts import User
 from app.models.library import Album, Track
@@ -421,7 +422,26 @@ async def search_mine(s: AsyncSession, user: User, q: str) -> SearchMineOut:
     liked, listed = await playlists.kept(s, user.id)
     kept = list(liked | listed)
     tracks = await tracks_out(s, user, [t for t, _ in await song_search.found(s, q, MINE_LIMIT, among=kept)])
-    follows = [f for f in await releases.follows(s, user.id) if all(w in artist_names.fold(f.name) for w in words)][:20]
+    all_follows = await releases.follows(s, user.id)
+    swapped_words = artist_names.fold(swapped).split() if (swapped := swap_keyboard_layout(q)) else []
+
+    def _follow_rank(name: str) -> int | None:
+        folded = artist_names.fold(name)
+        tokens = folded.split()
+        if all(w in folded for w in words):
+            return 0 if folded.startswith(words[0]) else 1
+        edits = [fuzzy_word_edits(w, tokens) for w in words]
+        if all(e is not None for e in edits):
+            return 10 + sum(e for e in edits if e is not None)
+        if swapped_words and all(w in folded for w in swapped_words):
+            return 50
+        return None
+
+    ranked_follows = sorted(
+        ((rank, f) for f in all_follows if (rank := _follow_rank(f.name)) is not None),
+        key=lambda pair: pair[0],
+    )
+    follows = [f for _, f in ranked_follows[:20]]
 
     async def shown(ref: str, name: str) -> CatalogArtist:
         src, _, id_ = ref.partition(":")

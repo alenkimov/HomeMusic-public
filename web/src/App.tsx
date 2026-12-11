@@ -3,12 +3,13 @@ import { startupStep } from './lib/startup';
 import { useVersionLabelsSync } from './lib/versionLabels';
 import { useTidyMarksSync } from './lib/tidyMarks';
 import { setListeningAccount } from './lib/plays';
-import { resetQueryCache, setQueryAccount } from './lib/queryClient';
+import { hydrateCoreSnapshots, resetQueryCache, setQueryAccount } from './lib/queryClient';
 import { startQuerySync } from './lib/querySync';
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, isAbort, setApiAccount } from './api/client';
 import { clearAccountMessages, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
+import { AndroidUpdateSheet } from './components/AndroidUpdateSheet';
 import { DesktopPlayer } from './components/DesktopPlayer';
 import { PlaybackTransferOffer } from './components/PlaybackDevices';
 import { MiniPlayer, PlayerSpacer } from './components/MiniPlayer';
@@ -298,6 +299,7 @@ export function App() {
       if (account != null) setOfflineOwner(account);
       accountRef.current = account;
       setApiAccount(account);
+      if (account != null) hydrateCoreSnapshots();
       setStarsAccount(account);
       setInPlaylistsAccount(account);
       setOfflineWaveAccount(account, clearDevice || switchedUser);
@@ -344,6 +346,7 @@ export function App() {
       setOfflineOwner(initialKnown.id);
       setApiAccount(initialKnown.id);
       setQueryAccount(initialKnown.id);
+      hydrateCoreSnapshots();
       setStarsAccount(initialKnown.id);
       setInPlaylistsAccount(initialKnown.id);
       setOfflineWaveAccount(initialKnown.id);
@@ -516,6 +519,7 @@ export function App() {
       </RouteBackground.Provider>
       {mobilePlayer && <MobilePlayerSheet />}
       <PlaybackTransferOffer />
+      <AndroidUpdateSheet />
       <Overlays />
     </SessionContext.Provider>
   );

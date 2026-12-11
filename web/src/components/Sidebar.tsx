@@ -2,7 +2,7 @@ import { Fragment, useState } from 'react';
 import { useForYouCounts } from '../lib/forYou';
 import { playlistMenuProps } from '../lib/playlistMenu';
 import { api } from '../api/client';
-import type { NdSongOut } from '../api/types';
+import type { TrackOut } from '../api/types';
 import { tracksWord } from '../lib/format';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { useHubQuery } from '../lib/query';
@@ -117,37 +117,46 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
         {lists.data && !lists.data.length && <p className="px-3 py-2 text-xs text-dim">Плейлистов пока нет</p>}
         <div className="px-1 pb-1 pt-4 text-xs font-semibold uppercase tracking-wide text-dim">Для вас</div>
         {/* «Микс дня» makes itself, like the rest of these: it is here, not among the playlists one keeps */}
-        <Link to="/mix" aria-current={route.path.startsWith('/mix') ? 'page' : undefined} className={cx(item, 'py-1.5', route.path.startsWith('/mix') ? 'bg-fg/10' : 'hover:bg-fg/5')}>
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent/20 text-accent">
-            <Icon name="sparkle" size={17} />
-          </span>
-          <span className="min-w-0">
-            <span className={cx('block truncate', route.path.startsWith('/mix') ? 'font-semibold text-accent' : 'text-fg')}>Микс дня</span>
-            {counts.mix !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts.mix)}</span>}
-          </span>
-        </Link>
-        <Link to="/discoveries" aria-current={at('/discoveries') ? 'page' : undefined} className={cx(item, 'py-1.5', at('/discoveries') ? 'bg-fg/10' : 'hover:bg-fg/5')}>
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent/20 text-accent">
-            <Icon name="wave" size={17} />
-          </span>
-          <span className="min-w-0">
-            <span className={cx('block truncate', at('/discoveries') ? 'font-semibold text-accent' : 'text-fg')}>Открытия недели</span>
-            {counts.weekly !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts.weekly)}</span>}
-          </span>
-        </Link>
+        <div className="group relative">
+          <Link to="/mix" aria-current={route.path.startsWith('/mix') ? 'page' : undefined} className={cx(item, 'py-1.5', route.path.startsWith('/mix') ? 'bg-fg/10' : 'hover:bg-fg/5')}>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent/20 text-accent">
+              <Icon name="sparkle" size={17} />
+            </span>
+            <span className="min-w-0">
+              <span className={cx('block truncate', route.path.startsWith('/mix') ? 'font-semibold text-accent' : 'text-fg')}>Микс дня</span>
+              {counts.mix !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts.mix)}</span>}
+            </span>
+          </Link>
+          {(counts.mix ?? 0) > 0 && <PlayOver name="Микс дня" page="/mix" load={() => api.forYouList('mix', {})} />}
+        </div>
+        <div className="group relative">
+          <Link to="/discoveries" aria-current={at('/discoveries') ? 'page' : undefined} className={cx(item, 'py-1.5', at('/discoveries') ? 'bg-fg/10' : 'hover:bg-fg/5')}>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent/20 text-accent">
+              <Icon name="wave" size={17} />
+            </span>
+            <span className="min-w-0">
+              <span className={cx('block truncate', at('/discoveries') ? 'font-semibold text-accent' : 'text-fg')}>Открытия недели</span>
+              {counts.weekly !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts.weekly)}</span>}
+            </span>
+          </Link>
+          {(counts.weekly ?? 0) > 0 && <PlayOver name="Открытия недели" page="/discoveries" load={() => api.forYouList('weekly', {})} />}
+        </div>
         {AUTO_PLAYLISTS.map((a) => {
           const to = `/auto/${a.kind}`;
           const on = at(to);
           return (
-            <Link key={a.kind} to={to} aria-current={on ? 'page' : undefined} className={cx(item, 'py-1.5', on ? 'bg-fg/10' : 'hover:bg-fg/5')}>
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-raised text-accent">
-                <Icon name={a.icon} size={17} />
-              </span>
-              <span className="min-w-0">
-                <span className={cx('block truncate', on ? 'font-semibold text-accent' : 'text-fg')}>{a.title}</span>
-                {counts[a.kind] !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts[a.kind]!)}</span>}
-              </span>
-            </Link>
+            <div key={a.kind} className="group relative">
+              <Link to={to} aria-current={on ? 'page' : undefined} className={cx(item, 'py-1.5', on ? 'bg-fg/10' : 'hover:bg-fg/5')}>
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-raised text-accent">
+                  <Icon name={a.icon} size={17} />
+                </span>
+                <span className="min-w-0">
+                  <span className={cx('block truncate', on ? 'font-semibold text-accent' : 'text-fg')}>{a.title}</span>
+                  {counts[a.kind] !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts[a.kind]!)}</span>}
+                </span>
+              </Link>
+              {(counts[a.kind] ?? 0) > 0 && <PlayOver name={a.title} page={to} load={() => api.forYouList(a.kind, {})} />}
+            </div>
           );
         })}
         <div className="flex items-center gap-1 px-1 pb-1 pt-4 text-xs text-dim">
@@ -177,14 +186,27 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
 }
 
 /** ▶ over a list's picture while the pointer is on its row: plays the list from the top without opening it. */
-function PlayOver({ name, context, page, load }: { name: string; context: string; page: string; load: () => Promise<readonly NdSongOut[]> }) {
+function PlayOver({
+  name,
+  context,
+  page,
+  load,
+}: {
+  name: string;
+  context?: string;
+  page: string;
+  load: () => Promise<readonly TrackOut[] | { tracks: readonly TrackOut[]; context?: string }>;
+}) {
   const [busy, setBusy] = useState(false);
   const play = async () => {
     if (busy) return;
     setBusy(true);
-    const tracks = await attempt(load);
+    const res = await attempt(load);
     setBusy(false);
-    if (tracks) playAll(tracks, { shuffle: false, context, page });
+    if (!res) return;
+    const tracks = 'tracks' in res ? res.tracks : res;
+    const ctx = 'tracks' in res ? (res.context ?? context) : context;
+    if (tracks.length) playAll(tracks, { shuffle: false, context: ctx, page });
   };
   return (
     <button

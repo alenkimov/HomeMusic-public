@@ -17,6 +17,7 @@ import { PlaylistMenu } from './PlaylistMenu';
 import { TrackMenuHost } from './TrackMenu';
 import { TagsSheet } from './Tags';
 import { TelegramSetup } from './TelegramSetup';
+import { closeAndroidUpdate } from '../lib/androidUpdate';
 import { closeCoverPicker } from '../lib/coverPicker';
 import { closeFindFile } from '../lib/findFile';
 import { closePlaylistMenu } from '../lib/playlistMenu';
@@ -28,6 +29,7 @@ import { closeTrackEdit } from '../lib/trackEdit';
 import { closeVersions } from '../lib/versions';
 
 export function closeAccountOverlays() {
+  closeAndroidUpdate();
   closeCoverPicker();
   closeFindFile();
   closePlaylistMenu();

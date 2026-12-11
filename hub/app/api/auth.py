@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, auth, guard, mailer
+from app import accounts, auth, guard, links, mailer
 from app.api.schemas.auth import AuthOptionsOut, EmailCodeIn, EmailCodeOut, EmailRegisterIn, LoginIn, MeOut, RegisterIn
 from app.api.schemas.common import OkOut
 from app.config import get_settings
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 async def me_out(user: User) -> MeOut:
     settings = get_settings()
     return MeOut(id=user.id, username=user.nd_username, is_admin=user.is_admin,
-                 public_music_url=settings.public_music_url, public_hub_url=settings.public_hub_url,
+                 public_music_url=settings.public_music_url, public_hub_url=links.public_origin() or "",
                  email=user.email, artist_map=await lastfm_configured())
 
 

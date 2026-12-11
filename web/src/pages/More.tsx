@@ -12,6 +12,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { PageHeader, cx, Badge } from '../components/ui';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link } from '../lib/router';
+import { openAndroidUpdate } from '../lib/androidUpdate';
 import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
 import { WEB_VERSION, useVersion } from '../lib/version';
 import { confirmDialog } from '../lib/ui';
@@ -98,8 +99,8 @@ export function MorePage() {
       <PageHeader title="Меню" />
       {/* a line says one thing: what it is — and, at its right, what stands now. What a group is about is said by
           its heading; a computer has the groups in two columns */}
-      <div className="grid items-start gap-5 px-4 lg:grid-cols-2 lg:px-6">
-        <div className="space-y-5">
+      <div className="grid grid-cols-1 items-start gap-5 px-4 lg:grid-cols-2 lg:px-6">
+        <div className="min-w-0 space-y-5">
           <Group>
             <li className="flex min-h-[4.25rem] items-center gap-3.5 pl-3.5 pr-2">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-lg font-bold uppercase text-on-accent">{me.username.slice(0, 1)}</span>
@@ -127,7 +128,7 @@ export function MorePage() {
             <Item icon="ban" tint="bg-[#b0483f]" to="/hidden" title="Скрытое" value={hiddenCount ? String(hiddenCount) : undefined} />
           </Group>
         </div>
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <Group title="Администрирование">
             {me.is_admin && <Item icon="user" tint="bg-[#3d8ef0]" to="/admin" title="Пользователи и приглашения" />}
             {me.is_admin && <Item icon="install" tint="bg-[#6b7a8f]" to="/admin/backup" title="Резервные копии" badge={backupWord} badgeTone="warn" />}
@@ -157,8 +158,8 @@ export function MorePage() {
                     tint="bg-[#30b85c]"
                     title="Приложение Android"
                     value={androidHasUpdate ? undefined : `v${nativeVersionName}`}
-                    badge={androidHasUpdate ? `Обновить до v${androidLatest?.version_name ?? androidLatest?.version_code}` : undefined}
-                    onClick={androidHasUpdate ? () => nativeApp.installUpdate(androidLatest?.download_url ?? '/api/android/apk') : undefined}
+                    badge={androidHasUpdate ? 'Обновить' : undefined}
+                    onClick={androidHasUpdate ? openAndroidUpdate : undefined}
                   />
                   <Item
                     icon="sliders"
@@ -173,8 +174,8 @@ export function MorePage() {
                 <Item
                   icon="download"
                   tint="bg-[#30b85c]"
-                  title="Приложение для Android"
-                  value={[androidLatest.version_name ? `v${androidLatest.version_name}` : null, apkSizeLabel].filter(Boolean).join(' · ') || 'HomeMusic.apk'}
+                  title="Приложение Android"
+                  value={apkSizeLabel ?? (androidLatest.version_name ? `v${androidLatest.version_name}` : 'APK')}
                   href={androidLatest.download_url ?? '/api/android/apk'}
                 />
               )}

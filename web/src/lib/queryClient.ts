@@ -16,6 +16,20 @@ export const queryClient = new QueryClient({
 
 // --- cold-start IndexedDB snapshots (`lastStore.ts`) -----------------------------------------------------------------
 
+/** Core library snapshots that survive app deploys and LRU pruning (`lastStore.ts`'s `sticky:` prefix). */
+const STICKY_SNAPSHOTS = new Set(['playlists', 'liked', 'selections', 'for-you', 'home-recent', 'releases', 'telegram', 'telegram-chats']);
+
+const CORE_SNAPSHOTS: ReadonlyArray<[keep: string, queryKey: QueryKey]> = [
+  ['playlists', qk.library.playlists()],
+  ['liked', qk.library.liked()],
+  ['selections', qk.library.selections()],
+  ['for-you', qk.forYou.list()],
+  ['home-recent', qk.library.recent()],
+  ['releases', qk.library.releases()],
+  ['telegram', qk.system.telegram()],
+  ['telegram-chats', qk.system.telegramChats()],
+];
+
 let queryAccount: number | null = null;
 const snapshots = new Map<string, unknown>();
 const hydrating = new Set<string>();
@@ -24,7 +38,8 @@ export function setQueryAccount(account: number | null) {
   queryAccount = account;
 }
 
-const storedKey = (key: string) => `${queryAccount ?? 'anon'}:${key}`;
+export const snapshotStorageKey = (key: string) =>
+  `${STICKY_SNAPSHOTS.has(key) ? 'sticky:' : ''}${queryAccount ?? 'anon'}:${key}`;
 
 export function getSnapshot<T>(keep?: string): T | undefined {
   return keep ? (snapshots.get(keep) as T | undefined) : undefined;
@@ -32,13 +47,13 @@ export function getSnapshot<T>(keep?: string): T | undefined {
 
 export function rememberSnapshot<T>(keep: string, value: T) {
   snapshots.set(keep, value);
-  void writeLast(storedKey(keep), value);
+  void writeLast(snapshotStorageKey(keep), value);
 }
 
 /** Hydrates an IndexedDB snapshot into the query cache on cold start if the Hub has not answered yet. */
 export function hydrateSnapshot<T>(keep: string, queryKey: QueryKey, onHydrated?: () => void) {
   if (snapshots.has(keep)) return;
-  const fullKey = storedKey(keep);
+  const fullKey = snapshotStorageKey(keep);
   if (hydrating.has(fullKey)) return;
   hydrating.add(fullKey);
   const account = queryAccount;
@@ -57,6 +72,15 @@ export function hydrateSnapshot<T>(keep: string, queryKey: QueryKey, onHydrated?
     });
 }
 
+/** Pre-hydrates core tabs (Library playlists/liked/selections, Home, For You) right on startup so switching tabs
+ * never flashes skeleton rows while IndexedDB opens. */
+export function hydrateCoreSnapshots() {
+  if (queryAccount == null) return;
+  for (const [keep, queryKey] of CORE_SNAPSHOTS) {
+    hydrateSnapshot(keep, queryKey);
+  }
+}
+
 /** Drop cached snapshots (account switch, or after a change that makes specific keys stale). */
 export function forgetSnapshots(only?: string[]) {
   if (!only) {
@@ -70,7 +94,7 @@ export function forgetSnapshots(only?: string[]) {
   }
   for (const key of clear) {
     snapshots.delete(key);
-    void dropLast(storedKey(key));
+    void dropLast(snapshotStorageKey(key));
   }
 }
 

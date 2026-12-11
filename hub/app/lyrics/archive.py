@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.lyrics import parse
+from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
 from app.models.lyrics import Lyrics, LyricsTranslation, LyricsVariant
 
@@ -53,7 +54,7 @@ def activate(row: Lyrics, variant: LyricsVariant | None, *, empty_source: str | 
     row.source = variant.source if variant else empty_source
     row.lines_json = variant.lines_json if variant else None
     row.plain = variant.plain if variant else None
-    row.search_text = parse.plain_of(row.lines_json, row.plain).casefold() if variant else None
+    row.search_text = normalize_lyrics_search(parse.plain_of(row.lines_json, row.plain)) if variant else None
     row.fetched_at = utcnow()
 
 

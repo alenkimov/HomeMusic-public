@@ -2,9 +2,12 @@ import { TrackTitle } from './TrackTitle';
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { tracksWord } from '../lib/format';
+import { useHubQuery } from '../lib/query';
+import { rememberSnapshot } from '../lib/queryClient';
+import { qk } from '../lib/queryKeys';
 import { copyText } from '../lib/share';
 import { closeShare, useShare } from '../lib/shareTrack';
-import { deliverToTelegram, openTelegramSetup, type ShareTrack, type TelegramChat, type TelegramStatus } from '../lib/telegram';
+import { deliverToTelegram, openTelegramSetup, type ShareTrack, type TelegramChat } from '../lib/telegram';
 import { attempt, toast } from '../lib/ui';
 import { ServiceIcon } from './ServiceBadge';
 import { Icon } from './Icon';
@@ -24,24 +27,33 @@ export function ShareSheet() {
 
 function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
   const one = tracks.length === 1 ? tracks[0] : null;
-  const [st, setSt] = useState<TelegramStatus | null>(null);
-  const [chats, setChats] = useState<TelegramChat[] | null>(null);
+  const stQuery = useHubQuery({
+    queryKey: qk.system.telegram(),
+    queryFn: (s) => api.telegram(s),
+    keep: 'telegram',
+    staleTime: 60_000,
+  });
+  const st = stQuery.data ?? (stQuery.error ? { configured: false, ready: false } : null);
+  const chatsQuery = useHubQuery({
+    queryKey: qk.system.telegramChats(),
+    queryFn: (s) => api.telegramChats(s),
+    enabled: Boolean(st?.ready),
+    keep: 'telegram-chats',
+    staleTime: 5 * 60_000,
+  });
+  const chats = chatsQuery.data ?? (chatsQuery.error ? [] : null);
   const [links, setLinks] = useState<Links | null>(null);
-  const [withLyrics, setWithLyrics] = useState(false);
+  const [withLyricsOverride, setWithLyricsOverride] = useState<boolean | null>(null);
+  const withLyrics = withLyricsOverride ?? Boolean(st?.with_lyrics);
   const [anonymous, setAnonymous] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
+    if (!one) return;
     let alive = true;
-    api.telegram()
-      .then((r) => {
-        if (!alive) return;
-        setSt(r);
-        setWithLyrics(!!r.with_lyrics);
-        if (r.ready) api.telegramChats().then((c) => alive && setChats(c)).catch(() => alive && setChats([]));
-      })
-      .catch(() => alive && setSt({ configured: false, ready: false }));
-    if (one) api.links({ nd_song_id: one.nd_song_id, ref: one.ref }).then((r) => alive && setLinks(r)).catch(() => alive && setLinks({ links: [], homemusic: null }));
+    api.links({ nd_song_id: one.nd_song_id, ref: one.ref })
+      .then((r) => alive && setLinks(r))
+      .catch(() => alive && setLinks({ links: [], homemusic: null }));
     return () => {
       alive = false;
     };
@@ -56,7 +68,10 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
     setRefreshing(true);
     const r = await attempt(() => api.telegramChatsRefresh());
     setRefreshing(false);
-    if (r) setChats(r);
+    if (r) {
+      chatsQuery.setData(r);
+      rememberSnapshot('telegram-chats', r);
+    }
   };
   const rows = links?.homemusic
     ? [{ service: 'homemusic', title: 'HomeMusic', url: links.homemusic }, ...links.links]
@@ -113,7 +128,12 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
                 checked={withLyrics}
                 label="С текстом песни"
                 onChange={(v) => {
-                  setWithLyrics(v);
+                  setWithLyricsOverride(v);
+                  if (stQuery.data) {
+                    const next = { ...stQuery.data, with_lyrics: v };
+                    stQuery.setData(next);
+                    rememberSnapshot('telegram', next);
+                  }
                   void api.telegramPrefs(v).catch((e) => console.warn('telegram prefs save failed', e));
                 }}
               />

@@ -32,11 +32,14 @@ export const currentApiAccount = (): number | null => apiAccount;
 
 export function setApiAccount(account: number | null) {
   if (account === apiAccount) return;
+  const prev = apiAccount;
   apiAccount = account;
   setQueryAccount(account);
   const old = apiSession;
   apiSession = new AbortController();
-  resetQueryCache();
+  // Initial cold-start binding (null -> account) must preserve IndexedDB snapshots;
+  // switching accounts or signing out wipes cached state.
+  if (prev !== null || account === null) resetQueryCache();
   old.abort();
 }
 

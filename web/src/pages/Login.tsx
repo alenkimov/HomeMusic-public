@@ -2,9 +2,15 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
 import type { MeOut } from '../api/types';
 import { Button, Field, Notice } from '../components/ui';
+import { matchPath, navigate, useRoute, type Route } from '../lib/router';
 
 // register — by an invite code; email — by a code from a letter, no invite needed
 type Mode = 'login' | 'register' | 'email';
+
+function inviteCodeFromRoute(route: Route): string {
+  const match = matchPath('/invite/:code', route.path);
+  return (match?.code ?? route.query.get('invite') ?? '').trim().toUpperCase();
+}
 
 const SUBTITLE: Record<Mode, string> = {
   login: 'Войдите со своим именем и паролем',
@@ -13,9 +19,12 @@ const SUBTITLE: Record<Mode, string> = {
 };
 
 export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
-  const [mode, setMode] = useState<Mode>('login');
+  const route = useRoute();
+  const routeInvite = inviteCodeFromRoute(route);
+  const [appliedInvite, setAppliedInvite] = useState(routeInvite);
+  const [mode, setMode] = useState<Mode>(() => (routeInvite ? 'register' : 'login'));
   const [emailSignup, setEmailSignup] = useState(false);
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(() => routeInvite);
   const [email, setEmail] = useState('');
   // the address the letter went to: the rest of the form shows once it is sent
   const [sentTo, setSentTo] = useState<string>();
@@ -26,6 +35,15 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
   const [password2, setPassword2] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+
+  if (routeInvite !== appliedInvite) {
+    setAppliedInvite(routeInvite);
+    if (routeInvite) {
+      setMode('register');
+      setCode(routeInvite);
+      setError(undefined);
+    }
+  }
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -45,6 +63,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
     setCode('');
     setPassword('');
     setPassword2('');
+    if (routeInvite) navigate('/', { replace: true });
   };
 
   const sendLetter = async () => {

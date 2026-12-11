@@ -3,16 +3,19 @@ import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
 import { isCommittedEnter } from '../lib/keys';
+import { buildTrackIndex, normalizeSearchText, searchTrackIndex } from '../lib/trackSearch';
 import { Icon } from './Icon';
 
 /** Provided by `ListBar`'s mobile bottom `SearchDock` so the input renders as a pill beside the separate close button. */
 export const SearchDockContext = createContext(false);
 
-/** A row the search of a list found: its place in the whole list and, when the words were found in its lyrics,
- * the line they are in. */
+/** A row the search of a list found: its place in the whole list, whether it came from a ranked search query,
+ * and (when matched in lyrics) the matching line. */
 export interface Found {
   index: number;
   line?: string;
+  /** True when produced by a text search (preserve relevance order instead of re-sorting by added/plays). */
+  ranked?: boolean;
 }
 
 /** The search of a list, as its bar (`ListBar`) shows it. */
@@ -153,28 +156,30 @@ export function useSearchField(placeholder: string): { q: string; open: boolean;
   return { q, open, alone: open && !desktop, show, close, field };
 }
 
-/** The search inside a list of tracks (a playlist, «Любимое»): by title, artist and album, and inside the
- * lyrics the Hub keeps (`/api/lyrics/search`). */
+/** The search inside a list of tracks (a playlist, «Любимое»): instant normalized + fuzzy + translit/layout search
+ * over title/artist/album ranked by relevance, plus lyrics matches (`/api/lyrics/search`) appended below so metadata
+ * results never jump. */
 export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Название, исполнитель или строчка'): ListSearch {
   const f = useSearchField(placeholder);
+  const indexed = useMemo(() => buildTrackIndex(tracks), [tracks]);
   const [inLyrics, setInLyrics] = useState<Map<string, string>>(new Map());
-  const needle = f.q.trim().toLocaleLowerCase('ru');
+  const raw = f.q.trim();
+  const needle = normalizeSearchText(raw);
   const searchable = needle.length >= 2 || Array.from(needle).some((ch) => ch.charCodeAt(0) >= 0x2e80);
   const [lyricsNeedle, setLyricsNeedle] = useState(needle);
   if (lyricsNeedle !== needle) {
     setLyricsNeedle(needle);
-    if (!searchable && inLyrics.size) setInLyrics(new Map());
+    if (inLyrics.size) setInLyrics(new Map());
   }
 
-  // inside the lyrics: asked of the Hub, a moment after the typing stops
+  // inside the lyrics: asked of the Hub shortly after typing pauses, aborting stale requests
   useEffect(() => {
-    // one letter finds everything; one hieroglyph is a word
     if (!searchable) return;
-    let alive = true;
+    const ctl = new AbortController();
     const timer = window.setTimeout(() => {
-      api.lyricsSearch(needle)
+      api.lyricsSearch(needle, ctl.signal)
         .then((hits) => {
-          if (!alive) return;
+          if (ctl.signal.aborted) return;
           const m = new Map<string, string>();
           for (const h of hits) {
             if (h.nd_song_id) m.set(h.nd_song_id, h.line);
@@ -182,27 +187,34 @@ export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Наз
           }
           setInLyrics(m);
         })
-        .catch(() => alive && setInLyrics(new Map()));
-    }, 250);
+        .catch(() => {
+          if (!ctl.signal.aborted) setInLyrics(new Map());
+        });
+    }, 150);
     return () => {
-      alive = false;
       window.clearTimeout(timer);
+      ctl.abort();
     };
   }, [needle, searchable]);
 
   const found = useMemo<Found[] | null>(() => {
-    if (!needle) return null;
+    if (!raw) return null;
+    const primary = searchTrackIndex(indexed, raw);
+    const seen = new Set<number>();
     const out: Found[] = [];
-    tracks.forEach((t, index) => {
-      if (`${t.title} ${t.artists?.join(' ') ?? ''} ${t.artist} ${t.album_title ?? ''}`.toLocaleLowerCase('ru').includes(needle)) out.push({ index });
-      else {
+    for (const hit of primary) {
+      seen.add(hit.index);
+      out.push({ index: hit.index, ranked: true });
+    }
+    if (inLyrics.size) {
+      tracks.forEach((t, index) => {
+        if (seen.has(index)) return;
         const line = (t.nd_song_id && inLyrics.get(t.nd_song_id)) ?? inLyrics.get(t.ref);
-        if (line !== undefined && line !== null && line !== '') out.push({ index, line });
-        else if (line === '') out.push({ index, line: '' });
-      }
-    });
+        if (line !== undefined && line !== null) out.push({ index, line, ranked: true });
+      });
+    }
     return out;
-  }, [tracks, needle, inLyrics]);
+  }, [tracks, indexed, raw, inLyrics]);
 
   return { found, open: f.open, alone: f.alone, show: f.show, close: f.close, field: f.field(found?.length) };
 }

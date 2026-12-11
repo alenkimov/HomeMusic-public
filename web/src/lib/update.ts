@@ -18,7 +18,7 @@ const CHECK_EVERY_MS = 60_000;
 /** sessionStorage: the build a reload was already made for (a page still old after it does not reload again). */
 const RELOADED_FOR = 'hm-reloaded-for';
 /** Routes whose state lives only in the page (files picked, a share being handled, typing a password). */
-const HOLD_ROUTES = ['/upload', '/share', '/login'];
+const HOLD_ROUTES = ['/upload', '/share', '/login', '/invite'];
 
 let lastCheck = 0;
 let checking: Promise<void> | null = null;

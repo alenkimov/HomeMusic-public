@@ -8,7 +8,7 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link } from '../lib/router';
 import { useSession } from '../lib/session';
-import { canShare, copyText, shareText } from '../lib/share';
+import { copyText } from '../lib/share';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
 const DAYS = [
@@ -72,7 +72,7 @@ export function AdminPage() {
         <ErrorState text={invites.error} onRetry={() => invites.reload()} />
       ) : !active.length && !past.length ? (
         <p className="px-4 pb-2 text-sm text-muted">
-          Новый человек входит по коду приглашения: создайте код и отправьте его. Код одноразовый.
+          Новый человек регистрируется по ссылке-приглашению: создайте её и отправьте. Ссылка одноразовая.
         </p>
       ) : (
         <ul className="mx-4 overflow-hidden rounded-2xl bg-surface">
@@ -84,7 +84,7 @@ export function AdminPage() {
                   {[inv.note, `до ${fmtDate(inv.expires_at)}`].filter(Boolean).join(' · ')}
                 </span>
               </button>
-              <IconButton icon="send" label="Отправить код" onClick={() => setShown(inv)} />
+              <IconButton icon="link" label="Открыть ссылку" onClick={() => setShown(inv)} />
               <IconButton icon="trash" label="Отозвать" onClick={() => revoke(inv)} />
             </li>
           ))}
@@ -245,54 +245,41 @@ function CreateInviteSheet({ open, onClose, onCreated }: { open: boolean; onClos
           <input className="input" placeholder="Например, Анна" maxLength={128} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
         <div>
-          <span className="label">Код действует</span>
+          <span className="label">Действует</span>
           <Segmented label="Срок действия" value={days} options={DAYS} onChange={setDays} />
         </div>
-        <p className="text-xs text-muted">Код одноразовый: по нему человек сам выберет имя и пароль. Имя «Для кого» станет его отображаемым именем.</p>
+        <p className="text-xs text-muted">Приглашение одноразовое: по ссылке человек сам выберет имя и пароль. Имя «Для кого» станет его отображаемым именем.</p>
         <Button type="submit" variant="primary" block busy={busy}>
-          Создать код
+          Создать приглашение
         </Button>
       </form>
     </Sheet>
   );
 }
 
-function inviteMessage(inv: InviteOut, hubUrl: string): string {
-  return [
-    `Приглашение в HomeMusic${inv.note ? ` для: ${inv.note}` : ''}.`,
-    `1. Откройте ${hubUrl.replace(/\/$/, '')}`,
-    '2. На экране входа нажмите «У меня есть код приглашения».',
-    `3. Введите код ${inv.code} и придумайте имя и пароль.`,
-    `Код действует до ${fmtDate(inv.expires_at)}.`,
-  ].join('\n');
+function inviteUrl(inv: InviteOut, hubUrl: string): string {
+  return `${hubUrl.replace(/\/$/, '')}/invite/${encodeURIComponent(inv.code)}`;
 }
 
 function InviteSheet({ invite, onClose }: { invite?: InviteOut; onClose: () => void }) {
   const { me } = useSession();
   if (!invite) return null;
-  const text = inviteMessage(invite, me.public_hub_url || window.location.origin);
-  const copy = async (what: string, done: string) => toast((await copyText(what)) ? done : 'Не удалось скопировать', 'success');
+  const url = inviteUrl(invite, me.public_hub_url || window.location.origin);
+  const copy = async () => {
+    const ok = await copyText(url);
+    toast(ok ? 'Ссылка скопирована' : 'Не удалось скопировать', ok ? 'success' : 'error');
+  };
   return (
-    <Sheet open onClose={onClose} title="Код приглашения">
+    <Sheet open onClose={onClose} title="Приглашение">
       <div className="space-y-4 pb-2 text-center">
-        <div className="rounded-xl bg-raised py-5 font-mono text-3xl font-bold tracking-[0.2em]">{invite.code}</div>
+        <div className="select-all rounded-xl bg-raised py-5 font-mono text-3xl font-bold tracking-[0.2em]">{invite.code}</div>
         <p className="text-sm text-muted">
           {invite.note ? `Для: ${invite.note}. ` : ''}Действует до {fmtDate(invite.expires_at)}, один раз.
         </p>
-        <pre className="whitespace-pre-wrap wrap-anywhere rounded-lg bg-bg p-3 text-left text-xs text-muted">{text}</pre>
-        <div className="flex gap-2">
-          {canShare() && (
-            <Button variant="primary" icon="send" block onClick={() => void shareText(text)}>
-              Отправить
-            </Button>
-          )}
-          <Button icon="paste" block onClick={() => void copy(text, 'Сообщение скопировано')}>
-            Скопировать
-          </Button>
-        </div>
-        <button type="button" className="min-h-11 text-sm font-semibold text-accent" onClick={() => void copy(invite.code, 'Код скопирован')}>
-          Скопировать только код
-        </button>
+        <div className="select-all break-all rounded-lg bg-bg px-3 py-2.5 font-mono text-xs text-muted">{url}</div>
+        <Button variant="primary" icon="copy" block onClick={() => void copy()}>
+          Скопировать ссылку
+        </Button>
       </div>
     </Sheet>
   );

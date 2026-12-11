@@ -686,7 +686,7 @@ export const api = {
   telegramCheck: (signal?: AbortSignal) => request<TelegramStatus>('POST', '/api/telegram/check', { signal }),
   telegramDisconnect: () => request<TelegramStatus>('DELETE', '/api/telegram'),
   telegramPrefs: (with_lyrics: boolean) => request<TelegramStatus>('PUT', '/api/telegram/prefs', { json: { with_lyrics } }),
-  telegramChats: () => request<TelegramChat[]>('GET', '/api/telegram/chats'),
+  telegramChats: (signal?: AbortSignal) => request<TelegramChat[]>('GET', '/api/telegram/chats', { signal }),
   telegramChatsRefresh: () => request<TelegramChat[]>('POST', '/api/telegram/chats/refresh'),
   telegramSend: (body: { nd_song_id?: string | null; ref?: string | null; with_lyrics?: boolean | null; chat?: number | null; anonymous?: boolean }) =>
     request<Answer<'/api/telegram/send', 'post'>>('POST', '/api/telegram/send', { json: body }),
@@ -750,8 +750,8 @@ export const api = {
   // lyrics of a library track (lib/lyrics.ts)
   lyrics: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
     request<LyricsOut>('GET', withQuery('/api/lyrics', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), { signal }),
-  lyricsSearch: (q: string) =>
-    request<Answer<'/api/lyrics/search', 'get'>>('GET', withQuery('/api/lyrics/search', { q })),
+  lyricsSearch: (q: string, signal?: AbortSignal) =>
+    request<Answer<'/api/lyrics/search', 'get'>>('GET', withQuery('/api/lyrics/search', { q }), { signal }),
   lyricsVariants: (track_id: number) => request<LyricsVariant[]>('GET', withQuery('/api/lyrics/variants', { track_id })),
   // the lyrics in another language (lib/lyrics.ts): made on the first ask, then from the Hub's database
   lyricsTranslation: (track_id: number, lang: string, skip: readonly string[] = [], force = false, variant_id?: number | null) =>

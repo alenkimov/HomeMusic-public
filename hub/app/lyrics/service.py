@@ -35,6 +35,7 @@ from app.library.tracks import dz_id
 from app.library.versions import label_of
 from app.lyrics import archive, parse, providers
 from app.lyrics.providers import ORDER, TITLES, Found, Query
+from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
 from app.models.library import Track, TrackAudioAnalysis, TrackCatalogRef, TrackFile, TrackLink
 from app.models.lyrics import Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant
@@ -448,19 +449,35 @@ def text_of(row: Lyrics | None) -> str:
 
 
 async def search(s: AsyncSession, q: str, limit: int = 300) -> list[dict[str, Any]]:
-    """Tracks whose lyrics have `q` in them, with the line it is in."""
-    needle = " ".join(q.casefold().split())
+    """Tracks whose lyrics have `q` in them (`ё → е`, GIN pg_trgm indexed), with the matching line."""
+    needle = " ".join(q.casefold().replace("ё", "е").split())
     # one letter finds everything; one hieroglyph is a word
     if len(needle) < 2 and not any(ord(ch) >= 0x2E80 for ch in needle):
         return []
-    # instr, not LIKE: the words are looked for as they are, `%` and `_` included
-    rows = (await s.execute(
-        select(Lyrics, Track.nd_song_id, Track.ref).join(Track, Track.id == Lyrics.track_id)
-        .where(func.strpos(Lyrics.search_text, needle) > 0).limit(limit))).all()
+    # `.contains(..., autoescape=True)` emits `LIKE '%needle%' ESCAPE '\'` which uses `ix_lyrics_search_text_trgm`.
+    base_q = select(Lyrics, Track.nd_song_id, Track.ref).join(Track, Track.id == Lyrics.track_id)
+    rows = list((await s.execute(base_q.where(Lyrics.search_text.contains(needle, autoescape=True)).limit(limit))).all())
+    seen = {row.track_id for row, _, _ in rows}
+    # If the user typed multiple words (e.g. from across punctuation or nearby words) and exact phrase had few hits,
+    # append tracks containing every word (still GIN-indexed).
+    words = [w for w in needle.split() if len(w) >= 3]
+    if len(words) >= 2 and len(rows) < 20:
+        extra = (await s.execute(
+            base_q.where(*(Lyrics.search_text.contains(w, autoescape=True) for w in words))
+            .limit(max(1, limit - len(rows))))).all()
+        for item in extra:
+            if item[0].track_id not in seen:
+                seen.add(item[0].track_id)
+                rows.append(item)
     out = []
     for row, nd_song_id, ref in rows:
         text = parse.plain_of(row.lines_json, row.plain)
-        line = next((ln.strip() for ln in text.splitlines() if needle in " ".join(ln.casefold().split())), "")
+        lines = text.splitlines()
+        line = next((ln.strip() for ln in lines if needle in normalize_lyrics_search(ln)), "")
+        if not line and len(words) >= 2:
+            line = next((ln.strip() for ln in lines if all(w in normalize_lyrics_search(ln) for w in words)), "")
+            if not line:
+                line = next((ln.strip() for ln in lines if any(w in normalize_lyrics_search(ln) for w in words)), "")
         out.append({"track_id": row.track_id, "nd_song_id": nd_song_id, "ref": ref if dz_id(ref) else None, "line": line[:200]})
     return out
 

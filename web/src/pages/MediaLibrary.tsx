@@ -103,32 +103,71 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
   const dated = useMemo(() => tracks.some((t) => t.added_at), [tracks]);
   const counts = usePlayCounts();
   const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
-  const rows = useMemo(() => {
-    const list = found ? found.map((f) => ({ t: tracks[f.index], i: f.index, line: f.line })) : tracks.map((t, i) => ({ t, i, line: undefined as string | undefined }));
-    return byAdded(list, sort, sortCounts);
-  }, [tracks, found, sort, sortCounts]);
-  const displayed = useMemo(() => rows.map(({ t }) => t), [rows]);
-  const queue = useMemo(() => plays(found || sort ? rows.map((r) => r.t) : tracks), [rows, tracks, found, sort]);
-  if (found && !rows.length) return <p className="px-4 py-10 text-center text-sm text-muted">Ничего не подходит — ни под поиск, ни под выбранные теги.</p>;
+  const ranked = useMemo(() => Boolean(found?.some((f) => f.ranked)), [found]);
+  const { primary, lyrics } = useMemo(() => {
+    if (!found) {
+      return {
+        primary: byAdded(tracks.map((t, i) => ({ t, i, line: undefined as string | undefined })), sort, sortCounts),
+        lyrics: [] as Array<{ t: T; i: number; line: string }>,
+      };
+    }
+    const meta: Array<{ t: T; i: number; line: undefined }> = [];
+    const text: Array<{ t: T; i: number; line: string }> = [];
+    for (const f of found) {
+      const t = tracks[f.index];
+      if (!t) continue;
+      if (f.line !== undefined) text.push({ t, i: f.index, line: f.line });
+      else meta.push({ t, i: f.index, line: undefined });
+    }
+    return {
+      primary: ranked ? meta : byAdded(meta, sort, sortCounts),
+      lyrics: text,
+    };
+  }, [tracks, found, ranked, sort, sortCounts]);
+  const allRows = useMemo(() => (lyrics.length ? [...primary, ...lyrics] : primary), [primary, lyrics]);
+  const displayed = useMemo(() => allRows.map(({ t }) => t), [allRows]);
+  const queue = useMemo(() => plays(found || sort ? displayed : tracks), [displayed, tracks, found, sort]);
+  if (found && !allRows.length) return <p className="px-4 py-10 text-center text-sm text-muted">Ничего не подходит — ни под поиск, ни под выбранные теги.</p>;
   return (
-    <TrackTable tracks={displayed} numbered album tags plays added={dated} periodPlays={!!period}>
-      {rows.length > 0 && <TrackTableHeader numbered album tags plays playsLabel={period?.label} added={dated} sort={sort} onSort={setSort} />}
-      <VirtualRows
-        items={rows}
-        rowKey={songRowKey}
-        render={({ t, i, line }, at) => (
-          <>
-            <TrackRow track={t} queue={queue} rows={displayed} showAlbum showTags showPlays playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined} showAdded={dated} menuExtra={extra?.(t, i)} index={sort ? at + 1 : i + 1} />
-            {line !== undefined && (
-              <div className="-mt-1 flex items-center gap-1.5 truncate pb-2 pl-16 pr-4 text-xs text-muted">
-                <Icon name="lyrics" size={13} className="shrink-0 text-accent" />
-                <span className="truncate">{line ? `«${line}»` : 'найдено в тексте'}</span>
-              </div>
+    <>
+      {primary.length > 0 && (
+        <TrackTable tracks={displayed} numbered album tags plays added={dated} periodPlays={!!period}>
+          <TrackTableHeader numbered album tags plays playsLabel={period?.label} added={dated} sort={ranked ? null : sort} onSort={setSort} />
+          <VirtualRows
+            items={primary}
+            rowKey={songRowKey}
+            render={({ t, i }, at) => (
+              <TrackRow track={t} queue={queue} rows={displayed} showAlbum showTags showPlays playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined} showAdded={dated} menuExtra={extra?.(t, i)} index={sort || ranked ? at + 1 : i + 1} />
             )}
-          </>
-        )}
-      />
-    </TrackTable>
+          />
+        </TrackTable>
+      )}
+      {lyrics.length > 0 && (
+        <section aria-label="По тексту песни" className={primary.length > 0 ? 'pt-4' : undefined}>
+          <div className="flex items-center gap-2 px-4 pb-2 text-xs font-semibold uppercase tracking-wider text-muted lg:px-6">
+            <Icon name="lyrics" size={14} className="shrink-0 text-accent" />
+            <span>По тексту песни</span>
+            <span className="tabular-nums text-dim">{lyrics.length}</span>
+          </div>
+          <TrackTable tracks={displayed} numbered album tags plays added={dated} periodPlays={!!period}>
+            {primary.length === 0 && <TrackTableHeader numbered album tags plays playsLabel={period?.label} added={dated} sort={null} onSort={setSort} />}
+            <VirtualRows
+              items={lyrics}
+              rowKey={songRowKey}
+              render={({ t, i, line }, at) => (
+                <>
+                  <TrackRow track={t} queue={queue} rows={displayed} showAlbum showTags showPlays playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined} showAdded={dated} menuExtra={extra?.(t, i)} index={primary.length + at + 1} />
+                  <div className="-mt-1 flex items-center gap-1.5 truncate pb-2 pl-16 pr-4 text-xs text-muted">
+                    <Icon name="lyrics" size={13} className="shrink-0 text-accent" />
+                    <span className="truncate">{line ? `«${line}»` : 'найдено в тексте'}</span>
+                  </div>
+                </>
+              )}
+            />
+          </TrackTable>
+        </section>
+      )}
+    </>
   );
 }
 

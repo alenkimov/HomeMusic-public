@@ -16,7 +16,9 @@ import {
   rememberSnapshot,
   resetQueryCache,
   setQueryAccount,
+  snapshotStorageKey,
 } from '../lib/queryClient';
+import { setApiAccount } from '../api/http';
 import { qk } from '../lib/queryKeys';
 
 describe('queryClient cache & invalidation', () => {
@@ -124,5 +126,24 @@ describe('queryClient cache & invalidation', () => {
     resetQueryCache();
     expect(queryClient.getQueryData(qk.http('/api/stats/counts'))).toBeUndefined();
     expect(getSnapshot('liked')).toBeUndefined();
+  });
+
+  it('stores core library snapshots under sticky keys and preserves them on initial account binding', () => {
+    setApiAccount(null);
+    setQueryAccount(1);
+    expect(snapshotStorageKey('playlists')).toBe('sticky:1:playlists');
+    expect(snapshotStorageKey('liked')).toBe('sticky:1:liked');
+    expect(snapshotStorageKey('selections')).toBe('sticky:1:selections');
+    expect(snapshotStorageKey('artist-card:foo')).toBe('1:artist-card:foo');
+
+    rememberSnapshot('playlists', [{ id: '1', name: 'Rock' }]);
+    // Cold-start binding (null -> 1) must not wipe cached snapshots.
+    setApiAccount(1);
+    expect(getSnapshot('playlists')).toEqual([{ id: '1', name: 'Rock' }]);
+
+    // Switching accounts (1 -> 2) wipes snapshots.
+    setApiAccount(2);
+    expect(getSnapshot('playlists')).toBeUndefined();
+    setApiAccount(null);
   });
 });

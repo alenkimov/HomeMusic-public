@@ -71,6 +71,7 @@ const PATHS = {
   folder: 'M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z',
   expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   shrink: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
+  changelog: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2.5 5h7m-7 3.5h7m-7 3.5h4.5',
   // a domra, lying aslant: its round body with the sound hole and the bridge, the neck, the head with its pegs —
   // a track without words
   domra: 'M12.08 13.9A5.5 5.5 0 1 1 10.1 11.92M8.96 13.06L10.94 15.04L18.86 7.12M8.96 13.06L16.88 5.14M16.88 5.14L18.86 7.12L21.4 4.58L19.42 2.6ZM20.13 5.85L21.26 6.98M18.15 3.87L17.02 2.74M3.94 17.24L6.76 20.06M7.97 16.03h.01',
