@@ -57,7 +57,6 @@ class TelegramSendIn(Schema):
     ref: str | None = None
     chat: int | None = None  # one of the bot's chats (`/chats`); None: the private chat with the user
     with_lyrics: bool | None = None  # None: as the user's setting says
-    with_link: bool = False  # a button under the audio: the track's «HomeMusic» link (app/links.py)
     anonymous: bool = False
 
 
@@ -218,19 +217,18 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
         except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:  # the track goes without its text rather than not at all
             log.info("telegram: no lyrics of %s: %r", track.path, e)
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", f"{track.artist} - {track.title}").strip()[:120] or "track"
-    link = None
     service_links: list[tuple[str, str]] = []
     try:
         resolved = await links.of_track(s, track)
         await s.commit()
-        if body.with_link:
-            link = resolved.get("homemusic") or None
-        service_links = [
+        if hm_url := resolved.get("homemusic"):
+            service_links.append(("HomeMusic", str(hm_url)))
+        service_links.extend(
             (str(item["title"]), str(item["url"]))
             for item in (resolved.get("links") or [])
             if item.get("service") in {"spotify", "yandex", "ytm", "deezer", "youtube", "soundcloud"}
             and item.get("title") and item.get("url")
-        ]
+        )
     except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:  # the track goes without links rather than not at all
         log.info("telegram: no links of %s: %r", track.path, e)
 
@@ -243,7 +241,7 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
     try:
         await telegram.send_audio(bot.token, target, path, filename=f"{name}{path.suffix}",
                                   title=display_title, performer=track.artist, duration_s=track.duration_s, cover=cover,
-                                  lyrics=text, link=link, service_links=service_links,
+                                  lyrics=text, service_links=service_links,
                                   favorite_data=telegram_chats.track_button_data(track, "like"),
                                   queue_data=telegram_chats.track_button_data(track, "queue"),
                                   sender_id=None if body.anonymous else int(sender_id))

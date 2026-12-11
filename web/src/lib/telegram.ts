@@ -61,32 +61,13 @@ let sending = false;
 
 /** Sends the files (the bot is ready): one by one, so a big selection neither times out nor trips Telegram's limits.
  * `chat`: one of the bot's chats; none — the private chat with the user. */
-const LINK_KEY = 'hm-share-link';
-
-/** «С кнопкой „Открыть“»: the track's link under the audio the bot sends (on until switched off). */
-export function shareWithLink(): boolean {
-  try {
-    return localStorage.getItem(LINK_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-export function setShareWithLink(on: boolean) {
-  try {
-    localStorage.setItem(LINK_KEY, on ? '1' : '0');
-  } catch {
-    /* storage unavailable: the choice lives until the page is closed */
-  }
-}
-
 export async function deliverToTelegram(tracks: readonly ShareTrack[], { withLyrics = null, anonymous = false, chat = null }: DeliveryOptions = {}): Promise<void> {
   if (!tracks.length) return;
   const session = apiSessionSignal();
   const to = chat && chat.kind !== 'private' ? `в «${chat.title}»` : 'в Telegram';
   const chatId = chat?.kind === 'private' ? null : chat?.id ?? null;
   if (sending) return void toast('Предыдущая отправка в Telegram ещё идёт', 'info', undefined, true);
-  const settings = { with_lyrics: withLyrics, chat: chatId, with_link: shareWithLink(), anonymous };
+  const settings = { with_lyrics: withLyrics, chat: chatId, anonymous };
   const send = (track: ShareTrack) => api.telegramSend({ nd_song_id: track.nd_song_id ?? null, ref: track.ref ?? null, ...settings });
   sending = true;
   try {

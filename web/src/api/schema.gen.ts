@@ -14508,11 +14508,6 @@ export interface components {
             /** With Lyrics */
             with_lyrics?: boolean | null;
             /**
-             * With Link
-             * @default false
-             */
-            with_link?: boolean;
-            /**
              * Anonymous
              * @default false
              */

@@ -68,19 +68,28 @@ async def collect(s: AsyncSession, track_id: int | None = None) -> None:
     await s.execute(text(FROM_SOURCE_MAP + only_map + " on conflict do nothing"), params)
 
 
+def public_origin() -> str | None:
+    """Public HTTPS origin of this Hub (from `PUBLIC_HUB_URL` or `PUBLIC_DOMAIN`), or None if not configured."""
+    cfg = get_settings()
+    if raw := (cfg.public_hub_url or "").strip():
+        return raw.rstrip("/")
+    domain = (cfg.public_domain or "").strip().rstrip("/")
+    if domain and domain.lower() not in {"localhost", "127.0.0.1"}:
+        return domain if domain.startswith(("http://", "https://")) else f"https://{domain}"
+    return None
+
+
 def open_url(*, deezer: str | None = None, isrc: str | None = None, spotify: str | None = None,
              artist: str | None = None, title: str | None = None, album: str | None = None,
              version_label: str | None = None) -> str | None:
-    """The «HomeMusic» link of a track: the page that belongs to no server (`share_page_url`) with the track named
-    after the `#` — its catalog id, ISRC, Spotify id, and the names to search by where the ids are unknown. Whoever
-    opens it gets the track in their own HomeMusic (`find`)."""
-
-    base = (get_settings().share_page_url or "").strip()
+    """Direct «HomeMusic» link of a track (`/open?...` on this server's public domain — triggers Android App Links
+    directly without an intermediate redirect page)."""
+    base = public_origin()
     fields = {"dz": deezer, "isrc": isrc, "sp": spotify, "a": artist, "t": title, "al": album, "v": version_label}
     fields = {k: str(v).strip()[:200] for k, v in fields.items() if v and str(v).strip()}
     if not base or not (fields.keys() & {"dz", "isrc", "sp", "t"}):
         return None
-    return f"{base.rstrip('/')}/#{urlencode(fields)}"
+    return f"{base}/open?{urlencode(fields)}"
 
 
 def of_ids(ids: dict[str, str], urls: dict[str, str] | None = None, homemusic: str | None = None) -> dict[str, Any]:

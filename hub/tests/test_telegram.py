@@ -182,10 +182,9 @@ async def test_link_send_and_disconnect(env):
     r = await c.post("/api/telegram/send", json={"nd_song_id": "nd1", "with_lyrics": True})
     assert r.status_code == 200, r.text
     assert state["sent"][-1]["caption"] == "От @alen_new\n\n<blockquote expandable>Тёплое место\n&lt;но&gt;</blockquote>"
-    # the track's «HomeMusic» link as a button under the audio, when asked for
-    assert (await c.post("/api/telegram/send", json={"nd_song_id": "nd1", "with_link": True})).status_code == 200
-    [[enqueue, heart], [button]] = state["sent"][-1]["reply_markup"].inline_keyboard
-    assert button.text == "Открыть" and button.url.startswith("https://alenkimov.github.io/HomeMusic-public/#")
+    # the track's direct HomeMusic link is included in the caption links row when PUBLIC_DOMAIN is set
+    assert (await c.post("/api/telegram/send", json={"nd_song_id": "nd1"})).status_code == 200
+    [[enqueue, heart]] = state["sent"][-1]["reply_markup"].inline_keyboard
     assert enqueue.text == "В очередь" and 1 <= len(enqueue.callback_data.encode("utf-8")) <= 64
     assert heart.text == "❤️" and 1 <= len(heart.callback_data.encode("utf-8")) <= 64
     assert (await c.put("/api/telegram/prefs", json={"with_lyrics": True})).json()["with_lyrics"] is True
@@ -220,10 +219,9 @@ async def test_a_shared_audio_buttons_update_the_clickers_own_account(env):
     chats = await c.post("/api/telegram/chats/refresh")
     assert chats.status_code == 200, chats.text
     group = next(row["id"] for row in chats.json() if row["kind"] == "supergroup")
-    sent = await c.post("/api/telegram/send", json={"nd_song_id": "nd1", "chat": group,
-                                                   "with_link": True, "anonymous": True})
+    sent = await c.post("/api/telegram/send", json={"nd_song_id": "nd1", "chat": group, "anonymous": True})
     assert sent.status_code == 200, sent.text
-    [[enqueue, heart], [_]] = state["sent"][-1]["reply_markup"].inline_keyboard
+    [[enqueue, heart]] = state["sent"][-1]["reply_markup"].inline_keyboard
 
     async def press(sender: int, data: str) -> str:
         update_id = next(UPDATES)
@@ -350,12 +348,13 @@ async def test_send_audio_formats_sender_service_links_and_single_message_budget
     audio = tmp_path / "song.mp3"
     audio.write_bytes(b"\0" * 100)
     links = [
+        ("HomeMusic", "https://music.example.test/open?sp=abc"),
         ("Spotify", "https://open.spotify.com/track/abc"),
         ("Яндекс Музыка", "https://music.yandex.ru/track/123"),
     ]
 
     # Exact-budget lyrics stay in the single audio message right after sender + service links.
-    header_plain = "От @alen\nSpotify · Яндекс Музыка"
+    header_plain = "От @alen\nHomeMusic · Spotify · Яндекс Музыка"
     exact_room = telegram.CAPTION_MAX - len(header_plain) - 2
     fitting = "a" * exact_room
     await telegram.send_audio(
@@ -365,6 +364,7 @@ async def test_send_audio_formats_sender_service_links_and_single_message_budget
     assert state.get("messages", []) == []
     assert state["sent"][-1]["caption"] == (
         'От @alen\n'
+        '<a href="https://music.example.test/open?sp=abc">HomeMusic</a> · '
         '<a href="https://open.spotify.com/track/abc">Spotify</a> · '
         '<a href="https://music.yandex.ru/track/123">Яндекс Музыка</a>\n\n'
         f'<blockquote expandable>{fitting}</blockquote>'
@@ -378,9 +378,27 @@ async def test_send_audio_formats_sender_service_links_and_single_message_budget
     )
     assert state["sent"][-1]["caption"] == (
         'От @alen\n'
+        '<a href="https://music.example.test/open?sp=abc">HomeMusic</a> · '
         '<a href="https://open.spotify.com/track/abc">Spotify</a> · '
         '<a href="https://music.yandex.ru/track/123">Яндекс Музыка</a>'
     )
     assert len(state["messages"]) == 1
     assert state["messages"][0]["text"] == f"<blockquote expandable>{too_long}</blockquote>"
     assert state["messages"][0]["reply_to_message_id"] == 7
+
+
+def test_open_url_uses_public_domain_directly(monkeypatch):
+    from app import links
+    from app.config import get_settings
+
+    monkeypatch.setenv("PUBLIC_DOMAIN", "music.pleasedonthackme.ru")
+    monkeypatch.delenv("PUBLIC_HUB_URL", raising=False)
+    get_settings.cache_clear()
+    try:
+        url = links.open_url(spotify="abc123", artist="Кино", title="Группа крови")
+        assert url is not None
+        assert url.startswith("https://music.pleasedonthackme.ru/open?")
+        assert "sp=abc123" in url
+    finally:
+        monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
+        get_settings.cache_clear()

@@ -42006,11 +42006,6 @@
             ],
             "title": "With Lyrics"
           },
-          "with_link": {
-            "type": "boolean",
-            "title": "With Link",
-            "default": false
-          },
           "anonymous": {
             "type": "boolean",
             "title": "Anonymous",

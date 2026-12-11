@@ -688,7 +688,7 @@ export const api = {
   telegramPrefs: (with_lyrics: boolean) => request<TelegramStatus>('PUT', '/api/telegram/prefs', { json: { with_lyrics } }),
   telegramChats: () => request<TelegramChat[]>('GET', '/api/telegram/chats'),
   telegramChatsRefresh: () => request<TelegramChat[]>('POST', '/api/telegram/chats/refresh'),
-  telegramSend: (body: { nd_song_id?: string | null; ref?: string | null; with_lyrics?: boolean | null; chat?: number | null; with_link?: boolean; anonymous?: boolean }) =>
+  telegramSend: (body: { nd_song_id?: string | null; ref?: string | null; with_lyrics?: boolean | null; chat?: number | null; anonymous?: boolean }) =>
     request<Answer<'/api/telegram/send', 'post'>>('POST', '/api/telegram/send', { json: body }),
   // tags of tracks (lib/tags.ts)
   tags: () => request<TagsData>('GET', '/api/tags'),

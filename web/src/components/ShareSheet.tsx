@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import { tracksWord } from '../lib/format';
 import { copyText } from '../lib/share';
 import { closeShare, useShare } from '../lib/shareTrack';
-import { deliverToTelegram, openTelegramSetup, setShareWithLink, shareWithLink, type ShareTrack, type TelegramChat, type TelegramStatus } from '../lib/telegram';
+import { deliverToTelegram, openTelegramSetup, type ShareTrack, type TelegramChat, type TelegramStatus } from '../lib/telegram';
 import { attempt, toast } from '../lib/ui';
 import { ServiceIcon } from './ServiceBadge';
 import { Icon } from './Icon';
@@ -28,7 +28,6 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
   const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const [links, setLinks] = useState<Links | null>(null);
   const [withLyrics, setWithLyrics] = useState(false);
-  const [withLink, setWithLink] = useState(shareWithLink);
   const [anonymous, setAnonymous] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -116,20 +115,6 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
                 onChange={(v) => {
                   setWithLyrics(v);
                   void api.telegramPrefs(v).catch((e) => console.warn('telegram prefs save failed', e));
-                }}
-              />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2 text-sm">
-              <span>
-                С кнопкой «Открыть»
-                <span className="block text-xs text-muted">Получатель найдёт трек на своём сервере</span>
-              </span>
-              <Checkbox
-                checked={withLink}
-                label="С кнопкой «Открыть»"
-                onChange={(v) => {
-                  setWithLink(v);
-                  setShareWithLink(v);
                 }}
               />
             </label>

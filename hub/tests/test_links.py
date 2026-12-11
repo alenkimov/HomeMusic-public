@@ -95,24 +95,30 @@ async def test_ids_come_from_imports_and_the_source_map_and_stay(client):
 async def test_a_homemusic_link_names_the_track_and_is_found_in_another_library(client, monkeypatch):
     from urllib.parse import parse_qs, urlsplit
 
+    from app.config import get_settings
     from app.db import session_scope
     from app.models.library import TrackLink
 
-    tid = await add_track("Группа крови", ref="dz:100", isrc="RUA1D8700001", album="Группа крови")
-    plain = await add_track("Своё")  # an uploaded file: nothing but its names
-    async with session_scope() as s:
-        s.add(TrackLink(track_id=tid, service="spotify", external_id="spK1234567"))
+    monkeypatch.setenv("PUBLIC_DOMAIN", "music.example.test")
+    get_settings.cache_clear()
+    try:
+        tid = await add_track("Группа крови", ref="dz:100", isrc="RUA1D8700001", album="Группа крови")
+        plain = await add_track("Своё")  # an uploaded file: nothing but its names
+        async with session_scope() as s:
+            s.add(TrackLink(track_id=tid, service="spotify", external_id="spK1234567"))
 
-    r = (await client.get("/api/links", params={"nd_song_id": "Группа крови"})).json()
-    url = urlsplit(r["homemusic"])
-    assert f"{url.scheme}://{url.netloc}{url.path}" == "https://alenkimov.github.io/HomeMusic-public/"
-    assert url.query == ""  # all of it is after the `#`: no server ever sees which track
-    assert {k: v[0] for k, v in parse_qs(url.fragment).items()} == {
-        "dz": "100", "isrc": "RUA1D8700001", "sp": "spK1234567", "a": "Кино", "t": "Группа крови", "al": "Группа крови"}
-    r = (await client.get("/api/links", params={"nd_song_id": "Своё"})).json()
-    assert parse_qs(urlsplit(r["homemusic"]).fragment) == {"a": ["Кино"], "t": ["Своё"]} and r["links"] == []
-    # a catalog track the library has not got: its catalog id is enough
-    assert (await client.get("/api/links", params={"ref": "dz:777"})).json()["homemusic"].endswith("/#dz=777")
+        r = (await client.get("/api/links", params={"nd_song_id": "Группа крови"})).json()
+        url = urlsplit(r["homemusic"])
+        assert f"{url.scheme}://{url.netloc}{url.path}" == "https://music.example.test/open"
+        assert {k: v[0] for k, v in parse_qs(url.query).items()} == {
+            "dz": "100", "isrc": "RUA1D8700001", "sp": "spK1234567", "a": "Кино", "t": "Группа крови", "al": "Группа крови"}
+        r = (await client.get("/api/links", params={"nd_song_id": "Своё"})).json()
+        assert parse_qs(urlsplit(r["homemusic"]).query) == {"a": ["Кино"], "t": ["Своё"]} and r["links"] == []
+        # a catalog track the library has not got: its catalog id is enough
+        assert (await client.get("/api/links", params={"ref": "dz:777"})).json()["homemusic"].endswith("/open?dz=777")
+    finally:
+        monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
+        get_settings.cache_clear()
 
     # opened here: by the catalog id, the Spotify id, the ISRC, then by the names
     async def found(**q) -> str | None:
