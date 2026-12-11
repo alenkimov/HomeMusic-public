@@ -12745,6 +12745,48 @@
         }
       }
     },
+    "/api/lyrics/manual": {
+      "post": {
+        "tags": [
+          "lyrics"
+        ],
+        "summary": "Save Manual",
+        "description": "Save user-supplied lyrics (plain text or LRC) and wake background GPU karaoke alignment & translation.",
+        "operationId": "save_manual_api_lyrics_manual_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualLyricsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LyricsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/lyrics/reset": {
       "post": {
         "tags": [
@@ -33197,6 +33239,26 @@
           "part"
         ],
         "title": "LyricsWord"
+      },
+      "ManualLyricsIn": {
+        "properties": {
+          "track_id": {
+            "type": "integer",
+            "title": "Track Id"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "track_id",
+          "text"
+        ],
+        "title": "ManualLyricsIn"
       },
       "MeOut": {
         "properties": {

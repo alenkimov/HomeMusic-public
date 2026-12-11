@@ -187,3 +187,43 @@ async def test_trimmed_cut_trims_lyrics_and_flags_unlabeled_truncated_audio(env)
         assert props[0].show_json["kept_lines"] == 9
         assert props[0].show_json["total_lines"] == 20
         assert "обрезан конец" in props[0].why
+
+
+async def test_manual_lyrics_aligns_while_staying_pinned_and_skips_wrong_lyrics(env):
+    async with session_scope() as s:
+        # 1. Manual plain lyrics (pinned=True) with 0.42 match -> upgraded to word-level `aligned`, stays pinned!
+        t1, f1, l1, orig1 = await _make_track_with_lyrics(
+            s, idx=101, kind="plain", source=archive.MANUAL_SOURCE, pinned=True,
+        )
+        req1 = await prepare_vocal_request(s, t1, f1)
+        await apply_vocal_result(
+            s, t1, f1, req1,
+            VocalAnalysis(
+                vocal_ratio=0.55, language="ru", words=_WORDS, match_ratio=0.42,
+                forced_aligned=True, aligned_lines=_ALIGNED,
+            ),
+        )
+        assert l1.kind == "word"
+        assert l1.source == "aligned"
+        assert l1.pinned is True
+        aligned_v = await s.get(LyricsVariant, l1.variant_id)
+        assert aligned_v is not None and aligned_v.parent_id == orig1.id
+
+        # 2. Manual lyrics with very low Whisper match -> kept intact, NO `wrong_lyrics` proposal created.
+        t2, f2, l2, orig2 = await _make_track_with_lyrics(
+            s, idx=102, kind="plain", source=archive.MANUAL_SOURCE, pinned=True,
+        )
+        req2 = await prepare_vocal_request(s, t2, f2)
+        await apply_vocal_result(
+            s, t2, f2, req2,
+            VocalAnalysis(
+                vocal_ratio=0.5, language="en", words=_WORDS, match_ratio=0.05,
+                forced_aligned=False, aligned_lines=[],
+            ),
+        )
+        assert l2.variant_id == orig2.id
+        assert l2.source == archive.MANUAL_SOURCE
+        wrong_props = (await s.scalars(
+            select(TidyProposal).where(TidyProposal.kind == "wrong_lyrics", TidyProposal.subject_id == t2.id)
+        )).all()
+        assert wrong_props == []

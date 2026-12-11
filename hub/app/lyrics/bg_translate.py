@@ -13,6 +13,7 @@ When the lyrics LLM is local (Ollama), the worker checks `embedder` and live GPU
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -22,6 +23,7 @@ from sqlalchemy import and_, exists, func, not_, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import relay
 from app.ai import llm as ai_llm
 from app.config import get_settings
 from app.db import session_scope
@@ -63,6 +65,32 @@ _skip_sigs: set[tuple[int, str, str]] = set()
 _failed_until: dict[tuple[int, str], datetime] = {}
 # True only after this background worker has loaded Ollama itself — never evict a user's on-demand translation.
 _bg_loaded = False
+_wake_event: asyncio.Event | None = None
+
+
+def wake() -> None:
+    if _wake_event is not None:
+        _wake_event.set()
+
+
+def request_wake() -> None:
+    """Wake the background translation loop (locally and in the worker process)."""
+    wake()
+    relay.send("translate_wake")
+
+
+@relay.on("translate_wake")
+def _on_translate_wake(_msg: dict[str, object]) -> None:
+    wake()
+
+
+async def _sleep_or_wake(seconds: float) -> None:
+    global _wake_event
+    if _wake_event is None:
+        _wake_event = asyncio.Event()
+    _wake_event.clear()
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(_wake_event.wait(), timeout=seconds)
 
 
 @dataclass(frozen=True)
@@ -512,13 +540,15 @@ async def snapshot(s: AsyncSession) -> BgStatus:
 
 async def loop() -> None:
     """Background loop slowly translating and upgrading library lyrics whenever the GPU is free."""
-    await asyncio.sleep(30)
+    global _wake_event
+    _wake_event = asyncio.Event()
+    await _sleep_or_wake(30)
     while True:
         delay = 60
         try:
             cfg = get_settings()
             if not ai_llm.lyrics_configured(cfg):
-                await asyncio.sleep(300)
+                await _sleep_or_wake(300)
                 continue
             base_url, _, model, _ = ai_llm.lyrics_config(cfg)
             target = cfg.lyrics_translate_target if cfg.lyrics_translate_target in translate.LANGS else "ru"
@@ -527,13 +557,13 @@ async def loop() -> None:
                 enabled = await is_enabled(s)
             if not enabled:
                 await set_live("paused_user")
-                await asyncio.sleep(60)
+                await _sleep_or_wake(60)
                 continue
 
             pause_state, note = await check_gpu_ready(base_url, model)
             if pause_state is not None:
                 await set_live(pause_state, note=note)
-                await asyncio.sleep(60)
+                await _sleep_or_wake(60)
                 continue
 
             async with session_scope() as s:
@@ -542,7 +572,7 @@ async def loop() -> None:
                 if ai_llm.is_local(base_url):
                     await _unload_if_ours(base_url, model, reason="all translations up to date")
                 await set_live("done")
-                await asyncio.sleep(600)
+                await _sleep_or_wake(600)
                 continue
 
             track_id, is_upgrade = picked
@@ -563,4 +593,4 @@ async def loop() -> None:
             log.exception("bg_translate loop failed")
             await set_live("idle")
             delay = 120
-        await asyncio.sleep(delay)
+        await _sleep_or_wake(delay)

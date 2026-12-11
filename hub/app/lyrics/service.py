@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,7 +37,7 @@ from app.library.versions import label_of
 from app.lyrics import archive, parse, providers
 from app.lyrics.providers import ORDER, TITLES, Found, Query
 from app.models.base import utcnow
-from app.models.library import Track, TrackCatalogRef, TrackFile, TrackLink
+from app.models.library import Track, TrackAudioAnalysis, TrackCatalogRef, TrackFile, TrackLink
 from app.models.lyrics import Lyrics, LyricsReadStatus, LyricsSourceRead, LyricsVariant
 from app.models.system import AppSetting, Job
 from app.tidy.recheck import request as check_recordings
@@ -407,6 +407,50 @@ async def choose(s: AsyncSession, track: Track, source: str | None, *, variant_i
     await _retag(s, track.id)
     if changed and variant is not None:
         await check_recordings(s, {track.id})
+    return row
+
+
+async def save_manual(s: AsyncSession, track: Track, raw_text: str, *, user_id: int | None = None) -> Lyrics:
+    """Save user-supplied lyrics (plain text or LRC) and queue background GPU alignment & translation."""
+    clean = raw_text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not clean:
+        raise ValueError("Текст не может быть пустым")
+    lines = parse.parse_lrc(clean) if parse.has_timestamps(clean) else []
+    if lines:
+        kind = parse.kind_of(lines, None)
+        plain = parse.plain_of(lines, None)
+    else:
+        lines = None
+        kind = "plain"
+        plain = clean
+    details = {"user_id": user_id} if user_id is not None else None
+    variant = await archive.keep(s, track.id, archive.MANUAL_SOURCE, kind, lines, plain, details=details)
+    await ensure_row(s, track.id)
+    row = await s.get_one(Lyrics, track.id, with_for_update=True, populate_existing=True)
+    if row.variant_id is None and row.kind != "none":
+        await archive.selected(s, row)
+    was_kind = row.kind
+    was_source = row.source
+    changed = variant.id != row.variant_id
+    row.offset_ms = 0
+    archive.activate(row, variant)
+    row.pinned = True
+    await s.flush()
+    if changed or was_source != archive.MANUAL_SOURCE:
+        audit.record(
+            s, "track", track.id, category="lyrics", kind="lyrics.updated",
+            diff={"lyrics_kind": [was_kind, kind]},
+            meta={"source": archive.MANUAL_SOURCE, "kind": kind},
+            reason="Текст добавлен вручную",
+            ref_type="lyrics_variant",
+            ref_id=variant.id,
+        )
+    # Invalidate cached vocal analysis for the main file so the GPU worker builds karaoke (`aligned`) for the new text.
+    main_file = await main_of(s, track.id)
+    if main_file is not None:
+        await s.execute(delete(TrackAudioAnalysis).where(TrackAudioAnalysis.file_uid == main_file.uid))
+    await _retag(s, track.id)
+    await check_recordings(s, {track.id})
     return row
 
 

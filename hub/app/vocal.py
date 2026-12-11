@@ -14,6 +14,7 @@ Follows the strict synergy order:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit, tags
+from app import audit, relay, tags
 from app.db import session_scope
 from app.events import bus
 from app.library import versions
@@ -43,6 +44,7 @@ VOCAL_INSTRUMENTAL_MAX = 0.04
 MIN_WHISPER_WORDS = 20
 WRONG_LYRICS_MAX_MATCH = 0.25
 ALIGN_MIN_MATCH = 0.55
+MANUAL_ALIGN_MIN_MATCH = 0.35
 SYNCED_UPGRADE_MIN_MATCH = 0.65
 OFFSET_MIN_APPLY_MS = 450
 OFFSET_MAX_APPLY_MS = 30_000
@@ -309,8 +311,10 @@ async def apply_vocal_result(
     # 3. Existing lyrics verified against vocals.
     elif has_lyrics and lyr is not None:
         mratio = float(res.match_ratio) if res.match_ratio is not None else None
-        if mratio is not None and mratio >= ALIGN_MIN_MATCH:
-            if not lyr.pinned and lyr.source not in ("aligned", "whisper"):
+        is_manual = lyr.source == archive.MANUAL_SOURCE
+        min_match = MANUAL_ALIGN_MIN_MATCH if is_manual else ALIGN_MIN_MATCH
+        if mratio is not None and mratio >= min_match:
+            if (not lyr.pinned or is_manual) and lyr.source not in ("aligned", "whisper"):
                 iqr = res.offset_iqr_ms
                 off = res.suggested_offset_ms
                 non_uniform = iqr is not None and iqr >= TIMING_DRIFT_IQR_MS
@@ -397,7 +401,7 @@ async def apply_vocal_result(
                     )
 
         # 3c. Lyrics clearly disagree with the vocal track -> two-stage check (Stage 1 math; grey zone handled by LLM in Tidy).
-        else:
+        elif not is_manual:
             whisper_texts = [str(x.get("text") or "") for x in transcript_lines]
             bucket, sim_score = vocal_match.classify_match(req.lines, whisper_texts)
             if (
@@ -559,6 +563,7 @@ async def process_batch(limit: int = 16) -> int:
             .outerjoin(Lyrics, Lyrics.track_id == Track.id)
             .where(~already)
             .order_by(
+                (Lyrics.source == archive.MANUAL_SOURCE).desc().nulls_last(),
                 (Lyrics.kind == "plain").desc().nulls_last(),
                 Track.explicit.is_(True).desc(),
                 or_(Lyrics.track_id.is_(None), Lyrics.kind == "none").desc(),
@@ -638,9 +643,39 @@ async def process_batch(limit: int = 16) -> int:
     return done + skipped
 
 
+_wake_event: asyncio.Event | None = None
+
+
+def wake() -> None:
+    if _wake_event is not None:
+        _wake_event.set()
+
+
+def request_wake() -> None:
+    """Wake the vocal loop now (locally and in the worker process) — e.g. after manual lyrics were saved."""
+    wake()
+    relay.send("vocal_wake")
+
+
+@relay.on("vocal_wake")
+def _on_vocal_wake(_msg: dict[str, object]) -> None:
+    wake()
+
+
+async def _sleep_or_wake(seconds: float) -> None:
+    global _wake_event
+    if _wake_event is None:
+        _wake_event = asyncio.Event()
+    _wake_event.clear()
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(_wake_event.wait(), timeout=seconds)
+
+
 async def loop() -> None:
     """Background loop running GPU vocal intelligence while embedder is available."""
-    await asyncio.sleep(20)
+    global _wake_event
+    _wake_event = asyncio.Event()
+    await _sleep_or_wake(20)
     down_logged = False
     while True:
         delay = 600
@@ -666,4 +701,4 @@ async def loop() -> None:
             log.exception("vocal loop failed")
             await audio_status.set_live("idle")
             delay = 300
-        await asyncio.sleep(delay)
+        await _sleep_or_wake(delay)

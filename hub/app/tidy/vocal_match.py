@@ -192,6 +192,7 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
             .join(Lyrics, Lyrics.track_id == Track.id)
             .where(
                 Lyrics.kind != "none",
+                Lyrics.source != "manual",
                 TrackAudioAnalysis.vocal_ratio >= 0.08,
                 TrackAudioAnalysis.lyrics_match_ratio.is_not(None),
                 TrackAudioAnalysis.lyrics_match_ratio < SIMILARITY_SAME,

@@ -4424,6 +4424,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lyrics/manual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Manual
+         * @description Save user-supplied lyrics (plain text or LRC) and wake background GPU karaoke alignment & translation.
+         */
+        post: operations["save_manual_api_lyrics_manual_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/lyrics/reset": {
         parameters: {
             query?: never;
@@ -11669,6 +11689,13 @@ export interface components {
              * @default false
              */
             part: boolean;
+        };
+        /** ManualLyricsIn */
+        ManualLyricsIn: {
+            /** Track Id */
+            track_id: number;
+            /** Text */
+            text: string;
         };
         /** MeOut */
         MeOut: {
@@ -24434,6 +24461,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ChooseIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LyricsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_manual_api_lyrics_manual_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualLyricsIn"];
             };
         };
         responses: {

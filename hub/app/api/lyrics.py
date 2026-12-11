@@ -102,6 +102,11 @@ class ChooseIn(Schema):
     variant_id: int | None = None
 
 
+class ManualLyricsIn(Schema):
+    track_id: int
+    text: str = Field(min_length=1, max_length=100_000)
+
+
 class SourceIn(Schema):
     id: str
     on: bool = True
@@ -183,6 +188,8 @@ async def candidates(track_id: int, user: User = Depends(current_user),
 def _source_title(source: str | None) -> str:
     if source == archive.HUB_SOURCE:
         return "Исправлено Хабом"
+    if source == archive.MANUAL_SOURCE:
+        return "Добавлено вручную"
     if source == "whisper":
         return "Распознано по аудио"
     if source == "aligned":
@@ -256,6 +263,22 @@ async def choose(body: ChooseIn, user: User = Depends(current_user),
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     await s.commit()
+    return _out(row)
+
+
+@router.post("/manual", response_model=LyricsOut)
+async def save_manual(body: ManualLyricsIn, user: User = Depends(current_user),
+                      s: AsyncSession = Depends(get_session, scope="function")):
+    """Save user-supplied lyrics (plain text or LRC) and wake background GPU karaoke alignment & translation."""
+    track = await _own(s, body.track_id)
+    try:
+        with audit.as_actor("user", user_id=user.id):
+            row = await service.save_manual(s, track, body.text, user_id=user.id)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    await s.commit()
+    vocal.request_wake()
+    bg_translate.request_wake()
     return _out(row)
 
 

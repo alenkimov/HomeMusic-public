@@ -35,6 +35,7 @@ const SERVICES: Record<string, { name: string; aliases?: string[]; initials?: st
   homemusic: { name: 'HomeMusic' },
   catalog: { name: 'Каталог' },
   file: { name: 'Теги файла' },
+  manual: { name: 'Добавлено вручную' },
   upload: { name: 'Загрузка' },
 };
 
@@ -43,7 +44,7 @@ const mentions = new Map<string, string>();
 for (const [id, { name, aliases = [] }] of Object.entries(SERVICES)) {
   for (const spelling of [id, name, ...aliases]) serviceIds.set(spelling.toLowerCase(), id);
   // These labels describe local features as well as link destinations.
-  if (['catalog', 'file', 'upload', 'homemusic'].includes(id)) continue;
+  if (['catalog', 'file', 'manual', 'upload', 'homemusic'].includes(id)) continue;
   for (const spelling of [name, ...aliases]) mentions.set(spelling.toLowerCase(), id);
 }
 const spellings = [...mentions.keys()].sort((a, b) => b.length - a.length).map((name) => name.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'));
@@ -82,7 +83,7 @@ export function ServiceIcon({ service, size = 14, className }: { service: string
       </svg>
     );
   }
-  return <Icon name={id === 'upload' ? 'upload' : id === 'file' ? 'lyrics' : id === 'homemusic' ? 'disc' : 'link'} size={size} className={box} />;
+  return <Icon name={id === 'upload' ? 'upload' : id === 'file' ? 'lyrics' : id === 'manual' ? 'edit' : id === 'homemusic' ? 'disc' : 'link'} size={size} className={box} />;
 }
 
 export function ServiceBadge({ service, label, iconOnly = false, size, className }: {

@@ -16,6 +16,7 @@ from app.models.base import utcnow
 from app.models.lyrics import Lyrics, LyricsTranslation, LyricsVariant
 
 HUB_SOURCE = "hub"
+MANUAL_SOURCE = "manual"
 
 
 def digest_of(value: Any) -> str:

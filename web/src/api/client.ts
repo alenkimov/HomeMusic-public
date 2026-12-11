@@ -762,14 +762,13 @@ export const api = {
     request<LyricsTranslation>('PUT', '/api/lyrics/translation/line', { json: { track_id, lang, index, text, variant_id } }),
   lyricsTranslators: (signal?: AbortSignal) => request<LyricsTranslators>('GET', '/api/lyrics/translators', { signal }),
   lyricsTranslateBg: (signal?: AbortSignal) => request<LyricsBgTranslateStatus>('GET', '/api/lyrics/translation/bg', { signal }),
-  lyricsTranslateBgToggle: (enabled: boolean) =>
-    request<LyricsBgTranslateStatus>('PUT', '/api/lyrics/translation/bg', { json: { enabled } }),
+  lyricsTranslateBgToggle: (enabled: boolean) => request<LyricsBgTranslateStatus>('PUT', '/api/lyrics/translation/bg', { json: { enabled } }),
   lyricsSources: () => request<Answer<'/api/lyrics/sources', 'get'>>('GET', '/api/lyrics/sources'),
   lyricsProbe: (track_id: number, source: string, refresh = false) =>
-    request<Answer<'/api/lyrics/probe', 'get'>>(
-      'GET', withQuery('/api/lyrics/probe', { track_id, source, refresh: refresh || undefined })),
+    request<Answer<'/api/lyrics/probe', 'get'>>('GET', withQuery('/api/lyrics/probe', { track_id, source, refresh: refresh || undefined })),
   lyricsReset: (track_id: number) => request<LyricsOut>('POST', '/api/lyrics/reset', { json: { track_id } }),
   lyricsChoose: (track_id: number, variant_id: number | null) => request<LyricsOut>('POST', '/api/lyrics/choose', { json: { track_id, variant_id } }),
+  lyricsManual: (track_id: number, text: string) => request<LyricsOut>('POST', '/api/lyrics/manual', { json: { track_id, text } }),
   lyricsOffset: (track_id: number, offset_ms: number) => request<LyricsOut>('POST', '/api/lyrics/offset', { json: { track_id, offset_ms } }),
   lyricsSettings: (signal?: AbortSignal) => request<LyricsSettings>('GET', '/api/lyrics/settings', { signal }),
   lyricsSaveSettings: (body: { sources: { id: string; on: boolean }[]; retry_days: number; on_add: boolean }) =>

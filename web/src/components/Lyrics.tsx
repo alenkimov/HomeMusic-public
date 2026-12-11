@@ -47,7 +47,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     setShown(have);
     setLoading(!have);
   }
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<false | 'list' | 'manual'>(false);
   const [lineMenu, setLineMenu] = useState<{ index: number; at: MenuAt | null } | null>(null);
   // the translation: asked for when it is on, for this text, in the listener's language (lib/lyrics.ts)
   const prefs = useTranslatePrefs();
@@ -297,7 +297,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-1 gap-y-1 pt-2 text-xs text-muted">
       {/* where the text is from: a click looks for another variant */}
       {data.kind !== 'none' && (
-        <button type="button" onClick={() => setPicking(true)} title="Другой вариант текста" className="rounded-full px-3 py-1.5 hover:bg-fg/10 hover:text-fg">
+        <button type="button" onClick={() => setPicking('list')} title="Другой вариант текста" className="rounded-full px-3 py-1.5 hover:bg-fg/10 hover:text-fg">
           <ServiceBadge service={data.source} label={data.source_title} /> · {KIND_LABEL[data.kind]}
         </button>
       )}
@@ -345,15 +345,20 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
       {data.kind === 'none' ? (
         <Blank text={data.pinned ? 'Вы отметили, что у этого трека нет текста.' : 'Текст не нашёлся ни в одном источнике.'}>
           {/* no text was found: the search is run again where its progress is seen — every source on its own line */}
-          {data.pinned ? (
-            <Button small busy={restoring} onClick={() => void restore()}>
-              Вернуть текст
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {data.pinned ? (
+              <Button small busy={restoring} onClick={() => void restore()}>
+                Вернуть текст
+              </Button>
+            ) : (
+              <Button small onClick={() => setPicking('list')}>
+                Поискать ещё раз
+              </Button>
+            )}
+            <Button small icon="edit" onClick={() => setPicking('manual')}>
+              Добавить свой текст
             </Button>
-          ) : (
-            <Button small onClick={() => setPicking(true)}>
-              Поискать ещё раз
-            </Button>
-          )}
+          </div>
         </Blank>
       ) : (
         <div
@@ -475,9 +480,11 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
       {lookOpen && <LookSheet look={look} reading={reading} timed={timed} onClose={() => setLookOpen(false)} />}
       {picking && data.track_id !== null && (
         <LyricsVariants
-          key={data.track_id}
+          key={`${data.track_id}:${picking}`}
           trackId={data.track_id}
           current={variantId}
+          initialText={sourceLines.join('\n').trim()}
+          startManual={picking === 'manual'}
           onClose={() => setPicking(false)}
           onPicked={(r) => {
             setData(r);
