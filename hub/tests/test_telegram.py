@@ -340,3 +340,47 @@ async def test_listing_sending_and_photos_require_current_membership(env):
     assert (await c.post("/api/telegram/send", json=data)).status_code == 404
     state["members"][-400, 42] = membership("administrator", can_post_messages=True)
     assert [x["title"] for x in (await c.get("/api/telegram/chats")).json()] == ["Алён @alen", "Канал"]
+
+
+async def test_send_audio_formats_sender_service_links_and_single_message_budget(monkeypatch, tmp_path):
+    from app import telegram
+
+    state: dict = {"usernames": {42: "alen"}}
+    monkeypatch.setattr(telegram, "make_bot", lambda token, wait_s=30: FakeBot(token, state))
+    audio = tmp_path / "song.mp3"
+    audio.write_bytes(b"\0" * 100)
+    links = [
+        ("Spotify", "https://open.spotify.com/track/abc"),
+        ("Яндекс Музыка", "https://music.yandex.ru/track/123"),
+    ]
+
+    # Exact-budget lyrics stay in the single audio message right after sender + service links.
+    header_plain = "От @alen\nSpotify · Яндекс Музыка"
+    exact_room = telegram.CAPTION_MAX - len(header_plain) - 2
+    fitting = "a" * exact_room
+    await telegram.send_audio(
+        TOKEN, "-100", audio, filename="song.mp3", title="Song", performer="Artist",
+        favorite_data="f", queue_data="q", lyrics=fitting, service_links=links, sender_id=42,
+    )
+    assert state.get("messages", []) == []
+    assert state["sent"][-1]["caption"] == (
+        'От @alen\n'
+        '<a href="https://open.spotify.com/track/abc">Spotify</a> · '
+        '<a href="https://music.yandex.ru/track/123">Яндекс Музыка</a>\n\n'
+        f'<blockquote expandable>{fitting}</blockquote>'
+    )
+
+    # One char over the 1024 visible budget -> header stays in audio caption, full lyrics go in a reply.
+    too_long = "b" * (exact_room + 1)
+    await telegram.send_audio(
+        TOKEN, "-100", audio, filename="song.mp3", title="Song", performer="Artist",
+        favorite_data="f", queue_data="q", lyrics=too_long, service_links=links, sender_id=42,
+    )
+    assert state["sent"][-1]["caption"] == (
+        'От @alen\n'
+        '<a href="https://open.spotify.com/track/abc">Spotify</a> · '
+        '<a href="https://music.yandex.ru/track/123">Яндекс Музыка</a>'
+    )
+    assert len(state["messages"]) == 1
+    assert state["messages"][0]["text"] == f"<blockquote expandable>{too_long}</blockquote>"
+    assert state["messages"][0]["reply_to_message_id"] == 7

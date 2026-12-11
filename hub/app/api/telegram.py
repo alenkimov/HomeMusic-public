@@ -219,12 +219,20 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
             log.info("telegram: no lyrics of %s: %r", track.path, e)
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", f"{track.artist} - {track.title}").strip()[:120] or "track"
     link = None
-    if body.with_link:
-        try:
-            link = (await links.of_track(s, track)).get("homemusic") or None
-            await s.commit()
-        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:  # the track goes without its button rather than not at all
-            log.info("telegram: no link of %s: %r", track.path, e)
+    service_links: list[tuple[str, str]] = []
+    try:
+        resolved = await links.of_track(s, track)
+        await s.commit()
+        if body.with_link:
+            link = resolved.get("homemusic") or None
+        service_links = [
+            (str(item["title"]), str(item["url"]))
+            for item in (resolved.get("links") or [])
+            if item.get("service") in {"spotify", "yandex", "ytm", "deezer", "youtube", "soundcloud"}
+            and item.get("title") and item.get("url")
+        ]
+    except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:  # the track goes without links rather than not at all
+        log.info("telegram: no links of %s: %r", track.path, e)
 
     version_label = await label_of(s, track.id)
     display_title = f"{track.title} ({version_label})" if version_label else track.title
@@ -235,7 +243,8 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
     try:
         await telegram.send_audio(bot.token, target, path, filename=f"{name}{path.suffix}",
                                   title=display_title, performer=track.artist, duration_s=track.duration_s, cover=cover,
-                                  lyrics=text, link=link, favorite_data=telegram_chats.track_button_data(track, "like"),
+                                  lyrics=text, link=link, service_links=service_links,
+                                  favorite_data=telegram_chats.track_button_data(track, "like"),
                                   queue_data=telegram_chats.track_button_data(track, "queue"),
                                   sender_id=None if body.anonymous else int(sender_id))
     except telegram.TelegramError as e:

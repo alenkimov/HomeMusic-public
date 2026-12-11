@@ -147,24 +147,42 @@ def thumbnail(cover: bytes | None) -> bytes | None:
         return None
 
 
+def _tg_len(text: str) -> int:
+    """Telegram measures parsed caption/message length in UTF-16 code units (excluding HTML tags)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def _quote(text: str) -> str:
     """A collapsed quote: Telegram shows its first lines and opens the rest on a tap."""
     return f"<blockquote expandable>{html.escape(text, quote=False)}</blockquote>"
 
 
+def format_service_links(service_links: list[tuple[str, str]] | None) -> tuple[str, str]:
+    """Build `(html_line, visible_plain_line)` for compact `Spotify · Яндекс Музыка · …` caption links."""
+    items = [(title.strip(), url.strip()) for title, url in (service_links or []) if title.strip() and url.strip()]
+    if not items:
+        return "", ""
+    html_line = " · ".join(
+        f'<a href="{html.escape(url, quote=True)}">{html.escape(title, quote=False)}</a>'
+        for title, url in items
+    )
+    plain_line = " · ".join(title for title, _ in items)
+    return html_line, plain_line
+
+
 def lyrics_messages(text: str, *, caption_room: int = CAPTION_MAX) -> tuple[str | None, list[str]]:
-    """How a track's text goes with it: (the audio's caption, the messages after it). A short text fits the
-    caption; a long one follows the audio as collapsed quotes, cut after `LYRICS_MESSAGES` of them."""
+    """How a track's text goes with it: (the audio's caption, the messages after it). A text that fits the
+    caption's visible UTF-16 budget goes inside the single audio message; a longer one follows as collapsed quotes."""
     text = (text or "").strip()
     if not text:
         return None, []
-    if len(text) <= caption_room - 40:
+    if _tg_len(text) <= caption_room:
         return _quote(text), []
-    room = MESSAGE_MAX - 200
+    room = MESSAGE_MAX - 16
     chunks: list[str] = []
     cur = ""
     for line in text.splitlines():
-        if len(cur) + len(line) + 1 > room and cur:
+        if cur and _tg_len(cur) + _tg_len(line) + 1 > room:
             chunks.append(cur)
             cur = ""
         cur = f"{cur}\n{line}" if cur else line[:room]
@@ -179,7 +197,8 @@ def lyrics_messages(text: str, *, caption_room: int = CAPTION_MAX) -> tuple[str 
 async def send_audio(token: str, chat_id: str, path: Path, *, filename: str, title: str, performer: str,
                      favorite_data: str, queue_data: str,
                      duration_s: int | None = None, cover: bytes | None = None, lyrics: str | None = None,
-                     link: str | None = None, sender_id: int | None = None) -> None:
+                     link: str | None = None, service_links: list[tuple[str, str]] | None = None,
+                     sender_id: int | None = None) -> None:
     thumb = thumbnail(cover)
     buttons = [[InlineKeyboardButton(text="В очередь", callback_data=queue_data),
                 InlineKeyboardButton(text="❤️", callback_data=favorite_data)]]
@@ -188,14 +207,25 @@ async def send_audio(token: str, chat_id: str, path: Path, *, filename: str, tit
     markup = InlineKeyboardMarkup(inline_keyboard=buttons)
     chat = int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id
     async with bot_of(token, SEND_WAIT_S) as bot:
-        signature = ""
+        signature_plain = ""
         if sender_id is not None:
             sender = await bot.get_chat(chat_id=sender_id, request_timeout=10)
             if sender.username:
-                signature = f"От @{html.escape(sender.username)}"
-        room = CAPTION_MAX - (len(signature) + 2 if signature else 0)
+                signature_plain = f"От @{sender.username}"
+        header_html_parts: list[str] = []
+        header_plain_parts: list[str] = []
+        if signature_plain:
+            header_html_parts.append(html.escape(signature_plain, quote=False))
+            header_plain_parts.append(signature_plain)
+        links_html, links_plain = format_service_links(service_links)
+        if links_html:
+            header_html_parts.append(links_html)
+            header_plain_parts.append(links_plain)
+        header_html = "\n".join(header_html_parts)
+        header_plain = "\n".join(header_plain_parts)
+        room = max(0, CAPTION_MAX - (_tg_len(header_plain) + 2 if header_plain else 0))
         lyrics_caption, after = lyrics_messages(lyrics or "", caption_room=room)
-        caption = "\n\n".join(part for part in (signature, lyrics_caption) if part) or None
+        caption = "\n\n".join(part for part in (header_html, lyrics_caption) if part) or None
         sent = await bot.send_audio(
             chat_id=chat,
             audio=FSInputFile(path, filename=filename),
