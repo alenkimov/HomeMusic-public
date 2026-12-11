@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 're
 import { api } from '../api/client';
 import type { AlbumOut, FollowOut, ReleaseOut } from '../api/types';
 import { TrackRow, playAll } from '../components/catalog';
+import { albumListId } from '../lib/playbackModes';
 import { Icon } from '../components/Icon';
 import { Cover, Empty, ErrorState, IconButton, Loading, PageHeader, Segmented, cx } from '../components/ui';
 import { useHubEvent } from '../lib/events';
@@ -178,7 +179,7 @@ function ReleaseBlock({ r }: { r: ReleaseOut }) {
         menu={(at, onClose) => <AlbumMenu album={asAlbum} at={at} onClose={onClose} />}
         actions={tracks.length > 0 && (
           <>
-            <button type="button" aria-label={`Слушать «${r.title}»`} title="Слушать" onClick={() => playAll(tracks, { context: 'album' })} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-fg hover:bg-fg/10">
+            <button type="button" aria-label={`Слушать «${r.title}»`} title="Слушать" onClick={() => playAll(tracks, { context: 'album', listId: albumListId(r.album_ref) })} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-fg hover:bg-fg/10">
               <Icon name="play" size={20} filled />
             </button>
             <button type="button" aria-expanded={expanded} aria-label={expanded ? 'Свернуть треки альбома' : 'Показать треки альбома'} onClick={() => setExpanded((v) => !v)} className="flex h-11 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-fg/10 hover:text-fg">

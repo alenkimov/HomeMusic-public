@@ -80,6 +80,33 @@ def test_mood_picker_thresholds_and_conflicts():
     assert pick_moods({"Спокойное": 1.6, "Агрессивное": 1.3, "Мрачное": 0.2}) == ["Спокойное"]
 
 
+def test_tag_emoji_normalization_and_language_flags():
+    import pytest
+
+    from app import tags
+
+    # Valid single emojis (simple, variation selector, flag, ZWJ, keycap)
+    assert tags.normalize_emoji(None) is None
+    assert tags.normalize_emoji("   ") is None
+    assert tags.normalize_emoji(" 🏖️ ") == "🏖️"
+    assert tags.normalize_emoji("🎲") == "🎲"
+    assert tags.normalize_emoji("🇬🇧") == "🇬🇧"
+    assert tags.normalize_emoji("👨‍🚀") == "👨‍🚀"
+    assert tags.normalize_emoji("1️⃣") == "1️⃣"
+    assert tags.emoji_key("🏖️") == tags.emoji_key("🏖")
+
+    # Invalid values: plain text or multiple emojis
+    for bad in ("abc", "123", "🏖️🎲", "🔥 🔥"):
+        with pytest.raises(ValueError):
+            tags.normalize_emoji(bad)
+
+    # Capitalized language names + automatic flag emojis
+    for code, name in tags.LANG_NAMES.items():
+        assert name[0].isupper(), (code, name)
+        assert code in tags.LANG_EMOJIS and tags.normalize_emoji(tags.LANG_EMOJIS[code]) == tags.LANG_EMOJIS[code]
+    assert tags.NO_WORDS == ("instrumental", "Без слов")
+
+
 async def test_sync_projects_canonical_tags_queues_unknowns_and_ai_resolves(hub_env, monkeypatch):
     import json
 

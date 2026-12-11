@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from typing import Any
 from urllib.parse import urlencode
 
@@ -100,9 +101,18 @@ def of_ids(ids: dict[str, str], urls: dict[str, str] | None = None, homemusic: s
                           else open_url(deezer=ids.get("deezer"), spotify=ids.get("spotify"))) or None}
 
 
+_COLLECT_TTL_S = 300.0
+_collected_at: dict[int, float] = {}
+
+
 async def of_track(s: AsyncSession, track: Track) -> dict[str, Any]:
     spotify = await spotify_id(s, track=track)
-    await collect(s, track.id)
+    now = time.monotonic()
+    if _collected_at.get(track.id, 0.0) <= now:
+        await collect(s, track.id)
+        if len(_collected_at) > 4096:
+            _collected_at.clear()
+        _collected_at[track.id] = now + _COLLECT_TTL_S
     ids = dict((await s.execute(select(TrackLink.service, TrackLink.external_id)
                                 .where(TrackLink.track_id == track.id))).all())
     ids = {k: v for k, v in ids.items() if k in TITLES}
@@ -154,7 +164,7 @@ async def spotify_id(s: AsyncSession, *, track: Track | None = None, ref: str | 
     if svc.spotify is None or (track is None and not ref):
         return None
     try:
-        async with asyncio.timeout(6):
+        async with asyncio.timeout(2.5):
             subject = track if track is not None else await svc.track(ref)
             result = await svc.spotify.search(f"{subject.artist} {subject.title}", kinds=("track",), limit=12)
             match = matched_track(subject, result.tracks)

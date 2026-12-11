@@ -1,4 +1,4 @@
-import type { TrackOut } from '../api/types';
+import type { ShuffleMode, TrackOut } from '../api/types';
 import { needsTrackFile } from './findFile';
 import { listenAll } from './listen';
 import type { ListenTrack } from './listenTrack';
@@ -41,7 +41,21 @@ export function listenTrack(t: TrackOut & { nd_album_id?: string | null; nd_arti
 }
 
 /** «Слушать» / «Перемешать» of a whole list (an album, a playlist, «Любимое»). */
-export function playAll(list: readonly TrackOut[], opts: { shuffle?: boolean; context?: string; page?: string } = {}) {
+export function playAll(
+  list: readonly TrackOut[],
+  opts: {
+    shuffle?: boolean;
+    shuffleMode?: ShuffleMode;
+    context?: string;
+    listId?: string | null;
+    page?: string;
+    unshuffledOrder?: readonly TrackOut[] | null;
+    skipArtistExpand?: boolean;
+  } = {},
+) {
   if (!list.length) return;
-  listenAll(list.map(listenTrack), opts);
+  listenAll(list.map(listenTrack), {
+    ...opts,
+    unshuffledOrder: opts.unshuffledOrder ? opts.unshuffledOrder.map(listenTrack) : opts.unshuffledOrder,
+  });
 }

@@ -12,7 +12,7 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { isCommittedEnter } from '../lib/keys';
 import { listen, useListen } from '../lib/listen';
-import { openTagsPick, useTags } from '../lib/tags';
+import { openTagsPick, tagLabel, useTags } from '../lib/tags';
 import { useVersionLabel, type VersionIdentity } from '../lib/versionLabels';
 import { usesCatalog, type AlbumChoice, type Group, type Picture, type RowState } from './uploadModel';
 
@@ -345,7 +345,7 @@ export function AfterImport({ made = [], count, like, onLike, playlists, onPlayl
           <Chip key={p.id} icon="playlist" onRemove={() => onPlaylists(playlists.filter((x) => x.id !== p.id))} removeLabel={`Не добавлять в «${p.name}»`}>{p.name}</Chip>
         ))}
         {picked.map((t) => (
-          <Chip key={t.id} icon="tag" onRemove={() => onTags(tagIds.filter((x) => x !== t.id))} removeLabel={`Не ставить тег «${t.name}»`}>{t.name}</Chip>
+          <Chip key={t.id} icon="tag" onRemove={() => onTags(tagIds.filter((x) => x !== t.id))} removeLabel={`Не ставить тег «${t.name}»`}>{tagLabel(t)}</Chip>
         ))}
       </div>
     </div>

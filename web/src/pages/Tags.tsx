@@ -1,14 +1,14 @@
-import { Chip } from '../components/Chip';
 import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
 import { GenreSourceFilter } from '../components/GenreSources';
-import { Button, ErrorState, Field, IconButton, Loading, PageHeader, Sheet } from '../components/ui';
+import { EditTagSheet, TagEmojiPicker, usedEmojiMap } from '../components/TagEditor';
+import { Button, ErrorState, IconButton, Loading, PageHeader } from '../components/ui';
 import { tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link } from '../lib/router';
-import { UNTAGGED, filterWords, genreSourcesFor, selectionsChanged, setTagsData, useGenreSources, useTags, type GenreSource, type Tag } from '../lib/tags';
+import { UNTAGGED, filterWords, genreSourcesFor, selectionsChanged, setTagsData, tagEmojiKey, useGenreSources, useTags, type GenreSource, type Tag } from '../lib/tags';
 import { attempt, confirmDialog } from '../lib/ui';
 
 const GROUP_NOTE: Record<string, string> = {
@@ -26,21 +26,27 @@ export function TagsPage() {
   const tags = useTags();
   const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s) });
   const [name, setName] = useState('');
+  const [emoji, setEmoji] = useState('');
+  const [pickEmoji, setPickEmoji] = useState(false);
   const [editing, setEditing] = useState<Tag | null>(null);
   const [busy, setBusy] = useState(false);
   const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
   const genreSources = useGenreSources();
   const genreIds = useMemo(() => new Set(tags.groups.find((g) => g.id === 'genre')?.tags.map((t) => t.id) ?? []), [tags.groups]);
   const origins = useMemo(() => genreSourcesFor(genreSources, undefined, genreIds), [genreSources, genreIds]);
-  const own = tags.groups.find((g) => g.id === 'own')?.tags ?? [];
+  const own = useMemo(() => tags.groups.find((g) => g.id === 'own')?.tags ?? [], [tags.groups]);
+  const usedBy = useMemo(() => usedEmojiMap(own), [own]);
+  const emojiConflict = emoji ? usedBy.get(tagEmojiKey(emoji)) : undefined;
 
   const create = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || emojiConflict) return;
     setBusy(true);
-    if (await attempt(() => api.tagCreate(name.trim()), 'Тег создан')) {
+    if (await attempt(() => api.tagCreate(name.trim(), emoji || null), 'Тег создан')) {
       const data = await attempt(() => api.tags());
       if (data) setTagsData(data);
       setName('');
+      setEmoji('');
+      setPickEmoji(false);
     }
     setBusy(false);
   };
@@ -97,30 +103,50 @@ export function TagsPage() {
                 <GenreSourceFilter byGenre={origins} selected={genreSource} onChange={setGenreSource} />
               </div>}
               {g.id === 'own' && (
-                <form
-                  className="flex items-center gap-2 px-4 py-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void create();
-                  }}
-                >
-                  <input className="input flex-1" value={name} onChange={(e) => setName(e.target.value)} placeholder="Новый тег: chill, для дороги…" aria-label="Название нового тега" maxLength={64} />
-                  <Button type="submit" icon="plus" disabled={!name.trim()} busy={busy}>
-                    Создать
-                  </Button>
-                </form>
+                <div className="space-y-2 px-4 py-2">
+                  <form
+                    className="flex items-center gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void create();
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPickEmoji((v) => !v)}
+                      title={emoji ? `Смайлик: ${emoji} (нажмите, чтобы изменить)` : 'Добавить смайлик'}
+                      aria-label="Выбрать смайлик для нового тега"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fg/10 text-lg transition hover:bg-fg/15"
+                    >
+                      {emoji || <Icon name="smile" size={18} className="text-muted" />}
+                    </button>
+                    <input className="input flex-1" value={name} onChange={(e) => setName(e.target.value)} placeholder="Новый тег: chill, для дороги…" aria-label="Название нового тега" maxLength={64} />
+                    <Button type="submit" icon="plus" disabled={!name.trim() || !!emojiConflict} busy={busy}>
+                      Создать
+                    </Button>
+                  </form>
+                  {pickEmoji && (
+                    <div className="rounded-xl bg-surface p-3">
+                      <TagEmojiPicker value={emoji} onChange={setEmoji} usedBy={usedBy} />
+                    </div>
+                  )}
+                </div>
               )}
               <ul className="px-2">
                 {g.tags.filter((t) => g.id !== 'genre' || !genreSource || origins.get(t.id)?.has(genreSource)).map((t) => (
                   <li key={t.id} className="flex min-h-11 items-center gap-1 rounded-lg px-2 hover:bg-fg/5">
                     <Link to={`/selection/library?yes=${t.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-1.5" title="Показать треки с этим тегом">
-                      <Icon name="tag" size={16} className="shrink-0 text-muted" />
+                      {t.emoji ? (
+                        <span className="flex w-5 shrink-0 items-center justify-center text-base leading-none">{t.emoji}</span>
+                      ) : (
+                        <Icon name="tag" size={16} className="shrink-0 text-muted" />
+                      )}
                       <span className="min-w-0 flex-1 truncate text-[15px]">{t.name}</span>
                       <span className="shrink-0 text-xs tabular-nums text-muted">{t.count}</span>
                     </Link>
                     {g.id === 'own' && (
                       <>
-                        <IconButton icon="edit" size={16} label={`Переименовать или слить: ${t.name}`} onClick={() => setEditing(t)} className="!h-9 !w-9 text-muted hover:text-fg" />
+                        <IconButton icon="edit" size={16} label={`Настроить тег: ${t.name}`} onClick={() => setEditing(t)} className="!h-9 !w-9 text-muted hover:text-fg" />
                         <IconButton icon="trash" size={16} label={`Удалить тег: ${t.name}`} onClick={() => void drop(t)} className="!h-9 !w-9 text-muted hover:text-danger" />
                       </>
                     )}
@@ -142,7 +168,7 @@ export function TagsPage() {
         </>
       )}
       {editing && (
-        <EditTag
+        <EditTagSheet
           tag={editing}
           others={own.filter((t) => t.id !== editing.id)}
           onClose={() => setEditing(null)}
@@ -154,67 +180,5 @@ export function TagsPage() {
         />
       )}
     </div>
-  );
-}
-
-/** A tag of one's own: another name, or its tracks handed over to another tag. */
-function EditTag({ tag, others, onClose, onDone }: { tag: Tag; others: Tag[]; onClose: () => void; onDone: () => void }) {
-  const [name, setName] = useState(tag.name);
-  const [busy, setBusy] = useState(false);
-  const rename = async () => {
-    if (!name.trim() || name.trim() === tag.name) return onClose();
-    setBusy(true);
-    const data = await attempt(() => api.tagRename(tag.id, name.trim()), 'Тег переименован');
-    setBusy(false);
-    if (data) {
-      setTagsData(data);
-      onDone();
-    }
-  };
-  const merge = async (into: Tag) => {
-    if (!(await confirmDialog({ title: `Слить «${tag.name}» с «${into.name}»?`, body: `Все треки «${tag.name}» получат тег «${into.name}», а «${tag.name}» исчезнет. Отменить это нельзя.`, okLabel: 'Слить', danger: true }))) return;
-    setBusy(true);
-    const data = await attempt(() => api.tagMerge(tag.id, into.id), 'Теги слиты');
-    setBusy(false);
-    if (data) {
-      setTagsData(data);
-      onDone();
-    }
-  };
-  return (
-    <Sheet
-      open
-      onClose={onClose}
-      title={`Тег «${tag.name}»`}
-      footer={
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose}>Закрыть</Button>
-          <Button variant="primary" busy={busy} disabled={!name.trim()} onClick={() => void rename()}>
-            Сохранить название
-          </Button>
-        </div>
-      }
-    >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void rename();
-        }}
-      >
-        <Field label="Название">
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} autoFocus />
-        </Field>
-      </form>
-      {others.length > 0 && (
-        <div className="pt-4">
-          <div className="pb-1.5 text-xs text-muted">Слить с другим тегом — его получат все треки «{tag.name}»</div>
-          <div className="flex flex-wrap gap-1.5">
-            {others.map((t) => (
-              <Chip key={t.id} icon="merge" onClick={() => void merge(t)} button={{ disabled: busy }}>{t.name}</Chip>
-            ))}
-          </div>
-        </div>
-      )}
-    </Sheet>
   );
 }

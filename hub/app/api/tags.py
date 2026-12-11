@@ -26,6 +26,7 @@ class TagOut(Schema):
     group: TagGroup
     name: str
     code: str | None = None  # of a language («ja»), «instrumental»
+    emoji: str | None = None  # optional icon: user-chosen (own) or country flag (lang)
     count: int = 0  # library tracks that have it
 
 
@@ -42,6 +43,7 @@ class TagsOut(Schema):
 
 class TagCreateIn(Schema):
     name: str = Field(min_length=1, max_length=64)
+    emoji: str | None = Field(default=None, max_length=16)
 
 
 class TagAssignIn(Schema):
@@ -110,9 +112,12 @@ async def create(body: TagCreateIn, user: User = Depends(current_user),
     name = " ".join(body.name.split())
     if not name:
         raise HTTPException(400, "Введите название тега")
-    tag = await tags.get_or_create(s, "own", name, user_id=user.id)
+    try:
+        tag = await tags.get_or_create(s, "own", name, user_id=user.id, emoji=body.emoji)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
     await s.commit()
-    return TagOut(id=tag.id, group=tag.group, name=tag.name, code=tag.code)
+    return TagOut(id=tag.id, group=tag.group, name=tag.name, code=tag.code, emoji=tag.emoji)
 
 
 @router.post("/assign", response_model=TagsOut)
@@ -133,9 +138,12 @@ class TagMergeIn(Schema):
 @router.put("/{tag_id}", response_model=TagsOut)
 async def rename(tag_id: int, body: TagCreateIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
-    """Another name for a tag of one's own."""
+    """Another name or emoji for a tag of one's own."""
     try:
-        await tags.rename(s, user.id, tag_id, body.name)
+        if "emoji" in body.model_fields_set:
+            await tags.rename(s, user.id, tag_id, body.name, emoji=body.emoji)
+        else:
+            await tags.rename(s, user.id, tag_id, body.name)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     except ValueError as e:

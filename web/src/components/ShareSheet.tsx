@@ -1,25 +1,36 @@
 import { TrackTitle } from './TrackTitle';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
 import { tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { rememberSnapshot } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { copyText } from '../lib/share';
-import { closeShare, useShare } from '../lib/shareTrack';
+import { closeShare, LINKS_STALE_MS, trackLinksKey, usePrefetchPlayingLinks, useShare } from '../lib/shareTrack';
 import { deliverToTelegram, openTelegramSetup, type ShareTrack, type TelegramChat } from '../lib/telegram';
 import { attempt, toast } from '../lib/ui';
 import { ServiceIcon } from './ServiceBadge';
 import { Icon } from './Icon';
 import { Checkbox, Sheet, Spinner, cx } from './ui';
 
-type Links = Awaited<ReturnType<typeof api.links>>;
-
 const KIND: Record<string, string> = { private: 'личный чат', group: 'группа', supergroup: 'группа', channel: 'канал' };
 
+/** Fixed primary service slots shown immediately (muted grey until loaded, full color when available)
+ * so the sheet height never shifts while links resolve. */
+const BASE_SLOTS: ReadonlyArray<{ service: string; label: string; full: string }> = [
+  { service: 'homemusic', label: 'HomeMusic', full: 'HomeMusic' },
+  { service: 'spotify', label: 'Spotify', full: 'Spotify' },
+  { service: 'yandex', label: 'Яндекс', full: 'Яндекс Музыка' },
+  { service: 'ytm', label: 'YT Music', full: 'YouTube Music' },
+  { service: 'deezer', label: 'Deezer', full: 'Deezer' },
+];
+
+const BASE_SET = new Set(BASE_SLOTS.map((s) => s.service));
+
 /** «Поделиться»: the private chat («Мне») and the user's available groups and channels. Below,
- * for a single track, its links on the music services the Hub knows it on; a tap copies, ↗ opens. */
+ * for a single track, a fixed-height row of service icons — tap any colored icon to copy its link. */
 export function ShareSheet() {
+  usePrefetchPlayingLinks();
   const tracks = useShare();
   if (!tracks.length) return null;
   return <Body key={tracks.map((t) => t.nd_song_id ?? t.ref).join('|')} tracks={tracks} />;
@@ -42,23 +53,45 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
     staleTime: 5 * 60_000,
   });
   const chats = chatsQuery.data ?? (chatsQuery.error ? [] : null);
-  const [links, setLinks] = useState<Links | null>(null);
+
+  const linksKey = one ? trackLinksKey(one) : null;
+  const linksQuery = useHubQuery({
+    queryKey: qk.system.links(linksKey ?? 'none'),
+    queryFn: (s) => api.links({ nd_song_id: one?.nd_song_id, ref: one?.ref }, s),
+    enabled: Boolean(one && linksKey),
+    staleTime: LINKS_STALE_MS,
+  });
+  const linksLoaded = linksQuery.data !== undefined || linksQuery.error !== undefined;
+
   const [withLyricsOverride, setWithLyricsOverride] = useState<boolean | null>(null);
   const withLyrics = withLyricsOverride ?? Boolean(st?.with_lyrics);
   const [anonymous, setAnonymous] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    if (!one) return;
-    let alive = true;
-    api.links({ nd_song_id: one.nd_song_id, ref: one.ref })
-      .then((r) => alive && setLinks(r))
-      .catch(() => alive && setLinks({ links: [], homemusic: null }));
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const linkSlots = useMemo(() => {
+    const urls = new Map<string, { url: string; title: string }>();
+    if (linksQuery.data?.homemusic) {
+      urls.set('homemusic', { url: linksQuery.data.homemusic, title: 'HomeMusic' });
+    }
+    for (const item of linksQuery.data?.links ?? []) {
+      urls.set(item.service, { url: item.url, title: item.title });
+    }
+    const base = BASE_SLOTS.map((slot) => ({
+      service: slot.service,
+      label: slot.label,
+      full: urls.get(slot.service)?.title ?? slot.full,
+      url: urls.get(slot.service)?.url ?? null,
+    }));
+    const extras = (linksQuery.data?.links ?? [])
+      .filter((item) => !BASE_SET.has(item.service))
+      .map((item) => ({
+        service: item.service,
+        label: item.title,
+        full: item.title,
+        url: item.url,
+      }));
+    return [...base, ...extras];
+  }, [linksQuery.data]);
 
   const send = (chat: TelegramChat) => {
     closeShare();
@@ -73,9 +106,6 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
       rememberSnapshot('telegram-chats', r);
     }
   };
-  const rows = links?.homemusic
-    ? [{ service: 'homemusic', title: 'HomeMusic', url: links.homemusic }, ...links.links]
-    : links?.links ?? [];
   const label = 'px-4 pb-1 pt-3 text-xs text-muted';
 
   return (
@@ -152,10 +182,19 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
 
         {one && (
           <>
-            <div className={cx(label, 'mt-1 border-t border-line')}>Ссылки</div>
-            {!links && <div className="flex h-14 items-center px-4 text-muted"><Spinner size={16} /></div>}
-            {links && !rows.length && <p className="px-4 py-3 text-sm text-muted">Ссылок нет: Хаб не знает этот трек на площадках — он загружен файлом и не встречался в импортах.</p>}
-            {rows.map((link) => <LinkRow key={link.service} link={link} />)}
+            <div className={cx(label, 'mt-1 border-t border-line')}>Скопировать ссылку</div>
+            <div className="no-scrollbar flex gap-1 overflow-x-auto px-3 pb-2 pt-1">
+              {linkSlots.map((slot) => (
+                <ServiceLinkTile
+                  key={slot.service}
+                  service={slot.service}
+                  label={slot.label}
+                  full={slot.full}
+                  url={slot.url}
+                  loading={!linksLoaded}
+                />
+              ))}
+            </div>
           </>
         )}
       </div>
@@ -163,46 +202,93 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
   );
 }
 
-function LinkRow({ link }: { link: Links['links'][number] }) {
-  const { service, title, url } = link;
+function ServiceLinkTile({
+  service,
+  label,
+  full,
+  url,
+  loading,
+}: {
+  service: string;
+  label: string;
+  full: string;
+  url: string | null;
+  loading: boolean;
+}) {
   const [copies, setCopies] = useState(0);
   const copied = copies > 0;
+  const ready = url !== null;
 
   useEffect(() => {
     if (!copies) return;
-    const timer = window.setTimeout(() => setCopies(0), 1000);
+    const timer = window.setTimeout(() => setCopies(0), 1200);
     return () => window.clearTimeout(timer);
   }, [copies]);
 
-  const copy = async (button: HTMLButtonElement) => {
+  const copy = async () => {
+    if (!url) return;
     const ok = await copyText(url);
-    if (button.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true });
     if (ok) setCopies((n) => n + 1);
     else toast('Не получилось скопировать ссылку', 'error');
   };
 
   return (
-    <div className="flex min-h-14 items-center">
-      <button type="button" onClick={(event) => void copy(event.currentTarget)}
-        aria-label={`Скопировать ссылку: ${title}`} title={copied ? 'Скопировано' : 'Скопировать ссылку'}
-        className="group flex min-h-14 min-w-0 flex-1 items-center gap-4 rounded-lg pl-4 text-left transition hover:bg-fg/5 focus-visible:bg-fg/5">
-        <span className="flex w-6 shrink-0 justify-center">
-          <ServiceIcon service={service} size={22} className={service === 'homemusic' ? 'text-accent' : 'text-muted'} />
-        </span>
-        <span className="min-w-0 flex-1 py-2">
-          <span className="block text-[15px]">{title}</span>
-          {service === 'homemusic' && <span className="block truncate text-[13px] text-muted">Откроется на сервере получателя</span>}
-        </span>
-        <span className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition group-hover:bg-fg/10',
-          copied ? 'text-accent' : 'text-muted group-hover:text-fg group-focus-visible:text-fg')}>
-          <Icon name={copied ? 'check' : 'copy'} size={18} />
-        </span>
-      </button>
-      <span role="status" className="sr-only">{copied ? `Ссылка скопирована: ${title}` : ''}</span>
-      <a href={url} target="_blank" rel="noreferrer" aria-label={`Открыть: ${title}`} title="Открыть" className="mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg focus-visible:bg-fg/10 focus-visible:text-fg">
-        <Icon name="external" size={18} />
-      </a>
-    </div>
+    <button
+      type="button"
+      disabled={!ready}
+      onClick={() => void copy()}
+      aria-label={ready ? `Скопировать ссылку: ${full}` : loading ? `${full}: загружается` : `${full}: нет ссылки`}
+      title={ready ? (copied ? 'Скопировано' : `Скопировать: ${full}`) : loading ? full : `Нет ссылки на ${full}`}
+      className={cx(
+        'group flex w-[4.5rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition',
+        ready ? 'cursor-pointer hover:bg-fg/5 active:scale-95' : 'cursor-default',
+      )}
+    >
+      <span
+        className={cx(
+          'flex h-11 w-11 items-center justify-center rounded-full transition-all duration-200',
+          copied
+            ? 'bg-accent/20 text-accent'
+            : ready
+              ? 'bg-raised group-hover:bg-hover'
+              : loading
+                ? 'bg-raised/60'
+                : 'bg-raised/35',
+        )}
+      >
+        {copied ? (
+          <Icon name="check" size={20} stroke={2.6} />
+        ) : (
+          <ServiceIcon
+            service={service}
+            size={22}
+            className={cx(
+              'block !align-baseline transition-all duration-200',
+              ready
+                ? service === 'homemusic' ? 'text-accent' : undefined
+                : loading
+                  ? 'opacity-35 grayscale'
+                  : 'opacity-20 grayscale',
+            )}
+          />
+        )}
+      </span>
+      <span
+        className={cx(
+          'mt-1.5 block w-full truncate text-[11px] transition-colors duration-200',
+          copied
+            ? 'font-medium text-accent'
+            : ready
+              ? 'text-fg/85'
+              : loading
+                ? 'text-dim'
+                : 'text-dim/50',
+        )}
+      >
+        {copied ? 'Скопировано' : label}
+      </span>
+      <span role="status" className="sr-only">{copied ? `Ссылка ${full} скопирована` : ''}</span>
+    </button>
   );
 }
 
@@ -213,7 +299,7 @@ function ChatTile({ chat, onClick }: { chat: TelegramChat; onClick: () => void }
   return (
     <button type="button" onClick={onClick} title={`Отправить: ${chat.title}`} className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-xl px-1 py-2 text-center transition hover:bg-fg/5 active:bg-fg/10">
       {chat.photo ? (
-        <img src={`/api/telegram/chats/${chat.id}/photo?v=${encodeURIComponent(chat.photo)}`} alt="" className="h-[52px] w-[52px] rounded-full object-cover" />
+        <img src={`/api/telegram/chats/${chat.id}/photo?v=${encodeURIComponent(chat.photo)}`} alt="" className="h-[52px] w-[52px] rounded-full bg-raised object-cover" />
       ) : (
         <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full text-base font-semibold text-white" style={{ background: `hsl(${(chat.id * 67) % 360} 45% 42%)` }}>
           {letters}

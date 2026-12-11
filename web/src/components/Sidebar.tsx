@@ -1,5 +1,6 @@
 import { Fragment, useState } from 'react';
 import { useForYouCounts } from '../lib/forYou';
+import { forYouListId, likedListId, playlistListId } from '../lib/playbackModes';
 import { playlistMenuProps } from '../lib/playlistMenu';
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
@@ -95,7 +96,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
               {liked.data && <span className="block truncate text-xs text-dim">{tracksWord(liked.data.songs.length)}</span>}
             </span>
           </Link>
-          <PlayOver name="Любимое" context="liked" page="/liked" load={async () => (await api.ndLiked()).songs} />
+          <PlayOver name="Любимое" context="liked" listId={likedListId()} page="/liked" load={async () => (await api.ndLiked()).songs} />
         </div>
         {(lists.data ?? []).map((p) => {
           const to = `/playlist/${enc(p.id)}`;
@@ -110,7 +111,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
                   <span className="block truncate text-xs text-dim">{tracksWord(p.song_count + (p.pending_count ?? 0))}</span>
                 </span>
               </Link>
-              {p.song_count > 0 && <PlayOver name={p.name} context="playlist" page={to} load={async () => (await api.playlist(p.id)).tracks} />}
+              {p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={playlistListId(p.id)} page={to} load={async () => (await api.playlist(p.id)).tracks} />}
             </div>
           );
         })}
@@ -127,7 +128,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
               {counts.mix !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts.mix)}</span>}
             </span>
           </Link>
-          {(counts.mix ?? 0) > 0 && <PlayOver name="Микс дня" page="/mix" load={() => api.forYouList('mix', {})} />}
+          {(counts.mix ?? 0) > 0 && <PlayOver name="Микс дня" listId={forYouListId('mix')} page="/mix" load={() => api.forYouList('mix', {})} />}
         </div>
         <div className="group relative">
           <Link to="/discoveries" aria-current={at('/discoveries') ? 'page' : undefined} className={cx(item, 'py-1.5', at('/discoveries') ? 'bg-fg/10' : 'hover:bg-fg/5')}>
@@ -139,7 +140,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
               {counts.weekly !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts.weekly)}</span>}
             </span>
           </Link>
-          {(counts.weekly ?? 0) > 0 && <PlayOver name="Открытия недели" page="/discoveries" load={() => api.forYouList('weekly', {})} />}
+          {(counts.weekly ?? 0) > 0 && <PlayOver name="Открытия недели" listId={forYouListId('weekly')} page="/discoveries" load={() => api.forYouList('weekly', {})} />}
         </div>
         {AUTO_PLAYLISTS.map((a) => {
           const to = `/auto/${a.kind}`;
@@ -155,7 +156,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
                   {counts[a.kind] !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts[a.kind]!)}</span>}
                 </span>
               </Link>
-              {(counts[a.kind] ?? 0) > 0 && <PlayOver name={a.title} page={to} load={() => api.forYouList(a.kind, {})} />}
+              {(counts[a.kind] ?? 0) > 0 && <PlayOver name={a.title} listId={forYouListId(a.kind)} page={to} load={() => api.forYouList(a.kind, {})} />}
             </div>
           );
         })}
@@ -189,11 +190,13 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
 function PlayOver({
   name,
   context,
+  listId,
   page,
   load,
 }: {
   name: string;
   context?: string;
+  listId?: string | null;
   page: string;
   load: () => Promise<readonly TrackOut[] | { tracks: readonly TrackOut[]; context?: string }>;
 }) {
@@ -206,7 +209,7 @@ function PlayOver({
     if (!res) return;
     const tracks = 'tracks' in res ? res.tracks : res;
     const ctx = 'tracks' in res ? (res.context ?? context) : context;
-    if (tracks.length) playAll(tracks, { shuffle: false, context: ctx, page });
+    if (tracks.length) playAll(tracks, { context: ctx, listId, page });
   };
   return (
     <button

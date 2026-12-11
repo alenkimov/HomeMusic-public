@@ -122,7 +122,7 @@ function ArtistFace({ who }: { who: string }) {
   return photo.data?.url ? <Cover src={photo.data.url} size={24} round icon="user" alt="" className="mr-0.5 shrink-0" /> : null;
 }
 
-export function AlbumHero({ album, mark, artists, facts, onCover, tracks, context = 'album', right, afterFacts, yearMark }: {
+export function AlbumHero({ album, mark, artists, facts, onCover, tracks, context = 'album', listId, right, afterFacts, yearMark }: {
   album: AlbumLook;
   /** the library's album: the mark of «Наведение порядка» after its name */
   mark?: MarkSubject | null;
@@ -136,6 +136,7 @@ export function AlbumHero({ album, mark, artists, facts, onCover, tracks, contex
   onCover?: () => void;
   tracks?: readonly TrackOut[];
   context?: string;
+  listId?: string | null;
   right?: ReactNode;
 }) {
   const shown = facts.filter((x) => x !== null && x !== undefined && x !== '');
@@ -163,6 +164,7 @@ export function AlbumHero({ album, mark, artists, facts, onCover, tracks, contex
       }
       tracks={tracks}
       context={context}
+      listId={listId}
     />
   );
 }

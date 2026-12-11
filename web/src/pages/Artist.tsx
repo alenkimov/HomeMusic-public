@@ -28,6 +28,8 @@ import { copyText } from '../lib/share';
 import { useSession } from '../lib/session';
 import { toggleLike, useLiked, useLikesKnown } from '../lib/stars';
 import { confirmDialog, toast } from '../lib/ui';
+import { playArtist, prefetchArtistTracks } from '../lib/artistShuffle';
+import { artistListId } from '../lib/playbackModes';
 import { startWave } from '../lib/wave';
 import { PlayPair } from '../components/PageHero';
 
@@ -112,6 +114,13 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
   const artist = d?.artist;
   const catalogRef = artist?.ref ?? (refId.includes(':') ? refId : `artist:${refId}`);
   const identityRef = artist?.hub_artist_id ? `artist:${artist.hub_artist_id}` : catalogRef;
+  const artistTracksRef = artist ? String(artist.hub_artist_id ?? artist.ref) : null;
+  const artistId = artist ? artistListId(artist.ref, artist.hub_artist_id) : null;
+  useEffect(() => {
+    if (!artistTracksRef) return;
+    const t = window.setTimeout(() => prefetchArtistTracks(artistTracksRef), 350);
+    return () => window.clearTimeout(t);
+  }, [artistTracksRef]);
   const target = { targetType: 'artist' as const, ref: identityRef, data: { name: artist?.name ?? '' } };
   const followed = useLiked(target);
   const likesKnown = useLikesKnown(); // until the likes are read the button is not shown: it may be one to take back
@@ -176,6 +185,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
 
   const shownName = names.card?.name ?? artist.name;
   const photo = imageUrl(artist.picture_url);
+  const startArtistPlay = () => void playArtist(artistTracksRef!, artistId!, top, artistPath(artist));
 
   return (
     <div className={hidden ? 'grayscale' : undefined}>
@@ -187,6 +197,8 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
         back="/search"
         tracks={hidden ? undefined : top}
         context="artist"
+        listId={artistId}
+        onPlay={hidden ? undefined : startArtistPlay}
         end={
           <>
           {(res.loading || sources.some((s) => s.state === 'searching')) && status}
@@ -249,7 +261,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
           <ArtistProjects card={names.card} />
           <ArtistServiceButtons sources={d.sources ?? []} />
           </div>
-          {top.length > 0 && <PlayPair tracks={top} context="artist" />}
+          {top.length > 0 && <PlayPair tracks={top} context="artist" listId={artistId} onPlay={startArtistPlay} />}
         </div>
       )}
 

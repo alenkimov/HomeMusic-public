@@ -1,4 +1,4 @@
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { api } from '../api/client';
 import type { ListenOut } from '../api/types';
 import { deleteFile } from '../lib/deleteFile';
@@ -16,10 +16,10 @@ import { albumPath, artistPath, enc, navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 import { imageUrl } from '../lib/img';
 import { copyImage, copyText } from '../lib/share';
-import { openShare } from '../lib/shareTrack';
+import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { toast } from '../lib/ui';
 import { toggleLike, useLiked, type LikeTarget } from '../lib/stars';
-import { openTagsSheet, tagKey, useTags } from '../lib/tags';
+import { openTagsSheet, tagCompact, tagKey, tagLabel, useTags } from '../lib/tags';
 import { tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { closeTrackMenu, openTrackMenu, useTrackMenu, type TrackMenuState } from '../lib/trackMenu';
 import { artistSeed, startWave, trackSeed } from '../lib/wave';
@@ -130,8 +130,11 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
   const { map, byId } = useTags();
   const tags = (key ? map[key] ?? [] : []).flatMap((id) => {
     const tag = byId.get(id);
-    return tag?.group === 'own' ? [tag.name] : [];
+    return tag?.group === 'own' ? [tag] : [];
   });
+  const emojiTags = tags.filter((t) => !!t.emoji);
+  const shownTags = emojiTags.length ? emojiTags.slice(0, 3) : tags.slice(0, 1);
+  const extraTags = tags.length - shownTags.length;
   const target: DislikeTarget = { track_id: key ? Number(key) : null, ref: track.ref, nd_song_id: track.nd_song_id, artist: track.artist, title: track.title };
   const artist: DislikeTarget | null = track.artist_ref ? { artist_ref: track.artist_ref, artist: track.artist } : null;
   const disliked = useDisliked(target);
@@ -144,6 +147,10 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
   const known = !!(track.library_track_id || track.ref || track.nd_song_id);
   const keepable = !!(track.nd_song_id || track.ref);
   const trackId = track.library_track_id ?? (key && /^\d+$/.test(key) ? Number(key) : null);
+  useEffect(() => {
+    if (!track.unknown) prefetchTrackLinks(track);
+  }, [track]);
+
   const { data: albumMembership } = useHubQuery({
     queryKey: qk.catalog.trackAlbum(trackId ?? 0, 'membership'),
     queryFn: (signal) => api.trackAlbum(trackId!, signal),
@@ -199,9 +206,13 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
     key && {
       icon: 'tag', label: 'Теги', shortcut: 'T', onSelect: () => openTagsSheet([key], track.title),
       detail: tags.length ? (
-        <span title={tags.join(', ')} className="flex min-w-0 items-center gap-1 text-xs">
-          <MenuDetailBadge text={tags[0]} />
-          {tags.length > 1 && <span className="shrink-0 tabular-nums text-muted">+{tags.length - 1}</span>}
+        <span title={tags.map((t) => tagLabel(t)).join(', ')} className="flex min-w-0 items-center gap-1 text-xs">
+          {shownTags.map((t) => (
+            t.emoji
+              ? <span key={t.id} title={t.name} className="inline-flex h-5 items-center justify-center rounded-full bg-fg/10 px-1.5 text-[13px] leading-none">{tagCompact(t)}</span>
+              : <MenuDetailBadge key={t.id} text={t.name} />
+          ))}
+          {extraTags > 0 && <span className="shrink-0 tabular-nums text-muted">+{extraTags}</span>}
         </span>
       ) : undefined,
     },

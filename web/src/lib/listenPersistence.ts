@@ -12,7 +12,7 @@ import { dropQueue, loadQueue, saveQueue } from './listenStore';
 import { isUpload, type ListenTrack } from './listenTrack';
 import { restoreManualQueue } from './manualQueue';
 import { OFFLINE_WAVE } from './offlineWave';
-import { newEventId, newLaunch, type Launch } from './plays';
+import { newEventId, newLaunch, routeListId, type Launch } from './plays';
 
 const SESSION_KEY = 'hm-listen-session:';
 
@@ -23,6 +23,7 @@ interface SavedSession {
   queueId: string;
   index: number;
   context: string;
+  listId?: string | null;
   page?: string;
   /** the list's launch: a reload goes on with the same one */
   launch?: Launch;
@@ -35,13 +36,13 @@ interface SavedSession {
 
 export function snapshotForTransfer() {
   const s = getListenState();
-  const { track, queue, index, context, page, phase, shuffle, smart, repeat } = s;
+  const { track, queue, index, context, listId, page, phase, shuffle, smart, repeat } = s;
   if (!track || rt.pendingPlayback || context === OFFLINE_WAVE || queue.some(isUpload) || !['playing', 'paused'].includes(phase)
     || (rt.activeManual && !rt.activeManual.started)) return null;
   const revision = rt.seekRevision;
   const autoplay = phase === 'playing';
   const snapshot: PlaybackSnapshot = {
-    queue: [...queue], index, context, page, autoplay, shuffle, smart, repeat,
+    queue: [...queue], index, context, listId, page, autoplay, shuffle, smart, repeat,
     position: rt.pendingSeek || rt.audio?.currentTime || 0,
     originalOrder: placesOf(queue, rt.unshuffled),
   };
@@ -60,9 +61,10 @@ export function startTransferredPlayback(snapshot: PlaybackSnapshot, position: (
   rt.smartHooks?.end();
   rt.unshuffled = snapshot.originalOrder?.map((i) => snapshot.queue[i]) ?? null;
   rt.listContext = snapshot.context;
+  rt.listId = snapshot.listId ?? routeListId(snapshot.page);
   rt.listPage = snapshot.page;
   rt.listLaunch = newLaunch(rt.listContext);
-  setState({ shuffle: snapshot.shuffle, smart: snapshot.smart, repeat: snapshot.repeat });
+  setState({ listId: rt.listId, shuffle: snapshot.shuffle, smart: snapshot.smart, repeat: snapshot.repeat });
   because('transfer');
   rt.start(snapshot.queue, snapshot.index, { position, autoplay: snapshot.autoplay, immediate: true });
   rt.smartHooks?.restored();
@@ -97,7 +99,7 @@ export function persistListening(force = false) {
     }
     const saved: SavedSession = {
       version: 3, queueId: rt.savedQueueId, index: unplayedManual ? Math.max(0, s.index - 1) : s.index,
-      context: s.context, page: s.page, launch: rt.listLaunch,
+      context: s.context, listId: s.listId, page: s.page, launch: rt.listLaunch,
       position: unplayedManual ? 0 : s.position, autoplay: !unplayedManual && listenBusy(),
       shuffle: s.shuffle, smart: s.smart, repeat: s.repeat,
     };
@@ -143,10 +145,11 @@ async function restoreSaved(account: number) {
       ? kept.originalOrder.map((i) => queue[i]) : null;
     rt.listContext = saved.context;
     rt.listPage = typeof saved.page === 'string' ? saved.page : '';
+    rt.listId = typeof saved.listId === 'string' ? saved.listId : routeListId(rt.listPage);
     rt.listLaunch = saved.launch && typeof saved.launch.id === 'string' && saved.launch.id
       ? { id: saved.launch.id, origin: typeof saved.launch.origin === 'string' ? saved.launch.origin : null }
       : newLaunch(saved.context);
-    setState({ shuffle: saved.shuffle === true, smart: saved.smart === true, repeat: saved.repeat === 'all' || saved.repeat === 'one' ? saved.repeat : 'off' });
+    setState({ listId: rt.listId, shuffle: saved.shuffle === true, smart: saved.smart === true, repeat: saved.repeat === 'all' || saved.repeat === 'one' ? saved.repeat : 'off' });
     because('restore');
     rt.start(queue, saved.index, { position: saved.position, autoplay: saved.autoplay === true, immediate: true });
     rt.smartHooks?.restored();

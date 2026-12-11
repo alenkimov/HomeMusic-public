@@ -1,91 +1,123 @@
-import { useSyncExternalStore } from 'react';
+import type { ShuffleMode } from '../api/types';
 import {
   because,
   getListenState,
   idOf,
   manualPlayable,
-  onWave,
+  playableNow,
   rt,
-  setModes,
+  setRepeatMode,
   setState,
   shuffled,
-  subscribeListening,
   type ListenState,
   type SmartHooks,
 } from './listenState';
 import type { ListenTrack } from './listenTrack';
+import { artistRefFromListId, getListShuffle, listPolicy, nextShuffleMode, saveListShuffle } from './playbackModes';
 
-/** On: the tracks after the current one go in random order; off: back to the list's own order (a smart shuffle ends:
- * its recommendations leave the queue). */
-function setShuffle(on: boolean) {
+/** Apply a shuffle mode (`off` / `on` / `smart`) to the currently playing queue. */
+function applyActiveShuffle(mode: ShuffleMode) {
   const s = getListenState();
+  const policy = listPolicy(s.listId, s.context);
+  if (!policy.allowShuffle) return;
   const wasSmart = s.smart;
-  if (!on) rt.smartChosen = false;
-  setModes({ shuffle: on });
-  if (wasSmart && !on) {
-    rt.smartHooks?.end();
-    setState({ smart: false });
+  const wasShuffle = s.shuffle;
+
+  if (mode === 'smart' && policy.allowSmart && s.track && rt.smartHooks?.canStart()) {
+    if (!wasShuffle) {
+      rt.unshuffled = s.queue.filter((t) => !t.queued);
+      const current = s.queue[s.index];
+      setState({ shuffle: true, smart: true, queue: [current, ...shuffled(s.queue.filter((_, i) => i !== s.index))], index: 0 });
+    } else {
+      setState({ shuffle: true, smart: true });
+    }
+    const cur = getListenState();
+    rt.smartHooks.begin((rt.unshuffled ?? cur.queue).filter((t) => !t.rec && !t.queued), cur.queue[cur.index]);
+    return;
   }
+
+  const on = mode !== 'off';
+  if (wasSmart && !on) rt.smartHooks?.end();
+  setState({ shuffle: on, smart: false });
+
   const cur = getListenState();
-  if (!cur.track || onWave()) return;
+  if (!cur.track) return;
   const current = cur.queue[cur.index];
   if (on) {
-    if (wasSmart) return;
-    rt.unshuffled = cur.queue.filter((t) => !t.queued);
-    setState({ queue: [current, ...shuffled(cur.queue.filter((_, i) => i !== cur.index))], index: 0 });
+    if (!wasShuffle) {
+      rt.unshuffled = cur.queue.filter((t) => !t.queued);
+      setState({ queue: [current, ...shuffled(cur.queue.filter((_, i) => i !== cur.index))], index: 0 });
+    }
+    const artistRef = artistRefFromListId(cur.listId);
+    if (artistRef) rt.artistShuffleExpand?.(artistRef, cur.listId!);
   } else {
     const base = rt.unshuffled ?? cur.queue;
     const own = cur.queue.filter((t) => !t.rec);
     let queue: readonly ListenTrack[];
-    if (current.rec || current.queued) {
-      // The current track is outside the list. Put the remaining list tracks after it in their original order.
-      const left = new Set(cur.queue.slice(cur.index + 1).filter((t) => !t.rec));
-      queue = [current, ...base.filter((t) => left.has(t)), ...[...left].filter((t) => !base.includes(t))];
+    if (current.rec || current.queued || !base.some((t) => t.ref === current.ref)) {
+      // Current track is outside the unshuffled base list (rec, manual queue, or deep artist discography cut).
+      const remaining = base.filter((t) => t.ref !== current.ref);
+      queue = [current, ...remaining];
     } else {
       queue = [...base.filter((t) => own.includes(t)), ...own.filter((t) => !base.includes(t))];
     }
     rt.unshuffled = null;
-    setState({ queue, index: Math.max(0, queue.indexOf(current)) });
+    setState({ queue, index: Math.max(0, queue.findIndex((t) => t.ref === current.ref)) });
   }
   rt.prefetchNext();
 }
 
-/** The shuffle button: off → shuffle → smart shuffle (only where the playing list can have one: a playlist or
- * «Любимое», and the setting on) → off. */
+/** The player's shuffle button: cycles the active list's mode (`off → on [→ smart] → off`) and persists it. */
 export function cycleShuffle() {
-  if (onWave()) return;
   const s = getListenState();
-  if (!s.shuffle) return setShuffle(true);
-  if (s.smart) return setShuffle(false);
-  if (s.track && rt.smartHooks?.canStart()) {
-    rt.smartChosen = true;
-    setModes({});
-    setState({ smart: true });
-    rt.smartHooks.begin((rt.unshuffled ?? s.queue).filter((t) => !t.rec && !t.queued), s.queue[s.index]);
-    return;
-  }
-  setShuffle(false);
+  const policy = listPolicy(s.listId, s.context);
+  if (!policy.allowShuffle) return;
+  const current: ShuffleMode = s.smart ? 'smart' : s.shuffle ? 'on' : 'off';
+  const next = nextShuffleMode(current, policy.allowSmart && !!rt.smartHooks?.canStart());
+  if (s.listId && policy.persistShuffle) saveListShuffle(s.listId, next);
+  applyActiveShuffle(next);
 }
 
-/** The shuffle button of a list's page (beside its ▶): the same round — off → shuffle → smart shuffle (`canSmart`:
- * the page is a playlist's or «Любимое») → off. It is the choice for what ▶ starts; a list of this page that plays
- * already takes it at once. */
-export function cyclePageShuffle(canSmart: boolean) {
+/** A list page's shuffle button (beside ▶): cycles that specific list's saved shuffle mode. If that list is the one
+ * playing right now, applies immediately; otherwise leaves the active player untouched. */
+export function cycleListShuffle(listId: string | null | undefined, context?: string) {
+  const policy = listPolicy(listId, context);
+  if (!policy.allowShuffle) return;
   const s = getListenState();
-  if (!s.shuffle) return setShuffle(true);
-  if (rt.smartChosen || !canSmart) return setShuffle(false);
-  if (s.track && !onWave() && rt.smartHooks?.canStart()) return cycleShuffle();
-  rt.smartChosen = true;
-  setModes({});
+  const playingThis = !!listId && s.listId === listId && !!s.track;
+  const current: ShuffleMode = playingThis
+    ? (s.smart ? 'smart' : s.shuffle ? 'on' : 'off')
+    : getListShuffle(listId, context);
+  const next = nextShuffleMode(current, policy.allowSmart);
+  if (listId && policy.persistShuffle) saveListShuffle(listId, next);
+  if (playingThis) applyActiveShuffle(next);
 }
 
 export function registerSmart(hooks: SmartHooks) {
   rt.smartHooks = hooks;
 }
 
-/** The smart shuffle chosen (the last choice of the button); `smart` of the state is whether the playing list has it. */
-export function useSmartChosen(): boolean {
-  return useSyncExternalStore(subscribeListening, () => rt.smartChosen);
+export function registerArtistShuffleExpand(fn: (artistRef: string, listId: string) => void) {
+  rt.artistShuffleExpand = fn;
+}
+
+/** Merge newly discovered tracks (e.g. full artist discography) into the shuffled upcoming queue without interrupting
+ * the current track or duplicating anything already played/queued. */
+export function mergeUpcomingShuffled(tracks: readonly ListenTrack[], expectedListId: string) {
+  const s = getListenState();
+  if (!s.track || !s.shuffle || s.listId !== expectedListId) return;
+  const seen = new Set(s.queue.map((t) => t.ref));
+  const fresh = tracks.filter((t) => !t.unavailable && !seen.has(t.ref) && playableNow(t, s.context));
+  if (!fresh.length) return;
+  const done = s.queue.slice(0, s.index + 1);
+  const upcoming = shuffled([...s.queue.slice(s.index + 1), ...fresh]);
+  setState({ queue: [...done, ...upcoming] });
+  if (s.phase === 'ended' && hasNext(getListenState())) {
+    because('artist-discography-merge');
+    rt.advance(true);
+  } else if (s.phase !== 'error') {
+    rt.prefetchNext();
+  }
 }
 
 /** The Hub did not answer or the session is over: the plain shuffle goes on. */
@@ -132,7 +164,7 @@ export function markOwn(ref: string) {
 
 export function cycleRepeat() {
   const r = getListenState().repeat;
-  setModes({ repeat: r === 'off' ? 'all' : r === 'all' ? 'one' : 'off' });
+  setRepeatMode(r === 'off' ? 'all' : r === 'all' ? 'one' : 'off');
   rt.prefetchNext();
 }
 

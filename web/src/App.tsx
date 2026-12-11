@@ -29,9 +29,10 @@ import { restoreListening, stopListening, watchManualQueue } from './lib/listen'
 import { watchPlaybackDevices } from './lib/playbackDevices';
 import { restoreWave } from './lib/wave';
 import { resetInPlaylists, setInPlaylistsAccount } from './lib/inPlaylists';
+import { resetPlaybackModes, setPlaybackModesAccount } from './lib/playbackModes';
 import { resetReleases } from './lib/releases';
 import { isLiked, resetStars, setStarsAccount, subscribeStars, toggleLike } from './lib/stars';
-import { refreshLoadedTags, resetTags } from './lib/tags';
+import { refreshLoadedTags, resetTags, setTagsAccount } from './lib/tags';
 import { resetPlayCounts } from './lib/stats';
 import { clearSelection } from './lib/selection';
 import { cancelDragAction } from './lib/dragAction';
@@ -289,6 +290,7 @@ export function App() {
         resetInPlaylists();
         resetReleases();
         resetTags();
+        resetPlaybackModes();
         resetPlayCounts();
         clearSelection();
         cancelDragAction();
@@ -302,6 +304,8 @@ export function App() {
       if (account != null) hydrateCoreSnapshots();
       setStarsAccount(account);
       setInPlaylistsAccount(account);
+      setTagsAccount(account);
+      setPlaybackModesAccount(account);
       setOfflineWaveAccount(account, clearDevice || switchedUser);
     }
     rememberMe(next);
@@ -349,6 +353,8 @@ export function App() {
       hydrateCoreSnapshots();
       setStarsAccount(initialKnown.id);
       setInPlaylistsAccount(initialKnown.id);
+      setTagsAccount(initialKnown.id);
+      setPlaybackModesAccount(initialKnown.id);
       setOfflineWaveAccount(initialKnown.id);
     }
   }, [initialKnown]);

@@ -1,7 +1,11 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api, apiSessionSignal } from '../api/client';
 import type { Schemas } from '../api/types';
+import { readLast, writeLast } from './lastStore';
+import { keep as keepChange, onChange as onOutboxChange, onDropped, onSettled, waiting, waits } from './outbox';
 import { invalidateSelections } from './queryClient';
+import { hubReachable } from './reach';
+import { toastError } from './ui';
 
 /** Tags of the library's tracks (hub `app/tags.py`): «Язык» and «Жанр» the Hub sets by itself, «Теги» are the
  * user's own. The whole of it — the tags and which song has which — is loaded once and kept here, so a list filters
@@ -42,17 +46,87 @@ interface State extends TagsData {
 }
 
 const emptyState = (): State => ({ groups: [], map: {}, loaded: false, byId: new Map() });
+let baseData: TagsData | null = null;
 let state: State = emptyState();
+let account: number | null = null;
+let epoch = 0;
 let loading: Promise<void> | null = null;
+const inFlight: { tracks: string[]; add: number[]; remove: number[] }[] = [];
 const subs = new Set<() => void>();
 const subscribe = (cb: () => void) => {
   subs.add(cb);
   return () => void subs.delete(cb);
 };
 
-export function setTagsData(data: TagsData) {
-  state = { groups: data.groups, map: data.map, loaded: true, byId: new Map(data.groups.flatMap((g) => g.tags.map((t) => [t.id, t] as const))) };
+function emit() {
   subs.forEach((f) => f());
+}
+
+/** Apply pending offline/in-flight tag assignments on top of the authoritative server snapshot. */
+export function applyPendingTags(base: TagsData, ops: readonly { tracks: readonly string[]; add: readonly number[]; remove: readonly number[] }[]): State {
+  if (!ops.length) {
+    return { groups: base.groups, map: base.map, loaded: true, byId: new Map(base.groups.flatMap((g) => g.tags.map((t) => [t.id, t] as const))) };
+  }
+  const map: Record<string, number[]> = { ...base.map };
+  const delta = new Map<number, number>();
+  for (const op of ops) {
+    if (!op.add.length && !op.remove.length) continue;
+    const rem = new Set(op.remove);
+    for (const trackId of op.tracks) {
+      const prev = map[trackId] ?? [];
+      const set = new Set(prev);
+      for (const id of rem) {
+        if (set.delete(id)) delta.set(id, (delta.get(id) ?? 0) - 1);
+      }
+      for (const id of op.add) {
+        if (!set.has(id)) {
+          set.add(id);
+          delta.set(id, (delta.get(id) ?? 0) + 1);
+        }
+      }
+      map[trackId] = [...set].sort((a, b) => a - b);
+    }
+  }
+  const groups = delta.size
+    ? base.groups.map((g) => ({
+        ...g,
+        tags: g.tags.map((t) => {
+          const d = delta.get(t.id);
+          return d ? { ...t, count: Math.max(0, t.count + d) } : t;
+        }),
+      }))
+    : base.groups;
+  return { groups, map, loaded: true, byId: new Map(groups.flatMap((g) => g.tags.map((t) => [t.id, t] as const))) };
+}
+
+function rebuild() {
+  if (!baseData) {
+    state = emptyState();
+    emit();
+    return;
+  }
+  const queued = waiting().filter((c): c is Extract<typeof c, { kind: 'tags' }> => c.kind === 'tags');
+  state = applyPendingTags(baseData, [...queued, ...inFlight]);
+  emit();
+}
+
+export function setTagsAccount(next: number | null) {
+  if (next === account) return;
+  account = next;
+  if (next == null) return;
+  const generation = epoch;
+  void readLast(`sticky:${next}:tags`).then((kept) => {
+    if (generation !== epoch || baseData !== null || !kept || typeof kept !== 'object' || !('groups' in kept)) return;
+    baseData = kept as TagsData;
+    rebuild();
+  });
+  void refreshTags();
+}
+
+export function setTagsData(data: TagsData) {
+  baseData = data;
+  if (account != null) void writeLast(`sticky:${account}:tags`, data);
+  rebuild();
   if (sources.loaded) void refreshSources(); // a tag put on or taken off by hand says where it comes from too
 }
 
@@ -68,12 +142,69 @@ function refreshTags(): Promise<void> {
 }
 
 export function resetTags() {
+  epoch++;
+  account = null;
+  baseData = null;
+  inFlight.length = 0;
   state = emptyState();
   loading = null;
   sources = { data: {}, loaded: false };
   sourcesLoading = null;
-  subs.forEach((f) => f());
+  emit();
 }
+
+/** Put own tags on tracks and take them off: applied immediately, and queued in `outbox` when the Hub is unreachable. */
+export async function assignTrackTags(tracks: readonly string[], add: readonly number[], remove: readonly number[]): Promise<{ ok: boolean; waits: boolean }> {
+  const trackList = [...tracks];
+  const addList = [...add];
+  const removeList = [...remove];
+  if (!trackList.length || (!addList.length && !removeList.length)) return { ok: true, waits: false };
+  const key = [...trackList].sort().join(',');
+  if (!hubReachable()) {
+    if (keepChange({ kind: 'tags', key, tracks: trackList, add: addList, remove: removeList })) {
+      rebuild();
+      return { ok: true, waits: true };
+    }
+    toastError('Не удалось сохранить изменения на устройстве');
+    return { ok: false, waits: false };
+  }
+  const op = { tracks: trackList, add: addList, remove: removeList };
+  inFlight.push(op);
+  rebuild();
+  try {
+    const data = await api.tagsAssign(op);
+    const idx = inFlight.indexOf(op);
+    if (idx !== -1) inFlight.splice(idx, 1);
+    setTagsData(data);
+    return { ok: true, waits: false };
+  } catch (e) {
+    const idx = inFlight.indexOf(op);
+    if (idx !== -1) inFlight.splice(idx, 1);
+    if (waits(e) && keepChange({ kind: 'tags', key, tracks: trackList, add: addList, remove: removeList })) {
+      rebuild();
+      return { ok: true, waits: true };
+    }
+    rebuild();
+    toastError(e);
+    return { ok: false, waits: false };
+  }
+}
+
+onOutboxChange(() => { if (baseData) rebuild(); });
+onSettled((c, result) => {
+  if (c.kind !== 'tags') return;
+  if (result && typeof result === 'object' && 'groups' in result) setTagsData(result as TagsData);
+  else void refreshTags();
+});
+onDropped((c) => {
+  if (c.kind !== 'tags') return;
+  rebuild();
+  void refreshTags();
+});
+
+export const tagEmojiKey = (emoji: string): string => emoji.replace(/\ufe0f|\ufe0e/g, '');
+export const tagLabel = (tag: Pick<Tag, 'name' | 'emoji'>): string => (tag.emoji ? `${tag.emoji} ${tag.name}` : tag.name);
+export const tagCompact = (tag: Pick<Tag, 'name' | 'emoji'>): string => tag.emoji || tag.name;
 
 export function refreshLoadedTags() {
   if (state.loaded) void refreshTags();

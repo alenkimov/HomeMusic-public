@@ -4,10 +4,11 @@ import { openTagsSheet, tagKey } from '../lib/tags';
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { fmtDuration } from '../lib/format';
 import { cycleRepeat, cycleShuffle, getListenState, hasNext, hasPrev, next, prev, setVolume, toggle, useListen } from '../lib/listen';
+import { listPolicy } from '../lib/playbackModes';
 import { isUpload } from '../lib/listenTrack';
 import { useSeek } from '../lib/seek';
 import { Link } from '../lib/router';
-import { openShare } from '../lib/shareTrack';
+import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { PlayLine } from './FileInfo';
 import { PlaybackDevicesButton } from './PlaybackDevices';
 import { ChoosePlaybackFile } from './FindFile';
@@ -35,6 +36,7 @@ export function DesktopPlayer() {
   const smart = useListen((s) => s.smart);
   const repeat = useListen((s) => s.repeat);
   const onWave = useListen((s) => s.context.startsWith('wave:'));
+  const allowShuffle = useListen((s) => listPolicy(s.listId, s.context).allowShuffle);
   const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
   const hasManual = useListen((s) => s.manualQueue.length > 0);
   const canPrev = useListen(hasPrev);
@@ -111,11 +113,11 @@ export function DesktopPlayer() {
             <IconButton
               icon={smart ? 'shuffleSmart' : 'shuffle'}
               size={18}
-              label={smart ? 'Умное перемешивание включено' : shuffle ? 'Перемешивание включено' : 'Перемешать'}
-              aria-pressed={shuffle}
-              disabled={!track || onWave}
+              label={!allowShuffle ? 'Перемешивание недоступно для этого списка' : smart ? 'Умное перемешивание включено' : shuffle ? 'Перемешивание включено' : 'Перемешать'}
+              aria-pressed={shuffle && allowShuffle}
+              disabled={!track || !allowShuffle}
               onClick={cycleShuffle}
-              className={cx('!h-9 !w-9', shuffle && !onWave ? '!text-accent' : 'text-muted')}
+              className={cx('!h-9 !w-9', shuffle && allowShuffle ? '!text-accent' : 'text-muted')}
             />
             <span className="relative inline-flex items-center justify-center">
               <IconButton icon="prev" filled size={20} label={canPrev ? 'Предыдущий трек' : 'Сначала'} disabled={!track} onClick={prev} className={cx('!h-9 !w-9 hover:text-fg', pending?.dir === 'prev' ? '!text-accent' : 'text-muted')} />
@@ -162,7 +164,16 @@ export function DesktopPlayer() {
           {/* the buttons stand close: a narrower place each, no gap between them */}
           <div className="flex items-center [&_button]:!w-8 [&>a]:!w-8">
           {track && !isUpload(track) && <TrackMenuButton track={menuTrack!} className="!h-9 !w-9" inPlayer />}
-          {track && !isUpload(track) && <IconButton icon="share" size={18} label="Поделиться" onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id })} className="!h-9 !w-9 text-muted hover:text-fg" />}
+          {track && !isUpload(track) && (
+            <IconButton
+              icon="share"
+              size={18}
+              label="Поделиться"
+              onPointerEnter={() => prefetchTrackLinks({ ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })}
+              onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })}
+              className="!h-9 !w-9 text-muted hover:text-fg"
+            />
+          )}
           {/* the tags of the track: its own mark here, not a line of ⋯ (a track the library has not got has none) */}
           {track && !isUpload(track) && (
             <IconButton

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import (
     DateTime,
@@ -88,3 +88,17 @@ class PlaybackQueueItem(Base):
     claim: Mapped[str | None] = mapped_column(String(64))
     claim_until: Mapped[datetime | None] = mapped_column(DateTime)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+ShuffleMode = Literal["off", "on", "smart"]
+
+
+class ListShuffleMode(Base):
+    """Saved per-list shuffle mode (playlist, liked, album, artist, selection) synced across a user's devices."""
+
+    __tablename__ = "list_shuffle_modes"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    list_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    mode: Mapped[ShuffleMode] = mapped_column(String(8))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

@@ -2,34 +2,53 @@ import type { ReactNode } from 'react';
 import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
 import { imageUrl } from '../lib/img';
-import { cyclePageShuffle, useListen } from '../lib/listen';
+import { cycleListShuffle, useListen } from '../lib/listen';
 import { playAll } from '../lib/playList';
-import { useSmartForPage, useSmartPossible } from '../lib/smartShuffle';
+import { listPolicy, useListShuffle } from '../lib/playbackModes';
 import { useSoftCover } from '../lib/softCover';
 import { Icon } from './Icon';
 import { Cover, IconButton, cx } from './ui';
 
-/** ▶ and the shuffle of a whole list, at the right of its name. The shuffle goes round as the player's — off, on,
- * and for a playlist or «Любимое» the smart one; ▶ starts the list as the button says. */
-export function PlayPair({ tracks, context }: { tracks: readonly TrackOut[]; context?: string }) {
-  const canSmart = useSmartPossible() && (context === 'playlist' || context === 'liked');
-  const smart = useSmartForPage() && canSmart;
-  const shuffleOn = useListen((s) => s.shuffle);
+/** ▶ and the per-list shuffle toggle at the right of a list's head. Shuffle is remembered per `listId` (playlists,
+ * «Любимое», albums, artists, selections); fixed-order feeds («Микс дня», «Открытия недели») show it disabled. */
+export function PlayPair({ tracks, context, listId, onPlay }: {
+  tracks: readonly TrackOut[];
+  context?: string;
+  listId?: string | null;
+  onPlay?: () => void;
+}) {
+  const policy = listPolicy(listId, context);
+  const savedMode = useListShuffle(listId, context);
+  const playingThis = useListen((s) => !!listId && s.listId === listId && !!s.track);
+  const activeMode = useListen((s) => (s.smart ? 'smart' : s.shuffle ? 'on' : 'off'));
+  const mode = !policy.allowShuffle ? 'off' : playingThis ? activeMode : savedMode;
+  const shuffleOn = mode !== 'off';
+  const smart = mode === 'smart';
+  const label = !policy.allowShuffle
+    ? 'Перемешивание недоступно — треки идут в подобранном порядке'
+    : !shuffleOn
+      ? 'Включить перемешивание'
+      : smart
+        ? 'Умное перемешивание включено — выключить'
+        : policy.allowSmart
+          ? 'Перемешивание включено — включить умное'
+          : 'Перемешивание включено — выключить';
   return (
     <div className="flex shrink-0 items-center gap-1">
       <IconButton
         icon={smart ? 'shuffleSmart' : 'shuffle'}
         size={26}
         aria-pressed={shuffleOn}
-        label={!shuffleOn ? 'Включить перемешивание' : smart ? 'Умное перемешивание включено — выключить' : canSmart ? 'Перемешивание включено — включить умное' : 'Перемешивание включено — выключить'}
-        onClick={() => cyclePageShuffle(canSmart)}
-        className={shuffleOn ? '!text-accent' : 'text-muted hover:text-fg'}
+        disabled={!policy.allowShuffle}
+        label={label}
+        onClick={() => cycleListShuffle(listId, context)}
+        className={!policy.allowShuffle ? 'text-muted' : shuffleOn ? '!text-accent' : 'text-muted hover:text-fg'}
       />
       <button
         type="button"
         aria-label="Слушать"
         title="Слушать"
-        onClick={() => playAll(tracks, { context })}
+        onClick={() => (onPlay ? onPlay() : playAll(tracks, { context, listId }))}
         className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition hover:scale-105 active:scale-95"
       >
         <Icon name="play" size={26} filled className="translate-x-0.5" />
@@ -40,11 +59,11 @@ export function PlayPair({ tracks, context }: { tracks: readonly TrackOut[]; con
 
 /** The head of a list: its picture in its own light (the cover, blurred, fading into the page; the accent's for a
  * list with no cover), then its name with ▶ and the shuffle of `tracks` at the right. */
-export function Hero({ cover, round, title, mark, sub, right, kicker, art, tracks, context, onCover }: { cover?: string | null; round?: boolean; title: string; /** after the name: the mark of «Наведение порядка» */ mark?: ReactNode; sub?: ReactNode; right?: ReactNode; kicker?: string; art?: ReactNode; tracks?: readonly TrackOut[]; context?: string; onCover?: () => void }) {
+export function Hero({ cover, round, title, mark, sub, right, kicker, art, tracks, context, listId, onPlay, onCover }: { cover?: string | null; round?: boolean; title: string; /** after the name: the mark of «Наведение порядка» */ mark?: ReactNode; sub?: ReactNode; right?: ReactNode; kicker?: string; art?: ReactNode; tracks?: readonly TrackOut[]; context?: string; listId?: string | null; onPlay?: () => void; onCover?: () => void }) {
   const desktop = useDesktop();
   // the cover as a soft light, blurred once into a tiny picture (`lib/softCover.ts`): no filter while drawn
   const soft = useSoftCover(cover ? imageUrl(cover) : null);
-  const play = tracks?.length ? <PlayPair tracks={tracks} context={context} /> : null;
+  const play = tracks?.length ? <PlayPair tracks={tracks} context={context} listId={listId} onPlay={onPlay} /> : null;
   const picture = (size: string) =>
     art ? (
       <div className={cx('aspect-square shrink-0 overflow-hidden rounded-md shadow-2xl', size)}>{art}</div>

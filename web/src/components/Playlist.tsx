@@ -91,7 +91,7 @@ export function PlaylistRow({ playlist, showOwner = true, lead, actions, sub, on
 }
 
 /** The head of a playlist's page: its kind, its name, who made it, the facts after them. */
-export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'playlist', right, art }: {
+export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'playlist', listId, right, art }: {
   playlist: PlaylistLook;
   /** a picture of the list's own making (the collage of «Для вас») */
   art?: ReactNode;
@@ -100,6 +100,7 @@ export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'play
   onCover?: () => void;
   tracks?: readonly TrackOut[];
   context?: string;
+  listId?: string | null;
   right?: ReactNode;
 }) {
   const shown = facts.filter((x) => x !== null && x !== undefined && x !== '');
@@ -124,6 +125,7 @@ export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'play
       }
       tracks={tracks}
       context={context}
+      listId={listId}
     />
   );
 }

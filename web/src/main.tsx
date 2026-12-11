@@ -9,6 +9,7 @@ import { queryClient } from './lib/queryClient';
 import '@fontsource-variable/inter';
 import './lib/noZoom';
 import './lib/smartShuffle';
+import './lib/artistShuffle';
 import './lib/netNotice';
 import { startUpdateWatcher } from './lib/update';
 import './index.css';

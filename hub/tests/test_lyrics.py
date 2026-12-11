@@ -427,9 +427,10 @@ async def test_tags_languages_genres_and_ones_own(env):
         await tags.sync(s)
     r = (await c.get("/api/tags")).json()
     by = {g["id"]: {t["name"]: t for t in g["tags"]} for g in r["groups"]}
-    assert set(by["lang"]) == {"японский", "английский"}
+    assert set(by["lang"]) == {"Японский", "Английский"}
+    assert by["lang"]["Японский"]["emoji"] == "🇯🇵" and by["lang"]["Английский"]["emoji"] == "🇬🇧"
     assert set(by["context"]) == {"Азиатская"} and by["genre"] == {} and by["own"] == {}
-    assert sorted((await by_songs(r["map"]))["nd1"]) == sorted([by["lang"]["японский"]["id"], by["lang"]["английский"]["id"], by["context"]["Азиатская"]["id"]])
+    assert sorted((await by_songs(r["map"]))["nd1"]) == sorted([by["lang"]["Японский"]["id"], by["lang"]["Английский"]["id"], by["context"]["Азиатская"]["id"]])
     assert "nd2" not in (await by_songs(r["map"]))
 
     # a tag of one's own, on several tracks at once; the same name again is the same tag
@@ -439,7 +440,7 @@ async def test_tags_languages_genres_and_ones_own(env):
     assert chill["id"] in (await by_songs(r["map"]))["nd1"] and (await by_songs(r["map"]))["nd2"] == [chill["id"]]
 
     # auto tags cannot be modified by hand; own tags can be removed and are strictly per-user
-    en = by["lang"]["английский"]["id"]
+    en = by["lang"]["Английский"]["id"]
     assert (await c.post("/api/tags/assign", json={"track_ids": await tids("nd1"), "remove": [en]})).status_code == 403
     assert (await c.post("/api/tags/assign", json={"track_ids": await tids("nd1"), "remove": [chill["id"]]})).status_code == 200
     r = (await c.get("/api/tags")).json()
@@ -454,13 +455,13 @@ async def test_tags_languages_genres_and_ones_own(env):
         other_own = next(g["tags"] for g in other_cat["groups"] if g["id"] == "own")
         assert other_own == []
 
-    # «no lyrics for this track» is «без слов», and the languages of the old text are gone
+    # «no lyrics for this track» is «Без слов», and the languages of the old text are gone
     await c.post("/api/lyrics/choose", json={"track_id": b, "source": None})
     await c.post("/api/lyrics/choose", json={"track_id": a, "source": None})
     r = (await c.get("/api/tags")).json()
     names = {t["id"]: t["name"] for g in r["groups"] for t in g["tags"]}
-    assert [names[i] for i in (await by_songs(r["map"]))["nd2"] if names[i] != "chill"] == ["без слов"]
-    assert sorted(names[i] for i in (await by_songs(r["map"]))["nd1"]) == ["Азиатская", "без слов"]
+    assert [names[i] for i in (await by_songs(r["map"]))["nd2"] if names[i] != "chill"] == ["Без слов"]
+    assert sorted(names[i] for i in (await by_songs(r["map"]))["nd1"]) == ["Азиатская", "Без слов"]
 
 
 async def test_no_words_by_source_and_lyrics_choice(env):
@@ -479,17 +480,17 @@ async def test_no_words_by_source_and_lyrics_choice(env):
         names = {t["id"]: t["name"] for g in r["groups"] for t in g["tags"]}
         return {song: sorted(names[i] for i in ids) for song, ids in (await by_songs(r["map"])).items()}
 
-    # «no lyrics» chosen in the lyrics sheet sets «без слов»
+    # «no lyrics» chosen in the lyrics sheet sets «Без слов»
     await c.post("/api/lyrics/choose", json={"track_id": a, "source": None})
-    assert (await state()) == {"nd1": ["без слов"]}
+    assert (await state()) == {"nd1": ["Без слов"]}
 
     # a source that calls the track an instrumental sets the tag by itself; a text found elsewhere outweighs it
     answers["lrclib"] = Found("lrclib", instrumental=True)
     await c.get("/api/lyrics", params={"nd_song_id": "nd2"})
-    assert (await state())["nd2"] == ["без слов"]
+    assert (await state())["nd2"] == ["Без слов"]
     answers["ovh"] = Found("ovh", plain="and you know that I love you\n" * 6)
     await c.post("/api/lyrics/reset", json={"track_id": b})
-    assert (await state())["nd2"] == ["английский"]
+    assert (await state())["nd2"] == ["Английский"]
 
 
 async def test_own_tags_are_renamed_merged_deleted_and_selections_follow(env):
@@ -785,9 +786,9 @@ async def test_instrumental_placeholder_tags_no_words_and_yields_to_real_text(en
     assert (r1["kind"], r1["source"]) == ("none", "instrumental")
     tag_resp = (await c.get("/api/tags")).json()
     names = {t["id"]: t["name"] for g in tag_resp["groups"] for t in g["tags"]}
-    assert [names[i] for i in tag_resp["map"].get(str(t1), [])] == ["без слов"]
+    assert [names[i] for i in tag_resp["map"].get(str(t1), [])] == ["Без слов"]
 
     answers["lrclib"] = Found("lrclib", plain="Real lyrics line one\nReal lyrics line two")
     r2 = (await c.get("/api/lyrics", params={"nd_song_id": "nd-inst-vs-real"})).json()
     assert (r2["kind"], r2["source"], r2["plain"]) == ("plain", "lrclib", "Real lyrics line one\nReal lyrics line two")
-    assert t2 not in {int(k) for k, v in (await c.get("/api/tags")).json()["map"].items() if any(names.get(i) == "без слов" for i in v)}
+    assert t2 not in {int(k) for k, v in (await c.get("/api/tags")).json()["map"].items() if any(names.get(i) == "Без слов" for i in v)}

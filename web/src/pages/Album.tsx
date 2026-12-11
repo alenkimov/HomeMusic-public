@@ -21,6 +21,7 @@ import { fmtLength, plural, tracksWord, yearOf } from '../lib/format';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { useSourceRequest } from '../lib/hooks';
 import { AlbumHero, catalogLook } from '../components/Album';
+import { albumListId } from '../lib/playbackModes';
 import { albumPath, artistPath, enc, navigate, useCanonicalPath } from '../lib/router';
 import { copyText } from '../lib/share';
 import { attempt, confirmDialog, toast } from '../lib/ui';
@@ -128,6 +129,7 @@ export function AlbumPage({ refId }: { refId: string }) {
   const allHere = tracks.length > 0 && missing.length === 0;
   const facts = [year, tracks.length ? tracksWord(tracks.length) : null, total ? fmtLength(total) : null].filter(Boolean);
   const artwork = { albumId: album.library_album_id, catalogRef: album.ref, title: album.title, artist: album.artist, src: album.cover_url, tracks };
+  const listId = albumListId(album.ref, album.release_id);
 
   return (
     <div>
@@ -136,6 +138,7 @@ export function AlbumPage({ refId }: { refId: string }) {
         back="/search"
         tracks={playableTracks}
         context="album"
+        listId={listId}
         // what is done with the release as a whole stands at the top, as on a playlist's page
         extra={
           <>
@@ -166,6 +169,7 @@ export function AlbumPage({ refId }: { refId: string }) {
         </button>}
         onCover={() => openAlbumArtwork(artwork)}
         tracks={playableTracks}
+        listId={listId}
       />
 
       {!allHere && owned.length > 0 && (

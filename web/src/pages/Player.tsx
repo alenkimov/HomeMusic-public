@@ -1,4 +1,4 @@
-import { openTagsSheet, tagKey, useTrackTags, type Tag } from '../lib/tags';
+import { openTagsSheet, tagKey, tagLabel, useTrackTags, type Tag } from '../lib/tags';
 import { PlayerLight } from '../components/PlayerLight';
 import { FileRow } from '../components/FileInfo';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -30,6 +30,7 @@ import { useSeek } from '../lib/seek';
 import { SeekLine } from '../components/SeekLine';
 import { listenTopPull } from '../lib/topPull';
 import { cycleRepeat, cycleShuffle, downloadRef, hasNext, hasPrev, next, prev, toggle, useListen } from '../lib/listen';
+import { listPolicy } from '../lib/playbackModes';
 import { isUpload, type ListenTrack, artistTo, creditedOf } from '../lib/listenTrack';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { Link, albumPath, enc, goBack } from '../lib/router';
@@ -116,6 +117,7 @@ export function PlayerPage() {
   const hasManual = useListen((s) => s.manualQueue.length > 0);
   const index = useListen((s) => s.index);
   const context = useListen((s) => s.context);
+  const allowShuffle = useListen((s) => listPolicy(s.listId, s.context).allowShuffle);
   const page = useListen((s) => s.page);
   const dl = useListen((s) => (s.track ? s.downloads.get(s.track.ref) : undefined));
   const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
@@ -292,11 +294,11 @@ export function PlayerPage() {
       <div className="flex items-center justify-between px-4 pt-3">
         <IconButton
           icon={smart ? 'shuffleSmart' : 'shuffle'}
-          label={smart ? 'Умное перемешивание включено' : shuffle ? 'Перемешивание включено' : 'Перемешать'}
-          aria-pressed={shuffle}
-          disabled={onWave}
+          label={!allowShuffle ? 'Перемешивание недоступно для этого списка' : smart ? 'Умное перемешивание включено' : shuffle ? 'Перемешивание включено' : 'Перемешать'}
+          aria-pressed={shuffle && allowShuffle}
+          disabled={!allowShuffle}
           onClick={cycleShuffle}
-          className={shuffle && !onWave ? '!text-accent' : 'text-muted'}
+          className={shuffle && allowShuffle ? '!text-accent' : 'text-muted'}
         />
         <span className="relative inline-flex items-center justify-center">
           <IconButton icon="prev" filled label={canPrev ? 'Предыдущий трек' : 'Сначала'} onClick={prev} size={30} className={cx('h-14 w-14', pending?.dir === 'prev' && '!text-accent')} />
@@ -338,7 +340,7 @@ export function PlayerPage() {
       <div className="flex items-center justify-between px-4 pt-2">
         {isUpload(track) ? <span /> : <TrackMenuButton track={menuTrackOf(track, info)} inPlayer />}
         <div className="flex items-center">
-          {!isUpload(track) && <IconButton icon="share" label="Поделиться" onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id })} className="text-muted" />}
+          {!isUpload(track) && <IconButton icon="share" label="Поделиться" onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })} className="text-muted" />}
           <PlaybackDevicesButton />
           <IconButton icon="queue" label={queueOpen ? 'Скрыть очередь' : 'Очередь'} aria-pressed={queueOpen} onClick={() => setQueueOpen((v) => !v)} className={queueOpen ? '!text-accent' : 'text-muted'} />
         </div>
@@ -370,7 +372,7 @@ function PlayerTags({ tags, tagsKey, title }: { tags: Tag[]; tagsKey: string | n
   if (!all.length) return null;
   const shown = all.slice(0, GENRES_SHOWN);
   const chips = shown.map((t) => (
-    <span key={t.id} className={cx('rounded-full px-3 py-1 text-[13px]', t.group === 'own' ? 'bg-accent/15 text-accent' : 'bg-fg/10')}>{t.name}</span>
+    <span key={t.id} className={cx('rounded-full px-3 py-1 text-[13px]', t.group === 'own' ? 'bg-accent/15 text-accent' : 'bg-fg/10')}>{tagLabel(t)}</span>
   ));
   if (all.length > shown.length) chips.push(<span key="more" className="px-1 py-1 text-[13px] text-muted">ещё {all.length - shown.length}</span>);
   const body = <><Icon name="tag" size={18} className="mt-1 shrink-0 text-muted" /><span className="flex min-w-0 flex-wrap gap-1.5">{chips}</span></>;
@@ -568,10 +570,11 @@ function QueueModes({ onWave }: { onWave: boolean }) {
   const shuffle = useListen((s) => s.shuffle);
   const smart = useListen((s) => s.smart);
   const repeat = useListen((s) => s.repeat);
+  const allowShuffle = useListen((s) => listPolicy(s.listId, s.context).allowShuffle);
   const btn = 'flex flex-1 flex-col items-center gap-1 rounded-xl bg-fg/5 py-2 text-xs font-medium transition active:scale-95 disabled:opacity-40';
   return (
     <div className="flex gap-2">
-      <button type="button" onClick={cycleShuffle} disabled={onWave} aria-pressed={shuffle} className={cx(btn, shuffle && !onWave ? 'text-accent' : 'text-muted')}>
+      <button type="button" onClick={cycleShuffle} disabled={!allowShuffle} aria-pressed={shuffle && allowShuffle} className={cx(btn, shuffle && allowShuffle ? 'text-accent' : 'text-muted')}>
         <Icon name={smart ? 'shuffleSmart' : 'shuffle'} size={20} />
         {smart ? 'Умное перемешивание' : 'Вперемешку'}
       </button>

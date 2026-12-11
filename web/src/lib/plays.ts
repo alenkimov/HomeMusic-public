@@ -80,6 +80,8 @@ export function routeContext(): string {
   const path = window.location.hash.replace(/^#/, '').split('?')[0];
   const mix = /^\/mix\/(\d+)/.exec(path);
   if (mix) return `mix:${mix[1]}`;
+  if (path === '/mix') return 'mix';
+  if (path.startsWith('/discoveries')) return 'discoveries';
   if (path.startsWith('/album/') || path.startsWith('/library/') || path.startsWith('/lib/album/')) return 'album';
   if (path.startsWith('/artist/') || path.startsWith('/lib/artist/')) return 'artist';
   if (path.startsWith('/search')) return 'search';
@@ -87,6 +89,25 @@ export function routeContext(): string {
   if (path.startsWith('/liked')) return 'liked';
   if (path.startsWith('/player')) return 'queue';
   return 'other';
+}
+
+/** Canonical list identity derived from a route path (fallback when a caller doesn't pass `listId` explicitly). */
+export function routeListId(rawPath?: string): string | null {
+  const path = (rawPath ?? window.location.hash.replace(/^#/, '')).split('?')[0];
+  const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+  let m: RegExpExecArray | null;
+  if ((m = /^\/playlist\/([^/]+)/.exec(path))) return `playlist:${dec(m[1])}`;
+  if ((m = /^\/liked\/artist\/(\d+)/.exec(path))) return `liked:artist:${m[1]}`;
+  if (path === '/liked') return 'liked';
+  if ((m = /^\/album\/([^/]+)/.exec(path))) return `album:${dec(m[1])}`;
+  if ((m = /^\/lib\/album\/([^/]+)/.exec(path))) return `nd-album:${dec(m[1])}`;
+  if ((m = /^\/artist\/([^/]+)/.exec(path))) return `artist:${dec(m[1])}`;
+  if ((m = /^\/lib\/artist\/([^/]+)/.exec(path))) return `nd-artist:${dec(m[1])}`;
+  if ((m = /^\/selection\/([^/]+)/.exec(path))) return m[1] === 'library' ? null : `selection:${dec(m[1])}`;
+  if (path === '/mix' || /^\/mix\/\d+/.test(path)) return 'for-you:mix';
+  if (path === '/discoveries') return 'for-you:weekly';
+  if ((m = /^\/auto\/([^/]+)/.exec(path))) return `for-you:${dec(m[1])}`;
+  return null;
 }
 
 /** One launched list: every event of its tracks carries the same `launch_id`; `origin` — where it

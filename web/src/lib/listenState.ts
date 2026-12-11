@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { listenStreamUrl } from '../api/client';
-import type { LaunchOrigin, ListenOut } from '../api/types';
+import type { LaunchOrigin, ListenOut, ShuffleMode } from '../api/types';
 import { audioBlobId } from './audioBlobs';
 import { ANY_FORMAT } from './formats';
 import { dropHeard, heardAudioUrl, heardInfo, heardPlays, heardRef, noteHeard, openHeard } from './heard';
@@ -26,6 +26,8 @@ export interface ListenState {
   index: number;
   /** where the list was started from (`routeContext()`, `wave:<id>`) */
   context: string;
+  /** canonical id of the playing list (`playlist:12`, `liked`, `album:42`, `artist:7`…), or null for ephemeral lists */
+  listId: string | null;
   /** the page the list was started on (`/playlist/<id>`): the player says what it plays and links there */
   page: string;
   phase: ListenPhase;
@@ -49,7 +51,15 @@ export interface ListenState {
 
 export type ManualClaim = { key: string; server?: { id: number; token: string }; started: boolean };
 
-export type ListStart = { context: string; page: string; launch: Launch; order: readonly ListenTrack[] | null; startSmart?: () => void };
+export type ListStart = {
+  context: string;
+  listId: string | null;
+  page: string;
+  launch: Launch;
+  order: readonly ListenTrack[] | null;
+  shuffleMode: ShuffleMode;
+  startSmart?: () => void;
+};
 
 export type StartOptions = {
   auto?: boolean; position?: number | (() => number); autoplay?: boolean; immediate?: boolean;
@@ -58,9 +68,9 @@ export type StartOptions = {
 
 /** The smart shuffle's own calls (`lib/smartShuffle.ts` registers them). */
 export interface SmartHooks {
-  /** Capture the screen now, switching smart sessions only when the new list plays. */
-  prepareList(context: string): () => void;
-  /** the playing list can have a smart shuffle (and the setting is on) */
+  /** Capture the list identity, switching smart sessions only when the new list plays. */
+  prepareList(context: string, listId: string | null): () => void;
+  /** the playing list can have a smart shuffle */
   canStart(): boolean;
   /** asks the Hub for the order and the recommendations of `list` (its own order) with `current` playing */
   begin(list: readonly ListenTrack[], current: ListenTrack): void;
@@ -75,6 +85,7 @@ export interface PlaybackSnapshot {
   queue: ListenTrack[];
   index: number;
   context: string;
+  listId?: string | null;
   page: string;
   position: number;
   autoplay: boolean;
@@ -103,13 +114,12 @@ const savedVolume = (() => {
 })();
 
 export const MODES_KEY = 'hm-listen-modes';
-const savedModes = ((): { shuffle: boolean; smart: boolean; repeat: RepeatMode } => {
+const savedRepeat = ((): RepeatMode => {
   try {
-    const m = JSON.parse(localStorage.getItem(MODES_KEY) ?? 'null') as { shuffle?: unknown; smart?: unknown; repeat?: unknown } | null;
-    return { shuffle: m?.shuffle === true, smart: m?.shuffle === true && m?.smart === true,
-      repeat: m?.repeat === 'all' || m?.repeat === 'one' ? m.repeat : 'off' };
+    const m = JSON.parse(localStorage.getItem(MODES_KEY) ?? 'null') as { repeat?: unknown } | null;
+    return m?.repeat === 'all' || m?.repeat === 'one' ? m.repeat : 'off';
   } catch {
-    return { shuffle: false, smart: false, repeat: 'off' };
+    return 'off';
   }
 })();
 
@@ -128,6 +138,7 @@ let state: ListenState = {
   manualQueue: [],
   index: 0,
   context: 'other',
+  listId: null,
   page: '',
   phase: 'paused',
   local: false,
@@ -137,9 +148,9 @@ let state: ListenState = {
   duration: 0,
   volume: savedVolume,
   downloads: new Map(),
-  shuffle: savedModes.shuffle,
+  shuffle: false,
   smart: false,
-  repeat: savedModes.repeat,
+  repeat: savedRepeat,
 };
 
 export type LocalAudioSource = {
@@ -159,11 +170,12 @@ export const rt = {
   seekRevision: 0,
   resolving: null as { controller: AbortController; pending: boolean; retryMedia: boolean } | null,
   pendingPlayback: null as { deck: HTMLAudioElement; controller: AbortController; claim?: ManualClaim; queue: readonly ListenTrack[]; index: number } | null,
-  smartChosen: savedModes.smart,
   smartHooks: null as SmartHooks | null,
+  artistShuffleExpand: null as ((artistRef: string, listId: string) => void) | null,
   unshuffled: null as readonly ListenTrack[] | null,
   listPage: '',
   listContext: 'other',
+  listId: null as string | null,
   listLaunch: newLaunch('other') as Launch,
   listRevision: 0,
   sessionAccount: null as number | null,
@@ -348,13 +360,12 @@ export function shuffled<T>(list: readonly T[]): T[] {
   return out;
 }
 
-export function setModes(patch: Partial<Pick<ListenState, 'shuffle' | 'repeat'>>) {
-  setState(patch);
-  if (!state.shuffle) rt.smartChosen = false;
+export function setRepeatMode(repeat: RepeatMode) {
+  setState({ repeat });
   try {
-    localStorage.setItem(MODES_KEY, JSON.stringify({ shuffle: state.shuffle, smart: rt.smartChosen, repeat: state.repeat }));
+    localStorage.setItem(MODES_KEY, JSON.stringify({ repeat }));
   } catch {
-    /* the modes are just not remembered */
+    /* repeat is just not remembered */
   }
 }
 

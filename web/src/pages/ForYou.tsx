@@ -18,6 +18,7 @@ import { navigate } from '../lib/router';
 import { tastePath } from '../lib/taste';
 import { useSession } from '../lib/session';
 import { AUTO_PLAYLISTS } from '../lib/stats';
+import { forYouListId } from '../lib/playbackModes';
 import { tagKey, type TagFilter } from '../lib/tags';
 import { attempt, toast } from '../lib/ui';
 import { SongList, inOrder, useShown } from './MediaLibrary';
@@ -162,6 +163,8 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
       </BarWindow>
     ) : undefined;
 
+  const listId = forYouListId(kind);
+
   return (
     <div>
       <ListBar
@@ -169,6 +172,7 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
         back="/library"
         tracks={playing}
         context={d.context}
+        listId={listId}
         search={tracks.length ? search : undefined}
         tags={tracks.length ? { songIds, filter, onChange: setFilter, count: list.length } : undefined}
         extra={extra}
@@ -181,6 +185,7 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
           facts={[tracks.length ? tracksWord(tracks.length) : null, length ? fmtLength(length) : null, d.weekly?.week ? weekTitle(d.weekly.week) : null, d.note]}
           tracks={playing}
           context={d.context}
+          listId={listId}
         />
       )}
       {tracks.length ? (

@@ -32,6 +32,7 @@ from app.api import (
     mixes,
     outbound,
     playback_devices,
+    playback_modes,
     playback_queue,
     playlists,
     plays,
@@ -53,7 +54,7 @@ from app.api import (
 
 ROUTERS: tuple[APIRouter, ...] = (
     auth.router, search.router, catalog.router, downloads.router, listen.router, library.router, library_tracks.router, library_covers.router, library_files.router, history.router, stars.router, medialib.router,
-    file_picker.router, uploads.router, playlists.router, plays.router, playback_queue.router, playback_devices.router,
+    file_picker.router, uploads.router, playlists.router, plays.router, playback_queue.router, playback_modes.router, playback_devices.router,
     mixes.router, wave.router, smart_shuffle.router, imports.router, events.router, system.router, admin.router,
     artists.router, insights.router, telegram.router, lyrics.router, links.router, tags.router, stats.router,
     releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router, subsonic.router,

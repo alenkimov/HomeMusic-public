@@ -166,7 +166,7 @@ async def chat_photo(chat: int, user: User = Depends(current_user), s: AsyncSess
     row = await _allowed_group(s, bot, chat, telegram_id)
     if not row.photo:
         raise HTTPException(404, "У чата нет картинки")
-    return Response(row.photo, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    return Response(row.photo, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.delete("", response_model=TelegramOut)

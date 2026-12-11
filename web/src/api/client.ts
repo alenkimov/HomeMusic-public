@@ -28,7 +28,7 @@ import type {
   AlbumEditTarget,
   AlbumMergeIn,
   AlbumOut,
-  ArtistPageOut,
+  ArtistPageOut, ArtistTracksOut,
   Candidate,
   ClearOut,
   DislikeIn,
@@ -92,7 +92,7 @@ import type {
   EmailCodeOut,
   EmailRegisterIn,
   RetryIn,
-  SearchHistoryOut,
+  SearchHistoryOut, ShuffleMode,
   SearchRecentIn,
   SourceStatus,
   SearchTracksOut,
@@ -196,12 +196,12 @@ export const api = {
     request<Answer<'/api/playback/queue', 'post'>>('POST', '/api/playback/queue', { json: { tracks, expected_user_id, request_id, finished }, signal }),
   removeManualQueue: (ids: number[], source_keys: string[], expected_user_id: number, signal?: AbortSignal) =>
     request<Answer<'/api/playback/queue/remove', 'post'>>('POST', '/api/playback/queue/remove', { json: { ids, source_keys, expected_user_id }, signal }),
-  moveManualQueue: (id: number, before_id: number | null) =>
-    request<OkOut>('POST', `/api/playback/queue/${id}/move`, { json: { before_id } }),
-  claimManual: (id: number, token: string, signal?: AbortSignal) =>
-    request<OkOut>('POST', `/api/playback/queue/${id}/claim`, { json: { token }, signal }),
+  moveManualQueue: (id: number, before_id: number | null) => request<OkOut>('POST', `/api/playback/queue/${id}/move`, { json: { before_id } }),
+  claimManual: (id: number, token: string, signal?: AbortSignal) => request<OkOut>('POST', `/api/playback/queue/${id}/claim`, { json: { token }, signal }),
   releaseManual: (id: number, token: string) => request<OkOut>('POST', `/api/playback/queue/${id}/release`, { json: { token } }),
   confirmManual: (id: number, token: string) => request<OkOut>('POST', `/api/playback/queue/${id}/played`, { json: { token } }),
+  shuffleModes: (signal?: AbortSignal) => request<Record<string, ShuffleMode>>('GET', '/api/playback/shuffle-modes', { signal }),
+  setShuffleMode: (list_key: string, mode: ShuffleMode, signal?: AbortSignal) => request<{ list_key: string; mode: ShuffleMode }>('PUT', '/api/playback/shuffle-modes', { json: { list_key, mode }, signal }),
   // auth
   login: (body: LoginIn) => request<MeOut>('POST', '/api/auth/login', { json: body }),
   logout: () => request<OkOut>('POST', '/api/auth/logout'),
@@ -548,11 +548,8 @@ export const api = {
   artistNamed: (name: string, signal?: AbortSignal) => request<Answer<'/api/catalog/artist-named', 'get'>>('GET', `/api/catalog/artist-named?name=${enc(name)}`, { signal }),
   /** Every release of an artist with its tracks (the first asking of a long one takes seconds). */
   discography: (ref: string, signal: AbortSignal, onSources: (sources: SourceStatus[]) => void) =>
-    progressRequest<DiscographyOut>(`/api/catalog/artist/${enc(ref)}/discography`, signal, {
-      onSources,
-      unavailable: 'Дискография недоступна',
-      interrupted: 'Загрузка дискографии прервалась',
-    }),
+    progressRequest<DiscographyOut>(`/api/catalog/artist/${enc(ref)}/discography`, signal, { onSources, unavailable: 'Дискография недоступна', interrupted: 'Загрузка дискографии прервалась' }),
+  artistTracks: (ref: string, signal?: AbortSignal) => request<ArtistTracksOut>('GET', `/api/catalog/artist/${enc(ref)}/tracks`, { signal }),
   catalogArtistPhoto: (ref: string, signal?: AbortSignal) =>
     cachedGet<{ url: string | null; name: string | null }>(`/api/catalog/artist/${enc(ref)}/photo`, signal),
   /** How a track's file came to the library: the journal of its download. */
@@ -693,9 +690,9 @@ export const api = {
   // tags of tracks (lib/tags.ts)
   tags: () => request<TagsData>('GET', '/api/tags'),
   tagGenreSources: () => request<GenreSourcesData>('GET', '/api/tags/genre-sources'),
-  tagCreate: (name: string) => request<Tag>('POST', '/api/tags', { json: { name } }),
+  tagCreate: (name: string, emoji?: string | null) => request<Tag>('POST', '/api/tags', { json: emoji ? { name, emoji } : { name } }),
   tagsAssign: (body: { tracks: string[]; add: number[]; remove: number[] }) => request<TagsData>('POST', '/api/tags/assign', { json: { track_ids: body.tracks.map(Number), add: body.add, remove: body.remove } }),
-  tagRename: (id: number, name: string) => request<TagsData>('PUT', `/api/tags/${id}`, { json: { name } }),
+  tagRename: (id: number, name: string, emoji?: string | null) => request<TagsData>('PUT', `/api/tags/${id}`, { json: emoji === undefined ? { name } : { name, emoji } }),
   tagMerge: (id: number, into: number) => request<TagsData>('POST', `/api/tags/${id}/merge`, { json: { into } }),
   tagDelete: (id: number) => request<TagsData>('DELETE', `/api/tags/${id}`),
   tagSelections: (signal?: AbortSignal) => request<TagSelection[]>('GET', '/api/tags/selections/all', { signal }),
@@ -735,9 +732,9 @@ export const api = {
   },
   statsForget: () => request<OkOut>('DELETE', '/api/stats/import'),
   // a track on music services («Поделиться ссылкой»)
-  links: (q: { nd_song_id?: string | null; ref?: string | null }) =>
+  links: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
     request<Answer<'/api/links', 'get'>>(
-      'GET', withQuery('/api/links', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined })),
+      'GET', withQuery('/api/links', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), { signal }),
   /** a «HomeMusic» link opened here: the library's track, the catalog's, or the words to search by */
   openLink: (q: { dz?: string | null; isrc?: string | null; sp?: string | null; a?: string | null; t?: string | null; url?: string | null }, signal?: AbortSignal) =>
     request<Answer<'/api/links/open', 'get'>>(

@@ -9,6 +9,7 @@ Auto groups («Язык», «Жанр», «Контекст», «Настрое�
 from __future__ import annotations
 
 import json
+import unicodedata
 from typing import Any
 
 from sqlalchemy import delete, func, select, tuple_, update
@@ -29,9 +30,18 @@ TAXONOMY_GROUPS = ("genre", "context", "mood")
 TRUSTED_GENRE_SOURCES = frozenset({
     "spotify", "deezer", "applemusic", "yandex", "hitmoz", "lastfm", "embedder",
 })
-LANG_NAMES = {"ja": "японский", "en": "английский", "ru": "русский", "uk": "украинский", "ko": "корейский",
-              "zh": "китайский"}
-NO_WORDS = ("instrumental", "без слов")
+LANG_NAMES = {"ja": "Японский", "en": "Английский", "ru": "Русский", "uk": "Украинский", "ko": "Корейский",
+              "zh": "Китайский"}
+LANG_EMOJIS = {
+    "ja": "🇯🇵", "en": "🇬🇧", "ru": "🇷🇺", "uk": "🇺🇦", "ko": "🇰🇷", "zh": "🇨🇳",
+    "de": "🇩🇪", "fr": "🇫🇷", "es": "🇪🇸", "it": "🇮🇹", "pt": "🇵🇹", "pl": "🇵🇱",
+    "tr": "🇹🇷", "be": "🇧🇾", "kk": "🇰🇿", "ar": "🇸🇦", "sv": "🇸🇪", "fi": "🇫🇮",
+    "no": "🇳🇴", "nl": "🇳🇱", "cs": "🇨🇿", "el": "🇬🇷", "hi": "🇮🇳", "ro": "🇷🇴",
+    "hu": "🇭🇺",
+}
+NO_WORDS = ("instrumental", "Без слов")
+_UNSET = object()
+_EMOJI_MODS = frozenset(("\ufe0e", "\ufe0f"))
 CHUNK = 400
 RELEASE_GENRE_SOURCES = {"am": "applemusic", "dz": "deezer", "ym": "yandex", "hm": "hitmoz"}
 
@@ -115,16 +125,88 @@ def genre_evidence(sources: dict[str, list[str]] | None) -> dict[str, list[str]]
     return evidence
 
 
+def emoji_key(emoji: str) -> str:
+    """Canonical key for per-user emoji uniqueness: ignores text/emoji variation selectors (🏖 == 🏖️)."""
+    return emoji.replace("\ufe0f", "").replace("\ufe0e", "")
+
+
+def _is_emoji_base(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        0x1F000 <= cp <= 0x1FAFF
+        or 0x2600 <= cp <= 0x27BF
+        or 0x2300 <= cp <= 0x23FF
+        or cp in (0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139, 0x2B50, 0x2B55, 0x3030, 0x303D, 0x3297, 0x3299)
+        or unicodedata.category(ch) == "So"
+    )
+
+
+def _valid_emoji_part(part: str) -> bool:
+    if not part:
+        return False
+    stripped = [
+        ch for ch in part
+        if ch not in _EMOJI_MODS and not (0x1F3FB <= ord(ch) <= 0x1F3FF) and not (0xE0020 <= ord(ch) <= 0xE007F)
+    ]
+    if len(stripped) == 2:
+        a, b = stripped
+        if 0x1F1E6 <= ord(a) <= 0x1F1FF and 0x1F1E6 <= ord(b) <= 0x1F1FF:
+            return True
+        if a in "0123456789#*" and b == "\u20e3":
+            return True
+        return False
+    return len(stripped) == 1 and _is_emoji_base(stripped[0])
+
+
+def normalize_emoji(raw: str | None) -> str | None:
+    """Validate and clean an optional single emoji for a user's own tag; blank returns None."""
+    if raw is None:
+        return None
+    cleaned = raw.replace("\u200b", "").replace("\ufeff", "").strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 16 or any(ch.isspace() for ch in cleaned):
+        raise ValueError("Выберите один смайлик")
+    parts = cleaned.split("\u200d")
+    if not parts or any(not _valid_emoji_part(p) for p in parts):
+        raise ValueError("Выберите один смайлик")
+    return cleaned
+
+
+async def _with_emoji(s: AsyncSession, user_id: int, emoji: str, but: int | None = None) -> Tag | None:
+    """Another own tag of this user already using the same emoji (ignoring variation selectors)."""
+    want = emoji_key(emoji)
+    q = select(Tag).where(Tag.group == "own", Tag.user_id == user_id, Tag.emoji.is_not(None))
+    for tag in (await s.execute(q.order_by(Tag.id))).scalars():
+        if tag.id != but and tag.emoji and emoji_key(tag.emoji) == want:
+            return tag
+    return None
+
+
 async def get_or_create(s: AsyncSession, group: str, name: str, *, code: str | None = None,
-                        user_id: int | None = None) -> Tag:
+                        user_id: int | None = None, emoji: str | None = None) -> Tag:
     name = " ".join(name.split())[:64]
+    want_emoji = (
+        LANG_EMOJIS.get(code or "") if user_id is None and group == "lang" and emoji is None
+        else normalize_emoji(emoji) if user_id is not None
+        else emoji
+    )
     tag = await _named(s, group, name, user_id)
+    if user_id is not None and want_emoji is not None:
+        other = await _with_emoji(s, user_id, want_emoji, but=tag.id if tag else None)
+        if other is not None:
+            raise ValueError(f"Смайлик {want_emoji} уже используется у тега «{other.name}»")
     if tag is None:
-        tag = Tag(group=group, name=name, code=code, user_id=user_id)
+        tag = Tag(group=group, name=name, code=code, emoji=want_emoji, user_id=user_id)
         s.add(tag)
         await s.flush()
-    elif user_id is None and tag.name != name:
-        tag.name = name
+    elif user_id is None:
+        if tag.name != name:
+            tag.name = name
+        if want_emoji is not None and tag.emoji != want_emoji:
+            tag.emoji = want_emoji
+    elif want_emoji is not None and tag.emoji != want_emoji:
+        tag.emoji = want_emoji
     return tag
 
 
@@ -234,7 +316,8 @@ async def catalog(s: AsyncSession, user_id: int) -> dict[str, Any]:
     for gid, title in GROUPS.items():
         mine = sorted((t for t in tags if t.group == gid), key=lambda t: (-counts.get(t.id, 0), t.name.lower()))
         groups.append({"id": gid, "title": title,
-                       "tags": [{"id": t.id, "group": gid, "name": t.name, "code": t.code, "count": counts.get(t.id, 0)}
+                       "tags": [{"id": t.id, "group": gid, "name": t.name, "code": t.code, "emoji": t.emoji,
+                                 "count": counts.get(t.id, 0)}
                                 for t in mine if gid == "own" or counts.get(t.id, 0)]})
     return {"groups": groups}
 
@@ -247,7 +330,7 @@ async def version(s: AsyncSession, user_id: int) -> str:
            FROM track_tags tt JOIN tags g ON g.id = tt.tag_id
            WHERE g.user_id IS NULL OR g.user_id = :u"""), {"u": user_id})).one()
     names = (await s.execute(sql(
-        """SELECT count(*), coalesce(sum(hashtext(id || ':' || "group" || ':' || name || ':' || coalesce(code, ''))), 0)
+        """SELECT count(*), coalesce(sum(hashtext(id || ':' || "group" || ':' || name || ':' || coalesce(code, '') || ':' || coalesce(emoji, ''))), 0)
            FROM tags WHERE user_id IS NULL OR user_id = :u"""), {"u": user_id})).one()
     return "-".join(str(x) for x in (*row, *names))
 
@@ -390,11 +473,21 @@ async def own_tag(s: AsyncSession, user_id: int, tag_id: int) -> Tag:
     return tag
 
 
-async def rename(s: AsyncSession, user_id: int, tag_id: int, name: str) -> Tag:
+async def rename(s: AsyncSession, user_id: int, tag_id: int, name: str, *,
+                 emoji: str | object | None = _UNSET) -> Tag:
     tag = await own_tag(s, user_id, tag_id)
     name = " ".join(name.split())[:64]
+    if not name:
+        raise ValueError("Введите название тега")
     if await _named(s, "own", name, user_id, but=tag.id) is not None:
         raise ValueError("Тег с таким названием уже есть — их можно слить")
+    if emoji is not _UNSET:
+        clean = normalize_emoji(emoji if isinstance(emoji, str) else None)
+        if clean is not None:
+            other = await _with_emoji(s, user_id, clean, but=tag.id)
+            if other is not None:
+                raise ValueError(f"Смайлик {clean} уже используется у тега «{other.name}»")
+        tag.emoji = clean
     tag.name = name
     return tag
 
@@ -420,7 +513,11 @@ async def merge(s: AsyncSession, user_id: int, tag_id: int, into_id: int) -> Tag
     await assign_tracks(s, user_id, track_ids, [into.id])
     await _refilter(s, user_id, tag.id, into.id)
     await s.execute(delete(TrackTag).where(TrackTag.tag_id == tag.id))
+    carry_emoji = tag.emoji if into.emoji is None else None
     await s.delete(tag)
+    if carry_emoji is not None:
+        await s.flush()
+        into.emoji = carry_emoji
     return into
 
 

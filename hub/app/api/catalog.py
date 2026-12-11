@@ -22,6 +22,7 @@ from app.api.schemas.library import AlbumEditionIn, AlbumEditionOut, AlbumEditio
 from app.auth import current_user
 from app.catalog import (
     artist_page,
+    artist_tracks,
     banners,
     corrections,
     discography_pages,
@@ -41,7 +42,7 @@ from app.catalog.models import (
     numeric_id,
     split_ref,
 )
-from app.catalog.schemas import AlbumOut, ArtistPageOut, DiscographyOut, ServiceLinkOut
+from app.catalog.schemas import AlbumOut, ArtistPageOut, ArtistTracksOut, DiscographyOut, ServiceLinkOut
 from app.db import get_session, session_scope
 from app.errors import EXTERNAL_ERRORS, http_error
 from app.library import artists, looks, tagger
@@ -283,6 +284,13 @@ async def discography(ref: str, request: Request, user: User = Depends(current_u
             return await discography_pages.discography_page(session, ref, user.id, SourceProgress(emit))
 
     return progress_stream(run, "Не удалось получить дискографию")
+
+
+@router.get("/artist/{ref}/tracks", response_model=ArtistTracksOut)
+async def artist_all_tracks(ref: str, user: User = Depends(current_user),
+                            s: AsyncSession = Depends(get_session, scope="function")) -> ArtistTracksOut:
+    """Every playable deduplicated track across an artist's albums, singles, and EPs (no compilations)."""
+    return await artist_tracks.artist_tracks(s, ref, user.id)
 
 
 @router.get("/album/{ref}", response_model=AlbumOut)

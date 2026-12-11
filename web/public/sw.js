@@ -26,7 +26,8 @@ const isCoverPath = (p) =>
   || /\/cover(\/|$)/.test(p)
   || /^\/api\/library\/covers\/\d+\/image$/.test(p)
   || /^\/api\/artists\/\d+\/(photo|banner)$/.test(p)
-  || /^\/api\/catalog\/artist\/[^/]+\/(photo|banner)$/.test(p);
+  || /^\/api\/catalog\/artist\/[^/]+\/(photo|banner)$/.test(p)
+  || /^\/api\/telegram\/chats\/[^/]+\/photo$/.test(p);
 /* What a page reads to draw the library: kept as last answered, for when there is no network. */
 const KEPT = ['/api/auth/me', '/api/playlists', '/api/nd/', '/api/for-you', '/api/tags', '/api/starred', '/api/stats/counts',
   '/api/lyrics', '/api/mixes/today', '/api/plays/history', '/api/library/version-labels'];

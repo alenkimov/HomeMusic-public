@@ -1,5 +1,5 @@
 import { ApiError, api, errorMessage, isAbort } from '../api/client';
-import type { LaunchOrigin } from '../api/types';
+import type { LaunchOrigin, ShuffleMode } from '../api/types';
 import { pinAudioBlob } from './audioBlobs';
 import { ofHiddenArtist } from './dislikes';
 import { hubEvents } from './events';
@@ -48,7 +48,6 @@ import {
   rememberSaid,
   rt,
   said,
-  setModes,
   setState,
   shuffled,
   sourceOf,
@@ -71,7 +70,8 @@ import {
 import type { ListenTrack } from './listenTrack';
 import { keptInfo } from './offline';
 import { OFFLINE_WAVE } from './offlineWave';
-import { listeningAccount, newEventId, newLaunch, routeContext } from './plays';
+import { listeningAccount, newEventId, newLaunch, routeContext, routeListId } from './plays';
+import { artistRefFromListId, clampShuffleMode, getListShuffle, listPolicy } from './playbackModes';
 import { hubReachable, recheckHub } from './reach';
 import { toast } from './ui';
 
@@ -106,7 +106,7 @@ export {
   startTransferredPlayback,
 } from './listenPersistence';
 export {
-  cyclePageShuffle,
+  cycleListShuffle,
   cycleRepeat,
   cycleShuffle,
   endSmart,
@@ -115,11 +115,12 @@ export {
   hasPrev,
   insertAfterOwn,
   markOwn,
+  mergeUpcomingShuffled,
   moveInQueue,
+  registerArtistShuffleExpand,
   registerSmart,
   removeFromQueue,
   replaceUpcoming,
-  useSmartChosen,
 } from './listenQueue';
 
 /** Listening to catalog tracks before downloading them, in the page itself: the Hub picks the
@@ -357,7 +358,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   }
   reportEnd();
   if (list) {
-    ({ context: rt.listContext, page: rt.listPage, launch: rt.listLaunch, order: rt.unshuffled } = list);
+    ({ context: rt.listContext, listId: rt.listId, page: rt.listPage, launch: rt.listLaunch, order: rt.unshuffled } = list);
     rt.failedManualEntries.clear();
     list.startSmart?.();
   }
@@ -386,8 +387,9 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   rt.pendingSeek = prepared ? 0 : typeof position === 'function' ? position() : position;
   const curManual = getListenState().manualQueue;
   setState({
-    track, pending: null, queue, index, context: rt.listContext, page: rt.listPage,
-    phase: autoplay ? 'resolving' : 'paused', info: source.info ?? said.get(source.ref) ?? source.kept ?? null, ...(list ? { smart: false } : {}),
+    track, pending: null, queue, index, context: rt.listContext, listId: rt.listId, page: rt.listPage,
+    phase: autoplay ? 'resolving' : 'paused', info: source.info ?? said.get(source.ref) ?? source.kept ?? null,
+    ...(list ? { shuffle: list.shuffleMode !== 'off', smart: false } : {}),
     local: !!(source.reserve || source.kept || source.info),
     error: null, position: prepared?.currentTime ?? rt.pendingSeek,
     duration: prepared && Number.isFinite(prepared.duration) ? prepared.duration : track.duration_s || 0,
@@ -429,7 +431,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     prev: () => { because('media-prev'); prev(); },
   });
   clearPrefetching();
-  if (list?.order && rt.smartChosen && rt.smartHooks?.canStart()) {
+  if (list?.order && list.shuffleMode === 'smart' && rt.smartHooks?.canStart()) {
     setState({ smart: true });
     rt.smartHooks.begin(list.order, track);
   }
@@ -479,7 +481,7 @@ function notOnDevice() {
 
 /** Tap on a catalog track: starts it (with `queue`, the list it belongs to, playing on after it), or
  * pauses/resumes it if it is the current one. */
-export function listen(track: ListenTrack, queue?: readonly ListenTrack[], context?: string, origin?: LaunchOrigin) {
+export function listen(track: ListenTrack, queue?: readonly ListenTrack[], context?: string, origin?: LaunchOrigin, listId?: string | null) {
   const s = getListenState();
   if (s.pending?.track.ref === track.ref) return cancelPendingPlayback();
   if (s.track?.ref === track.ref && s.phase !== 'error') return toggle();
@@ -490,14 +492,35 @@ export function listen(track: ListenTrack, queue?: readonly ListenTrack[], conte
     const intent = rt.manualTransition;
     return void recheckHub().then((back) => {
       if (intent !== rt.manualTransition) return;
-      if (back) startList(track, queue, context, origin);
+      if (back) startList(track, queue, { context, origin, listId });
       else notOnDevice();
     });
   }
-  startList(track, queue, context, origin);
+  startList(track, queue, { context, origin, listId });
 }
 
-function startList(track: ListenTrack, queue?: readonly ListenTrack[], context = routeContext(), origin?: LaunchOrigin, page?: string, position = 0) {
+function startList(
+  track: ListenTrack,
+  queue?: readonly ListenTrack[],
+  opts: {
+    context?: string;
+    origin?: LaunchOrigin;
+    page?: string;
+    listId?: string | null;
+    position?: number;
+    shuffleMode?: ShuffleMode;
+    unshuffledOrder?: readonly ListenTrack[] | null;
+    skipArtistExpand?: boolean;
+  } = {},
+) {
+  const context = opts.context ?? routeContext();
+  const page = opts.page ?? location.hash.replace(/^#/, '').split('?')[0];
+  const listId = opts.listId !== undefined ? opts.listId : routeListId(page);
+  const policy = listPolicy(listId, context);
+  const resolvedMode = clampShuffleMode(
+    opts.shuffleMode !== undefined ? opts.shuffleMode : getListShuffle(listId, context),
+    policy,
+  );
   because(rt.cause ?? 'list-tap');
   if (queue) {
     queue = queue.filter((t) => t.ref === track.ref || (!t.unavailable && (hubReachable() || playableNow(t, context))));
@@ -505,29 +528,56 @@ function startList(track: ListenTrack, queue?: readonly ListenTrack[], context =
   rt.listRevision++;
   const list = queue?.some((t) => t.ref === track.ref) ? queue : [track];
   const at = list.findIndex((t) => t.ref === track.ref);
-  const shuffle = getListenState().shuffle && !context.startsWith('wave:') && list.length > 1;
-  start(shuffle ? [list[at], ...shuffled(list.filter((_, i) => i !== at))] : list, shuffle ? 0 : at, {
-    position,
+  const shouldShuffle = resolvedMode !== 'off' && list.length > 1;
+  const baseOrder = shouldShuffle ? (opts.unshuffledOrder ?? list) : null;
+  start(shouldShuffle ? [list[at], ...shuffled(list.filter((_, i) => i !== at))] : list, shouldShuffle ? 0 : at, {
+    position: opts.position ?? 0,
     list: {
-      context, page: page ?? location.hash.replace(/^#/, '').split('?')[0],
-      launch: newLaunch(context === OFFLINE_WAVE ? 'other' : context, origin), order: shuffle ? list : null,
-      startSmart: rt.smartHooks?.prepareList(context),
+      context, listId, page,
+      launch: newLaunch(context === OFFLINE_WAVE ? 'other' : context, opts.origin),
+      order: baseOrder,
+      shuffleMode: resolvedMode,
+      startSmart: rt.smartHooks?.prepareList(context, listId),
     },
   });
+  if (resolvedMode !== 'off' && !opts.skipArtistExpand) {
+    const artistRef = artistRefFromListId(listId);
+    if (artistRef) rt.artistShuffleExpand?.(artistRef, listId!);
+  }
 }
 
-/** «Слушать» of a whole list: from its first track (with shuffle on, a random one). `shuffle` sets the mode. */
-export function listenAll(list: readonly ListenTrack[], opts: { shuffle?: boolean; context?: string; origin?: LaunchOrigin; page?: string } = {}) {
+/** «Слушать» of a whole list: respects that list's saved shuffle mode (or an explicit override). */
+export function listenAll(
+  list: readonly ListenTrack[],
+  opts: {
+    shuffle?: boolean;
+    shuffleMode?: ShuffleMode;
+    context?: string;
+    listId?: string | null;
+    origin?: LaunchOrigin;
+    page?: string;
+    unshuffledOrder?: readonly ListenTrack[] | null;
+    skipArtistExpand?: boolean;
+  } = {},
+) {
   if (!list.length) return;
   list = list.filter((t) => !t.unavailable);
   if (!list.length) return toast('Нет доступных треков');
+  const context = opts.context ?? routeContext();
   if (!hubReachable()) {
-    const context = opts.context ?? routeContext();
     list = list.filter((t) => playableNow(t, context));
     if (!list.length) return notOnDevice();
   }
-  if (opts.shuffle !== undefined) setModes({ shuffle: opts.shuffle });
-  startList(getListenState().shuffle ? list[Math.floor(Math.random() * list.length)] : list[0], list, opts.context, opts.origin, opts.page);
+  const page = opts.page ?? location.hash.replace(/^#/, '').split('?')[0];
+  const listId = opts.listId !== undefined ? opts.listId : routeListId(page);
+  const policy = listPolicy(listId, context);
+  const explicit: ShuffleMode | undefined = opts.shuffleMode ?? (opts.shuffle === undefined ? undefined : opts.shuffle ? 'on' : 'off');
+  const mode = clampShuffleMode(explicit ?? getListShuffle(listId, context), policy);
+  const first = mode !== 'off' ? list[Math.floor(Math.random() * list.length)] : list[0];
+  startList(first, list, {
+    context, listId, origin: opts.origin, page, shuffleMode: mode,
+    unshuffledOrder: opts.unshuffledOrder, skipArtistExpand: opts.skipArtistExpand,
+  });
 }
 
 /** A tap on a track of the queue: it plays now, the queue stays as it is. */
@@ -621,7 +671,7 @@ export function listenFrom(track: ListenTrack, seconds: number) {
     if (s.phase === 'paused' || s.phase === 'ended') resume();
     return;
   }
-  startList(track, [track], undefined, undefined, undefined, seconds);
+  startList(track, [track], { position: seconds, listId: null });
 }
 
 export function toggle() {
@@ -698,8 +748,9 @@ export function stopListening() {
     clearAudio(rt.audio);
   }
   rt.unshuffled = null;
+  rt.listId = null;
   rt.smartHooks?.end();
-  setState({ track: null, queue: [], index: 0, info: null, error: null, phase: 'paused', position: 0, duration: 0, smart: false });
+  setState({ track: null, queue: [], index: 0, listId: null, info: null, error: null, phase: 'paused', position: 0, duration: 0, shuffle: false, smart: false });
   clearMediaSession();
 }
 

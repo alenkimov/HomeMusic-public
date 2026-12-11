@@ -529,6 +529,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/artist/{ref}/tracks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artist All Tracks
+         * @description Every playable deduplicated track across an artist's albums, singles, and EPs (no compilations).
+         */
+        get: operations["artist_all_tracks_api_catalog_artist__ref__tracks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/catalog/album/{ref}": {
         parameters: {
             query?: never;
@@ -2852,6 +2872,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/playback/shuffle-modes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Modes */
+        get: operations["list_modes_api_playback_shuffle_modes_get"];
+        /** Update Mode */
+        put: operations["update_mode_api_playback_shuffle_modes_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/playback/devices/presence": {
         parameters: {
             query?: never;
@@ -4830,7 +4868,7 @@ export interface paths {
         get?: never;
         /**
          * Rename
-         * @description Another name for a tag of one's own.
+         * @description Another name or emoji for a tag of one's own.
          */
         put: operations["rename_api_tags__tag_id__put"];
         post?: never;
@@ -7193,6 +7231,29 @@ export interface components {
             releases: number | null;
             /** Url */
             url: string | null;
+        };
+        /**
+         * ArtistTracksOut
+         * @description Deduplicated playable tracks across an artist's albums, singles, and EPs (no compilations).
+         */
+        ArtistTracksOut: {
+            /** Artist Id */
+            artist_id: number | null;
+            /**
+             * Tracks
+             * @default []
+             */
+            tracks: components["schemas"]["TrackOut"][];
+            /**
+             * Complete
+             * @default true
+             */
+            complete: boolean;
+            /**
+             * Refreshing
+             * @default false
+             */
+            refreshing: boolean;
         };
         /** AudienceIn */
         AudienceIn: {
@@ -13719,6 +13780,26 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** ShuffleModeIn */
+        ShuffleModeIn: {
+            /** List Key */
+            list_key: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "off" | "on" | "smart";
+        };
+        /** ShuffleModeOut */
+        ShuffleModeOut: {
+            /** List Key */
+            list_key: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "off" | "on" | "smart";
+        };
         /** SimilarLyricsOut */
         SimilarLyricsOut: {
             /** Track Id */
@@ -14344,6 +14425,8 @@ export interface components {
         TagCreateIn: {
             /** Name */
             name: string;
+            /** Emoji */
+            emoji?: string | null;
         };
         /** TagGroupOut */
         TagGroupOut: {
@@ -14375,6 +14458,8 @@ export interface components {
             name: string;
             /** Code */
             code: string | null;
+            /** Emoji */
+            emoji: string | null;
             /**
              * Count
              * @default 0
@@ -17116,6 +17201,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiscographyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artist_all_tracks_api_catalog_artist__ref__tracks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtistTracksOut"];
                 };
             };
             /** @description Validation Error */
@@ -21618,6 +21734,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_modes_api_playback_shuffle_modes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: "off" | "on" | "smart";
+                    };
+                };
+            };
+        };
+    };
+    update_mode_api_playback_shuffle_modes_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShuffleModeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShuffleModeOut"];
                 };
             };
             /** @description Validation Error */

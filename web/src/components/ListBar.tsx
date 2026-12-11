@@ -168,7 +168,7 @@ export function BarWindow({ icon, label, children }: { icon: IconName; label: st
  * list's head it is only «back» and, at the right, the tags and the search; once the head has gone up it gets the
  * list's name and ▶. The search opens in the bar itself; the tags — in a window (`TagFilterBody`); the ones chosen
  * are a line above the tracks (`TagFilterChips`, the page's own). */
-export function ListBar({ title, back, tracks, context, search, tags, extra, end, offline, plain, toolbar }: { /** what stands at the very end of the bar, after ▶ (an artist's ⋯): there whether the page is scrolled or not */ end?: ReactNode; /** a page with no head of its own («История»): the bar is its title, there from the start */ plain?: boolean; title: string; back: string; tracks?: readonly TrackOut[]; context?: string; search?: ListSearch; tags?: ListTags; /** the list can be kept on the device: its key, its page and all of its tracks (`components/Offline.tsx`) */ offline?: { key: string; to: string; tracks: readonly TrackOut[] }; /** a mark of the list's own, before the tags («Режим микса») */ extra?: ReactNode; toolbar?: ReactNode }) {
+export function ListBar({ title, back, tracks, context, listId, onPlay, search, tags, extra, end, offline, plain, toolbar }: { /** what stands at the very end of the bar, after ▶ (an artist's ⋯): there whether the page is scrolled or not */ end?: ReactNode; /** a page with no head of its own («История»): the bar is its title, there from the start */ plain?: boolean; title: string; back: string; tracks?: readonly TrackOut[]; context?: string; listId?: string | null; onPlay?: () => void; search?: ListSearch; tags?: ListTags; /** the list can be kept on the device: its key, its page and all of its tracks (`components/Offline.tsx`) */ offline?: { key: string; to: string; tracks: readonly TrackOut[] }; /** a mark of the list's own, before the tags («Режим микса») */ extra?: ReactNode; toolbar?: ReactNode }) {
   const desktop = useDesktop();
   const bar = useRef<HTMLElement>(null);
   const scrolled = useHeadGone(bar);
@@ -182,7 +182,7 @@ export function ListBar({ title, back, tracks, context, search, tags, extra, end
       type="button"
       aria-label="Слушать"
       title="Слушать"
-      onClick={() => playAll(tracks, { context })}
+      onClick={() => (onPlay ? onPlay() : playAll(tracks, { context, listId }))}
       className="ml-1 mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition hover:scale-105 active:scale-95"
     >
       <Icon name="play" size={20} filled className="translate-x-px" />

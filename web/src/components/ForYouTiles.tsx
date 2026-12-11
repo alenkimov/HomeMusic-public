@@ -5,6 +5,7 @@ import { tracksWord } from '../lib/format';
 import { Link } from '../lib/router';
 import { tastePath, useNewcomer } from '../lib/taste';
 import { AUTO_PLAYLISTS } from '../lib/stats';
+import { forYouListId } from '../lib/playbackModes';
 import { attempt } from '../lib/ui';
 import { playAll } from './catalog';
 import { Icon, type IconName } from './Icon';
@@ -62,7 +63,7 @@ function Tile({ kind, to, icon, tint, title, sub, fresh }: { kind?: string; to: 
     setBusy(true);
     const res = await attempt(() => api.forYouList(kind, {}));
     setBusy(false);
-    if (res?.tracks.length) playAll(res.tracks, { shuffle: false, context: res.context, page: to });
+    if (res?.tracks.length) playAll(res.tracks, { context: res.context, listId: forYouListId(kind), page: to });
   };
   return (
     <div className="group relative">

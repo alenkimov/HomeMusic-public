@@ -124,3 +124,12 @@ class DiscographyOut(Schema):
     spotify_pending: bool = False
     refreshing: bool = False
     observed_at: datetime | None = None
+
+
+class ArtistTracksOut(Schema):
+    """Deduplicated playable tracks across an artist's albums, singles, and EPs (no compilations)."""
+
+    artist_id: int | None = None
+    tracks: list[TrackOut] = []
+    complete: bool = True
+    refreshing: bool = False

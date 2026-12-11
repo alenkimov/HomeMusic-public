@@ -1,9 +1,10 @@
 import { titleWithVersion } from './versionLabels';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect } from 'react';
 import { ApiError, api, errorMessage } from '../api/client';
 import type { PlayEventIn, SmartOut, SmartRecOut } from '../api/types';
-import { endSmart, getListenState, idOf, insertAfterOwn, markOwn, next, registerSmart, removeFromQueue, replaceUpcoming, useSmartChosen } from './listen';
+import { endSmart, getListenState, idOf, insertAfterOwn, markOwn, next, registerSmart, removeFromQueue, replaceUpcoming } from './listen';
 import { type ListenTrack } from './listenTrack';
+import { listPolicy } from './playbackModes';
 import { onPlayEvent } from './plays';
 import { toggleLike } from './stars';
 import { toast, toastError } from './ui';
@@ -19,46 +20,20 @@ import { toast, toastError } from './ui';
  * itself is never changed. A recommendation is told by `ListenTrack.rec` (✨ and the line «Рекомендация на основе …»);
  * «+» puts it in the list (in «Любимое» — ♥), «−» skips it and the Hub never recommends it in this list again. */
 
-const subscribers = new Set<() => void>();
-const emit = () => subscribers.forEach((fn) => fn());
-const subscribe = (fn: () => void) => {
-  subscribers.add(fn);
-  return () => {
-    subscribers.delete(fn);
-  };
-};
-
-// --- the screen's context ------------------------------------------------------------------------------------------
+// --- known list titles (enriched when a playlist page is open; smart shuffle also works from sidebar hover) --------
 
 interface Page {
-  context: string; // "liked" or "playlist:<Navidrome id>"
+  context: string; // "liked" or "playlist:<id>"
   title: string | null;
 }
 
-let page: Page | null = null;
+const knownTitles = new Map<string, string>();
 
-/** The screen shows a playlist or «Любимое»: a list started from it may be played in the smart shuffle. */
+/** Remember a playlist's display title so smart-shuffle recommendation labels can name it. */
 export function useSmartPage(context: string | null, title: string | null) {
   useEffect(() => {
-    if (!context) return;
-    page = { context, title };
-    emit();
-    return () => {
-      if (page?.context === context) page = null;
-      emit();
-    };
+    if (context && title) knownTitles.set(context, title);
   }, [context, title]);
-}
-
-/** The screen is a playlist's or «Любимое»: its shuffle button has the smart shuffle in its round. */
-export function useSmartPossible(): boolean {
-  return useSyncExternalStore(subscribe, () => page !== null);
-}
-
-/** The list at the top of the screen can be played in the smart shuffle: the button of «Перемешать» shows it. */
-export function useSmartForPage(): boolean {
-  const chosen = useSmartChosen();
-  return useSyncExternalStore(subscribe, () => chosen && page !== null);
 }
 
 // --- the session ---------------------------------------------------------------------------------------------------
@@ -194,17 +169,18 @@ onPlayEvent((e) => {
 });
 
 registerSmart({
-  prepareList(context) {
-    const fromPage = (context === 'playlist' || context === 'liked') && page && (page.context === 'liked') === (context === 'liked') ? page : null;
+  prepareList(_context, listId) {
+    const can = !!listId && listPolicy(listId).allowSmart;
+    const target: Page | null = can ? { context: listId, title: knownTitles.get(listId) ?? null } : null;
     return () => {
       generation++;
       session = null;
-      listPage = fromPage;
+      listPage = target;
     };
   },
   canStart() {
-    // a list of a playlist's / «Любимое» page, noted when it was started (or, for a restored one, the session)
-    return listPage !== null && !getListenState().context.startsWith('wave:');
+    const st = getListenState();
+    return listPage !== null && listPolicy(st.listId, st.context).allowSmart;
   },
   begin(list, current) {
     void begin(list, current);
@@ -217,11 +193,13 @@ registerSmart({
     // a reload: the same Hub session goes on from the recommendations in the queue
     const st = getListenState();
     const rec = st.queue.find((t) => t.rec)?.rec;
+    if (st.listId && listPolicy(st.listId, st.context).allowSmart) {
+      listPage = { context: st.listId, title: knownTitles.get(st.listId) ?? null };
+    }
     if (!st.smart || !rec) return;
-    const context = st.context === 'liked' ? 'liked' : 'playlist';
-    session = { id: rec.session, context, title: null, label: rec.label, recs: new Set(st.queue.filter((t) => t.rec).map((t) => t.ref)),
+    const context = st.listId ?? (st.context === 'liked' ? 'liked' : 'playlist');
+    session = { id: rec.session, context, title: knownTitles.get(context) ?? null, label: rec.label, recs: new Set(st.queue.filter((t) => t.rec).map((t) => t.ref)),
       pending: [], busy: false, again: false };
-    listPage = null;
   },
 });
 

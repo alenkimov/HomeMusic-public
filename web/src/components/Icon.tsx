@@ -57,6 +57,7 @@ const PATHS = {
   install: 'M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3',
   lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5v-9Z',
   clear: 'M4 7h16M7 12h10M10 17h4',
+  smile: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM9 10h.01M15 10h.01M8.5 14.5a4 4 0 0 0 7 0',
   copy: 'M8 4H6a2 2 0 0 0-2 2v10m7-8h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z',
   paste: 'M9 4h6v3H9V4ZM7 5H5v15h14V5h-2',
   send: 'M4 12 20 4l-5 16-3.5-6.5L4 12Zm7.5 1.5L20 4',

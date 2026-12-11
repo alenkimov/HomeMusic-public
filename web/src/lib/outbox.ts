@@ -1,5 +1,5 @@
 import { ApiError, api } from '../api/client';
-import type { DislikeIn, StarIn } from '../api/types';
+import type { DislikeIn, ShuffleMode, StarIn } from '../api/types';
 import type { ListenTrack } from './listenTrack';
 import { listeningAccount } from './plays';
 import { hubReachable, onHubBack } from './reach';
@@ -31,6 +31,8 @@ export type Change =
   | { kind: 'star'; key: string; aliases: string[][]; liked: boolean; body: StarIn }
   | { kind: 'dislike'; key: string; on: boolean; body: DislikeIn }
   | { kind: 'membership'; key: string; tracks: string[]; add: string[]; remove: string[] }
+  | { kind: 'tags'; key: string; tracks: string[]; add: number[]; remove: number[] }
+  | { kind: 'shuffle-mode'; key: string; mode: ShuffleMode }
   | { kind: 'queue-add'; key: string; tracks: readonly ListenTrack[] }
   | { kind: 'queue-remove'; key: string; ids: number[]; sourceKeys: string[] };
 
@@ -109,6 +111,16 @@ export function keep(change: Change): boolean {
     }
     change = { ...now, add: [...add], remove: [...remove] };
   }
+  if (change.kind === 'tags') {
+    const now = change;
+    const add = new Set<number>(now.add);
+    const remove = new Set<number>(now.remove);
+    for (const e of same) if (e.change.kind === 'tags') {
+      e.change.add.forEach((x) => { if (!remove.has(x)) add.add(x); });
+      e.change.remove.forEach((x) => { if (!add.has(x)) remove.add(x); });
+    }
+    change = { ...now, add: [...add], remove: [...remove] };
+  }
   for (const e of same) forget(e.id);
   const entry: Entry = { id: newId(), at: Math.max(Date.now(), (entries.at(-1)?.at ?? 0) + 1), account: listeningAccount(), change };
   try {
@@ -158,13 +170,15 @@ async function send(c: Change, account: number): Promise<unknown> {
     await api.removeManualQueue(c.ids, c.sourceKeys, account, signal);
     return api.manualQueue(signal);
   }
+  if (c.kind === 'tags') return api.tagsAssign({ tracks: c.tracks, add: c.add, remove: c.remove });
+  if (c.kind === 'shuffle-mode') return api.setShuffleMode(c.key, c.mode, signal);
   return c.tracks.length === 1
     ? api.playlistMembership({ track: c.tracks[0], add: c.add, remove: c.remove })
     : api.playlistMembershipMany({ tracks: c.tracks, add: c.add, remove: c.remove });
 }
 
 const WHAT: Record<Change['kind'], string> = { star: 'отметку «Любимое»', dislike: 'отметку «Не нравится»',
-  membership: 'изменение плейлистов', 'queue-add': 'добавление в очередь', 'queue-remove': 'удаление из очереди' };
+  membership: 'изменение плейлистов', tags: 'изменение тегов', 'shuffle-mode': 'режим перемешивания', 'queue-add': 'добавление в очередь', 'queue-remove': 'удаление из очереди' };
 
 async function drain(): Promise<void> {
   for (;;) {

@@ -12,6 +12,8 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    column,
+    func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -29,12 +31,22 @@ class Tag(Base):
     a user's (`user_id`), set by hand."""
 
     __tablename__ = "tags"
-    __table_args__ = (Index("ix_tags_group_user", "group", "user_id"),)
+    __table_args__ = (
+        Index("ix_tags_group_user", "group", "user_id"),
+        Index(
+            "uq_tags_user_emoji",
+            "user_id",
+            func.replace(func.replace(column("emoji"), func.chr(65039), ""), func.chr(65038), ""),
+            unique=True,
+            postgresql_where=column("user_id").is_not(None) & column("emoji").is_not(None),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     group: Mapped[TagGroup] = mapped_column(String(8))
     name: Mapped[str] = mapped_column(String(64))
     code: Mapped[str | None] = mapped_column(String(16))  # of a language (ja, en...), «instrumental»
+    emoji: Mapped[str | None] = mapped_column(String(16))  # optional icon: user-chosen (own) or flag (lang)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

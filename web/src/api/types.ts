@@ -50,6 +50,9 @@ export type Candidate = Schemas['Candidate-Output'];
 // --- catalog ----------------------------------------------------------------------------------
 
 /** `nd`: a library-only song; `file`: an exact search file used as a wave seed. */
+export type ShuffleMode = 'off' | 'on' | 'smart';
+export type ArtistTracksOut = Schemas['ArtistTracksOut'];
+
 export type CatalogSource = Schemas['TrackOut']['source'];
 export type OwnedStatus = 'full' | 'partial' | 'none';
 
@@ -479,6 +482,7 @@ export interface HubEventMap {
   genres: Record<string, never>;
   playback_queue: Record<string, never>;
   playback_devices: Record<string, never>;
+  shuffle_mode: { list_key: string; mode: ShuffleMode };
   ping: Record<string, never>;
   /** «Наведение порядка» looked through the library, or somebody answered it: its counts are new */
   tidy: { kind: 'checked' | 'decided' | 'answered' };

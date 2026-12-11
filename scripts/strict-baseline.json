@@ -11,7 +11,7 @@
   "py.domain_imports_api": 0,
   "py.router_queries": 0,
   "big.excess_lines": 0,
-  "ts.suppressions": 11,
+  "ts.suppressions": 10,
   "ts.any": 5,
   "ts.empty_catch": 0,
   "hub.ruff": 166,

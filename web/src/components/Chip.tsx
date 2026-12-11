@@ -8,7 +8,7 @@ import { cx } from './ui';
  * get, `lg` a saved selection one opens. `tone`: plain, `on` (chosen), `some` (on some of the tracks only),
  * `no` (left out of a filter). `onRemove` adds a ✕ of its own; `onClick` makes the whole pill a button, `to` a
  * link. */
-type ChipTone = 'plain' | 'on' | 'some' | 'no';
+type ChipTone = 'plain' | 'on' | 'some' | 'no' | 'remove';
 
 const SIZE = {
   xs: 'gap-1 px-2 py-0.5 text-[11px]',
@@ -21,6 +21,7 @@ const TONE: Record<ChipTone, string> = {
   on: 'bg-accent text-on-accent',
   some: 'bg-warn/20 text-warn',
   no: 'bg-danger/20 text-danger line-through',
+  remove: 'bg-danger/20 text-danger',
 };
 
 export function Chip({ children, size = 'md', tone = 'plain', icon, iconClass, iconFilled, after, onRemove, removeLabel, onClick, to, button, title, className }: {

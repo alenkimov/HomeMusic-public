@@ -18,7 +18,7 @@ import { Link, albumPath, artistPath, enc } from '../lib/router';
 import { beginDragAction, dragActionOver, useDragMark } from '../lib/dragAction';
 import { beginDragSelect, dragSelectMoved, dragSelectOver, selectRange, showList, toggleSelected, useSelected, useSelectionCount, type SelTrack } from '../lib/selection';
 import { useInPlaylists } from '../lib/inPlaylists';
-import { openTagsSheet, tagKey } from '../lib/tags';
+import { openTagsSheet, tagCompact, tagKey, tagLabel } from '../lib/tags';
 import { useLiked } from '../lib/stars';
 import { usePlayCounts } from '../lib/stats';
 import { PlaysCell } from './PlaysCell';
@@ -29,7 +29,7 @@ import { TRACK_COLUMN_LABELS, setTrackColumn, trackGrid, useTrackColumns, type T
 import { audienceKey } from '../lib/trackAudience';
 import { toast } from '../lib/ui';
 import { Icon } from './Icon';
-import { openShare } from '../lib/shareTrack';
+import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { useTags } from '../lib/tags';
 import { QueueButton } from './QueueButton';
 import { SwipeRow } from './SwipeRow';
@@ -362,10 +362,15 @@ export function TrackRow({
     const myTags = showTags && trackTagKey ? (tagState.map[trackTagKey] ?? []).map((id) => tagState.byId.get(id)).filter((t) => !!t) : [];
     const tagCell = (group: 'lang' | 'own', max: number) => {
       const list = myTags.filter((t) => t.group === group);
+      const cap = list.every((t) => t.emoji) ? Math.max(max, 4) : max;
       return (
-        <span className="flex min-w-0 items-center gap-1 overflow-hidden" title={list.map((t) => t.name).join(', ') || undefined}>
-          {list.slice(0, max).map((t) => <Chip key={t.id} size="xs" className="shrink">{t.name}</Chip>)}
-          {list.length > max && <Chip size="xs">+{list.length - max}</Chip>}
+        <span className="flex min-w-0 items-center gap-1 overflow-hidden" title={list.map((t) => tagLabel(t)).join(', ') || undefined}>
+          {list.slice(0, cap).map((t) => (
+            <Chip key={t.id} size="xs" title={t.name} className={cx('shrink', t.emoji && '!px-1.5 text-[13px] leading-none')}>
+              {tagCompact(t)}
+            </Chip>
+          ))}
+          {list.length > cap && <Chip size="xs">+{list.length - cap}</Chip>}
         </span>
       );
     };
@@ -474,7 +479,7 @@ export function TrackRow({
           {/* held and dragged over other rows, a button is theirs too: done to all of them when let go (lib/dragAction.ts) */}
           {track.owned && (
             <span className="contents" onMouseDown={(e) => e.button === 0 && beginDragAction('share', dragList(), asSel(track))}>
-              <IconButton icon="share" size={19} label={`Поделиться: «${track.title}»`} onClick={() => openShare(menuTrack)} className={cx('!w-9', dragMark === 'share' ? cx(marked, '!text-accent') : cx('text-muted hover:text-fg', shown))} />
+              <IconButton icon="share" size={19} label={`Поделиться: «${track.title}»`} onPointerEnter={() => prefetchTrackLinks(menuTrack)} onClick={() => openShare(menuTrack)} className={cx('!w-9', dragMark === 'share' ? cx(marked, '!text-accent') : cx('text-muted hover:text-fg', shown))} />
             </span>
           )}
           {/* a list without numbers keeps «в очередь» here */}
