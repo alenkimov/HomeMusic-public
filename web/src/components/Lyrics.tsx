@@ -6,9 +6,11 @@ import { getListenState, seek, useListen } from '../lib/listen';
 import { translationKey } from '../lib/offline';
 import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useLyricsLook, useTranslatePrefs, type LyricsLine, type LyricsLook, type LyricsOut, type LyricsReading, type LyricsTranslation, type LyricsTranslators, type TranslatePrefs } from '../lib/lyrics';
 import { attempt, toast } from '../lib/ui';
+import { copyText } from '../lib/share';
 import { navigate } from '../lib/router';
 import { dropMark, tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { fixesOf, type Fix } from '../lib/lyricsFixes';
+import { ContextMenu, menuPressProps, type MenuAt, type MenuEntry } from './ContextMenu';
 import { TidyMarkButton } from './TidyMark';
 import { Icon } from './Icon';
 import { BackgroundVocals, InterludeDots, KaraokeWords } from './LyricsKaraoke';
@@ -46,6 +48,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     setLoading(!have);
   }
   const [picking, setPicking] = useState(false);
+  const [lineMenu, setLineMenu] = useState<{ index: number; at: MenuAt | null } | null>(null);
   // the translation: asked for when it is on, for this text, in the listener's language (lib/lyrics.ts)
   const prefs = useTranslatePrefs();
   const [tr, setTr] = useState<LyricsTranslation | null>(null);
@@ -156,7 +159,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   // another text); from then on it follows the song smoothly
   const placed = useRef<readonly LyricsLine[] | null>(null);
   useLayoutEffect(() => {
-    if (at < 0 || (scrubAt === null && performance.now() < held.current)) return;
+    if (at < 0 || lineMenu || (scrubAt === null && performance.now() < held.current)) return;
     // only the text's own box is scrolled: `scrollIntoView` would move the whole page too, once the last lines cannot
     // be centred inside the box
     const el = box.current?.querySelector<HTMLElement>(`[data-line="${at}"]`);
@@ -167,7 +170,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     placed.current = lines;
     box.current.scrollTo({ top: box.current.scrollTop + line.top - frame.top - (frame.height - line.height) / 2,
       behavior: scrubAt === null && !first ? 'smooth' : 'auto' });
-  }, [at, lines, scrubAt]);
+  }, [at, lines, scrubAt, lineMenu]);
 
   const shift = (by: number) => {
     if (!data?.track_id) return;
@@ -228,6 +231,57 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   }, [trSince]);
   const tl = tr?.status === 'ready' ? tr.lines : null;
   const replace = prefs.mode === 'replace';
+  const plainLines = useMemo(() => (data?.plain ?? '').split('\n'), [data?.plain]);
+  const sourceLines = useMemo(() => (timed ? lines.map((x) => x.text) : plainLines), [timed, lines, plainLines]);
+
+  const copyLyrics = async (text: string, okMsg: string) => {
+    if (await copyText(text)) toast(okMsg, 'success');
+    else toast('Не удалось скопировать', 'error');
+  };
+
+  const lineMenuProps = (index: number) =>
+    menuPressProps((at) => setLineMenu({ index, at: at ?? null }));
+
+  const buildMenuEntries = (index: number): MenuEntry[] => {
+    const orig = (sourceLines[index] ?? '').trim();
+    const trans = (tl?.[index] ?? '').trim();
+    const hasLineTrans = Boolean(orig && trans && trans !== orig);
+    const hasAnyTrans = Boolean(tl?.some((x) => x.trim()));
+    const fullOrig = sourceLines.join('\n').trim();
+    const fullWithTrans = () => {
+      const blocks: string[] = [];
+      for (let i = 0; i < sourceLines.length; i++) {
+        const o = (sourceLines[i] ?? '').trim();
+        const t = (tl?.[i] ?? '').trim();
+        if (!o && !t) continue;
+        blocks.push(o && t && t !== o ? `${o}\n${t}` : o || t);
+      }
+      return blocks.join('\n\n');
+    };
+    return [
+      orig && {
+        icon: 'copy',
+        label: 'Скопировать строку',
+        onSelect: () => void copyLyrics(orig, 'Строка скопирована'),
+      },
+      hasLineTrans && {
+        icon: 'copy',
+        label: 'Скопировать строку с переводом',
+        onSelect: () => void copyLyrics(`${orig}\n${trans}`, 'Строка с переводом скопирована'),
+      },
+      'sep',
+      fullOrig && {
+        icon: 'copy',
+        label: 'Скопировать весь текст',
+        onSelect: () => void copyLyrics(fullOrig, 'Весь текст скопирован'),
+      },
+      hasAnyTrans && {
+        icon: 'copy',
+        label: 'Скопировать весь текст с переводом',
+        onSelect: () => void copyLyrics(fullWithTrans(), 'Текст с переводом скопирован'),
+      },
+    ];
+  };
 
   if (loading)
     return (
@@ -284,7 +338,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
       )}
     </div>
   );
-  const far = (i: number) => (look.blur && !holding && at >= 0 && i !== at ? { filter: `blur(${Math.min(3, Math.abs(i - at)) * 1.1}px)` } : undefined);
+  const far = (i: number) => (look.blur && !holding && !lineMenu && at >= 0 && i !== at ? { filter: `blur(${Math.min(3, Math.abs(i - at)) * 1.1}px)` } : undefined);
 
   return (
     <div className="flex h-full flex-col">
@@ -319,6 +373,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
                     <button
                       type="button"
                       data-line={i}
+                      {...lineMenuProps(i)}
                       onClick={() => {
                         held.current = 0;
                         setHolding(false);
@@ -355,37 +410,35 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
               })}
             </>
           ) : (
-            tl ? (
-              <div className="px-3 text-lg leading-relaxed text-fg/85">
-                {(data.plain ?? '').split('\n').map((line, i) => (
-                  <p key={i} className="min-h-[1.2em] pb-1">
-                    {replace && tl[i] ? tl[i] : ruby?.[i]?.length ? <Ruby pieces={ruby[i]} /> : line}
-                    {latin?.[i] && <span className="block text-sm leading-snug tracking-wide text-muted">{latin[i]}</span>}
-                    {!replace && tl[i] && <span className="block text-base leading-snug text-muted">{tl[i]}</span>}
+            <div className="px-3 text-lg leading-relaxed text-fg/85">
+              {plainLines.map((line, i) => {
+                const hasFix = fixes.has(i);
+                const trans = tl?.[i];
+                const body = hasFix && !(replace && trans) ? (
+                  <FixedLine text={line} fix={fixes.get(i)!} preview={shownPreview} />
+                ) : replace && trans ? (
+                  trans
+                ) : ruby?.[i]?.length ? (
+                  <Ruby pieces={ruby[i]} />
+                ) : (
+                  line
+                );
+                return (
+                  <p
+                    key={i}
+                    {...lineMenuProps(i)}
+                    className={cx('min-h-[1.2em] rounded-lg px-2 py-0.5 hover:bg-fg/5', hasFix && 'flex items-center gap-2')}
+                  >
+                    <span className={hasFix ? 'min-w-0 flex-1' : 'block'}>
+                      {body}
+                      {latin?.[i] && <span className="block text-sm leading-snug tracking-wide text-muted">{latin[i]}</span>}
+                      {!replace && trans && <span className="block text-base leading-snug text-muted">{trans}</span>}
+                    </span>
+                    {hasFix && !shownPreview && <TidyMarkButton proposals={[fixes.get(i)!.p]} />}
                   </p>
-                ))}
-              </div>
-            ) : latin || ruby ? (
-              <div className="px-3 text-lg leading-relaxed text-fg/85">
-                {(data.plain ?? '').split('\n').map((line, i) => (
-                  <p key={i} className="min-h-[1.2em] pb-1">
-                    {ruby?.[i]?.length ? <Ruby pieces={ruby[i]} /> : line}
-                    {latin?.[i] && <span className="block text-sm leading-snug tracking-wide text-muted">{latin[i]}</span>}
-                  </p>
-                ))}
-              </div>
-            ) : fixes.size ? (
-              <div className="px-3 text-lg leading-relaxed text-fg/85">
-                {(data.plain ?? '').split('\n').map((line, i) => (
-                  <p key={i} className="flex min-h-[1.2em] items-center gap-2 pb-1">
-                    <span className="min-w-0 flex-1">{fixes.has(i) ? <FixedLine text={line} fix={fixes.get(i)!} preview={shownPreview} /> : line}</span>
-                    {fixes.has(i) && !shownPreview && <TidyMarkButton proposals={[fixes.get(i)!.p]} />}
-                  </p>
-                ))}
-              </div>
-            ) : (
-              <p className="whitespace-pre-line px-3 text-lg leading-relaxed text-fg/85">{data.plain}</p>
-            )
+                );
+              })}
+            </div>
           )}
         </div>
       )}
@@ -430,6 +483,21 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
             setData(r);
             setPicking(false);
           }}
+        />
+      )}
+      {lineMenu && (
+        <ContextMenu
+          at={lineMenu.at}
+          head={{
+            title: (sourceLines[lineMenu.index] ?? '').trim() || 'Текст песни',
+            sub: (() => {
+              const o = (sourceLines[lineMenu.index] ?? '').trim();
+              const t = (tl?.[lineMenu.index] ?? '').trim();
+              return t && t !== o ? t : undefined;
+            })(),
+          }}
+          entries={buildMenuEntries(lineMenu.index)}
+          onClose={() => setLineMenu(null)}
         />
       )}
     </div>
