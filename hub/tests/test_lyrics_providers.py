@@ -204,3 +204,52 @@ def test_genius_html_cleaning_and_provider_registry():
     """
     assert sources_extra._clean_genius_html(html_doc) == "Тёплое место\nЗвёздная пыль"
     assert set(providers.ORDER) == set(providers.TITLES) == set(providers.PROVIDERS)
+
+
+def test_load_lyricsfile_preserves_yaml_boolean_and_null_words():
+    doc = """
+lines:
+  - start_ms: 149360
+    end_ms: 152000
+    text: A song that goes on and on
+    words:
+      - start_ms: 149360
+        text: "A "
+      - start_ms: 149525
+        text: "song "
+      - start_ms: 149834
+        text: "that "
+      - start_ms: 150275
+        text: "goes "
+      - start_ms: 150672
+        text: "on "
+      - start_ms: 150931
+        text: "and "
+      - start_ms: 151259
+        text: on
+  - start_ms: 153000
+    end_ms: null
+    text: Turn it off, say yes or no
+    words:
+      - start_ms: 153000
+        text: "Turn it "
+      - start_ms: 153400
+        text: off
+      - start_ms: 153800
+        text: yes
+      - start_ms: 154200
+        text: no
+  - start_ms: 155000
+    text: No
+    words:
+      - start_ms: 155000
+        end_ms: 155600
+        text: No
+"""
+    lines = parse.load_lyricsfile(doc)
+    assert len(lines) == 3
+    assert [w["text"] for w in lines[0]["words"]] == ["A", "song", "that", "goes", "on", "and", "on"]
+    assert lines[1].get("end") is None
+    assert [w["text"] for w in lines[1]["words"]] == ["Turn it", "off", "yes", "no"]
+    assert lines[2]["text"] == "No"
+    assert lines[2]["words"] == [{"t": 155000, "end": 155600, "text": "No"}]

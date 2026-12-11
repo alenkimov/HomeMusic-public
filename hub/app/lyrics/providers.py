@@ -102,7 +102,7 @@ def _lrclib_found(d: dict[str, Any]) -> Found | None:
         return None
     if d.get("hasWordSync") and d.get("lyricsfile"):
         try:
-            lines = parse.parse_lyricsfile(yaml.safe_load(d["lyricsfile"]))
+            lines = parse.load_lyricsfile(d["lyricsfile"])
             if lines:
                 return _found("lrclib", lines=lines)
         except yaml.YAMLError as e:
@@ -183,7 +183,7 @@ async def from_lrcred(q: Query) -> Found | None:
             r = await c.get(url)
             if r.status_code == 200:
                 try:
-                    lines = parse.parse_lyricsfile(yaml.safe_load(r.text))
+                    lines = parse.load_lyricsfile(r.text)
                     if lines:
                         return _found("lrcred", lines=lines)
                 except yaml.YAMLError as e:

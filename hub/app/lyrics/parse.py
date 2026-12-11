@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import yaml
+
 from app.lyrics.parse_rich import (
     _finalize_words,
     _is_opposite_agent,
@@ -27,6 +29,7 @@ __all__ = [
     "has_timestamps",
     "is_instrumental",
     "kind_of",
+    "load_lyricsfile",
     "parse_krc",
     "parse_lrc",
     "parse_lyricsfile",
@@ -139,24 +142,61 @@ def parse_yrc(text: str) -> list[Line]:
     return drop_credits(out)
 
 
+def _parse_ms(value: object) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw or raw.lower() in {"null", "~"}:
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            try:
+                return int(float(raw))
+            except ValueError:
+                return None
+    return None
+
+
+def load_lyricsfile(text: str) -> list[Line]:
+    """Load and parse LRCLIB / lrc.red YAML Lyricsfile keeping all scalars as strings.
+
+    `yaml.BaseLoader` avoids YAML 1.1 implicit typing (`on`/`yes` → `True`, `off`/`no` → `False`, `null` → `None`).
+    """
+    return parse_lyricsfile(yaml.load(text, Loader=yaml.BaseLoader))
+
+
 def parse_lyricsfile(doc: Any) -> list[Line]:
     """LRCLIB's Lyricsfile (YAML, already loaded): lines with `start_ms`, `end_ms` and `words`."""
+    if not isinstance(doc, dict):
+        return []
     out: list[Line] = []
-    for ln in (doc or {}).get("lines") or []:
-        if not isinstance(ln, dict) or ln.get("start_ms") is None or not str(ln.get("text") or "").strip():
+    for ln in doc.get("lines") or []:
+        if not isinstance(ln, dict):
             continue
-        line: Line = {"t": int(ln["start_ms"]), "text": str(ln["text"]).strip()}
-        if ln.get("end_ms") is not None:
-            line["end"] = int(ln["end_ms"])
+        start_ms = _parse_ms(ln.get("start_ms"))
+        raw_line_text = ln.get("text")
+        line_text = "" if raw_line_text is None else str(raw_line_text).strip()
+        if start_ms is None or not line_text:
+            continue
+        line: Line = {"t": start_ms, "text": line_text}
+        if (end_ms := _parse_ms(ln.get("end_ms"))) is not None:
+            line["end"] = end_ms
         raw_words: list[tuple[int, int | None, str, bool]] = []
         for w in ln.get("words") or []:
-            if not isinstance(w, dict) or w.get("start_ms") is None or not w.get("text"):
+            if not isinstance(w, dict):
                 continue
-            txt = str(w["text"])
+            st = _parse_ms(w.get("start_ms"))
+            raw_word = w.get("text")
+            if st is None or raw_word is None:
+                continue
+            txt = str(raw_word)
             if not txt.strip():
                 continue
-            st = int(w["start_ms"])
-            en = int(w["end_ms"]) if w.get("end_ms") is not None else None
+            en = _parse_ms(w.get("end_ms"))
             raw_words.append((st, en, txt, txt.endswith((" ", "\t"))))
         words, _ = _finalize_words(raw_words)
         if len(words) > 1 or any(w.get("end") for w in words):
