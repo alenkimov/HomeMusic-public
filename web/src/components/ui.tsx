@@ -203,10 +203,10 @@ export function PageBar({ ref, className, children, toolbar }: { ref?: Ref<HTMLE
  * only «back» and its buttons over that light — the name is not said twice, and the bar leaves with the page. */
 export function PageHeader({ title, back, right, sub, hero, toolbar }: { title: ReactNode; back?: string; right?: ReactNode; sub?: ReactNode; hero?: boolean; toolbar?: ReactNode }) {
   return (
-    <PageBar className={cx('pt-safe z-20', hero ? 'relative' : 'sticky top-(--page-top) bg-bg/90 backdrop-blur')} toolbar={toolbar}>
+    <PageBar className={cx('pt-safe z-20', hero ? 'relative' : 'sticky top-(--page-top) bg-bg')} toolbar={toolbar}>
       <div className="flex min-h-14 items-center gap-1 px-2">
         {back !== undefined ? (
-          <IconButton icon="back" label="Назад" onClick={() => goBack(back)} className={hero ? 'ml-1 !h-10 !w-10 bg-bg/40' : undefined} />
+          <IconButton icon="back" label="Назад" onClick={() => goBack(back)} className={hero ? 'ml-1 bg-bg/40' : undefined} />
         ) : (
           <span className="w-2" />
         )}

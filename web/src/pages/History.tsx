@@ -10,7 +10,7 @@ import { SaveButton } from '../components/PlaylistsButton';
 import { ListBar } from '../components/ListBar';
 import { useSearchField } from '../components/ListSearch';
 import { Empty, ErrorState, IconButton, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
-import { useDesktop } from '../lib/desktop';
+import { useWideTable } from '../lib/desktop';
 import { fmtDuration, fmtLength, tracksWord } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { listen, useListen } from '../lib/listen';
@@ -52,7 +52,7 @@ function dayTitle(day: string): string {
 const playable = (x: HistoryItem): ListenTrack | null => (x.track ? listenTrack(x.track) : x.ref ? { ref: x.ref, title: x.title, artist: x.artist } : null);
 
 export function HistoryPage() {
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const [show, setShow] = useState<Show>('all');
   // the same search as a list's: the magnifier of the bar, there while the page is scrolled
   const sf = useSearchField('Название или исполнитель');

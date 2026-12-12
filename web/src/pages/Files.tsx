@@ -10,7 +10,7 @@ import { ServiceIcon } from '../components/ServiceBadge';
 import { ListBar } from '../components/ListBar';
 import { useListSearch } from '../components/ListSearch';
 import { Button, Empty, ErrorState, IconButton, Segmented, SkeletonRows, cx } from '../components/ui';
-import { useDesktop } from '../lib/desktop';
+import { useWideTable } from '../lib/desktop';
 import { useHubEvent } from '../lib/events';
 import { fmtAdded, parseTime, plural, tracksWord } from '../lib/format';
 import { useCoalesced } from '../lib/hooks';
@@ -104,7 +104,7 @@ const menuItem = (icon: IconName | null, label: string, run: () => void, on = fa
  * the page opens on it (the «Корзина» of the note that follows a deletion). */
 export function FilesPage({ trash = false }: { trash?: boolean }) {
   const { me } = useSession();
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const res = useHubQuery({ queryKey: qk.library.files(), queryFn: (s) => api.libFiles(s), keep: 'files' });
   const twice = useHubQuery({ queryKey: qk.library.fileDoubles(), queryFn: (s) => api.fileDoubles(s) });
   const gone = useHubQuery({ queryKey: qk.library.trash(), queryFn: (s) => api.trash(s) });
@@ -338,7 +338,7 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
  * is kept for thirty days; until then «Вернуть» brings the track back as it was — into its album and the playlists
  * it stood in. The library is everybody's, and so is the trash. A deleted track does not play and is not picked. */
 function TrashList({ items, searching, onBack }: { items: TrashedOut[]; searching: boolean; onBack: () => void }) {
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const [busy, setBusy] = useState<number | null>(null);
   const restore = async (id: number) => {
     setBusy(id);

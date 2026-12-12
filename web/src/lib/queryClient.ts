@@ -14,6 +14,11 @@ export const queryClient = new QueryClient({
   },
 });
 
+// Keep volatile queries event-driven. Route revisits reuse stable music data.
+queryClient.setQueryDefaults(['library'], { staleTime: 300_000 });
+queryClient.setQueryDefaults(qk.library.recent(), { staleTime: 120_000 });
+queryClient.setQueryDefaults(['source'], { staleTime: 1_800_000 });
+
 // --- cold-start IndexedDB snapshots (`lastStore.ts`) -----------------------------------------------------------------
 
 /** Core library snapshots that survive app deploys and LRU pruning (`lastStore.ts`'s `sticky:` prefix). */

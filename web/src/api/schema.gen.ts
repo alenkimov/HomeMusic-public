@@ -123,6 +123,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/appearance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Appearance */
+        get: operations["appearance_api_auth_appearance_get"];
+        /** Set Appearance */
+        put: operations["set_appearance_api_auth_appearance_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/search/history": {
         parameters: {
             query?: never;
@@ -2580,6 +2598,23 @@ export interface paths {
         post?: never;
         /** Delete */
         delete: operations["delete_api_playlists__playlist_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/playlists/{playlist_id}/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Reorder */
+        put: operations["reorder_api_playlists__playlist_id__order_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6896,6 +6931,24 @@ export interface components {
              * @enum {string}
              */
             status: "completed" | "cancelled";
+        };
+        /** Appearance */
+        "Appearance-Input": {
+            /**
+             * Accent
+             * @default green
+             * @enum {string}
+             */
+            accent?: "green" | "blue" | "orange" | "lavender" | "pink" | "mono";
+        };
+        /** Appearance */
+        "Appearance-Output": {
+            /**
+             * Accent
+             * @default green
+             * @enum {string}
+             */
+            accent: "green" | "blue" | "orange" | "lavender" | "pink" | "mono";
         };
         /** AppendIn */
         AppendIn: {
@@ -12844,6 +12897,13 @@ export interface components {
              */
             count: number;
         };
+        /** PlaylistOrderIn */
+        PlaylistOrderIn: {
+            /** Previous */
+            previous: number[];
+            /** Track Ids */
+            track_ids: number[];
+        };
         /** PlaylistOut */
         PlaylistOut: {
             /** Id */
@@ -16497,6 +16557,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeOut"];
+                };
+            };
+        };
+    };
+    appearance_api_auth_appearance_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Appearance-Output"];
+                };
+            };
+        };
+    };
+    set_appearance_api_auth_appearance_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Appearance-Input"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Appearance-Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -21069,6 +21182,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reorder_api_playlists__playlist_id__order_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistOrderIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

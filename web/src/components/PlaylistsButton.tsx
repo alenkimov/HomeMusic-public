@@ -10,7 +10,7 @@ import { attempt, toast } from '../lib/ui';
 import { Icon } from './Icon';
 import { LIKED_MARK, PlaylistRow, playlistLine, playlistLook } from './Playlist';
 import { Button, Loading, Sheet, cx } from './ui';
-import { MenuLine } from './ContextMenu';
+import { MenuLine, menuPressProps } from './ContextMenu';
 
 /** The one button of a track, in a row and in the players: where the track is kept. «Любимое» is a playlist among
  * the others — a special one, the first in the list — and has no button of its own.
@@ -26,6 +26,7 @@ export function SaveButton({ songId, refId, listKey, title, data, size = 20, cla
   const liked = useLiked(target);
   const listed = useInPlaylists(listKey);
   if (!songId && !refId) return null;
+  const press = menuPressProps(() => setOpen(true));
   const kept = liked || listed;
   const label = liked ? `«${title}» в любимом — изменить` : listed ? `«${title}» в плейлистах — изменить` : `«${title}» — в любимое`;
   const click = async () => {
@@ -39,7 +40,7 @@ export function SaveButton({ songId, refId, listKey, title, data, size = 20, cla
   };
   return (
     <>
-      <button type="button" disabled={busy} onClick={() => void click()} aria-label={label} title={liked ? 'В любимом — изменить' : listed ? 'В плейлистах — изменить' : 'В любимое'} className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition hover:scale-110 disabled:opacity-60', kept ? 'text-accent' : 'text-muted hover:text-fg', className)}>
+      <button {...press} onPointerDown={(e) => { e.stopPropagation(); press.onPointerDown(e); }} type="button" disabled={busy && !kept} onClick={() => void click()} aria-label={label} title={liked ? 'В любимом — изменить' : listed ? 'В плейлистах — изменить' : 'В любимое'} className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition hover:scale-110 disabled:opacity-60', kept ? 'text-accent' : 'text-muted hover:text-fg', className)}>
         <SaveMark state={liked ? 'liked' : listed ? 'listed' : 'none'} size={size} />
       </button>
       {open && <TrackPlaylists track={{ title, nd_song_id: songId, ref: refId, data, key: listKey }} onClose={() => setOpen(false)} />}
@@ -47,7 +48,7 @@ export function SaveButton({ songId, refId, listKey, title, data, size = 20, cla
   );
 }
 
-/** The mark of the button: «+» in a ring, or ♥ / ✓ in a green circle. */
+/** The mark of the button: «+» in a ring, or ♥ / ✓ in the accent color. */
 export function SaveMark({ state, size = 20 }: { state: 'liked' | 'listed' | 'none'; size?: number }) {
   return (
     <span className={cx('flex items-center justify-center rounded-full', state === 'none' ? 'border-2 border-current' : 'bg-accent text-on-accent')} style={{ width: size + 2, height: size + 2 }}>

@@ -1,3 +1,4 @@
+import { LikeButton } from '../components/LikeButton';
 import { useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
@@ -168,6 +169,8 @@ export function AlbumPage({ refId }: { refId: string }) {
           {editionCount} {plural(editionCount, ['издание', 'издания', 'изданий'])}
         </button>}
         onCover={() => openAlbumArtwork(artwork)}
+        right={<LikeButton targetType="album" refId={String(album.release_id ?? album.ref)} title={album.title}
+          data={{ title: album.title, artist: album.artist, cover_url: album.cover_url }} />}
         tracks={playableTracks}
         listId={listId}
       />

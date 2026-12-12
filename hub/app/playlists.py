@@ -151,7 +151,8 @@ async def reorder(s: AsyncSession, p: Playlist, item_ids: list[int]) -> None:
     """The playlist in a new order: the items named first, in that order, then the rest as they stood."""
     await lock(s, p.id)
     rows = {i.id: i for i, _ in await items(s, p.id)}
-    order = [i for i in dict.fromkeys(item_ids) if i in rows] + [i for i in rows if i not in set(item_ids)]
+    requested = dict.fromkeys(item_ids)
+    order = [i for i in requested if i in rows] + [i for i in rows if i not in requested]
     for position, item_id in enumerate(order):
         rows[item_id].position = position
     p.updated_at = utcnow()

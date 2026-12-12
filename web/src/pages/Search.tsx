@@ -1,7 +1,9 @@
+import { queryClient } from '../lib/queryClient';
+import { VirtualRows } from '../components/VirtualRows';
 import { TrackTitle } from '../components/TrackTitle';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage, isAbort, peekCache, withQuery } from '../api/client';
-import type { Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchRecentIn, SearchTrackOut, SearchTracksOut } from '../api/types';
+import type { NdLikedOut, Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchRecentIn, SearchTrackOut, SearchTracksOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { SourceStatuses } from '../components/SourceStatuses';
@@ -32,7 +34,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
   const background = useContext(RouteBackground);
   const [q, setQ] = useState(initialQuery);
   const [tab, setTab] = useState<SearchTab>(initialTab);
-  const dq = useDebounced(q.trim(), 400);
+  const dq = useDebounced(q.trim(), 140);
   const publicLink = spotifyURL(dq);
   const inFiles = tab === 'files' || tab === 'reuploads';
   const scope = tab === 'files' ? 'sources' : tab === 'reuploads' ? 'reuploads' : 'catalog';
@@ -76,7 +78,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
 
   return (
     <div>
-      <PageBar className="pt-safe sticky top-(--page-top) z-20 bg-bg/95 px-4 pb-3 backdrop-blur">
+      <PageBar className="pt-safe sticky top-(--page-top) z-20 bg-bg px-4 pb-3">
         <h1 className="sr-only">Поиск</h1>
         <div className="relative pt-3 max-[359px]:-mx-1.5">
           <div className="flex min-h-12 items-center gap-1 rounded-2xl bg-surface pl-3 pr-0.5 ring-1 ring-inset ring-transparent focus-within:ring-fg/20">
@@ -100,13 +102,13 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
                 if (q.trim().length >= 2) remember({ kind: 'query', title: q.trim() });
               }}
             />
-            {q.trim() === dq && search.sources.length > 0 && <SourceStatuses key={search.key} sources={search.sources} label="Статусы источников поиска" />}
+
             <div className="flex shrink-0 items-center">
               {q && (
                 <IconButton
                   icon="x"
                   label="Очистить"
-                  className="!w-8 text-muted"
+                  className="!w-11 text-muted"
                   onClick={() => {
                     setQ('');
                     inputRef.current?.focus();
@@ -116,7 +118,9 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
             </div>
           </div>
         </div>
-        {/* where to search is asked only once there is something to search for */}
+        <div className="flex min-h-11 items-center gap-2 overflow-x-auto">
+            {search.sources.length > 0 && <SourceStatuses key={search.key} sources={search.sources} label="Статусы источников поиска" />}
+        </div>
         {q.trim() && !publicLink && (
           <div className="mt-3">
             <Segmented<'catalog' | 'files'>
@@ -134,8 +138,10 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
 
       {publicLink ? (
         <div className="p-4"><Button icon="link" onClick={() => navigate(`/open?url=${enc(publicLink)}`)}>Открыть ссылку Spotify</Button></div>
-      ) : !dq ? (
+      ) : !q.trim() ? (
         <RecentSearches onPick={setQ} />
+      ) : !inFiles && (q.trim() !== dq || (search.loading && !search.data)) ? (
+        <LocalMatches query={q.trim()} />
       ) : !inFiles ? (
         <CatalogResults q={dq} search={search} onSearchFiles={() => setTab('files')} />
       ) : (
@@ -326,7 +332,7 @@ function useMoreTracks(q: string, first: SearchOut | undefined) {
     // a row above the screen counts too: a fast fling may pass it between two frames
     const o = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting || e.boundingClientRect.bottom < 0)) loadRef.current();
-    });
+    }, { rootMargin: `0px 0px ${MORE_AT * 56}px 0px` });
     o.observe(el);
     return () => o.disconnect();
   }, [trigger, tracks]);
@@ -425,12 +431,12 @@ function CatalogResults({ q, search, onSearchFiles }: { q: string; search: Searc
           <SectionTitle>Треки</SectionTitle>
           <TrackTable tracks={more.tracks} numbered album>
             <TrackTableHeader numbered album />
-            {more.tracks.map((t, i) => (
+            <VirtualRows items={more.tracks} rowKey={(t) => t.ref} render={(t, i) => (
               <Opened key={t.ref} item={{ kind: 'track', ref: t.ref, title: t.title, subtitle: t.artists?.length ? t.artists.join(', ') : t.artist, cover_url: t.cover_small_url ?? t.cover_url, link: t.album_ref ? `/album/${enc(t.album_ref)}` : null }}>
-                {i === more.trigger && <div ref={more.sentinel} aria-hidden />}
                 <TrackRow track={t} showAlbum queue={more.tracks} index={i + 1} foundIn={t.found_in} />
               </Opened>
-            ))}
+            )} />
+            <div ref={more.sentinel} aria-hidden />
           </TrackTable>
           {more.loading && (
             <div className="flex justify-center py-4 text-muted" role="status" aria-label="Загружаю ещё">
@@ -567,4 +573,22 @@ function FileAction({ c, st, onDownload }: { c: Candidate; st?: 'busy' | 'done';
       Скачать этот файл
     </Button>
   );
+}
+
+function LocalMatches({ query }: { query: string }) {
+  const songs = queryClient.getQueryData<NdLikedOut>(qk.library.liked())?.songs;
+  const matches = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/);
+    const rows = [];
+    for (const t of songs ?? []) {
+      const label = (t.title + ' ' + t.artist + ' ' + (t.album_title ?? '')).toLowerCase();
+      if (words.every((word) => label.includes(word))) rows.push(t);
+      if (rows.length === 8) break;
+    }
+    return rows;
+  }, [query, songs]);
+  return matches.length ? <section>
+    <SectionTitle>Из любимого</SectionTitle>
+    <TrackTable tracks={matches}>{matches.map((t) => <TrackRow key={t.ref} track={t} queue={matches} />)}</TrackTable>
+  </section> : <div className="px-4 py-2 text-sm text-muted" role="status">Ищем «{query}»…</div>;
 }

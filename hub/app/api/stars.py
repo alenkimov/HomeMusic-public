@@ -17,6 +17,7 @@ from app.events import bus
 from app.favorites import ND_FIELDS, AliasIndex, clear_pending, command, imported_targets, snapshot, subjects_of
 from app.favorites_liked import project_liked
 from app.library import albums
+from app.library.cards import cover_url
 from app.models.accounts import User
 from app.play_events import FavoriteTarget
 from app.schema import Schema
@@ -62,6 +63,18 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
             if key in imported and key not in states:
                 subjects.append(dict(target_type=typ, key=key[1], nd_id=obj["id"], liked=True,
                                      aliases=[f"nd:{obj['id']}"], provenance="import"))
+    # Include covers for existing Navidrome stars without loading the complete track collection.
+    known = {item["nd_id"]: item for item in subjects if item["target_type"] == "album" and item.get("nd_id")}
+    for album in body.get("album", []):
+        if not (aid := album.get("id")):
+            continue
+        if aid not in known:
+            known[aid] = dict(target_type="album", key=f"nd:{aid}", nd_id=aid, liked=True,
+                              aliases=[f"nd:{aid}"], provenance="import")
+            subjects.append(known[aid])
+        if not known[aid].get("target_data"):
+            known[aid]["target_data"] = {"title": album.get("name") or album.get("title"),
+                                          "artist": album.get("artist"), "cover_url": cover_url(album.get("coverArt"))}
     refs = {ref for ref, nd_id in liked if ref and not nd_id}  # liked tracks the library has no song of yet
     unliked = {a for x in states.values() if x.target_type == "track" and not x.liked for a in x.aliases}
     foreign = [x["id"] for x in body.get("song", []) if x.get("id") and f"nd:{x['id']}" not in unliked]

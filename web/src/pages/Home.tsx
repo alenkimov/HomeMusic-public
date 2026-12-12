@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { RecentPlaceOut, ReleaseOut, TrackOut } from '../api/types';
+import { AlbumCard } from '../components/Album';
 import { TrackRow } from '../components/catalog';
 import { ForYouTiles } from '../components/ForYouTiles';
 import { Icon, type IconName } from '../components/Icon';
@@ -20,16 +21,17 @@ export function HomePage() {
   const fresh = useUnseenReleases();
   return (
     <div className="pt-safe relative flow-root pb-6">
-      <PageBar className="absolute inset-x-0 top-0 z-10 lg:hidden">
-        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы" className="pt-safe absolute right-2 top-2">
+      <PageBar className="relative flex h-14 items-center justify-between px-4">
+        <h1 className="text-[28px] font-bold tracking-tight">Главная</h1>
+        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы" className="shrink-0">
           <span className="relative flex h-11 w-11 items-center justify-center rounded-full text-fg">
             <Icon name="bell" size={24} />
             {fresh > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-bg" />}
           </span>
         </Link>
       </PageBar>
-      <WaveHero />
       <Continue />
+      <WaveHero />
       <NewReleases />
       <section aria-label="Для вас">
         <SectionTitle>Для вас</SectionTitle>
@@ -52,7 +54,7 @@ function Continue() {
   return (
     <section aria-label="Продолжить">
       <SectionTitle>Продолжить</SectionTitle>
-      <div className="grid grid-cols-2 gap-2 px-4 min-[900px]:grid-cols-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2 px-4">
         {items.map((p) => (
           <Place key={p.to} p={p} />
         ))}
@@ -88,6 +90,7 @@ function NewReleases() {
     keep: 'releases',
   });
   useHubEvent('library', (e) => (e as { kind?: string }).kind === 'releases' && res.reload(true));
+  const [tracks, showTracks] = useState(false);
   const rows = useMemo(() => {
     const out: { t: TrackOut; r: ReleaseOut }[] = [];
     for (const r of res.data?.items ?? []) {
@@ -98,12 +101,25 @@ function NewReleases() {
     }
     return out;
   }, [res.data]);
-  if (!rows.length) return null;
+  if (!res.data?.items.length) return null;
   const queue = rows.map((x) => x.t);
   return (
     <section aria-label="Новые релизы">
       <SectionTitle right={<Link to="/subscriptions" className="text-sm text-muted hover:text-fg">Все релизы</Link>}>Новые релизы</SectionTitle>
-      {/* a wide window: two columns, 1–5 and 6–10 */}
+      <div className="flex items-center gap-5 px-4 pb-2 text-sm">
+        <button className={tracks ? 'min-h-11 text-muted' : 'min-h-11 font-semibold'} aria-pressed={!tracks} onClick={() => showTracks(false)}>Релизы</button>
+        {!!rows.length && <button className={tracks ? 'min-h-11 font-semibold' : 'min-h-11 text-muted'} aria-pressed={tracks} onClick={() => showTracks(true)}>Треки</button>}
+      </div>
+      {!tracks || !rows.length ? (
+        <div className="flex snap-x gap-4 overflow-x-auto px-4 pb-2">
+          {res.data.items.slice(0, 16).map((r) =>
+            <div className="w-[clamp(9rem,15vw,13rem)] shrink-0 snap-start scroll-ml-4" key={r.album_ref}>
+              <AlbumCard album={{ title: r.title, cover: r.cover_url, to: '/album/' + encodeURIComponent(r.album_ref), artist: r.artist }}
+                overlay={r.new && <span aria-label="Новый релиз" className="absolute right-2 top-2 size-2 rounded-full bg-accent ring-2 ring-bg" />} />
+              <p className="mt-1 text-xs text-muted">{new Date(r.release_date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })}</p>
+            </div>)}
+        </div>
+      ) : (
       <div className={rows.length > 5 ? 'min-[1700px]:grid min-[1700px]:grid-flow-col min-[1700px]:grid-cols-2 min-[1700px]:gap-x-4' : undefined} style={{ gridTemplateRows: `repeat(${Math.ceil(rows.length / 2)}, auto)` }}>
         {rows.map(({ t, r }, i) => (
           <div key={`${r.album_ref}:${t.ref}`} className="relative">
@@ -112,6 +128,7 @@ function NewReleases() {
           </div>
         ))}
       </div>
+      )}
     </section>
   );
 }

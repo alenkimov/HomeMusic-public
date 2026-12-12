@@ -8,6 +8,7 @@ import { insightsMock } from './insights.ts';
 type Json = Record<string, unknown>;
 
 const now = () => new Date().toISOString();
+let accent = 'green';
 let searchHistory: SearchRecent[] = [];
 const albumEditions = new Map<number, number[]>();
 // `size` only shows in the address (the real Hub has 1000 px and 250 px covers): lists must ask for the small one
@@ -1033,6 +1034,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     return send(res, 200, { ok: true }), true;
   }
 
+  if (p === '/api/auth/appearance') {
+    if (m === 'PUT') accent = String((await readJson(req)).accent);
+    return send(res, 200, { accent }), true;
+  }
   if (p === '/api/auth/me') return send(res, 200, { id: 1, username: 'owner', is_admin: true, public_music_url: 'https://203.0.113.10:8444', public_hub_url: 'https://203.0.113.10:8445' }), true;
   if (p === '/api/auth/logout') {
     res.setHeader('Set-Cookie', 'hm_session=; Path=/; Max-Age=0');
@@ -1720,6 +1725,16 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     const pl = { id: `pl${playlists.length + 1}`, name: String(b.name), song_count: 0, duration_s: 0 };
     playlists.unshift(pl);
     return send(res, 200, pl), true;
+  }
+  mm = p.match(/^\/api\/playlists\/([^/]+)\/order$/);
+  if (mm && m === 'PUT') {
+    const id = decodeURIComponent(mm[1]);
+    const b = await readJson(req);
+    const songs = playlistSongs.get(id) ?? [];
+    const ids = songs.map((song) => ndSong(song)?.id);
+    if (JSON.stringify(ids) !== JSON.stringify(b.previous)) return send(res, 409, { detail: 'Порядок изменился' }), true;
+    playlistSongs.set(id, (b.track_ids as number[]).map((track) => songs[ids.indexOf(track)]));
+    return send(res, 200, { ok: true }), true;
   }
   mm = p.match(/^\/api\/playlists\/([^/]+)\/(add|remove)$/);
   if (mm) {

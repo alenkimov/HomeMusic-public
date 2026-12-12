@@ -5,7 +5,7 @@ import { Icon } from '../components/Icon';
 import { useSearchField } from '../components/ListSearch';
 import { PlaylistsPick } from '../components/PlaylistsButton';
 import { Button, Empty, ErrorState, IconButton, Loading, PageHeader, ProgressBar, Segmented, cx } from '../components/ui';
-import { useDesktop } from '../lib/desktop';
+import { useWideTable } from '../lib/desktop';
 import { fmtSize, plural, toIntOrNull, tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -58,7 +58,7 @@ export function queueFilesForUpload(files: File[]) {
 }
 
 export function UploadPage() {
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const pendingRes = useHubQuery({
     queryKey: qk.system.uploads('uploaded'),
     queryFn: (s) => api.uploads('uploaded', s),

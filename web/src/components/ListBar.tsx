@@ -146,7 +146,7 @@ export function BarWindow({ icon, label, children }: { icon: IconName; label: st
       {open && desktop && (
         <>
           <button type="button" aria-label="Закрыть" className="fixed inset-0 z-10 cursor-default" onClick={() => setOpen(false)} />
-          <div className="anim-up absolute right-4 top-full z-20 w-96 rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label={label}>
+          <div className="anim-up absolute right-4 top-full z-20 w-96 max-w-[calc(100vw-2rem)] rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label={label}>
             <div className="pb-2 font-bold">{label}</div>
             {children}
           </div>
@@ -201,7 +201,7 @@ export function ListBar({ title, back, tracks, context, listId, onPlay, search, 
           </>
         ) : (
           <>
-            <IconButton icon="back" label="Назад" onClick={() => goBack(back)} className={solid ? undefined : 'ml-1 !h-10 !w-10 bg-bg/40'} />
+            <IconButton icon="back" label="Назад" onClick={() => goBack(back)} className={solid ? undefined : 'ml-1 bg-bg/40'} />
             <h1 className={cx('min-w-0 flex-1 truncate px-1 text-lg font-bold transition-opacity', gone ? 'opacity-100' : 'opacity-0')} aria-hidden={!gone}>
               {title}
             </h1>
@@ -216,7 +216,7 @@ export function ListBar({ title, back, tracks, context, listId, onPlay, search, 
         {tags && tagsOpen && desktop && (
           <>
             <button type="button" aria-label="Закрыть теги" className="fixed inset-0 z-10 cursor-default" onClick={() => setTagsOpen(false)} />
-            <div className="anim-up absolute right-4 top-full z-20 max-h-[70dvh] w-96 overflow-y-auto rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label="Теги">
+            <div className="anim-up absolute right-4 top-full z-20 max-h-[70dvh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label="Теги">
               <TagFilterBody {...tags} wrap />
               <div className="flex items-center justify-between pt-3 text-sm text-muted">
                 <span className="tabular-nums">{tags.count} из {tags.songIds.length}</span>

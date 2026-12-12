@@ -1,3 +1,6 @@
+import { useDesktop } from '../lib/desktop';
+import { setVolume } from '../lib/listen';
+import { Volume } from '../components/Volume';
 import { openTagsSheet, tagKey, tagLabel, useTrackTags, type Tag } from '../lib/tags';
 import { PlayerLight } from '../components/PlayerLight';
 import { FileRow } from '../components/FileInfo';
@@ -108,7 +111,8 @@ export function PlayerPage() {
   const pending = useListen((s) => s.pending);
   const local = useListen((s) => s.local);
   const error = useListen((s) => s.error);
-  const position = useListen((s) => s.position);
+  const desktop = useDesktop();
+  const position = useListen((s) => desktop ? 0 : s.position);
   const duration = useListen((s) => s.duration);
   const shuffle = useListen((s) => s.shuffle);
   const smart = useListen((s) => s.smart);
@@ -138,6 +142,7 @@ export function PlayerPage() {
   const { tags: trackTags } = useTrackTags(libraryId);
   const lyrics = lyricsOn;
   const wide = useWide();
+  const volume = useListen((s) => s.volume);
   const [queueOpen, setQueueOpen] = useState(() => queueAsked() && !lyricsWanted);
   // «Во весь экран» (a wide screen): the page takes the whole screen and keeps it awake. What is so is read from the
   // browser: the whole screen is also left by Esc
@@ -178,6 +183,16 @@ export function PlayerPage() {
     }
   };
 
+  useEffect(() => {
+    const queue = () => setQueueOpen((v) => !v);
+    window.addEventListener('hm:lyrics', toggleLyrics);
+    window.addEventListener('hm:queue', queue);
+    return () => {
+      window.removeEventListener('hm:lyrics', toggleLyrics);
+      window.removeEventListener('hm:queue', queue);
+    };
+  }, [textShown, textHidden]);
+
   const shownWaiting = useLasting(phase === 'resolving' || phase === 'loading'); // a wait one notices
   const cover = track?.cover_small_url || track?.cover_url;
 
@@ -213,18 +228,18 @@ export function PlayerPage() {
   const trackCtx = !isUpload(track) ? trackMenuAt(menuTrackOf(track, info), undefined, true) : undefined;
 
   return (
-    <div className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', side && 'lg:max-w-6xl')}>
+    <div className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', side && 'hm-split lg:max-w-6xl')}>
       {/* the page's own light: the look chosen on this device («Меню» → «Фон плеера») */}
       <PlayerLight cover={cover} />
       <div className="flex min-h-14 items-center gap-1 px-2">
         <IconButton icon="down" label="Свернуть" onClick={() => goBack('/home')} />
-        {wide && canFull && (
+        {desktop && canFull && (
           <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted'} />
         )}
         <PlayingFrom context={context} page={page} />
         {/* as much on the right as on the left: the name stays in the middle */}
-        {wide && canFull && <span className="w-11 shrink-0" />}
-        <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />
+        {desktop && canFull && <span className="w-11 shrink-0" />}
+        {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />}
       </div>
 
       <div className={cx(side && 'lg:grid lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] lg:items-start lg:gap-x-8 lg:px-4')}>
@@ -248,7 +263,7 @@ export function PlayerPage() {
         <div className="min-w-0">
       <div className={cx('px-6 pt-2', lyrics && !wide && 'hidden')}>
         {/* the line of the text aimed at while seeking lies over the foot of the cover */}
-        <div onContextMenu={trackCtx} className="relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-md shadow-2xl">
+        <div onContextMenu={trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
           <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
           <SeekLine aim={aim} refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} time over className="absolute inset-x-0 bottom-0" />
         </div>
@@ -274,15 +289,7 @@ export function PlayerPage() {
         {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} size={26} />}
       </div>
 
-      {track.rec && (
-        <div className="mx-6 mt-4 flex items-center gap-1 rounded-xl bg-accent/10 py-1 pl-3 pr-1" role="group" aria-label="Рекомендация">
-          <Icon name="sparkle" size={18} className="shrink-0 text-accent" />
-          <span className="min-w-0 flex-1 text-[13px] leading-tight">{track.rec.label}</span>
-          <IconButton icon="plus" label={track.rec.liked ? 'В любимое' : 'Добавить в плейлист'} onClick={() => void addRec(track)} className="!text-accent" />
-          <IconButton icon="minus" label="Не рекомендовать здесь" onClick={() => void hideRec(track)} className="text-muted" />
-        </div>
-      )}
-
+      {!desktop && <>
       <div className="relative px-6 pt-4">
         <input {...range} className="hm-range w-full" disabled={!duration || phase === 'resolving' || phase === 'error'} />
         <div className="flex justify-between pt-1 text-xs tabular-nums text-muted">
@@ -337,6 +344,7 @@ export function PlayerPage() {
         </p>
       )}
 
+      <Volume value={volume} change={setVolume} />
       <div className="flex items-center justify-between px-4 pt-2">
         {isUpload(track) ? <span /> : <TrackMenuButton track={menuTrackOf(track, info)} inPlayer />}
         <div className="flex items-center">
@@ -345,6 +353,15 @@ export function PlayerPage() {
           <IconButton icon="queue" label={queueOpen ? 'Скрыть очередь' : 'Очередь'} aria-pressed={queueOpen} onClick={() => setQueueOpen((v) => !v)} className={queueOpen ? '!text-accent' : 'text-muted'} />
         </div>
       </div>
+      </>}
+      {track.rec && (
+        <div className="mx-6 mt-4 flex items-center gap-1 text-muted" role="group" aria-label="Рекомендация">
+          <span className="min-w-0 flex-1 text-[13px] leading-tight">{track.rec.label}</span>
+          <IconButton icon="plus" label={track.rec.liked ? 'В любимое' : 'Добавить в плейлист'} onClick={() => void addRec(track)} className="!text-accent" />
+          <IconButton icon="minus" label="Не рекомендовать здесь" onClick={() => void hideRec(track)} className="text-muted" />
+        </div>
+      )}
+
       <Credits track={track} info={info} phase={phase} error={error} waiting={shownWaiting} local={local} />
       <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} />
       {!isUpload(track) && <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} />}

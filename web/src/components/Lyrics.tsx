@@ -28,6 +28,28 @@ const HOLD_MS = 4000; // after the user scrolls the text themselves it stays whe
  * a text that runs early or late; a click on where it is from opens «Другой вариант» — another source's text or,
  * there too, «this track has no lyrics» (out of the way: it is not «hide»; the mic button of the player hides). A
  * text switched off comes back with «Вернуть текст». */
+function ActiveWords({ line, ms, playing, clock, offset }: {
+  line: LyricsLine;
+  ms: number;
+  playing: boolean;
+  clock: { current: { pos: number; at: number } };
+  offset: number;
+}) {
+  const [frame, setFrame] = useState(ms);
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const tick = (now: number) => {
+      const { pos, at } = clock.current;
+      setFrame(pos * 1000 + Math.max(0, now - at) - offset);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [clock, offset, playing]);
+  return <KaraokeWords line={line} ms={playing && Math.abs(frame - ms) < 120 ? frame : ms} />;
+}
+
 export function Lyrics({ refId, songId }: { refId: string; songId?: string | null }) {
   const [shown, setShown] = useState<LyricsOut | null>(() => knownLyrics(refId, songId) ?? null);
   const [lyricsKey, setLyricsKey] = useState(`${refId}|${songId ?? ''}`);
@@ -109,8 +131,8 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     let raf = 0;
     let last = 0;
     const tick = (now: number) => {
-      // words need every frame, lines only a few updates a second
-      if (wordy || now - last > 120) {
+      // Only the active words animate every frame.
+      if (now - last >= (wordy ? 60 : 120)) {
         last = now;
         setMs((clock.current.pos + (now - clock.current.at) / 1000) * 1000);
       }
@@ -417,7 +439,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
                       ) : replace && tl?.[i] ? (
                         tl[i]
                       ) : isActive && ln.words ? (
-                        <KaraokeWords line={ln} ms={now - offset} />
+                        <ActiveWords line={ln} ms={now - offset} playing={playing && scrubAt === null} clock={clock} offset={offset} />
                       ) : ruby?.[i]?.length ? (
                         <Ruby pieces={ruby[i]} />
                       ) : (

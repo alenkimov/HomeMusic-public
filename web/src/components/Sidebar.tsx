@@ -1,3 +1,5 @@
+import { useLikedCount } from '../lib/stars';
+import { queryClient } from '../lib/queryClient';
 import { Fragment, useState } from 'react';
 import { useForYouCounts } from '../lib/forYou';
 import { forYouListId, likedListId, playlistListId } from '../lib/playbackModes';
@@ -20,6 +22,7 @@ import { Cover, cx } from './ui';
 const NAV: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
   { id: 'home', to: '/home', label: 'Главная', icon: 'home' },
   { id: 'search', to: '/search', label: 'Поиск', icon: 'search' },
+  { id: 'library', to: '/library', label: 'Библиотека', icon: 'library' },
   { id: 'more', to: '/more', label: 'Меню', icon: 'menu' },
 ];
 
@@ -44,18 +47,14 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
     keep: 'selections',
   });
   // «Любимое» is a playlist too: its number of tracks, kept fresh as ♥ are set
-  const liked = useHubQuery({
-    queryKey: qk.library.liked(),
-    queryFn: (s) => api.ndLiked(s),
-    keep: 'liked',
-  });
+  const likedCount = useLikedCount();
   // the downloads: in «Меню». A page of the library is none of the sections: its own row below is lit
-  const shown = active === 'library' ? null : active && !NAV.some((x) => x.id === active) ? 'more' : active;
+  const shown = active && !NAV.some((x) => x.id === active) ? 'more' : active;
   const item = 'flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors';
   const at = (to: string) => route.path === to;
 
   return (
-    <aside className="fixed bottom-(--tabbar-h) left-2 top-2 z-30 flex w-[calc(var(--side-w)-8px)] flex-col gap-2" aria-label="Разделы и медиатека">
+    <aside className="hm-sidebar fixed bottom-(--tabbar-h) left-2 top-2 z-30 flex w-[calc(var(--side-w)-8px)] flex-col gap-2" aria-label="Разделы и медиатека">
       <nav className="space-y-0.5 rounded-2xl bg-surface p-2" aria-label="Разделы">
         {NAV.map((t) => {
           const on = shown === t.id;
@@ -63,13 +62,13 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
             <Fragment key={t.id}>
             {/* what the followed artists released: before «Меню», which is the last of the sections */}
             {t.id === 'more' && (
-            <Link to="/subscriptions" aria-current={at('/subscriptions') ? 'page' : undefined} className={cx(item, at('/subscriptions') ? 'bg-accent/15 font-semibold text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}>
+            <Link title="Релизы" aria-label="Релизы" to="/subscriptions" aria-current={at('/subscriptions') ? 'page' : undefined} className={cx(item, at('/subscriptions') ? 'bg-accent/15 font-semibold text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}>
               <Icon name="bell" size={20} stroke={at('/subscriptions') ? 2.4 : 2} />
               <span className="flex-1">Релизы</span>
               {fresh > 0 && <span className="min-w-5 rounded-full bg-accent px-1.5 text-center text-[11px] font-bold leading-5 text-on-accent">{fresh > 99 ? '99+' : fresh}</span>}
             </Link>
             )}
-            <Link to={on ? t.to : (last[t.id] ?? t.to)} aria-current={on ? 'page' : undefined} className={cx(item, on ? 'bg-accent/15 font-semibold text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}>
+            <Link title={t.label} aria-label={t.label} to={on ? t.to : (last[t.id] ?? t.to)} aria-current={on ? 'page' : undefined} className={cx(item, on ? 'bg-accent/15 font-semibold text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}>
               <Icon name={t.icon} size={20} stroke={on ? 2.4 : 2} />
               <span className="flex-1">{t.label}</span>
               {t.id === 'more' && activeDownloads > 0 && (
@@ -93,10 +92,10 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
             </span>
             <span className="min-w-0">
               <span className={cx('block truncate', at('/liked') ? 'font-semibold text-accent' : 'text-fg')}>Любимое</span>
-              {liked.data && <span className="block truncate text-xs text-dim">{tracksWord(liked.data.songs.length)}</span>}
+              {likedCount != null && <span className="block truncate text-xs text-dim">{tracksWord(likedCount)}</span>}
             </span>
           </Link>
-          <PlayOver name="Любимое" context="liked" listId={likedListId()} page="/liked" load={async () => (await api.ndLiked()).songs} />
+          <PlayOver name="Любимое" context="liked" listId={likedListId()} page="/liked" load={async () => (await queryClient.ensureQueryData({ queryKey: qk.library.liked(), queryFn: ({ signal }) => api.ndLiked(signal), revalidateIfStale: true })).songs} />
         </div>
         {(lists.data ?? []).map((p) => {
           const to = `/playlist/${enc(p.id)}`;
@@ -111,7 +110,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
                   <span className="block truncate text-xs text-dim">{tracksWord(p.song_count + (p.pending_count ?? 0))}</span>
                 </span>
               </Link>
-              {p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={playlistListId(p.id)} page={to} load={async () => (await api.playlist(p.id)).tracks} />}
+              {p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={playlistListId(p.id)} page={to} load={async () => (await queryClient.ensureQueryData({ queryKey: qk.library.playlist(p.id), queryFn: ({ signal }) => api.playlist(p.id, signal), revalidateIfStale: true })).tracks} />}
             </div>
           );
         })}

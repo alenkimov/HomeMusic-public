@@ -1,5 +1,5 @@
 // A tiny hash router: FastAPI only has to serve index.html, everything after "#" is client side.
-import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
+import { useRef, createContext, useContext, useEffect, useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
 import { isDismissEntry } from './backDismiss';
 
 /** Fired by `navigate()` (pushState does not fire `hashchange`). */
@@ -104,13 +104,26 @@ export function matchPath(pattern: string, path: string): Record<string, string>
 type LinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> & NavigationOptions & { to: string };
 
 export function Link({ to, replace, overlay, onClick, ...rest }: LinkProps) {
+  const timer = useRef<number | undefined>(undefined);
+  const cancel = () => window.clearTimeout(timer.current);
+  useEffect(() => cancel, [to]);
+  const warm = () => {
+    if (/^\/(playlist|album|artist)\/|^\/liked$/.test(to)) void import('./prefetch').then((m) => m.warmRoute(to));
+  };
   const handle = (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e);
     if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     navigate(to, { replace, overlay });
   };
-  return <a href={'#' + to} onClick={handle} {...rest} />;
+  return <a href={'#' + to} onClick={handle} {...rest}
+    onPointerEnter={(e) => {
+      rest.onPointerEnter?.(e);
+      if (e.pointerType === 'mouse') timer.current = window.setTimeout(warm, 120);
+    }}
+    onPointerLeave={(e) => { cancel(); rest.onPointerLeave?.(e); }}
+    onPointerDown={(e) => { rest.onPointerDown?.(e); if (e.pointerType === 'touch') warm(); }}
+  />;
 }
 
 export const enc = encodeURIComponent;

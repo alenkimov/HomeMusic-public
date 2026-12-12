@@ -11,7 +11,6 @@ import { playAll } from './catalog';
 import { Icon, type IconName } from './Icon';
 import { cx, Badge } from './ui';
 
-const TINTS = ['bg-accent/15 text-accent', 'bg-[#2ba6bc]/15 text-[#5fcfe2]', 'bg-[#f2b705]/15 text-[#f5cd4d]', 'bg-[#fb923c]/15 text-[#fda766]'];
 
 /** «Для вас»: the lists that make themselves — «Микс дня», «Открытия недели», the tops, «Давно не слушал» — as
  * tiles, each with its mark in its own colour and how many tracks it has. On «Главная» and in «Библиотека».
@@ -27,7 +26,6 @@ export function ForYouTiles({ className }: { className?: string }) {
         kind={!newcomer && (counts.mix ?? 0) > 0 ? 'mix' : undefined}
         to={newcomer ? tastePath('mix') : '/mix'}
         icon="sparkle"
-        tint="bg-[#a78bfa]/15 text-[#b9a3fb]"
         title="Микс дня"
         sub={newcomer ? 'после выбора исполнителей' : count(counts.mix)}
         fresh={fresh.has('mix')}
@@ -36,18 +34,16 @@ export function ForYouTiles({ className }: { className?: string }) {
         kind={(counts.weekly ?? 0) > 0 ? 'weekly' : undefined}
         to="/discoveries"
         icon="wave"
-        tint="bg-[#4da3ff]/15 text-[#7dbbff]"
         title="Открытия недели"
         sub={count(counts.weekly)}
         fresh={fresh.has('weekly')}
       />
-      {AUTO_PLAYLISTS.map((a, i) => (
+      {AUTO_PLAYLISTS.map((a) => (
         <Tile
           key={a.kind}
           kind={(counts[a.kind] ?? 0) > 0 ? a.kind : undefined}
           to={`/auto/${a.kind}`}
           icon={a.icon}
-          tint={TINTS[i % TINTS.length]}
           title={a.title}
           sub={count(counts[a.kind])}
         />
@@ -56,7 +52,7 @@ export function ForYouTiles({ className }: { className?: string }) {
   );
 }
 
-function Tile({ kind, to, icon, tint, title, sub, fresh }: { kind?: string; to: string; icon: IconName; tint: string; title: string; sub: string; fresh?: boolean }) {
+function Tile({ kind, to, icon, title, sub, fresh }: { kind?: string; to: string; icon: IconName; title: string; sub: string; fresh?: boolean }) {
   const [busy, setBusy] = useState(false);
   const play = async () => {
     if (!kind || busy) return;
@@ -67,9 +63,9 @@ function Tile({ kind, to, icon, tint, title, sub, fresh }: { kind?: string; to: 
   };
   return (
     <div className="group relative">
-      <Link to={to} className="flex flex-col gap-2.5 rounded-2xl bg-surface px-3.5 py-3 hover:bg-raised">
+      <Link to={to} className="flex flex-col gap-2.5 rounded-lg bg-surface px-3.5 py-3 hover:bg-raised">
         <span className="flex items-center justify-between">
-          <span className={`flex h-8 w-8 items-center justify-center rounded-full ${tint}`}>
+          <span className={`flex h-8 w-8 items-center justify-center text-accent`}>
             <Icon name={icon} size={18} />
           </span>
           {/* made since it was last opened */}

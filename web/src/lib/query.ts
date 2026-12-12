@@ -65,7 +65,7 @@ export function useHubQuery<T>({
       return data;
     },
     enabled,
-    staleTime,
+    ...(staleTime !== undefined ? { staleTime } : {}),
     ...(snapshot !== undefined ? { initialData: snapshot, initialDataUpdatedAt: 0 } : {}),
   });
 

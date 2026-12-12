@@ -3,7 +3,7 @@ import type { FavoriteType } from '../api/types';
 import { markLikePending, toggleLike, useLiked } from '../lib/stars';
 import { IconButton, cx } from './ui';
 
-/** Typed favorite toggle. A catalog track may download after ♥; album/artist favorites never download it.
+/** Typed favorite toggle. A catalog track may download after ♥; saving a catalog album starts a full download.
  * `pending` is a legacy hint; an explicit own unlike always overrides it. */
 export function LikeButton({
   trackId,
@@ -37,7 +37,7 @@ export function LikeButton({
   if (!trackId && !songId && !ndId && !refId) return null;
   return (
     <IconButton
-      icon="heart"
+      icon={targetType === 'album' ? (liked ? 'check' : 'plus') : 'heart'}
       filled={liked}
       size={size}
       aria-pressed={liked}

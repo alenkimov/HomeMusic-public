@@ -231,6 +231,66 @@
     }
    }
   },
+  "/api/auth/appearance": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Appearance",
+    "operationId": "appearance_api_auth_appearance_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Appearance-Output"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Set Appearance",
+    "operationId": "set_appearance_api_auth_appearance_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Appearance-Input"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Appearance-Output"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/search/history": {
    "get": {
     "tags": [
@@ -7289,6 +7349,58 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/PlaylistOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/playlists/{playlist_id}/order": {
+   "put": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Reorder",
+    "operationId": "reorder_api_playlists__playlist_id__order_put",
+    "parameters": [
+     {
+      "name": "playlist_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Playlist Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlaylistOrderIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
         }
        }
       }
@@ -19145,6 +19257,47 @@
      "status"
     ],
     "title": "Answer"
+   },
+   "Appearance-Input": {
+    "properties": {
+     "accent": {
+      "type": "string",
+      "enum": [
+       "green",
+       "blue",
+       "orange",
+       "lavender",
+       "pink",
+       "mono"
+      ],
+      "title": "Accent",
+      "default": "green"
+     }
+    },
+    "type": "object",
+    "title": "Appearance"
+   },
+   "Appearance-Output": {
+    "properties": {
+     "accent": {
+      "type": "string",
+      "enum": [
+       "green",
+       "blue",
+       "orange",
+       "lavender",
+       "pink",
+       "mono"
+      ],
+      "title": "Accent",
+      "default": "green"
+     }
+    },
+    "type": "object",
+    "required": [
+     "accent"
+    ],
+    "title": "Appearance"
    },
    "AppendIn": {
     "properties": {
@@ -36835,6 +36988,30 @@
      "count"
     ],
     "title": "PlaylistOfSongsOut"
+   },
+   "PlaylistOrderIn": {
+    "properties": {
+     "previous": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Previous"
+     },
+     "track_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Track Ids"
+     }
+    },
+    "type": "object",
+    "required": [
+     "previous",
+     "track_ids"
+    ],
+    "title": "PlaylistOrderIn"
    },
    "PlaylistOut": {
     "properties": {

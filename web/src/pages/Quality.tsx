@@ -1,3 +1,4 @@
+import { Volume } from '../components/Volume';
 import { TrackTitle } from '../components/TrackTitle';
 import { TrackCell } from '../components/Track';
 import { titleWithVersion } from '../lib/versionLabels';
@@ -275,6 +276,7 @@ function RowState({ r }: { r: QualityRow }) {
 /** The two files of a track — the one it has and the one found — heard one at a time, each from where its picture
  * is tapped. */
 function useTwoFiles() {
+  const [volume, change] = useState(0.7);
   const audio = useRef<HTMLAudioElement | null>(null);
   const [on, setOn] = useState<{ key: string; at: number } | null>(null);
   useEffect(() => () => audio.current?.pause(), []);
@@ -288,6 +290,7 @@ function useTwoFiles() {
     if (!a) {
       a = new Audio();
       audio.current = a;
+      a.volume = volume;
     }
     if (on?.key === key && from === undefined) return stop();
     if (on?.key !== key) {
@@ -307,7 +310,7 @@ function useTwoFiles() {
     setOn({ key, at: from ?? 0 });
     void a.play().catch(() => setOn(null));
   };
-  return { on, play, stop };
+  return { on, play, stop, volume, change(v: number) { change(v); if (audio.current) audio.current.volume = v; } };
 }
 
 function RecordTitle({ row }: { row: QualityRow }) {
@@ -371,6 +374,7 @@ function Compare({ r, listening, busy, onYes, onNo, onVersion, onTake }: { r: Qu
   };
   return (
     <div className="pt-2 md:pl-[3.25rem]">
+      <Volume value={listening.volume} change={listening.change} />
       {r.kind === 'identify' && !done && (
         <p className="pb-1 text-xs text-muted">
           Каталог считает, что это «<RecordTitle row={r} />».{' '}

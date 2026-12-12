@@ -9,7 +9,7 @@ import { ServiceBadge, ServiceIcon, ServiceText } from '../components/ServiceBad
 import { ListBar } from '../components/ListBar';
 import { useSearchField } from '../components/ListSearch';
 import { Button, Checkbox, Cover, Empty, ErrorState, IconButton, ProgressBar, Segmented, SkeletonRows, StatusChip, cx } from '../components/ui';
-import { useDesktop } from '../lib/desktop';
+import { useWideTable } from '../lib/desktop';
 import { SOURCES } from './Import';
 import { useHubConnected, useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, fmtWhen, plural, warningText } from '../lib/format';
@@ -54,7 +54,7 @@ const HINTS: Record<Tab, string> = {
  * on a computer and cards on a phone, with ticks for several at once. `?import=<id>` shows one transfer's group
  * alone (its page links here), `?tab=` opens a section. */
 export function DownloadsPage() {
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const route = useRoute();
   const onlyImport = Number(route.query.get('import')) || null;
   const asked = route.query.get('tab');
@@ -75,17 +75,36 @@ export function DownloadsPage() {
   // Live updates: upsert the item; unknown items (new batches) are prepended; one taken off the list is dropped.
   // The groups' counts follow by a fresh overview, at most once a second and a half.
   const dirty = useRef(false);
+  // During imports group the SSE burst into one list update per frame.
+  const changes = useRef(new Map<number, DownloadItemOut>());
+  const frame = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (frame.current != null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    changes.current.clear();
+  }, []);
   useHubEvent('download', (d) => {
     dirty.current = true;
     if (d.quiet) return;
-    res.setData((prev) => {
-      if (!prev) return prev;
-      if (d.hidden) return prev.filter((x) => x.id !== d.id);
-      const i = prev.findIndex((x) => x.id === d.id);
-      if (i < 0) return [d, ...prev];
-      const next = prev.slice();
-      next[i] = { ...prev[i], ...d, candidates: prev[i].candidates };
-      return next;
+    changes.current.set(d.id, d);
+    if (frame.current != null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      const batch = changes.current;
+      changes.current = new Map();
+      res.setData((prev) => {
+        if (!prev) return prev;
+        const rows: DownloadItemOut[] = [];
+        for (const item of prev) {
+          const update = batch.get(item.id);
+          if (!update) rows.push(item);
+          else {
+            batch.delete(item.id);
+            if (!update.hidden) rows.push({ ...item, ...update, candidates: item.candidates });
+          }
+        }
+        return [...Array.from(batch.values()).reverse().filter((item) => !item.hidden), ...rows];
+      });
     });
   });
   useHubEvent('import', () => (dirty.current = true));

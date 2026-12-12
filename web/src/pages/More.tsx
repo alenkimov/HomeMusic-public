@@ -1,3 +1,4 @@
+import { AccentPicker } from '../components/Accent';
 import { openTelegramSetup } from '../lib/telegram';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useSession } from '../lib/session';
@@ -31,6 +32,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 export function MorePage() {
   const { me, logout } = useSession();
+  const [adminOpen, setAdminOpen] = useState(false);
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
   const downloads = useActiveDownloads();
   // what stands now behind the lines: asked once the menu opens, kept between visits — a line waits for none of it
@@ -40,11 +42,11 @@ export function MorePage() {
   const tidyWaiting = tidy.data?.total ?? 0;
   // the backups, for an admin: a red word when they are not going off the server
   const version = useVersion(); // the number at the bottom, and a dot while a release is not opened yet
-  const backup = useHubQuery({ queryKey: qk.system.backup(), queryFn: (s) => api.backup(s), enabled: me.is_admin, keep: 'menu:backup' }).data;
+  const backup = useHubQuery({ queryKey: qk.system.backup(), queryFn: (s) => api.backup(s), enabled: me.is_admin && adminOpen, keep: 'menu:backup' }).data;
   // what the Hub is built of that is behind (yt-dlp first): a count by «О сервере»
-  const behind = useHubQuery({ queryKey: qk.system.updates(), queryFn: (s) => api.updates(s), enabled: me.is_admin, keep: 'menu:updates' }).data?.outdated.length ?? 0;
+  const behind = useHubQuery({ queryKey: qk.system.updates(), queryFn: (s) => api.updates(s), enabled: me.is_admin && adminOpen, keep: 'menu:updates' }).data?.outdated.length ?? 0;
   // the outside services broken or answering otherwise («Проверка сервисов»)
-  const checksWrong = useHubQuery({ queryKey: qk.system.serviceChecks(), queryFn: (s) => api.serviceChecks(s), enabled: me.is_admin, keep: 'menu:checks' }).data?.attention ?? 0;
+  const checksWrong = useHubQuery({ queryKey: qk.system.serviceChecks(), queryFn: (s) => api.serviceChecks(s), enabled: me.is_admin && adminOpen, keep: 'menu:checks' }).data?.attention ?? 0;
   const backupWord = !backup ? undefined : !backup.connected ? 'не настроены' : backup.stale || backup.error ? 'не отправляются' : undefined;
   // what waits for the user in «Загрузки»: files to choose, failed ones — a transfer's too
   const review = useHubQuery({ queryKey: qk.downloads.overview(), queryFn: (s) => api.downloadsOverview(s), keep: 'menu:downloads' }).data?.review ?? 0;
@@ -113,30 +115,36 @@ export function MorePage() {
               </button>
             </li>
           </Group>
-          <Group>
-            <Item icon="download" tint="bg-[#3d8ef0]" to="/downloads" title="Загрузки" value={downloads > 0 ? `качается ${downloads > 99 ? '99+' : downloads}` : undefined} badge={review ? (review > 999 ? '999+' : String(review)) : undefined} badgeTone="warn" />
-            <Item icon="folder" tint="bg-[#ef8b3a]" to="/files" title={me.is_admin ? 'Все файлы' : 'Мои файлы'} />
-            <Item icon="sparkle" tint="bg-[#1f9d55]" to="/tidy" title="Наведение порядка" badge={tidyWaiting ? (tidyWaiting > 99 ? '99+' : String(tidyWaiting)) : undefined} />
-            <Item icon="sliders" tint="bg-[#30b85c]" to="/quality" title="Качество звука" value={waiting ? `ждут решения: ${waiting}` : weak ? `слабых: ${weak}` : undefined} />
+          <Group title="Моя музыка">
+            <Item icon="chart" to="/stats" title="Статистика" />
+            <Item icon="history" to="/history" title="История" />
+            <Item icon="user" to="/taste" title="Мои исполнители" />
+            {me.artist_map && <Item icon="wave" to="/map" title="Карта похожих" />}
+            <Item icon="download" to="/offline" title="Офлайн" value={kept ? tracksWord(kept) : undefined} />
+            <Item icon="ban" to="/hidden" title="Скрытое" value={hiddenCount ? String(hiddenCount) : undefined} />
           </Group>
-          <Group>
-            <Item icon="chart" tint="bg-[#2ba6bc]" to="/stats" title="Статистика" />
-            <Item icon="history" tint="bg-[#7b61d9]" to="/history" title="История" />
-            <Item icon="user" tint="bg-[#a45ad6]" to="/taste" title="Мои исполнители" />
-            {me.artist_map && <Item icon="wave" tint="bg-[#d5483f]" to="/map" title="Карта похожих" />}
-            <Item icon="download" tint="bg-[#1f9d55]" to="/offline" title="Офлайн" value={kept ? tracksWord(kept) : undefined} />
-            <Item icon="ban" tint="bg-[#b0483f]" to="/hidden" title="Скрытое" value={hiddenCount ? String(hiddenCount) : undefined} />
+          <Group title="Коллекция">
+            <Item icon="download" to="/downloads" title="Загрузки" value={downloads > 0 ? `качается ${downloads > 99 ? '99+' : downloads}` : undefined} badge={review ? (review > 999 ? '999+' : String(review)) : undefined} badgeTone="warn" />
+            <Item icon="folder" to="/files" title={me.is_admin ? 'Все файлы' : 'Мои файлы'} />
+            <Item icon="sparkle" to="/tidy" title="Наведение порядка" badge={tidyWaiting ? (tidyWaiting > 99 ? '99+' : String(tidyWaiting)) : undefined} />
+            <Item icon="sliders" to="/quality" title="Качество звука" value={waiting ? `ждут решения: ${waiting}` : weak ? `слабых: ${weak}` : undefined} />
           </Group>
+          <AccentPicker id={me.id} />
         </div>
         <div className="min-w-0 space-y-5">
-          <Group title="Администрирование">
-            {me.is_admin && <Item icon="user" tint="bg-[#3d8ef0]" to="/admin" title="Пользователи и приглашения" />}
-            {me.is_admin && <Item icon="install" tint="bg-[#6b7a8f]" to="/admin/backup" title="Резервные копии" badge={backupWord} badgeTone="warn" />}
-            {me.is_admin && <Item icon="chart" tint="bg-[#7a5af0]" to="/admin/outbound" title="Прокси и запросы" />}
-            {me.is_admin && <Item icon="check" tint="bg-[#1f9d8a]" to="/admin/checks" title="Проверка сервисов" badge={checksWrong ? String(checksWrong) : undefined} badgeTone="warn" />}
-            {me.is_admin && <Item icon="help" tint="bg-[#6b7a8f]" to="/admin/about" title="О сервере" badge={behind ? String(behind) : undefined} badgeTone="warn" />}
-            <Item icon="link" tint="bg-[#537fe2]" to="/integrations" title="Сторонние сервисы" />
-            {me.is_admin && <Item icon="lyrics" tint="bg-[#c2528b]" to="/lyrics-sources" title="Тексты и перевод" />}
+          {me.is_admin && <details open={adminOpen} onToggle={(e) => setAdminOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer px-3.5 py-3 text-xl font-semibold">Администрирование</summary>
+            <Group>
+            {me.is_admin && <Item icon="user" to="/admin" title="Пользователи и приглашения" />}
+            {me.is_admin && <Item icon="install" to="/admin/backup" title="Резервные копии" badge={backupWord} badgeTone="warn" />}
+            {me.is_admin && <Item icon="chart" to="/admin/outbound" title="Прокси и запросы" />}
+            {me.is_admin && <Item icon="check" to="/admin/checks" title="Проверка сервисов" badge={checksWrong ? String(checksWrong) : undefined} badgeTone="warn" />}
+            {me.is_admin && <Item icon="help" to="/admin/about" title="О сервере" badge={behind ? String(behind) : undefined} badgeTone="warn" />}
+            </Group>
+          </details>}
+          <Group title="Настройки">
+            <Item icon="link" to="/integrations" title="Сторонние сервисы" />
+            {me.is_admin && <Item icon="lyrics" to="/lyrics-sources" title="Тексты и перевод" />}
             <Item icon="send" brand="telegram" title="Telegram бот" value={telegramLabel} onClick={() => openTelegramSetup()} />
           </Group>
           <Group title="Импорт">
@@ -155,7 +163,7 @@ export function MorePage() {
                 <>
                   <Item
                     icon="install"
-                    tint="bg-[#30b85c]"
+
                     title="Приложение Android"
                     value={androidHasUpdate ? undefined : `v${nativeVersionName}`}
                     badge={androidHasUpdate ? 'Обновить' : undefined}
@@ -163,7 +171,7 @@ export function MorePage() {
                   />
                   <Item
                     icon="sliders"
-                    tint="bg-[#6b7a8f]"
+
                     title="Работа в фоне (батарея)"
                     value="Настройки"
                     onClick={() => nativeApp.openBatterySettings()}
@@ -173,14 +181,14 @@ export function MorePage() {
               {!nativeApp && androidBrowser && androidLatest?.available && (
                 <Item
                   icon="download"
-                  tint="bg-[#30b85c]"
+
                   title="Приложение Android"
                   value={apkSizeLabel ?? (androidLatest.version_name ? `v${androidLatest.version_name}` : 'APK')}
                   href={androidLatest.download_url ?? '/api/android/apk'}
                 />
               )}
               {!nativeApp && canInstall && !standalone && (
-                <Item icon="install" tint="bg-[#30b85c]" title="Установить веб-приложение" onClick={install} />
+                <Item icon="install" title="Установить веб-приложение" onClick={install} />
               )}
             </Group>
           )}
@@ -201,8 +209,8 @@ export function MorePage() {
 function Group({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <section>
-      {title && <h2 className="px-3.5 pb-1.5 text-[13px] text-muted">{title}</h2>}
-      <ul className="overflow-hidden rounded-2xl bg-surface">{children}</ul>
+      {title && <h2 className="px-3.5 pb-2 text-xl font-semibold">{title}</h2>}
+      <ul className="space-y-0.5">{children}</ul>
     </section>
   );
 }
@@ -212,7 +220,6 @@ function Group({ title, children }: { title?: string; children: ReactNode }) {
  * the names do, not at the card's edge. */
 function Item({
   icon,
-  tint,
   title,
   value,
   badge,
@@ -225,7 +232,6 @@ function Item({
   /** the mark of a music service instead of the icon (components/BrandIcon) */
   brand?: string;
   /** the colour of the line's mark (a class of the background; grey without one) */
-  tint?: string;
   icon: IconName;
   title: string;
   value?: string;
@@ -238,10 +244,10 @@ function Item({
 }) {
   const inner = (
     <>
-      <span className={cx('flex h-[1.875rem] w-[1.875rem] shrink-0 items-center justify-center rounded-lg text-white', brand ? 'bg-fg/10' : (tint ?? 'bg-[#6b7684]'))}>
+      <span className={cx('flex h-[1.875rem] w-[1.875rem] shrink-0 items-center justify-center rounded-lg text-white', brand ? 'bg-fg/10' : 'text-muted')}>
         {brand ? <BrandIcon service={brand} size={19} /> : <Icon name={icon} size={17} />}
       </span>
-      <span className="flex min-h-12 min-w-0 flex-1 items-center gap-2 border-b border-fg/[0.07] pr-3.5 group-last/item:border-0">
+      <span className="flex min-h-12 min-w-0 flex-1 items-center gap-2 pr-3.5">
         <span className="min-w-0 flex-1 truncate">{title}</span>
         {value && <span className="max-w-[55%] shrink-0 truncate text-sm text-muted">{value}</span>}
         {badge && <Badge solid size="md" tone={badgeTone}>{badge}</Badge>}

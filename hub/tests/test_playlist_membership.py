@@ -403,3 +403,26 @@ async def test_the_mirrors_are_read_again_only_when_navidrome_says_they_changed(
         assert await _changed(s) == [int(first)]
         nd["playlists"].pop(nd_first)  # deleted there: made again by its mirror
         assert await _changed(s) == [int(first)]
+
+
+async def test_manual_order_rejects_stale_and_duplicate_edits(env):
+    c = env["client"]
+    playlist = await new_playlist(c, "Порядок")
+    path = f"/api/playlists/{playlist}"
+    ids = list(await tids("ndK", "ndX"))
+    assert (await c.post(f"{path}/add", json={"track_ids": ids})).status_code == 200
+    invalid = {"previous": ids, "track_ids": [ids[0], ids[0]]}
+    assert (await c.put(f"{path}/order", json=invalid)).status_code == 422
+    body = {"previous": ids, "track_ids": ids[::-1]}
+    assert (await c.put(f"{path}/order", json=body)).status_code == 200
+    assert (await c.put(f"{path}/order", json=body)).status_code == 409
+    assert [t["library_track_id"] for t in (await c.get(path)).json()["tracks"]] == ids[::-1]
+
+
+async def test_account_accent_palette(env):
+    c = env["client"]
+    path = "/api/auth/appearance"
+    assert (await c.get(path)).json() == {"accent": "green"}
+    assert (await c.put(path, json={"accent": "#000000"})).status_code == 422
+    assert (await c.put(path, json={"accent": "blue"})).status_code == 200
+    assert (await c.get(path)).json() == {"accent": "blue"}

@@ -8,7 +8,7 @@ import { Icon } from '../components/Icon';
 import { TrackTitle } from '../components/TrackTitle';
 import { AudioServiceList, ServiceBadge, ServiceText } from '../components/ServiceBadge';
 import { Button, cx, ErrorState, Loading, Notice, PageHeader, ProgressBar, SectionTitle } from '../components/ui';
-import { useDesktop } from '../lib/desktop';
+import { useWideTable } from '../lib/desktop';
 import { useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, downloadStatusLabel, fmtDuration, warningText } from '../lib/format';
 import { useInterval } from '../lib/hooks';
@@ -220,7 +220,7 @@ export function DownloadDetailPage({ id }: { id: number }) {
 }
 
 function DownloadCandidates({ candidates, attach, ready, busy, onPick }: { candidates: Candidate[]; attach: boolean; ready: string[]; busy: string | null; onPick: (index: number) => void }) {
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const tracks = candidates.map(candidateTrack);
   return (
     <section aria-labelledby="download-file-selection">

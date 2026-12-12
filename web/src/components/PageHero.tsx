@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { TrackOut } from '../api/types';
-import { useDesktop } from '../lib/desktop';
+import { useWideTable } from '../lib/desktop';
 import { imageUrl } from '../lib/img';
 import { cycleListShuffle, useListen } from '../lib/listen';
 import { playAll } from '../lib/playList';
@@ -60,7 +60,7 @@ export function PlayPair({ tracks, context, listId, onPlay }: {
 /** The head of a list: its picture in its own light (the cover, blurred, fading into the page; the accent's for a
  * list with no cover), then its name with ▶ and the shuffle of `tracks` at the right. */
 export function Hero({ cover, round, title, mark, sub, right, kicker, art, tracks, context, listId, onPlay, onCover }: { cover?: string | null; round?: boolean; title: string; /** after the name: the mark of «Наведение порядка» */ mark?: ReactNode; sub?: ReactNode; right?: ReactNode; kicker?: string; art?: ReactNode; tracks?: readonly TrackOut[]; context?: string; listId?: string | null; onPlay?: () => void; onCover?: () => void }) {
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   // the cover as a soft light, blurred once into a tiny picture (`lib/softCover.ts`): no filter while drawn
   const soft = useSoftCover(cover ? imageUrl(cover) : null);
   const play = tracks?.length ? <PlayPair tracks={tracks} context={context} listId={listId} onPlay={onPlay} /> : null;
@@ -89,7 +89,7 @@ export function Hero({ cover, round, title, mark, sub, right, kicker, art, track
         {picture('w-48')}
         <div className="min-w-0 flex-1">
           {kicker && <div className="text-sm text-muted">{kicker}</div>}
-          <h2 data-list-title className="line-clamp-2 break-words text-6xl font-black leading-[1.05] tracking-tight">{title}{mark && <span className="ml-3 inline-flex align-middle">{mark}</span>}</h2>
+          <h2 data-list-title className="line-clamp-2 break-words text-[clamp(2rem,4vw,4.5rem)] font-bold leading-[1.05] tracking-tight">{title}{mark && <span className="ml-3 inline-flex align-middle">{mark}</span>}</h2>
           {sub && <div className="mt-3 text-sm text-muted">{sub}</div>}
         </div>
         {right}

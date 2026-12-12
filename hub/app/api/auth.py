@@ -1,4 +1,7 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import accounts, auth, guard, links, mailer
@@ -8,6 +11,8 @@ from app.config import get_settings
 from app.db import get_session
 from app.mixes.sources import lastfm_configured
 from app.models.accounts import User
+from app.models.system import AppSetting
+from app.schema import Schema
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -70,3 +75,23 @@ async def logout(request: Request, response: Response, s: AsyncSession = Depends
 @router.get("/me", response_model=MeOut)
 async def me(user: User = Depends(auth.current_user)):
     return await me_out(user)
+
+
+class Appearance(Schema):
+    accent: Literal["green", "blue", "orange", "lavender", "pink", "mono"] = "green"
+
+
+@router.get("/appearance")
+async def appearance(user: User = Depends(auth.current_user), s: AsyncSession = Depends(get_session)) -> Appearance:
+    row = await s.get(AppSetting, f"appearance:{user.id}")
+    return Appearance(**row.value_json) if row else Appearance()
+
+
+@router.put("/appearance")
+async def set_appearance(body: Appearance, user: User = Depends(auth.current_user),
+                         s: AsyncSession = Depends(get_session)) -> Appearance:
+    stmt = insert(AppSetting).values(key=f"appearance:{user.id}", value_json=body.model_dump())
+    await s.execute(stmt.on_conflict_do_update(index_elements=[AppSetting.key],
+                                             set_={"value_json": stmt.excluded.value_json}))
+    await s.commit()
+    return body

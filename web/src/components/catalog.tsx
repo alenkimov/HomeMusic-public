@@ -8,7 +8,7 @@ import { FileInfo } from './FileInfo';
 import { filePickerTarget, needsTrackFile, openFindFile } from '../lib/findFile';
 import type { AlbumOut, CatalogArtist, TrackOut } from '../api/types';
 import { fmtAdded, fmtCompactCount, fmtDuration, fmtNum, parseTime } from '../lib/format';
-import { useDesktop } from '../lib/desktop';
+import { useWideTable } from '../lib/desktop';
 import { useLasting } from '../lib/hooks';
 import { downloadRef, listen, touchTrack, useListen, useTrackListenPhase, watchOnScreen } from '../lib/listen';
 import { listenTrack } from '../lib/playList';
@@ -148,7 +148,7 @@ export function TrackRow({
   const shownWaiting = useLasting(waiting); // the ring over the cover / the number: only a wait one notices
   const playing = phase === 'playing' || waiting;
   const rowRef = useRef<HTMLDivElement>(null);
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const table = useTrackTable();
   const unknown = !!track.unknown;
   const needsFile = needsTrackFile(track);
@@ -290,8 +290,8 @@ export function TrackRow({
       <>
         {number !== undefined && <span className="w-5 shrink-0 text-center text-sm tabular-nums text-dim">{number}</span>}
         {searchOnCover ? missingCover(40) : (
-          <span className="relative flex h-10 w-10 shrink-0 items-center justify-center">
-            <Cover src={track.cover_small_url || track.cover_url} size={40} alt="" />
+          <span className={cx('relative flex shrink-0 items-center justify-center', desktop ? 'size-10' : 'size-12')}>
+            <Cover src={track.cover_small_url || track.cover_url} size={desktop ? 40 : 48} alt="" />
             <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !shownWaiting && !(releaseFeed && current) && 'opacity-0', hover && action && 'group-hover/track:opacity-100', releaseFeed && action && 'group-focus-within/track:opacity-100')}>
               {playMark}
             </span>
@@ -306,7 +306,7 @@ export function TrackRow({
         </span>
       </span>
     ) : null;
-  const nameClass = cx('min-w-0 text-[15px]', !releaseFeed && 'truncate', titleColor);
+  const nameClass = cx('min-w-0 font-medium', desktop ? 'text-[15px]' : 'text-base', !releaseFeed && 'truncate', titleColor);
   const correctionMark = track.corrections?.length ? <CatalogCorrectionMark corrections={track.corrections} /> : null;
   const names = (sub: ReactNode, separateAction = false) => (
     <span className="block min-w-0 flex-1">
@@ -323,7 +323,7 @@ export function TrackRow({
         )}
         {correctionMark}
       </span>
-      <span className={cx('flex items-center gap-1.5 text-[13px]', needsFile ? 'text-dim' : 'text-muted')}>
+      <span className={cx('flex items-center gap-1.5 text-sm', needsFile ? 'text-dim' : 'text-muted')}>
         <KeptMark refId={track.ref} />
         <span className={releaseFeed ? 'line-clamp-2 min-w-0 wrap-anywhere' : 'truncate'}>{sub}</span>
         {sourceMarks}
@@ -556,8 +556,10 @@ export function TrackRow({
           {selected && <Icon name="check" size={18} stroke={3} className="shrink-0 text-accent" />}
           {releaseFeed && !needsFile && track.duration_s != null && <span className="shrink-0 text-xs tabular-nums text-dim">{fmtDuration(track.duration_s)}</span>}
           <span data-row-actions className="contents">
-            {primaryAction}
-            <TrackMenuButton track={menuTrack} extra={extras} className="w-10" />
+            {primaryAction ?? (!needsFile && !selecting && (
+              <SaveButton songId={likeTarget.songId} refId={track.ref} listKey={tagKey(track)} title={track.title} data={likeTarget.data} />
+            ))}
+            <TrackMenuButton track={menuTrack} extra={extras} className="w-11" />
           </span>
         </div>
       </SwipeRow>
@@ -603,7 +605,7 @@ export function ReleaseCard({ album, showArtist = false, onDownload, busy, showS
 /** The head of a track list on a computer: the names of the columns over `TrackRow`s (the same grid), and the menu
  * that switches the optional ones (a click on ⋯ or a right click on the head). `numbered`, `album` — as the rows
  * of this list are drawn (`number`, `showAlbum`). On a phone there is no table and no head. */
-export type ListSort = 'new' | 'old' | 'most' | 'least' | null;
+export type ListSort = 'title' | 'artist' | 'album' | 'duration' | '-title' | '-artist' | '-album' | '-duration' | 'new' | 'old' | 'most' | 'least' | null;
 
 /** `added`: the list has «Дата добавления»; a click on that column sorts by it — the newest first, then the oldest
  * first, then the list's own order again (`sort`, `onSort`). `plays`: the «Прослушивания» column, sorted the same
@@ -626,7 +628,7 @@ function AudienceCell({ value, label }: { value?: number | null; label: string }
 }
 
 export function TrackTableHeader({ numbered = false, album = false, added = false, tags = false, plays = false, playsLabel, sort = null, onSort, heads }: { heads?: Partial<Record<'title' | 'album' | 'file', SortHead>>; numbered?: boolean; album?: boolean; added?: boolean; tags?: boolean; plays?: boolean; playsLabel?: string; sort?: ListSort; onSort?: (next: ListSort) => void }) {
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const table = useTrackTable();
   const cols = useTrackColumns();
   const visible = table?.visible ?? {

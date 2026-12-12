@@ -1,3 +1,6 @@
+import { LikeButton } from '../components/LikeButton';
+import { PlaylistOrder } from '../components/PlaylistOrder';
+import { request } from '../api/http';
 import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArtistBanner, ArtistPage, BannerPicture } from './Artist';
 import { api } from '../api/client';
@@ -32,7 +35,7 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
 import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
-import { attempt, confirmDialog } from '../lib/ui';
+import { attempt, toastError, confirmDialog } from '../lib/ui';
 import { openPlaylistMenu } from '../lib/playlistMenu';
 import { useSmartPage } from '../lib/smartShuffle';
 import { likedListId, ndAlbumListId, ndArtistListId, playlistListId, selectionListId } from '../lib/playbackModes';
@@ -72,6 +75,14 @@ function byAdded<T extends { t: TrackOut; i: number }>(list: T[], sort: ListSort
   if (!sort) return list;
   const playsOf = (id?: string | null) => (id ? (counts ? (counts[id] ?? 0) : playCount(id)) : 0);
   if (sort === 'most' || sort === 'least') return list.toSorted((a, b) => (playsOf(b.t.nd_song_id) - playsOf(a.t.nd_song_id)) * (sort === 'most' ? 1 : -1) || a.i - b.i);
+  if (sort !== 'new' && sort !== 'old') {
+    const field = sort.replace(/^-/, '').replace(/^album$/, 'album_title') as 'duration' | 'title' | 'artist' | 'album_title';
+    const direction = sort.startsWith('-') ? -1 : 1;
+    const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+    return list.toSorted(({ t: a }, { t: b }) => direction * (field === 'duration'
+      ? (a.duration_s ?? 0) - (b.duration_s ?? 0)
+      : collator.compare(a[field] ?? '', b[field] ?? '')));
+  }
   const at = (t: TrackOut) => (t.added_at ? parseTime(t.added_at).getTime() : NaN);
   return list.toSorted((a, b) => {
     const x = at(a.t);
@@ -261,10 +272,13 @@ export function SelectionPage({ id }: { id: string }) {
   const route = useRoute();
   const tags = useTags();
   const unsaved = id === 'library';
-  const sel = useHubQuery({
-    queryKey: qk.library.selection(id),
-    queryFn: async (s) => (unsaved ? null : ((await api.tagSelections(s)).find((x) => String(x.id) === id) ?? null)),
+  const selections = useHubQuery({
+    queryKey: qk.library.selections(),
+    queryFn: (s) => api.tagSelections(s),
+    enabled: !unsaved,
+    keep: 'selections',
   });
+  const sel = { ...selections, data: selections.data?.find((x) => String(x.id) === id) };
   const scope = unsaved ? 'library' : sel.data?.scope;
   const src = useHubQuery({
     queryKey: qk.library.selectionScope(scope ?? ''),
@@ -310,7 +324,7 @@ export function SelectionPage({ id }: { id: string }) {
     const r = await attempt(() => api.tagSelectionSave(sel.data!.id, { name: sel.data!.name, scope: sel.data!.scope, filter }), 'Подборка обновлена');
     setBusy(false);
     if (r) {
-      sel.setData(r);
+      selections.setData((list) => list?.map((t) => t.id === r.id ? r : t));
       selectionsChanged();
     }
   };
@@ -414,6 +428,20 @@ export function PlaylistPage({ id }: { id: string }) {
         tracks={playing}
         listId={listId}
       />}
+      {all.length > 1 && !search.alone && (
+        <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} sort={sort} setSort={setSort}
+          save={async (tracks) => {
+            const previous = all.map((t) => t.library_track_id);
+            const track_ids = tracks.map((t) => t.library_track_id);
+            res.setData({ ...p, tracks });
+            try {
+              await request('PUT', '/api/playlists/' + encodeURIComponent(id) + '/order', { json: { previous, track_ids } });
+            } catch (e) {
+              res.setData(p);
+              toastError(e);
+            } finally { res.reload(); }
+          }} />
+      )}
       {all.length ? (
         <>
           {saving && <SaveSelection scope={`playlist:${id}`} filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
@@ -639,6 +667,8 @@ export function NdAlbumPage({ id }: { id: string }) {
         artists={[{ name: a.artist, to: a.artist_id ? `/lib/artist/${enc(a.artist_id)}` : null }]}
         facts={[a.year, tracksWord(a.song_count), a.duration_s ? fmtLength(a.duration_s) : null]}
         onCover={() => openAlbumArtwork(artwork)}
+        right={<LikeButton targetType="album" ndId={id} refId={a.release_id ? String(a.release_id) : undefined}
+          title={a.title} data={{ title: a.title, artist: a.artist, cover_url: a.cover_url }} />}
         tracks={tracks}
         listId={ndAlbumListId(id)}
       />

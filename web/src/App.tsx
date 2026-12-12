@@ -1,3 +1,4 @@
+import { useAccent } from './components/Accent';
 import { PageScrollbar } from './components/PageScrollbar';
 import { startupStep } from './lib/startup';
 import { useVersionLabelsSync } from './lib/versionLabels';
@@ -436,6 +437,7 @@ export function App() {
   }, []);
   // whom the user does not listen to: the player needs it from the start, to go past their tracks
   const uid = me?.id;
+  useAccent(uid);
   useEffect(() => uid != null ? watchManualQueue() : undefined, [uid]);
   // the kept lists, as subscriptions: brought up to date when the app opens for the account
   useEffect(() => { if (uid != null) void initOffline().then(() => syncKept()); }, [uid]);
@@ -490,28 +492,26 @@ export function App() {
   const playerPage = fullPlayer && !mobilePlayer;
   const panel = desktop && !playerPage;
   // a computer's page fills the panel unless its route says otherwise (`Width`); a phone's is a phone's column
-  const width = !panel ? 'max-w-(--app-w)' : resolved?.width === 'text' ? 'max-w-(--app-w)' : resolved?.width === 'wide' ? 'max-w-6xl' : '';
+  const width = playerPage ? '' : !panel ? 'max-w-(--app-w)' : resolved?.width === 'text' ? 'max-w-(--app-w)' : resolved?.width === 'wide' ? 'max-w-6xl' : '';
   return (
     <SessionContext.Provider key={me.id} value={{ me, logout, refresh }}>
       <RouteBackground.Provider value={background}>
         <div inert={mobilePlayer}>
-          {/* The frame over the desktop page keeps its corners round while the window scrolls beneath it. */}
           <div className={cx(panel && 'pl-[calc(var(--side-w)+8px)] pr-2 pt-(--page-top)')}>
             <div className={cx('min-h-dvh overflow-x-clip', panel && 'hm-page')}>
-              <main ref={page} className={cx('mx-auto', width, !playerPage && 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
-                <Suspense fallback={<div className="flex justify-center py-20"><Spinner className="text-accent" /></div>}>
+              <main ref={page} className={cx('mx-auto', width, 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
+                <Suspense fallback={<div role="status" aria-label="Загрузка страницы" className="mx-5 mt-5 h-8 w-40 rounded-md bg-surface" />}>
                   {resolved?.node}
                 </Suspense>
                 {!playerPage && <PlayerSpacer />}
               </main>
             </div>
           </div>
-          {panel && <div aria-hidden="true" className="pointer-events-none fixed bottom-(--tabbar-h) left-[calc(var(--side-w)+8px)] right-2 top-(--page-top) z-[25] rounded-2xl shadow-[0_0_0_100vmax_var(--color-bg)]" />}
           {/* the page's scrollbar at its own edge, not the browser's at the window's (a mouse only) */}
           <PageScrollbar panel={panel} />
-          {!playerPage && (desktop ? (
+          {desktop ? (
             <>
-              <Sidebar active={resolved?.tab ?? null} last={lastByTab} />
+              {panel && <Sidebar active={resolved?.tab ?? null} last={lastByTab} />}
               <DesktopPlayer />
             </>
           ) : !mobileSearch ? (
@@ -519,7 +519,7 @@ export function App() {
               <MiniPlayer />
               <TabBar active={resolved?.tab ?? null} last={lastByTab} />
             </>
-          ) : null)}
+          ) : null}
           {!fullPlayer && <SelectionBar />}
         </div>
       </RouteBackground.Provider>

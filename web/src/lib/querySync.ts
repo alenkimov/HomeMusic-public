@@ -8,6 +8,7 @@ import { qk } from './queryKeys';
 export function startQuerySync(): () => void {
   const offLibrary = hubEvents.on('library', (e) => {
     coalesceInvalidate('library:playlists', qk.library.playlists());
+    if (listChanged(e)) coalesceInvalidate('library:selections', qk.library.selections());
     coalesceInvalidate('library:home', qk.library.home());
     coalesceInvalidate('library:files', qk.library.files());
     coalesceInvalidate('library:nd-artists', qk.library.ndArtists());

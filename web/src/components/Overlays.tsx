@@ -54,13 +54,13 @@ export function Overlays() {
           <div
             key={t.id}
             className={cx(
-              'anim-up pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-xl px-4 py-3 text-sm shadow-xl',
+              'anim-up pointer-events-auto flex w-full max-w-sm items-center gap-2 rounded-lg px-3 py-1 text-sm',
               t.kind === 'error' ? 'bg-[#3a1715] text-[#ffd9d6]' : t.kind === 'success' ? 'bg-[#123321] text-[#c8f7d8]' : 'bg-[#2a2a2a] text-fg',
             )}
             role={t.kind === 'error' ? 'alert' : 'status'}
           >
             <Icon name={t.kind === 'error' ? 'alert' : t.kind === 'success' ? 'check' : 'bell'} size={18} className="shrink-0" />
-            <span className="min-w-0 flex-1">{t.kind === 'error' || t.services ? <ServiceText text={t.text} /> : t.text}</span>
+            <span className="max-h-24 min-w-0 flex-1 overflow-y-auto">{t.kind === 'error' || t.services ? <ServiceText text={t.text} /> : t.text}</span>
             {t.link && (
               <button
                 type="button"
@@ -74,7 +74,7 @@ export function Overlays() {
                 {t.link.label}
               </button>
             )}
-            <button type="button" aria-label="Скрыть" className="-mr-1 shrink-0 p-1 text-muted" onClick={() => dismissToast(t.id)}>
+            <button type="button" aria-label="Скрыть" className="grid size-11 shrink-0 place-items-center text-muted" onClick={() => dismissToast(t.id)}>
               <Icon name="x" size={16} />
             </button>
           </div>

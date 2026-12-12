@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useMemo } from 'react';
 import type { LyricsBg, LyricsLine, LyricsWord } from '../lib/lyrics';
 import { cx } from './ui';
 
@@ -104,8 +104,7 @@ function SyllableSpan({ w, text, end, ms, subtle }: { w: LyricsWord; text: strin
 
 /** Word/syllable karaoke line with smooth gradient sweep, gentle lift/glow on held notes, and syllable joining. */
 export function KaraokeWords({ line, ms }: { line: LyricsLine; ms: number }) {
-  const words = line.words ?? [];
-  const groups = groupWords(words, line.text, line.end);
+  const groups = useMemo(() => groupWords(line.words ?? [], line.text, line.end), [line]);
   return (
     <>
       {groups.map((g, gi) => (

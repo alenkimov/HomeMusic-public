@@ -1,3 +1,5 @@
+import { useFavoriteAlbums, useLikedCount } from '../lib/stars';
+import { AlbumCard } from '../components/Album';
 import { Chip } from '../components/Chip';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useFollowedCount, useUnseenReleases } from '../lib/releases';
@@ -7,7 +9,7 @@ import { Icon } from '../components/Icon';
 import { ArtistBubble, TrackRow, TrackTableHeader } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
-import { useHubEvent } from '../lib/events';
+
 import { plural } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
@@ -23,17 +25,17 @@ import { Link, navigate } from '../lib/router';
 export function LibraryPage() {
   const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
   const { me } = useSession();
-  const liked = useHubQuery({ queryKey: qk.library.liked(), queryFn: (s) => api.ndLiked(s), keep: 'liked' });
+  const likedCount = useLikedCount();
   const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s), keep: 'selections' });
-  const again = () => {
-    lists.reload(true);
-    liked.reload(true);
-    sels.reload(true);
-  };
-  // the Hub says when a playlist or a ♥ changes
-  useHubEvent('library', again);
-  useHubEvent('reconnect', again);
-
+  const favorites = useFavoriteAlbums();
+  const albums = favorites.map((t) => {
+    return {
+      title: String(t.data?.title || 'Альбом'),
+      artist: String(t.data?.artist || ''),
+      cover: String(t.data?.cover_url || ''),
+      to: t.ref ? '/album/' + encodeURIComponent(t.ref) : '/lib/album/' + encodeURIComponent(t.ndId ?? ''),
+    };
+  });
   const followed = useFollowedCount();
   const fresh = useUnseenReleases();
 
@@ -47,10 +49,21 @@ export function LibraryPage() {
         </span>
       </PageBar>
 
+      <div className="flex flex-wrap gap-2 py-3">
+        <Chip size="lg" to="/lib/albums">Все альбомы</Chip>
+        <Chip size="lg" to="/artists">Исполнители</Chip>
+        <Chip size="lg" to="/offline">Офлайн</Chip>
+      </div>
+      {!!albums.length && <>
+        <Title>Любимые альбомы</Title>
+        <div className="flex gap-4 overflow-x-auto pb-2">
+          {albums.map((album) => <AlbumCard key={album.to} album={album} className="w-36 shrink-0" />)}
+        </div>
+      </>}
       <Title>Плейлисты</Title>
-      <ul className="overflow-hidden rounded-2xl bg-surface">
+      <ul className="overflow-hidden">
         <li className="border-b border-fg/5">
-          <PlaylistRow playlist={{ title: 'Любимое', to: '/liked', owners: [me.username], count: liked.data?.songs.length, mark: LIKED_MARK }} className="hover:bg-fg/5" />
+          <PlaylistRow playlist={{ title: 'Любимое', to: '/liked', owners: [me.username], count: likedCount, mark: LIKED_MARK }} className="hover:bg-fg/5" />
         </li>
         <Row
           to="/subscriptions"
@@ -84,7 +97,7 @@ export function LibraryPage() {
 }
 
 function Title({ children }: { children: ReactNode }) {
-  return <h2 className="px-1 pb-2 pt-5 text-[13px] font-semibold uppercase tracking-wide text-muted">{children}</h2>;
+  return <h2 className="px-1 pb-2 pt-5 text-xl font-semibold">{children}</h2>;
 }
 
 /** A row of the group of playlists: the rule between two rows starts after the picture. */
@@ -107,7 +120,7 @@ function Row({ to, title, sub, art }: { to: string; title: string; sub?: string;
  * kept as such. The field has the cursor at once: the page is opened to type. */
 export function LibrarySearchPage() {
   const [q, setQ] = useState('');
-  const dq = useDebounced(q.trim(), 250);
+  const dq = useDebounced(q.trim(), 100);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
   const res = useHubQuery({

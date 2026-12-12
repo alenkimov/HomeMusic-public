@@ -24,8 +24,8 @@ export const TRACK_COLUMN_LABELS: Record<keyof TrackColumns, string> = {
 const KEY = 'hm-track-columns';
 /** Shown until the user says otherwise: the tags and the listens are for those who want them. */
 const DEFAULTS: TrackColumns = {
-  album: true, tagLang: false, tagGenre: false, tagOwn: false, added: true, plays: false,
-  spotify: true, file: true, duration: true,
+  album: true, tagLang: false, tagGenre: false, tagOwn: false, added: false, plays: false,
+  spotify: false, file: false, duration: true,
 };
 
 function load(): TrackColumns {
@@ -33,8 +33,8 @@ function load(): TrackColumns {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<TrackColumns>;
     return {
       album: saved.album !== false, tagLang: saved.tagLang === true, tagGenre: saved.tagGenre === true, tagOwn: saved.tagOwn === true,
-      added: saved.added !== false, plays: saved.plays === true, file: saved.file !== false, duration: saved.duration !== false,
-      spotify: saved.spotify !== false,
+      added: saved.added === true, plays: saved.plays === true, file: saved.file === true, duration: saved.duration !== false,
+      spotify: saved.spotify === true,
     };
   } catch {
     return DEFAULTS;

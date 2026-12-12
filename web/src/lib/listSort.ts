@@ -5,7 +5,7 @@ import type { ListSort } from '../components/catalog';
  * device: left and come back to — or opened tomorrow — it is as it was sorted, until its own order is asked for
  * again. Kept by the list's name (`playlist:<id>`, `liked`…). */
 const KEY = 'hm-list-sort';
-const ORDERS: readonly ListSort[] = ['new', 'old', 'most', 'least'];
+const ORDERS: readonly ListSort[] = ['new', 'old', 'most', 'least', 'title', 'artist', 'album', 'duration', '-title', '-artist', '-album', '-duration'];
 
 let kept: Record<string, ListSort> | null = null;
 function all(): Record<string, ListSort> {

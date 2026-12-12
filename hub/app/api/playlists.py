@@ -225,6 +225,26 @@ async def get_playlist(playlist_id: str, request: Request, user: User = Depends(
     return Response(f'{head[:-1]},"tracks":{tracks}}}', media_type="application/json", headers=kept)
 
 
+class PlaylistOrderIn(Schema):
+    previous: list[int]
+    track_ids: list[int]
+
+
+@router.put("/{playlist_id}/order")
+async def reorder(playlist_id: str, body: PlaylistOrderIn, user: User = Depends(current_user),
+                  s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+    p = await _own(s, user, playlist_id, change=True)
+    await playlists.lock(s, p.id)
+    items = {item.track_id: item.id for item, _ in await playlists.items(s, p.id)}
+    if list(items) != body.previous:
+        raise HTTPException(409, "Плейлист уже изменился. Обновите список и повторите.")
+    if len(body.track_ids) != len(items) or set(body.track_ids) != items.keys():
+        raise HTTPException(422, "Порядок должен включать каждый трек ровно один раз")
+    await playlists.reorder(s, p, [items[t] for t in body.track_ids])
+    await _changed(s, p)
+    return OkOut()
+
+
 @router.post("/{playlist_id}/remove")
 async def remove(playlist_id: str, body: PlaylistRemoveIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:

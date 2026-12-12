@@ -60,7 +60,13 @@ export function toast(text: string, kind: Toast['kind'] = 'info', link?: Toast['
   if (kind === 'error') report(text);
   const shown = toastStore.get().find((x) => x.text === text && x.kind === kind);
   const t: Toast = { id: shown?.id ?? ++toastSeq, text, kind, link, services };
-  toastStore.set(shown ? toastStore.get().map((x) => (x === shown ? t : x)) : [...toastStore.get().slice(-2), t]);
+  const current = toastStore.get()[0];
+  if (current && !shown && kind !== 'error' && !link && (current.link || current.kind === 'error')) return t.id;
+  if (current) {
+    window.clearTimeout(toastTimers.get(current.id));
+    toastTimers.delete(current.id);
+  }
+  toastStore.set([t]);
   window.clearTimeout(toastTimers.get(t.id));
   toastTimers.set(t.id, window.setTimeout(() => dismissToast(t.id), kind === 'error' ? 6000 : 3500));
   return t.id;

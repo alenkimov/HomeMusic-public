@@ -1,6 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { TrackAudience, TrackOut } from '../api/types';
-import { useDesktop } from '../lib/desktop';
+import { useWideTable } from '../lib/desktop';
 import { audienceKey, useTrackAudience } from '../lib/trackAudience';
 import { fitTrackColumns, trackGridMinWidth, useTrackColumns, type TrackColumns, type TrackTableKind } from '../lib/trackColumns';
 
@@ -27,7 +27,7 @@ export function TrackTable({ tracks, numbered = false, album = false, added = fa
   children: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const desktop = useDesktop();
+  const desktop = useWideTable();
   const settings = useTrackColumns();
   const [width, setWidth] = useState(Infinity);
   useLayoutEffect(() => {
