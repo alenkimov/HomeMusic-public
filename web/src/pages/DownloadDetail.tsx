@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { api, withQuery } from '../api/client';
 import type { Candidate, DownloadItemOut, DownloadStep } from '../api/types';
 import { candidateFile, candidateTrack, fileRef } from '../components/candidate';
@@ -7,12 +7,13 @@ import { FileInfo } from '../components/FileInfo';
 import { Icon } from '../components/Icon';
 import { TrackTitle } from '../components/TrackTitle';
 import { AudioServiceList, ServiceBadge, ServiceText } from '../components/ServiceBadge';
-import { Button, cx, ErrorState, Loading, Notice, PageHeader, ProgressBar, SectionTitle } from '../components/ui';
+import { Button, cx, ErrorState, SkeletonRows, Notice, PageHeader, ProgressBar, SectionTitle } from '../components/ui';
 import { useWideTable } from '../lib/desktop';
 import { useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, downloadStatusLabel, fmtDuration, warningText } from '../lib/format';
 import { useInterval } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
+import { queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { listen } from '../lib/listen';
 import { Link } from '../lib/router';
@@ -44,13 +45,15 @@ export function DownloadDetailPage({ id }: { id: number }) {
   });
   useHubEvent('reconnect', () => res.reload(true));
 
-  if (res.loading)
+  if (res.loading) {
+    const item = queryClient.getQueryData<DownloadItemOut[]>(qk.downloads.list())?.find((row) => row.id === id);
     return (
       <>
-        <PageHeader title="Загрузка" back="/downloads" />
-        <Loading />
+        <PageHeader title={item?.title ?? 'Загрузка'} sub={item?.artist} back="/downloads" />
+        <SkeletonRows n={3} />
       </>
     );
+  }
   if (res.error || !res.data)
     return (
       <>
@@ -143,7 +146,7 @@ export function DownloadDetailPage({ id }: { id: number }) {
         />
       )}
       <div className="px-4 py-2">
-        <section className={choosing ? 'space-y-3' : 'card space-y-4 p-4'}>
+        <section className="space-y-3">
           {!choosing && (
             <div className="flex items-center gap-3" role="status">
               <span className={cx('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl', done ? 'bg-accent/15 text-accent' : 'bg-raised text-muted')}>
@@ -214,14 +217,19 @@ export function DownloadDetailPage({ id }: { id: number }) {
         </section>
       </div>
 
-      <Journal steps={item.log ?? []} />
+      {!!item.log?.length && <details className="group px-4">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm text-muted hover:text-fg [&::-webkit-details-marker]:hidden">
+          Журнал загрузки · {item.log.length}<Icon name="down" size={16} className="group-open:rotate-180" />
+        </summary>
+        <Journal steps={item.log} compact />
+      </details>}
     </div>
   );
 }
 
 function DownloadCandidates({ candidates, attach, ready, busy, onPick }: { candidates: Candidate[]; attach: boolean; ready: string[]; busy: string | null; onPick: (index: number) => void }) {
   const desktop = useWideTable();
-  const tracks = candidates.map(candidateTrack);
+  const tracks = useMemo(() => candidates.map(candidateTrack), [candidates]);
   return (
     <section aria-labelledby="download-file-selection">
       <SectionTitle id="download-file-selection">Выберите файл</SectionTitle>
@@ -241,7 +249,7 @@ function DownloadCandidates({ candidates, attach, ready, busy, onPick }: { candi
                 onClick: () => window.open(track.page_url, '_blank', 'noopener,noreferrer'),
               }] : undefined}
               primaryAction={
-                <Button small variant={attach && ready.includes(track.ref) ? 'primary' : 'secondary'} busy={busy === `c${i}`} disabled={busy !== null} onClick={() => onPick(i)} className="shrink-0">
+                <Button small variant={attach && ready.includes(track.ref) ? 'primary' : 'secondary'} busy={busy === `c${i}`} disabled={busy !== null} onClick={() => onPick(i)} className="min-h-11 shrink-0">
                   {attach && ready.includes(track.ref) ? 'Привязать' : 'Скачать'}
                 </Button>
               }
@@ -278,13 +286,13 @@ function JournalMessage({ step }: { step: DownloadStep }) {
 
 /** «Журнал»: the steps of the download in order — where the file was looked for, which ones were tried and why each
  * was dropped or taken. The first word of a verdict («Выбран:», «Не подошёл:») is in its colour. */
-export function Journal({ steps }: { steps: DownloadStep[] }) {
+export function Journal({ steps, compact }: { steps: DownloadStep[]; compact?: boolean }) {
   if (!steps.length) return null;
   const clock = (iso: string) => new Date(iso + (/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? '' : 'Z')).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   return (
     <section aria-label="Журнал загрузки">
-      <SectionTitle>Журнал</SectionTitle>
-      <ol className="px-4 pb-2">
+      {!compact && <SectionTitle>Журнал</SectionTitle>}
+      <ol className={compact ? "pb-2" : "px-4 pb-2"}>
         {steps.map((s, i) => (
           <li key={i} className="relative flex gap-3 pb-3.5 text-sm last:pb-1">
             {i < steps.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-[5px] top-4 w-px bg-line" />}

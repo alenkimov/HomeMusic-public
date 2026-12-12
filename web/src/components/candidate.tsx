@@ -3,9 +3,8 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { Candidate, FileOut, TrackOut } from '../api/types';
 import { fmtDate, fmtDuration } from '../lib/format';
 import { ServiceBadge } from './ServiceBadge';
-import { listen, touchTrack, useListen, watchOnScreen } from '../lib/listen';
+import { listen, touchTrack, useTrackListenPhase, watchOnScreen } from '../lib/listen';
 import { type ListenTrack } from '../lib/listenTrack';
-import { ListenButton } from './catalog';
 import { Icon } from './Icon';
 import { SaveButton } from './PlaylistsButton';
 import { TrackMenuButton } from './TrackMenu';
@@ -80,7 +79,8 @@ export function CandidateRow({ c, action, queue }: { c: Candidate; action?: Reac
   const ref = fileRef(c);
   const listenable = !!queue;
   const rowRef = useRef<HTMLDivElement>(null);
-  const current = useListen((s) => listenable && s.track?.ref === ref);
+  const phase = useTrackListenPhase(ref);
+  const playing = phase === 'playing' || phase === 'resolving' || phase === 'loading';
   useEffect(() => (rowRef.current && listenable ? watchOnScreen(rowRef.current, ref) : undefined), [ref, listenable]);
   const str = (k: string) => (typeof c.extra?.[k] === 'string' ? (c.extra[k] as string) : null);
   // hitmoz's full title with the version; a re-upload's own title ("Трек – Исполнитель (без цензуры)")
@@ -89,45 +89,47 @@ export function CandidateRow({ c, action, queue }: { c: Candidate; action?: Reac
   const mark = censorship(c);
   const facts = [
     c.bitrate_kbps ? `${c.bitrate_kbps} kbps` : null,
-    fmtDuration(c.duration_s) || null,
     c.upload_date ? `загружен ${fmtDate(c.upload_date)}` : null,
   ].filter(Boolean);
+  const cover = <Cover src={c.cover_url} size={44} alt="" />;
   return (
-    <div ref={rowRef} className={cx('flex gap-3 py-3 pl-4', listenable ? 'pr-1' : 'pr-4')}>
-      <Cover src={c.cover_url} size={52} />
-      <div className="min-w-0 flex-1">
-        <div className={cx('truncate text-[15px]', current && 'text-accent')}><TrackTitle title={c.title} track={c} /></div>
-        <div className="truncate text-[13px] text-muted">{[c.artist, c.album, c.year].filter(Boolean).join(' · ')}</div>
-        {version && version !== c.title && <div className="truncate text-xs text-dim">{version}</div>}
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-          <ServiceBadge service={c.provider} className="rounded bg-fg/8 px-1.5 py-0.5 font-medium text-fg" />
-          {mark && (
-            <span className={cx('rounded px-1.5 py-0.5 font-medium', mark.tone === 'good' ? 'bg-accent/15 text-accent' : 'bg-warn/15 text-warn')}>
-              {mark.text}
-            </span>
-          )}
-          {channel && <span className="max-w-full truncate">канал {channel}</span>}
-          {facts.map((f) => (
-            <span key={f as string}>{f}</span>
-          ))}
-          {c.score ? <span className="text-dim">совпадение {Math.round(c.score * 100)}%</span> : null}
-          {c.page_url && (
-            <a href={c.page_url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-0.5 text-dim underline-offset-2 hover:underline" aria-label="Открыть страницу источника">
-              источник <Icon name="external" size={12} />
-            </a>
-          )}
-        </div>
-        {action && <div className="mt-2">{action}</div>}
-      </div>
-      {queue && (
-        <div className="flex shrink-0 items-center self-center">
-          <SaveButton refId={ref} title={c.title} className="!w-10" />
-          <span onPointerDown={() => touchTrack(ref)}>
-            <ListenButton track={{ ref, title: c.title }} onListen={() => listenFiles(queue, c)} />
+    <div ref={rowRef} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 py-1 pl-4 pr-1 hover:bg-hover lg:pl-6 lg:pr-3">
+      {queue ? (
+        <button type="button" className="relative row-span-2 mt-1 shrink-0" aria-label={(playing ? 'Пауза · ' : 'Послушать · ') + c.title}
+          onPointerDown={() => touchTrack(ref)} onClick={() => listenFiles(queue, c)}>
+          {cover}
+          <span className="absolute inset-0 grid place-items-center rounded-lg bg-black/40 text-white">
+            <Icon name={playing ? 'pause' : 'play'} filled size={18} />
           </span>
-          <TrackMenuButton track={{ ...fileTrack(c), listen: fileTrack(c) }} className="w-8" />
+        </button>
+      ) : cover}
+      <div className="min-w-0">
+        <div className={cx('truncate text-[15px] font-medium', playing && 'text-accent')}><TrackTitle title={c.title} track={c} /></div>
+        <div className="truncate text-[13px] text-muted">{[c.artist, c.album, c.year].filter(Boolean).join(' · ')}</div>
+      </div>
+      <details className="group col-span-2 col-start-2">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-xs text-muted [&::-webkit-details-marker]:hidden">
+          <ServiceBadge service={c.provider} />
+          <span className="tabular-nums">{fmtDuration(c.duration_s)}</span>
+          {mark && <span className={cx('truncate', mark.tone === 'good' ? 'text-accent' : 'text-warn')}>{mark.text}</span>}
+          <Icon name="down" size={14} className="shrink-0 group-open:rotate-180" />
+          <span className="sr-only">Сведения о файле</span>
+        </summary>
+        <div className="space-y-1 pb-2 text-xs wrap-anywhere text-muted">
+          {version && version !== c.title && <p>{version}</p>}
+          {channel && <p>Канал {channel}</p>}
+          <p>{facts.join(' · ')}{c.score ? ' · совпадение ' + Math.round(c.score * 100) + '%' : ''}</p>
+          {c.page_url && <a href={c.page_url} target="_blank" rel="noreferrer noopener"
+            className="inline-flex min-h-11 items-center gap-1 text-fg hover:underline">Открыть источник <Icon name="external" size={14} /></a>}
         </div>
-      )}
+      </details>
+      <div className="col-start-3 row-start-1 flex shrink-0">
+        {action}
+        {queue && <>
+          <SaveButton refId={ref} title={c.title} />
+          <TrackMenuButton track={{ ...fileTrack(c), listen: fileTrack(c) }} />
+        </>}
+      </div>
     </div>
   );
 }

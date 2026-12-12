@@ -1,7 +1,8 @@
 import { queryClient } from '../lib/queryClient';
+import { MusicShelf } from '../components/MusicShelf';
 import { VirtualRows } from '../components/VirtualRows';
 import { TrackTitle } from '../components/TrackTitle';
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage, isAbort, peekCache, withQuery } from '../api/client';
 import type { NdLikedOut, Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchRecentIn, SearchTrackOut, SearchTracksOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
@@ -14,7 +15,7 @@ import { Icon } from '../components/Icon';
 import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useHubEvent } from '../lib/events';
-import { useDebounced, useRememberScrollX } from '../lib/hooks';
+import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { isCommittedEnter } from '../lib/keys';
@@ -34,19 +35,26 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
   const background = useContext(RouteBackground);
   const [q, setQ] = useState(initialQuery);
   const [tab, setTab] = useState<SearchTab>(initialTab);
-  const dq = useDebounced(q.trim(), 140);
-  const publicLink = spotifyURL(dq);
+  // Only delay the network. A cached hit, clear or pasted link changes the view on this keystroke.
+  const query = q.trim();
+  const dq = useDebounced(query, 140);
+  const publicLink = spotifyURL(query);
   const inFiles = tab === 'files' || tab === 'reuploads';
   const scope = tab === 'files' ? 'sources' : tab === 'reuploads' ? 'reuploads' : 'catalog';
-  const search = useLiveSearch(dq, scope, !!dq && !publicLink);
+  const search = useLiveSearch(query, scope, !!query && !publicLink, query === dq);
+  // Progress events often change only the source strip, not a single result.
+  const { data, loading, error, reload } = search;
+  const results = useMemo(() => ({ data, loading, error, reload }), [data, loading, error, reload]);
+  const showFiles = useCallback(() => setTab('files'), []);
+  const toggleReuploads = useCallback((on: boolean) => setTab(on ? 'reuploads' : 'files'), []);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Keep the query in the URL so "back" from an artist/album restores the results.
   useEffect(() => {
-    if (background) return;
+    if (background || query !== dq) return;
     const target = withQuery('/search', { q: dq, tab: tab === 'catalog' ? undefined : tab });
     if (window.location.hash !== '#' + target) navigate(target, { replace: true });
-  }, [background, dq, tab]);
+  }, [background, query, dq, tab]);
 
   // External navigation to /search?q=… (links, tab bar) replaces the query.
   const [prevInitialQuery, setPrevInitialQuery] = useState(initialQuery);
@@ -78,7 +86,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
 
   return (
     <div>
-      <PageBar className="pt-safe sticky top-(--page-top) z-20 bg-bg px-4 pb-3">
+      <PageBar className="pt-safe sticky top-(--page-top) z-20 bg-bg px-4 pb-1 lg:px-6">
         <h1 className="sr-only">Поиск</h1>
         <div className="relative pt-3 max-[359px]:-mx-1.5">
           <div className="flex min-h-12 items-center gap-1 rounded-2xl bg-surface pl-3 pr-0.5 ring-1 ring-inset ring-transparent focus-within:ring-fg/20">
@@ -89,7 +97,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
               maxLength={512}
               enterKeyHint="search"
               className="h-12 w-0 min-w-0 flex-1 appearance-none bg-transparent pl-1.5 text-base outline-none [&::-webkit-search-cancel-button]:appearance-none"
-              placeholder="Трек, исполнитель или просьба"
+              placeholder="Трек, артист, альбом или просьба"
               aria-label="Поиск"
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -119,7 +127,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
           </div>
         </div>
         {q.trim() && !publicLink && (
-          <div className="relative mt-2 flex min-h-11 flex-wrap items-center justify-between gap-x-2 [&_[role=tab]]:min-h-11 max-[400px]:[&_[role=tab]]:px-2.5">
+          <div className="relative mt-1 flex min-h-11 flex-wrap items-center justify-between gap-x-2 hm-filter-bar">
             <Segmented<'catalog' | 'files'>
               label="Где искать"
               value={inFiles ? 'files' : 'catalog'}
@@ -138,18 +146,18 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
         <div className="p-4"><Button icon="link" onClick={() => navigate(`/open?url=${enc(publicLink)}`)}>Открыть ссылку Spotify</Button></div>
       ) : !q.trim() ? (
         <RecentSearches onPick={setQ} />
-      ) : !inFiles && (q.trim() !== dq || (search.loading && !search.data)) ? (
-        <LocalMatches query={q.trim()} />
+      ) : !inFiles && search.loading && !search.data ? (
+        <LocalMatches query={query} />
       ) : !inFiles ? (
-        <CatalogResults q={dq} search={search} onSearchFiles={() => setTab('files')} />
+        <CatalogResults q={query} search={results} onSearchFiles={showFiles} />
       ) : (
-        <FileResults search={search} reuploads={tab === 'reuploads'} onToggleReuploads={(on) => setTab(on ? 'reuploads' : 'files')} />
+        <FileResults search={results} reuploads={tab === 'reuploads'} onToggleReuploads={toggleReuploads} />
       )}
     </div>
   );
 }
 
-type SearchRun = ReturnType<typeof useLiveSearch>;
+type SearchRun = Pick<ReturnType<typeof useLiveSearch>, 'data' | 'loading' | 'error' | 'reload'>;
 
 /** «Недавнее» gets a line: a result was opened, or a query asked for. It is a convenience — a line that could not
  * be written is not worth a word to the listener. */
@@ -186,10 +194,13 @@ function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
   const clear = async () => {
     setClearing(true);
     setClearError(undefined);
+    const previous = res.data;
+    res.setData({ items: [] });
     try {
       await api.clearSearchHistory();
       res.reload(true);
     } catch (e) {
+      if (previous) res.setData(previous);
       setClearError(`Не удалось очистить историю. ${errorMessage(e)}`);
     } finally {
       setClearing(false);
@@ -208,7 +219,7 @@ function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
   if (!res.data && res.loading) return <SkeletonRows n={3} />;
   if (res.error && !recent.length) return <ErrorState text={res.error} onRetry={() => res.reload()} />;
   if (!recent.length) {
-    return <Empty icon="search" title="Что будем слушать?" text={<ServiceText text="Ищите по каталогу Deezer и hitmoz, по своей библиотеке или по файлам в источниках." />} />;
+    return <Empty icon="search" title="Что будем слушать?" text="Введите название, имя исполнителя или вставьте ссылку Spotify." />;
   }
   return (
     <div>
@@ -345,7 +356,7 @@ function useMoreTracks(q: string, first: SearchOut | undefined) {
 
 /** The artists found: the ones looked for, then «Скрытые · N» — the pages with no music and the ones hidden by hand,
  * shown dimmed on a press. A profile is hidden from the search (and brought back) from its ⋯. */
-function FoundArtists({ artists, row }: { artists: SearchArtistOut[]; row: (el: HTMLElement | null) => void }) {
+function FoundArtists({ artists, query }: { artists: SearchArtistOut[]; query: string }) {
   const [moved, setMoved] = useState<Record<string, boolean>>({}); // hidden or brought back by hand here
   const [open, setOpen] = useState(false);
   const why = (a: SearchArtistOut) => (a.ref in moved ? (moved[a.ref] ? 'hidden' : a.hidden === 'empty' ? 'empty' : null) : a.hidden ?? null);
@@ -362,8 +373,7 @@ function FoundArtists({ artists, row }: { artists: SearchArtistOut[]; row: (el: 
   if (!shown.length && !apart.length) return null;
   return (
     <section aria-label="Исполнители">
-      <SectionTitle>Исполнители</SectionTitle>
-      <div ref={row} className="no-scrollbar flex gap-3 overflow-x-auto px-4 pb-1">
+      <MusicShelf storageKey={`search:${query}:artists`} title="Исполнители" layout="artists">
         {shown.map((a) => bubble(a, false))}
         {apart.length > 0 && (
           <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
@@ -376,19 +386,17 @@ function FoundArtists({ artists, row }: { artists: SearchArtistOut[]; row: (el: 
           </button>
         )}
         {open && apart.map((a) => bubble(a, true))}
-      </div>
+      </MusicShelf>
     </section>
   );
 }
 
-function CatalogResults({ q, search, onSearchFiles }: { q: string; search: SearchRun; onSearchFiles: () => void }) {
+const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }: { q: string; search: SearchRun; onSearchFiles: () => void }) {
   const data = search.data && 'library' in search.data ? search.data : undefined;
   const more = useMoreTracks(q, data);
-  const artistsRow = useRememberScrollX(`search:${q}:artists`);
-  const albumsRow = useRememberScrollX(`search:${q}:albums`);
   const playlists = data?.playlists ?? [];
   const empty = !!data && !data.library.length && !data.artists.length && !data.albums.length && !data.tracks.length && !playlists.length;
-  if (search.loading && (!data || empty)) return <SkeletonRows n={8} />;
+  if (search.loading && (!data || empty)) return <LocalMatches query={q} />;
   if (search.error && !data) return <ErrorState text={search.error} onRetry={search.reload} />;
   if (!data) return null;
   return (
@@ -403,26 +411,30 @@ function CatalogResults({ q, search, onSearchFiles }: { q: string; search: Searc
         <Empty
           icon="search"
           title="Ничего не найдено"
-          text="Попробуйте другое написание или поищите сырые файлы напрямую."
+          text="Попробуйте другое написание или поищите в файлах."
         >
           <Button variant="primary" icon="search" onClick={onSearchFiles}>Искать в файлах</Button>
         </Empty>
       )}
 
-      {data.artists.length > 0 && <FoundArtists key={q} artists={data.artists} row={artistsRow} />}
+      <div className="@container">
+        <div className="grid gap-3 px-4 lg:px-6 [&>section]:min-w-0 @[54rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] [&>section:only-child]:col-span-full">
+          {data.artists.length > 0 && <FoundArtists key={q} artists={data.artists} query={q} />}
 
-      {data.albums.length > 0 && (
-        <section aria-label="Альбомы">
-          <SectionTitle>Альбомы</SectionTitle>
-          <div ref={albumsRow} className="no-scrollbar flex gap-4 overflow-x-auto px-4 pb-1">
-            {data.albums.map((a) => (
-              <Opened key={a.ref} className="w-36 shrink-0" item={{ kind: 'album', ref: a.ref, title: a.title, subtitle: a.artist, cover_url: a.cover_small_url ?? a.cover_url, link: albumPath(a) }}>
-                <ReleaseCard album={a} showArtist showSources />
-              </Opened>
-            ))}
-          </div>
-        </section>
-      )}
+          {data.albums.length > 0 && (
+            <section aria-label="Альбомы">
+              <MusicShelf title="Альбомы" layout="releases" storageKey={`search:${q}:albums`}>
+                {data.albums.map((a) => (
+                  <Opened key={a.ref} item={{ kind: 'album', ref: a.ref, title: a.title, subtitle: a.artist, cover_url: a.cover_small_url ?? a.cover_url, link: albumPath(a) }}>
+                    <ReleaseCard album={a} showArtist showSources />
+                  </Opened>
+                ))}
+              </MusicShelf>
+            </section>
+          )}
+
+        </div>
+      </div>
 
       {more.tracks.length > 0 && (
         <section aria-label="Треки">
@@ -472,13 +484,13 @@ function CatalogResults({ q, search, onSearchFiles }: { q: string; search: Searc
         <div className="mt-4 flex flex-col items-center gap-2 border-t border-line/60 px-4 pt-5 text-center">
           <p className="text-xs text-muted">Не нашлась нужная версия, ремикс или бутлег?</p>
           <Button small variant="ghost" icon="search" onClick={onSearchFiles}>
-            Искать сырые файлы (YouTube, SoundCloud, Hitmoz)
+            Искать в файлах
           </Button>
         </div>
       )}
     </div>
   );
-}
+});
 
 /** A result of the search: whatever is done with it — opened, played, ♥ — it was found, and goes to «Недавнее». */
 function Opened({ item, className, children }: { item: SearchRecentIn; className?: string; children: ReactNode }) {
@@ -491,48 +503,29 @@ function Opened({ item, className, children }: { item: SearchRecentIn; className
   );
 }
 
-function FileResults({ search, reuploads, onToggleReuploads }: { search: SearchRun; reuploads: boolean; onToggleReuploads: (on: boolean) => void }) {
-  const [queued, setQueued] = useState<Record<string, 'busy' | 'done'>>({});
+const FileResults = memo(function FileResults({ search, reuploads, onToggleReuploads }: { search: SearchRun; reuploads: boolean; onToggleReuploads: (on: boolean) => void }) {
+  const [queued, setQueued] = useState<Record<string, 'busy'>>({});
   const data = search.data && 'candidates' in search.data ? search.data : undefined;
 
   const download = async (c: Candidate) => {
-    const key = `${c.provider}:${c.provider_id}`;
+    const key = fileRef(c);
     setQueued((m) => ({ ...m, [key]: 'busy' }));
     const r = await startDownload({ items: [{ artist: c.artist, title: c.title, explicit: c.explicit ?? null, duration_s: c.duration_s ?? null, candidate: c }] });
     if (r) markQueued(fileRef(c)); // the player shows it too
     setQueued((m) => {
       const next = { ...m };
-      if (r) next[key] = 'done';
-      else delete next[key];
+      delete next[key];
       return next;
     });
   };
 
   return (
     <div className="pb-4">
-      <div className="flex flex-wrap items-center gap-2 px-4 pt-2 pb-1">
-        <button
-          type="button"
-          onClick={() => onToggleReuploads(false)}
-          aria-pressed={!reuploads}
-          className={`rounded-full px-3 py-1 text-xs font-medium transition ${!reuploads ? 'bg-fg text-bg' : 'bg-surface text-muted hover:text-fg'}`}
-        >
-          Все источники
-        </button>
-        <button
-          type="button"
-          onClick={() => onToggleReuploads(true)}
-          aria-pressed={reuploads}
-          className={`rounded-full px-3 py-1 text-xs font-medium transition ${reuploads ? 'bg-fg text-bg' : 'bg-surface text-muted hover:text-fg'}`}
-        >
-          Перезаливы без цензуры
-        </button>
+      <div className="hm-filter-bar mb-2 px-4 lg:px-6">
+        <Segmented label="Тип файлов" value={reuploads ? 'reuploads' : 'all'}
+          onChange={(v) => onToggleReuploads(v === 'reuploads')}
+          options={[{ value: 'all', label: 'Все файлы' }, { value: 'reuploads', label: 'Перезаливы без цензуры' }]} />
       </div>
-      <p className="px-4 pt-1 text-xs text-muted">
-        <ServiceText text={reuploads
-          ? 'Копии с маленьких каналов YouTube и SoundCloud: там выкладывают треки без цензуры. Перед скачиванием их можно послушать.'
-          : 'Сырые файлы из hitmoz, hitmos.fm, YouTube и SoundCloud. Выберите конкретный файл, если нужен бутлег, ремикс или ручная замена; ▷ — послушать до скачивания.'} />
-      </p>
       {search.loading && !data?.candidates.length && <SkeletonRows n={reuploads ? 4 : 6} />}
       {search.error && <ErrorState text={search.error} onRetry={search.reload} />}
       {!!data?.errors.length && (
@@ -543,37 +536,25 @@ function FileResults({ search, reuploads, onToggleReuploads }: { search: SearchR
       {!search.loading && !search.error && data && !data.candidates.length && (
         <Empty icon="search" title={reuploads ? 'Перезаливов не нашлось' : 'Файлы не найдены'} />
       )}
-      {!!data?.candidates.length && <ul className="divide-y divide-line/60">
-        {data.candidates.map((c) => {
-          const key = `${c.provider}:${c.provider_id}`;
-          return (
-            <li key={key}>
-              <CandidateRow c={c} queue={data.candidates} action={<FileAction c={c} st={queued[key]} onDownload={() => download(c)} />} />
-            </li>
-          );
-        })}
-      </ul>}
+      {!!data?.candidates.length && (
+        <VirtualRows items={data.candidates} estimate={96} rowKey={fileRef} render={(c) => (
+          <CandidateRow c={c} queue={data.candidates} action={<FileAction c={c} st={queued[fileRef(c)]} onDownload={() => download(c)} />} />
+        )} />
+      )}
     </div>
   );
-}
+});
 
 /** «Скачать этот файл», or «В очереди» once it is queued (here, or from the player while it played). */
-function FileAction({ c, st, onDownload }: { c: Candidate; st?: 'busy' | 'done'; onDownload: () => void }) {
+function FileAction({ c, st, onDownload }: { c: Candidate; st?: 'busy'; onDownload: () => void }) {
   const dl = useListen((s) => s.downloads.get(fileRef(c)));
-  if (st === 'done' || dl)
-    return (
-      <span className="inline-flex items-center gap-1 text-sm text-accent">
-        <Icon name="check" size={16} /> {dl === 'done' ? 'В библиотеке' : 'В очереди'}
-      </span>
-    );
-  return (
-    <Button small icon="download" busy={st === 'busy'} onClick={onDownload}>
-      Скачать этот файл
-    </Button>
-  );
+  const status = dl === 'done' ? 'В библиотеке' : dl ? 'В очереди' : undefined;
+  return <IconButton icon={status ? 'check' : 'download'} label={(status ?? 'Скачать') + ' · ' + c.title}
+    disabled={!!status} busy={st === 'busy'} onClick={onDownload} size={19}
+    className={status ? '!text-accent disabled:!opacity-100' : 'text-muted'} />;
 }
 
-function LocalMatches({ query }: { query: string }) {
+const LocalMatches = memo(function LocalMatches({ query }: { query: string }) {
   const songs = queryClient.getQueryData<NdLikedOut>(qk.library.liked())?.songs;
   const matches = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/);
@@ -589,4 +570,4 @@ function LocalMatches({ query }: { query: string }) {
     <SectionTitle>Из любимого</SectionTitle>
     <TrackTable tracks={matches}>{matches.map((t) => <TrackRow key={t.ref} track={t} queue={matches} />)}</TrackTable>
   </section> : <div className="px-4 py-2 text-sm text-muted" role="status">Ищем «{query}»…</div>;
-}
+});

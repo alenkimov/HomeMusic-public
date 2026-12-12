@@ -5,7 +5,7 @@ import type { SearchScope, SearchSnapshot } from '../api/types';
 
 type SearchRun = SearchSnapshot & { loading: boolean; error?: string };
 
-export function useLiveSearch(q: string, scope: SearchScope, enabled: boolean) {
+export function useLiveSearch(q: string, scope: SearchScope, enabled: boolean, settled: boolean) {
   const [attempt, setAttempt] = useState(0);
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
   // Returning from an album must render the cached results before scroll restoration.
@@ -17,7 +17,7 @@ export function useLiveSearch(q: string, scope: SearchScope, enabled: boolean) {
   const [stream, setStream] = useState<(SearchRun & { request: typeof request })>();
 
   useEffect(() => {
-    if (!request.enabled || request.cached) return;
+    if (!request.enabled || request.cached || !settled) return;
     const controller = new AbortController();
     void api.searchLive(request.q, request.scope, (snapshot) => {
       if (!controller.signal.aborted) setStream({ request, loading: true, ...snapshot });
@@ -34,7 +34,7 @@ export function useLiveSearch(q: string, scope: SearchScope, enabled: boolean) {
       });
     });
     return () => controller.abort();
-  }, [request]);
+  }, [request, settled]);
 
   const current: SearchRun = request.cached ? { ...request.cached, loading: false }
     : stream?.request === request ? stream

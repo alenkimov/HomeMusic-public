@@ -1,3 +1,4 @@
+import { Volume } from './Volume';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api, isAbort, withQuery } from '../api/client';
@@ -93,6 +94,7 @@ interface Preview {
 }
 
 function usePreview() {
+  const [volume, setVolume] = useState(0.7);
   const audio = useRef<HTMLAudioElement | null>(null);
   const active = useRef<Preview | null>(null);
   const [on, setOn] = useState<Preview | null>(null);
@@ -119,6 +121,7 @@ function usePreview() {
     pause();
     const next = { ref, url, at: excerpt?.[0] ?? seconds ?? 0, excerpt };
     const element = new Audio(url);
+    element.volume = volume;
     audio.current = element;
     active.current = next;
     setOn(next);
@@ -137,7 +140,11 @@ function usePreview() {
     element.onerror = fail;
     void element.play().catch(fail);
   };
-  return { on, play, stop };
+  const change = (v: number) => {
+    setVolume(v);
+    if (audio.current) audio.current.volume = v;
+  };
+  return { on, play, stop, volume, change };
 }
 
 /** The same loudness bars as the quality view. The buttons over the red bars play server-cut excerpts. */
@@ -627,6 +634,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
                 <h3 className="text-sm font-medium">Сравнение по звуку</h3>
                 {player.on?.excerpt && <span className="text-xs tabular-nums text-muted">{clock(player.on.at)}</span>}
               </div>
+              <Volume value={player.volume} change={player.change} />
               {result ? (
                 <>
                   <p className="text-xs text-muted">

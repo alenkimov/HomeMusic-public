@@ -1,7 +1,9 @@
+import { VirtualRows } from '../components/VirtualRows';
+import { groupDownloads, isProblem, tabOf, type DownloadTab as Tab } from '../lib/downloadRows';
 import { titleWithVersion } from '../lib/versionLabels';
 import { TrackTitle } from '../components/TrackTitle';
 import { TrackCell } from '../components/Track';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { DownloadGroupOut, DownloadItemOut } from '../api/types';
 import { Icon, type IconName } from '../components/Icon';
@@ -9,7 +11,7 @@ import { ServiceBadge, ServiceIcon, ServiceText } from '../components/ServiceBad
 import { ListBar } from '../components/ListBar';
 import { useSearchField } from '../components/ListSearch';
 import { Button, Checkbox, Cover, Empty, ErrorState, IconButton, ProgressBar, Segmented, SkeletonRows, StatusChip, cx } from '../components/ui';
-import { useWideTable } from '../lib/desktop';
+import { useDesktop } from '../lib/desktop';
 import { SOURCES } from './Import';
 import { useHubConnected, useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, fmtWhen, plural, warningText } from '../lib/format';
@@ -19,10 +21,6 @@ import { qk } from '../lib/queryKeys';
 import { Link, navigate, useRoute } from '../lib/router';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
-type Tab = 'now' | 'review' | 'done';
-
-const isProblem = (x: DownloadItemOut) => x.status === 'failed' || x.status === 'needs_review';
-const tabOf = (x: DownloadItemOut): Tab => (DOWNLOAD_ACTIVE.includes(x.status) ? 'now' : isProblem(x) ? 'review' : 'done');
 const TAB_STATUS: Record<Tab, string> = { now: DOWNLOAD_ACTIVE.join(','), review: 'failed,needs_review', done: 'done,cancelled' };
 const TABS: Tab[] = ['now', 'review', 'done'];
 const GROUP_PAGE = 5; // a group opens with so many of its downloads; «Показать ещё» brings more
@@ -42,32 +40,28 @@ function reason(item: DownloadItemOut): string {
   return e.length > 90 ? `${e.slice(0, 90)}…` : e;
 }
 
-const HINTS: Record<Tab, string> = {
-  now: 'Всё, что хаб качает прямо сейчас: ваши загрузки, переносы и миксы. Делать ничего не нужно.',
-  review: 'Без вас это не скачается: выберите файл, вставьте ссылку или повторите позже.',
-  done: 'Что скачалось. Строки можно убрать — треки останутся в медиатеке.',
-};
-
 /** «Загрузки»: one place for everything the Hub downloads. Three sections — under way, waiting for the user, done.
  * A transfer, a mix, the wave and the better files are a group each (a transfer alone has thousands of downloads:
  * the group shows its counts and opens on a few, by pages); the user's own downloads are a list under them, a table
- * on a computer and cards on a phone, with ticks for several at once. `?import=<id>` shows one transfer's group
+ * on a computer and compact rows on a phone, with ticks for several at once. `?import=<id>` shows one transfer's group
  * alone (its page links here), `?tab=` opens a section. */
 export function DownloadsPage() {
-  const desktop = useWideTable();
+  const desktop = useDesktop();
   const route = useRoute();
   const onlyImport = Number(route.query.get('import')) || null;
   const asked = route.query.get('tab');
   const res = useHubQuery({
     queryKey: qk.downloads.list(),
     queryFn: (s) => api.downloads(undefined, 5000, s, true),
+    enabled: !onlyImport,
   });
   const overview = useHubQuery({
     queryKey: qk.downloads.overview(),
     queryFn: (s) => api.downloadsOverview(s),
   });
   const connected = useHubConnected();
-  const [tab, setTab] = useState<Tab | null>(TABS.includes(asked as Tab) ? (asked as Tab) : null);
+  const [initial, setInitial] = useState<Tab | null>(null);
+  const tab = TABS.includes(asked as Tab) ? asked as Tab : initial;
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<number>>(new Set()); // rows whose full error is shown
@@ -85,7 +79,7 @@ export function DownloadsPage() {
   }, []);
   useHubEvent('download', (d) => {
     dirty.current = true;
-    if (d.quiet) return;
+    if (d.quiet || onlyImport) return;
     changes.current.set(d.id, d);
     if (frame.current != null) return;
     frame.current = requestAnimationFrame(() => {
@@ -109,7 +103,7 @@ export function DownloadsPage() {
   });
   useHubEvent('import', () => (dirty.current = true));
   useHubEvent('reconnect', () => {
-    res.reload(true);
+    if (!onlyImport) res.reload(true);
     dirty.current = true;
   });
   useInterval(() => {
@@ -120,32 +114,26 @@ export function DownloadsPage() {
 
   // the bar's search: by the track's name, its artist and its album — the user's own downloads
   const sf = useSearchField('Название, исполнитель или альбом');
-  const needle = sf.q.trim().toLocaleLowerCase('ru');
-  const items = useMemo(
-    () => (res.data ?? []).filter((x) => !x.quiet && (!needle || `${x.title} ${x.artist} ${x.album ?? ''}`.toLocaleLowerCase('ru').includes(needle))),
-    [res.data, needle],
-  );
-  const byTab = useMemo(() => {
-    const out: Record<Tab, DownloadItemOut[]> = { now: [], review: [], done: [] };
-    for (const x of onlyImport ? [] : items) out[tabOf(x)].push(x);
-    return out;
-  }, [items, onlyImport]);
+  const needle = onlyImport ? '' : sf.q.trim();
+  const { byTab, total } = useMemo(() => groupDownloads(onlyImport ? [] : res.data ?? [], needle), [res.data, needle, onlyImport]);
   const groups = useMemo(
     () => (overview.data?.groups ?? []).filter((g) => g.key !== 'own' && (!onlyImport || g.import_id === onlyImport)),
     [overview.data, onlyImport],
   );
   const count = (t: Tab) => byTab[t].length + (needle ? 0 : groups.reduce((n, g) => n + g[t], 0));
   // the first look: what needs the user, else what is going on now, else the finished ones
-  const loaded = !!res.data && !!overview.data;
+  const loaded = (!res.loading || !!onlyImport) && !overview.loading;
   const first: Tab = count('review') ? 'review' : count('now') ? 'now' : 'done';
-  if (tab === null && loaded) setTab(first); // kept from then on: the page does not jump as downloads finish
+  if (tab === null && loaded) setInitial(first); // kept from then on: the page does not jump as downloads finish
   const at: Tab = tab ?? first;
   const shown = byTab[at];
   const shownGroups = needle ? [] : groups.filter((g) => g[at] > 0);
-  const chosen = shown.filter((x) => picked.has(x.id));
+  const chosen = picked.size ? shown.filter((x) => picked.has(x.id)) : [];
 
   const choose = (next: Tab) => {
-    setTab(next);
+    const query = new URLSearchParams(route.query);
+    query.set('tab', next);
+    navigate('/downloads?' + query, { replace: true });
     setPicked(new Set());
   };
   const merge = (r: DownloadItemOut) => res.setData((prev) => prev?.map((x) => (x.id === r.id ? { ...x, ...r, candidates: x.candidates } : x)));
@@ -225,7 +213,7 @@ export function DownloadsPage() {
 
   const tabs: Array<{ value: Tab; label: string; count: number | null }> = TABS.map((t) => {
     const n = count(t);
-    const label = { now: 'Сейчас', review: 'Нужен выбор', done: 'Готовые' }[t];
+    const label = { now: 'Сейчас', review: 'Разобрать', done: 'История' }[t];
     return { value: t, label, count: n || null };
   });
   const empty: Record<Tab, [string, string]> = {
@@ -237,10 +225,10 @@ export function DownloadsPage() {
 
   return (
     <div className="pb-6">
-      <ListBar plain title="Загрузки" back="/more" search={{ found: null, open: sf.open, alone: sf.alone, show: sf.show, close: sf.close, field: sf.field(needle ? items.length : null) }} />
+      <ListBar plain title="Загрузки" back="/more" search={onlyImport ? undefined : { found: null, open: sf.open, alone: sf.alone, show: sf.show, close: sf.close, field: sf.field(needle ? total : null) }} />
       {/* the list keeps itself up to date over a live line; said only when the line is down */}
       {!connected && !res.error && !res.loading && <p className="px-4 pb-2 text-xs text-muted lg:px-6">Нет связи с сервером — переподключаюсь, список может отставать.</p>}
-      <div className="flex flex-wrap items-center gap-2 px-4 pb-1">
+      <div className="hm-filter-bar mb-3 flex flex-wrap items-center gap-2 px-4 lg:px-6 max-[360px]:[&_[role=tab]]:text-[13px] max-[360px]:[&_[role=tablist]]:gap-2!">
         <Segmented<Tab> label="Раздел" value={at} onChange={choose} options={tabs} />
         {onlyImport && (
           <button
@@ -254,17 +242,16 @@ export function DownloadsPage() {
           </button>
         )}
       </div>
-      <p className="px-4 pb-3 pt-1 text-xs text-muted">{HINTS[at]}</p>
 
-      {res.loading || overview.loading ? (
+
+      {(res.error || overview.error) && <ErrorState text={res.error ?? overview.error ?? ''} onRetry={() => { res.reload(); overview.reload(); }} />}
+      {!shown.length && !shownGroups.length && !loaded ? (
         <SkeletonRows />
-      ) : res.error || overview.error ? (
-        <ErrorState text={res.error ?? overview.error ?? ''} onRetry={() => { res.reload(); overview.reload(); }} />
-      ) : shown.length === 0 && !shownGroups.length && needle ? (
+      ) : !shown.length && !shownGroups.length && (res.error || overview.error) ? null : shown.length === 0 && !shownGroups.length && needle ? (
         <Empty icon="search" title="Ничего не найдено" text="В этом разделе таких загрузок нет — посмотрите в соседних." />
       ) : shown.length === 0 && !shownGroups.length ? (
         <Empty icon="download" title={empty[at][0]} text={empty[at][1]}>
-          {at === 'now' && !items.length && (
+          {at === 'now' && !total && !onlyImport && (
             <Link to="/search" className="mt-2 rounded-full bg-fg px-5 py-2.5 font-semibold text-bg">
               Перейти к поиску
             </Link>
@@ -284,57 +271,44 @@ export function DownloadsPage() {
             />
           ))}
           {shown.length > 0 && (
-            <section aria-label="Вы скачивали сами">
-              <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
-                {shownGroups.length > 0 && <h2 className="font-semibold">Вы скачивали сами</h2>}
-                <span className="flex-1" />
+            <section aria-label="Мои загрузки">
+              <div className="flex flex-wrap items-center justify-end gap-1 px-4 pb-2 lg:px-6">
+                {shownGroups.length > 0 && <h2 className="mr-auto font-semibold max-sm:w-full">Мои загрузки</h2>}
                 {at === 'review' && (
-                  <Button small icon="refresh" busy={busy === 'retry:all'} onClick={() => void retry(shown, 'retry:all')}>
+                  <Button small variant="ghost" className="min-h-11 max-sm:px-1!" icon="refresh" busy={busy === 'retry:all'} onClick={() => void retry(shown, 'retry:all')}>
                     Повторить все
                   </Button>
                 )}
                 {at !== 'now' && (
-                  <Button small icon="trash" busy={busy === 'remove:all'} onClick={() => void remove(shown, 'remove:all')}>
+                  <Button small variant="ghost" className="min-h-11 max-sm:px-1!" icon="trash" busy={busy === 'remove:all'} onClick={() => void remove(shown, 'remove:all')}>
                     Убрать все
                   </Button>
                 )}
               </div>
-              {desktop ? (
-                <div className="mx-4 overflow-hidden rounded-2xl bg-surface" role="table" aria-label="Ваши загрузки">
-                  <div role="row" className={cx(GRID, 'h-9 border-b border-line/60 text-xs text-dim')}>
-                    <Checkbox checked={chosen.length === shown.length} onChange={(v) => setPicked(v ? new Set(shown.map((x) => x.id)) : new Set())} label="Выбрать все" />
-                    <span>Трек</span>
-                    <span>Альбом</span>
-                    <span>Источник</span>
-                    <span>{at === 'now' ? 'Состояние' : 'Когда'}</span>
-                    <span />
-                  </div>
-                  {shown.map((item) => (
-                    <TableRow key={item.id} {...rowFor(item, merge, true)} />
-                  ))}
-                </div>
-              ) : (
-                <ul className="space-y-2 px-4">
-                  {shown.map((item) => (
-                    <Card key={item.id} {...rowFor(item, merge, true)} />
-                  ))}
-                </ul>
-              )}
+              <DownloadRows items={shown} desktop={desktop} label="Мои загрузки" row={(item) => rowFor(item, merge, true)}
+                header={<div className={cx(GRID, 'text-xs text-muted')}>
+                  <Checkbox checked={chosen.length === shown.length} onChange={(v) => setPicked(v ? new Set(shown.map((x) => x.id)) : new Set())} label="Выбрать все" />
+                  <span>Трек</span>
+                  <span className="hidden @[64rem]:block">Альбом</span>
+                  <span className="hidden @[54rem]:block">Источник</span>
+                  <span>{at === 'now' ? 'Состояние' : 'Когда'}</span>
+                  <span />
+                </div>} />
             </section>
           )}
         </div>
       )}
 
       {chosen.length > 0 && (
-        <div className="sticky bottom-3 z-10 mx-4 mt-3 flex items-center gap-2 rounded-xl border border-line bg-raised px-4 py-2 shadow-lg">
-          <span className="text-sm">Выбрано {chosen.length}</span>
+        <div className="sticky bottom-[calc(var(--tabbar-h)+var(--player-h,0px)+env(safe-area-inset-bottom))] z-10 mt-3 flex flex-wrap items-center gap-1 bg-raised px-3 py-2">
+          <span className="text-sm"><span className="max-sm:sr-only">Выбрано </span>{chosen.length}</span>
           <span className="flex-1" />
           {chosen.some((x) => isProblem(x) || x.status === 'cancelled') && (
-            <Button small icon="refresh" busy={busy === 'retry:picked'} onClick={() => void retry(chosen.filter((x) => isProblem(x) || x.status === 'cancelled'), 'retry:picked')}>
+            <Button small className="min-h-11 max-sm:px-2!" icon="refresh" busy={busy === 'retry:picked'} onClick={() => void retry(chosen.filter((x) => isProblem(x) || x.status === 'cancelled'), 'retry:picked')}>
               Повторить
             </Button>
           )}
-          <Button small icon="trash" busy={busy === 'remove:picked'} onClick={() => void remove(chosen, 'remove:picked')}>
+          <Button small className="min-h-11 max-sm:px-2!" icon="trash" busy={busy === 'remove:picked'} onClick={() => void remove(chosen, 'remove:picked')}>
             Убрать
           </Button>
           <IconButton icon="x" size={18} label="Снять выделение" onClick={() => setPicked(new Set())} />
@@ -366,6 +340,8 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
   onRetryAll: () => void;
 }) {
   const [open, setOpen] = useState(tab !== 'done');
+  const [failed, setFailed] = useState(false);
+  const [attemptNo, setAttemptNo] = useState(0);
   const [rows, setRows] = useState<DownloadItemOut[] | null>(null);
   const [loading, setLoading] = useState(false);
   const total = group[tab];
@@ -382,13 +358,13 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
     if (!open) return;
     const ctl = new AbortController();
     api.downloadGroup(group.key, TAB_STATUS[tab], want.current, undefined, ctl.signal)
-      .then((list) => setRows(list))
-      .catch((e) => {
-        if (!ctl.signal.aborted) console.warn('download group load failed', e);
+      .then((list) => { if (!ctl.signal.aborted) { setFailed(false); setRows(list); } })
+      .catch(() => {
+        if (!ctl.signal.aborted) setFailed(true);
       })
       .finally(() => !ctl.signal.aborted && setLoading(false));
     return () => ctl.abort();
-  }, [open, group.key, tab, total]);
+  }, [open, group.key, tab, total, attemptNo]);
 
   useHubEvent('download', (d) => {
     setRows((prev) => {
@@ -408,10 +384,19 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
     const next = await attempt(() => api.downloadGroup(group.key, TAB_STATUS[tab], MORE_PAGE, rows[rows.length - 1].id));
     setLoading(false);
     if (!next) return;
-    setRows((prev) => [...(prev ?? []), ...next]);
+    setRows((prev) => {
+      const known = new Set(prev?.map((row) => row.id));
+      return [...(prev ?? []), ...next.filter((row) => !known.has(row.id))];
+    });
     want.current += next.length;
   };
-  const update = (r: DownloadItemOut) => setRows((prev) => prev?.map((x) => (x.id === r.id ? { ...x, ...r } : x)) ?? prev);
+  const update = (r: DownloadItemOut) => {
+    setRows((prev) => {
+      if (!prev) return prev;
+      if (r.hidden || tabOf(r) !== tab) return prev.filter((x) => x.id !== r.id);
+      return prev.map((x) => x.id === r.id ? { ...x, ...r } : x);
+    });
+  };
 
   const all = group.now + group.review + group.done;
   const sub = group.origin === 'import'
@@ -424,8 +409,8 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
   const left = total - (rows?.length ?? 0);
 
   return (
-    <section aria-label={groupTitle(group)} className="mx-4 overflow-hidden rounded-2xl bg-surface max-sm:mx-2">
-      <div className="flex flex-wrap items-center gap-3 p-3 sm:px-4">
+    <section aria-label={groupTitle(group)} className="border-b border-line/60 pb-2">
+      <div className="flex flex-wrap items-center gap-3 px-4 py-2 lg:px-6">
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-w-0 flex-1 basis-60 items-center gap-3 text-left">
           <span className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-xl', group.origin === 'import' ? 'bg-accent/15 text-accent' : 'bg-fg/10 text-muted')}>
             {group.origin === 'import' && group.source ? <ServiceIcon service={group.source} size={22} /> : <Icon name={GROUP_ICON[group.origin ?? 'mix'] ?? 'download'} size={22} />}
@@ -456,17 +441,10 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
         )}
       </div>
       {open && (
-        <div className="border-t border-line/60">
-          {rows === null ? (
-            <SkeletonRows />
-          ) : desktop ? (
-            <div role="table" aria-label={groupTitle(group)}>
-              {rows.map((item) => <TableRow key={item.id} {...rowFor(item, update, false)} />)}
-            </div>
-          ) : (
-            <ul className="space-y-1.5 p-1.5">
-              {rows.map((item) => <Card key={item.id} flat {...rowFor(item, update, false)} />)}
-            </ul>
+        <div className="mt-1">
+          {failed && <ErrorState text="Не удалось обновить группу" onRetry={() => { setLoading(true); setAttemptNo((n) => n + 1); }} />}
+          {rows === null ? (!failed && <SkeletonRows n={3} />) : (
+            <DownloadRows desktop={desktop} label={groupTitle(group)} items={rows} row={(item) => rowFor(item, update, false)} />
           )}
           {rows !== null && left > 0 && (
             <div className="flex items-center gap-3 px-4 pb-3 pt-1 text-sm text-muted">
@@ -482,7 +460,32 @@ function Group({ group, tab, desktop, rowFor, retrying, onRetryAll }: {
   );
 }
 
-const GRID = 'grid grid-cols-[2.75rem_minmax(0,2.4fr)_minmax(0,1.4fr)_6rem_9rem_8.5rem] items-center gap-3 pr-2';
+// The sidebar takes space even on a wide monitor. Size columns against the list itself.
+const GRID = 'grid grid-cols-[2.75rem_minmax(0,1fr)_8rem_8.5rem] @[54rem]:grid-cols-[2.75rem_minmax(0,1fr)_7rem_8rem_8.5rem] @[64rem]:grid-cols-[2.75rem_minmax(0,2fr)_minmax(0,1fr)_7rem_8rem_8.5rem] items-center gap-2 pr-2';
+
+function DownloadRows({ items, row, desktop, label, header }: {
+  items: DownloadItemOut[]; row: (item: DownloadItemOut) => RowProps; desktop: boolean; label: string; header?: ReactNode;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    const el = container.current;
+    if (!desktop || !el) return;
+    const measure = () => setWide(el.clientWidth >= 40 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+    const observer = new ResizeObserver(measure);
+    measure();
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [desktop]);
+  const table = desktop && wide;
+  return (
+    <div ref={container} className="@container lg:mx-3" role="group" aria-label={label}>
+      {table && header}
+      <VirtualRows items={items} estimate={table ? 64 : 84} rowKey={(item) => String(item.id)}
+        render={(item) => table ? <TableRow {...row(item)} /> : <CompactRow {...row(item)} />} />
+    </div>
+  );
+}
 
 interface RowProps {
   item: DownloadItemOut;
@@ -505,12 +508,12 @@ function Why({ item, open, onOpen }: { item: DownloadItemOut; open: boolean; onO
   return (
     <div className="min-w-0 text-xs">
       {full ? (
-        <button type="button" onClick={onOpen} aria-expanded={open} title={open ? 'Скрыть подробности' : 'Показать подробности'} className="flex max-w-full items-center gap-1 text-left text-warn hover:underline">
+        <button type="button" onClick={onOpen} aria-expanded={open} title={open ? 'Скрыть подробности' : 'Показать подробности'} className="flex min-h-11 max-w-full items-center gap-1 text-left text-warn hover:underline">
           <span className="truncate"><ServiceText text={short} /></span>
           <Icon name={open ? 'down' : 'chevron'} size={12} className="shrink-0" />
         </button>
       ) : (
-        <span className="block truncate text-warn"><ServiceText text={short} /></span>
+        <span className="block wrap-anywhere text-warn"><ServiceText text={short} /></span>
       )}
       {open && full && <div className="mt-1 select-text whitespace-pre-wrap break-words rounded-md bg-fg/5 px-2 py-1.5 font-mono text-[11px] text-muted"><ServiceText text={full} /></div>}
     </div>
@@ -518,7 +521,7 @@ function Why({ item, open, onOpen }: { item: DownloadItemOut; open: boolean; onO
 }
 
 function Actions({ item, busy, onRetry, onCancel, onRemove }: RowProps) {
-  const cls = '!h-9 !w-9 text-muted hover:text-fg';
+  const cls = 'text-muted hover:text-fg';
   if (DOWNLOAD_ACTIVE.includes(item.status)) return <IconButton icon="x" size={18} label="Отменить" busy={busy === 'cancel'} onClick={onCancel} className={cls} />;
   return (
     <>
@@ -555,14 +558,14 @@ function TableRow(p: RowProps) {
   const { item } = p;
   const active = DOWNLOAD_ACTIVE.includes(item.status);
   return (
-    <div role="row" className={cx('border-b border-line/60 py-1.5 last:border-0', p.picked && 'bg-accent/10')}>
+    <div className={cx('py-1.5 hover:bg-hover', p.picked && 'bg-accent/10')}>
       <div className={GRID}>
         {p.onPick ? <Checkbox checked={!!p.picked} onChange={p.onPick} label={`Выбрать «${item.title}»`} /> : <span />}
         <Link to={`/downloads/${item.id}`} className="flex min-w-0 items-center gap-3" aria-label={`Подробности: ${item.artist} — ${item.title}`}>
           <TrackCell track={{ title: item.title, artist: item.artist, cover: item.chosen?.cover_url, identity: { ...item, page_url: item.chosen?.page_url } }} size={40} />
         </Link>
-        <span className="truncate text-sm text-muted">{item.album}</span>
-        <span className="truncate text-xs text-muted">{item.provider ? <ServiceBadge service={item.provider} /> : '—'}</span>
+        <span className="hidden truncate text-sm text-muted @[64rem]:block">{item.album}</span>
+        <span className="hidden truncate text-xs text-muted @[54rem]:block">{item.provider ? <ServiceBadge service={item.provider} /> : '—'}</span>
         <span className="min-w-0 text-xs text-dim">
           {active || item.status === 'cancelled' ? <StatusChip status={item.status} progress={item.progress} /> : fmtWhen(item.updated_at)}
         </span>
@@ -581,17 +584,18 @@ function TableRow(p: RowProps) {
   );
 }
 
-function Card(p: RowProps & { flat?: boolean }) {
+function CompactRow(p: RowProps) {
   const { item } = p;
   const active = DOWNLOAD_ACTIVE.includes(item.status);
+  const problem = isProblem(item);
   return (
-    <li className={cx('rounded-2xl p-3', p.flat ? 'bg-fg/[0.04]' : 'bg-surface', p.picked && 'ring-1 ring-accent')}>
-      <div className="flex items-center gap-3">
+    <div className={cx('py-2 pl-4 pr-1 hover:bg-hover', p.picked && 'bg-accent/10')}>
+      <div className="flex items-center">
         <Link to={`/downloads/${item.id}`} className="flex min-w-0 flex-1 items-center gap-3" aria-label={`Подробности: ${item.artist} — ${item.title}`}>
-          <Cover src={item.chosen?.cover_url} size={48} alt="" />
+          <Cover src={item.chosen?.cover_url} size={44} alt="" />
           <span className="min-w-0">
             {name(item)}
-            <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-dim">
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
               {(active || item.status === 'cancelled') && <StatusChip status={item.status} progress={item.progress} />}
               {item.provider && <ServiceBadge service={item.provider} />}
               <span>{fmtWhen(item.updated_at)}</span>
@@ -599,33 +603,20 @@ function Card(p: RowProps & { flat?: boolean }) {
           </span>
         </Link>
         {p.onPick && <Checkbox checked={!!p.picked} onChange={p.onPick} label={`Выбрать «${item.title}»`} />}
+        {!problem && <Actions {...p} />}
       </div>
-      {item.status === 'downloading' && <ProgressBar value={item.progress} className="mt-2" />}
-      <div className="mt-1 space-y-1 empty:hidden">
+      {item.status === 'downloading' && <ProgressBar value={item.progress} className="mt-2 mr-3" />}
+      <div className="mr-3 mt-1 space-y-1 empty:hidden">
         <Notes item={item} />
-        {isProblem(item) && <Why item={item} open={p.open} onOpen={p.onOpen} />}
+        {problem && <Why item={item} open={p.open} onOpen={p.onOpen} />}
       </div>
-      <div className="mt-2 flex items-center gap-2">
-        {active ? (
-          <Button small className="flex-1" icon="x" busy={p.busy === 'cancel'} onClick={p.onCancel}>
-            Отменить
-          </Button>
-        ) : (
-          <>
-            {item.status !== 'done' && (
-              <Button small className="flex-1" icon="refresh" busy={p.busy === 'retry'} onClick={p.onRetry}>
-                Повторить
-              </Button>
-            )}
-            {isProblem(item) && (
-              <Button small className="flex-1 whitespace-nowrap" icon="search" onClick={() => navigate(`/downloads/${item.id}`)}>
-                Выбрать файл
-              </Button>
-            )}
-            <IconButton icon="trash" size={18} label={item.status === 'done' ? 'Убрать из списка' : 'Убрать: не скачивать'} busy={p.busy === 'remove'} onClick={p.onRemove} className="!h-9 !w-9 text-muted" />
-          </>
-        )}
-      </div>
-    </li>
+      {problem && (
+        <div className="flex items-center">
+          <Link className="mr-auto inline-flex min-h-11 items-center text-sm font-medium text-accent" to={'/downloads/' + item.id}>Выбрать файл</Link>
+          <IconButton icon="refresh" size={18} label="Повторить поиск" busy={p.busy === 'retry'} onClick={p.onRetry} className="text-muted" />
+          <IconButton icon="trash" size={18} label="Убрать из списка" busy={p.busy === 'remove'} onClick={p.onRemove} className="text-muted" />
+        </div>
+      )}
+    </div>
   );
 }

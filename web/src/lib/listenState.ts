@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { isDesktop } from './desktop';
 import { listenStreamUrl } from '../api/client';
 import type { LaunchOrigin, ListenOut, ShuffleMode } from '../api/types';
 import { audioBlobId } from './audioBlobs';
@@ -106,6 +107,8 @@ export function playbackRef(t: ListenTrack) {
 
 export const VOLUME_KEY = 'hm-listen-volume';
 const savedVolume = (() => {
+  // A phone has only the system volume keys. Ignore a previously muted in-app slider.
+  if (!isDesktop()) return 1;
   try {
     const value = localStorage.getItem(VOLUME_KEY);
     const volume = value === null ? 1 : Number(value);

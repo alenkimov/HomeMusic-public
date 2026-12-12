@@ -1288,6 +1288,24 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     return sendRange(req, res, audio, 'audio/wav'), true;
   }
 
+  if (p === '/api/quality' && m === 'GET') {
+    return send(res, 200, { weak: 0, rows: downloads.slice(0, 3).map((d, i) => ({
+      id: d.id, track_id: d.id, title: d.title, artist: d.artist, state: i === 2 ? 'replaced' : 'found',
+      kind: 'upgrade', can_revert: i === 2, was_codec: 'mp3', was_kbps: 128, codec: 'aac', bitrate_kbps: 256,
+      duration_s: 30, provider: 'youtube', better: true, likeness: 0.96,
+    })) }), true;
+  }
+  if (/^\/api\/quality\/\d+\/peaks$/.test(p)) {
+    const bars = (shift: number) => Array.from({ length: 112 }, (_, i) => Math.round(55 + 35 * Math.sin(i * 5 + shift)));
+    return send(res, 200, { current: bars(0), was: bars(1), found: bars(2), length: { current: 30, was: 30, found: 30 },
+      gaps: [{ at: 9, to: 10, other_at: 9, other_to: 10 }] }), true;
+  }
+  if (/^\/api\/quality\/\d+\/audio\/(was|current|found)$/.test(p)) {
+    return sendRange(req, res, wav(30, p), 'audio/wav'), true;
+  }
+
+  if (p === '/api/downloads/overview') return send(res, 200, { groups: [] }), true;
+
   // downloads
   if (p === '/api/downloads' && m === 'POST') {
     const b = await readJson(req);

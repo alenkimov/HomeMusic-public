@@ -89,3 +89,32 @@ html[data-kbd='1'] .hm-shelf :focus-visible { outline-offset: -2px; }
   background: linear-gradient(0deg, var(--color-bg), rgb(0 0 0 / 48%) 30%, transparent 76%);
 }
 .hm-artist-wide .hm-artist-name { font-size: clamp(2.25rem, 7cqi, min(5.5rem, 9svh)); }
+
+/* Compact result shelves leave room for playable tracks above the fold. */
+.hm-shelf[data-layout=artists] { grid-auto-columns: 5.5rem; }
+.hm-shelf[data-layout=releases] { grid-auto-columns: clamp(6.5rem, 26cqi, 8rem); }
+@media (hover: hover) and (pointer: fine) {
+  .hm-shelf[data-layout=releases] {
+    --count: 2;
+    grid-auto-columns: calc((100% + var(--gap)) / var(--count) - var(--gap));
+  }
+  @container (width >= 24rem) { .hm-shelf[data-layout=releases] { --count: 3; } }
+  @container (width >= 32rem) { .hm-shelf[data-layout=releases] { --count: 4; } }
+  @container (width >= 41rem) { .hm-shelf[data-layout=releases] { --count: 5; } }
+  @container (width >= 50rem) { .hm-shelf[data-layout=releases] { --count: 6; } }
+  @container (width >= 60rem) { .hm-shelf[data-layout=releases] { --count: 7; } }
+  @container (width >= 70rem) { .hm-shelf[data-layout=releases] { --count: 8; } }
+  @container (width >= 80rem) { .hm-shelf[data-layout=releases] { --count: 10; } }
+}
+.hm-filter-bar [role=tablist] { gap: clamp(.875rem, 2vw, 1.5rem); }
+.hm-filter-bar [role=tab] {
+  min-height: 2.75rem;
+  padding-inline: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-weight: 550;
+}
+.hm-filter-bar [role=tab]:hover,
+.hm-filter-bar [aria-selected=true] { color: var(--color-fg); }
+.hm-filter-bar [aria-selected=true] { box-shadow: inset 0 -2px var(--color-accent); }

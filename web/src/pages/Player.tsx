@@ -1,6 +1,4 @@
 import { useDesktop } from '../lib/desktop';
-import { setVolume } from '../lib/listen';
-import { Volume } from '../components/Volume';
 import { openTagsSheet, tagKey, tagLabel, useTrackTags, type Tag } from '../lib/tags';
 import { PlayerLight } from '../components/PlayerLight';
 import { FileRow } from '../components/FileInfo';
@@ -141,7 +139,6 @@ export function PlayerPage() {
   const { tags: trackTags } = useTrackTags(libraryId);
   const lyrics = lyricsOn;
   const wide = useWide();
-  const volume = useListen((s) => desktop ? 0 : s.volume);
   const [queueOpen, setQueueOpen] = useState(() => queueAsked() && !lyricsWanted);
   // «Во весь экран» (a wide screen): the page takes the whole screen and keeps it awake. What is so is read from the
   // browser: the whole screen is also left by Esc
@@ -352,7 +349,6 @@ export function PlayerPage() {
         </p>
       )}
 
-      <Volume value={volume} change={setVolume} />
       <div className="flex items-center justify-between px-4 pt-2">
         {isUpload(track) ? <span /> : <TrackMenuButton track={menuTrackOf(track, info)} inPlayer />}
         <div className="flex items-center">

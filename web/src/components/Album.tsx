@@ -1,3 +1,4 @@
+import { AlbumTitle } from './AlbumTitle';
 import type { ReactNode } from 'react';
 import type { AlbumOut, TrackOut } from '../api/types';
 import { recordTypeLabel, yearOf } from '../lib/format';
@@ -50,9 +51,9 @@ export function AlbumCard({ album, showArtist = true, overlay, extra, menu, clas
           {overlay}
         </div>
         {album.to ? (
-          <Link to={album.to} className="mt-2 line-clamp-2 text-sm font-medium leading-tight hover:underline">{album.title}</Link>
+          <Link to={album.to} title={album.title} className="mt-2 block text-sm font-medium leading-tight hover:underline"><AlbumTitle title={album.title} /></Link>
         ) : (
-          <div className="mt-2 line-clamp-2 text-sm font-medium leading-tight">{album.title}</div>
+          <div className="mt-2 text-sm font-medium leading-tight"><AlbumTitle title={album.title} /></div>
         )}
         <div className="mt-0.5 truncate text-xs text-muted">{albumLine(album, showArtist)}</div>
         {extra}

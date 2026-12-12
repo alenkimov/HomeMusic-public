@@ -1,13 +1,14 @@
+import { pause, useListen } from '../lib/listen';
 import { Volume } from '../components/Volume';
 import { TrackTitle } from '../components/TrackTitle';
 import { TrackCell } from '../components/Track';
 import { titleWithVersion } from '../lib/versionLabels';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
 import type { QualityRow } from '../api/types';
 import { fileReplaced } from '../lib/heard';
 import { Icon } from '../components/Icon';
-import { Button, Empty, ErrorState, PageHeader, ProgressBar, SkeletonRows, cx , Segmented } from '../components/ui';
+import { Button, Empty, ErrorState, PageHeader, ProgressBar, SkeletonRows, cx, Segmented } from '../components/ui';
 import { fmtDuration, tracksWord } from '../lib/format';
 import { ServiceBadge, ServiceText, serviceName } from '../components/ServiceBadge';
 import { SourceStatuses } from '../components/SourceStatuses';
@@ -50,7 +51,7 @@ export function QualityPage() {
   const rows = useMemo(() => res.data?.rows ?? [], [res.data]);
   const [tab, setTab] = useState<Tab | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [open, setOpen] = useState<number | null>(null); // the replaced track whose two files are being heard
+  const [open, setOpen] = useState<number | null>();
   const byTab = useMemo(() => {
     const out: Record<Tab, QualityRow[]> = { found: [], replaced: [], none: [], queue: [] };
     for (const r of rows) out[tabOf(r)].push(r);
@@ -74,7 +75,8 @@ export function QualityPage() {
   const shown = byTab[at];
   const done = rows.length - byTab.queue.length;
   const now = byTab.queue.find((r) => r.state === 'searching');
-  const listening = useTwoFiles();
+  // One comparison at a time. Only the expanded track requests its waveforms.
+  const expanded = open === undefined && at === 'found' ? shown[0]?.id : open;
 
   const start = async () => {
     setBusy('start');
@@ -87,7 +89,6 @@ export function QualityPage() {
   /** `file`: with the yes to «is it that record?» the file found is taken too (said apart: yes by itself keeps one's own). */
   const say = async (r: QualityRow, yes: boolean, file = false) => {
     setBusy(`${r.id}`);
-    listening.stop();
     const ok = await attempt(() => (yes ? api.qualityAccept(r.id, file) : api.qualityDecline(r.id)), yes ? (r.kind === 'identify' ? (file ? 'Данные каталога применены, файл заменён' : 'Данные каталога применены, файл остался ваш') : 'Файл заменён') : undefined);
     setBusy(null);
     if (!ok) return;
@@ -98,7 +99,6 @@ export function QualityPage() {
   /** «Другая версия той же песни»: the track stays as it is, tied to the catalog's record as a version. */
   const version = async (r: QualityRow) => {
     setBusy(`${r.id}`);
-    listening.stop();
     const ok = await attempt(() => api.qualityVersion(r.id), 'Связаны как версии одной песни');
     setBusy(null);
     if (!ok) return;
@@ -108,7 +108,6 @@ export function QualityPage() {
   const back = async (r: QualityRow) => {
     if (!(await confirmDialog({ title: `Вернуть прежний файл: «${titleWithVersion(r.title, r)}»?`, body: 'Найденный файл уйдёт в корзину, трек снова будет играть ваш.', okLabel: 'Вернуть' }))) return;
     setBusy(`${r.id}`);
-    listening.stop();
     const ok = await attempt(() => api.qualityRevert(r.id), 'Прежний файл возвращён');
     setBusy(null);
     if (!ok) return;
@@ -121,7 +120,6 @@ export function QualityPage() {
     const list = byTab.found;
     if (!(await confirmDialog({ title: `Заменить ${tracksWord(list.length)}?`, body: 'Это записи, которые звучат похоже, но не одинаково — возможно, другие версии. Старые файлы уйдут в корзину на 30 дней.', okLabel: 'Заменить' }))) return;
     setBusy('all');
-    listening.stop();
     let n = 0;
     for (const r of list) if (await attempt(() => api.qualityAccept(r.id))) n++;
     setBusy(null);
@@ -142,10 +140,10 @@ export function QualityPage() {
       ) : (
         <>
           {weak > 0 && (
-            <div className="mx-4 mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-surface px-4 py-3 lg:mx-6">
+            <div className="mb-3 flex flex-wrap items-center gap-3 px-4 py-3 lg:px-6">
               <span className="min-w-0 flex-1 text-sm">
                 Слабых файлов в библиотеке: {weak}
-                <span className="block text-xs text-muted">Для каждого поищу ту же запись в лучшем качестве. Это небыстро: скачивание идёт в фоне.</span>
+                <span className="block text-xs text-muted">Поиск лучших версий идёт в фоне.</span>
               </span>
               <Button small variant="primary" busy={busy === 'start'} onClick={start}>
                 Искать для {weak}
@@ -153,7 +151,7 @@ export function QualityPage() {
             </div>
           )}
           {active && (
-            <div className="mx-4 mb-3 rounded-2xl bg-surface px-4 py-3 lg:mx-6">
+            <div className="mb-3 px-4 py-3 lg:px-6">
               <div className="flex items-center gap-2 text-sm">
                 <span className="min-w-0 flex-1 truncate">
                   Проверено {done} из {rows.length}
@@ -162,7 +160,7 @@ export function QualityPage() {
                 <span className="shrink-0 text-xs tabular-nums text-muted">осталось {byTab.queue.length}</span>
               </div>
               <ProgressBar value={rows.length ? done / rows.length : 0} className="mt-2" />
-              <p className="pt-1.5 text-xs text-dim">Поиск идёт на сервере — страницу можно закрыть и вернуться позже. Сначала песни, которые знает каталог: они находятся быстрее.</p>
+              <p className="pt-1.5 text-xs text-dim">Можно закрыть страницу. Поиск продолжится в фоне.</p>
             </div>
           )}
           {rows.length === 0 ? (
@@ -170,8 +168,8 @@ export function QualityPage() {
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2 px-4 pb-3 lg:px-6">
-                <div className="min-w-0 flex-1">
-                  <Segmented<Tab> label="Раздел" value={at} onChange={setTab} options={TABS.map(([id, label]) => ({ value: id, label, count: byTab[id].length }))} />
+                <div className="hm-filter-bar min-w-0 flex-1 basis-96">
+                  <Segmented<Tab> label="Раздел" value={at} onChange={(next) => { setOpen(undefined); setTab(next); }} options={TABS.map(([id, label]) => ({ value: id, label, count: byTab[id].length }))} />
                 </div>
                 {at === 'found' && shown.length > 1 && (
                   <Button small busy={busy === 'all'} onClick={takeAll}>
@@ -180,30 +178,29 @@ export function QualityPage() {
                 )}
               </div>
               {at === 'found' && shown.length > 0 && (
-                <p className="px-4 pb-2 text-xs text-muted lg:px-6">Найденный файл звучит похоже, но не точь-в-точь — так бывает у ремастера или другой версии. Послушайте оба и решите. Без ответа файл через неделю удалится, трек останется как был.</p>
+                <p className="px-4 pb-2 text-xs text-muted lg:px-6">Переключайте A и B на одном месте песни. Через неделю останется ваш файл, если ничего не выбрать.</p>
               )}
               {shown.length === 0 ? (
                 <Empty icon="note" title={at === 'found' ? 'Решать пока нечего' : at === 'queue' ? 'Очередь пуста' : 'Пока пусто'} text={at === 'found' ? 'Одинаковые записи заменяются сами — сюда попадают только спорные.' : undefined} />
               ) : (
-                <ul className="mx-4 rounded-2xl bg-surface lg:mx-6">
+                <ul className="divide-y divide-line/60">
                   {shown.map((r) => (
-                    <li key={r.id} className="border-b border-line/60 px-4 py-3 last:border-0">
-                      <div className="relative flex items-center gap-3">
+                    <li key={r.id} className="px-4 py-3 lg:px-6">
+                      <div className="relative flex flex-wrap items-center gap-2 [&>:first-child]:basis-36">
                         <TrackCell
                           track={{ title: r.title, artist: r.artist, cover: r.cover_url, identity: r }}
                           sub={<>{r.artist}{r.kind === 'identify' && r.record && r.state !== 'replaced' && <span className="block truncate text-[11px] text-dim">та ли это запись: <RecordTitle row={r} /></span>}</>}
                         />
                         <RowState r={r} />
-                        {r.can_revert && (
-                          <Button small onClick={() => { listening.stop(); setOpen(open === r.id ? null : r.id); }}>
-                            {open === r.id ? 'Свернуть' : 'Сравнить'}
+                        {(r.state === 'found' || r.can_revert) && (
+                          <Button small variant="ghost" className="min-h-11" aria-expanded={expanded === r.id} onClick={() => setOpen(expanded === r.id ? null : r.id)}>
+                            {expanded === r.id ? 'Свернуть' : 'Сравнить'}
                           </Button>
                         )}
                       </div>
-                      {r.state === 'found' && (
+                      {r.state === 'found' && expanded === r.id && (
                         <Compare
                           r={r}
-                          listening={listening}
                           busy={busy === `${r.id}` || busy === 'all'}
                           onYes={() => void say(r, true)}
                           onNo={() => void say(r, false)}
@@ -211,7 +208,7 @@ export function QualityPage() {
                           onTake={r.kind === 'identify' && r.better ? () => void say(r, true, true) : undefined}
                         />
                       )}
-                      {r.can_revert && open === r.id && <Compare r={r} listening={listening} busy={busy === `${r.id}`} onYes={() => setOpen(null)} onNo={() => void back(r)} />}
+                      {r.state !== 'found' && r.can_revert && expanded === r.id && <Compare r={r} busy={busy === `${r.id}`} onYes={() => setOpen(null)} onNo={() => void back(r)} />}
                       {r.phase === 'downloading' && <ProgressBar value={r.progress} className="mt-2 max-w-md" />}
                     </li>
                   ))}
@@ -242,7 +239,7 @@ function RowState({ r }: { r: QualityRow }) {
         {pill(got, 'bg-accent/15 text-accent', r.note ?? undefined)}
       </span>
     );
-  if (r.state === 'found') return pill(`сходство ${(r.likeness ?? 0).toFixed(2)}`, 'bg-warn/15 text-warn', r.note ?? undefined);
+  if (r.state === 'found') return null;
   if (r.state === 'searching') {
     const sources = Object.entries(r.search_sources ?? {}).map(([service, state]) => ({ service, state }));
     if (r.phase === 'searching' && sources.length) {
@@ -273,44 +270,72 @@ function RowState({ r }: { r: QualityRow }) {
   );
 }
 
-/** The two files of a track — the one it has and the one found — heard one at a time, each from where its picture
- * is tapped. */
-function useTwoFiles() {
-  const [volume, change] = useState(0.7);
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const [on, setOn] = useState<{ key: string; at: number } | null>(null);
-  useEffect(() => () => audio.current?.pause(), []);
-  const stop = () => {
-    audio.current?.pause();
-    setOn(null);
+let previewVolume = 0.7;
+
+/** Keep preview ticks inside the open comparison. Never let a late play() rejection
+ * from the previous source interrupt its replacement. Positions are in seconds. */
+function useTwoFiles(busy: boolean) {
+  const [volume, setVolume] = useState(previewVolume);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [on, setOn] = useState<{ key: string; seconds: number; playing: boolean }>();
+  const mainPlaying = useListen((s) => s.phase === 'playing');
+  const release = useCallback(() => {
+    const prev = audioRef.current;
+    audioRef.current = null;
+    if (!prev) return;
+    prev.onended = prev.onerror = prev.ontimeupdate = prev.onloadedmetadata = null;
+    prev.pause();
+    prev.removeAttribute('src');
+    prev.load();
+  }, []);
+  useEffect(() => release, [release]);
+  const blocked = busy || mainPlaying;
+  if (blocked && on) setOn(undefined);
+  useEffect(() => {
+    if (blocked) release();
+  }, [blocked, release]);
+  const fail = (element: HTMLAudioElement) => {
+    if (audioRef.current !== element) return;
+    release();
+    setOn(undefined);
+    toast('Не удалось воспроизвести файл', 'error');
   };
-  /** `from`: where to start, 0…1 of the file (none: from where it stopped, or the start) */
   const play = (key: string, src: string, from?: number) => {
-    let a = audio.current;
-    if (!a) {
-      a = new Audio();
-      audio.current = a;
-      a.volume = volume;
+    const prev = audioRef.current;
+    if (busy) return;
+    if (prev && on?.key === key && on.playing && from === undefined) {
+      prev.pause();
+      setOn({ key, seconds: prev.readyState ? prev.currentTime : on.seconds, playing: false });
+      return;
     }
-    if (on?.key === key && from === undefined) return stop();
-    if (on?.key !== key) {
-      a.src = src;
-      a.ontimeupdate = () => setOn((cur) => (cur ? { ...cur, at: a.duration ? a.currentTime / a.duration : 0 } : cur));
-      a.onended = () => setOn(null);
-      a.onerror = () => {
-        setOn(null);
-        toast('Не удалось воспроизвести', 'error');
+    if (mainPlaying || !prev) pause();
+    const seconds = from ?? (prev?.readyState ? prev.currentTime : on?.seconds ?? 0);
+    if (!prev || on?.key !== key) {
+      release();
+      const element = new Audio(src);
+      element.volume = previewVolume;
+      element.onerror = () => fail(element);
+      element.ontimeupdate = () => {
+        if (!element.paused && element.readyState) setOn({ key, seconds: element.currentTime, playing: true });
       };
+      element.onended = () => { release(); setOn(undefined); };
+      audioRef.current = element;
     }
+    const a = audioRef.current!;
     const seek = () => {
-      if (from !== undefined && a.duration) a.currentTime = from * a.duration;
+      a.currentTime = Math.max(0, Math.min(seconds, (a.duration || Infinity) - 0.1));
     };
-    if (a.readyState >= 1) seek();
+    if (a.readyState) seek();
     else a.onloadedmetadata = seek;
-    setOn({ key, at: from ?? 0 });
-    void a.play().catch(() => setOn(null));
+    setOn({ key, seconds, playing: true });
+    void a.play().catch((error) => { if (error?.name !== 'AbortError') fail(a); });
   };
-  return { on, play, stop, volume, change(v: number) { change(v); if (audio.current) audio.current.volume = v; } };
+  const change = (v: number) => {
+    previewVolume = v;
+    setVolume(v);
+    if (audioRef.current) audioRef.current.volume = v;
+  };
+  return { on, play, volume, change };
 }
 
 function RecordTitle({ row }: { row: QualityRow }) {
@@ -318,7 +343,27 @@ function RecordTitle({ row }: { row: QualityRow }) {
   return <><TrackTitle title={row.record_title} track={{ ref: row.record_ref }} />{row.record?.slice(row.record_title.length)}</>;
 }
 
-function Compare({ r, listening, busy, onYes, onNo, onVersion, onTake }: { r: QualityRow; listening: ReturnType<typeof useTwoFiles>; busy: boolean; onYes: () => void; onNo: () => void; /** «is it that record?» has a third answer: another version of the same song */ onVersion?: () => void; /** …and yes with the file found taken too, where it is the better one */ onTake?: () => void }) {
+/** One cached path per waveform. Each playback tick only moves the clip boundary. */
+function WaveBars({ bars, progress }: { bars: number[]; progress: number }) {
+  const id = useId();
+  const shape = useMemo(() => bars.map((v, i) => {
+    const h = Math.max(6, v);
+    return 'M' + (i + 0.5) + ' ' + ((100 - h) / 2) + 'v' + h;
+  }).join(''), [bars]);
+  return (
+    <>
+      <defs>
+        <path id={id} d={shape} strokeWidth={0.75} />
+        <clipPath id={id + '-played'}><rect width={bars.length * progress} height="100" /></clipPath>
+      </defs>
+      <use href={'#' + id} className="stroke-fg/35" />
+      <use href={'#' + id} className="stroke-accent" clipPath={'url(#' + id + '-played)'} />
+    </>
+  );
+}
+
+function Compare({ r, busy, onYes, onNo, onVersion, onTake }: { r: QualityRow; busy: boolean; onYes: () => void; onNo: () => void; /** «is it that record?» has a third answer: another version of the same song */ onVersion?: () => void; /** …and yes with the file found taken too, where it is the better one */ onTake?: () => void }) {
+  const listening = useTwoFiles(busy);
   const peaks = useHubQuery({ queryKey: qk.system.qualityPeaks(r.id), queryFn: (s) => api.qualityPeaks(r.id, s) });
   const done = r.state === 'replaced'; // replaced already: the file it had beside the one it has, the new one taken
   const [more, setMore] = useState(false); // the answers that are hardly the case, where the sound says «the same recording»
@@ -332,49 +377,51 @@ function Compare({ r, listening, busy, onYes, onNo, onVersion, onTake }: { r: Qu
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const lengthOf = (which: Which) => peaks.data?.length?.[which] ?? r.duration_s ?? 0;
   const hear = (which: Which, at: number) => {
-    const len = lengthOf(which);
-    if (len) listening.play(`${r.id}:${which}`, `/api/quality/${r.id}/audio/${which}`, Math.min(0.999, Math.max(0, (at - 2) / len)));
+    listening.play(`${r.id}:${which}`, `/api/quality/${r.id}/audio/${which}`, Math.max(0, at - 2));
   };
   const lane = (which: Which, label: string, words: string, good: boolean, taken = false) => {
     const key = `${r.id}:${which}`;
     const src = `/api/quality/${r.id}/audio/${which}`;
-    const playing = listening.on?.key === key;
+    const playing = listening.on?.key === key && listening.on.playing;
     const bars = peaks.data?.[which] ?? [];
     const len = lengthOf(which);
-    const marked = (i: number) => {
-      const t = ((i + 0.5) / bars.length) * len;
-      return !!len && gaps.some((g) => (which === upper ? t >= g.at && t <= g.to : t >= g.other_at && t <= g.other_to));
-    };
+    const seconds = listening.on?.seconds ?? 0;
+    const tag = which === upper ? 'A' : 'B';
     return (
       <div className="flex items-center gap-3 py-1">
-        <span className="w-[4.5rem] shrink-0 text-[11px] text-dim">{label}</span>
-        <button type="button" aria-label={playing ? 'Пауза' : `Слушать: ${label.toLowerCase()}`} onClick={() => listening.play(key, src)} className={cx('flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition hover:scale-105', playing ? 'border-accent text-accent' : 'border-line text-fg')}>
-          <Icon name={playing ? 'pause' : 'play'} size={14} filled className={playing ? '' : 'translate-x-px'} />
+        <button type="button" disabled={busy} aria-label={(playing ? 'Пауза ' : 'Слушать ') + tag + ' · ' + label}
+          onClick={() => listening.play(key, src)}
+          className={cx('grid size-11 shrink-0 place-items-center rounded-full', playing ? 'bg-accent text-on-accent' : 'bg-raised hover:bg-hover')}>
+          <Icon name={playing ? 'pause' : 'play'} size={18} filled />
         </button>
-        <button
-          type="button"
-          aria-label={`Перемотать: ${label.toLowerCase()}`}
-          title="Нажмите, чтобы слушать с этого места"
-          className="flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-px"
-          onClick={(e) => {
-            const box = e.currentTarget.getBoundingClientRect();
-            listening.play(key, src, Math.min(0.999, Math.max(0, (e.clientX - box.left) / box.width)));
-          }}
-        >
-          {bars.length ? (
-            bars.map((v, i) => <span key={i} className={cx('min-w-px flex-1 rounded-sm', marked(i) ? 'bg-danger' : playing && i / bars.length <= (listening.on?.at ?? 0) ? 'bg-accent' : 'bg-fg/30')} style={{ height: `${Math.max(6, v)}%` }} />)
-          ) : (
-            <span className="h-1 w-full rounded bg-fg/10" />
-          )}
-        </button>
-        <span className={cx('w-20 shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-center text-[11px]', good ? 'bg-accent/15 text-accent' : 'bg-fg/10 text-muted')}>{words}</span>
-        <span className="w-16 shrink-0 text-[11px] text-accent">{taken ? '✓ выбран' : ''}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2 text-sm">
+            <span className="font-semibold">{tag} · {label}</span>
+            <span className={cx('min-w-0 flex-1 truncate text-xs', good ? 'text-accent' : 'text-muted')}>{words}{taken && ' · выбран'}</span>
+            <span className="text-xs tabular-nums text-muted">{clock(len)}</span>
+          </div>
+          <div className="relative flex h-11 items-center">
+            {bars.length ? (
+              <svg aria-hidden="true" className="h-9 w-full" viewBox={'0 0 ' + bars.length + ' 100'} preserveAspectRatio="none">
+                <WaveBars bars={bars} progress={len ? seconds / len : 0} />
+                {gaps.map((g) => {
+                  const [start, end] = which === upper ? [g.at, g.to] : [g.other_at, g.other_to];
+                  const scale = bars.length / (len || 1);
+                  return <rect key={g.at} x={start * scale} width={Math.max(1, (end - start) * scale)} height="100" className="fill-danger/80" />;
+                })}
+              </svg>
+            ) : <span className="h-1 w-full rounded bg-fg/15" />}
+            <input type="range" min={0} max={len || 1} step={0.1} value={Math.min(seconds, len)}
+              disabled={!len || busy} aria-label={'Перемотать ' + tag} aria-valuetext={clock(seconds)}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 focus-visible:opacity-100"
+              onChange={(e) => listening.play(key, src, e.currentTarget.valueAsNumber)} />
+          </div>
+        </div>
       </div>
     );
   };
   return (
     <div className="pt-2 md:pl-[3.25rem]">
-      <Volume value={listening.volume} change={listening.change} />
       {r.kind === 'identify' && !done && (
         <p className="pb-1 text-xs text-muted">
           Каталог считает, что это «<RecordTitle row={r} />».{' '}
@@ -385,23 +432,28 @@ function Compare({ r, listening, busy, onYes, onNo, onVersion, onTake }: { r: Qu
       )}
       {done ? lane('was', 'Был', fileWords(r.was_codec, r.was_kbps), false) : lane('current', 'Сейчас', fileWords(r.was_codec, r.was_kbps), false)}
       {done ? lane('current', 'Стал', fileWords(r.codec, r.bitrate_kbps), true, true) : lane('found', foundWord, fileWords(r.codec, r.bitrate_kbps), !!r.better)}
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm tabular-nums">{clock(listening.on?.seconds ?? 0)}</span>
+        <div className="w-full max-w-xs"><Volume value={listening.volume} change={listening.change} /></div>
+      </div>
+      {peaks.error && <Button variant="ghost" small onClick={() => peaks.reload()}>Повторить загрузку волн</Button>}
       {gaps.length > 0 && (
         <div className="pt-1 text-xs">
-          <p className="pb-1 text-danger">Файлы расходятся в {gaps.length === 1 ? 'одном месте' : `${gaps.length} местах`}. Что там, слышно только на слух — послушайте оба:</p>
+          <p className="pb-1 text-danger">Фрагменты с разным звучанием</p>
           <ul className="space-y-1">
             {gaps.map((g) => (
               <li key={g.at} className="flex flex-wrap items-center gap-2">
                 <span className="w-24 tabular-nums text-fg">{clock(g.at)}–{clock(g.to)}</span>
-                <button type="button" onClick={() => hear(upper, g.at)} className="rounded-full bg-fg/10 px-2 py-0.5 hover:bg-fg/20">▶ {done ? 'был' : 'сейчас'}</button>
-                <button type="button" onClick={() => hear(lower, g.other_at)} className="rounded-full bg-fg/10 px-2 py-0.5 hover:bg-fg/20">▶ {done ? 'стал' : foundWord.toLowerCase()}</button>
+                <button type="button" onClick={() => hear(upper, g.at)} className="min-h-11 rounded-lg bg-raised px-3 hover:bg-hover">▶ {done ? 'был' : 'сейчас'}</button>
+                <button type="button" onClick={() => hear(lower, g.other_at)} className="min-h-11 rounded-lg bg-raised px-3 hover:bg-hover">▶ {done ? 'стал' : foundWord.toLowerCase()}</button>
                 {g.quieter && <span className="text-muted">здесь тише файл «{g.quieter === 'upper' ? (done ? 'был' : 'сейчас') : done ? 'стал' : foundWord.toLowerCase()}»</span>}
               </li>
             ))}
           </ul>
         </div>
       )}
-      {done && gaps.length === 0 && !peaks.loading && <p className="pt-1 text-xs text-muted">Отличающихся мест не нашлось. Очень короткое расхождение сверка может не заметить — если сомневаетесь, послушайте. Прежний файл хранится 30 дней.</p>}
-      <div className="flex flex-wrap items-center gap-2 pt-2">
+      {done && gaps.length === 0 && !!peaks.data && <p className="pt-1 text-xs text-muted">Отличающихся мест не нашлось. Очень короткое расхождение сверка может не заметить — если сомневаетесь, послушайте. Прежний файл хранится 30 дней.</p>}
+      <div className="flex flex-wrap items-center gap-2 pt-2 [&>button]:min-h-11">
         {done ? (
           <>
             <Button small variant="primary" onClick={onYes}>
@@ -449,11 +501,12 @@ function Compare({ r, listening, busy, onYes, onNo, onVersion, onTake }: { r: Qu
               Оставить мой
             </Button>
             <Button small disabled={busy} onClick={onYes} className="!border !border-danger/60 !text-danger" title="Файл трека заменится найденным. Прежний хранится 30 дней">
-              Заменить всё равно
+              Заменить файл
             </Button>
           </>
         )}
         <span className="min-w-0 truncate text-[11px] text-dim">
+          {r.state === 'found' && r.likeness != null && <>Сходство {r.likeness.toFixed(2)} · </>}
           {r.provider && <ServiceBadge service={r.provider} />}
           {r.provider && (r.duration_s || r.note) ? ' · ' : ''}
           <ServiceText text={[r.duration_s ? fmtDuration(r.duration_s) : null, r.note].filter(Boolean).join(' · ')} />

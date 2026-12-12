@@ -1,11 +1,13 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { useRememberScrollX } from '../lib/hooks';
 import { Link } from '../lib/router';
+import { AlbumTitle } from './AlbumTitle';
 import { Cover } from './ui';
 import { Icon } from './Icon';
 
 /** Native swiping, page controls for mouse and keyboard, scroll restoration after navigation. */
-export function MusicShelf({ storageKey, title, action, children, list, filters }: {
+export function MusicShelf({ storageKey, title, action, children, list, filters, layout = 'albums' }: {
+  layout?: 'albums' | 'artists' | 'releases';
   storageKey: string; title: ReactNode; action?: ReactNode; children: ReactNode; list?: ReactNode; filters?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement | null>(null);
@@ -43,13 +45,13 @@ export function MusicShelf({ storageKey, title, action, children, list, filters 
   };
   return (
     <div className="@container">
-      <div className="flex min-h-11 items-center gap-1 pb-2">
+      <div className="flex min-h-11 items-center gap-1 mb-2">
         <h2 className="hm-section-name min-w-0 flex-1">{title}</h2>
         {action}
         {!list && !!edges && (
           <div className="hidden [@media(hover:hover)_and_(pointer:fine)]:flex">
             {[-1, 1].map((dir) => (
-              <button type="button" key={dir} aria-label={dir < 0 ? 'Предыдущие альбомы' : 'Следующие альбомы'}
+              <button type="button" key={dir} aria-label={(dir < 0 ? 'Предыдущие ' : 'Следующие ') + (layout === 'artists' ? 'исполнители' : 'альбомы')}
                 className="grid size-11 place-items-center rounded-full text-muted enabled:hover:bg-raised enabled:hover:text-fg disabled:opacity-30"
                 disabled={!(edges & (dir < 0 ? 1 : 2))} onClick={() => move(dir)}>
                 <Icon name={dir < 0 ? 'back' : 'chevron'} size={19} />
@@ -59,18 +61,16 @@ export function MusicShelf({ storageKey, title, action, children, list, filters 
         )}
       </div>
       {filters}
-      {list ?? <div key={storageKey} ref={bind} className="hm-shelf no-scrollbar grid grid-flow-col snap-x snap-mandatory overflow-x-auto overscroll-x-contain [&>*]:min-w-0 [&>*]:snap-start">{children}</div>}
+      {list ?? <div key={storageKey} data-layout={layout} ref={bind} className="hm-shelf no-scrollbar grid grid-flow-col snap-x snap-mandatory overflow-x-auto overscroll-x-contain [&>*]:min-w-0 [&>*]:snap-start">{children}</div>}
     </div>
   );
 }
 
 const shortDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-/** Keep the edition visible even when the album's name fills the first line. */
 export function ShelfAlbum({ to, title, artist, cover, date, fresh }: {
   to: string; title: string; artist: string; cover?: string | null; date?: string; fresh?: boolean;
 }) {
-  const edition = /^(.+?)\s+(\([^()]+\)|\[[^[\]]+\])$/u.exec(title);
   const stamp = date ? Date.parse(date) : NaN;
   return (
     <Link className="group min-w-0" to={to} title={title + (artist ? ' · ' + artist : '')}>
@@ -78,9 +78,7 @@ export function ShelfAlbum({ to, title, artist, cover, date, fresh }: {
       <span className="mt-2 flex items-start gap-1.5">
         {fresh && <span aria-label="Новый релиз" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" />}
         <span className="min-w-0 text-sm font-semibold leading-tight group-hover:underline @[40rem]:text-[15px]">
-          {edition ? (
-            <><span className="block truncate">{edition[1]}</span> <span className="block truncate">{edition[2]}</span></>
-          ) : <span className="line-clamp-2 wrap-anywhere">{title}</span>}
+          <AlbumTitle title={title} />
         </span>
       </span>
       <span className="mt-1 flex items-baseline gap-2 text-[13px] text-muted">

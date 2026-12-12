@@ -572,7 +572,7 @@ export function ArtistBubble({ artist, search }: { artist: CatalogArtist; search
   const menu = useContextMenu();
   return (
     <>
-      <ArtistCard artist={{ name: artist.name, to: artistPath(artist), photo: artist.picture_small_url || artist.picture_url }} onMenu={menu.openAt} />
+      <ArtistCard size={search ? 80 : undefined} sub={search ? false : undefined} artist={{ name: artist.name, to: artistPath(artist), photo: artist.picture_small_url || artist.picture_url }} onMenu={menu.openAt} />
       {menu.shown && <ArtistMenu artist={artist} at={menu.at} onClose={menu.close} search={search} />}
     </>
   );
