@@ -45,11 +45,11 @@ export function PlaylistOrder({ tracks, editable, sort, setSort, save }: {
     active.gap = gap;
     mark(gap);
   };
-  return <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
-    <select aria-label="Сортировка" className="min-h-11 bg-bg text-muted" value={sort ?? ''} onChange={(e) => setSort((e.target.value || null) as ListSort)}>
+  return <div className="flex items-center justify-between gap-x-2 px-4 pb-1 text-sm lg:px-6">
+    <select aria-label="Сортировка" className="min-h-11 min-w-0 max-w-[55%] bg-bg text-muted hover:text-fg" value={sort ?? ''} onChange={(e) => setSort((e.target.value || null) as ListSort)}>
       {choices.map(([value, name]) => <option key={value ?? ''} value={value ?? ''}>{name}</option>)}
     </select>
-    {editable && <button className="min-h-11 text-accent" disabled={busy || tracks.some((t) => !t.library_track_id)}
+    {editable && <button className="min-h-11 shrink-0 font-medium text-muted hover:text-fg disabled:opacity-50" disabled={busy || tracks.some((t) => !t.library_track_id)}
       onClick={() => { setOriginal(identity); setDraft(tracks); select(new Set()); }}>Изменить порядок</button>}
     {draft && <Sheet open title="Мой порядок" onClose={() => { cancel(); setDraft(undefined); }}
       footer={<div className="flex flex-wrap items-center justify-between gap-2">

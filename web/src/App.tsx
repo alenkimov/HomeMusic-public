@@ -1,3 +1,4 @@
+import './components/collection.css';
 import { useAccent } from './components/Accent';
 import { PageScrollbar } from './components/PageScrollbar';
 import { startupStep } from './lib/startup';
@@ -156,7 +157,7 @@ const ROUTES: RouteDef[] = [
   ['/downloads', 'downloads', () => <DownloadsPage />],
   ['/downloads/:id', 'downloads', (p) => <DownloadDetailPage key={p.id} id={Number(p.id)} />, 'wide'],
   ['/library/search', 'library', () => <LibrarySearchPage />],
-  ['/library', 'library', () => <LibraryPage />, 'text'],
+  ['/library', 'library', () => <LibraryPage />],
   ['/files', 'more', () => <FilesPage key="files" />],
   ['/tidy/journal', 'more', () => <TidyJournalPage />],
   ['/tidy/trust', 'more', () => <TidyTrustPage />],

@@ -1,79 +1,71 @@
 import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { RecentPlaceOut, ReleaseOut, TrackOut } from '../api/types';
-import { AlbumCard } from '../components/Album';
+import { MusicShelf, ShelfAlbum } from '../components/MusicShelf';
 import { TrackRow } from '../components/catalog';
 import { ForYouTiles } from '../components/ForYouTiles';
 import { Icon, type IconName } from '../components/Icon';
 import { WaveHero } from '../components/WaveHero';
-import { Cover, PageBar, SectionTitle } from '../components/ui';
+import { Cover, PageBar } from '../components/ui';
 import { useHubEvent } from '../lib/events';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useUnseenReleases } from '../lib/releases';
 import { Link } from '../lib/router';
 
-/** «Главная», four things and no more: «Моя волна» — play something;
- * «Продолжить» — the lists last played from; «Новые релизы» — what the followed artists released, as tracks (the
- * bell in the corner of a phone leads to «Подписки» — a computer has them in its side panel); «Для вас» — the lists
- * that make themselves. A block with nothing in it is not shown. */
 export function HomePage() {
   const fresh = useUnseenReleases();
-  return (
-    <div className="pt-safe relative flow-root pb-6">
-      <PageBar className="relative flex h-14 items-center justify-between px-4">
-        <h1 className="text-[28px] font-bold tracking-tight">Главная</h1>
-        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы" className="shrink-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:1100px)]:hidden">
-          <span className="relative flex h-11 w-11 items-center justify-center rounded-full text-fg">
-            <Icon name="bell" size={24} />
-            {fresh > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-bg" />}
-          </span>
-        </Link>
-      </PageBar>
-      <Continue />
-      <WaveHero />
-      <NewReleases />
-      <section aria-label="Для вас" className="@container">
-        <SectionTitle>Для вас</SectionTitle>
-        <ForYouTiles className="px-4" />
-      </section>
-    </div>
-  );
-}
-
-/** «Продолжить»: the lists the user last played from — a playlist, «Любимое», an album, an artist, a list of «Для
- * вас» — as tiles, the latest first. */
-function Continue() {
-  const res = useHubQuery({
+  const recent = useHubQuery({
     queryKey: qk.library.recent(),
     queryFn: (s) => api.recentPlaces(s),
     keep: 'home-recent',
   });
-  const items = res.data ?? [];
-  if (!items.length) return null;
+  const items = recent.data ?? [];
+  const hasRecent = !!items.length || recent.loading;
   return (
-    <section aria-label="Продолжить" className="@container">
-      <SectionTitle>Продолжить</SectionTitle>
-      <div className="grid grid-cols-2 @[44rem]:grid-cols-4 @[104rem]:grid-cols-8 gap-2 px-4">
-        {items.map((p) => (
-          <Place key={p.to} p={p} />
-        ))}
+    <div className="hm-collection pt-safe pb-6">
+      <PageBar className="flex min-h-16 items-center gap-1 py-2 @[44rem]:min-h-20">
+        <h1 className="hm-page-title flex-1">{hasRecent ? 'Продолжить' : 'Главная'}</h1>
+        <Link to="/history" title="История прослушиваний" aria-label="История прослушиваний"
+          className="grid size-11 place-items-center rounded-full text-muted hover:bg-raised hover:text-fg">
+          <Icon name="history" size={21} />
+        </Link>
+        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы" className="shrink-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:1100px)]:hidden">
+          <span className="relative flex h-11 w-11 items-center justify-center rounded-full text-fg">
+            <Icon name="bell" size={21} />
+            {fresh > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-bg" />}
+          </span>
+        </Link>
+      </PageBar>
+      <div className="flex flex-col gap-(--section-gap)">
+        {hasRecent && (
+          <section aria-label="Продолжить" className="hm-recent grid grid-cols-2 gap-2 @[42rem]:grid-cols-4 @[104rem]:grid-cols-8">
+            {items.length ? items.map((p) => <Place key={p.to} p={p} />)
+              : Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="h-(--place-size) rounded-lg bg-surface" />)}
+          </section>
+        )}
+        <WaveHero />
+        <NewReleases />
+        <section aria-label="Для вас">
+          <h2 className="hm-section-name mb-3">Для вас</h2>
+          <ForYouTiles />
+        </section>
       </div>
-    </section>
+    </div>
   );
 }
 
 function Place({ p }: { p: RecentPlaceOut }) {
   return (
-    <Link to={p.to} title={p.title} className="flex h-14 min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-surface pr-2 hover:bg-raised @[44rem]:gap-3">
+    <Link to={p.to} title={p.title} className="flex h-(--place-size) min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-surface pr-2 hover:bg-raised @[44rem]:gap-3">
       {p.cover_url ? (
-        <Cover src={p.cover_url} size={56} round={p.round} icon={p.icon as IconName} alt="" className={p.round ? 'ml-1 !h-12 !w-12' : '!rounded-none'} />
+        <Cover src={p.cover_url} round={p.round} icon={p.icon as IconName} alt="" className={p.round ? 'ml-1 size-[calc(var(--place-size)-.5rem)]' : 'size-(--place-size) !rounded-none'} />
       ) : (
-        <span className="flex h-14 w-14 shrink-0 items-center justify-center bg-accent/20 text-accent">
+        <span className="grid size-(--place-size) shrink-0 place-items-center bg-accent/12 text-accent">
           <Icon name={p.icon as IconName} size={24} filled={p.icon === 'heart'} />
         </span>
       )}
-      <span className="line-clamp-2 min-w-0 text-sm font-semibold leading-tight wrap-anywhere @[44rem]:text-[15px]">{p.title}</span>
+      <span className="min-w-0 truncate text-[13px] font-semibold @[26rem]:whitespace-normal @[26rem]:line-clamp-2 @[26rem]:text-sm @[52rem]:text-[15px]">{p.title}</span>
     </Link>
   );
 }
@@ -81,8 +73,6 @@ function Place({ p }: { p: RecentPlaceOut }) {
 const TRACKS = 10; // tracks of «Новые релизы»
 const OF_ONE = 3; // …of one release at most: an album of twelve would leave room for nobody else
 
-/** «Новые релизы»: what the followed artists released lately, as tracks — the newest release first, its first tracks
- * in their order. A track of a release not seen yet is marked until «Подписки» is opened. */
 function NewReleases() {
   const res = useHubQuery({
     queryKey: qk.library.releases(),
@@ -101,40 +91,37 @@ function NewReleases() {
     }
     return out;
   }, [res.data]);
-  if (!res.data?.items.length) return null;
-  const queue = rows.map((x) => x.t);
+  const queue = useMemo(() => rows.map((x) => x.t), [rows]);
+  if (!res.data?.items.length && !res.loading) return null;
+  const showList = tracks && rows.length > 0;
   return (
     <section aria-label="Новые релизы">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 pb-2">
-        <h2 className="text-lg font-bold">
-          <Link to="/subscriptions" title="Все релизы" className="flex min-h-11 items-center gap-1 hover:underline">
-            Новые релизы <Icon name="chevron" size={16} className="text-muted" />
-          </Link>
-        </h2>
-        {!!rows.length && <button type="button" className="flex min-h-11 items-center gap-2 text-sm text-muted hover:text-fg"
-          aria-label={tracks ? 'Показать альбомы' : 'Показать треки'} onClick={() => showTracks(!tracks)}>
-          <Icon name={tracks ? 'disc' : 'queue'} size={17} />{tracks ? 'Альбомы' : 'Треки'}
+      <MusicShelf storageKey="home:releases"
+        title={<Link to="/subscriptions" title="Все релизы" className="inline-flex min-h-11 items-center gap-1 hover:underline">
+          Новые релизы <Icon name="chevron" size={17} className="text-muted" />
+        </Link>}
+        action={!!rows.length && <button type="button" className="flex min-h-11 min-w-11 items-center justify-center gap-2 text-sm text-muted hover:text-fg"
+          aria-label={showList ? 'Показать альбомы' : 'Показать треки'} onClick={() => showTracks(!tracks)}>
+          <Icon name={showList ? 'disc' : 'queue'} size={18} />
+          <span className="hidden @[25rem]:inline">{showList ? 'Альбомы' : 'Треки'}</span>
         </button>}
-      </div>
-      {!tracks || !rows.length ? (
-        <div className="flex snap-x gap-4 overflow-x-auto px-4 pb-2">
-          {res.data.items.slice(0, 16).map((r) =>
-            <div className="w-[clamp(9rem,15vw,13rem)] shrink-0 snap-start scroll-ml-4" key={r.album_ref}>
-              <AlbumCard album={{ title: r.title, cover: r.cover_url, to: '/album/' + encodeURIComponent(r.album_ref), artist: r.artist }}
-                overlay={r.new && <span aria-label="Новый релиз" className="absolute right-2 top-2 size-2 rounded-full bg-accent ring-2 ring-bg" />} />
-              <p className="mt-1 text-xs text-muted">{new Date(r.release_date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })}</p>
-            </div>)}
-        </div>
-      ) : (
-      <div className={rows.length > 5 ? 'min-[1700px]:grid min-[1700px]:grid-flow-col min-[1700px]:grid-cols-2 min-[1700px]:gap-x-4' : undefined} style={{ gridTemplateRows: `repeat(${Math.ceil(rows.length / 2)}, auto)` }}>
-        {rows.map(({ t, r }, i) => (
-          <div key={`${r.album_ref}:${t.ref}`} className="relative">
-            {r.new && <span aria-label="новое" title="Вы этого ещё не видели" className="absolute left-0.5 top-1/2 z-10 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-accent lg:left-1" />}
-            <TrackRow track={{ ...t, added_at: r.release_date }} number={i + 1} showAdded queue={queue} />
+        list={showList ? (
+          <div className="-mx-(--gutter)">
+            <div className={rows.length > 5 ? 'min-[1700px]:grid min-[1700px]:grid-flow-col min-[1700px]:grid-cols-2 min-[1700px]:gap-x-4' : undefined} style={{ gridTemplateRows: `repeat(${Math.ceil(rows.length / 2)}, auto)` }}>
+              {rows.map(({ t, r }, i) => (
+                <div key={`${r.album_ref}:${t.ref}`} className="relative">
+                  {r.new && <span aria-label="новое" title="Вы этого ещё не видели" className="absolute left-0.5 top-1/2 z-10 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-accent lg:left-1" />}
+                  <TrackRow track={{ ...t, added_at: r.release_date }} number={i + 1} showAdded queue={queue} />
+                </div>
+              ))}
+            </div>
           </div>
-        ))}
-      </div>
-      )}
+        ) : undefined}>
+        {res.data?.items.slice(0, 16).map((r) => (
+          <ShelfAlbum key={r.album_ref} to={'/album/' + encodeURIComponent(r.album_ref)}
+            title={r.title} artist={r.artist} cover={r.cover_url} date={r.release_date} fresh={r.new} />
+        )) ?? Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="pb-12"><div className="aspect-square rounded-md bg-surface" /></div>)}
+      </MusicShelf>
     </section>
   );
 }

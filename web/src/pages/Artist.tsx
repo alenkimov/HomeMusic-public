@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { AlbumOut, ArtistPageOut, TrackOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader } from '../components/catalog';
@@ -12,7 +12,7 @@ import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistServiceButtons } from '../components/ArtistSources';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { Button, Cover, Empty, ErrorState, HeroSkeleton, PageHeader, Spinner, cx , SectionTitle, Segmented, buttonClass } from '../components/ui';
+import { Button, Cover, Empty, ErrorState, HeroSkeleton, PageHeader, Sheet, cx, SectionTitle, Segmented } from '../components/ui';
 import { ContextMenu, useContextMenu } from '../components/ContextMenu';
 import { startDownload } from '../lib/actions';
 import { setDisliked, useDisliked } from '../lib/dislikes';
@@ -22,11 +22,11 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useHubEvent } from '../lib/events';
 import { imageUrl } from '../lib/img';
-import { useSoftCover } from '../lib/softCover';
+import { MusicShelf } from '../components/MusicShelf';
 import { Link, RouteBackground, artistPath, enc, navigate, useCanonicalPath } from '../lib/router';
 import { copyText } from '../lib/share';
 import { useSession } from '../lib/session';
-import { toggleLike, useLiked, useLikesKnown } from '../lib/stars';
+import { isLiked, toggleLike, useLiked, useLikesKnown } from '../lib/stars';
 import { confirmDialog, toast } from '../lib/ui';
 import { playArtist, prefetchArtistTracks } from '../lib/artistShuffle';
 import { artistListId } from '../lib/playbackModes';
@@ -95,7 +95,7 @@ export function ArtistNamedPage({ name }: { name: string }) {
     if (!background && res.data) navigate(res.data.ref ? `/artist/${enc(res.data.ref)}` : `/search?q=${enc(name)}`, { replace: true });
   }, [background, res.data, name]);
   if (res.error) return (<><PageHeader hero title={name} back="/search" /><ErrorState text={res.error} onRetry={() => res.reload()} /></>);
-  return (<><PageHeader hero title={name} back="/search" /><HeroSkeleton round buttons rows={10} /></>);
+  return (<><PageHeader hero title={name} back="/search" /><HeroSkeleton round rows={10} /></>);
 }
 
 export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?: string }) {
@@ -109,7 +109,8 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
   const canMap = !!useSession().me.artist_map; // «Карта похожих» is there
   const menu = useContextMenu();
   const [naming, setNaming] = useState<'names' | 'looks' | null>(null); // a window of the artist's ⋯
-  const [busy, setBusy] = useState<string | null>(null);
+  const [profiles, setProfiles] = useState(false);
+  const [changingFollow, setChangingFollow] = useState(false);
   const d: ArtistPageOut | undefined = res.data;
   const artist = d?.artist;
   const catalogRef = artist?.ref ?? (refId.includes(':') ? refId : `artist:${refId}`);
@@ -124,40 +125,30 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
   const target = { targetType: 'artist' as const, ref: identityRef, data: { name: artist?.name ?? '' } };
   const followed = useLiked(target);
   const likesKnown = useLikesKnown(); // until the likes are read the button is not shown: it may be one to take back
-  // «Подписаться» just pressed: the button says so ('said'), then folds away ('folding'), then is gone
-  const [leaving, setLeaving] = useState<'said' | 'folding' | null>(null);
-  useEffect(() => {
-    if (!leaving) return;
-    // (the artist is not followed after all — it did not work, or was taken back at once: the button stays)
-    const t = window.setTimeout(() => setLeaving(leaving === 'said' && followed ? 'folding' : null), leaving === 'said' ? 1100 : 350);
-    return () => window.clearTimeout(t);
-  }, [leaving, followed]);
   const hidden = useDisliked({ artist_ref: identityRef });
   const likedBy = useLikedBy(artist?.hub_artist_id);
   useCanonicalPath(initialPath ?? `/artist/${enc(refId)}`, artist?.hub_artist_id ? artistPath(artist) : undefined);
   // the artist as the Hub knows them: the name everyone sees may be another spelling than the catalog's
   const names = useArtistCard(artist?.name, artist ? identityRef : undefined);
-  if (res.loading && !d) return (<><PageHeader hero title="Исполнитель" back="/search" right={status} /><HeroSkeleton round buttons rows={10} /></>);
+  if (res.loading && !d) return (<><PageHeader hero title="Исполнитель" back="/search" right={status} /><HeroSkeleton round rows={10} /></>);
   if (!d || !artist) return (<><PageHeader hero title="Исполнитель" back="/search" right={status} /><ErrorState text={res.error ?? 'Исполнитель не найден'} onRetry={() => res.reload()} /></>);
 
   const releases = [...d.albums, ...d.singles, ...d.compilations].sort((a, b) => (b.release_date ?? '').localeCompare(a.release_date ?? ''));
   const top = d.top_tracks.slice(0, POPULAR);
 
-  /** «Подписаться»: the button says «Вы подписаны» for a moment, then folds away — it is pressed once (an artist
-   * followed has «Отписаться» in the ⋯); a word at the foot of the window takes a slip of the finger back. */
-  const follow = async () => {
-    setBusy('follow');
+  const hasProfiles = !!names.card?.projects?.length || !!d.sources?.length;
+  const changeFollow = async () => {
+    if (changingFollow) return;
+    setChangingFollow(true);
     try {
       await toggleLike(target, true);
+      if (isLiked(target) === followed) return;
+      const undo = () => { if (isLiked(target) !== followed) void toggleLike(target, true); };
+      toast(followed ? 'Вы отписались от ' + shownName : 'Новые релизы ' + shownName + ' появятся в «Релизах»',
+        followed ? 'info' : 'success', { label: 'Отменить', run: undo });
     } finally {
-      setBusy(null);
+      setChangingFollow(false);
     }
-    setLeaving('said');
-    toast(`Вы подписаны: ${shownName}. Новые релизы появятся в «Релизах»`, 'success', { label: 'Отменить', run: () => void toggleLike(target, true) });
-  };
-  const unfollow = async () => {
-    await toggleLike(target, true);
-    toast(`Вы отписались: ${shownName}`, 'info', { label: 'Вернуть', run: () => void toggleLike(target, true) });
   };
   const downloadAll = async () => {
     const missing = (xs: AlbumOut[]) => xs.filter((a) => a.owned_status !== 'full');
@@ -184,14 +175,10 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
   };
 
   const shownName = names.card?.name ?? artist.name;
-  const photo = imageUrl(artist.picture_url);
   const startArtistPlay = () => void playArtist(artistTracksRef!, artistId!, top, artistPath(artist));
 
   return (
     <div className={hidden ? 'grayscale' : undefined}>
-      {/* the picture over the page: before everything, so it stays at the top of the window while the page goes over
-          it. The wide one where the artist has it; else their own photo, out of focus — the round photo stands on it */}
-      {(d.banner_url || photo) && <BannerPicture src={(d.banner_url ?? photo) as string} blurred={!d.banner_url} />}
       <ListBar
         title={shownName}
         back="/search"
@@ -203,11 +190,11 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
           <>
           {(res.loading || sources.some((s) => s.state === 'searching')) && status}
           {/* the search through everything of the artist — their releases and every track: the page of them all */}
-          <button type="button" onClick={() => navigate(`${artistPath(artist)}/discography?view=tracks&search=1`)} aria-label="Поиск по трекам и релизам исполнителя" title="Поиск по трекам и релизам" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bg/40 text-fg hover:bg-bg/70">
+          <button type="button" onClick={() => navigate(`${artistPath(artist)}/discography?view=tracks&search=1`)} aria-label="Поиск по трекам и релизам исполнителя" title="Поиск по трекам и релизам" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-bg/65 text-fg hover:bg-bg/70">
             <Icon name="search" size={20} />
           </button>
           {/* the ⋯ of the artist: at the top right, and there still when the page is scrolled */}
-          <button type="button" onClick={menu.fromButton} aria-label="Ещё" title="Ещё" className="relative mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bg/40 text-fg hover:bg-bg/70">
+          <button type="button" onClick={menu.fromButton} aria-label="Ещё" title="Ещё" className="relative mr-1 flex size-11 shrink-0 items-center justify-center rounded-full bg-bg/65 text-fg hover:bg-bg/70">
             <Icon name="more" size={22} />
             {/* somebody looks like the same artist under another spelling: «Соцсети, проекты и псевдонимы» says who */}
             {artistHint(names.card) && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-ai" />}
@@ -215,9 +202,8 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
           </>
         }
       />
-      <ArtistBanner name={shownName} photo={d.banner_url ? undefined : (photo ?? null)} />
+      <ArtistBanner name={shownName} banner={d.banner_url} photo={artist.picture_url} />
 
-      {/* what goes up over the picture has the page's own colour under it */}
       <div className="relative z-[1] min-h-[60dvh] bg-bg">
       {hidden ? (
         <div className="mx-4 mb-3 rounded-2xl bg-danger/15 px-4 py-3 text-sm text-fg lg:mx-6">
@@ -227,61 +213,59 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
           </Button>
         </div>
       ) : (
-        <div className="flex items-center gap-2 px-4 pb-3 pt-3 lg:px-6">
-          {/* the buttons go sideways where they do not fit; ▶ and the shuffle stay at the right edge, whatever the width */}
-          <div className="no-scrollbar -my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1 pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)] [&>*]:shrink-0">
-          {/* pressed once: an artist followed has no such button — the ⋯ takes it back */}
-          {likesKnown && (!followed || leaving) && (
-            <button
-              type="button"
-              onClick={() => void follow()}
-              disabled={busy === 'follow' || followed}
-              title="Подписаться: новые релизы появятся в «Релизах»"
-              className={buttonClass('outline', true, cx(
-                'gap-1.5 overflow-hidden whitespace-nowrap transition-all duration-300 ease-out',
-                followed && '!border-accent !text-accent',
-                leaving === 'folding' ? '-mr-2 max-w-0 !border-transparent !px-0 opacity-0' : 'max-w-56',
-              ))}
-            >
-              {busy === 'follow' ? <Spinner size={14} /> : followed && <Icon name="check" size={15} stroke={3} />}
+        <div className="flex items-center gap-2 px-4 py-2 lg:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
+            <button type="button" onClick={() => void changeFollow()}
+              aria-pressed={followed} disabled={!likesKnown || changingFollow}
+              title={followed ? 'Отписаться' : 'Подписаться на новые релизы'}
+              className={cx('min-h-11 shrink-0 rounded-full border px-3 text-sm font-medium max-[360px]:px-2 max-[360px]:text-[13px]',
+                !likesKnown && 'invisible', followed ? 'border-accent/50 text-accent' : 'border-fg/35 hover:border-fg')}>
               {followed ? 'Вы подписаны' : 'Подписаться'}
             </button>
-          )}
-          {artist.hub_artist_id != null && likedBy > 0 && (
-            <Link
-              to={`/liked/artist/${artist.hub_artist_id}`}
-              title={`Вам нравится: ${tracksWord(likedBy)} этого исполнителя в «Любимом»`}
-              className={buttonClass('outline', true, 'gap-1.5')}
-            >
-              <Icon name="heart" size={15} filled className="text-accent" />
-              {tracksWord(likedBy)}
-            </Link>
-          )}
-          {/* the other projects of who it is: each leads to its own page */}
-          <ArtistProjects card={names.card} />
-          <ArtistServiceButtons sources={d.sources ?? []} />
+            {artist.hub_artist_id != null && likedBy > 0 && (
+              <Link
+                to={`/liked/artist/${artist.hub_artist_id}`}
+                title={`Вам нравится: ${tracksWord(likedBy)} этого исполнителя в «Любимом»`}
+                aria-label={'В любимом ' + tracksWord(likedBy)}
+                className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 text-sm font-medium hover:underline"
+              >
+                <Icon name="heart" size={15} filled className="text-accent" />
+                <span className="sm:hidden">{likedBy}</span><span className="hidden sm:inline">{tracksWord(likedBy)}</span>
+              </Link>
+            )}
+            {hasProfiles && (
+              <button type="button" className="hidden min-h-11 items-center gap-1 text-sm text-muted hover:text-fg sm:inline-flex"
+                aria-haspopup="dialog" onClick={() => setProfiles(true)}>
+                Профили <Icon name="chevron" size={14} />
+              </button>
+            )}
           </div>
           {top.length > 0 && <PlayPair tracks={top} context="artist" listId={artistId} onPlay={startArtistPlay} />}
         </div>
       )}
 
+      {profiles && (
+        <Sheet open onClose={() => setProfiles(false)} title="Профили и проекты">
+          <div className="flex flex-wrap gap-2 [&>*]:min-h-11">
+            <ArtistProjects card={names.card} />
+            <ArtistServiceButtons sources={d.sources ?? []} />
+          </div>
+        </Sheet>
+      )}
       {top.length > 0 && (
         <section aria-label="Популярное">
           <div className="flex items-center gap-2 px-4 pb-1 pt-3 lg:px-6">
-            <h2 className="text-lg font-bold">Популярное</h2>
+            <h2 className="hm-section-name">Популярное</h2>
             <CatalogSourceMarks services={d.top_track_sources?.slice(0, top.length) ?? []} ranked />
+            {releases.length > 0 && (
+              <Link to={artistPath(artist) + '/discography?view=tracks'} aria-label="Все треки" className="ml-auto inline-flex min-h-11 min-w-11 shrink-0 items-center justify-end gap-1 text-sm text-muted hover:text-fg">
+                <span className="max-[359px]:hidden">Все треки</span> <Icon name="chevron" size={15} />
+              </Link>
+            )}
           </div>
           <TrackTable tracks={top} numbered kind="popular">
             <PopularTracks tracks={top} />
           </TrackTable>
-          {/* the rest of what they made: every track of theirs as one list, the most listened first */}
-          {releases.length > 0 && (
-            <div className="flex justify-center px-4 pt-2 lg:px-6">
-              <Link to={`${artistPath(artist)}/discography?view=tracks`} className={buttonClass('outline', true)}>
-                Все треки
-              </Link>
-            </div>
-          )}
         </section>
       )}
 
@@ -299,14 +283,15 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
       {menu.shown && (
         <ContextMenu
           at={menu.at}
-          head={{ title: shownName, sub: 'Исполнитель', cover: <Cover src={photo} size={44} round icon="user" /> }}
+          head={{ title: shownName, sub: 'Исполнитель', cover: <Cover src={artist.picture_url} size={44} round icon="user" /> }}
           onClose={menu.close}
           entries={[
             { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ artist_ref: identityRef }, 'artist_page') },
             canMap && { icon: 'nodes', label: 'Карта похожих', onSelect: () => navigate(`/map/${enc(artist.ref)}`) },
             'sep',
             { icon: 'download', label: 'Скачать всё', shortcut: 'D', onSelect: () => void downloadAll() },
-            followed && { icon: 'x', label: 'Отписаться', onSelect: () => void unfollow() },
+            followed && { icon: 'x', label: 'Отписаться', onSelect: () => void changeFollow() },
+            hasProfiles && { icon: 'external', label: 'Профили и проекты', onSelect: () => setProfiles(true) },
             'sep',
             names.card && { icon: 'user', label: 'Соцсети, проекты и псевдонимы', shortcut: 'F2', dot: !!artistHint(names.card), onSelect: () => setNaming('names') },
             names.card && { icon: 'image', label: 'Фото и обложка', onSelect: () => setNaming('looks') },
@@ -338,109 +323,21 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
   );
 }
 
-const BANNER_H = 'h-(--hm-artist-banner-height)';
-
-/** The artist's wide picture, standing still: a place of no height that sticks to the top of the window, with the
- * picture hanging from it. Nothing moves it — the page's own content, which has the page's colour under it, goes up
- * over it (moved after every scroll instead, it lagged a frame behind and sprang). As the page covers it a shade of
- * the page's colour comes over it too; that is set a frame at a time on the element, and a shade a frame late is
- * not seen. */
-export function BannerPicture({ src, blurred }: { src: string; /** not a wide picture but the artist's photo: shown out of focus, as a ground */ blurred?: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
-  // out of focus: blurred once into a tiny picture, the colors a half stronger (`lib/softCover.ts`) — a CSS blur of
-  // the whole width was worked out again at every frame of the shade, and held an iPhone
-  const soft = useSoftCover(blurred ? imageUrl(src) : null, { vivid: true });
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    let frame = 0;
-    const place = () => {
-      frame = 0;
-      const h = el.offsetHeight || 1;
-      el.style.setProperty('--shade', String(Math.min(1, Math.max(0, window.scrollY) / (h * 0.7))));
-    };
-    const onScroll = () => {
-      if (!frame) frame = requestAnimationFrame(place);
-    };
-    place();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', onScroll);
-      cancelAnimationFrame(frame);
-    };
-  }, []);
+// A banner scrolls with the page. A portrait stays uncropped when no landscape art is available.
+export function ArtistBanner({ name, photo, banner, sub }: {
+  name: string; photo?: string | null; banner?: string | null; sub?: string;
+}) {
+  const [failed, setFailed] = useState<string>();
+  const wide = banner && banner !== failed;
   return (
-    <div aria-hidden="true" className="pointer-events-none sticky top-(--page-top) z-0 h-0">
-      <div ref={box} className="absolute inset-x-0 top-0 h-[calc(var(--hm-artist-banner-height)+var(--hm-page-pull,0px))] overflow-hidden">
-        {blurred ? (
-          soft && <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${soft})` }}><div className="absolute inset-0 bg-black/45" /></div>
-        ) : (
-          <img src={imageUrl(src)} alt="" className="h-full w-full object-cover object-[center_25%]" />
-        )}
-        <div style={{ opacity: 'var(--shade, 0)' }} className="absolute inset-0 bg-bg" />
-      </div>
-    </div>
-  );
-}
-
-/** A name kept to one line where it can be, and as large as its place lets it: the page's style says the most (a
- * short name fills the room it has), and a name that does not fit at that is made smaller — down to a third of it,
- * never under 26 px; a name too long even so takes its lines at that least size.
- * Measured anew when the name or the width of its place changes, and once the page's letters have come. */
-function useOneLine(what: string) {
-  const ref = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const fit = () => {
-      el.style.fontSize = '';
-      el.style.whiteSpace = 'nowrap';
-      const full = parseFloat(getComputedStyle(el).fontSize) || 0;
-      const room = el.clientWidth;
-      const need = el.scrollWidth;
-      if (!full || !room || need <= room) return;
-      const least = Math.max(26, full * 0.35);
-      const size = Math.floor((full * room) / need) - 1;
-      el.style.fontSize = `${Math.max(least, size)}px`;
-      if (size < least) el.style.whiteSpace = '';
-    };
-    fit();
-    const watch = new ResizeObserver(fit);
-    if (el.parentElement) watch.observe(el.parentElement);
-    void document.fonts?.ready.then(fit);
-    return () => watch.disconnect();
-  }, [what]);
-  return ref;
-}
-
-/** The head of the page over that picture, reaching up under the bar with «back» and the ⋯: the name in large over
- * its darkened foot — alone, with the whole width (▶ and the shuffle are of the row under the head). Over a wide
- * picture the head is as tall as the picture, and the round photo is not shown — it is the same person twice. Where
- * there is no wide picture (`photo` given: the address, or null for no photo at all) the head is as tall as the
- * round photo, which stands before the name — on a phone and on a computer alike — on the ground made of it.
- */
-export function ArtistBanner({ name, photo, sub }: { name: string; photo?: string | null; /** a line under the name */ sub?: string }) {
-  const round = 'h-32 w-32 shrink-0 rounded-full shadow-xl sm:h-44 sm:w-44 lg:h-56 lg:w-56';
-  const wide = photo === undefined;
-  const title = useOneLine(name);
-  return (
-    <div className={cx('relative isolate z-[1] -mt-(--hm-page-bar-height) flex', wide ? cx('items-end', BANNER_H) : 'items-center pt-[calc(0.5rem+var(--hm-page-bar-height))]')}>
-      <div aria-hidden="true" className="hm-artist-banner-shade pointer-events-none absolute inset-x-0 bottom-0 top-[calc(0px_-_var(--hm-page-pull,0px))] -z-10" />
-      <div className={cx('flex w-full gap-4 px-4 pb-4 lg:gap-6 lg:px-6 lg:pb-5', wide ? 'items-end' : 'items-center')}>
-        {!wide &&
-          (photo ? (
-            <img src={imageUrl(photo)} alt="" className={cx(round, 'object-cover')} />
-          ) : (
-            <span className={cx(round, 'flex items-center justify-center bg-fg/10 text-muted')}>
-              <Icon name="user" size={40} />
-            </span>
-          ))}
+    <div className="@container">
+      <div className={cx('hm-artist relative isolate flex items-center gap-5 px-4 pb-4 lg:px-6', wide && 'hm-artist-wide')}>
+        {wide ? (
+          <img src={imageUrl(banner)} alt="" className="absolute inset-0 -z-20 size-full object-cover object-[center_30%]" onError={() => setFailed(banner)} />
+        ) : <Cover src={photo} alt="" icon="user" round className="hm-portrait" />}
         <div className="min-w-0 flex-1">
-          <div className="text-xs text-fg/80 [text-shadow:0_1px_8px_rgb(0_0_0/0.6)] lg:text-sm">Исполнитель</div>
-          <h2 ref={title} data-list-title className="line-clamp-2 min-w-0 break-words text-[clamp(2.5rem,12vw,9rem)] font-black leading-[1.05] tracking-tight [text-shadow:0_2px_16px_rgb(0_0_0/0.55)]">
-            {name}
-          </h2>
-          {sub && <div className="mt-1 text-sm text-fg/80 [text-shadow:0_1px_8px_rgb(0_0_0/0.6)]">{sub}</div>}
+          <h2 data-list-title title={name} className="hm-artist-name line-clamp-2 wrap-anywhere">{name}</h2>
+          {sub && <div className="mt-1 text-sm text-muted">{sub}</div>}
         </div>
       </div>
     </div>
@@ -484,35 +381,34 @@ function Discography({ artistRef, artistName, releases }: { artistRef: string; a
   const [showSuspect, setShowSuspect] = useState(false);
   const { main, suspect, noisyServices } = useMemo(() => partitionNamesakeClutter(releases, artistName), [releases, artistName]);
   const pool = showSuspect ? releases : main;
-  const row = useRememberScrollX(`artist:${artistRef}:${kind}`);
   const kinds = KINDS.filter((k) => k.value === 'all' || pool.some((a) => kindOf(a) === k.value));
   const shown = pool.filter((a) => kind === 'all' || kindOf(a) === kind);
   const to = `/artist/${enc(artistRef)}/discography`;
   const noisyLabel = noisyServices.map(serviceName).join(', ');
   return (
     <section aria-label="Дискография" className="pb-4">
-      {/* the heading itself leads to all the releases with their tracks; the note: how many there are in all — every
-          release of every record a catalog keeps of the artist, each once */}
-      <SectionTitle page note={`${pool.length} ${plural(pool.length, ['релиз', 'релиза', 'релизов'])}`}>
-        <Link to={to} className="hover:underline">Дискография</Link>
-      </SectionTitle>
-      {kinds.length > 2 && (
-        <div className="px-4 pb-3 lg:px-6">
-          <Segmented<Kind> label="Какие релизы" value={kind} onChange={setKind} options={kinds} />
-        </div>
-      )}
-      <div ref={row} className="no-scrollbar flex gap-4 overflow-x-auto px-4 pb-1 lg:px-6">
-        {shown.slice(0, IN_ROW).map((a) => (
-          <div key={a.ref} className="w-36 shrink-0 lg:w-44">
-            <ReleaseCard album={a} showSources />
-          </div>
-        ))}
-        {shown.length > IN_ROW && (
-          <Link to={to} className="flex aspect-square w-36 shrink-0 flex-col items-center justify-center gap-2 rounded-md bg-fg/5 text-sm font-semibold text-muted hover:bg-fg/10 hover:text-fg lg:w-44">
-            <Icon name="chevron" size={22} />
-            Ещё {shown.length - IN_ROW}
-          </Link>
-        )}
+      <div className="px-4 lg:px-6">
+        <MusicShelf storageKey={'artist:' + artistRef + ':' + kind}
+          title={<Link to={to} className="inline-flex min-h-11 items-center gap-2 hover:underline">
+            Дискография <span className="text-sm font-normal text-muted">{pool.length}</span><Icon name="chevron" size={16} />
+          </Link>}
+          filters={kinds.length > 2 && (
+            <div className="pb-3">
+              <Segmented<Kind> label="Какие релизы" value={kind} onChange={setKind} options={kinds} />
+            </div>
+          )}>
+          {shown.slice(0, IN_ROW).map((a) => (
+            <div key={a.ref}>
+              <ReleaseCard album={a} showSources />
+            </div>
+          ))}
+          {shown.length > IN_ROW && (
+            <Link to={to} className="flex aspect-square flex-col items-center justify-center gap-2 rounded-md bg-fg/5 text-sm font-semibold text-muted hover:bg-fg/10 hover:text-fg">
+              <Icon name="chevron" size={22} />
+              Ещё {shown.length - IN_ROW}
+            </Link>
+          )}
+        </MusicShelf>
       </div>
       {suspect.length > 0 && (
         <div className="px-4 pt-2 lg:px-6">

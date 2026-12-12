@@ -17,12 +17,16 @@ function useForYou() {
 /** How many tracks each list of «Для вас» has now, by its kind — `mix`, `weekly` and the lists of a rule: what stands
  * under its name, as under a playlist's. Not known yet (nothing was made): no number. */
 export function useForYouCounts(): Record<string, number | undefined> {
-  return Object.fromEntries(useForYou().map((x) => [x.kind, x.count ?? undefined]));
+  return useForYouSummary().counts;
 }
 
 /** The lists with a mix or an issue made since the user last opened them: «новый». */
-export function useForYouFresh(): ReadonlySet<string> {
-  return new Set(useForYou().filter((x) => x.fresh).map((x) => x.kind));
+export function useForYouSummary() {
+  const lists = useForYou();
+  return {
+    counts: Object.fromEntries(lists.map((x) => [x.kind, x.count ?? undefined])),
+    fresh: new Set<string>(lists.filter((x) => x.fresh).map((x) => x.kind)),
+  };
 }
 
 /** The latest mix or issue of the list is on screen: it is not new any more, here and on the Hub. */

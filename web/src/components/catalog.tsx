@@ -286,7 +286,7 @@ export function TrackRow({
   // the row — else ▶ / ‖ under the mouse; a track that plays is told by its bars and its name, not by a ‖ left on it
   const playMark = <Icon name={playing ? 'pause' : 'play'} size={18} filled />;
   const lead = (hover: boolean): ReactNode =>
-    showCover ? (
+    showCover || searchOnCover ? (
       <>
         {number !== undefined && <span className="w-5 shrink-0 text-center text-sm tabular-nums text-dim">{number}</span>}
         {searchOnCover ? missingCover(40) : (
@@ -410,7 +410,7 @@ export function TrackRow({
           onPointerDown={!action || track.owned ? undefined : () => touchTrack(track.ref)}
           className={cx('flex min-w-0 items-center gap-3 py-1.5 text-left', action && 'cursor-pointer')}
         >
-          {showCover &&
+          {(showCover || searchOnCover) &&
             (searchOnCover ? missingCover(40) : action ? (
               <button
                 type="button"

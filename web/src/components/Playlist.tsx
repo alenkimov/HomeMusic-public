@@ -85,7 +85,7 @@ export function PlaylistRow({ playlist, showOwner = true, lead, actions, sub, on
         <div className={main}>{body}</div>
       )}
       {!onClick && actions}
-      {onMenu && <IconButton icon="more" size={20} label={`Меню плейлиста «${playlist.title}»`} onClick={(e) => onMenu(menuAtButton(e.currentTarget))} className="!h-10 !w-10 shrink-0 text-muted" />}
+      {onMenu && <IconButton icon="more" size={20} label={`Меню плейлиста «${playlist.title}»`} onClick={(e) => onMenu(menuAtButton(e.currentTarget))} className="!h-11 !w-11 shrink-0 text-muted" />}
     </div>
   );
 }
@@ -120,7 +120,7 @@ export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'play
       sub={
         <span className="flex flex-wrap items-center gap-x-1.5">
           <span className="font-semibold text-fg">{who.join(', ')}</span>
-          {shown.length > 0 && <span>· {shown.join(' · ')}</span>}
+          {shown.length > 0 && <span className="basis-full">{shown.join(' · ')}</span>}
         </span>
       }
       tracks={tracks}

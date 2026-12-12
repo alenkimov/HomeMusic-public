@@ -1,11 +1,11 @@
 import { useFavoriteAlbums, useLikedCount } from '../lib/stars';
-import { AlbumCard } from '../components/Album';
+import { MusicShelf, ShelfAlbum } from '../components/MusicShelf';
 import { Chip } from '../components/Chip';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useMemo } from 'react';
 import { useFollowedCount, useUnseenReleases } from '../lib/releases';
 import { api } from '../api/client';
 import { ForYouTiles } from '../components/ForYouTiles';
-import { Icon } from '../components/Icon';
+import { Icon, type IconName } from '../components/Icon';
 import { ArtistBubble, TrackRow, TrackTableHeader } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
 import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
@@ -14,14 +14,13 @@ import { plural, tracksWord } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { LIKED_MARK, PlaylistRow, playlistLook } from '../components/Playlist';
+import { PlaylistRow, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
 import { openPlaylistMenu } from '../lib/playlistMenu';
 import { Link, navigate } from '../lib/router';
 
-/** «Библиотека» of a phone: the lists themselves, at once — «Любимое» and the playlists one keeps (a group of rows),
- * (a finger held on one of them: its menu — the name, the picture, deleting it), the lists that make themselves («Для вас», tiles) and, last, the tags: the saved filters by them and «Все теги». A computer has the same in its
- * side panel (`components/Sidebar.tsx`). The files the Hub keeps are «Мои файлы» of «Меню» (`pages/Files.tsx`). */
+const byName = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+
 export function LibraryPage() {
   const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
   const { me } = useSession();
@@ -39,81 +38,89 @@ export function LibraryPage() {
   const followed = useFollowedCount();
   const fresh = useUnseenReleases();
 
+  const [alphabetical, setAlphabetical] = useState(false);
+  const playlists = useMemo(() => {
+    const all = lists.data ?? [];
+    return alphabetical ? [...all].sort((a, b) => byName.compare(a.name, b.name)) : all;
+  }, [alphabetical, lists.data]);
+
   return (
-    <div className="px-4 pb-4">
-      <PageBar className="flex items-center justify-between pb-1 pt-[calc(var(--hm-safe-top)+1rem)]">
-        <h1 className="text-3xl font-bold tracking-tight">Библиотека</h1>
-        <span className="flex items-center">
-          <IconButton icon="search" size={24} label="Поиск по библиотеке" onClick={() => navigate('/library/search')} />
-          <IconButton icon="plus" size={28} label="Создать плейлист" onClick={() => navigate('/playlists')} />
-        </span>
+    <div className="hm-collection pt-safe pb-4">
+      <PageBar className="flex min-h-16 items-center py-2 @[44rem]:min-h-20">
+        <h1 className="hm-page-title flex-1">Библиотека</h1>
+        <IconButton icon="search" size={22} label="Поиск по библиотеке" onClick={() => navigate('/library/search')} />
+        <IconButton icon="plus" size={25} label="Создать плейлист" onClick={() => navigate('/playlists')} />
       </PageBar>
+      <div className="flex flex-col gap-(--section-gap)">
+        <nav aria-label="Медиатека" className="flex flex-col gap-2 @[56rem]:flex-row @[56rem]:items-center @[56rem]:gap-6">
+          <div className="grid flex-1 grid-cols-2 gap-2">
+            <Shortcut to="/liked" icon="heart" title="Любимое" note={likedCount != null ? tracksWord(likedCount) : 'Любимые треки'} />
+            <Shortcut to="/subscriptions" icon="bell" title="Релизы" fresh={!!fresh}
+              note={fresh ? 'Новых ' + fresh : followed ? followed + ' ' + plural(followed, ['исполнитель', 'исполнителя', 'исполнителей']) : 'Подписки'} />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm font-medium text-muted @[26rem]:justify-start @[26rem]:gap-x-6">
+            <Link to="/lib/albums" aria-label="Все альбомы" className="flex min-h-11 items-center gap-2 hover:text-fg"><Icon name="disc" size={18} className="hidden @[26rem]:block" />Альбомы</Link>
+            <Link to="/artists" className="flex min-h-11 items-center gap-2 hover:text-fg"><Icon name="user" size={18} className="hidden @[26rem]:block" />Исполнители</Link>
+            <Link to="/offline" className="flex min-h-11 items-center gap-2 hover:text-fg"><Icon name="download" size={18} className="hidden @[26rem]:block" />Офлайн</Link>
+          </div>
+        </nav>
 
-      <div className="flex flex-wrap gap-2 py-3">
-        <Chip size="lg" to="/lib/albums">Все альбомы</Chip>
-        <Chip size="lg" to="/artists">Исполнители</Chip>
-        <Chip size="lg" to="/offline">Офлайн</Chip>
-      </div>
-      {!!albums.length && <>
-        <Title>Любимые альбомы</Title>
-        <div className="flex gap-4 overflow-x-auto pb-2">
-          {albums.map((album) => <AlbumCard key={album.to} album={album} className="w-36 shrink-0" />)}
-        </div>
-      </>}
-      <Title>Плейлисты</Title>
-      <ul className="grid gap-x-6 overflow-hidden [&>li]:min-w-0 min-[900px]:grid-cols-2 min-[1680px]:grid-cols-3">
-        <li className="border-b border-fg/5">
-          <PlaylistRow sub={likedCount != null ? tracksWord(likedCount) : 'Любимые треки'} playlist={{ title: 'Любимое', to: '/liked', owners: [me.username], count: likedCount, mark: LIKED_MARK }} className="hover:bg-fg/5" />
-        </li>
-        <Row
-          to="/subscriptions"
-          title="Релизы"
-          sub={followed ? [`${followed} ${plural(followed, ['исполнитель', 'исполнителя', 'исполнителей'])}`, fresh ? `новых релизов: ${fresh}` : null].filter(Boolean).join(' · ') : 'Исполнители и их новые релизы'}
-          art={<span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent/20 text-accent"><Icon name="user" size={22} />{fresh > 0 && <span className="absolute right-0 top-0 h-3 w-3 rounded-full bg-accent ring-2 ring-surface" />}</span>}
-        />
-        {(lists.data ?? []).map((p) => (
-          <li key={p.id} className="border-b border-fg/5 last:border-0">
-            <PlaylistRow playlist={playlistLook(p)}
-              sub={p.owners?.length === 1 && p.owners[0].name === me.username ? tracksWord(p.song_count + (p.pending_count ?? 0)) : undefined}
-              onMenu={(at) => openPlaylistMenu(p, at)} className="hover:bg-fg/5" />
-          </li>
-        ))}
-      </ul>
-      {lists.loading && !lists.data ? <SkeletonRows n={3} /> : lists.error && !lists.data ? <ErrorState text={lists.error} onRetry={() => lists.reload()} /> : null}
+        {!!albums.length && (
+          <section aria-label="Любимые альбомы">
+            <MusicShelf title="Любимые альбомы" storageKey="library:favorites">
+              {albums.map((a) => <ShelfAlbum key={a.to} {...a} />)}
+            </MusicShelf>
+          </section>
+        )}
 
-      <Title>Для вас</Title>
-      <div className="@container"><ForYouTiles /></div>
+        <section aria-label="Плейлисты">
+          <div className="flex min-h-11 items-center justify-between gap-2">
+            <h2 className="hm-section-name">Плейлисты</h2>
+            {playlists.length > 1 && <button className="min-h-11 text-sm text-muted hover:text-fg" type="button"
+              aria-pressed={alphabetical} onClick={() => setAlphabetical(!alphabetical)}>
+              {alphabetical ? 'По умолчанию' : 'По алфавиту'}
+            </button>}
+          </div>
+          <ul className="grid gap-x-6 @[44rem]:grid-cols-2 @[75rem]:grid-cols-3 @[105rem]:grid-cols-4">
+            {playlists.map((p) => (
+              <li key={p.id} className="min-w-0">
+                <PlaylistRow playlist={playlistLook(p)}
+                  sub={p.owners?.length === 1 && p.owners[0].name === me.username ? tracksWord(p.song_count + (p.pending_count ?? 0)) : undefined}
+                  onMenu={(at) => openPlaylistMenu(p, at)} className="rounded-lg !px-0 hover:bg-surface" />
+              </li>
+            ))}
+          </ul>
+          {lists.loading && !lists.data ? <SkeletonRows n={3} /> : lists.error && !lists.data ? <ErrorState text={lists.error} onRetry={() => lists.reload()} />
+            : !playlists.length && <Link to="/playlists" className="inline-flex min-h-11 items-center text-accent">Создать первый плейлист</Link>}
+        </section>
 
-      {/* the tags, last: the saved filters by them, and the way to the tags themselves */}
-      <Title>Подборки по тегам</Title>
-      <div className="flex flex-wrap gap-2">
-        {(sels.data ?? []).map((x) => (
-          <Chip key={x.id} size="lg" icon="filter" iconClass="text-accent" to={`/selection/${x.id}`} className="max-w-64">{x.name}</Chip>
-        ))}
-        <Chip size="lg" icon="tag" to="/tags">
-          Все теги
-        </Chip>
+        <section aria-label="Для вас">
+          <h2 className="hm-section-name mb-3">Для вас</h2>
+          <ForYouTiles />
+        </section>
+        <section aria-label="Подборки по тегам">
+          <h2 className="hm-section-name mb-3">Подборки по тегам</h2>
+          <div className="flex flex-wrap gap-2">
+            {(sels.data ?? []).map((x) => (
+              <Chip key={x.id} size="lg" icon="filter" iconClass="text-accent" to={'/selection/' + x.id} className="max-w-64">{x.name}</Chip>
+            ))}
+            <Chip size="lg" icon="tag" to="/tags">Все теги</Chip>
+          </div>
+        </section>
       </div>
     </div>
   );
 }
 
-function Title({ children }: { children: ReactNode }) {
-  return <h2 className="px-1 pb-2 pt-5 text-xl font-semibold">{children}</h2>;
-}
-
-/** A row of the group of playlists: the rule between two rows starts after the picture. */
-function Row({ to, title, sub, art }: { to: string; title: string; sub?: string; art: ReactNode }) {
+function Shortcut({ to, title, note, icon, fresh }: { to: string; title: string; note: string; icon: IconName; fresh?: boolean }) {
   return (
-    <li className="group">
-      <Link to={to} className="flex h-[68px] items-center gap-3.5 pl-3.5 hover:bg-fg/5">
-        {art}
-        <span className="flex min-w-0 flex-1 flex-col justify-center self-stretch border-b border-fg/5 pr-3.5 group-last:border-0">
-          <span className="truncate font-semibold">{title}</span>
-          {sub && <span className="truncate text-[13px] text-muted">{sub}</span>}
-        </span>
-      </Link>
-    </li>
+    <Link to={to} className="flex min-h-16 items-center gap-2 rounded-lg bg-surface px-2 hover:bg-raised @[25rem]:gap-3 @[25rem]:px-4">
+      <Icon name={icon} filled={icon === 'heart'} className="shrink-0 text-accent" size={22} />
+      <span className="min-w-0">
+        <span className="block text-[15px] font-semibold">{title}</span>
+        <span className={fresh ? 'block truncate text-[13px] text-accent' : 'block truncate text-[13px] text-muted'}>{note}</span>
+      </span>
+    </Link>
   );
 }
 

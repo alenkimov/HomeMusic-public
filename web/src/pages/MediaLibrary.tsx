@@ -2,7 +2,7 @@ import { LikeButton } from '../components/LikeButton';
 import { PlaylistOrder } from '../components/PlaylistOrder';
 import { request } from '../api/http';
 import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArtistBanner, ArtistPage, BannerPicture } from './Artist';
+import { ArtistBanner, ArtistPage } from './Artist';
 import { api } from '../api/client';
 import type { LikedArtistOut, NdAlbumOut, NdArtistOut, NdLikedOut, NdSongOut, TrackOut } from '../api/types';
 import { LibraryAlbumMenu } from '../components/AlbumEdit';
@@ -535,7 +535,7 @@ export function NdArtistPage({ id }: { id: string }) {
   const names = useArtistCard(d && !d.catalog_ref ? d.artist.name : null);
   const [naming, setNaming] = useState<'names' | 'looks' | 'menu' | null>(null);
   const [namingAt, setNamingAt] = useState<MenuAt | null>(null);
-  if (res.loading && !d) return (<><PageHeader hero title="Исполнитель" back="/artists" /><HeroSkeleton round buttons /></>);
+  if (res.loading && !d) return (<><PageHeader hero title="Исполнитель" back="/artists" /><HeroSkeleton round /></>);
   if (!d) return (<><PageHeader hero title="Исполнитель" back="/artists" /><ErrorState text={res.error ?? 'Исполнитель не найден'} onRetry={() => res.reload()} /></>);
   if (d.hub_artist_id || d.catalog_ref) {
     return <ArtistPage refId={String(d.hub_artist_id ?? d.catalog_ref)} initialPath={`/lib/artist/${enc(id)}`} />;
@@ -553,7 +553,6 @@ export function NdArtistPage({ id }: { id: string }) {
   };
   return (
     <div>
-      {photo && <BannerPicture src={photo} blurred />}
       <ListBar title={artist.name} back="/artists" tracks={tracks} context="artist" listId={ndArtistListId(id)} />
       <ArtistBanner name={artist.name} photo={photo ?? null} sub={[tracks.length ? tracksWord(tracks.length) : null, albums.length ? albumsWord(albums.length) : null, 'только в медиатеке'].filter(Boolean).join(' · ')} />
       {/* what goes up over the picture has the page's own colour under it */}
@@ -677,7 +676,7 @@ export function NdAlbumPage({ id }: { id: string }) {
           {tracks.length > 0 && <li><TrackTableHeader numbered /></li>}
           {tracks.map((t, i) => (
             <li key={`${t.nd_song_id}:${i}`}>
-              <TrackRow track={t} index={t.track_no ?? i + 1} queue={tracks} />
+              <TrackRow track={t} showCover={false} number={t.track_no ?? i + 1} queue={tracks} />
             </li>
           ))}
         </ul>

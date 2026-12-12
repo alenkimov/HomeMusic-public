@@ -79,7 +79,7 @@ export function AlbumPage({ refId }: { refId: string }) {
     return (
       <>
         <PageHeader hero title="Альбом" back="/search" right={status} />
-        <HeroSkeleton buttons />
+        <HeroSkeleton />
       </>
     );
   if (res.error || !res.data)
@@ -188,7 +188,7 @@ export function AlbumPage({ refId }: { refId: string }) {
             <div key={disc}>
               {discs.length > 1 && <div className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {disc}</div>}
               {list.map((t, i) => (
-                <TrackRow key={t.ref} track={t} number={t.track_no ?? i + 1} queue={playableTracks} rows={mainTracks} />
+                <TrackRow key={t.ref} track={t} showCover={false} number={t.track_no ?? i + 1} queue={playableTracks} rows={mainTracks} />
               ))}
             </div>
           ))}

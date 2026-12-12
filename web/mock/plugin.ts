@@ -1174,6 +1174,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     }
     const page = {
       artist,
+      banner_url: artist === ARTISTS[0] ? artist.picture_url : null,
+      sources: [{ service: 'deezer', ref: artist.ref, name: artist.name, picture_url: artist.picture_small_url,
+        followers: artist.nb_fans, listeners: null, monthly_listeners: null, releases: artist.nb_albums, url: null }],
       top_tracks: [trackOut(0, 1), trackOut(2, 2), trackOut(0, 3), trackOut(3, 4), trackOut(5, 1), trackOut(1, 7), trackOut(0, 5)],
       top_track_sources: ['spotify', 'spotify', 'spotify', 'deezer', 'deezer', 'lastfm', 'yandex'],
       albums: all.filter((a) => a.record_type === 'album'),

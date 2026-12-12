@@ -1,7 +1,4 @@
 import type { ReactNode } from 'react';
-import { api } from '../api/client';
-import { useHubQuery } from '../lib/query';
-import { qk } from '../lib/queryKeys';
 import type { AlbumOut, TrackOut } from '../api/types';
 import { recordTypeLabel, yearOf } from '../lib/format';
 import { Link, albumPath } from '../lib/router';
@@ -113,15 +110,6 @@ export function AlbumLink({ title, to, className }: { title?: string | null; to?
 }
 
 /** The head of an album's page: its kind, its name, each artist with their page, the facts after them. */
-/** The artist's small round picture before their name in the head of an album, as Spotify has it. */
-function ArtistFace({ who }: { who: string }) {
-  const photo = useHubQuery({
-    queryKey: qk.catalog.artistPhoto(who),
-    queryFn: (signal) => api.catalogArtistPhoto(who, signal),
-  });
-  return photo.data?.url ? <Cover src={photo.data.url} size={24} round icon="user" alt="" className="mr-0.5 shrink-0" /> : null;
-}
-
 export function AlbumHero({ album, mark, artists, facts, onCover, tracks, context = 'album', listId, right, afterFacts, yearMark }: {
   album: AlbumLook;
   /** the library's album: the mark of «Наведение порядка» after its name */
@@ -149,8 +137,7 @@ export function AlbumHero({ album, mark, artists, facts, onCover, tracks, contex
       mark={<TidyMark on={mark} size="md" />}
       right={right}
       sub={
-        <span className="flex flex-wrap items-center gap-x-1.5">
-          {artists[0]?.photo && <ArtistFace who={artists[0].photo} />}
+        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
           {artists.map((a, i) => (
             <span key={`${a.name}:${i}`} className="font-semibold text-fg">
               {i > 0 && <span className="pr-1.5 font-normal text-muted">,</span>}
@@ -158,7 +145,7 @@ export function AlbumHero({ album, mark, artists, facts, onCover, tracks, contex
               {a.id ? <TidyMark on={{ artist: a.id }} className="ml-1.5" /> : null}
             </span>
           ))}
-          {shown.length > 0 && <span>· {shown[0]}{yearMark}{shown.length > 1 && ` · ${shown.slice(1).join(' · ')}`}</span>}
+          {shown.length > 0 && <span className="basis-full">{shown[0]}{yearMark}{shown.length > 1 && ` · ${shown.slice(1).join(' · ')}`}</span>}
           {afterFacts}
         </span>
       }

@@ -22,28 +22,21 @@ export function WaveHero() {
   const running = on && (playing || phase === 'loading' || phase === 'resolving');
   const pick = online && newcomer && !own && !busy;
   const offline = !online || usingReserve || localWave;
-  const caption = busy ? 'busy'
-    : offline && on ? 'offline-playing'
-    : !online && !reserve.ready ? 'offline-empty'
-    : !online ? 'offline-ready'
-    : running ? 'playing' : on ? 'paused' : pick ? 'pick' : 'idle';
-  const captions: Array<[string, string]> = [
-    ['idle', 'Бесконечный поток под ваш вкус'],
-    ['pick', 'Выберите исполнителей, чтобы начать'],
-    ['busy', 'Подбираем первые треки…'],
-    ['playing', 'Играет — подстраивается под каждый пропуск и ♥'],
-    ['paused', 'На паузе — продолжим с того же места'],
-    ['offline-playing', 'Офлайн-волна'],
-    ['offline-ready', 'Готова играть без сети'],
-    ['offline-empty', 'Запас треков для офлайна пуст'],
-  ];
+  const note = busy ? 'Подбираем треки…'
+    : offline && on ? 'Слушаете офлайн'
+    : !online && !reserve.ready ? 'Нет скачанных треков'
+    : !online ? 'Доступна офлайн'
+    : running ? 'Сейчас играет' : on ? 'На паузе' : pick ? 'Выберите исполнителей' : '';
   const label = busy ? 'Моя волна: запускаем' : running ? 'Моя волна: пауза' : on ? 'Моя волна: продолжить' : pick ? 'Моя волна: выбрать исполнителей' : 'Моя волна: слушать';
 
   return (
-    <section className="mx-4 mb-3 mt-5 flex items-center gap-2 border-y border-line py-3">
+    <section aria-label="Моя волна" className="flex items-center gap-1 @[24rem]:gap-3">
+      <svg aria-hidden viewBox="0 0 42 36" className="hidden h-9 w-11 shrink-0 text-accent @[21rem]:block" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+        <path d="M3 16v4 M9 10v16 M15 4v28 M21 13v10 M27 8v20 M33 12v12 M39 16v4" />
+      </svg>
       <div className="min-w-0 flex-1">
-        <h2 className="text-xl font-semibold">Моя волна</h2>
-        <p className={caption === 'idle' ? 'hidden text-sm text-muted sm:block' : 'text-sm text-muted'}>{captions.find(([key]) => key === caption)?.[1]}</p>
+        <h2 className="hm-section-name">Моя волна</h2>
+        {note && <p className="text-[13px] text-muted">{note}</p>}
       </div>
       <button
           type="button"
@@ -51,10 +44,10 @@ export function WaveHero() {
           disabled={starting !== null || (!online && !on && !reserve.ready)}
           aria-label={label}
           className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-accent px-3 sm:px-4 font-semibold text-on-accent disabled:opacity-60">
-        <Icon name={busy || running ? 'pause' : 'play'} size={18} filled />
-        {busy || running ? 'Пауза' : pick ? 'Выбрать' : 'Слушать'}
+        <Icon name={running ? 'pause' : 'play'} size={18} filled />
+        {busy ? 'Запуск…' : running ? 'Пауза' : pick ? 'Выбрать' : on ? 'Продолжить' : 'Слушать'}
       </button>
-      <Link to={online ? tastePath() : '/offline'} title="Настройки волны" aria-label="Настройки волны" className="grid size-11 place-items-center">
+      <Link to={online ? tastePath() : '/offline'} title="Настройки волны" aria-label="Настройки волны" className="grid size-11 place-items-center rounded-full text-muted hover:bg-raised hover:text-fg">
         <Icon name="sliders" size={20} />
       </Link>
     </section>
