@@ -1418,6 +1418,29 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     return send(res, 200, { ok: true }), true;
   }
   // listening data: player events are logged, «Не нравится» kept in memory
+  if (p === '/api/plays/places' && m === 'GET') {
+    const places = [
+      { to: '/liked', kind: 'liked', title: 'Любимое', icon: 'heart', cover_url: null, round: false },
+      ...playlists.slice(0, 2).map((pl) => ({
+        to: '/playlist/' + pl.id, kind: 'playlist', title: pl.name, icon: 'playlist', cover_url: cover(pl.name, 250), round: false,
+      })),
+      ...ARTISTS.map((a) => ({
+        to: '/artist/' + encodeURIComponent(a.ref), kind: 'artist', title: a.name, icon: 'user', cover_url: a.picture_small_url, round: true,
+      })),
+      ...[0, 2].map((i) => {
+        const a = albumOut(i);
+        return { to: '/album/' + encodeURIComponent(a.ref), kind: 'album', title: a.title, icon: 'disc', cover_url: a.cover_small_url, round: false };
+      }),
+    ];
+    return send(res, 200, places), true;
+  }
+  if (p === '/api/releases' && m === 'GET') {
+    const items = RELEASES.map((_, i) => {
+      const a = albumOut(i);
+      return { ...a, album_ref: a.ref, new: i < 2, tracks: [trackOut(i, 1)] };
+    });
+    return send(res, 200, { artists: 1, unseen: 2, following: [], items }), true;
+  }
   if (p === '/api/plays/events' && m === 'POST') {
     const events = ((await readJson(req)).events as Json[] | undefined) ?? [];
     const duplicates = events.filter((e) => favoriteEventIds.has(String(e.event_id))).length;

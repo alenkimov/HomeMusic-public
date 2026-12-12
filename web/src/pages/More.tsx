@@ -101,7 +101,7 @@ export function MorePage() {
       <PageHeader title="Меню" />
       {/* a line says one thing: what it is — and, at its right, what stands now. What a group is about is said by
           its heading; a computer has the groups in two columns */}
-      <div className="grid grid-cols-1 items-start gap-5 px-4 lg:grid-cols-2 lg:px-6">
+      <div className="grid grid-cols-1 items-start gap-5 px-4 min-[900px]:grid-cols-2 lg:px-6">
         <div className="min-w-0 space-y-5">
           <Group>
             <li className="flex min-h-[4.25rem] items-center gap-3.5 pl-3.5 pr-2">

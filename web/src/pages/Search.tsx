@@ -118,11 +118,8 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
             </div>
           </div>
         </div>
-        <div className="flex min-h-11 items-center gap-2 overflow-x-auto">
-            {search.sources.length > 0 && <SourceStatuses key={search.key} sources={search.sources} label="Статусы источников поиска" />}
-        </div>
         {q.trim() && !publicLink && (
-          <div className="mt-3">
+          <div className="relative mt-2 flex min-h-11 flex-wrap items-center justify-between gap-x-2 [&_[role=tab]]:min-h-11 max-[400px]:[&_[role=tab]]:px-2.5">
             <Segmented<'catalog' | 'files'>
               label="Где искать"
               value={inFiles ? 'files' : 'catalog'}
@@ -132,6 +129,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
                 { value: 'files', label: 'Файлы' },
               ]}
             />
+            {search.sources.length > 0 && <SourceStatuses key={search.key} sources={search.sources} label="Статусы источников поиска" />}
           </div>
         )}
       </PageBar>

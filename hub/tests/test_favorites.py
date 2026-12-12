@@ -361,12 +361,14 @@ async def test_incomplete_snapshot_does_not_remove_state(ledger):
         assert next(iter((await snapshot(s, user.id)).values())).liked
 
 
-async def test_v1_profile_counts_one_server_and_legacy_like_and_neutral_unlike(ledger):
+async def test_v1_profile_counts_one_server_and_legacy_like_and_neutral_unlike(ledger, monkeypatch):
     from app.db import session_scope
     from app.mixes.taste_build import build_profile
     from app.models.base import utcnow
     from app.plays import record_events
 
+    # Only the event ledger determines the score. Do not fetch a real Deezer track for this synthetic ref.
+    monkeypatch.setattr("app.mixes.taste_build.catalog_info", AsyncMock(return_value={}))
     user, _ = ledger
     async with session_scope() as s:
         at = utcnow() - timedelta(minutes=1)
@@ -484,7 +486,7 @@ def test_retracting_compensation_restores_original_date_and_ignores_legacy_dupli
             event("legacy", "like", NOW + timedelta(seconds=1), typ=typ),
             event("c", "unlike", NOW + timedelta(seconds=2), typ=typ, reverts="a"),
             event("r", "like", NOW + timedelta(seconds=3), typ=typ, reverts="c")]
-    state = next(iter(fold(list(reversed(rows)) if reverse else rows + [rows[-1]]).values()))
+    state = next(iter(fold(list(reversed(rows)) if reverse else [*rows, rows[-1]]).values()))
     assert state.liked and state.since == NOW and state.event.event_id == "a"
 
 

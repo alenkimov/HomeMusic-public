@@ -12,13 +12,7 @@ import { LIKED_MARK, PlaylistRow, playlistLine, playlistLook } from './Playlist'
 import { Button, Loading, Sheet, cx } from './ui';
 import { MenuLine, menuPressProps } from './ContextMenu';
 
-/** The one button of a track, in a row and in the players: where the track is kept. «Любимое» is a playlist among
- * the others — a special one, the first in the list — and has no button of its own.
- *   +  the track is nowhere: a click puts it into «Любимое» at once, and the line that says so offers «Изменить»;
- *   ♥  in a green circle: it is in «Любимое» (and maybe in playlists too);
- *   ✓  in a green circle: it is in some playlist, but not in «Любимое».
- * A click on ♥ or ✓ opens the playlists with ticks (`TrackPlaylists`). A catalog track the library has not got is
- * downloaded when it is put anywhere. */
+/** Plus saves to Favorites. Press a check or long-press either state to edit playlist membership. */
 export function SaveButton({ songId, refId, listKey, title, data, size = 20, className }: { songId?: string | null; refId?: string | null; /** what the track is called in the list of tracks kept in playlists (`lib/tags.ts` `tagKey`): a track with no file yet has no `songId` */ listKey?: string | null; title: string; data?: Record<string, unknown>; size?: number; className?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,11 +42,14 @@ export function SaveButton({ songId, refId, listKey, title, data, size = 20, cla
   );
 }
 
-/** The mark of the button: «+» in a ring, or ♥ / ✓ in the accent color. */
+/** A filled check marks Favorites, an outlined check marks other playlists. */
 export function SaveMark({ state, size = 20 }: { state: 'liked' | 'listed' | 'none'; size?: number }) {
   return (
-    <span className={cx('flex items-center justify-center rounded-full', state === 'none' ? 'border-2 border-current' : 'bg-accent text-on-accent')} style={{ width: size + 2, height: size + 2 }}>
-      {state === 'liked' ? <Icon name="heart" size={Math.round(size * 0.6)} filled /> : <Icon name={state === 'listed' ? 'check' : 'plus'} size={size - 6} stroke={3} />}
+    <span aria-hidden className={cx('flex items-center justify-center rounded-full',
+      state === 'liked' ? 'bg-accent text-on-accent' : 'border-2 border-current',
+      state === 'listed' && 'text-accent')}
+      style={{ width: size + 2, height: size + 2 }}>
+      <Icon name={state === 'none' ? 'plus' : 'check'} size={size - 6} stroke={3} />
     </span>
   );
 }

@@ -23,7 +23,7 @@ export function HomePage() {
     <div className="pt-safe relative flow-root pb-6">
       <PageBar className="relative flex h-14 items-center justify-between px-4">
         <h1 className="text-[28px] font-bold tracking-tight">Главная</h1>
-        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы" className="shrink-0">
+        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы" className="shrink-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:1100px)]:hidden">
           <span className="relative flex h-11 w-11 items-center justify-center rounded-full text-fg">
             <Icon name="bell" size={24} />
             {fresh > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-bg" />}
@@ -33,9 +33,9 @@ export function HomePage() {
       <Continue />
       <WaveHero />
       <NewReleases />
-      <section aria-label="Для вас">
+      <section aria-label="Для вас" className="@container">
         <SectionTitle>Для вас</SectionTitle>
-        <ForYouTiles className="px-4 min-[700px]:grid-cols-3 min-[1200px]:grid-cols-6" />
+        <ForYouTiles className="px-4" />
       </section>
     </div>
   );
@@ -52,9 +52,9 @@ function Continue() {
   const items = res.data ?? [];
   if (!items.length) return null;
   return (
-    <section aria-label="Продолжить">
+    <section aria-label="Продолжить" className="@container">
       <SectionTitle>Продолжить</SectionTitle>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2 px-4">
+      <div className="grid grid-cols-2 @[44rem]:grid-cols-4 @[104rem]:grid-cols-8 gap-2 px-4">
         {items.map((p) => (
           <Place key={p.to} p={p} />
         ))}
@@ -65,7 +65,7 @@ function Continue() {
 
 function Place({ p }: { p: RecentPlaceOut }) {
   return (
-    <Link to={p.to} className="flex h-14 min-w-0 items-center gap-3 overflow-hidden rounded-lg bg-surface pr-3 hover:bg-raised">
+    <Link to={p.to} title={p.title} className="flex h-14 min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-surface pr-2 hover:bg-raised @[44rem]:gap-3">
       {p.cover_url ? (
         <Cover src={p.cover_url} size={56} round={p.round} icon={p.icon as IconName} alt="" className={p.round ? 'ml-1 !h-12 !w-12' : '!rounded-none'} />
       ) : (
@@ -73,7 +73,7 @@ function Place({ p }: { p: RecentPlaceOut }) {
           <Icon name={p.icon as IconName} size={24} filled={p.icon === 'heart'} />
         </span>
       )}
-      <span className="min-w-0 truncate text-[15px] font-semibold">{p.title}</span>
+      <span className="line-clamp-2 min-w-0 text-sm font-semibold leading-tight wrap-anywhere @[44rem]:text-[15px]">{p.title}</span>
     </Link>
   );
 }
@@ -105,10 +105,16 @@ function NewReleases() {
   const queue = rows.map((x) => x.t);
   return (
     <section aria-label="Новые релизы">
-      <SectionTitle right={<Link to="/subscriptions" className="text-sm text-muted hover:text-fg">Все релизы</Link>}>Новые релизы</SectionTitle>
-      <div className="flex items-center gap-5 px-4 pb-2 text-sm">
-        <button className={tracks ? 'min-h-11 text-muted' : 'min-h-11 font-semibold'} aria-pressed={!tracks} onClick={() => showTracks(false)}>Релизы</button>
-        {!!rows.length && <button className={tracks ? 'min-h-11 font-semibold' : 'min-h-11 text-muted'} aria-pressed={tracks} onClick={() => showTracks(true)}>Треки</button>}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 pb-2">
+        <h2 className="text-lg font-bold">
+          <Link to="/subscriptions" title="Все релизы" className="flex min-h-11 items-center gap-1 hover:underline">
+            Новые релизы <Icon name="chevron" size={16} className="text-muted" />
+          </Link>
+        </h2>
+        {!!rows.length && <button type="button" className="flex min-h-11 items-center gap-2 text-sm text-muted hover:text-fg"
+          aria-label={tracks ? 'Показать альбомы' : 'Показать треки'} onClick={() => showTracks(!tracks)}>
+          <Icon name={tracks ? 'disc' : 'queue'} size={17} />{tracks ? 'Альбомы' : 'Треки'}
+        </button>}
       </div>
       {!tracks || !rows.length ? (
         <div className="flex snap-x gap-4 overflow-x-auto px-4 pb-2">

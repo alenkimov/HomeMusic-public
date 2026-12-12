@@ -20,8 +20,7 @@ import { TrackMenuButton, menuTrackOf, type MenuTrack } from './TrackMenu';
 import { trackMenuAt } from '../lib/trackMenu';
 import { Cover, IconButton, Marquee, cx } from './ui';
 
-/** The player of a computer: a bar along the bottom of the window (where a phone has its tab bar), always there —
- * empty and inactive until something plays. On the left the track (a click opens the full player with the queue)
+/** The player of a computer: a bar along the bottom of the window (where a phone has its tab bar), compact until something plays. On the left the track (a click opens the full player with the queue)
  * and ♥, in the middle shuffle, ⏮ ▶ ⏭, repeat and the seek bar, on the right the queue and the volume. Its height is
  * `--tabbar-h`: the pages and their bottom bars keep clear of it as they do of the tab bar. */
 export function DesktopPlayer() {
@@ -62,12 +61,12 @@ export function DesktopPlayer() {
   const menuTrack: MenuTrack | null = track && !isUpload(track) ? menuTrackOf(track, info) : null;
   const trackTags = track ? tagKey({ library_track_id: info?.track_id ?? track.library_track_id }) : null;
   return (
-    <div className="hm-dock pb-safe fixed inset-x-0 bottom-0 z-40 bg-bg" role="region" aria-label="Плеер">
+    <div data-empty={!track || undefined} className="hm-dock pb-safe fixed inset-x-0 bottom-0 z-40 bg-bg" role="region" aria-label="Плеер">
       <div className="grid h-(--tabbar-h) items-center gap-4 px-4">
         <div className="hm-dock-track flex min-w-0 items-center gap-1" onContextMenu={menuTrack ? trackMenuAt(menuTrack, undefined, true) : undefined}>
           {track ? (
             <>
-              <Link to="/player" title="Открыть плеер и очередь" className="shrink-0">
+              <Link to="/player" title="Открыть плеер" className="shrink-0">
                 <Cover src={track.cover_small_url || track.cover_url} size={52} alt="" />
               </Link>
               {/* the name leads to the album, each artist to their page; a long line runs under the mouse (`Marquee`) */}
@@ -99,12 +98,7 @@ export function DesktopPlayer() {
               {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} className="ml-1 !w-9" />}
             </>
           ) : (
-            <span className="flex items-center gap-3 text-sm text-dim">
-              <span className="flex h-13 w-13 items-center justify-center rounded-md bg-surface">
-                <Icon name="note" size={22} />
-              </span>
-              Ничего не играет
-            </span>
+            <span className="truncate text-sm text-muted">Ничего не играет</span>
           )}
         </div>
 
@@ -175,12 +169,12 @@ export function DesktopPlayer() {
           )}
           <PlaybackDevicesButton />
           {/* the full player, opened with the text of the song */}
-          <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:lyrics')); } else askForLyrics(); }} title="Текст песни" aria-label="Текст песни" className={cx('flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg', !track && 'pointer-events-none opacity-40')}>
+          {track && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:lyrics')); } else askForLyrics(); }} title="Текст песни" aria-label="Текст песни" className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg">
             <Icon name="lyrics" size={19} />
-          </Link>
-          <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:queue')); } else askForQueue(); }} title="Очередь" aria-label="Очередь" className={cx('flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg', !track && !hasManual && 'pointer-events-none opacity-40')}>
+          </Link>}
+          {(track || hasManual) && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:queue')); } else askForQueue(); }} title="Очередь" aria-label="Очередь" className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg">
             <Icon name="queue" size={20} />
-          </Link>
+          </Link>}
           </div>
           <div ref={volumeControl} className="-mx-1 flex h-11 min-w-0 items-center gap-1 px-2">
             <Icon name="volume" size={18} className="shrink-0 text-muted" />

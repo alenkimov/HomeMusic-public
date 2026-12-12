@@ -4,7 +4,7 @@ import { Volume } from '../components/Volume';
 import { openTagsSheet, tagKey, tagLabel, useTrackTags, type Tag } from '../lib/tags';
 import { PlayerLight } from '../components/PlayerLight';
 import { FileRow } from '../components/FileInfo';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
@@ -126,11 +126,13 @@ export function PlayerPage() {
   const canPrev = useListen(hasPrev);
   const [busy, setBusy] = useState(false);
   // asked for by the bar's lyrics button: open with the text, whatever was chosen last; else as it was left
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [lyricsWanted] = useState(lyricsAsked);
   const [lyricsOn, setLyrics] = useState(() => {
     if (lyricsWanted) return true;
     try {
-      return localStorage.getItem('hm-player-lyrics') === '1';
+      const saved = localStorage.getItem('hm-player-lyrics');
+      return saved == null ? desktop && !!WIDE?.matches : saved === '1';
     } catch {
       return false;
     }
@@ -169,7 +171,7 @@ export function PlayerPage() {
   // a wide screen has one column for the text and the queue: the queue, while open, stands over the text
   const textHidden = wide && queueOpen;
   const textShown = lyrics && !textHidden;
-  const toggleLyrics = () => {
+  const toggleLyrics = useCallback(() => {
     const on = !textShown; // under the queue the text is not seen: its button then asks for it, and the queue closes
     if (textHidden) setQueueOpen(false);
     setLyrics(on);
@@ -178,7 +180,7 @@ export function PlayerPage() {
     } catch {
       /* the choice lives until the page is closed */
     }
-  };
+  }, [textShown, textHidden]);
 
   useEffect(() => {
     const queue = () => setQueueOpen((v) => !v);
@@ -188,7 +190,7 @@ export function PlayerPage() {
       window.removeEventListener('hm:lyrics', toggleLyrics);
       window.removeEventListener('hm:queue', queue);
     };
-  }, [textShown, textHidden]);
+  }, [toggleLyrics]);
 
   const shownWaiting = useLasting(phase === 'resolving' || phase === 'loading'); // a wait one notices
   const cover = track?.cover_small_url || track?.cover_url;
@@ -224,6 +226,25 @@ export function PlayerPage() {
   const text = <Lyrics refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />;
   const trackCtx = !isUpload(track) ? trackMenuAt(menuTrackOf(track, info), undefined, true) : undefined;
 
+  const lyricsOnly = desktop && lyrics && !wide;
+  const downloadButton = owned || dl === 'done' ? null : dl ? (
+    <span className="flex h-11 w-11 shrink-0 items-center justify-center text-info" title="Скачивается в библиотеку">
+      <Spinner size={18} />
+    </span>
+  ) : (
+    <IconButton icon="download" label="Скачать в библиотеку" onClick={download} busy={busy} />
+  );
+  const details = (
+    <>
+      <Credits track={track} info={info} phase={phase} error={error} waiting={shownWaiting} local={local} />
+      <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} />
+      {!isUpload(track) && <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} />}
+      {!isUpload(track) && (versionTrackId != null || versionSongId) && (
+        <OtherVersions key={versionTrackId ?? versionSongId} trackId={versionTrackId} songId={versionSongId} />
+      )}
+    </>
+  );
+
   return (
     <div className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', side && 'hm-split lg:max-w-6xl')}>
       {/* the page's own light: the look chosen on this device («Меню» → «Фон плеера») */}
@@ -234,12 +255,15 @@ export function PlayerPage() {
           <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted'} />
         )}
         <PlayingFrom context={context} page={page} />
-        {/* as much on the right as on the left: the name stays in the middle */}
-        {desktop && canFull && <span className="w-11 shrink-0" />}
+        {lyricsOnly && downloadButton}
+        {desktop && (
+          <button type="button" className="min-h-11 shrink-0 px-3 text-sm font-medium hover:underline"
+            aria-haspopup="dialog" onClick={() => setDetailsOpen(true)}>О треке</button>
+        )}
         {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />}
       </div>
 
-      <div className={cx(side && 'hm-player-columns grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')}>
+      <div className={cx(desktop && 'hm-stage-body', side && 'hm-player-columns grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')}>
         {side ? (
           <div className="sticky top-2 order-2 h-[calc(100dvh-5.5rem)] min-w-0">
             {side === 'queue' ? (
@@ -255,7 +279,7 @@ export function PlayerPage() {
             ) : text}
           </div>
         ) : (
-          lyrics && <div data-pull-ignore className="h-[58dvh] min-h-72 px-3 pt-2">{text}</div>
+          lyrics && <div data-pull-ignore className={cx('min-h-56 px-3 pt-2', desktop ? 'hm-stage-lyrics' : 'h-[min(58dvh,max(14rem,100dvh-26rem))]')}>{text}</div>
         )}
         <div className="hm-now min-w-0">
       <div className={cx('px-6 pt-2', lyrics && !wide && 'hidden')}>
@@ -266,7 +290,7 @@ export function PlayerPage() {
         </div>
       </div>
 
-      <div className="flex items-center gap-2 px-6 pt-6">
+      <div className={cx('flex items-center gap-2 px-6 pt-6', lyricsOnly && 'hidden')}>
         <div className="min-w-0 flex-1">
           <PlayingTitle track={track} info={info} mark onContextMenu={trackCtx} className="block truncate text-xl font-bold" />
           <div className="flex items-center gap-1.5 text-[15px] text-muted">
@@ -276,14 +300,8 @@ export function PlayerPage() {
           </div>
         </div>
         {/* a track that is not in the library yet can be downloaded into it; one that is needs no mark */}
-        {owned || dl === 'done' ? null : dl ? (
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center text-info" title="Скачивается в библиотеку">
-            <Spinner size={18} />
-          </span>
-        ) : (
-          <IconButton icon="download" label="Скачать в библиотеку" onClick={download} busy={busy} />
-        )}
-        {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} size={26} />}
+        {!lyricsOnly && downloadButton}
+        {!lyricsOnly && !isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} size={26} />}
       </div>
 
       {!desktop && <>
@@ -352,12 +370,11 @@ export function PlayerPage() {
         </div>
       )}
 
-      <Credits track={track} info={info} phase={phase} error={error} waiting={shownWaiting} local={local} />
-      <PlayerTags tags={trackTags} tagsKey={tagKey({ library_track_id: libraryId })} title={track.title} />
-      {!isUpload(track) && <SpotifyTrackPlays key={track.ref} track={track} songId={info?.nd_song_id || track.nd_song_id} />}
-      {!isUpload(track) && (versionTrackId != null || versionSongId) && (
-        <OtherVersions key={versionTrackId ?? versionSongId} trackId={versionTrackId} songId={versionSongId} />
-      )}
+      {desktop ? (
+        <Sheet open={detailsOpen} onClose={() => setDetailsOpen(false)} title="О треке">
+          {details}
+        </Sheet>
+      ) : details}
         </div>
       </div>
 

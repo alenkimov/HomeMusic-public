@@ -406,17 +406,33 @@ html[data-mobile-search='1'] {
 /* The desktop dock survives both resizing and opening the immersive stage. */
 .hm-dock { border-top: 1px solid var(--color-line); }
 .hm-dock > .grid { grid-template-columns: minmax(0,1fr) minmax(225px,1.35fr) minmax(300px,1fr); }
-.hm-stage { min-height: calc(100dvh - var(--tabbar-h)); max-width: min(100%, 46rem); }
+/* Keep devices and volume available even before the first track is chosen. */
+:root:has(.hm-dock[data-empty]) { --tabbar-h: 52px; }
+.hm-dock[data-empty] > .grid { grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 0 16px; }
+.hm-dock[data-empty] .hm-dock-controls { display: none; }
+.hm-dock[data-empty] .hm-dock-tools { grid-area: 1 / 2; }
+
+.hm-stage {
+  --stage-height: calc(100dvh - var(--tabbar-h));
+  --stage-body: max(14rem, var(--stage-height) - 4.5rem);
+  --art-size: clamp(10rem, min(62dvh, var(--stage-body) - 6rem), 42rem);
+  min-height: var(--stage-height);
+  max-width: min(100%, 46rem);
+  padding-bottom: 1rem;
+}
+.hm-stage-body { min-height: var(--stage-body); align-content:center; }
+.hm-stage-lyrics { height:var(--stage-body); }
 .hm-stage.hm-split { max-width: 100%; }
 .hm-stage .hm-player-columns {
+  align-items:center;
   grid-template-columns: minmax(0, 42%) minmax(0,1fr);
   width: min(100%, 108rem);
   margin-inline: auto;
   padding-inline: clamp(1rem, 4vw, 5rem);
 }
-.hm-stage .hm-now { width: min(100%, clamp(20rem, 55dvh + 3rem, 45rem)); margin-inline: auto; }
-.hm-stage .hm-player-columns > .sticky { height: calc(100dvh - var(--tabbar-h) - 5rem); }
-.hm-stage .hm-art { max-width: clamp(10rem, 55dvh, 42rem); }
+.hm-stage .hm-now { width: min(100%, max(20rem, var(--art-size) + 3rem)); margin-inline: auto; }
+.hm-stage .hm-player-columns > .sticky { height: var(--stage-body); }
+.hm-stage .hm-art { max-width: var(--art-size); }
 .hm-sidebar nav { background: transparent; }
 @media (hover: hover) and (pointer: fine) {
   @media (width < 1100px) {

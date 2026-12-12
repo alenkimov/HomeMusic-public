@@ -10,7 +10,7 @@ import { ArtistBubble, TrackRow, TrackTableHeader } from '../components/catalog'
 import { TrackTable } from '../components/TrackTable';
 import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
 
-import { plural } from '../lib/format';
+import { plural, tracksWord } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -61,9 +61,9 @@ export function LibraryPage() {
         </div>
       </>}
       <Title>Плейлисты</Title>
-      <ul className="overflow-hidden">
+      <ul className="grid gap-x-6 overflow-hidden [&>li]:min-w-0 min-[900px]:grid-cols-2 min-[1680px]:grid-cols-3">
         <li className="border-b border-fg/5">
-          <PlaylistRow playlist={{ title: 'Любимое', to: '/liked', owners: [me.username], count: likedCount, mark: LIKED_MARK }} className="hover:bg-fg/5" />
+          <PlaylistRow sub={likedCount != null ? tracksWord(likedCount) : 'Любимые треки'} playlist={{ title: 'Любимое', to: '/liked', owners: [me.username], count: likedCount, mark: LIKED_MARK }} className="hover:bg-fg/5" />
         </li>
         <Row
           to="/subscriptions"
@@ -73,14 +73,16 @@ export function LibraryPage() {
         />
         {(lists.data ?? []).map((p) => (
           <li key={p.id} className="border-b border-fg/5 last:border-0">
-            <PlaylistRow playlist={playlistLook(p)} onMenu={(at) => openPlaylistMenu(p, at)} className="hover:bg-fg/5" />
+            <PlaylistRow playlist={playlistLook(p)}
+              sub={p.owners?.length === 1 && p.owners[0].name === me.username ? tracksWord(p.song_count + (p.pending_count ?? 0)) : undefined}
+              onMenu={(at) => openPlaylistMenu(p, at)} className="hover:bg-fg/5" />
           </li>
         ))}
       </ul>
       {lists.loading && !lists.data ? <SkeletonRows n={3} /> : lists.error && !lists.data ? <ErrorState text={lists.error} onRetry={() => lists.reload()} /> : null}
 
       <Title>Для вас</Title>
-      <ForYouTiles />
+      <div className="@container"><ForYouTiles /></div>
 
       {/* the tags, last: the saved filters by them, and the way to the tags themselves */}
       <Title>Подборки по тегам</Title>

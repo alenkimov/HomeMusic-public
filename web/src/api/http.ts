@@ -239,10 +239,12 @@ export async function catalogPage<T>(path: string, title: string, signal?: Abort
   return data;
 }
 
+export const searchStreamPath = (q: string, scope: SearchScope) => withQuery('/api/search/stream', { q, scope });
+
 export async function searchLive(q: string, scope: SearchScope, update: (snapshot: SearchSnapshot) => void, signal: AbortSignal) {
   const session = requestSignal(signal);
   session.throwIfAborted();
-  const path = withQuery('/api/search/stream', { q, scope });
+  const path = searchStreamPath(q, scope);
   const hit = peekCache<SearchSnapshot>(path);
   if (hit) {
     update(hit);

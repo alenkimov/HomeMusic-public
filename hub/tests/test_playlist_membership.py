@@ -426,3 +426,19 @@ async def test_account_accent_palette(env):
     assert (await c.put(path, json={"accent": "#000000"})).status_code == 422
     assert (await c.put(path, json={"accent": "blue"})).status_code == 200
     assert (await c.get(path)).json() == {"accent": "blue"}
+
+
+async def test_existing_album_star_has_library_card(env, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.api import stars
+    from app.library.cards import cover_url
+
+    nd = AsyncMock()
+    nd.get_starred2.return_value = {"album": [{"id": "a1", "name": "Album", "artist": "Artist", "coverArt": "al/a1"}]}
+    monkeypatch.setattr(stars, "user_navidrome", lambda user: nd)
+    response = await env["client"].get("/api/starred")
+    assert response.status_code == 200
+    albums = [x for x in response.json()["subjects"] if x["target_type"] == "album"]
+    assert len(albums) == 1 and albums[0]["nd_id"] == "a1" and albums[0]["liked"]
+    assert albums[0]["target_data"] == {"title": "Album", "artist": "Artist", "cover_url": cover_url("al/a1")}

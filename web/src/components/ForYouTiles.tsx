@@ -13,7 +13,7 @@ import { cx, Badge } from './ui';
 
 
 /** «Для вас»: the lists that make themselves — «Микс дня», «Открытия недели», the tops, «Давно не слушал» — as
- * tiles, each with its mark in its own colour and how many tracks it has. On «Главная» and in «Библиотека».
+ * tiles, each with its mark and how many tracks it has. On «Главная» and in «Библиотека».
  * A newcomer's lists are empty: each says when it will have something, and «Микс дня» leads to the artists to pick. */
 export function ForYouTiles({ className }: { className?: string }) {
   const counts = useForYouCounts();
@@ -21,7 +21,7 @@ export function ForYouTiles({ className }: { className?: string }) {
   const newcomer = useNewcomer();
   const count = (n: number | undefined) => (n ? tracksWord(n) : newcomer ? 'появится позже' : n === undefined ? ' ' : tracksWord(n));
   return (
-    <div className={cx('grid grid-cols-2 gap-2', className)}>
+    <div className={cx('grid grid-cols-2 gap-2 @[38rem]:grid-cols-3 @[76rem]:grid-cols-6', className)}>
       <Tile
         kind={!newcomer && (counts.mix ?? 0) > 0 ? 'mix' : undefined}
         to={newcomer ? tastePath('mix') : '/mix'}
@@ -62,8 +62,8 @@ function Tile({ kind, to, icon, title, sub, fresh }: { kind?: string; to: string
     if (res?.tracks.length) playAll(res.tracks, { context: res.context, listId: forYouListId(kind), page: to });
   };
   return (
-    <div className="group relative">
-      <Link to={to} className="flex flex-col gap-2.5 rounded-lg bg-surface px-3.5 py-3 hover:bg-raised">
+    <div className="group relative min-w-0">
+      <Link to={to} className="flex h-full flex-col gap-2.5 rounded-lg bg-surface px-3.5 py-3 hover:bg-raised">
         <span className="flex items-center justify-between">
           <span className={`flex h-8 w-8 items-center justify-center text-accent`}>
             <Icon name={icon} size={18} />
@@ -72,8 +72,8 @@ function Tile({ kind, to, icon, title, sub, fresh }: { kind?: string; to: string
           {fresh && <Badge solid>новый</Badge>}
         </span>
         <span className="min-w-0">
-          <span className="block truncate text-[15px] font-semibold">{title}</span>
-          <span className="block truncate text-[13px] text-muted">{sub}</span>
+          <span className="line-clamp-2 text-[15px] font-semibold leading-tight">{title}</span>
+          <span className="mt-1 line-clamp-2 text-[13px] leading-tight text-muted">{sub}</span>
         </span>
       </Link>
       {kind && (

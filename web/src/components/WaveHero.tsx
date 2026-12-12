@@ -40,17 +40,17 @@ export function WaveHero() {
   const label = busy ? 'Моя волна: запускаем' : running ? 'Моя волна: пауза' : on ? 'Моя волна: продолжить' : pick ? 'Моя волна: выбрать исполнителей' : 'Моя волна: слушать';
 
   return (
-    <section className="mx-4 my-5 flex items-center gap-2 border-y border-line py-4">
+    <section className="mx-4 mb-3 mt-5 flex items-center gap-2 border-y border-line py-3">
       <div className="min-w-0 flex-1">
         <h2 className="text-xl font-semibold">Моя волна</h2>
-        <p className="truncate text-sm text-muted">{captions.find(([key]) => key === caption)?.[1]}</p>
+        <p className={caption === 'idle' ? 'hidden text-sm text-muted sm:block' : 'text-sm text-muted'}>{captions.find(([key]) => key === caption)?.[1]}</p>
       </div>
       <button
           type="button"
           onClick={() => (on ? toggle() : pick ? navigate(tastePath('wave')) : void startWave(null, 'home_card'))}
           disabled={starting !== null || (!online && !on && !reserve.ready)}
           aria-label={label}
-          className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-4 font-semibold text-on-accent disabled:opacity-60">
+          className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-accent px-3 sm:px-4 font-semibold text-on-accent disabled:opacity-60">
         <Icon name={busy || running ? 'pause' : 'play'} size={18} filled />
         {busy || running ? 'Пауза' : pick ? 'Выбрать' : 'Слушать'}
       </button>

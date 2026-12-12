@@ -310,13 +310,12 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
 
   if (loading)
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 text-muted">
-        <Spinner />
-        <span className="text-sm">Ищу текст…</span>
+      <div role="status" className="flex h-full items-center justify-center text-sm text-muted">
+        Ищу текст…
       </div>
     );
   if (!data || data.track_id === null)
-    return <Blank title="Неизвестный трек" text="Не удалось узнать, что это за трек — искать текст не по чему." />;
+    return <div className="grid h-full place-items-center text-center text-sm text-muted">Текст пока недоступен</div>;
 
   const footer = (
     <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-1 gap-y-1 pt-2 text-xs text-muted">
