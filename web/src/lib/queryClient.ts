@@ -15,7 +15,10 @@ export const queryClient = new QueryClient({
 });
 
 // Keep volatile queries event-driven. Route revisits reuse stable music data.
-queryClient.setQueryDefaults(['library'], { staleTime: 300_000 });
+for (const key of [qk.library.playlists(), qk.library.selections(), qk.library.likedRoot,
+  qk.library.ndArtists(), qk.library.ndAlbums(), ['library', 'playlist'], ['library', 'nd-artist'], ['library', 'nd-album']]) {
+  queryClient.setQueryDefaults(key, { staleTime: 300_000 });
+}
 queryClient.setQueryDefaults(qk.library.recent(), { staleTime: 120_000 });
 queryClient.setQueryDefaults(['source'], { staleTime: 1_800_000 });
 

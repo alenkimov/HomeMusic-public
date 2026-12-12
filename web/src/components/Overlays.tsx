@@ -1,5 +1,6 @@
 import { useBackDismiss } from '../lib/backDismiss';
-import { dismissToast, useDialog, useToasts } from '../lib/ui';
+import { useListen } from '../lib/listen';
+import { dismissToast, inlineNotice, useDialog, useToasts } from '../lib/ui';
 import { TrackEdit } from './TrackEdit';
 import { CoverPicker } from './CoverPicker';
 import { navigate } from '../lib/router';
@@ -42,9 +43,10 @@ export function closeAccountOverlays() {
   closeVersions();
 }
 
-/** Toast stack (above the tab bar) and the global confirm dialog. */
-export function Overlays() {
-  const toasts = useToasts();
+/** Short confirmations use the player's existing status line when available. */
+export function Overlays({ playerVisible = false }: { playerVisible?: boolean }) {
+  const hasTrack = useListen((s) => !!s.track);
+  const toasts = useToasts().filter((t) => !(playerVisible && hasTrack && inlineNotice(t)));
   const dialog = useDialog();
   useBackDismiss(!!dialog, () => dialog?.resolve(false));  // «назад» is «Отмена»
   return (
@@ -54,8 +56,9 @@ export function Overlays() {
           <div
             key={t.id}
             className={cx(
-              'anim-up pointer-events-auto flex w-full max-w-sm items-center gap-2 rounded-lg px-3 py-1 text-sm',
-              t.kind === 'error' ? 'bg-[#3a1715] text-[#ffd9d6]' : t.kind === 'success' ? 'bg-[#123321] text-[#c8f7d8]' : 'bg-[#2a2a2a] text-fg',
+              'anim-up flex items-center gap-2 rounded-lg px-3 text-sm bg-raised text-fg',
+              inlineNotice(t) ? 'max-w-sm py-2' : 'pointer-events-auto w-full max-w-sm',
+              t.kind === 'error' && 'border-l-2 border-danger',
             )}
             role={t.kind === 'error' ? 'alert' : 'status'}
           >
@@ -64,7 +67,7 @@ export function Overlays() {
             {t.link && (
               <button
                 type="button"
-                className="shrink-0 font-semibold text-accent"
+                className="min-h-11 shrink-0 font-semibold text-accent"
                 onClick={() => {
                   dismissToast(t.id);
                   if (t.link!.run) t.link!.run();
@@ -74,9 +77,9 @@ export function Overlays() {
                 {t.link.label}
               </button>
             )}
-            <button type="button" aria-label="Скрыть" className="grid size-11 shrink-0 place-items-center text-muted" onClick={() => dismissToast(t.id)}>
+            {!inlineNotice(t) && <button type="button" aria-label="Скрыть" className="grid size-11 shrink-0 place-items-center text-muted" onClick={() => dismissToast(t.id)}>
               <Icon name="x" size={16} />
-            </button>
+            </button>}
           </div>
         ))}
       </div>

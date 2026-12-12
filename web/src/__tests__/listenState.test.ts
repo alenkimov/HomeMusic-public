@@ -59,3 +59,13 @@ describe('markTrackAvailability and queue stepping helpers', () => {
     rt.unshuffled = null;
   });
 });
+
+it('checks neighbors without copying a long queue on playback ticks', () => {
+  const queue = Array.from({ length: 10_000 }, () => baseTrack);
+  const state = { ...getListenState(), queue, index: 5000, manualQueue: [] };
+  queue.slice = () => { throw new Error('queue copy'); };
+  expect(hasPrev(state)).toBe(true);
+  expect(hasNext(state)).toBe(true);
+  expect(hasPrev({ ...state, index: 0 })).toBe(false);
+  expect(hasNext({ ...state, index: queue.length - 1 })).toBe(false);
+});

@@ -1,3 +1,4 @@
+import { useInlineNotice } from '../lib/ui';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from './NowPlaying';
 import { askForLyrics, askForQueue } from '../lib/playerQueue';
 import { openTagsSheet, tagKey } from '../lib/tags';
@@ -29,8 +30,6 @@ export function DesktopPlayer() {
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
   const error = useListen((s) => s.error);
-  const position = useListen((s) => s.position);
-  const duration = useListen((s) => s.duration);
   const volume = useListen((s) => s.volume);
   const shuffle = useListen((s) => s.shuffle);
   const smart = useListen((s) => s.smart);
@@ -40,7 +39,6 @@ export function DesktopPlayer() {
   const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
   const hasManual = useListen((s) => s.manualQueue.length > 0);
   const canPrev = useListen(hasPrev);
-  const { shownPos, aim, aimPct, range } = useSeek(position, duration);
   const volumeControl = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -56,6 +54,7 @@ export function DesktopPlayer() {
     return () => control.removeEventListener('wheel', adjust);
   }, []);
 
+  const notice = useInlineNotice();
   const waiting = phase === 'resolving' || phase === 'loading';
   const playing = phase === 'playing' || waiting;
 
@@ -64,9 +63,8 @@ export function DesktopPlayer() {
   const trackTags = track ? tagKey({ library_track_id: info?.track_id ?? track.library_track_id }) : null;
   return (
     <div className="hm-dock pb-safe fixed inset-x-0 bottom-0 z-40 bg-bg" role="region" aria-label="Плеер">
-      <SeekLine aim={aim} refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} className="absolute bottom-full left-1/2 mb-3 w-[min(90vw,40rem)] -translate-x-1/2" />
-      <div className="grid h-(--tabbar-h) grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-4 px-4">
-        <div className="flex min-w-0 items-center gap-1" onContextMenu={menuTrack ? trackMenuAt(menuTrack, undefined, true) : undefined}>
+      <div className="grid h-(--tabbar-h) items-center gap-4 px-4">
+        <div className="hm-dock-track flex min-w-0 items-center gap-1" onContextMenu={menuTrack ? trackMenuAt(menuTrack, undefined, true) : undefined}>
           {track ? (
             <>
               <Link to="/player" title="Открыть плеер и очередь" className="shrink-0">
@@ -77,7 +75,7 @@ export function DesktopPlayer() {
                 <Marquee className="text-sm font-medium leading-5">
                   <PlayingTitle track={track} info={info} mark />
                 </Marquee>
-                <span className="flex items-center gap-1.5 text-xs text-muted">
+                <span className={cx('flex items-center gap-1.5 text-xs text-muted', (notice || pending || waiting || phase === 'error') && 'hm-dock-secondary')}>
                   <PlayingMarks track={track} onWave={onWave} size={13} />
                   {/* the artists, always: what the player is doing is said by the line under them */}
                   <Marquee>
@@ -86,13 +84,15 @@ export function DesktopPlayer() {
                 </span>
                 {/* the file's line: what plays — its source's mark, what it is, its bitrate — or what the player is
                     doing about it */}
-                {pending ? (
+                {notice ? (
+                  <span role="status" title={notice} className="block truncate text-xs leading-4 text-accent">{notice}</span>
+                ) : pending ? (
                   <span className="block truncate text-[11px] leading-4 text-accent" role="status" title={`Загрузка: «${pending.track.title}»`}>
                     <span className="hm-spin mr-1.5 inline-block h-2.5 w-2.5 rounded-full border-[1.5px] border-accent/30 border-t-accent align-[-0.1em]" />
                     Загрузка: «{pending.track.title}»…
                   </span>
                 ) : (
-                  <PlayLine phase={phase} info={info} error={error} file={track.file} className="block truncate text-[11px] leading-4 text-dim" />
+                  <PlayLine phase={phase} info={info} error={error} file={track.file} className={cx('block truncate text-[11px] leading-4 text-dim', !waiting && phase !== 'error' && 'hm-dock-secondary')} />
                 )}
               </span>
               <ChoosePlaybackFile compact />
@@ -108,7 +108,7 @@ export function DesktopPlayer() {
           )}
         </div>
 
-        <div className="flex min-w-0 flex-col items-center gap-0.5">
+        <div className="hm-dock-controls flex min-w-0 flex-col items-center gap-0.5">
           <div className="flex items-center gap-1">
             <IconButton
               icon={smart ? 'shuffleSmart' : 'shuffle'}
@@ -145,24 +145,12 @@ export function DesktopPlayer() {
               className={cx('!h-9 !w-9', repeat !== 'off' ? '!text-accent' : 'text-muted')}
             />
           </div>
-          <div className="flex w-full items-center gap-2 text-[11px] tabular-nums text-muted">
-            <span className="w-9 shrink-0 text-right">{track ? fmtDuration(shownPos) || '0:00' : ''}</span>
-            <span className="relative flex min-w-0 flex-1">
-              <input {...range} className="hm-range min-w-0 flex-1" disabled={!track || !duration || phase === 'resolving' || phase === 'error'} />
-              {/* the time aimed at goes with the handle (the eye is there anyway); the line of the text stands still, above */}
-              {aim !== null && (
-                <span className="pointer-events-none absolute bottom-full mb-0.5 -translate-x-1/2 rounded bg-fg px-1.5 py-px text-bg" style={{ left: `calc(6px + (100% - 12px) * ${aimPct / 100})` }}>
-                  {fmtDuration(aim) || '0:00'}
-                </span>
-              )}
-            </span>
-            <span className="w-9 shrink-0">{track ? fmtDuration(duration) || '–:––' : ''}</span>
-          </div>
+          <DockSeek />
         </div>
 
-        <div className="flex min-w-0 items-center justify-end gap-1">
+        <div className="hm-dock-tools flex min-w-0 items-center justify-end gap-1">
           {/* the buttons stand close: a narrower place each, no gap between them */}
-          <div className="flex items-center [&_button]:!w-8 [&>a]:!w-8">
+          <div className="hm-dock-actions flex items-center [&_button]:!w-8 [&>a]:!w-8">
           {track && !isUpload(track) && <TrackMenuButton track={menuTrack!} className="!h-9 !w-9" inPlayer />}
           {track && !isUpload(track) && (
             <IconButton
@@ -198,7 +186,7 @@ export function DesktopPlayer() {
             <Icon name="volume" size={18} className="shrink-0 text-muted" />
             <input
               type="range"
-              className="hm-range w-28 min-w-0"
+              className="hm-dock-volume hm-range w-28 min-w-0"
               aria-label="Громкость"
               aria-valuetext={`${Math.round(volume * 100)}%`}
               min={0}
@@ -212,5 +200,34 @@ export function DesktopPlayer() {
         </div>
       </div>
     </div>
+  );
+}
+
+
+// Keep playback ticks and pointer scrubbing local to the timeline.
+function DockSeek() {
+  const track = useListen((s) => s.track);
+  const info = useListen((s) => s.info);
+  const phase = useListen((s) => s.phase);
+  const position = useListen((s) => s.position);
+  const duration = useListen((s) => s.duration);
+  const { shownPos, aim, aimPct, range } = useSeek(position, duration);
+  return (
+    <>
+      <SeekLine aim={aim} refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} className="absolute bottom-full left-1/2 mb-3 w-[min(90vw,40rem)] -translate-x-1/2" />
+      <div className="flex w-full items-center gap-2 text-[11px] tabular-nums text-muted">
+        <span className="w-9 shrink-0 text-right">{track ? fmtDuration(shownPos) || '0:00' : ''}</span>
+        <span className="relative flex min-w-0 flex-1">
+          <input {...range} className="hm-range min-w-0 flex-1" disabled={!track || !duration || phase === 'resolving' || phase === 'error'} />
+          {/* the time aimed at goes with the handle (the eye is there anyway); the line of the text stands still, above */}
+          {aim !== null && (
+            <span className="pointer-events-none absolute bottom-full mb-0.5 -translate-x-1/2 rounded bg-fg px-1.5 py-px text-bg" style={{ left: `calc(6px + (100% - 12px) * ${aimPct / 100})` }}>
+              {fmtDuration(aim) || '0:00'}
+            </span>
+          )}
+        </span>
+        <span className="w-9 shrink-0">{track ? fmtDuration(duration) || '–:––' : ''}</span>
+      </div>
+    </>
   );
 }

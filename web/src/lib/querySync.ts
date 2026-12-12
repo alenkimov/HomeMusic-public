@@ -12,6 +12,9 @@ export function startQuerySync(): () => void {
     coalesceInvalidate('library:home', qk.library.home());
     coalesceInvalidate('library:files', qk.library.files());
     coalesceInvalidate('library:nd-artists', qk.library.ndArtists());
+    coalesceInvalidate('library:nd-albums', qk.library.ndAlbums());
+    coalesceInvalidate('library:nd-artist', ['library', 'nd-artist']);
+    coalesceInvalidate('library:nd-album', ['library', 'nd-album']);
     if (listChanged(e)) {
       coalesceInvalidate('library:liked', qk.library.likedRoot);
     }

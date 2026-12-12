@@ -1,3 +1,4 @@
+import { useInlineNotice } from '../lib/ui';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from './NowPlaying';
 import { menuPressProps } from './ContextMenu';
 import { menuTrackOf } from './TrackMenu';
@@ -14,6 +15,7 @@ import { Cover } from './ui';
 
 export function MiniPlayer() {
   const track = useListen((s) => s.track);
+  const notice = useInlineNotice();
   const manualCount = useListen((s) => s.manualQueue.length);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
@@ -21,7 +23,7 @@ export function MiniPlayer() {
   const error = useListen((s) => s.error);
   const onWave = useListen((s) => s.context.startsWith('wave:'));
   const start = useRef<Touch | null>(null);
-  const canNext = useListen((s) => hasNext(s) || s.repeat === 'all');
+  const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
   const box = useRef<HTMLDivElement>(null);
   const shown = !!track || manualCount > 0;
 
@@ -64,7 +66,9 @@ export function MiniPlayer() {
       <div className="min-w-0 flex-1">
         {/* the whole bar is a link already: the name and the artists are not */}
         <PlayingTitle track={track} info={info} link={false} className="block truncate text-[15px] font-medium leading-tight" />
-        {phase === 'error' ? (
+        {notice ? (
+          <span role="status" className="block truncate text-[13px] leading-tight text-accent">{notice}</span>
+        ) : phase === 'error' ? (
           // a narrow bar has two lines: what went wrong takes the artists' while it is so
           <PlayLine phase={phase} info={info} error={error} className="block truncate text-[13px] leading-tight" />
         ) : (
@@ -110,7 +114,9 @@ export function MiniPlayer() {
             aria-label={phase === 'error' ? 'Повторить' : playing ? 'Пауза' : 'Слушать'}
             className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg transition active:scale-90"
           >
-            {phase === 'error' ? (
+            {notice ? (
+          <span role="status" className="block truncate text-[13px] leading-tight text-accent">{notice}</span>
+        ) : phase === 'error' ? (
               <Icon name="refresh" size={24} stroke={2.4} />
             ) : playing ? (
               <Icon name="pause" size={24} stroke={3} />

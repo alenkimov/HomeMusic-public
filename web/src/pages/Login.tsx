@@ -13,7 +13,7 @@ function inviteCodeFromRoute(route: Route): string {
 }
 
 const SUBTITLE: Record<Mode, string> = {
-  login: 'Войдите со своим именем и паролем',
+  login: 'Вход в медиатеку',
   register: 'Новый аккаунт по коду приглашения',
   email: 'Новый аккаунт по почте',
 };
@@ -115,11 +115,11 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
   const wait = Math.max(0, Math.ceil((resendAt - now) / 1000));
 
   return (
-    <div className="pt-safe flex min-h-dvh flex-col justify-center bg-gradient-to-b from-[#123a24] via-bg to-bg px-6">
-      <div className="mx-auto w-full max-w-sm">
-        <div className="mb-8 flex flex-col items-center gap-3 text-center">
-          <img src="/icons/icon.svg" alt="" width={80} height={80} className="rounded-2xl shadow-lg" />
-          <h1 className="text-3xl font-bold">HomeMusic</h1>
+    <div className="pt-safe flex min-h-dvh flex-col justify-center bg-bg px-6 pb-safe">
+      <div className="mx-auto w-full max-w-sm py-8">
+        <div className="mb-7 grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1">
+          <img src="/icons/icon.svg" alt="" width={56} height={56} className="row-span-2 rounded-xl" />
+          <h1 className="text-2xl font-bold tracking-tight">HomeMusic</h1>
           <p className="text-sm text-muted">{SUBTITLE[mode]}</p>
         </div>
         <form onSubmit={submit} className="space-y-4">
@@ -243,7 +243,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: MeOut) => void }) {
           {mode === 'login'
             ? emailSignup
               ? 'Аккаунт создаётся по почте или по приглашению администратора. Те же имя и пароль подходят для плеера.'
-              : 'Аккаунт создаётся по приглашению: код даёт администратор. Те же имя и пароль подходят для плеера.'
+              : 'Код приглашения выдаёт администратор. С этим же аккаунтом можно войти в плеер.'
             : awaitingLetter
               ? 'Пришлём на почту код из 6 цифр: он подтвердит, что адрес ваш.'
               : 'Имя — латиницей или по-русски, без пробелов; пароль — не короче 6 символов.'}

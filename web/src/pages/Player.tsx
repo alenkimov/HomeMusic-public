@@ -29,7 +29,7 @@ import { useLasting } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { lyricsAsked, queueAsked } from '../lib/playerQueue';
-import { useSeek } from '../lib/seek';
+import { useSeek, useScrubAt } from '../lib/seek';
 import { SeekLine } from '../components/SeekLine';
 import { listenTopPull } from '../lib/topPull';
 import { cycleRepeat, cycleShuffle, downloadRef, hasNext, hasPrev, next, prev, toggle, useListen } from '../lib/listen';
@@ -41,12 +41,12 @@ import type { ListenOut } from '../api/types';
 import { openShare } from '../lib/shareTrack';
 import { addRec, hideRec } from '../lib/smartShuffle';
 
-const WIDE = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 1024px)') : null;
+const WIDE = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 1024px), (min-width: 800px) and (hover: hover) and (pointer: fine)') : null;
 const watchWide = (cb: () => void) => {
   WIDE?.addEventListener('change', cb);
   return () => WIDE?.removeEventListener('change', cb);
 };
-/** A window wide enough for two columns (Tailwind's `lg`). */
+/** A window wide enough for two columns. */
 const useWide = () => useSyncExternalStore(watchWide, () => !!WIDE?.matches, () => false);
 
 export function MobilePlayerSheet() {
@@ -112,8 +112,6 @@ export function PlayerPage() {
   const local = useListen((s) => s.local);
   const error = useListen((s) => s.error);
   const desktop = useDesktop();
-  const position = useListen((s) => desktop ? 0 : s.position);
-  const duration = useListen((s) => s.duration);
   const shuffle = useListen((s) => s.shuffle);
   const smart = useListen((s) => s.smart);
   const repeat = useListen((s) => s.repeat);
@@ -126,7 +124,6 @@ export function PlayerPage() {
   const dl = useListen((s) => (s.track ? s.downloads.get(s.track.ref) : undefined));
   const canNext = useListen((s) => hasNext(s) || (s.repeat === 'all' && !s.context.startsWith('wave:')));
   const canPrev = useListen(hasPrev);
-  const { shownPos, aim, range } = useSeek(position, duration);
   const [busy, setBusy] = useState(false);
   // asked for by the bar's lyrics button: open with the text, whatever was chosen last; else as it was left
   const [lyricsWanted] = useState(lyricsAsked);
@@ -142,7 +139,7 @@ export function PlayerPage() {
   const { tags: trackTags } = useTrackTags(libraryId);
   const lyrics = lyricsOn;
   const wide = useWide();
-  const volume = useListen((s) => s.volume);
+  const volume = useListen((s) => desktop ? 0 : s.volume);
   const [queueOpen, setQueueOpen] = useState(() => queueAsked() && !lyricsWanted);
   // «Во весь экран» (a wide screen): the page takes the whole screen and keeps it awake. What is so is read from the
   // browser: the whole screen is also left by Esc
@@ -242,7 +239,7 @@ export function PlayerPage() {
         {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />}
       </div>
 
-      <div className={cx(side && 'lg:grid lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] lg:items-start lg:gap-x-8 lg:px-4')}>
+      <div className={cx(side && 'hm-player-columns grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')}>
         {side ? (
           <div className="sticky top-2 order-2 h-[calc(100dvh-5.5rem)] min-w-0">
             {side === 'queue' ? (
@@ -260,12 +257,12 @@ export function PlayerPage() {
         ) : (
           lyrics && <div data-pull-ignore className="h-[58dvh] min-h-72 px-3 pt-2">{text}</div>
         )}
-        <div className="min-w-0">
+        <div className="hm-now min-w-0">
       <div className={cx('px-6 pt-2', lyrics && !wide && 'hidden')}>
         {/* the line of the text aimed at while seeking lies over the foot of the cover */}
         <div onContextMenu={trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
           <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
-          <SeekLine aim={aim} refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} time over className="absolute inset-x-0 bottom-0" />
+          {!desktop && <MobileSeekPreview refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />}
         </div>
       </div>
 
@@ -290,14 +287,7 @@ export function PlayerPage() {
       </div>
 
       {!desktop && <>
-      <div className="relative px-6 pt-4">
-        <input {...range} className="hm-range w-full" disabled={!duration || phase === 'resolving' || phase === 'error'} />
-        <div className="flex justify-between pt-1 text-xs tabular-nums text-muted">
-          <span>{fmtDuration(shownPos) || '0:00'}</span>
-          <span>{fmtDuration(duration) || '–:––'}</span>
-        </div>
-      </div>
-
+      <MobileTimeline />
       <div className="flex items-center justify-between px-4 pt-3">
         <IconButton
           icon={smart ? 'shuffleSmart' : 'shuffle'}
@@ -374,6 +364,27 @@ export function PlayerPage() {
       <Sheet open={queueOpen && !wide} onClose={() => setQueueOpen(false)} title="Очередь" footer={<QueueModes onWave={onWave} />}>
         <QueueList queue={queue} index={index} onWave={onWave} shuffle={shuffle} />
       </Sheet>
+    </div>
+  );
+}
+
+function MobileSeekPreview({ refId, songId }: { refId: string; songId?: string | null }) {
+  const aim = useScrubAt();
+  return <SeekLine aim={aim} refId={refId} songId={songId} time over className="absolute inset-x-0 bottom-0" />;
+}
+
+function MobileTimeline() {
+  const position = useListen((s) => s.position);
+  const duration = useListen((s) => s.duration);
+  const phase = useListen((s) => s.phase);
+  const { shownPos, range } = useSeek(position, duration);
+  return (
+    <div className="relative px-6 pt-4">
+      <input {...range} className="hm-range w-full" disabled={!duration || phase === 'resolving' || phase === 'error'} />
+      <div className="flex justify-between pt-1 text-xs tabular-nums text-muted">
+        <span>{fmtDuration(shownPos) || '0:00'}</span>
+        <span>{fmtDuration(duration) || '–:––'}</span>
+      </div>
     </div>
   );
 }

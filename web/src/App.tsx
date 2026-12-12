@@ -526,7 +526,7 @@ export function App() {
       {mobilePlayer && <MobilePlayerSheet />}
       <PlaybackTransferOffer />
       <AndroidUpdateSheet />
-      <Overlays />
+      <Overlays playerVisible={desktop || (!mobilePlayer && !mobileSearch)} />
     </SessionContext.Provider>
   );
 }

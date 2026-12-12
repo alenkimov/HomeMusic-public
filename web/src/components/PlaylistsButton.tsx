@@ -33,7 +33,7 @@ export function SaveButton({ songId, refId, listKey, title, data, size = 20, cla
     if (kept) return setOpen(true);
     setBusy(true);
     try {
-      await toggleLike(target, false, () => setOpen(true));
+      await toggleLike(target, false, false);
     } finally {
       setBusy(false);
     }

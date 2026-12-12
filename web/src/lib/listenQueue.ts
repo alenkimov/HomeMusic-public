@@ -125,10 +125,20 @@ export function endSmart() {
   if (getListenState().smart) setState({ smart: false });
 }
 
-export const hasNext = (s: ListenState) => s.queue.slice(s.index + 1).some((t) => !t.unavailable) ||
-  s.manualQueue.some((entry) => !rt.failedManualEntries.has(entry.key) && manualPlayable(entry, s.context));
+// These selectors run on playback ticks. Avoid copying both halves of a long queue.
+export function hasNext(s: ListenState) {
+  for (let i = Math.max(0, s.index + 1); i < s.queue.length; i++) {
+    if (!s.queue[i].unavailable) return true;
+  }
+  return s.manualQueue.some((entry) => !rt.failedManualEntries.has(entry.key) && manualPlayable(entry, s.context));
+}
 
-export const hasPrev = (s: ListenState) => s.queue.slice(0, s.index).some((t) => !t.unavailable);
+export function hasPrev(s: ListenState) {
+  for (let i = Math.min(s.index, s.queue.length) - 1; i >= 0; i--) {
+    if (!s.queue[i].unavailable) return true;
+  }
+  return false;
+}
 
 /** Recommendations into the queue, each right after the own song it names (not behind the player). */
 export function insertAfterOwn(items: ReadonlyArray<{ after: string; track: ListenTrack }>) {

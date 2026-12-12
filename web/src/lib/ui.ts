@@ -68,7 +68,7 @@ export function toast(text: string, kind: Toast['kind'] = 'info', link?: Toast['
   }
   toastStore.set([t]);
   window.clearTimeout(toastTimers.get(t.id));
-  toastTimers.set(t.id, window.setTimeout(() => dismissToast(t.id), kind === 'error' ? 6000 : 3500));
+  toastTimers.set(t.id, window.setTimeout(() => dismissToast(t.id), kind === 'error' || link ? 6000 : kind === 'success' ? 2000 : 3500));
   return t.id;
 }
 
@@ -79,6 +79,14 @@ export function dismissToast(id: number) {
 }
 
 export const toastError = (e: unknown) => { if (!isAbort(e)) toast(errorMessage(e), 'error'); };
+
+export function inlineNotice(t?: Toast) {
+  return t && !t.link && !t.services && t.kind === 'success' && t.text.length <= 56 ? t.text : undefined;
+}
+
+export function useInlineNotice() {
+  return useSyncExternalStore((cb) => toastStore.subscribe(cb), () => inlineNotice(toastStore.get()[0]));
+}
 
 export function useToasts() {
   return useSyncExternalStore((cb) => toastStore.subscribe(cb), () => toastStore.get(), () => toastStore.get());

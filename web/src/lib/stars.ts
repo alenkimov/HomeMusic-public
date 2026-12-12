@@ -7,7 +7,7 @@ import { hubEvents } from './events';
 import { readLast, writeLast } from './lastStore';
 import { markQueued } from './listen';
 import { newEventId, playEvent, routeContext } from './plays';
-import { toast, toastError, type Toast } from './ui';
+import { toast, toastError } from './ui';
 import { keep as keepChange, onDropped, onSettled, waiting, waits, type Change } from './outbox';
 
 export interface LikeTarget {
@@ -27,8 +27,7 @@ let linkedAliases = new Map<string, string[]>();
 const local = new Map<string, Decision>();
 let likedCount: number | undefined;
 export function useLikedCount() {
-  useSyncExternalStore(subscribe, () => version);
-  return likedCount;
+  return useSyncExternalStore(subscribe, () => likedCount);
 }
 
 const albumTargets = new Map<string, LikeTarget>();
@@ -177,14 +176,12 @@ export function isLiked(t: LikeTarget): boolean {
  * not show what it would have to take back a moment later (a «Подписаться» on an artist followed long ago). */
 export function useLikesKnown(): boolean {
   useEffect(() => { void refreshStars(); }, []);
-  useSyncExternalStore(subscribe, () => version);
-  return loadedAt > 0 || hydrated;
+  return useSyncExternalStore(subscribe, () => loadedAt > 0 || hydrated);
 }
 
 export function useLiked(t: LikeTarget): boolean {
   useEffect(() => { void refreshStars(); }, []);
-  useSyncExternalStore(subscribe, () => version);
-  return isLiked(t);
+  return useSyncExternalStore(subscribe, () => isLiked(t));
 }
 
 function apiTarget(t: LikeTarget): FavoriteTarget {
@@ -264,9 +261,9 @@ export async function setLikes(list: readonly LikeTarget[], liked: boolean): Pro
   return done;
 }
 
-/** Track ♥ of a catalog track also downloads it (a browser); album/artist ♥ only records the typed favorite.
- * `change`: the line that says a track is in «Любимое» now offers «Изменить» — it opens the playlists. */
-export async function toggleLike(t: LikeTarget, quiet = false, change?: () => void): Promise<void> {
+/** Track ♥ of a catalog track also downloads it (a browser); album ♥ downloads the release after confirmation without starring its tracks.
+ * Downloads run independently once the server accepts the decision. */
+export async function toggleLike(t: LikeTarget, quiet = false, notifyDownload = true): Promise<void> {
   const keys = aliases(t);
   const key = keys[0];
   if (!key || keys.some((a) => busy.has(a))) return;
@@ -302,20 +299,22 @@ export async function toggleLike(t: LikeTarget, quiet = false, change?: () => vo
       playEvent(liked ? 'like' : 'unlike', target, { event_id: operation.eventId, ts: operation.ts, context });
     }
     retries.delete(key);
-    if (!liked && t.ref) pendingRefs.delete(t.ref);
+    const trackRef = typeOf(t) === 'track' ? t.ref ?? undefined : undefined;
+    if (!liked && trackRef) pendingRefs.delete(trackRef);
     if (liked) downloadAlbum(target);
-    invalidateFavorite({ ref: t.ref ?? undefined, star: liked });
-    // ♥ on a track the library has not got: it is downloaded too — what is in «Любимое» is one's own file, with its
-    // lyrics, tags and the rest. An ordinary download, not tied to the ♥: if no file is found the ♥ stays.
-    const fetching = typed && liked && typeOf(t) === 'track' && !!t.ref && !t.ref.startsWith('nd:') && !apiTarget(t).nd_song_id
-      ? await api.download({ track_refs: [t.ref] }).then((r) => r.queued > 0 || r.expanding, () => false)
-      : false;
-    if (generation !== epoch) return;
-    if (fetching && t.ref) markQueued(t.ref);
-    const link: Toast['link'] = liked && change && typeOf(t) === 'track' ? { label: 'Изменить', run: change } : fetching ? { label: 'Загрузки', to: '/downloads' } : undefined;
-    // an artist is followed, not put into «Любимое»
+    invalidateFavorite({ ref: trackRef, star: liked });
+    if (typed && liked && trackRef && !trackRef.startsWith('nd:') && !target.nd_song_id) {
+      void api.download({ track_refs: [trackRef] }).then((result) => {
+        if (generation !== epoch || !(result.queued > 0 || result.expanding)) return;
+        markQueued(trackRef);
+        if (!quiet && notifyDownload && isLiked(t)) {
+          toast('Добавлено в «Любимое» — сохраняю в библиотеку', 'success', { label: 'Загрузки', to: '/downloads' });
+        }
+      }, () => {
+        if (generation === epoch && !quiet && isLiked(t)) toast('Трек в «Любимом», но скачать его не удалось', 'error');
+      });
+    }
     if (!quiet && typeOf(t) === 'artist') toast(liked ? 'Вы подписаны. Новые релизы появятся в «Релизах»' : 'Вы отписались', liked ? 'success' : 'info');
-    else if (!quiet && fetching && !change) toast(liked ? (fetching ? 'Добавлено в «Любимое» — сохраняю в библиотеку' : 'Добавлено в «Любимое»') : 'Убрано из «Любимого»', 'success', link);
   } catch (e) {
     if (generation !== epoch) return;
     // no Hub now: the ♥ stays and waits on the device (`lib/outbox.ts`) — the same decision, its id and time
@@ -364,7 +363,7 @@ onSettled((c: Change, result: unknown) => {
     const target = targets[k];
     if (c.liked && target) downloadAlbum(target);
     if (target && (target.target_type ?? 'track') === 'track' && ids[k]) playEvent(c.liked ? 'like' : 'unlike', target, { event_id: ids[k], ts: c.body.ts, context: c.body.context });
-    if (!c.liked && target?.ref) pendingRefs.delete(target.ref);
+    if (!c.liked && target?.ref && (target.target_type ?? 'track') === 'track') pendingRefs.delete(target.ref);
   });
   // a catalog track liked offline is downloaded now, as a ♥ given online would have been
   const refs = c.liked ? targets.filter((x) => (x.target_type ?? 'track') === 'track' && x.ref && !x.ref.startsWith('nd:') && !x.nd_song_id).map((x) => x.ref as string) : [];

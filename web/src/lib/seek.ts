@@ -70,6 +70,7 @@ export function useSeek(position: number, duration: number): Seek {
       style: { '--p': `${pct}%` } as CSSProperties,
       onChange: (e) => setScrub(Number(e.target.value)),
       onPointerUp: commit,
+      onPointerCancel: () => { setScrub(null); setHover(null); },
       onKeyUp: commit,
       onBlur: commit,
       onPointerMove: over,
