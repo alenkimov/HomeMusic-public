@@ -171,7 +171,7 @@ export const rt = {
   pendingSeek: 0,
   pendingPosition: null as (() => number) | null,
   seekRevision: 0,
-  resolving: null as { controller: AbortController; pending: boolean; retryMedia: boolean } | null,
+  resolving: null as { controller: AbortController; pending: boolean; retryMedia: boolean; autoplay: boolean } | null,
   pendingPlayback: null as { deck: HTMLAudioElement; controller: AbortController; claim?: ManualClaim; queue: readonly ListenTrack[]; index: number } | null,
   smartHooks: null as SmartHooks | null,
   artistShuffleExpand: null as ((artistRef: string, listId: string) => void) | null,
@@ -184,12 +184,31 @@ export const rt = {
   sessionAccount: null as number | null,
   activeManual: undefined as ManualClaim | undefined,
   failedManualEntries: new Set<string>(),
+  skippedManualKeys: new Set<string>(),
   manualOpening: false,
+  manualOpeningKey: null as string | null,
   manualTransition: 0,
   queueConfirmations: new Map<number, string>(),
   cause: null as string | null,
   startedAt: 0,
   srcSetAt: 0,
+  transition: null as {
+    id: number;
+    ref: string;
+    cause: string;
+    requestedAt: number;
+    uiRespondedAt: number | null;
+    audioStartedAt: number | null;
+    mode: 'direct' | 'standby' | 'local' | 'manual';
+  } | null,
+  transitionSeq: 0,
+  lastTransitionMetrics: null as {
+    ref: string;
+    cause: string;
+    mode: 'direct' | 'standby' | 'local' | 'manual';
+    uiMs: number;
+    audioMs: number | null;
+  } | null,
   savedQueueOf: null as { queue: readonly ListenTrack[]; unshuffled: readonly ListenTrack[] | null; skip: number | null } | null,
   savedQueueId: '',
   lastSaved: 0,
@@ -249,6 +268,8 @@ export function subscribeListening(fn: () => void) {
 export const listenBusy = () => !!state.pending || (!!state.track && (state.phase === 'playing' || state.phase === 'resolving' || state.phase === 'loading'));
 
 export const getListenState = (): ListenState => state;
+
+export const getLastTransitionMetrics = () => rt.lastTransitionMetrics;
 
 /** A slice of the listening state; `select` must return a primitive or a stored object (not a new one). */
 export function useListen<T>(select: (s: ListenState) => T): T {

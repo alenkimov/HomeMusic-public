@@ -83,6 +83,12 @@ export function prefetchNext() {
     prefetching.get(ref)?.ctl.abort();
     const ctl = new AbortController();
     prefetching.set(ref, { how, ctl });
-    api.listen(ref, ctl.signal, how).then((info) => rememberSaid(ref, info), (e) => console.debug('prefetch listen failed', e));
+    api.listen(ref, ctl.signal, how).then(
+      (info) => rememberSaid(ref, info),
+      (e) => {
+        if (prefetching.get(ref)?.ctl === ctl && !ctl.signal.aborted) prefetching.delete(ref);
+        console.debug('prefetch listen failed', e);
+      },
+    );
   }
 }

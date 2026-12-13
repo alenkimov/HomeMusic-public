@@ -85,7 +85,11 @@ export function pauseAudio(a: HTMLAudioElement) {
   setState({ phase: 'paused' });
   setMediaPlaybackState('paused');
   updateMediaPosition(a.duration || getListenState().duration, a.currentTime, a.playbackRate);
-  if (a.paused) return hardPause(a);
+  // If audio has not actually buffered playable frames yet (resolving/loading), pause immediately
+  // without a silent 180ms fade window where `a.paused` stays false.
+  if (a.paused || (typeof a.readyState === 'number' && a.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)) {
+    return hardPause(a);
+  }
   fadeInOnPlaying = false;
   fade(0, FADE_OUT_MS, () => hardPause(a));
 }

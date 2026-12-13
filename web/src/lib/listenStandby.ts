@@ -57,8 +57,10 @@ export function startStandby(
   let started = false;
 
   function promote(playing: boolean) {
-    if (signal.aborted || a.seeking) return;
+    if (signal.aborted || a.seeking || rt.pendingPlayback?.controller.signal !== signal) return;
     const cur = getListenState();
+    // Never promote a standby track if the listener paused playback during the transition.
+    if (cur.phase === 'paused') return cancelPendingPlayback();
     if (options.claim) {
       [queue, index] = insertManualTrack(track);
     } else if (sameQueue && queue !== cur.queue) {
@@ -147,5 +149,15 @@ export function startStandby(
   a.muted = true;
   a.src = source.url;
   rt.srcSetAt = performance.now();
+  if (rt.transition && rt.transition.ref === track.ref && rt.transition.uiRespondedAt === null) {
+    rt.transition.uiRespondedAt = performance.now();
+    rt.lastTransitionMetrics = {
+      ref: track.ref,
+      cause: rt.transition.cause,
+      mode: rt.transition.mode,
+      uiMs: +(rt.transition.uiRespondedAt - rt.transition.requestedAt).toFixed(2),
+      audioMs: null,
+    };
+  }
   requestPlay();
 }

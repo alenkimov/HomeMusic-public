@@ -15,6 +15,7 @@ import { Cover } from './ui';
 
 export function MiniPlayer() {
   const track = useListen((s) => s.track);
+  const pending = useListen((s) => s.pending);
   const manualCount = useListen((s) => s.manualQueue.length);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
@@ -70,11 +71,18 @@ export function MiniPlayer() {
           <PlayLine phase={phase} info={info} error={error} className="block truncate text-[13px] leading-tight" />
         ) : (
           <NoticeLine place="mini" className="text-[13px] leading-tight">
-            <div className="flex items-center gap-1.5 text-muted">
-              {shownWaiting && <PlayLine phase={phase} info={info} local={local} className="shrink-0" />}
-              <PlayingMarks track={track} onWave={onWave} />
-              <span className="truncate"><PlayingArtists track={track} link={false} /></span>
-            </div>
+            {pending ? (
+              <span className="block truncate text-accent" role="status" title={`Загрузка: «${pending.track.title}»`}>
+                <span className="hm-spin mr-1.5 inline-block h-2.5 w-2.5 rounded-full border-[1.5px] border-accent/30 border-t-accent align-[-0.1em]" />
+                Загрузка: «{pending.track.title}»…
+              </span>
+            ) : (
+              <div className="flex items-center gap-1.5 text-muted">
+                {shownWaiting && <PlayLine phase={phase} info={info} local={local} className="shrink-0" />}
+                <PlayingMarks track={track} onWave={onWave} />
+                <span className="truncate"><PlayingArtists track={track} link={false} /></span>
+              </div>
+            )}
           </NoticeLine>
         )}
       </div>
@@ -121,7 +129,13 @@ export function MiniPlayer() {
               <Icon name="play" size={24} filled />
             )}
           </button>
-          <button type="button" className="grid size-11 shrink-0 place-items-center disabled:opacity-40" aria-label="Следующий трек" disabled={!canNext} onClick={() => next()}>
+          <button
+            type="button"
+            className={`grid size-11 shrink-0 place-items-center disabled:opacity-40 ${pending?.dir === 'next' ? 'text-accent' : ''}`}
+            aria-label="Следующий трек"
+            disabled={!canNext}
+            onClick={() => next()}
+          >
             <Icon name="next" size={21} filled />
           </button>
         </div>

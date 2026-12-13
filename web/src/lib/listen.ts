@@ -78,6 +78,7 @@ import { toast } from './ui';
 export { downloadRef, markQueued } from './listenDownloads';
 
 export {
+  getLastTransitionMetrics,
   getListenState,
   idOf,
   listStamp,
@@ -218,6 +219,9 @@ function makeAudio(): HTMLAudioElement {
     suspendClock();
     const s = getListenState();
     if (!a.ended && (s.phase === 'playing' || s.phase === 'loading')) {
+      cancelManualOpening();
+      cancelPendingPlayback();
+      if (rt.resolving) rt.resolving.autoplay = false;
       setState({ phase: 'paused' });
       setMediaPlaybackState('paused');
       syncMediaPos();
@@ -250,6 +254,17 @@ function nowPlaying() {
   }
   if (consumeFadeInOnPlaying()) fade(1, FADE_IN_MS);
   if (rt.resolving) rt.resolving.retryMedia = false;
+  if (rt.transition && s.track && rt.transition.ref === s.track.ref && rt.transition.audioStartedAt === null) {
+    const now = performance.now();
+    rt.transition.audioStartedAt = now;
+    rt.lastTransitionMetrics = {
+      ref: rt.transition.ref,
+      cause: rt.transition.cause,
+      mode: rt.transition.mode,
+      uiMs: rt.transition.uiRespondedAt !== null ? +(rt.transition.uiRespondedAt - rt.transition.requestedAt).toFixed(2) : 0,
+      audioMs: +(now - rt.transition.requestedAt).toFixed(2),
+    };
+  }
   setState({ phase: 'playing', error: null });
   setMediaPlaybackState('playing');
   if (rt.audio) {
@@ -324,7 +339,8 @@ function playbackFailed(message: string) {
 /** A request can change while the old track plays. Only the current request may switch the audio or the queue. */
 function start(queue: readonly ListenTrack[], index: number, options: StartOptions = {}) {
   const track = queue[index];
-  noteReplaced(track, rt.cause ?? 'unknown');
+  const cause = rt.cause ?? 'unknown';
+  noteReplaced(track, cause);
   rt.cause = null;
   cancelManualOpening();
   cancelPendingPlayback();
@@ -335,7 +351,20 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
   // came out «ended» a moment after it began — the next track then took its place. There a track starts at once.
   const canKeepPlaying = !IOS && !source.localFile && rt.audio && !rt.audio.paused && !rt.audio.ended &&
     (s.phase === 'playing' || (s.phase === 'loading' && getPlayed()?.started));
-  if (options.immediate || options.autoplay === false || !canKeepPlaying) {
+  const useStandby = !(options.immediate || options.autoplay === false || !canKeepPlaying);
+  const keepManualTiming = Boolean(options.claim && rt.transition?.mode === 'manual' && rt.transition.ref === track.ref);
+  if (!keepManualTiming) {
+    rt.transition = {
+      id: ++rt.transitionSeq,
+      ref: track.ref,
+      cause,
+      requestedAt: performance.now(),
+      uiRespondedAt: null,
+      audioStartedAt: null,
+      mode: useStandby ? 'standby' : source.localFile ? 'local' : 'direct',
+    };
+  }
+  if (!useStandby) {
     startNow(queue, index, options, source);
     return;
   }
@@ -362,6 +391,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     rt.failedManualEntries.clear();
     list.startSmart?.();
   }
+  rt.skippedManualKeys.clear();
   if (prepared && rt.audio) {
     const previous = rt.audio;
     hardPause(previous);
@@ -379,7 +409,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   });
   rt.resolving?.controller.abort();
   const ctl = new AbortController();
-  const resolution = { controller: ctl, pending: true, retryMedia: false };
+  const resolution = { controller: ctl, pending: true, retryMedia: false, autoplay };
   rt.resolving = resolution;
   resetRefreshed();
   autoAdvanceOnFailure = auto;
@@ -395,14 +425,24 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     duration: prepared && Number.isFinite(prepared.duration) ? prepared.duration : track.duration_s || 0,
     ...(claim ? { manualQueue: curManual.filter((entry) => entry.key !== claim.key) } : {}),
   });
+  if (rt.transition && rt.transition.ref === track.ref && rt.transition.uiRespondedAt === null) {
+    rt.transition.uiRespondedAt = performance.now();
+    rt.lastTransitionMetrics = {
+      ref: track.ref,
+      cause: rt.transition.cause,
+      mode: rt.transition.mode,
+      uiMs: +(rt.transition.uiRespondedAt - rt.transition.requestedAt).toFixed(2),
+      audioMs: null,
+    };
+  }
   const { reserve, ref, url, info: deviceInfo, localFile } = source;
   rt.activeLocal = localFile;
   pinAudioBlob(localFile?.blobId ?? null);
   a.muted = false;
-  const applySrc = (src: string) => {
+  const applySrc = (src: string, shouldPlay: boolean) => {
     a.src = src;
     rt.srcSetAt = performance.now();
-    if (autoplay) playAudio(a); else a.load();
+    if (shouldPlay) playAudio(a); else a.load();
   };
   if (!prepared && localFile && !localFile.url) {
     const opening = resolution;
@@ -413,15 +453,16 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
       .catch((e: unknown) => { console.warn('offline: failed to open local audio', e); return null; })
       .then((local) => {
         if (rt.resolving !== opening) return;
+        const shouldPlay = opening.autoplay && getListenState().phase !== 'paused';
         if (!local) {
           rt.activeLocal = null;
           pinAudioBlob(null);
           setState({ local: false });
           if (!hubReachable()) return playbackFailed('Файл недоступен на устройстве');
         }
-        applySrc(local ?? source.network);
+        applySrc(local ?? source.network, shouldPlay);
       });
-  } else if (!prepared) applySrc(url);
+  } else if (!prepared) applySrc(url, autoplay);
   const st = getListenState();
   updateMediaSession(track, {
     resume,
@@ -597,11 +638,21 @@ export function next(why = 'next'): boolean {
 }
 
 function manualCandidate(entry: ManualQueueEntry) {
-  return !rt.failedManualEntries.has(entry.key) && manualPlayable(entry, getListenState().context);
+  return !rt.failedManualEntries.has(entry.key)
+    && !rt.skippedManualKeys.has(entry.key)
+    && manualPlayable(entry, getListenState().context);
 }
 
 function advance(auto: boolean, wrap = true): boolean {
-  if (rt.manualOpening || (auto && rt.pendingPlayback)) return true;
+  if (auto && (rt.manualOpening || rt.pendingPlayback)) return true;
+  if (!auto) {
+    const inFlightManualKey = rt.manualOpeningKey ?? rt.pendingPlayback?.claim?.key ?? null;
+    if (inFlightManualKey) {
+      rt.skippedManualKeys.add(inFlightManualKey);
+      cancelManualOpening();
+      cancelPendingPlayback();
+    }
+  }
   const entries = getListenState().manualQueue.filter(manualCandidate);
   if (entries.length && rt.sessionAccount !== null) {
     void openManualQueue(entries, auto, () => {
@@ -658,11 +709,13 @@ export function restartsFirst() {
 /** ⏮: back to the start of the track, or (near its start) the previous track. */
 export function prev() {
   because(rt.cause ?? 'prev');
+  rt.skippedManualKeys.clear();
   const s = getListenState();
   const from = stepFrom();
   const target = ahead(from, -1);
   if (from > 0 && target >= 0 && !restartsFirst()) start(s.queue, target, { dir: 'prev' });
   else if (s.track) {
+    cancelManualOpening();
     cancelPendingPlayback();
     seek(0);
     if (s.phase === 'ended' || s.phase === 'paused') resume();
@@ -715,6 +768,7 @@ function resume() {
 export function pause() {
   cancelManualOpening();
   cancelPendingPlayback();
+  if (rt.resolving) rt.resolving.autoplay = false;
   const a = rt.audio;
   const s = getListenState();
   if (!a || !s.track || s.phase === 'error' || s.phase === 'ended') return;
@@ -790,7 +844,6 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;
   lockTab();
-hubEvents.on('recording', ({ ref, unavailable }) => markTrackAvailability(ref, unavailable));
   const s = getListenState();
   if (s.track) {
     setPlayed({

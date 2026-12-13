@@ -29,7 +29,12 @@ const QUEUE_MIGRATION_KEY = 'hm-manual-queue-migration:';
 
 export function cancelManualOpening() {
   rt.manualTransition++;
+  const wasOpening = rt.manualOpening || rt.manualOpeningKey !== null;
   rt.manualOpening = false;
+  rt.manualOpeningKey = null;
+  if (wasOpening && !rt.pendingPlayback && getListenState().pending) {
+    setState({ pending: null });
+  }
 }
 
 export function releaseUnplayedClaim(claim?: ManualClaim) {
@@ -183,10 +188,35 @@ export async function openManualQueue(entries: readonly ManualQueueEntry[], auto
   if (rt.manualOpening || rt.sessionAccount === null) return;
   const epoch = ++rt.manualTransition;
   rt.manualOpening = true;
+  let started = false;
   try {
     const s = getListenState();
     for (const entry of entries) {
       if (!manualPlayable(entry, s.context)) continue;
+      rt.manualOpeningKey = entry.key;
+      // Show immediate UI feedback before claiming over the network so slow links still respond at 0ms.
+      const requestedAt = performance.now();
+      const transitionId = ++rt.transitionSeq;
+      rt.transition = {
+        id: transitionId,
+        ref: entry.track.ref,
+        cause: rt.cause ?? (auto ? 'auto-manual' : 'next'),
+        requestedAt,
+        uiRespondedAt: null,
+        audioStartedAt: null,
+        mode: 'manual',
+      };
+      setState({ pending: { track: entry.track, context: 'queue', dir: 'next' } });
+      if (rt.transition?.id === transitionId) {
+        rt.transition.uiRespondedAt = performance.now();
+        rt.lastTransitionMetrics = {
+          ref: entry.track.ref,
+          cause: rt.transition.cause,
+          mode: 'manual',
+          uiMs: +(rt.transition.uiRespondedAt - requestedAt).toFixed(2),
+          audioMs: null,
+        };
+      }
       const claim: ManualClaim = { key: entry.key, started: false };
       if (entry.id != null && hubReachable()) {
         const id = entry.id;
@@ -212,15 +242,20 @@ export async function openManualQueue(entries: readonly ManualQueueEntry[], auto
         rt.listPage = '/player';
         rt.listLaunch = newLaunch('queue');
       }
-      rt.start(queue, at, { auto, claim });
+      started = true;
+      rt.manualOpening = false;
+      rt.manualOpeningKey = null;
+      rt.start(queue, at, { auto, claim, dir: 'next' });
       return;
     }
     if (!fallback) toast('Очередь обновилась', 'info');
   } catch (e) {
     if (epoch === rt.manualTransition && !fallback) toast(errorMessage(e), 'error');
   } finally {
-    if (epoch === rt.manualTransition) {
+    if (!started && epoch === rt.manualTransition) {
       rt.manualOpening = false;
+      rt.manualOpeningKey = null;
+      if (!rt.pendingPlayback && getListenState().pending) setState({ pending: null });
       void refreshManualQueue();
       fallback?.();
     }
@@ -235,6 +270,7 @@ export function playManualQueueAt(key: string) {
     cancelManualOpening();
     rt.cancelPendingPlayback();
     rt.failedManualEntries.delete(key);
+    rt.skippedManualKeys.clear();
     because('manual-queue-tap');
     void openManualQueue([entry], false);
   }
