@@ -21,7 +21,8 @@ import { attempt } from '../lib/ui';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { queryClient } from '../lib/queryClient';
-import { playlistListId } from '../lib/playbackModes';
+import { useLikedCount } from '../lib/stars';
+import { likedListId, playlistListId } from '../lib/playbackModes';
 
 const changes = new EventTarget();
 function subscribe(fn: () => void) {
@@ -63,6 +64,46 @@ function albumAddress(path: string) {
 }
 
 type Row = MarkTarget & { playlist?: PlaylistOut; pinned?: boolean };
+
+function RowDetails({ row }: { row: Row }) {
+  const fixed = row.path === '/liked';
+  const p = row.playlist;
+  const count = p && p.song_count + (p.pending_count ?? 0);
+  return <span className="flex items-center gap-1 text-xs text-muted">
+    {fixed ? <span role="img" aria-label="Всегда закреплено" title="Всегда закреплено" className="shrink-0 text-muted">
+      <Icon name="pin" size={13} filled />
+    </span> : row.pinned && <Icon name="pin" size={13} filled className="shrink-0 text-accent" />}
+    {row.kind === 'playlist' && <DownloadedPlaylist path={row.path} count={count} />}
+    {fixed ? <LikedCount /> : <span className="truncate">{count != null ? tracksWord(count) : row.artist}</span>}
+  </span>;
+}
+
+function LikedCount() {
+  const count = useLikedCount();
+  return count == null ? null : <span className="truncate">{tracksWord(count)}</span>;
+}
+
+const likedRow: Row = { kind: 'playlist', path: '/liked', title: 'Любимое' };
+
+// Outside the sortable list so the fixed row never enters pin limits or drag offsets.
+function LikedPlaylist({ compact, active }: { compact?: boolean; active: boolean }) {
+  return <div {...mediaMenuProps(likedRow)} className={cx('group relative flex select-none items-center rounded-lg text-sm hover:bg-fg/5',
+    compact ? 'h-[52px]' : 'h-[60px]', active && 'bg-fg/5')}>
+    <Link draggable={false} to="/liked" aria-current={active ? 'page' : undefined}
+      className="flex min-w-0 flex-1 cursor-default items-center gap-3 self-stretch px-3">
+      <span data-menu-cover className={cx('grid shrink-0 place-items-center rounded-md bg-accent/15 text-accent', compact ? 'size-9' : 'size-11')}>
+        <Icon name="heart" size={compact ? 18 : 22} filled />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span data-menu-title className={cx('block truncate font-medium', active && 'text-accent')}>Любимое</span>
+        <RowDetails row={likedRow} />
+      </span>
+    </Link>
+    {compact && <PlayOver name="Любимое" context="liked" listId={likedListId()} page="/liked"
+      load={async () => (await queryClient.ensureQueryData({ queryKey: qk.library.liked(), queryFn: ({ signal }) => api.ndLiked(signal), revalidateIfStale: true })).songs} />}
+  </div>;
+}
+
 export function LibraryList({ kind, lists, compact, pinnedOnly }: {
   kind: Row['kind']; lists?: PlaylistOut[]; compact?: boolean; pinnedOnly?: boolean;
 }) {
@@ -119,15 +160,15 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
   const albumSection = kind === 'album' && pinnedOnly;
   if (albumSection && !pins.length) return null;
   const from = drag ? pins.indexOf(drag.path) : -1;
-  if (!rows.size && !compact && !pinnedOnly && lists && kind === 'playlist')
-    return <p className="p-4 text-sm text-muted">Здесь появятся созданные и любимые плейлисты.</p>;
   return <div>
+    {kind === 'playlist' && <LikedPlaylist compact={compact} active={path === '/liked'} />}
+    {!rows.size && !compact && !pinnedOnly && lists && kind === 'playlist' &&
+      <p className="p-4 text-sm text-muted">Здесь появятся созданные и любимые плейлисты.</p>}
     {albumSection && <h2 className="hm-section-name mb-3">Закреплённые альбомы</h2>}
     <div {...handlers}>
     {[...pins.map((p) => rows.get(p)!), ...rest].map((row, i) => {
       const p = row.playlist;
       const active = path === row.path;
-      const detail = p ? tracksWord(p.song_count + (p.pending_count ?? 0)) : row.artist;
       const offset = !drag || from < 0 ? 0 : i === from ? drag.dy :
         i > from && i <= drag.to ? -height : i < from && i >= drag.to ? height : 0;
       const movable = row.pinned && pins.length > 1;
@@ -137,11 +178,7 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
         </span>
         <span className="min-w-0 flex-1">
           <span data-menu-title className={cx('block truncate font-medium', active && 'text-accent')}>{row.title}</span>
-          <span className="flex items-center gap-1 text-xs text-muted">
-            {row.pinned && <Icon name="pin" size={13} filled className="shrink-0 text-accent" />}
-            {kind === 'playlist' && <DownloadedPlaylist path={row.path} count={p && p.song_count + (p.pending_count ?? 0)} />}
-            <span className="truncate">{detail}</span>
-          </span>
+          <RowDetails row={row} />
         </span>
       </>;
       return <div key={row.path} {...(p ? playlistMenuProps(p) : mediaMenuProps(row))}

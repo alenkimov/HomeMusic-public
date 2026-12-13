@@ -1,8 +1,5 @@
-import { DownloadedPlaylist } from '../components/Offline';
-import { mediaMenuProps } from '../lib/mediaMenu';
 import { CreatePlaylist, LibraryList } from '../components/LibraryList';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
-import { useLikedCount } from '../lib/stars';
 import { MusicShelf, ShelfAlbum } from '../components/MusicShelf';
 import { Chip } from '../components/Chip';
 import { useEffect, useRef, useState } from 'react';
@@ -14,7 +11,7 @@ import { ArtistBubble, TrackRow, TrackTableHeader } from '../components/catalog'
 import { TrackTable } from '../components/TrackTable';
 import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
 
-import { plural, tracksWord } from '../lib/format';
+import { plural } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -40,7 +37,6 @@ export function FavoriteAlbumsPage() {
 
 export function LibraryPage() {
   const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
-  const likedCount = useLikedCount();
   const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s), keep: 'selections' });
   const albums = useAlbumLinks();
 
@@ -60,13 +56,6 @@ export function LibraryPage() {
         )}
         <section aria-label="Плейлисты">
           <Link to="/playlists" className="hm-section-name flex min-h-11 items-center justify-between">Плейлисты <span className="text-sm font-medium text-muted">Все ›</span></Link>
-        <Link {...mediaMenuProps({ path: '/liked', title: 'Любимое' })} to="/liked" className="flex min-h-14 px-3 items-center gap-3 hover:text-accent">
-          <span className="grid size-11 place-items-center rounded-lg bg-accent/15 text-accent"><Icon name="heart" size={22} filled /></span>
-          <span className="flex-1 font-semibold">Любимое</span>
-          <DownloadedPlaylist path="/liked" count={likedCount} />
-          {likedCount != null && <span className="text-sm text-muted">{tracksWord(likedCount)}</span>}
-        </Link>
-
           <LibraryList kind="playlist" lists={lists.data} pinnedOnly />
           {lists.error && !lists.data && <ErrorState text={lists.error} onRetry={() => lists.reload()} />}
         </section>
