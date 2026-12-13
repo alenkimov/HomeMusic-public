@@ -12,7 +12,6 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, isAbort, setApiAccount } from './api/client';
 import { clearAccountMessages, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
-import { AndroidUpdateSheet } from './components/AndroidUpdateSheet';
 import { DesktopPlayer } from './components/DesktopPlayer';
 import { PlaybackTransferOffer } from './components/PlaybackDevices';
 import { MiniPlayer, PlayerSpacer } from './components/MiniPlayer';
@@ -27,7 +26,8 @@ import { hubEvents } from './lib/events';
 import { isDismissEntry } from './lib/backDismiss';
 import { getListenState } from './lib/listenState';
 import { isUpload } from './lib/listenTrack';
-import { initNativeAndroidBridge, isNativeAndroid, pushNativeLiked } from './lib/nativeAndroid';
+import { initNativeAndroidBridge, isAndroidBrowser, isNativeAndroid, pushNativeLiked } from './lib/nativeAndroid';
+import { useAndroidUpdateState } from './lib/androidUpdate';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
 import { watchPlaybackDevices } from './lib/playbackDevices';
 import { restoreWave } from './lib/wave';
@@ -43,33 +43,48 @@ import { startActiveDownloads, stopActiveDownloads } from './lib/activeDownloads
 import { SessionContext } from './lib/session';
 import { RouteBackground, backgroundRoute, matchPath, navigate, parseHash, useRoute, type Route } from './lib/router';
 import { usePagePull } from './lib/topPull';
-import { AlbumPage } from './pages/Album';
-import { ArtistNamedPage, ArtistPage } from './pages/Artist';
-import { ForYouPage } from './pages/ForYou';
-import { HistoryPage } from './pages/History';
-import { HomePage } from './pages/Home';
 import { LibraryContextMenu } from './components/LibraryContextMenu';
 import { LibraryVisits } from './components/LibraryList';
-import { FavoriteAlbumsPage, LibraryPage, LibrarySearchPage } from './pages/Library';
-import { LoginPage } from './pages/Login';
-import { ArtistsPage, LikedPage, NdAlbumPage, NdAlbumsPage, NdArtistPage, PlaylistPage, SelectionPage } from './pages/MediaLibrary';
-import { MorePage } from './pages/More';
-import { OfflinePage } from './pages/Offline';
-import { MobilePlayerSheet, PlayerPage } from './pages/Player';
-import { PlaylistsPage } from './pages/Playlists';
-import { SearchPage, searchTab } from './pages/Search';
-import { TagsPage } from './pages/Tags';
 import { refreshDislikes, resetDislikes } from './lib/dislikes';
 import { forgetAccount, initOffline, syncKept } from './lib/offline';
 import { getOfflineOwner, setOfflineOwner } from './lib/offlineAudit';
 import { clearHeard, initHeard } from './lib/heard';
 import { setOfflineWaveAccount } from './lib/offlineWave';
 
-// Secondary, admin, and heavy tool routes are code-split so mobile PWA cold start only parses the listening core.
+const searchTab = (v: string | null): 'catalog' | 'files' | 'reuploads' =>
+  v === 'files' || v === 'reuploads' ? v : 'catalog';
+
+// Route screens and platform-only overlays are code-split so cold start only parses the shell + active route.
 const lazyNamed = <M, K extends keyof M>(load: () => Promise<M>, key: K) =>
   lazy(async () => ({
     default: (await load())[key] as M[K] extends ComponentType<infer P> ? ComponentType<P> : never,
   }));
+
+const AndroidUpdateSheet = lazyNamed(() => import('./components/AndroidUpdateSheet'), 'AndroidUpdateSheet');
+const HomePage = lazyNamed(() => import('./pages/Home'), 'HomePage');
+const AlbumPage = lazyNamed(() => import('./pages/Album'), 'AlbumPage');
+const ArtistPage = lazyNamed(() => import('./pages/Artist'), 'ArtistPage');
+const ArtistNamedPage = lazyNamed(() => import('./pages/Artist'), 'ArtistNamedPage');
+const ForYouPage = lazyNamed(() => import('./pages/ForYou'), 'ForYouPage');
+const HistoryPage = lazyNamed(() => import('./pages/History'), 'HistoryPage');
+const FavoriteAlbumsPage = lazyNamed(() => import('./pages/Library'), 'FavoriteAlbumsPage');
+const LibraryPage = lazyNamed(() => import('./pages/Library'), 'LibraryPage');
+const LibrarySearchPage = lazyNamed(() => import('./pages/Library'), 'LibrarySearchPage');
+const LoginPage = lazyNamed(() => import('./pages/Login'), 'LoginPage');
+const ArtistsPage = lazyNamed(() => import('./pages/MediaLibrary'), 'ArtistsPage');
+const LikedPage = lazyNamed(() => import('./pages/MediaLibrary'), 'LikedPage');
+const NdAlbumPage = lazyNamed(() => import('./pages/MediaLibrary'), 'NdAlbumPage');
+const NdAlbumsPage = lazyNamed(() => import('./pages/MediaLibrary'), 'NdAlbumsPage');
+const NdArtistPage = lazyNamed(() => import('./pages/MediaLibrary'), 'NdArtistPage');
+const PlaylistPage = lazyNamed(() => import('./pages/MediaLibrary'), 'PlaylistPage');
+const SelectionPage = lazyNamed(() => import('./pages/MediaLibrary'), 'SelectionPage');
+const MorePage = lazyNamed(() => import('./pages/More'), 'MorePage');
+const OfflinePage = lazyNamed(() => import('./pages/Offline'), 'OfflinePage');
+const MobilePlayerSheet = lazyNamed(() => import('./pages/Player'), 'MobilePlayerSheet');
+const PlayerPage = lazyNamed(() => import('./pages/Player'), 'PlayerPage');
+const PlaylistsPage = lazyNamed(() => import('./pages/Playlists'), 'PlaylistsPage');
+const SearchPage = lazyNamed(() => import('./pages/Search'), 'SearchPage');
+const TagsPage = lazyNamed(() => import('./pages/Tags'), 'TagsPage');
 
 const AdminPage = lazyNamed(() => import('./pages/Admin'), 'AdminPage');
 const AdminUserPage = lazyNamed(() => import('./pages/AdminUser'), 'AdminUserPage');
@@ -485,10 +500,12 @@ export function App() {
   if (me === null) {
     return (
       <>
-        <LoginPage onLogin={(next) => {
-          updateSession(next);
-          accountChannel.current?.postMessage(next.id);
-        }} />
+        <Suspense fallback={<div className="flex min-h-dvh items-center justify-center"><Spinner className="text-accent" /></div>}>
+          <LoginPage onLogin={(next) => {
+            updateSession(next);
+            accountChannel.current?.postMessage(next.id);
+          }} />
+        </Suspense>
         <Overlays />
       </>
     );
@@ -530,10 +547,24 @@ export function App() {
           {!fullPlayer && <SelectionBar />}
         </div>
       </RouteBackground.Provider>
-      {mobilePlayer && <MobilePlayerSheet />}
+      {mobilePlayer && (
+        <Suspense fallback={null}>
+          <MobilePlayerSheet />
+        </Suspense>
+      )}
       <PlaybackTransferOffer />
-      <AndroidUpdateSheet />
+      <AndroidUpdateHost />
       <Overlays />
     </SessionContext.Provider>
+  );
+}
+
+function AndroidUpdateHost() {
+  const { manualOpen } = useAndroidUpdateState();
+  if (!manualOpen && !isNativeAndroid() && !isAndroidBrowser()) return null;
+  return (
+    <Suspense fallback={null}>
+      <AndroidUpdateSheet />
+    </Suspense>
   );
 }

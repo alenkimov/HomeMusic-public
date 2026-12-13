@@ -90,7 +90,7 @@ if (typeof window !== 'undefined') {
       (sizes) => tell({ ...sizes, stores_counted_in: Math.round(performance.now() - started) }),
       (e: unknown) => tell({ stores_failed: (e instanceof Error ? `${e.name} ${e.message}` : String(e)).slice(0, 200) }),
     );
-  }, 1000);
+  }, 8000);
 }
 
 function report() {

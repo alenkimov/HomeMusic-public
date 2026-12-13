@@ -1,31 +1,34 @@
+import { Suspense, lazy } from 'react';
 import { useBackDismiss } from '../lib/backDismiss';
 import { Notices } from './Notices';
 import { useDialog } from '../lib/ui';
-import { TrackEdit } from './TrackEdit';
-import { CoverPicker } from './CoverPicker';
 import { Button } from './ui';
 import { ServiceText } from './ServiceBadge';
 import { useDragAction, type DragKind } from '../lib/dragAction';
 import { tracksWord } from '../lib/format';
 import { closePlaylistsSheet, usePlaylistsSheet } from '../lib/playlistsSheet';
-import { BulkPlaylists } from './PlaylistsButton';
-import { FindFile } from './FindFile';
-import { Versions } from './Versions';
-import { ShareSheet } from './ShareSheet';
-import { PlaylistMenu } from './PlaylistMenu';
 import { TrackMenuHost } from './TrackMenu';
-import { TagsSheet } from './Tags';
-import { TelegramSetup } from './TelegramSetup';
 import { closeAndroidUpdate } from '../lib/androidUpdate';
-import { closeCoverPicker } from '../lib/coverPicker';
-import { closeFindFile } from '../lib/findFile';
-import { closePlaylistMenu } from '../lib/playlistMenu';
+import { closeCoverPicker, useCoverPicker } from '../lib/coverPicker';
+import { closeFindFile, useFindFile } from '../lib/findFile';
+import { closePlaylistMenu, usePlaylistMenu } from '../lib/playlistMenu';
 import { closeTrackMenu } from '../lib/trackMenu';
-import { closeShare } from '../lib/shareTrack';
-import { closeTagsSheet } from '../lib/tags';
-import { closeTelegramSetup } from '../lib/telegram';
-import { closeTrackEdit } from '../lib/trackEdit';
-import { closeVersions } from '../lib/versions';
+import { closeShare, useShare } from '../lib/shareTrack';
+import { closeTagsSheet, useTagsSheet } from '../lib/tags';
+import { closeTelegramSetup, useTelegramSetup } from '../lib/telegram';
+import { closeTrackEdit, useTrackEdit } from '../lib/trackEdit';
+import { closeVersions, useVersions } from '../lib/versions';
+
+// Modal editors and rare sheets are code-split and only loaded/mounted when opened.
+const LazyTrackEdit = lazy(() => import('./TrackEdit').then((m) => ({ default: m.TrackEdit })));
+const LazyCoverPicker = lazy(() => import('./CoverPicker').then((m) => ({ default: m.CoverPicker })));
+const LazyFindFile = lazy(() => import('./FindFile').then((m) => ({ default: m.FindFile })));
+const LazyVersions = lazy(() => import('./Versions').then((m) => ({ default: m.Versions })));
+const LazyShareSheet = lazy(() => import('./ShareSheet').then((m) => ({ default: m.ShareSheet })));
+const LazyTagsSheet = lazy(() => import('./Tags').then((m) => ({ default: m.TagsSheet })));
+const LazyTelegramSetup = lazy(() => import('./TelegramSetup').then((m) => ({ default: m.TelegramSetup })));
+const LazyBulkPlaylists = lazy(() => import('./PlaylistsButton').then((m) => ({ default: m.BulkPlaylists })));
+const LazyPlaylistMenu = lazy(() => import('./PlaylistMenu').then((m) => ({ default: m.PlaylistMenu })));
 
 export function closeAccountOverlays() {
   closeAndroidUpdate();
@@ -41,6 +44,38 @@ export function closeAccountOverlays() {
   closeVersions();
 }
 
+function PlaylistMenuHost() {
+  return usePlaylistMenu() ? <Suspense fallback={null}><LazyPlaylistMenu /></Suspense> : null;
+}
+
+function TagsSheetHost() {
+  return useTagsSheet() ? <Suspense fallback={null}><LazyTagsSheet /></Suspense> : null;
+}
+
+function TrackEditHost() {
+  return useTrackEdit() ? <Suspense fallback={null}><LazyTrackEdit /></Suspense> : null;
+}
+
+function CoverPickerHost() {
+  return useCoverPicker() ? <Suspense fallback={null}><LazyCoverPicker /></Suspense> : null;
+}
+
+function FindFileHost() {
+  return useFindFile() ? <Suspense fallback={null}><LazyFindFile /></Suspense> : null;
+}
+
+function VersionsHost() {
+  return useVersions() ? <Suspense fallback={null}><LazyVersions /></Suspense> : null;
+}
+
+function TelegramSetupHost() {
+  return useTelegramSetup().open ? <Suspense fallback={null}><LazyTelegramSetup /></Suspense> : null;
+}
+
+function ShareSheetHost() {
+  return useShare().length > 0 ? <Suspense fallback={null}><LazyShareSheet /></Suspense> : null;
+}
+
 export function Overlays() {
   const dialog = useDialog();
   useBackDismiss(!!dialog, () => dialog?.resolve(false));  // «назад» is «Отмена»
@@ -48,15 +83,15 @@ export function Overlays() {
     <>
       <Notices />
       <DragActionHint />
-      <TagsSheet />
-      <PlaylistMenu />
+      <TagsSheetHost />
+      <PlaylistMenuHost />
       <TrackMenuHost />
-      <TrackEdit />
-      <CoverPicker />
-      <FindFile />
-      <Versions />
-      <TelegramSetup />
-      <ShareSheet />
+      <TrackEditHost />
+      <CoverPickerHost />
+      <FindFileHost />
+      <VersionsHost />
+      <TelegramSetupHost />
+      <ShareSheetHost />
       <PlaylistsSheet />
 
       {dialog && (
@@ -86,7 +121,11 @@ export function Overlays() {
 function PlaylistsSheet() {
   const tracks = usePlaylistsSheet();
   if (!tracks.length) return null;
-  return <BulkPlaylists key={tracks.map((t) => t.ref).join('|')} tracks={tracks} onClose={closePlaylistsSheet} />;
+  return (
+    <Suspense fallback={null}>
+      <LazyBulkPlaylists key={tracks.map((t) => t.ref).join('|')} tracks={tracks} onClose={closePlaylistsSheet} />
+    </Suspense>
+  );
 }
 
 const DRAG_VERB: Record<DragKind, string> = { like: 'добавить в «Любимое»', lists: 'открыть плейлисты', queue: 'добавить в очередь', unqueue: 'убрать из очереди', share: 'поделиться', tags: 'поставить теги' };

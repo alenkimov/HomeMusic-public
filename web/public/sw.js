@@ -10,6 +10,10 @@ const WOKE = Date.now();
    opening the worker's store. Not built (the dev server): the page kept in the store. */
 const SHELL_HTML = '__SHELL_HTML__';
 const BUILT = !SHELL_HTML.startsWith('__');
+const OFFLINE_ASSETS_RAW = '__OFFLINE_ASSETS__';
+const OFFLINE_ASSETS = Array.isArray(OFFLINE_ASSETS_RAW) ? OFFLINE_ASSETS_RAW : [];
+const BUILD_ASSETS_RAW = '__BUILD_ASSETS__';
+const BUILD_ASSETS = Array.isArray(BUILD_ASSETS_RAW) ? new Set(BUILD_ASSETS_RAW) : null;
 let opened = null;
 const SHELL = `hm-shell-${BUILD_ID}`;
 const ASSETS = 'hm-assets-v1'; // hashed file names: safe to keep across builds
@@ -73,12 +77,18 @@ self.addEventListener('install', (event) => {
     (async () => {
       const shell = await caches.open(SHELL);
       await shell.addAll(SHELL_URLS);
-      // Precache the hashed bundles referenced by index.html so the shell works offline right away.
+      // Precache the hashed bundles referenced by index.html + core offline screens so the app works offline right after SW update.
       try {
-        const html = await (await shell.match('/')).text();
-        const urls = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]))];
+        const html = BUILT ? SHELL_HTML : await (await shell.match('/')).text();
+        const htmlUrls = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
+        const urls = [...new Set([...htmlUrls, ...OFFLINE_ASSETS])];
         const assets = await caches.open(ASSETS);
-        await assets.addAll(urls);
+        await Promise.allSettled(
+          urls.map(async (url) => {
+            if (await assets.match(url)) return;
+            await assets.add(url);
+          }),
+        );
       } catch (e) {
         /* best effort */
       }
@@ -153,6 +163,19 @@ function housekeeping(event) {
   event.waitUntil(new Promise((resolve) => setTimeout(resolve, 15000)).then(async () => {
     const used = new Set([SHELL, ASSETS, API, COVERS]);
     for (const key of await caches.keys()) if (!used.has(key)) await caches.delete(key);
+    if (BUILD_ASSETS && BUILD_ASSETS.size > 0) {
+      const assets = await safeOpen(ASSETS);
+      if (assets) {
+        try {
+          for (const req of await assets.keys()) {
+            const p = new URL(req.url).pathname;
+            if (p.startsWith('/assets/') && !BUILD_ASSETS.has(p)) await assets.delete(req);
+          }
+        } catch (e) {
+          /* ignore broken storage */
+        }
+      }
+    }
     await trimCache(API, API_MAX, PINNED_API);
     await trimCache(COVERS, COVERS_MAX);
   }).catch(() => {}));
@@ -207,22 +230,16 @@ async function shell(req) {
   return hit || fetch(req);
 }
 
+/* Hashed /assets/* bundles are content-addressed and immutable -> Cache-First for instant repeat launches. */
 async function asset(req) {
-  const net = fetch(req);
-  const kept = () => safeMatch(ASSETS, req);
-  try {
-    const res = await Promise.race([net, new Promise((resolve) => setTimeout(resolve, 2000, null))]);
-    if (res && res.ok) {
-      const copy = res.clone();
-      safeOpen(ASSETS).then((c) => c && c.put(req, copy)).catch(() => {});
-      return res;
-    }
-    return (await kept()) || (res ?? (await net));
-  } catch (e) {
-    const hit = await kept();
-    if (hit) return hit;
-    throw e;
+  const hit = await safeMatch(ASSETS, req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res && res.ok) {
+    const copy = res.clone();
+    safeOpen(ASSETS).then((c) => c && c.put(req, copy)).catch(() => {});
   }
+  return res;
 }
 
 async function staleWhileRevalidate(req, cacheName) {

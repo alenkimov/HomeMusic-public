@@ -12,13 +12,26 @@ import { Link } from '../lib/router';
 import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { PlayLine } from './FileInfo';
 import { PlaybackDevicesButton } from './PlaybackDevices';
-import { ChoosePlaybackFile } from './FindFile';
+import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { Icon } from './Icon';
 import { SaveButton } from './PlaylistsButton';
 import { SeekLine } from './SeekLine';
 import { TrackMenuButton, menuTrackOf, type MenuTrack } from './TrackMenu';
 import { trackMenuAt } from '../lib/trackMenu';
-import { Cover, IconButton, Marquee, cx } from './ui';
+import { Button, Cover, IconButton, Marquee, cx } from './ui';
+
+function ChoosePlaybackFile({ compact = false }: { compact?: boolean }) {
+  const track = useListen((state) => state.track);
+  const info = useListen((state) => state.info);
+  const failed = useListen((state) => state.phase === 'error');
+  if (!failed || !track || isUpload(track) || track.nd_song_id || info?.kind === 'library') return null;
+  const target = filePickerTarget({ ...track, library_track_id: info?.track_id ?? track.library_track_id });
+  if (!target) return null;
+  const choose = () => openFindFile(target);
+  return compact
+    ? <IconButton icon="search" size={18} label="Выбрать файл" onClick={choose} className="shrink-0 text-muted" />
+    : <Button small icon="search" onClick={choose}>Выбрать файл</Button>;
+}
 
 /** The player of a computer: a bar along the bottom of the window (where a phone has its tab bar), compact until something plays. On the left the track (a click opens the full player with the queue)
  * and ♥, in the middle shuffle, ⏮ ▶ ⏭, repeat and the seek bar, on the right the queue and the volume. Its height is

@@ -18,9 +18,27 @@ function routeData(to: string) {
   }
 }
 
+const ignore = () => {};
+
+function warmChunk(to: string) {
+  if (import.meta.env.MODE === 'test') return;
+  if (to === '/home') return void import('../pages/Home').catch(ignore);
+  if (to === '/search' || to.startsWith('/search?')) return void import('../pages/Search').catch(ignore);
+  if (to === '/player') return void import('../pages/Player').catch(ignore);
+  if (to === '/library' || to === '/liked/albums' || to === '/library/search') return void import('../pages/Library').catch(ignore);
+  if (to === '/playlists') return void import('../pages/Playlists').catch(ignore);
+  if (to === '/more') return void import('../pages/More').catch(ignore);
+  if (to === '/liked' || to.startsWith('/playlist/') || to.startsWith('/lib/') || to.startsWith('/selection/') || to === '/artists') {
+    return void import('../pages/MediaLibrary').catch(ignore);
+  }
+  if (to.startsWith('/album/')) return void import('../pages/Album').catch(ignore);
+  if (to.startsWith('/artist/') || to.startsWith('/artist-named/')) return void import('../pages/Artist').catch(ignore);
+}
+
 export function warmRoute(to: string) {
   const net = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
   if (!navigator.onLine || net?.saveData || net?.effectiveType?.includes('2g')) return;
+  warmChunk(to);
   const route = routeData(to);
   if (!route) return;
   return queryClient.prefetchQuery({

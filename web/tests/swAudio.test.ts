@@ -223,4 +223,153 @@ describe('service worker', () => {
     expect(await second?.text()).toBe('jpeg-bytes');
     expect(networkCalls).toBe(1); // served from hm-covers-v1 without hitting the Hub
   });
+
+  it('serves hashed /assets/* cache-first on repeat launches with zero network calls', async () => {
+    let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
+    const stored = new Map<string, Response>();
+    let networkCalls = 0;
+    runInNewContext(worker, {
+      Request,
+      Response,
+      Headers,
+      URL,
+      setTimeout,
+      clearTimeout,
+      self: {
+        location: { origin },
+        addEventListener(name: string, callback: typeof onFetch) {
+          if (name === 'fetch') onFetch = callback;
+        },
+      },
+      caches: {
+        open: async () => ({
+          match: async (req: Request | string) => stored.get(typeof req === 'string' ? req : req.url)?.clone(),
+          put: async (req: Request | string, v: Response) => { stored.set(typeof req === 'string' ? req : req.url, v); },
+          keys: async () => [...stored.keys()].map((u) => new Request(u)),
+          delete: async (req: Request | string) => stored.delete(typeof req === 'string' ? req : req.url),
+        }),
+        keys: async () => ['hm-assets-v1'],
+        delete: async () => true,
+      },
+      fetch: async () => {
+        networkCalls += 1;
+        return new Response('console.log(1)', { status: 200, headers: { 'content-type': 'application/javascript' } });
+      },
+    });
+
+    const askAsset = async (path: string) => {
+      let response: Promise<Response> | undefined;
+      onFetch?.({
+        request: new Request(`${origin}${path}`),
+        respondWith: (p) => { response = p; },
+        waitUntil: () => {},
+      });
+      return await response;
+    };
+
+    const assetPath = '/assets/index-abc123.js';
+    const first = await askAsset(assetPath);
+    expect(first?.status).toBe(200);
+    expect(networkCalls).toBe(1);
+
+    // Wait a tick for async cache write
+    await new Promise((r) => setTimeout(r, 10));
+
+    const second = await askAsset(assetPath);
+    expect(second?.status).toBe(200);
+    expect(await second?.text()).toBe('console.log(1)');
+    expect(networkCalls).toBe(1); // Cache-first: zero network wait on repeat launch
+  });
+
+  it('precaches shell + core offline chunks on SW install and prunes obsolete assets on housekeeping', async () => {
+    const builtWorker = worker
+      .replace('__BUILD_ID__', '202612140000')
+      .replace("'__SHELL_HTML__'", JSON.stringify('<!doctype html><script src="/assets/index-new.js"></script>'))
+      .replace("'__OFFLINE_ASSETS__'", JSON.stringify(['/assets/index-new.js', '/assets/Player-new.js']))
+      .replace("'__BUILD_ASSETS__'", JSON.stringify(['/assets/index-new.js', '/assets/Player-new.js', '/assets/Search-new.js']));
+
+    let onInstall: ((event: { waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
+    let onFetch: ((event: { request: Request; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }) => void) | undefined;
+    const buckets = new Map<string, Map<string, Response>>();
+    const bucket = (name: string) => {
+      let map = buckets.get(name);
+      if (!map) buckets.set(name, (map = new Map()));
+      return {
+        match: async (req: Request | string) => {
+          const key = typeof req === 'string' ? new URL(req, origin).href : req.url;
+          return map!.get(key)?.clone();
+        },
+        put: async (req: Request | string, v: Response) => {
+          const key = typeof req === 'string' ? new URL(req, origin).href : req.url;
+          map!.set(key, v);
+        },
+        add: async (url: string) => {
+          const key = new URL(url, origin).href;
+          map!.set(key, new Response(`body:${url}`, { status: 200 }));
+        },
+        addAll: async (urls: string[]) => {
+          for (const url of urls) map!.set(new URL(url, origin).href, new Response(`body:${url}`, { status: 200 }));
+        },
+        keys: async () => [...map!.keys()].map((u) => new Request(u)),
+        delete: async (req: Request | string) => {
+          const key = typeof req === 'string' ? new URL(req, origin).href : req.url;
+          return map!.delete(key);
+        },
+      };
+    };
+
+    // Seed an obsolete asset from a previous deploy
+    bucket('hm-assets-v1').put(`${origin}/assets/index-old.js`, new Response('old', { status: 200 }));
+
+    const scheduled: (() => void)[] = [];
+    runInNewContext(builtWorker, {
+      Request,
+      Response,
+      Headers,
+      URL,
+      setTimeout: (fn: () => void, ms: number) => {
+        if (ms === 15000) scheduled.push(fn);
+        return 1;
+      },
+      clearTimeout: () => {},
+      self: {
+        location: { origin },
+        skipWaiting: async () => {},
+        clients: { claim: async () => {} },
+        addEventListener(name: string, callback: unknown) {
+          if (name === 'install') onInstall = callback as typeof onInstall;
+          if (name === 'fetch') onFetch = callback as typeof onFetch;
+        },
+      },
+      caches: {
+        open: async (name: string) => bucket(name),
+        keys: async () => [...buckets.keys()],
+        delete: async (name: string) => buckets.delete(name),
+      },
+      fetch: async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
+    });
+
+    const installWaits: Promise<unknown>[] = [];
+    onInstall?.({ waitUntil: (p) => installWaits.push(p) });
+    await Promise.all(installWaits);
+
+    const assetsMap = buckets.get('hm-assets-v1')!;
+    expect(assetsMap.has(`${origin}/assets/index-new.js`)).toBe(true);
+    expect(assetsMap.has(`${origin}/assets/Player-new.js`)).toBe(true);
+
+    // Trigger housekeeping and verify obsolete asset from previous build is pruned
+    const hkWaits: Promise<unknown>[] = [];
+    onFetch?.({
+      request: new Request(`${origin}/api/ping`),
+      respondWith: () => {},
+      waitUntil: (p) => hkWaits.push(p),
+    });
+    expect(scheduled).toHaveLength(1);
+    scheduled[0]();
+    await Promise.all(hkWaits);
+
+    expect(assetsMap.has(`${origin}/assets/index-old.js`)).toBe(false);
+    expect(assetsMap.has(`${origin}/assets/index-new.js`)).toBe(true);
+    expect(assetsMap.has(`${origin}/assets/Player-new.js`)).toBe(true);
+  });
 });
