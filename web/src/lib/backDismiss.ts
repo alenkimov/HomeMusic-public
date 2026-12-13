@@ -6,7 +6,7 @@
 // to another page: `navigate` then puts the page in place of the entry (`router.tsx`), so no step back is left over.
 import { useEffect, useRef } from 'react';
 
-type Open = { token: number; close: () => void };
+type Open = { token: number; close: () => void; stepBack: () => boolean };
 type Marked = { idx?: number; dismiss?: number };
 
 const open: Open[] = []; // what is open, the latest last
@@ -33,19 +33,32 @@ if (typeof window !== 'undefined') {
       }
       return;
     }
-    open.pop()?.close();
+    const current = open.at(-1);
+    // A mobile menu uses one history entry, regardless of which group is visible.
+    if (current?.stepBack()) mark(current.token);
+    else open.pop()?.close();
   });
 }
 
 /** While `on`, «назад» calls `onClose` instead of going back a page. */
-export function useBackDismiss(on: boolean, onClose: () => void) {
+export function useBackDismiss(on: boolean, onClose: () => void, onStepBack?: () => void) {
+  const step = useRef(onStepBack);
+  useEffect(() => { step.current = onStepBack; }, [onStepBack]);
   const close = useRef(onClose);
   useEffect(() => {
     close.current = onClose;
   }, [onClose]);
   useEffect(() => {
     if (!on) return;
-    const entry: Open = { token: next++, close: () => close.current() };
+    const entry: Open = {
+      token: next++, close: () => close.current(),
+      stepBack: () => {
+        if (!step.current) return false;
+        step.current();
+        step.current = undefined;
+        return true;
+      },
+    };
     open.push(entry);
     if (ignore > 0) queued.set(entry.token, () => mark(entry.token));
     else mark(entry.token);

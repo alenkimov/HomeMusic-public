@@ -1,3 +1,4 @@
+import { listenMediaMenu, type MediaTarget } from '../lib/mediaMenu';
 import { useEffect, useState } from 'react';
 import type { PlaylistOut } from '../api/types';
 import { openPlaylistMenu } from '../lib/playlistMenu';
@@ -9,12 +10,21 @@ import { ContextMenu, menuPoint, type MenuAt } from './ContextMenu';
 import { AlbumMenu, ArtistMenu, NdAlbumMenu, NdArtistMenu } from './EntityMenus';
 import { useMarkActions } from './LibraryMarks';
 
-type Target = { at: MenuAt; path: string; title: string; artist: string; cover?: string };
+type Target = MediaTarget & { at: MenuAt };
 
 // Existing row handlers own their events. Only fill the gaps on cards, links and artwork.
 export function LibraryContextMenu() {
   const [target, set] = useState<Target>();
   useEffect(() => {
+    const show = (target: Target) => {
+      const id = matchPath('/playlist/:id', target.path)?.id;
+      const own = id && queryClient.getQueryData<PlaylistOut[]>(qk.library.playlists())?.find((p) => p.id === id);
+      if (own) {
+        set(undefined);
+        openPlaylistMenu(own, target.at);
+      } else set(target);
+    };
+    const unsubscribe = listenMediaMenu(show);
     const open = (e: MouseEvent) => {
       const el = e.target;
       if (e.defaultPrevented || !(el instanceof Element) ||
@@ -29,22 +39,21 @@ export function LibraryContextMenu() {
         link?.innerText.trim().split('\n')[0] || link?.ariaLabel || image?.alt || 'Обложка';
       const at = menuPoint(e);
       if (art) at.focus = 'cover';
-      const id = matchPath('/playlist/:id', path)?.id;
-      const own = id && queryClient.getQueryData<PlaylistOut[]>(qk.library.playlists())?.find((p) => p.id === id);
       e.preventDefault();
-      if (own) {
-        set(undefined);
-        openPlaylistMenu(own, at);
-      } else set({ at, path, title, artist: link?.dataset.mediaArtist || '', cover });
+      show({ at, path, title, artist: link?.dataset.mediaArtist, cover });
     };
     document.addEventListener('contextmenu', open);
-    return () => document.removeEventListener('contextmenu', open);
+    return () => {
+      unsubscribe();
+      document.removeEventListener('contextmenu', open);
+    };
   }, []);
   return target ? <Destination target={target} onClose={() => set(undefined)} /> : null;
 }
 
 function Destination({ target, onClose }: { target: Target; onClose: () => void }) {
-  const { at, path, title, artist, cover } = target;
+  const { at, path, title, cover } = target;
+  const artist = target.artist ?? '';
   const { marks, toggle } = useMarkActions();
   const props = { at, onClose };
   const id = matchPath('/lib/album/:id', path)?.id;
@@ -55,10 +64,13 @@ function Destination({ target, onClose }: { target: Target; onClose: () => void 
   if (nd) return <NdArtistMenu {...props} artist={{ id: nd, name: title, cover_url: cover }} />;
   const person = matchPath('/artist/:ref', path)?.ref;
   if (person) return <ArtistMenu {...props} artist={{ ref: person, name: title, picture_url: cover }} />;
+  const playlist = /^\/(spotify\/playlist\/[\w-]+|mix(?:\/\d+)?|discoveries|auto\/(top-month|top-year|top-all|forgotten))$/.test(path);
   const saved = marks.find((m) => m.kind === 'playlist' && m.liked && m.path === path);
   return <ContextMenu {...props} head={{ title }} entries={[
-    path && { icon: 'external', label: 'Открыть', onSelect: () => navigate(path) },
-    saved && { icon: 'heart', label: 'Убрать из любимых', onSelect: () => toggle(saved, 'like', false) },
+    path && path !== parseHash(location.hash).path && { icon: 'external', label: 'Открыть', onSelect: () => navigate(path) },
+    playlist && { icon: 'heart', active: !!saved, label: saved ? 'Убрать из любимых' : 'Добавить в любимые', shortcut: 'L',
+      onSelect: () => toggle({ path, title, artist, cover: cover || null, kind: 'playlist' }, 'like', !saved) },
+    'sep',
     path && { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(title) },
     cover && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(cover) },
     path && { icon: 'link', label: 'Скопировать ссылку', onSelect: () => void copyText(location.origin + '/#' + path) },

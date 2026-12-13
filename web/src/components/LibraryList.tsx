@@ -1,3 +1,4 @@
+import { mediaMenuProps } from '../lib/mediaMenu';
 import type { TrackOut } from '../api/types';
 import { playAll } from './catalog';
 import { type FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -174,7 +175,7 @@ export function LibraryList({ kind, lists, editing, compact, pinnedOnly }: {
             <Icon name="grip" size={19} />
           </button>}
         </> : <>
-          <Link data-media-title={row.title} data-media-artist={row.artist} className={layout} to={row.path} aria-current={active ? 'page' : undefined}>{body}</Link>
+          <Link {...(!p ? mediaMenuProps(row) : {})} className={layout} to={row.path} aria-current={active ? 'page' : undefined}>{body}</Link>
           {p && !compact && <IconButton icon="more" size={20} label={'Меню ' + row.title} onClick={(e) => openPlaylistMenu(p, menuAtButton(e.currentTarget))} />}
           {compact && p && p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={playlistListId(p.id)} page={row.path}
             load={async () => {

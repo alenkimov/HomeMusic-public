@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type MouseEvent as RMouse } from 'react';
 import type { MenuExtra, MenuTrack } from '../components/TrackMenu';
-import { menuPoint, type MenuAt } from '../components/ContextMenu';
+import { menuPressProps, menuPoint, type MenuAt } from '../components/ContextMenu';
 
 /** The one menu of a track (`components/TrackMenu.tsx`), drawn once for the whole page: the ⋯ of a row, a right
  * click on it and the players' ⋯ all open it, so a track has the same menu wherever it is. */
@@ -39,3 +39,6 @@ export const trackMenuAt = (track: MenuTrack, extra?: MenuExtra[], inPlayer?: bo
   e.stopPropagation();
   openTrackMenu({ track, extra, inPlayer, at: menuPoint(e) });
 };
+
+export const trackMenuProps = (track: MenuTrack, extra?: MenuExtra[], inPlayer?: boolean) =>
+  menuPressProps((at) => openTrackMenu({ track, extra, inPlayer, at }));

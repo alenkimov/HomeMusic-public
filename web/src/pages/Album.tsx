@@ -1,3 +1,4 @@
+import { menuGroup } from '../lib/menuLayout';
 import { withAlbumCover } from '../lib/albumTracks';
 import { MarkButtons } from '../components/LibraryMarks';
 import { LikeButton } from '../components/LikeButton';
@@ -9,7 +10,7 @@ import { AlbumEditions } from '../components/AlbumEditions';
 import { CatalogCorrectionMark } from '../components/CatalogCorrectionMark';
 import { AlbumArtists } from '../components/ArtistsEdit';
 import { TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
-import { ContextMenu, useContextMenu } from '../components/ContextMenu';
+import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
 import { addToQueue } from '../lib/manualQueue';
 import { TrackTable } from '../components/TrackTable';
 import { ListBar } from '../components/ListBar';
@@ -159,7 +160,7 @@ export function AlbumPage({ refId }: { refId: string }) {
           </>
         }
       />
-      <div onContextMenu={menu.fromMouse}><AlbumHero
+      <div {...menuPressProps(menu.openAt)}><AlbumHero
         album={{ ...catalogLook(album), cover: album.cover_url }}
         mark={album.library_album_id ? { album: album.library_album_id } : null}
         /* everyone the release is credited to, each with their page */
@@ -232,21 +233,25 @@ export function AlbumPage({ refId }: { refId: string }) {
               onSelect: () => navigate(artistPath({ ref: album.artist_ref ?? '', hub_artist_id: album.hub_artist_id })),
             },
             'sep',
-            { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(album.title) },
-            { icon: 'edit', priority: 'title', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
-            own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },
-            { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
-            { icon: 'merge', label: 'Слияние', onSelect: () => setEditionsOpen(true) },
-            album.library_album_id != null && { icon: 'history', label: 'История альбома', onSelect: () => navigate(`/history/album/${album.library_album_id}`) },
-            'sep',
-            album.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(menuImage(album.cover_url)!) },
+            menuGroup('edit', 'Редактировать альбом', [
+              { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(album.title) },
+              { icon: 'edit', priority: 'title', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
+              own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },
+              { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
+              { icon: 'merge', label: 'Слияние', onSelect: () => setEditionsOpen(true) },
+              album.library_album_id != null && { icon: 'history', label: 'История альбома', onSelect: () => navigate(`/history/album/${album.library_album_id}`) },
+              'sep',
+              album.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(menuImage(album.cover_url)!) },
+            ]),
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
-            // every service that has the release: the catalog its record is of, and the other one where it is too
-            ...(album.links ?? []).filter((x, i, links) => links.findIndex((link) => link.service === x.service) === i).map((x) => ({
-              glyph: <BrandIcon service={x.service} size={18} />,
-              label: x.service === 'yandex' ? 'Открыть в Яндекс Музыке' : x.service === 'spotify' ? 'Открыть в Spotify' : 'Открыть в Deezer',
-              onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer'),
-            })),
+            menuGroup('external', 'Открыть в сервисе', [
+              // every service that has the release: the catalog its record is of, and the other one where it is too
+              ...(album.links ?? []).filter((x, i, links) => links.findIndex((link) => link.service === x.service) === i).map((x) => ({
+                glyph: <BrandIcon service={x.service} size={18} />,
+                label: x.service === 'yandex' ? 'Открыть в Яндекс Музыке' : x.service === 'spotify' ? 'Открыть в Spotify' : 'Открыть в Deezer',
+                onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer'),
+              })),
+            ]),
             'sep',
             album.artist_ref?.startsWith('dz:') && { icon: 'ban', label: `Это другой ${album.artist}`, danger: true, onSelect: () => void namesake() },
           ]}

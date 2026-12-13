@@ -27,3 +27,11 @@
   .hm-order .hm-order-actions > div { margin-left: auto; gap: 1rem; order: 2; }
   .hm-order fieldset { width: min(60%, 28rem); }
 }
+
+@media (pointer: coarse) {
+  [data-menu-trigger], [data-menu-trigger] :is(a, img) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}

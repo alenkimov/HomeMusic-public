@@ -16,7 +16,7 @@ import { Icon } from '../components/Icon';
 import { ListBar } from '../components/ListBar';
 import { useListSearch, type Found } from '../components/ListSearch';
 import { CoverView, ownCover } from '../components/PlaylistMenu';
-import { ContextMenu, menuAtButton, useContextMenu, type MenuAt } from '../components/ContextMenu';
+import { ContextMenu, menuPressProps, menuAtButton, useContextMenu, type MenuAt } from '../components/ContextMenu';
 import { NdAlbumMenu, NdArtistMenu } from '../components/EntityMenus';
 import { AlbumCard, AlbumHero } from '../components/Album';
 import { ArtistRow, artistLine } from '../components/Artist';
@@ -567,7 +567,7 @@ export function NdArtistPage({ id }: { id: string }) {
     <div>
       <ListBar title={artist.name} back="/artists" tracks={tracks} context="artist" listId={ndArtistListId(id)} />
       {artistMenu.shown && <NdArtistMenu artist={artist} at={artistMenu.at} onClose={artistMenu.close} />}
-      <div onContextMenu={artistMenu.fromMouse}><ArtistBanner name={artist.name} photo={photo ?? null} sub={[tracks.length ? tracksWord(tracks.length) : null, albums.length ? albumsWord(albums.length) : null, 'только в медиатеке'].filter(Boolean).join(' · ')} /></div>
+      <div {...menuPressProps(artistMenu.openAt)}><ArtistBanner name={artist.name} photo={photo ?? null} sub={[tracks.length ? tracksWord(tracks.length) : null, albums.length ? albumsWord(albums.length) : null, 'только в медиатеке'].filter(Boolean).join(' · ')} /></div>
       {/* what goes up over the picture has the page's own colour under it */}
       <div className="relative z-[1] min-h-[60dvh] bg-bg">
       <div className="flex items-center px-4 pb-3 lg:px-6">
@@ -674,7 +674,7 @@ export function NdAlbumPage({ id }: { id: string }) {
           onCover={() => openAlbumArtwork(artwork, 'edit')}
           onSaved={(saved) => res.setData((prev) => prev && { ...prev, title: saved.title, artist: saved.album_artist })} />}
       />
-      <div onContextMenu={menu.fromMouse}><AlbumHero
+      <div {...menuPressProps(menu.openAt)}><AlbumHero
         album={{ title: a.title, cover: a.cover_url?.replace(/size=\d+/, 'size=600') }}
         mark={a.library_album_id ? { album: a.library_album_id } : null}
         artists={[{ name: a.artist, to: a.artist_id ? `/lib/artist/${enc(a.artist_id)}` : null }]}

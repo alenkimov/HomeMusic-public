@@ -1,3 +1,4 @@
+import { menuLayout } from '../lib/menuLayout';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { autoUpdate, computePosition, flip, offset, shift, type Placement, type VirtualElement } from '@floating-ui/dom';
@@ -10,6 +11,7 @@ import { cx } from './ui';
  * does it while the menu is open, and its state — on (the icon is green), done (a ✓ at the end), not possible now
  * (grey, does nothing). No explanations under the names. */
 export interface MenuItemSpec {
+  children?: (MenuItemSpec | 'sep')[];
   priority?: 'title' | 'cover';
   icon?: IconName;
   /** a picture of its own in place of the icon (a service's logo) */
@@ -44,13 +46,14 @@ interface MenuHead {
 export interface MenuAt {
   x: number;
   y: number;
+  touch?: boolean;
   right?: boolean;
   focus?: 'title' | 'cover';
 }
 
 export function menuPoint(e: Pick<MouseEvent, 'clientX' | 'clientY' | 'target'>): MenuAt {
   const el = e.target instanceof Element ? e.target : null;
-  const cover = el?.closest('img, [role="img"], [data-menu-cover], .hm-art');
+  const cover = el?.closest('img, [role="img"], [data-menu-cover], .hm-art, .hm-record-art, .hm-portrait');
   const title = el?.closest('[data-menu-title], h1, h2, h3, .truncate, a') || el?.childElementCount === 0 && el.textContent?.trim();
   return { x: e.clientX, y: e.clientY, focus: cover ? 'cover' : title ? 'title' : undefined };
 }
@@ -79,18 +82,6 @@ export function useContextMenu() {
     openAt: (where?: MenuAt) => setAt(where ?? null),
     close: () => setAt(undefined),
   };
-}
-
-/** The groups as they are drawn: no line at the ends or twice in a row. */
-function lines(entries: readonly MenuEntry[]): (MenuItemSpec | 'sep')[] {
-  const out: (MenuItemSpec | 'sep')[] = [];
-  for (const e of entries) {
-    if (!e) continue;
-    if (e === 'sep' && (!out.length || out[out.length - 1] === 'sep')) continue;
-    out.push(e);
-  }
-  while (out[out.length - 1] === 'sep') out.pop();
-  return out;
 }
 
 /** Does this key press a shortcut? By the key's place, not its letter: the same with a Russian layout. */
@@ -122,31 +113,37 @@ function walk(panel: HTMLElement | null, down: boolean) {
  * go into a submenu and out of it, and the shortcuts shown work while it is open. */
 export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null; head: MenuHead; entries: readonly MenuEntry[]; onClose: () => void }) {
   const desktop = useDesktop();
-  const popover = desktop && !!at;
-  const first = at?.focus ? entries.filter((item) => item && item !== 'sep' && item.priority === at.focus) : [];
-  const items = lines(first.length ? [...first, 'sep', ...entries.filter((item) => !first.includes(item))] : entries);
+  const popover = desktop && !!at && !at.touch;
+  const { items, commands } = menuLayout(entries, at?.focus);
   const box = useRef<HTMLDivElement>(null);
   const subBox = useRef<HTMLDivElement>(null);
   // the line whose submenu is open, and where that line is
   const [sub, setSub] = useState<{ label: string; row: Element } | null>(null);
   const subItem = sub ? items.find((it): it is MenuItemSpec => it !== 'sep' && it.label === sub.label) : undefined;
-  useBackDismiss(true, onClose);  // the phone's «назад» closes the menu, not the page under it
-
+  const mobileGroup = !popover && subItem?.children ? subItem : null;
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const cancelHover = () => window.clearTimeout(hoverTimer.current);
+  useEffect(() => cancelHover, []);
+  useBackDismiss(true, onClose, mobileGroup ? () => setSub(null) : undefined);
   const openSub = (it: MenuItemSpec, row: Element | null, focus = false) => {
+    cancelHover();
     if (!row) return;
     setSub({ label: it.label, row });
     if (focus) requestAnimationFrame(() => walkable(subBox.current)[0]?.focus());
   };
   const run = (it: MenuItemSpec, row?: Element | null) => {
     if (it.disabled) return;
-    if (popover && it.submenu) return openSub(it, row ?? box.current?.querySelector(`[data-label="${CSS.escape(it.label)}"]`) ?? null, !row);
+    cancelHover();
+    if (it.children || (popover && it.submenu)) return openSub(it, row ?? box.current?.querySelector(`[data-label="${CSS.escape(it.label)}"]`) ?? null, !row || row.matches(':focus-visible'));
     onClose();
     it.onSelect();
   };
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (e.key === 'Escape' || e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') cancelHover();
+      if (e.key === 'Escape' || (e.key === 'ArrowLeft' && mobileGroup)) {
         e.preventDefault();
         if (sub) {
           setSub(null);
@@ -154,14 +151,20 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
         } else onClose();
         return;
       }
-      if (typing(e.target)) return; // a field of a submenu (the search of playlists) takes the keys
+      if (typing(e.target) && (box.current?.contains(e.target as Node) || subBox.current?.contains(e.target as Node))) return; // a field of a submenu (the search of playlists) takes the keys
       const inSub = !!sub && !!subBox.current?.contains(document.activeElement);
+      if (sub && !inSub && !mobileGroup && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) setSub(null);
+      if (e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        walkable(inSub ? subBox.current : box.current).at(e.key === 'Home' ? 0 : -1)?.focus();
+        return;
+      }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         walk(inSub ? subBox.current : box.current, e.key === 'ArrowDown');
         return;
       }
-      if (e.key === 'ArrowLeft' && inSub) {
+      if (e.key === 'ArrowLeft' && sub) {
         e.preventDefault();
         (box.current?.querySelector<HTMLElement>(`[data-label="${CSS.escape(sub!.label)}"]`))?.focus();
         setSub(null);
@@ -170,14 +173,14 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
       if (e.key === 'ArrowRight' && !inSub) {
         const focused = document.activeElement as HTMLElement | null;
         const it = items.find((x): x is MenuItemSpec => x !== 'sep' && x.label === focused?.dataset.label);
-        if (it?.submenu && popover) {
+        if (it?.children || (it?.submenu && popover)) {
           e.preventDefault();
           openSub(it, focused, true);
         }
         return;
       }
-      if (inSub) return;
-      const hit = items.find((it): it is MenuItemSpec => it !== 'sep' && !!it.shortcut && !it.disabled && pressed(it.shortcut, e));
+      if (inSub && !subItem?.children) return;
+      const hit = commands.find((it) => !!it.shortcut && !it.disabled && pressed(it.shortcut, e));
       if (hit) {
         e.preventDefault();
         run(hit);
@@ -187,7 +190,7 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
     return () => window.removeEventListener('keydown', key);
   });
 
-  const list = items.map((it, i) =>
+  const renderLines = (rows: typeof items, nested = false) => rows.map((it, i) =>
     it === 'sep' ? (
       <div key={`sep${i}`} role="separator" className={cx('h-px bg-line', popover ? 'mx-2 my-1' : 'mx-4 my-1')} />
     ) : (
@@ -197,17 +200,31 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
         big={!popover}
         open={sub?.label === it.label}
         onRun={(row) => run(it, row)}
-        // a computer's menu: the mouse on a line with a submenu opens it, on any other line closes the open one
-        onHover={popover ? (row) => (it.submenu && !it.disabled ? openSub(it, row) : sub && setSub(null)) : undefined}
+        onHover={popover && !nested ? (row) => {
+          cancelHover();
+          if (sub?.row === row) return;
+          const show = (it.children || it.submenu) && !it.disabled;
+          if (!show && !sub) return;
+          hoverTimer.current = window.setTimeout(() => {
+            if (row.isConnected) show ? openSub(it, row) : setSub(null);
+          }, show ? 110 : 200);
+        } : undefined}
       />
     ),
   );
 
+  const list = renderLines(mobileGroup?.children ?? items);
   if (popover) {
     return (
       <Popover at={at!} label={head.title} box={box} onClose={onClose}
         wide={items.some((item) => item !== 'sep' && !!item.detail)}
-        submenu={sub?.row.isConnected && subItem?.submenu ? { row: sub.row, label: subItem.label, box: subBox, content: subItem.submenu(onClose) } : null}>
+        submenu={sub?.row.isConnected && subItem ? {
+          row: sub.row, label: subItem.label, box: subBox,
+          content: subItem.children
+            ? <div className="min-h-0 overflow-y-auto overscroll-contain">{renderLines(subItem.children, true)}</div>
+            : subItem.submenu?.(onClose),
+          onEnter: cancelHover,
+        } : null}>
         {list}
       </Popover>
     );
@@ -221,13 +238,15 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
           <span className="h-1 w-9 rounded-full bg-line" />
         </div>
         <div className="flex items-center gap-3 border-b border-line px-4 pb-3 pt-1">
-          {head.cover}
+          {mobileGroup ? <button type="button" className="-ml-2 grid size-11 place-items-center" aria-label="Назад" onClick={() => setSub(null)}>
+            <Icon name="back" size={22} />
+          </button> : head.cover}
           <span className="min-w-0">
-            <span className="block truncate font-semibold">{head.title}</span>
-            {head.sub && <span className="block truncate text-[13px] text-muted">{head.sub}</span>}
+            <span className="block truncate font-semibold">{mobileGroup?.label ?? head.title}</span>
+            {(mobileGroup || head.sub) && <span className="block truncate text-[13px] text-muted">{mobileGroup ? head.title : head.sub}</span>}
           </span>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto py-1">{list}</div>
+        <div key={mobileGroup?.label ?? "root"} className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">{list}</div>
       </div>
     </div>,
     document.body,
@@ -284,7 +303,7 @@ function Popover({ at, label, box, onClose, children, wide, submenu }: {
   onClose: () => void;
   children: ReactNode;
   wide: boolean;
-  submenu: { row: Element; box: RefObject<HTMLDivElement | null>; label: string; content: ReactNode } | null;
+  submenu: { row: Element; box: RefObject<HTMLDivElement | null>; label: string; onEnter: () => void; content: ReactNode } | null;
 }) {
   const reference = useMemo<VirtualElement>(() => ({
     getBoundingClientRect: () => ({ width: 0, height: 0, x: at.x, y: at.y, top: at.y, left: at.x, right: at.x, bottom: at.y }),
@@ -304,14 +323,14 @@ function Popover({ at, label, box, onClose, children, wide, submenu }: {
         ref={box}
         role="menu"
         aria-label={label}
-        className={cx('fixed z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-md bg-raised p-1 text-sm shadow-2xl',
-          wide ? 'w-96' : 'w-72')}
+        className={cx('fixed z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl bg-raised p-1 text-sm shadow-lg',
+          wide ? 'w-[22rem]' : 'w-72')}
         style={style}
         onContextMenu={(e) => e.preventDefault()}
       >
         {children}
       </div>
-      {submenu && <SubPanel row={submenu.row} parent={box} box={submenu.box} label={submenu.label}>
+      {submenu && <SubPanel row={submenu.row} parent={box} box={submenu.box} label={submenu.label} onEnter={submenu.onEnter}>
         {submenu.content}
       </SubPanel>}
     </>,
@@ -320,7 +339,8 @@ function Popover({ at, label, box, onClose, children, wide, submenu }: {
 }
 
 /** The submenu beside its line: to the right of the menu, flipped to the left when the window ends there. */
-function SubPanel({ row, parent, box, label, children }: {
+function SubPanel({ row, parent, box, label, children, onEnter }: {
+  onEnter: () => void;
   row: Element;
   parent: RefObject<HTMLDivElement | null>;
   box: RefObject<HTMLDivElement | null>;
@@ -351,8 +371,9 @@ function SubPanel({ row, parent, box, label, children }: {
       ref={box}
       role="menu"
       aria-label={label}
-      className="fixed z-50 flex max-h-[min(28rem,calc(100dvh-16px))] w-64 flex-col overflow-hidden rounded-md bg-raised p-1 text-sm shadow-2xl"
+      className="fixed z-50 flex max-h-[min(28rem,calc(100dvh-16px))] w-72 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl bg-raised p-1 text-sm shadow-lg"
       style={style}
+      onMouseEnter={onEnter}
       onMouseDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -369,7 +390,7 @@ export function MenuDetailBadge({ text, title }: { text?: string | null; title?:
 export function MenuLine({ item, big = false, open = false, onRun, onHover }: { item: Omit<MenuItemSpec, 'onSelect'>; big?: boolean; open?: boolean; onRun: (row: HTMLElement) => void; onHover?: (row: HTMLElement) => void }) {
   const tone = item.disabled ? 'text-dim' : item.danger ? 'text-danger' : '';
   const iconTone = item.active ? 'text-accent' : item.disabled ? 'text-dim' : item.danger ? 'text-danger' : 'text-muted';
-  const more = !!item.submenu && !big;
+  const more = !!item.children || (!!item.submenu && !big);
   return (
     <button
       type="button"
@@ -383,20 +404,20 @@ export function MenuLine({ item, big = false, open = false, onRun, onHover }: { 
       onMouseEnter={onHover ? (e) => onHover(e.currentTarget) : undefined}
       className={cx(
         'flex w-full shrink-0 items-center text-left outline-none',
-        big ? 'min-h-12 gap-4 px-4 text-[15px]' : 'h-10 gap-3 rounded-sm px-3',
+        big ? 'min-h-12 gap-4 px-4 text-[15px]' : 'h-9 gap-2.5 rounded-md px-2.5',
         item.disabled ? 'cursor-default' : 'hover:bg-fg/10 focus-visible:bg-fg/10 active:bg-fg/15',
         open && 'bg-fg/10',
         tone,
       )}
     >
       {item.glyph ? <span className={cx('flex shrink-0 justify-center', big ? 'w-[22px]' : 'w-[18px]')}>{item.glyph}</span>
-        : item.icon ? <Icon name={item.icon} size={big ? 22 : 18} className={cx('shrink-0', iconTone)} /> : <span className={cx('shrink-0', big ? 'w-[22px]' : 'w-[18px]')} />}
+        : item.icon ? <Icon name={item.icon} size={big ? 22 : 17} className={cx('shrink-0', iconTone)} /> : <span className={cx('shrink-0', big ? 'w-[22px]' : 'w-[18px]')} />}
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <span className={cx('truncate', !!item.detail && 'shrink-0')}>{item.label}</span>
         {item.dot && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-ai" />}
         {item.detail && <span className="ml-auto flex min-w-0 items-center">{item.detail}</span>}
       </span>
-      {item.shortcut && !big && <span className="shrink-0 text-xs text-muted">{item.shortcut.replace('+', ' ')}</span>}
+      {item.shortcut && !big && <span className="shrink-0 text-xs text-muted">{item.shortcut}</span>}
       {item.done && <Icon name="check" size={big ? 20 : 18} stroke={3} className="shrink-0 text-accent" />}
       {more && <Icon name="chevron" size={16} className="shrink-0 text-muted" />}
     </button>
@@ -421,24 +442,30 @@ export function menuPressProps(open: (at?: MenuAt) => void) {
     if (holdFrom && Math.hypot(x - holdFrom.x, y - holdFrom.y) > 10) drop();
   };
   return {
+    'data-menu-trigger': '',
     onContextMenu: (e: ReactMouseEvent) => {
       if (typing(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (holdTouch) return; // a finger: the hold itself opens the menu
+      if (holdTouch && (e.nativeEvent as PointerEvent).pointerType !== 'mouse') return; // a finger: the hold itself opens the menu
       open(menuPoint(e));
     },
     onPointerDown: (e: ReactPointerEvent) => {
+      if (typing(e.target) || (e.target as Element).closest('[data-menu-trigger]') !== e.currentTarget) return;
+      drop();
       held = false;
       holdTouch = e.pointerType !== 'mouse';
-      if (!holdTouch) return;
-      holdFrom = menuPoint(e);
+      if (!holdTouch || !e.isPrimary || e.button !== 0) return;
+      const element = e.currentTarget;
+      const point = { ...menuPoint(e), touch: true };
+      holdFrom = point;
       window.clearTimeout(holdTimer);
       holdTimer = window.setTimeout(() => {
+        if (!element.isConnected) return;
         held = true;
         holdFrom = null;
         navigator.vibrate?.(10);
-        open();
+        open(point);
       }, HOLD_MS);
     },
     onPointerMove: (e: ReactPointerEvent) => moved(e.clientX, e.clientY),

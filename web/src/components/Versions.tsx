@@ -14,7 +14,7 @@ import { isCommittedEnter } from '../lib/keys';
 import { listen, useListen } from '../lib/listen';
 import { attempt, toast } from '../lib/ui';
 import { closeVersions, useVersions, type VersionsOf } from '../lib/versions';
-import { trackMenuAt } from '../lib/trackMenu';
+import { trackMenuProps } from '../lib/trackMenu';
 import { type MenuTrack } from './TrackMenu';
 import { Icon } from './Icon';
 import { Cover, ErrorState, Sheet, Spinner, cx } from './ui';
@@ -70,7 +70,7 @@ export function OtherVersions({ trackId, songId }: { trackId?: number | null; so
           // Play the linked recording directly when it has a file indexed by Navidrome.
           const ref = v.nd_song_id ? `nd:${v.nd_song_id}` : v.ref ?? (v.has_file ? `lib:${v.track_id}` : null);
           return (
-            <li key={v.track_id} onContextMenu={trackMenuAt(versionMenuTrack(v, ref), undefined, true)} className="flex items-center">
+            <li key={v.track_id} {...trackMenuProps(versionMenuTrack(v, ref), undefined, true)} className="flex items-center">
               <button
                 type="button"
                 aria-label={`Слушать: ${[v.title, v.label, v.artist].filter(Boolean).join(' · ')}`}
@@ -147,7 +147,7 @@ function Window({ of }: { of: VersionsOf }) {
     const ref = v.ref ?? (v.nd_song_id ? `nd:${v.nd_song_id}` : null);
     const on = !!ref && playing === ref;
     return (
-      <li key={v.track_id} onContextMenu={trackMenuAt(versionMenuTrack(v, ref), undefined, false)} className="flex items-center gap-3 border-b border-line/60 py-1.5 last:border-0">
+      <li key={v.track_id} {...trackMenuProps(versionMenuTrack(v, ref), undefined, false)} className="flex items-center gap-3 border-b border-line/60 py-1.5 last:border-0">
         <button type="button" disabled={!ref} aria-label={`Слушать: ${v.title}`} onClick={() => ref && playVersion(v, ref)} className="group/c relative flex h-10 w-10 shrink-0 items-center justify-center">
           <Cover src={imageUrl(v.cover_url)} size={40} alt="" />
           {ref && (

@@ -1,3 +1,4 @@
+import { menuGroup } from '../lib/menuLayout';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { AlbumOut, ArtistPageOut, TrackOut } from '../api/types';
@@ -13,7 +14,7 @@ import { ArtistServiceButtons } from '../components/ArtistSources';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
 import { buttonClass, Spinner, Button, Cover, Empty, ErrorState, HeroSkeleton, PageHeader, Sheet, cx, SectionTitle, Segmented } from '../components/ui';
-import { ContextMenu, useContextMenu } from '../components/ContextMenu';
+import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
 import { startDownload } from '../lib/actions';
 import { setDisliked, useDisliked } from '../lib/dislikes';
 import { plural, tracksWord } from '../lib/format';
@@ -203,7 +204,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
           </>
         }
       />
-      <div onContextMenu={menu.fromMouse}><ArtistBanner name={shownName} banner={d.banner_url} photo={artist.picture_url} /></div>
+      <div {...menuPressProps(menu.openAt)}><ArtistBanner name={shownName} banner={d.banner_url} photo={artist.picture_url} /></div>
 
       <div className="relative z-[1] min-h-[60dvh] bg-bg">
       {hidden ? (
@@ -297,12 +298,14 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
             followed && { icon: 'x', label: 'Отписаться', onSelect: () => void changeFollow() },
             hasProfiles && { icon: 'external', label: 'Профили и проекты', onSelect: () => setProfiles(true) },
             'sep',
-            names.card && { icon: 'user', label: 'Соцсети, проекты и псевдонимы', shortcut: 'F2', dot: !!artistHint(names.card), onSelect: () => setNaming('names') },
-            names.card && { icon: 'image', priority: 'cover', label: 'Фото и обложка', onSelect: () => setNaming('looks') },
-            names.card && { icon: 'history', label: 'История исполнителя', onSelect: () => navigate(`/history/artist/${names.card!.id}`) },
-            'sep',
-            { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(shownName) },
-            artist.picture_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(menuImage(artist.picture_url)!) },
+            menuGroup('edit', 'Карточка исполнителя', [
+              names.card && { icon: 'user', label: 'Соцсети, проекты и псевдонимы', shortcut: 'F2', dot: !!artistHint(names.card), onSelect: () => setNaming('names') },
+              names.card && { icon: 'image', priority: 'cover', label: 'Фото и обложка', onSelect: () => setNaming('looks') },
+              names.card && { icon: 'history', label: 'История исполнителя', onSelect: () => navigate(`/history/artist/${names.card!.id}`) },
+              'sep',
+              { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(shownName) },
+              artist.picture_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(menuImage(artist.picture_url)!) },
+            ]),
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
             'sep',
             { icon: 'ban', label: hidden ? 'Снова включать исполнителя' : 'Не включать исполнителя', active: hidden, done: hidden, danger: !hidden, onSelect: () => void hide() },

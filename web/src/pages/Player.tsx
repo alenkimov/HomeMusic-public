@@ -9,10 +9,10 @@ import { LikeButton } from '../components/LikeButton';
 import { PlaybackDevicesButton } from '../components/PlaybackDevices';
 import { Lyrics } from '../components/Lyrics';
 import { SaveButton } from '../components/PlaylistsButton';
-import { ContextMenu, useContextMenu } from '../components/ContextMenu';
+import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
 import { AlbumMenu, CreditedArtistMenu, NdAlbumMenu } from '../components/EntityMenus';
 import { TrackMenuButton, menuTrackOf } from '../components/TrackMenu';
-import { trackMenuAt } from '../lib/trackMenu';
+import { trackMenuProps } from '../lib/trackMenu';
 import { imageUrl } from '../lib/img';
 import { copyImage, copyText } from '../lib/share';
 import { toast } from '../lib/ui';
@@ -225,7 +225,7 @@ export function PlayerPage() {
   };
   const side = !wide && !desktop ? null : queueOpen ? 'queue' : lyrics ? 'lyrics' : null;
   const text = <Lyrics refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />;
-  const trackCtx = !isUpload(track) ? trackMenuAt(menuTrackOf(track, info), undefined, true) : undefined;
+  const trackCtx = !isUpload(track) ? trackMenuProps(menuTrackOf(track, info), undefined, true) : {};
 
   const downloadButton = owned || dl === 'done' ? null : dl ? (
     <span className="flex h-11 w-11 shrink-0 items-center justify-center text-info" title="Скачивается в библиотеку">
@@ -279,7 +279,7 @@ export function PlayerPage() {
         <div className="hm-now min-w-0">
       <div className={cx('px-6 pt-2', lyrics && !wide && !desktop && 'hidden')}>
         {/* the line of the text aimed at while seeking lies over the foot of the cover */}
-        <div onContextMenu={trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
+        <div {...trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
           <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
           {!desktop && <MobileSeekPreview refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />}
         </div>
@@ -287,7 +287,7 @@ export function PlayerPage() {
 
       <div className="flex items-center gap-2 px-6 pt-6">
         <div className="min-w-0 flex-1">
-          <PlayingTitle track={track} info={info} mark onContextMenu={trackCtx} className="block truncate text-xl font-bold" />
+          <div {...trackCtx} data-menu-title className="min-w-0"><PlayingTitle track={track} info={info} mark className="block truncate text-xl font-bold" /></div>
           <div className="flex items-center gap-1.5 text-[15px] text-muted">
             <PlayingMarks track={track} onWave={onWave} size={16} />
             {/* every credited artist opens their own page */}
@@ -471,8 +471,8 @@ function Credits({ track, info, phase, error, waiting, local }: {
         {people.map((a, i) => <li key={`${a.ref ?? a.name}:${i}`}><Credit a={a} /></li>)}
       </ul>
       {album && (albumTo
-        ? <Link to={albumTo} onContextMenu={albumMenu.fromMouse} className={albumRow}>{album}</Link>
-        : <div onContextMenu={albumMenu.fromMouse} className={albumRow}>{album}</div>)}
+        ? <Link to={albumTo} {...menuPressProps(albumMenu.openAt)} className={albumRow}>{album}</Link>
+        : <div {...menuPressProps(albumMenu.openAt)} className={albumRow}>{album}</div>)}
       {albumMenu.shown && track.album && (
         track.album_ref || track.release_id ? (
           <AlbumMenu
@@ -546,7 +546,7 @@ function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | n
   // a catalog's record is followed by its ♥; the Hub's own number is no such record
   const followed = a.ref ?? (who && !/^\d+$/.test(who) ? who : undefined);
   return (
-    <div onContextMenu={menu.fromMouse}>
+    <div {...menuPressProps(menu.openAt)}>
       <ArtistRow
         artist={{ name: a.name, to: artistTo(a.ref || a.id ? a : who ? { ...a, ref: who } : a) }}
         picture={<Cover src={photo.data?.url} size={48} round alt="" icon="user" />}

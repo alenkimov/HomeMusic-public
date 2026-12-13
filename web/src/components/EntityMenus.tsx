@@ -1,3 +1,5 @@
+import { useMarkActions } from './LibraryMarks';
+import { menuGroup } from '../lib/menuLayout';
 import { api } from '../api/client';
 import type { AlbumOut, CatalogArtist, NdAlbumOut, NdArtistOut } from '../api/types';
 import { startDownload } from '../lib/actions';
@@ -11,7 +13,7 @@ import { toggleLike, useLiked } from '../lib/stars';
 import { attempt, toast } from '../lib/ui';
 import { startWave } from '../lib/wave';
 import { BrandIcon } from './BrandIcon';
-import { ContextMenu, type MenuAt } from './ContextMenu';
+import { ContextMenu, type MenuItemSpec, type MenuAt } from './ContextMenu';
 import { useMenuDestination } from './MenuDestination';
 import { Cover } from './ui';
 
@@ -34,12 +36,31 @@ const serviceName = (s: string) => (s === 'yandex' ? 'Открыть в Янде
 
 type MenuAlbum = Pick<AlbumOut, 'ref' | 'title' | 'artist'> & Partial<Pick<AlbumOut, 'release_id' | 'artist_ref' | 'hub_artist_id' | 'cover_small_url' | 'cover_url' | 'owned_status' | 'links'>>;
 type MenuArtist = Pick<CatalogArtist, 'ref' | 'name'> & Partial<Pick<CatalogArtist, 'hub_artist_id' | 'picture_small_url' | 'picture_url'>>;
-type MenuNdAlbum = Pick<NdAlbumOut, 'id' | 'title' | 'artist'> & Partial<Pick<NdAlbumOut, 'artist_id' | 'cover_url'>>;
+type MenuNdAlbum = Pick<NdAlbumOut, 'id' | 'title' | 'artist'> & Partial<Pick<NdAlbumOut, 'artist_id' | 'cover_url' | 'release_id'>>;
 type MenuNdArtist = Pick<NdArtistOut, 'id' | 'name'> & Partial<Pick<NdArtistOut, 'cover_url'>>;
+
+function useAlbumCommands(album: MenuAlbum | MenuNdAlbum): MenuItemSpec[] {
+  const { title, artist } = album;
+  const cover = album.cover_url || ('cover_small_url' in album ? album.cover_small_url : null);
+  const ndId = 'id' in album ? album.id : undefined;
+  const ref = album.release_id ? String(album.release_id) : 'ref' in album ? album.ref : undefined;
+  const path = ref ? albumPath({ ref }) : '/lib/album/' + enc(ndId!);
+  const target = { targetType: 'album' as const, ref, ndId, data: { title, artist, cover_url: cover } };
+  const liked = useLiked(target);
+  const { marks, toggle } = useMarkActions();
+  const pinned = marks.some((m) => m.path === path && m.pinned);
+  return [
+    { icon: 'heart', label: liked ? 'Убрать из любимых' : 'Добавить в любимые', shortcut: 'L',
+      active: liked, onSelect: () => void toggleLike(target) },
+    { icon: 'pin', label: pinned ? 'Открепить альбом' : 'Закрепить альбом', active: pinned,
+      onSelect: () => toggle({ kind: 'album', path, title, artist, cover }, 'pin', !pinned) },
+  ];
+}
 
 export function AlbumMenu({ album, at, onClose }: { album: MenuAlbum; at: MenuAt | null; onClose: () => void }) {
   const to = albumPath(album);
   const artistTo = album.artist_ref || album.hub_artist_id ? artistPath({ ref: album.artist_ref ?? '', hub_artist_id: album.hub_artist_id }) : null;
+  const commands = useAlbumCommands(album);
   const artistDestination = useMenuDestination('artist', { refId: album.hub_artist_id || album.artist_ref }, album.artist);
   const full = album.owned_status === 'full';
   return (
@@ -49,6 +70,7 @@ export function AlbumMenu({ album, at, onClose }: { album: MenuAlbum; at: MenuAt
       onClose={onClose}
       entries={[
         { icon: 'disc', label: 'Открыть альбом', onSelect: () => navigate(to) },
+        ...commands,
         full ? { icon: 'download', label: 'Скачано', active: true, done: true, disabled: true, onSelect: () => {} }
           : { icon: 'download', label: album.owned_status === 'partial' ? 'Скачать недостающие' : 'Скачать альбом', shortcut: 'D', onSelect: () => void startDownload({ album_ref: String(album.release_id ?? album.ref) }) },
         'sep',
@@ -61,7 +83,7 @@ export function AlbumMenu({ album, at, onClose }: { album: MenuAlbum; at: MenuAt
         { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(album.title).then((ok) => ok && toast('Название скопировано', 'success')) },
         (album.cover_url || album.cover_small_url) && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyCover(album.cover_url || album.cover_small_url) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'релиз') },
-        ...(album.links ?? []).map((x) => ({ glyph: <BrandIcon service={x.service} size={18} />, label: serviceName(x.service), onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer') })),
+        menuGroup('external', 'Открыть в сервисе', (album.links ?? []).map((x) => ({ glyph: <BrandIcon service={x.service} size={18} />, label: serviceName(x.service), onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer') }))),
       ]}
     />
   );
@@ -111,6 +133,7 @@ export function ArtistMenu({ artist, at, onClose, search }: {
 
 export function NdAlbumMenu({ album, at, onClose }: { album: MenuNdAlbum; at: MenuAt | null; onClose: () => void }) {
   const to = `/lib/album/${enc(album.id)}`;
+  const commands = useAlbumCommands(album);
   const artistDestination = useMenuDestination('artist', { ndId: album.artist_id }, album.artist);
   return (
     <ContextMenu
@@ -119,6 +142,7 @@ export function NdAlbumMenu({ album, at, onClose }: { album: MenuNdAlbum; at: Me
       onClose={onClose}
       entries={[
         { icon: 'disc', label: 'Открыть альбом', onSelect: () => navigate(to) },
+        ...commands,
         album.artist_id && {
           ...artistDestination,
           label: 'Перейти к исполнителю', shortcut: 'Alt+A', onSelect: () => navigate(`/lib/artist/${enc(album.artist_id!)}`),

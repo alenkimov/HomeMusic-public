@@ -1,3 +1,4 @@
+import { mediaMenuProps } from '../lib/mediaMenu';
 import { MarkButtons } from '../components/LibraryMarks';
 import { useState } from 'react';
 import { api, withQuery } from '../api/client';
@@ -33,7 +34,7 @@ export function SpotifyPlaylistPage({ id, query }: { id: string; query: string |
       {!data && !res.error && <Loading text="Читаю плейлист Spotify…" />}
       {data && (
         <>
-          <PlaylistHero
+          <div {...mediaMenuProps({ path: '/spotify/playlist/' + encodeURIComponent(id), title: data.playlist.title, cover: data.playlist.cover_url, artist: data.playlist.owner })}><PlaylistHero
             playlist={{ title: data.playlist.title, kind: 'Плейлист Spotify', cover: data.playlist.cover_url, owners: data.playlist.owner ? [data.playlist.owner] : ['Spotify'] }}
             facts={[tracksWord(data.tracks.length + data.local_tracks)]}
             tracks={data.tracks}
@@ -41,7 +42,7 @@ export function SpotifyPlaylistPage({ id, query }: { id: string; query: string |
               <MarkButtons target={{ kind: 'playlist', path: '/spotify/playlist/' + encodeURIComponent(id), title: data.playlist.title, cover: data.playlist.cover_url, artist: data.playlist.owner ?? 'Spotify' }} />
               <Button icon="transfer" onClick={() => void run()} busy={busy}>Импортировать</Button>
             </span>}
-          />
+          /></div>
           {data.local_tracks > 0 && <p className="px-4 pb-2 text-sm text-muted lg:px-6">Локальные треки войдут в перенос — {data.local_tracks}</p>}
           {data.skipped > 0 && <p className="px-4 pb-2 text-sm text-muted lg:px-6">Пропущено недоступных записей и подкастов — {data.skipped}</p>}
           <TrackTable tracks={data.tracks} numbered album>

@@ -1,3 +1,4 @@
+import { mediaMenuProps } from '../lib/mediaMenu';
 import { MarkButtons } from '../components/LibraryMarks';
 import { useEffect, useMemo, useState } from 'react';
 import { forYouOpened } from '../lib/forYou';
@@ -181,7 +182,7 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
         offline={mix === undefined && issue === null && !mixBuilding && !issueBuilding && tracks.length > 0 ? { key: `foryou:${kind}`, to: path, tracks } : undefined}
       />
       {!search.alone && (
-        <PlaylistHero
+        <div {...mediaMenuProps({ path, title, cover: tracks[0]?.cover_url })}><PlaylistHero
           playlist={{ title, kind: 'Для вас', cover: tracks[0]?.cover_url }}
           art={<ListCover tracks={tracks} icon={icon} />}
           right={issue == null && <span className="hm-marks"><MarkButtons target={{ kind: 'playlist', path, title, cover: tracks[0]?.cover_url }} /></span>}
@@ -189,7 +190,7 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
           tracks={playing}
           context={d.context}
           listId={listId}
-        />
+        /></div>
       )}
       {tracks.length ? (
         <>

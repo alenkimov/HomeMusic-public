@@ -1,3 +1,4 @@
+import { mediaMenuProps } from '../lib/mediaMenu';
 import { useState } from 'react';
 import { api } from '../api/client';
 import { useForYouSummary } from '../lib/forYou';
@@ -62,7 +63,7 @@ function Tile({ kind, to, design, title, sub, fresh }: { kind?: string; to: stri
   };
   return (
     <div className="group relative min-w-0 snap-start">
-      <Link to={to} className="block rounded-lg focus-visible:outline-offset-[-2px]">
+      <Link {...mediaMenuProps({ path: to, title })} to={to} className="block rounded-lg focus-visible:outline-offset-[-2px]">
         <Sleeve design={design} />
         <span className="mt-2 flex items-center gap-1.5 text-sm font-semibold leading-tight">
           {fresh && <span aria-label="Новый" className="size-1.5 shrink-0 rounded-full bg-accent" />}

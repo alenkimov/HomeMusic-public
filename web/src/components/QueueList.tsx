@@ -4,7 +4,7 @@ import { getListenState, moveInQueue, moveManualQueue, playManualQueueAt, playQu
 import { isUpload, type ListenTrack } from '../lib/listenTrack';
 import { removeManualQueue } from '../lib/manualQueue';
 import { useHubReachable } from '../lib/reach';
-import { trackMenuAt } from '../lib/trackMenu';
+import { trackMenuProps } from '../lib/trackMenu';
 import { Icon } from './Icon';
 import { TrackCell } from './Track';
 import { TrackMenuButton, menuTrackOf } from './TrackMenu';
@@ -152,7 +152,7 @@ export const QueueList = memo(function QueueList({ queue, index, onWave, shuffle
     const menu = isUpload(track) ? null : menuTrackOf(track);
     const extra = current ? undefined : [{ icon: 'x' as const, label: 'Убрать из очереди', shortcut: 'Del', onClick: remove }];
     return (
-      <div data-queue-row={at} onContextMenu={menu ? trackMenuAt(menu, extra, true) : undefined} className={cx('flex h-full items-center gap-1 rounded-lg', drag?.key === row.key && 'bg-fg/10')}>
+      <div data-queue-row={at} {...(menu ? trackMenuProps(menu, extra, true) : {})} className={cx('flex h-full items-center gap-1 rounded-lg', drag?.key === row.key && 'bg-fg/10')}>
         <button type="button" onClick={play} className="flex min-w-0 flex-1 items-center gap-3 py-1.5 text-left" aria-label={`Слушать «${track.title}»`}>
           <TrackCell track={{ title: track.title, cover: track.cover_small_url || track.cover_url, identity: track }} playing={current}
             sub={<span className="flex items-center gap-1">
@@ -164,7 +164,7 @@ export const QueueList = memo(function QueueList({ queue, index, onWave, shuffle
         {!current && <>
           <IconButton icon="x" label="Убрать из очереди" onClick={remove} size={18} className="w-9 text-muted" />
           {(row.section !== 'manual' || canMoveManual) && <span role="button" aria-label={`Перетащить «${track.title}»`} title="Перетащить"
-            onPointerDown={(e) => grab(e, at)} className="-mr-2 flex h-11 w-9 shrink-0 cursor-grab touch-none items-center justify-center text-muted hover:text-fg active:cursor-grabbing">
+            onPointerDown={(e) => { e.stopPropagation(); grab(e, at); }} className="-mr-2 flex h-11 w-9 shrink-0 cursor-grab touch-none items-center justify-center text-muted hover:text-fg active:cursor-grabbing">
             <Icon name="grip" size={18} />
           </span>}
         </>}

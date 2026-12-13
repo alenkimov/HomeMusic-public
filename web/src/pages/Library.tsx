@@ -1,3 +1,4 @@
+import { mediaMenuProps } from '../lib/mediaMenu';
 import { CreatePlaylist, EditPins, LibraryList } from '../components/LibraryList';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
 import { useLikedCount } from '../lib/stars';
@@ -65,7 +66,7 @@ export function LibraryPage() {
         )}
         <section aria-label="Плейлисты">
           <Link to="/playlists" className="hm-section-name flex min-h-11 items-center justify-between">Плейлисты <span className="text-sm font-medium text-muted">Все ›</span></Link>
-        <Link to="/liked" className="flex min-h-14 px-3 items-center gap-3 hover:text-accent">
+        <Link {...mediaMenuProps({ path: '/liked', title: 'Любимое' })} to="/liked" className="flex min-h-14 px-3 items-center gap-3 hover:text-accent">
           <span className="grid size-11 place-items-center rounded-lg bg-accent/15 text-accent"><Icon name="heart" size={22} filled /></span>
           <span className="flex-1 font-semibold">Любимое</span>
           {likedCount != null && <span className="text-sm text-muted">{tracksWord(likedCount)}</span>}

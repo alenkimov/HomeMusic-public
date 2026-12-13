@@ -1,3 +1,4 @@
+import { mediaMenuProps } from '../lib/mediaMenu';
 import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import type { RecentPlaceOut, ReleaseOut, TrackOut } from '../api/types';
@@ -58,7 +59,7 @@ export function HomePage() {
 
 function Place({ p }: { p: RecentPlaceOut }) {
   return (
-    <Link to={p.to} title={p.title} className="flex h-(--place-size) min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-surface pr-2 hover:bg-raised @[44rem]:gap-3">
+    <Link {...mediaMenuProps({ path: p.to, title: p.title, cover: p.cover_url })} to={p.to} title={p.title} className="flex h-(--place-size) min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-surface pr-2 hover:bg-raised @[44rem]:gap-3">
       {p.cover_url ? (
         <Cover src={p.cover_url} round={p.round} icon={p.icon as IconName} alt="" className={p.round ? 'ml-1 size-[calc(var(--place-size)-.5rem)]' : 'size-(--place-size) !rounded-none'} />
       ) : (

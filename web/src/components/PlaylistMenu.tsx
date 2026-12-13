@@ -23,6 +23,7 @@ export function PlaylistMenu() {
   const target = useRef<MenuPlaylist | null>(null);
 
   const p = open?.playlist;
+  const page = p ? '/playlist/' + encodeURIComponent(p.id) : '';
   const drop = async (x: MenuPlaylist) => {
     if (!(await confirmDialog({ title: `Удалить плейлист «${x.name}»?`, body: 'Песни останутся в библиотеке.', okLabel: 'Удалить', danger: true }))) return;
     if (!(await attempt(() => api.deletePlaylist(x.id), 'Плейлист удалён'))) return;
@@ -48,9 +49,11 @@ export function PlaylistMenu() {
           head={{ title: p.name, sub: 'Плейлист', cover: <Cover src={p.cover_url ? `${p.cover_url}&size=160` : null} size={44} icon="playlist" /> }}
           onClose={closePlaylistMenu}
           entries={[
+            location.hash !== '#' + page && { icon: 'external', label: 'Открыть плейлист', onSelect: () => navigate(page) },
             { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(p.name) },
-            p.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(imageUrl(p.cover_url)!) },
             { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', onSelect: () => setRenaming(p) },
+            'sep',
+            p.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(imageUrl(p.cover_url)!) },
             { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => {
               target.current = p;
               file.current?.click();
