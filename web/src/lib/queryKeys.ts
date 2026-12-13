@@ -28,6 +28,7 @@ export const qk = {
     fileDoubles: () => ['library', 'file-doubles'] as const,
     trash: () => ['library', 'trash'] as const,
     releases: () => ['library', 'releases'] as const,
+    releaseCount: ['library', 'releases', 'count'] as const,
     tags: () => ['library', 'tags'] as const,
     genreSources: () => ['library', 'genre-sources'] as const,
     trackPlaylists: (key: string) => ['library', 'track-playlists', key] as const,

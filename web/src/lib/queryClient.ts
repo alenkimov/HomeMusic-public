@@ -207,7 +207,7 @@ export function resetQueryCache() {
 
 // --- typed domain invalidators (replacing data `window` events) ------------------------------------------------------
 
-export type FavoriteChange = { ref?: string; star?: boolean };
+export type FavoriteChange = { ref?: string; star?: boolean; artistsChanged?: boolean };
 
 const trackEditedSubs = new Set<() => void>();
 const favoriteSubs = new Set<(detail: FavoriteChange) => void>();

@@ -720,7 +720,7 @@ export const api = {
   // «Релизы» (lib/releases.ts)
   releases: (signal?: AbortSignal) => request<ReleasesOut>('GET', '/api/releases', { signal }),
   releasesCount: () => request<Answer<'/api/releases/count', 'get'>>('GET', '/api/releases/count'),
-  releasesSeen: () => request<OkOut>('POST', '/api/releases/seen'),
+  releasesSeen: (ids: number[]) => request<OkOut>('POST', '/api/releases/seen', { json: { ids } }),
   // «Статистика» (lib/stats.ts)
   stats: (q: { period: StatsPeriod; by: StatsBy; limit: number }, signal?: AbortSignal) => request<StatsOut>('GET', withQuery('/api/stats', { ...q, tz: timeZone() }), { signal }),
   statsTrack: (ndSongId: string) => request<StatsTrackOut>('GET', withQuery('/api/stats/track', { nd_song_id: ndSongId })),

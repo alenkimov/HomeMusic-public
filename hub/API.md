@@ -475,6 +475,9 @@ Restore: `python -m app.backup restore [--day YYYY-MM-DD] [--yes]` with the Hub 
 ## Playlists
 | Method | Path | Body → Response |
 |---|---|---|
+| GET | `/api/releases` | Followed artists and up to 300 recent releases. Each release includes `unseen_ids` for its unread provider rows. |
+| GET | `/api/releases/count` | Unseen release and followed artist counts. |
+| POST | `/api/releases/seen` | `{"ids":[…]}` marks only the supplied rows of this account as read (up to 300). An empty list changes nothing. A request without a body retains the legacy mark-all behavior. |
 | GET | `/api/library/marks` | `LibraryMarkOut[]`, pinned first, newest pins first. Album likes still use the favorites journal. |
 | PUT | `/api/library/marks` | `LibraryMarkIn` → `OkOut`. Set a single pin or playlist like. Each account can pin 100 albums and 100 playlists independently. Returns 409 at the limit. |
 | GET | `/api/playlists` | `PlaylistOut[]` in the listener's manual order, new playlists last |

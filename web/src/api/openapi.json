@@ -14754,6 +14754,23 @@
     ],
     "summary": "Seen",
     "operationId": "seen_api_releases_seen_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/SeenIn"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
     "responses": {
      "200": {
       "description": "Successful Response",
@@ -14761,6 +14778,16 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
         }
        }
       }
@@ -24182,6 +24209,13 @@
       "type": "boolean",
       "title": "New"
      },
+     "unseen_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "title": "Unseen Ids"
+     },
      "tracks": {
       "anyOf": [
        {
@@ -24208,6 +24242,7 @@
      "cover_url",
      "nb_tracks",
      "new",
+     "unseen_ids",
      "tracks"
     ],
     "title": "FeedReleaseOut",
@@ -39968,6 +40003,24 @@
     ],
     "title": "SearchTracksOut",
     "description": "A further page of the catalog track search."
+   },
+   "SeenIn": {
+    "properties": {
+     "ids": {
+      "items": {
+       "type": "integer",
+       "exclusiveMinimum": 0.0
+      },
+      "type": "array",
+      "maxItems": 300,
+      "title": "Ids"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ids"
+    ],
+    "title": "SeenIn"
    },
    "SelectionIn": {
     "properties": {

@@ -9,6 +9,10 @@ export function startQuerySync(): () => void {
   const refreshMarks = () => coalesceInvalidate('library:marks', qk.library.marks);
   const offMarks = hubEvents.on('library_marks', refreshMarks);
   const offLibrary = hubEvents.on('library', (e) => {
+    if (e.kind === 'releases') {
+      coalesceInvalidate('library:releases', qk.library.releases(), 400);
+      return;
+    }
     if (e.kind === 'playlist') refreshMarks();
     coalesceInvalidate('library:playlists', qk.library.playlists());
     if (listChanged(e)) coalesceInvalidate('library:selections', qk.library.selections());

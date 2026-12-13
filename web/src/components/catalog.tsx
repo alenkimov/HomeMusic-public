@@ -535,7 +535,7 @@ export function TrackRow({
         right={{ icon: 'queue', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueue([menuTrack.listen as ListenTrack])) toast(`В очереди: «${displayTitle}»`, 'success'); })(); } }}
         left={{ icon: 'plus', armedIcon: 'check', onAction: () => setPicking(true) }}
       >
-        <div className={cx('flex min-h-16 items-center', releaseFeed ? 'group/track min-w-0 gap-2 rounded-lg px-2 py-1 hover:bg-fg/5 focus-within:bg-fg/5' : 'gap-1 pl-4 pr-1', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
+        <div className={cx('flex min-h-16 items-center', releaseFeed ? 'group/track min-w-0 gap-1 rounded-lg pl-2 py-1 @min-[27rem]/releases:gap-2 @min-[27rem]/releases:pr-2 hover:bg-fg/5 focus-within:bg-fg/5' : 'gap-1 pl-4 pr-1', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
           {releaseFeed ? (
             <>
               {tap('flex min-h-11 shrink-0 items-center gap-2 rounded-md', lead(desktop))}
@@ -554,7 +554,7 @@ export function TrackRow({
           ))}
           {downloading && <span className="flex w-6 justify-center text-info" title="Сохраняется в библиотеку"><Spinner size={14} /></span>}
           {selected && <Icon name="check" size={18} stroke={3} className="shrink-0 text-accent" />}
-          {releaseFeed && !needsFile && track.duration_s != null && <span className="shrink-0 text-xs tabular-nums text-dim">{fmtDuration(track.duration_s)}</span>}
+          {releaseFeed && !needsFile && track.duration_s != null && <span className="hidden shrink-0 text-xs tabular-nums text-dim @min-[27rem]/releases:inline">{fmtDuration(track.duration_s)}</span>}
           <span data-row-actions className="contents">
             {primaryAction ?? (!needsFile && !selecting && (
               <SaveButton songId={likeTarget.songId} refId={track.ref} listKey={tagKey(track)} title={track.title} data={likeTarget.data} />

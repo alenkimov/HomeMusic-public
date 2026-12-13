@@ -7,14 +7,15 @@ import { ForYouTiles } from '../components/ForYouTiles';
 import { Icon, type IconName } from '../components/Icon';
 import { WaveHero } from '../components/WaveHero';
 import { Cover, PageBar } from '../components/ui';
-import { useHubEvent } from '../lib/events';
+import { withAlbumCover } from '../lib/albumTracks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { useUnseenReleases } from '../lib/releases';
+import { useReleases } from '../lib/releases';
 import { Link } from '../lib/router';
 
 export function HomePage() {
-  const fresh = useUnseenReleases();
+  const releases = useReleases();
+  const fresh = releases.data?.unseen ?? 0;
   const recent = useHubQuery({
     queryKey: qk.library.recent(),
     queryFn: (s) => api.recentPlaces(s),
@@ -45,7 +46,7 @@ export function HomePage() {
               : Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="h-(--place-size) rounded-lg bg-surface" />)}
           </section>
         )}
-        <NewReleases />
+        <NewReleases res={releases} />
         <section aria-label="Для вас">
           <h2 className="hm-section-name mb-3">Для вас</h2>
           <ForYouTiles />
@@ -73,18 +74,12 @@ function Place({ p }: { p: RecentPlaceOut }) {
 const TRACKS = 10; // tracks of «Новые релизы»
 const OF_ONE = 3; // …of one release at most: an album of twelve would leave room for nobody else
 
-function NewReleases() {
-  const res = useHubQuery({
-    queryKey: qk.library.releases(),
-    queryFn: (s) => api.releases(s),
-    keep: 'releases',
-  });
-  useHubEvent('library', (e) => (e as { kind?: string }).kind === 'releases' && res.reload(true));
+function NewReleases({ res }: { res: ReturnType<typeof useReleases> }) {
   const [tracks, showTracks] = useState(false);
   const rows = useMemo(() => {
     const out: { t: TrackOut; r: ReleaseOut }[] = [];
     for (const r of res.data?.items ?? []) {
-      for (const t of (r.tracks ?? []).slice(0, OF_ONE)) {
+      for (const t of withAlbumCover(r.tracks?.slice(0, OF_ONE), r.cover_url)) {
         if (out.length >= TRACKS) return out;
         out.push({ t, r });
       }

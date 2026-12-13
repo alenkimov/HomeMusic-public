@@ -1,57 +1,85 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { api } from '../api/client';
-import { hubEvents } from './events';
-import { onFavoriteChanged } from './queryClient';
+import type { ReleasesOut } from '../api/types';
+import { useHubQuery } from './query';
+import { coalesceInvalidate, onFavoriteChanged, queryClient, rememberSnapshot } from './queryClient';
+import { qk } from './queryKeys';
+import { applySeen } from './releaseFeed';
+import { useRoute } from './router';
 
-/** «Подписки» in numbers: how many artists the user follows and how many of their releases the user has not seen —
- * the mark on the bell of «Главная» and beside «Подписки». Asked once, then again when the Hub says it has found
- * new ones or a follow changes; the page zeroes the unseen when opened. */
+const key = qk.library.releases();
+const countKey = qk.library.releaseCount;
+const freshFor = 90_000;
 
-let state = { unseen: 0, artists: 0 };
-let asked = false;
-const subs = new Set<() => void>();
-const subscribe = (cb: () => void) => {
-  subs.add(cb);
-  return () => void subs.delete(cb);
-};
-const set = (next: typeof state) => {
-  if (next.unseen === state.unseen && next.artists === state.artists) return;
-  state = next;
-  subs.forEach((f) => f());
-};
-
-function refreshUnseenReleases() {
-  asked = true;
-  api.releasesCount().then((r) => set({ unseen: r.unseen, artists: r.artists }), () => undefined);
-}
-
-export const setUnseenReleases = (n: number) => set({ ...state, unseen: n });
-
-function useAsked() {
+// Home and the full feed share one request. The sidebar needs only the count on other routes.
+export function useReleases() {
+  const res = useHubQuery({
+    queryKey: key, keep: 'releases', staleTime: freshFor,
+    queryFn: (s) => api.releases(s),
+  });
   useEffect(() => {
-    if (!asked) refreshUnseenReleases();
-  }, []);
+    if (res.data) queryClient.setQueryData(countKey, res.data.unseen);
+  }, [res.data]);
+  return res;
 }
 
 export function useUnseenReleases(): number {
-  useAsked();
-  return useSyncExternalStore(subscribe, () => state.unseen, () => 0);
+  const { path } = useRoute();
+  const { data } = useQuery({
+    queryKey: countKey, staleTime: freshFor,
+    enabled: path !== '/home' && path !== '/subscriptions' && path !== '/',
+    queryFn: async () => (await api.releasesCount()).unseen,
+  });
+  return data ?? 0;
 }
 
-/** How many artists the user follows. */
-export function useFollowedCount(): number {
-  useAsked();
-  return useSyncExternalStore(subscribe, () => state.artists, () => 0);
-}
-
-hubEvents.on('library', (e) => {
-  if ((e as { kind?: string }).kind === 'releases') refreshUnseenReleases();
+onFavoriteChanged(({ artistsChanged }) => {
+  if (artistsChanged) coalesceInvalidate('library:releases', key, 400);
 });
-hubEvents.on('reconnect', () => asked && refreshUnseenReleases());
-// an artist followed or not any more (the ♥ of the Hub): a moment later, when the Hub has written it
-if (typeof window !== 'undefined') onFavoriteChanged(() => asked && window.setTimeout(refreshUnseenReleases, 1500));
+
+let generation = 0;
+const waiting = new Set<number>();
+const sending = new Set<number>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+export function queueSeen(ids: number[]) {
+  for (const id of ids) if (!sending.has(id)) waiting.add(id);
+  if (waiting.size && !timer) timer = setTimeout(flushSeen, 600);
+}
+
+export function flushSeen() {
+  clearTimeout(timer);
+  timer = undefined;
+  if (!waiting.size) return;
+  const account = generation;
+  const batch = [...waiting].slice(0, 300);
+  for (const id of batch) {
+    waiting.delete(id);
+    sending.add(id);
+  }
+  if (waiting.size) timer = setTimeout(flushSeen, 600);
+  void api.releasesSeen(batch).then(() => {
+    if (generation !== account) return;
+    const current = queryClient.getQueryData<ReleasesOut>(key);
+    if (!current) return;
+    const next = applySeen(current, new Set(batch));
+    if (next === current) return;
+    queryClient.setQueryData(key, next);
+    queryClient.setQueryData(countKey, next.unseen);
+    rememberSnapshot('releases', next);
+  }, () => {
+    // No acknowledgement: keep the unread dots and retry on the next visit.
+    if (generation === account) void queryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
+  }).finally(() => {
+    if (generation === account) for (const id of batch) sending.delete(id);
+  });
+}
 
 export function resetReleases() {
-  asked = false;
-  set({ unseen: 0, artists: 0 });
+  generation++;
+  clearTimeout(timer);
+  timer = undefined;
+  waiting.clear();
+  sending.clear();
 }

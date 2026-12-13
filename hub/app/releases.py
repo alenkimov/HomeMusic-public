@@ -342,7 +342,8 @@ class FeedReleaseOut(Schema):
     release_date: date
     cover_url: str | None
     nb_tracks: int | None
-    new: bool  # not seen before this opening of the feed
+    new: bool
+    unseen_ids: list[int]  # unseen provider rows grouped under this catalog release
     tracks: list[TrackOut] | None  # its tracks; none: the catalog has not been asked for them yet
 
 
@@ -366,8 +367,12 @@ async def feed(s: AsyncSession, user_id: int) -> ReleasesOut:
             .order_by(ArtistRelease.release_date.desc(), ArtistRelease.id.desc()).limit(FEED_LIMIT))).scalars()) if artists else []
         addresses, _ = await registry.addresses(s, (r.album_ref for r in rows))
     by_release: dict[int | str, ArtistRelease] = {}
+    unseen_ids: dict[int | str, list[int]] = defaultdict(list)
     for row in rows:
-        by_release.setdefault(addresses.get(row.album_ref, row.album_ref), row)
+        key = addresses.get(row.album_ref, row.album_ref)
+        by_release.setdefault(key, row)
+        if row.seen_at is None:
+            unseen_ids[key].append(row.id)
     rows = list(by_release.values())
     looked = {c.artist_ref: c for c in (await s.execute(
         select(ArtistReleaseCheck).where(ArtistReleaseCheck.user_id == user_id))).scalars()} if artists else {}
@@ -381,8 +386,8 @@ async def feed(s: AsyncSession, user_id: int) -> ReleasesOut:
     with timings.phase("tracks"):
         told = iter(await annotate_tracks(s, [t for ts in kept for t in ts], user_id))
     fresh: dict[str, int] = {}
-    for r in rows:
-        if r.seen_at is None:
+    for key, r in by_release.items():
+        if unseen_ids[key]:
             fresh[artists[r.artist_ref].ref] = fresh.get(artists[r.artist_ref].ref, 0) + 1
 
     def last(f: Follow) -> date | None:
@@ -400,18 +405,20 @@ async def feed(s: AsyncSession, user_id: int) -> ReleasesOut:
             new=fresh.get(f.ref, 0),
         ) for f in whom],
         items=[FeedReleaseOut(
-            album_ref=str(addresses.get(r.album_ref, r.album_ref)), title=r.title, artist=r.artist,
+            album_ref=str(key), title=r.title, artist=r.artist,
             artist_ref=artists[r.artist_ref].ref,
             record_type=r.record_type, release_date=r.release_date, cover_url=r.cover_url,
-            nb_tracks=r.nb_tracks, new=r.seen_at is None,
+            nb_tracks=r.nb_tracks, new=bool(unseen_ids[key]), unseen_ids=unseen_ids[key],
             tracks=[next(told) for _ in ts] if r.tracks_json is not None else None,
-        ) for r, ts in zip(rows, kept, strict=True)],
+        ) for (key, r), ts in zip(by_release.items(), kept, strict=True)],
     )
 
 
-async def mark_seen(s: AsyncSession, user_id: int, now: datetime | None = None) -> None:
-    await s.execute(update(ArtistRelease).where(ArtistRelease.user_id == user_id, ArtistRelease.seen_at.is_(None))
-                    .values(seen_at=now or utcnow()))
+async def mark_seen(s: AsyncSession, user_id: int, now: datetime | None = None, *, ids: list[int] | None = None) -> None:
+    stmt = update(ArtistRelease).where(ArtistRelease.user_id == user_id, ArtistRelease.seen_at.is_(None))
+    if ids is not None:  # Older clients still acknowledge the whole feed with an empty POST.
+        stmt = stmt.where(ArtistRelease.id.in_(ids))
+    await s.execute(stmt.values(seen_at=now or utcnow()))
 
 
 async def loop() -> None:

@@ -6,6 +6,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, Depends
+from pydantic import Field, PositiveInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import releases, timings
@@ -64,7 +65,12 @@ async def count(user: User = Depends(current_user), s: AsyncSession = Depends(ge
     return ReleasesCountOut(unseen=unseen, artists=len(artists))
 
 
+class SeenIn(Schema):
+    ids: list[PositiveInt] = Field(max_length=releases.FEED_LIMIT)
+
+
 @router.post("/seen")
-async def seen(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
-    await releases.mark_seen(s, user.id)
+async def seen(body: SeenIn | None = None, user: User = Depends(current_user),
+               s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+    await releases.mark_seen(s, user.id, ids=body.ids if body else None)
     return OkOut()

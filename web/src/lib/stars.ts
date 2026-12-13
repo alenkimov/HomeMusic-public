@@ -302,7 +302,7 @@ export async function toggleLike(t: LikeTarget, quiet = false, notifyDownload = 
     const trackRef = typeOf(t) === 'track' ? t.ref ?? undefined : undefined;
     if (!liked && trackRef) pendingRefs.delete(trackRef);
     if (liked) downloadAlbum(target);
-    invalidateFavorite({ ref: trackRef, star: liked });
+    invalidateFavorite({ ref: trackRef, star: liked, artistsChanged: typeOf(t) === 'artist' });
     if (typed && liked && trackRef && !trackRef.startsWith('nd:') && !target.nd_song_id) {
       void api.download({ track_refs: [trackRef] }).then((result) => {
         if (generation !== epoch || !(result.queued > 0 || result.expanding)) return;
@@ -368,7 +368,7 @@ onSettled((c: Change, result: unknown) => {
   // a catalog track liked offline is downloaded now, as a ♥ given online would have been
   const refs = c.liked ? targets.filter((x) => (x.target_type ?? 'track') === 'track' && x.ref && !x.ref.startsWith('nd:') && !x.nd_song_id).map((x) => x.ref as string) : [];
   if (refs.length) void api.download({ track_refs: refs }).then((r) => { if (r.queued > 0 || r.expanding) refs.forEach(markQueued); }, () => undefined);
-  invalidateFavorite({ star: c.liked });
+  invalidateFavorite({ star: c.liked, artistsChanged: targets.some((x) => x.target_type === 'artist') });
 });
 onDropped((c: Change) => {
   if (c.kind !== 'star') return;

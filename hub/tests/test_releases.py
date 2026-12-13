@@ -80,6 +80,17 @@ async def test_the_feed_of_followed_artists(env, monkeypatch):
     r = await feed(c)
     assert [len(i["tracks"]) for i in r["items"]] == [2, 2]
 
+    # A cached page or an artist filter may have shown only one of the two releases.
+    ids = r["items"][0]["unseen_ids"]
+    assert len(ids) == 1
+    for batch in ([], ids, ids):
+        assert (await c.post("/api/releases/seen", json={"ids": batch})).status_code == 200
+    r = await feed(c)
+    assert [item["new"] for item in r["items"]] == [False, True]
+    assert r["unseen"] == r["following"][0]["new"] == 1
+    assert r["items"][0]["unseen_ids"] == []
+    assert (await c.post("/api/releases/seen", json={"ids": [1] * 301})).status_code == 422
+
     # opened: nothing is new any more; the artist is not looked up again before its time
     assert (await c.post("/api/releases/seen")).status_code == 200
     r = await feed(c)

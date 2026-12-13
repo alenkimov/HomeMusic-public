@@ -8699,6 +8699,8 @@ export interface components {
             nb_tracks: number | null;
             /** New */
             new: boolean;
+            /** Unseen Ids */
+            unseen_ids: number[];
             /** Tracks */
             tracks: components["schemas"]["TrackOut"][] | null;
         };
@@ -13803,6 +13805,11 @@ export interface components {
             tracks: components["schemas"]["SearchTrackOut"][];
             /** Next Offset */
             next_offset: number | null;
+        };
+        /** SeenIn */
+        SeenIn: {
+            /** Ids */
+            ids: number[];
         };
         /** SelectionIn */
         SelectionIn: {
@@ -26088,7 +26095,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SeenIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -26097,6 +26108,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

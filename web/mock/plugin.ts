@@ -11,6 +11,7 @@ type Json = Record<string, unknown>;
 const now = () => new Date().toISOString();
 let accent = 'green';
 let searchHistory: SearchRecent[] = [];
+const unreadReleases = new Set([1, 2, 5]);
 const albumEditions = new Map<number, number[]>();
 // `size` only shows in the address (the real Hub has 1000 px and 250 px covers): lists must ask for the small one
 const cover = (seed: string, size = 1000) => `/mock-cover/${encodeURIComponent(seed)}.svg?size=${size}`;
@@ -600,6 +601,16 @@ function mockFavorite(target: FavoriteTarget, liked: boolean, eventId: string, t
   }
   return subject;
 }
+
+for (const artist of ARTISTS) {
+  mockFavorite({ target_type: 'artist', ref: artist.ref, target_data: { name: artist.name } }, true, 'follow-' + artist.ref, now());
+}
+
+function followingArtists() {
+  const liked = new Set([...favoriteSubjects.values()].filter((s) => s.target_type === 'artist' && s.liked).map((s) => s.ref));
+  return ARTISTS.filter((a) => liked.has(a.ref));
+}
+
 const playEvents: Json[] = [];
 let dislikes: Json[] = [];
 const listenAudio = new Map<string, Buffer>();
@@ -1457,12 +1468,34 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     ];
     return send(res, 200, places), true;
   }
+  if (p === '/api/releases/count') {
+    const artists = followingArtists();
+    const unseen = [...unreadReleases].filter((id) => artists.includes(ARTISTS[(id - 1) % ARTISTS.length])).length;
+    return send(res, 200, { artists: artists.length, unseen }), true;
+  }
+  if (p === '/api/releases/seen' && m === 'POST') {
+    const { ids } = await readJson(req);
+    if (Array.isArray(ids)) ids.forEach((id) => unreadReleases.delete(id));
+    else unreadReleases.clear();
+    return send(res, 200, { ok: true }), true;
+  }
   if (p === '/api/releases' && m === 'GET') {
-    const items = RELEASES.map((_, i) => {
-      const a = albumOut(i);
-      return { ...a, album_ref: a.ref, new: i < 2, tracks: [trackOut(i, 1)] };
+    const items = RELEASES.map((r, i) => {
+      const artist = ARTISTS[i % ARTISTS.length];
+      const a = albumOut(i, artist);
+      const fresh = unreadReleases.has(i + 1);
+      const date = new Date(Date.now() - Math.floor(i / 2) * 86400000).toISOString().slice(0, 10);
+      return { ...a, release_date: date, album_ref: a.ref, new: fresh, unseen_ids: fresh ? [i + 1] : [],
+        tracks: Array.from({ length: r.n }, (_, j) => ({ ...trackOut(i, j + 1),
+          artist: artist.name, artists: [artist.name], artist_ref: artist.ref, hub_artist_id: artist.hub_artist_id })) };
     });
-    return send(res, 200, { artists: 1, unseen: 2, following: [], items }), true;
+    const following = followingArtists().map((artist) => {
+      const by = items.filter((r) => r.artist_ref === artist.ref);
+      return { ...artist, like_ref: artist.ref, new: by.filter((r) => r.new).length,
+        last_release_date: by[0]?.release_date, last_release_title: by[0]?.title };
+    });
+    const visible = items.filter((r) => following.some((f) => f.ref === r.artist_ref));
+    return send(res, 200, { artists: following.length, unseen: visible.filter((r) => r.new).length, following, items: visible }), true;
   }
   if (p === '/api/plays/events' && m === 'POST') {
     const events = ((await readJson(req)).events as Json[] | undefined) ?? [];
