@@ -6974,13 +6974,54 @@
     }
    }
   },
+  "/api/playlists/order": {
+   "put": {
+    "tags": [
+     "playlists"
+    ],
+    "summary": "Order Playlists",
+    "operationId": "order_playlists_api_playlists_order_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PlaylistPositionsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/playlists/of-track": {
    "get": {
     "tags": [
      "playlists"
     ],
     "summary": "Of Track",
-    "description": "The user's playlists for a track's «in playlists» window: which of them have the track, the ones changed\nlast first.",
+    "description": "The user's playlists for a track's «in playlists» window: which of them have the track, in the listener's order.",
     "operationId": "of_track_api_playlists_of_track_get",
     "parameters": [
      {
@@ -37201,6 +37242,30 @@
      "tracks"
     ],
     "title": "PlaylistPageOut"
+   },
+   "PlaylistPositionsIn": {
+    "properties": {
+     "previous": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Previous"
+     },
+     "playlist_ids": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Playlist Ids"
+     }
+    },
+    "type": "object",
+    "required": [
+     "previous",
+     "playlist_ids"
+    ],
+    "title": "PlaylistPositionsIn"
    },
    "PlaylistRemoveIn": {
     "properties": {

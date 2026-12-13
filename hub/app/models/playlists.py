@@ -46,6 +46,7 @@ class Playlist(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    position: Mapped[int | None] = mapped_column()
     kind: Mapped[str] = mapped_column(String(8), default="user")
     name: Mapped[str] = mapped_column(String(200))
     nd_playlist_id: Mapped[str | None] = mapped_column(String(64), index=True)

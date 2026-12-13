@@ -1,8 +1,9 @@
+import { PlaylistPositions } from './PlaylistOrder';
 import { useLikedCount } from '../lib/stars';
 import { queryClient } from '../lib/queryClient';
 import { Fragment, useState } from 'react';
-import { useForYouCounts } from '../lib/forYou';
-import { forYouListId, likedListId, playlistListId } from '../lib/playbackModes';
+import { useAlbumLinks } from '../lib/favoriteAlbums';
+import { likedListId, playlistListId } from '../lib/playbackModes';
 import { playlistMenuProps } from '../lib/playlistMenu';
 import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
@@ -11,7 +12,6 @@ import { useActiveDownloads } from '../lib/activeDownloads';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useUnseenReleases } from '../lib/releases';
-import { AUTO_PLAYLISTS } from '../lib/stats';
 import { attempt } from '../lib/ui';
 import { playAll } from './catalog';
 import { Link, enc, useRoute } from '../lib/router';
@@ -22,23 +22,26 @@ import { Cover, cx } from './ui';
 const NAV: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
   { id: 'home', to: '/home', label: 'Главная', icon: 'home' },
   { id: 'search', to: '/search', label: 'Поиск', icon: 'search' },
-  { id: 'library', to: '/library', label: 'Библиотека', icon: 'library' },
   { id: 'more', to: '/more', label: 'Меню', icon: 'menu' },
 ];
 
-/** The left panel of a computer (instead of the tab bar of a phone): the sections on top, then the user's own
- * music — «Любимое», the playlists and the lists that make themselves, one click away from any screen (a phone has
- * them on its «Библиотека»). Its width is `--side-w`, it ends
- * above the player bar (`--tabbar-h`). */
 export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const route = useRoute();
   const activeDownloads = useActiveDownloads();
+  const [editing, setEditing] = useState(false);
   const lists = useHubQuery({
     queryKey: qk.library.playlists(),
     queryFn: (s) => api.playlists(s),
     keep: 'playlists',
   });
-  const counts = useForYouCounts();
+  const albums = useAlbumLinks();
+  const recent = useHubQuery({
+    queryKey: qk.library.recent(), queryFn: (s) => api.recentPlaces(s), keep: 'home-recent',
+    enabled: !albums.length,
+  });
+  const links = albums.length ? albums : (recent.data ?? [])
+    .filter((p) => /^\/(lib\/)?album\//.test(p.to))
+    .map((p) => ({ to: p.to, title: p.title, artist: '', cover: p.cover_url }));
   const fresh = useUnseenReleases();
   // the saved filters by tags (lib/tags.ts)
   const sels = useHubQuery({
@@ -49,7 +52,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
   // «Любимое» is a playlist too: its number of tracks, kept fresh as ♥ are set
   const likedCount = useLikedCount();
   // the downloads: in «Меню». A page of the library is none of the sections: its own row below is lit
-  const shown = active && !NAV.some((x) => x.id === active) ? 'more' : active;
+  const shown = active !== 'library' && active && !NAV.some((x) => x.id === active) ? 'more' : active;
   const item = 'flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors';
   const at = (to: string) => route.path === to;
 
@@ -78,11 +81,15 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
             </Fragment>
           );
         })}
+        <Link to="/liked" aria-label="Любимое" title="Любимое" className={cx(item, 'min-[1100px]:hidden', at('/liked') ? 'text-accent' : 'text-muted')}><Icon name="heart" size={20} /></Link>
+        <Link to="/playlists" aria-label="Плейлисты" title="Плейлисты" className={cx(item, 'min-[1100px]:hidden', at('/playlists') ? 'text-accent' : 'text-muted')}><Icon name="playlist" size={20} /></Link>
       </nav>
       <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-surface">
       <div className="flex items-center gap-1 px-3 pb-1 pt-3 text-xs text-dim">
         {/* the page of playlists: all of them, and a new one is made there */}
         <Link to="/playlists" className="flex h-7 flex-1 items-center font-semibold uppercase tracking-wide hover:text-fg">Плейлисты</Link>
+        {!editing && (lists.data?.length ?? 0) > 1 && <button onClick={() => setEditing(true)} className="grid size-9 place-items-center hover:text-fg" title="Изменить порядок плейлистов" aria-label="Изменить порядок плейлистов"><Icon name="grip" size={18} /></button>}
+        <Link to="/library/search" className="grid size-9 place-items-center hover:text-fg" title="Поиск по библиотеке" aria-label="Поиск по библиотеке"><Icon name="search" size={17} /></Link>
       </div>
       <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2 pt-0">
         <div className="group relative">
@@ -97,7 +104,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
           </Link>
           <PlayOver name="Любимое" context="liked" listId={likedListId()} page="/liked" load={async () => (await queryClient.ensureQueryData({ queryKey: qk.library.liked(), queryFn: ({ signal }) => api.ndLiked(signal), revalidateIfStale: true })).songs} />
         </div>
-        {(lists.data ?? []).map((p) => {
+        {editing ? <PlaylistPositions nested lists={lists} close={() => setEditing(false)} /> : (lists.data ?? []).map((p) => {
           const to = `/playlist/${enc(p.id)}`;
           const on = at(`/playlist/${p.id}`) || at(to);
           return (
@@ -115,50 +122,18 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
           );
         })}
         {lists.data && !lists.data.length && <p className="px-3 py-2 text-xs text-dim">Плейлистов пока нет</p>}
-        <div className="px-1 pb-1 pt-4 text-xs font-semibold uppercase tracking-wide text-dim">Для вас</div>
-        {/* «Микс дня» makes itself, like the rest of these: it is here, not among the playlists one keeps */}
-        <div className="group relative">
-          <Link to="/mix" aria-current={route.path.startsWith('/mix') ? 'page' : undefined} className={cx(item, 'py-1.5', route.path.startsWith('/mix') ? 'bg-fg/10' : 'hover:bg-fg/5')}>
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent/20 text-accent">
-              <Icon name="sparkle" size={17} />
-            </span>
-            <span className="min-w-0">
-              <span className={cx('block truncate', route.path.startsWith('/mix') ? 'font-semibold text-accent' : 'text-fg')}>Микс дня</span>
-              {counts.mix !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts.mix)}</span>}
-            </span>
-          </Link>
-          {(counts.mix ?? 0) > 0 && <PlayOver name="Микс дня" listId={forYouListId('mix')} page="/mix" load={() => api.forYouList('mix', {})} />}
-        </div>
-        <div className="group relative">
-          <Link to="/discoveries" aria-current={at('/discoveries') ? 'page' : undefined} className={cx(item, 'py-1.5', at('/discoveries') ? 'bg-fg/10' : 'hover:bg-fg/5')}>
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent/20 text-accent">
-              <Icon name="wave" size={17} />
-            </span>
-            <span className="min-w-0">
-              <span className={cx('block truncate', at('/discoveries') ? 'font-semibold text-accent' : 'text-fg')}>Открытия недели</span>
-              {counts.weekly !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts.weekly)}</span>}
-            </span>
-          </Link>
-          {(counts.weekly ?? 0) > 0 && <PlayOver name="Открытия недели" listId={forYouListId('weekly')} page="/discoveries" load={() => api.forYouList('weekly', {})} />}
-        </div>
-        {AUTO_PLAYLISTS.map((a) => {
-          const to = `/auto/${a.kind}`;
-          const on = at(to);
-          return (
-            <div key={a.kind} className="group relative">
-              <Link to={to} aria-current={on ? 'page' : undefined} className={cx(item, 'py-1.5', on ? 'bg-fg/10' : 'hover:bg-fg/5')}>
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-raised text-accent">
-                  <Icon name={a.icon} size={17} />
-                </span>
-                <span className="min-w-0">
-                  <span className={cx('block truncate', on ? 'font-semibold text-accent' : 'text-fg')}>{a.title}</span>
-                  {counts[a.kind] !== undefined && <span className="block truncate text-xs text-dim">{tracksWord(counts[a.kind]!)}</span>}
-                </span>
-              </Link>
-              {(counts[a.kind] ?? 0) > 0 && <PlayOver name={a.title} listId={forYouListId(a.kind)} page={to} load={() => api.forYouList(a.kind, {})} />}
-            </div>
-          );
-        })}
+        {!!links.length && <>
+          <h2 className="px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wide text-dim">{albums.length ? 'Любимые альбомы' : 'Недавние альбомы'}</h2>
+          {links.map((a) => (
+            <Link key={a.to} to={a.to} aria-current={at(a.to) ? 'page' : undefined} className={cx(item, 'py-1.5', at(a.to) ? 'bg-fg/10 text-accent' : 'hover:bg-fg/5')}>
+              <Cover src={a.cover} size={36} icon="disc" />
+              <span className="min-w-0">
+                <span className="block truncate">{a.title}</span>
+                {a.artist && <span className="block truncate text-xs text-muted">{a.artist}</span>}
+              </span>
+            </Link>
+          ))}
+        </>}
         <div className="flex items-center gap-1 px-1 pb-1 pt-4 text-xs text-dim">
           <Link to="/tags" className="flex h-7 flex-1 items-center font-semibold uppercase tracking-wide hover:text-fg">Подборки по тегам</Link>
         </div>

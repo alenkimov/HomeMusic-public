@@ -9,11 +9,13 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { openPlaylistMenu } from '../lib/playlistMenu';
 import { PlaylistRow, playlistLook } from '../components/Playlist';
+import { PlaylistPositions, useOrderMode } from '../components/PlaylistOrder';
 import { enc, navigate } from '../lib/router';
 import { attempt } from '../lib/ui';
 import { spotifyURL } from '../lib/spotify';
 
 export function PlaylistsPage() {
+  const { editing, edit, close } = useOrderMode();
   const res = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
   // made, changed or deleted anywhere: the Hub says so
   const later = useCoalesced(() => res.reload(true));
@@ -41,10 +43,11 @@ export function PlaylistsPage() {
     setBusy(false);
     if (p) {
       setName('');
-      res.setData((prev) => [p, ...(prev ?? [])]);
+      res.setData((prev) => [...(prev ?? []).filter((x) => x.id !== p.id), p]);
     }
   };
 
+  const lists = res.data;
   return (
     <div>
       <PageHeader title="Плейлисты" back="/library" />
@@ -64,7 +67,8 @@ export function PlaylistsPage() {
       <p className="px-4 pb-2 text-xs text-muted">
         <ServiceText text="Плейлисты хранятся в Navidrome: их видят и другие плееры, подключённые к Navidrome." />
       </p>
-      {res.loading ? (
+      {!editing && lists && lists.length > 1 && <button onClick={edit} className="flex min-h-11 items-center px-4 text-sm text-muted hover:text-fg">Изменить порядок</button>}
+      {editing ? <PlaylistPositions lists={res} close={close} /> : res.loading ? (
         <SkeletonRows />
       ) : res.error ? (
         <ErrorState text={res.error} onRetry={() => res.reload()} />

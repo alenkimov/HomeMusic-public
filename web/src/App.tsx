@@ -1,3 +1,4 @@
+import './components/shell.css';
 import './components/collection.css';
 import { useAccent } from './components/Accent';
 import { PageScrollbar } from './components/PageScrollbar';

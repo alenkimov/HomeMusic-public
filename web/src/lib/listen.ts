@@ -1,3 +1,4 @@
+import type { ManualQueueEntry } from './manualQueue';
 import { ApiError, api, errorMessage, isAbort } from '../api/client';
 import type { LaunchOrigin, ShuffleMode } from '../api/types';
 import { pinAudioBlob } from './audioBlobs';
@@ -596,10 +597,13 @@ export function next(why = 'next'): boolean {
   return advance(false);
 }
 
+function manualCandidate(entry: ManualQueueEntry) {
+  return !rt.failedManualEntries.has(entry.key) && manualPlayable(entry, getListenState().context);
+}
+
 function advance(auto: boolean, wrap = true): boolean {
   if (rt.manualOpening || (auto && rt.pendingPlayback)) return true;
-  const s = getListenState();
-  const entries = s.manualQueue.filter((entry) => !rt.failedManualEntries.has(entry.key) && manualPlayable(entry, s.context));
+  const entries = getListenState().manualQueue.filter(manualCandidate);
   if (entries.length && rt.sessionAccount !== null) {
     void openManualQueue(entries, auto, () => {
       if (!nextAutomatic(auto, wrap) && auto && getListenState().phase !== 'error') setState({ phase: 'ended' });
@@ -625,16 +629,31 @@ function ahead(from: number, step: 1 | -1 = 1): number {
   return i;
 }
 
-function nextAutomatic(auto: boolean, wrap: boolean): boolean {
+function automaticIndex(wrap: boolean) {
   const s = getListenState();
   const after = ahead(stepFrom());
-  if (after < s.queue.length) start(s.queue, after, { auto, dir: 'next' });
-  else if (wrap && s.repeat === 'all' && s.track && !onWave()) {
-    const first = s.queue.findIndex((track) => !track.queued && !passed(track));
-    if (first < 0) return false;
-    start(s.queue, first, { auto, dir: 'next' });
-  } else return false;
+  if (after < s.queue.length) return after;
+  return wrap && s.repeat === 'all' && s.track && !onWave()
+    ? s.queue.findIndex((track) => !track.queued && !passed(track)) : -1;
+}
+
+function nextAutomatic(auto: boolean, wrap: boolean): boolean {
+  const index = automaticIndex(wrap);
+  if (index < 0) return false;
+  start(getListenState().queue, index, { auto, dir: 'next' });
   return true;
+}
+
+export function previewStep(direction: 'prev' | 'next'): ListenTrack | undefined {
+  const s = getListenState();
+  if (direction === 'prev') return s.queue[ahead(stepFrom(), -1)];
+  const manual = rt.sessionAccount !== null ? s.manualQueue.find(manualCandidate) : undefined;
+  return manual?.track ?? s.queue[automaticIndex(true)];
+}
+
+export function restartsFirst() {
+  const s = getListenState();
+  return stepFrom() === s.index && s.position >= RESTART_AFTER_S && s.phase !== 'error';
 }
 
 /** ⏮: back to the start of the track, or (near its start) the previous track. */
@@ -642,9 +661,8 @@ export function prev() {
   because(rt.cause ?? 'prev');
   const s = getListenState();
   const from = stepFrom();
-  const opening = from !== s.index;
   const target = ahead(from, -1);
-  if (from > 0 && target >= 0 && (opening || s.position < RESTART_AFTER_S || s.phase === 'error')) start(s.queue, target, { dir: 'prev' });
+  if (from > 0 && target >= 0 && !restartsFirst()) start(s.queue, target, { dir: 'prev' });
   else if (s.track) {
     cancelPendingPlayback();
     seek(0);

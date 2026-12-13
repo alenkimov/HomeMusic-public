@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from PIL import Image, ImageOps
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import accounts, playlists
@@ -113,11 +114,32 @@ async def list_playlists(user: User = Depends(current_user), s: AsyncSession = D
     return await _outs(s, await playlists.of_user(s, user.id))
 
 
+class PlaylistPositionsIn(Schema):
+    previous: list[str]
+    playlist_ids: list[str]
+
+
+@router.put("/order")
+async def order_playlists(body: PlaylistPositionsIn, user: User = Depends(current_user),
+                          s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+    # Serialize edits before reading the previous order. A concurrent new list always appends.
+    await s.execute(select(User.id).where(User.id == user.id).with_for_update())
+    rows = {str(p.id): p for p in await playlists.of_user(s, user.id)}
+    if list(rows) != body.previous:
+        raise HTTPException(409, "Список плейлистов изменился. Откройте редактор заново.")
+    if len(body.playlist_ids) != len(rows) or set(body.playlist_ids) != rows.keys():
+        raise HTTPException(422, "Каждый плейлист должен встречаться ровно один раз")
+    for position, pid in enumerate(body.playlist_ids, start=1):
+        rows[pid].position = position
+    await s.commit()
+    bus.publish(user.id, "library", {"kind": "playlist"})
+    return OkOut()
+
+
 @router.get("/of-track", response_model=list[PlaylistOfSongOut])
 async def of_track(track_id: int, user: User = Depends(current_user),
                    s: AsyncSession = Depends(get_session, scope="function")):
-    """The user's playlists for a track's «in playlists» window: which of them have the track, the ones changed
-    last first."""
+    """The user's playlists for a track's «in playlists» window: which of them have the track, in the listener's order."""
     rows = await playlists.of_user(s, user.id)
     has = await playlists.having(s, user.id, [track_id], kinds=(playlists.USER,))
     return [PlaylistOfSongOut(**o.model_dump(), has=p.id in has) for p, o in zip(rows, await _outs(s, rows), strict=True)]

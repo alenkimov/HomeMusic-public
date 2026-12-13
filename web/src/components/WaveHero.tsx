@@ -30,22 +30,20 @@ export function WaveHero() {
   const label = busy ? 'Моя волна: запускаем' : running ? 'Моя волна: пауза' : on ? 'Моя волна: продолжить' : pick ? 'Моя волна: выбрать исполнителей' : 'Моя волна: слушать';
 
   return (
-    <section aria-label="Моя волна" className="flex items-center gap-1 @[24rem]:gap-3">
-      <svg aria-hidden viewBox="0 0 42 36" className="hidden h-9 w-11 shrink-0 text-accent @[21rem]:block" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
-        <path d="M3 16v4 M9 10v16 M15 4v28 M21 13v10 M27 8v20 M33 12v12 M39 16v4" />
-      </svg>
-      <div className="min-w-0 flex-1">
-        <h2 className="hm-section-name">Моя волна</h2>
-        {note && <p className="text-[13px] text-muted">{note}</p>}
-      </div>
+    <section aria-label="Моя волна" className="flex items-center justify-center gap-2 pt-4 @[44rem]:pt-6">
       <button
           type="button"
           onClick={() => (on ? toggle() : pick ? navigate(tastePath('wave')) : void startWave(null, 'home_card'))}
           disabled={starting !== null || (!online && !on && !reserve.ready)}
           aria-label={label}
-          className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full bg-accent px-3 sm:px-4 font-semibold text-on-accent disabled:opacity-60">
-        <Icon name={running ? 'pause' : 'play'} size={18} filled />
-        {busy ? 'Запуск…' : running ? 'Пауза' : pick ? 'Выбрать' : on ? 'Продолжить' : 'Слушать'}
+          className="group inline-flex min-h-11 items-center gap-3 rounded-full disabled:opacity-60">
+        <span className="grid size-11 place-items-center rounded-full bg-accent text-on-accent transition-transform group-hover:scale-105 group-active:scale-95">
+          <Icon name={running ? 'pause' : 'play'} size={20} filled />
+        </span>
+        <span className="text-left">
+          <span className="hm-section-name block">Моя волна</span>
+          {(offline || pick || busy) && <span className="block text-xs text-muted" role="status">{note}</span>}
+        </span>
       </button>
       <Link to={online ? tastePath() : '/offline'} title="Настройки волны" aria-label="Настройки волны" className="grid size-11 place-items-center rounded-full text-muted hover:bg-raised hover:text-fg">
         <Icon name="sliders" size={20} />

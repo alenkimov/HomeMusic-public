@@ -58,9 +58,9 @@ async def own(s: AsyncSession, user_id: int, playlist_id: int) -> Playlist | Non
 
 
 async def of_user(s: AsyncSession, user_id: int, *, kinds: Iterable[str] = (USER,)) -> list[Playlist]:
-    """The user's playlists, the one changed last first."""
+    """Manual order, then new lists in creation order."""
     return list((await s.execute(select(Playlist).where(Playlist.user_id == user_id, Playlist.kind.in_(list(kinds)))
-                                 .order_by(Playlist.updated_at.desc(), Playlist.id.desc()))).scalars())
+                                 .order_by(Playlist.position.asc().nulls_last(), Playlist.id))).scalars())
 
 
 async def counts(s: AsyncSession, playlist_ids: Iterable[int]) -> dict[int, tuple[int, int, int]]:

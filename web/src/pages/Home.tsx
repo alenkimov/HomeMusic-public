@@ -24,6 +24,7 @@ export function HomePage() {
   const hasRecent = !!items.length || recent.loading;
   return (
     <div className="hm-collection pt-safe pb-6">
+      <WaveHero />
       <PageBar className="flex min-h-16 items-center gap-1 py-2 @[44rem]:min-h-20">
         <h1 className="hm-page-title flex-1">{hasRecent ? 'Продолжить' : 'Главная'}</h1>
         <Link to="/history" title="История прослушиваний" aria-label="История прослушиваний"
@@ -44,7 +45,6 @@ export function HomePage() {
               : Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="h-(--place-size) rounded-lg bg-surface" />)}
           </section>
         )}
-        <WaveHero />
         <NewReleases />
         <section aria-label="Для вас">
           <h2 className="hm-section-name mb-3">Для вас</h2>

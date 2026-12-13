@@ -2,9 +2,9 @@ import { useInlineNotice } from '../lib/ui';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from './NowPlaying';
 import { askForLyrics, askForQueue } from '../lib/playerQueue';
 import { openTagsSheet, tagKey } from '../lib/tags';
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, useId, type CSSProperties } from 'react';
 import { fmtDuration } from '../lib/format';
-import { cycleRepeat, cycleShuffle, getListenState, hasNext, hasPrev, next, prev, setVolume, toggle, useListen } from '../lib/listen';
+import { cycleRepeat, cycleShuffle, getListenState, hasNext, hasPrev, next, prev, previewStep, restartsFirst, setVolume, toggle, useListen } from '../lib/listen';
 import { listPolicy } from '../lib/playbackModes';
 import { isUpload } from '../lib/listenTrack';
 import { useSeek } from '../lib/seek';
@@ -113,10 +113,7 @@ export function DesktopPlayer() {
               onClick={cycleShuffle}
               className={cx('!h-9 !w-9', shuffle && allowShuffle ? '!text-accent' : 'text-muted')}
             />
-            <span className="relative inline-flex items-center justify-center">
-              <IconButton icon="prev" filled size={20} label={canPrev ? 'Предыдущий трек' : 'Сначала'} disabled={!track} onClick={prev} className={cx('!h-9 !w-9 hover:text-fg', pending?.dir === 'prev' ? '!text-accent' : 'text-muted')} />
-              {pending?.dir === 'prev' && <span aria-hidden="true" className="hm-spin pointer-events-none absolute inset-0.5 rounded-full border-2 border-accent/25 border-t-accent" />}
-            </span>
+            <StepButton direction="prev" label={canPrev ? 'Предыдущий трек' : 'Сначала'} disabled={!track} pending={pending?.dir === 'prev'} />
             <button
               type="button"
               onClick={toggle}
@@ -126,10 +123,7 @@ export function DesktopPlayer() {
             >
               {phase === 'error' ? <Icon name="refresh" size={18} stroke={2.4} /> : playing ? <Icon name="pause" size={18} stroke={3} /> : <Icon name="play" size={18} filled className="translate-x-px" />}
             </button>
-            <span className="relative inline-flex items-center justify-center">
-              <IconButton icon="next" filled size={20} label="Следующий трек" disabled={!track || !canNext} onClick={() => void next()} className={cx('!h-9 !w-9 hover:text-fg', pending?.dir === 'next' ? '!text-accent' : 'text-muted')} />
-              {pending?.dir === 'next' && <span aria-hidden="true" className="hm-spin pointer-events-none absolute inset-0.5 rounded-full border-2 border-accent/25 border-t-accent" />}
-            </span>
+            <StepButton direction="next" label="Следующий трек" disabled={!track || !canNext} pending={pending?.dir === 'next'} />
             <IconButton
               icon={repeat === 'one' ? 'repeat1' : 'repeat'}
               size={18}
@@ -169,10 +163,10 @@ export function DesktopPlayer() {
           )}
           <PlaybackDevicesButton />
           {/* the full player, opened with the text of the song */}
-          {track && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:lyrics')); } else askForLyrics(); }} title="Текст песни" aria-label="Текст песни" className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg">
+          {track && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:lyrics')); } else askForLyrics(); }} data-panel="lyrics" title="Текст песни" aria-label="Текст песни" className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg">
             <Icon name="lyrics" size={19} />
           </Link>}
-          {(track || hasManual) && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:queue')); } else askForQueue(); }} title="Очередь" aria-label="Очередь" className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg">
+          {(track || hasManual) && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:queue')); } else askForQueue(); }} data-panel="queue" title="Очередь" aria-label="Очередь" className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg">
             <Icon name="queue" size={20} />
           </Link>}
           </div>
@@ -199,6 +193,60 @@ export function DesktopPlayer() {
 
 
 // Keep playback ticks and pointer scrubbing local to the timeline.
+function StepButton({ direction, label, disabled, pending }: {
+  direction: 'prev' | 'next'; label: string; disabled: boolean; pending: boolean;
+}) {
+  const id = useId();
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const show = !disabled && (hover || focus);
+  return (
+    <span className="relative inline-flex items-center justify-center">
+      <button type="button" aria-label={label} aria-describedby={show ? id : undefined} disabled={disabled}
+        onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+        onFocus={(e) => setFocus(e.currentTarget.matches(':focus-visible'))} onBlur={() => setFocus(false)}
+        onKeyDown={(e) => { if (e.key === 'Escape') { setFocus(false); setHover(false); } }}
+        onClick={() => direction === 'prev' ? prev() : void next()}
+        className={cx('grid size-9 place-items-center rounded-full hover:text-fg disabled:opacity-40', pending ? 'text-accent' : 'text-muted')}>
+        <Icon name={direction} filled size={20} />
+      </button>
+      {pending && <span aria-hidden className="hm-spin pointer-events-none absolute inset-0.5 rounded-full border-2 border-accent/25 border-t-accent" />}
+      {show && <StepPreview direction={direction} id={id} />}
+    </span>
+  );
+}
+
+function StepPreview({ direction, id }: { direction: 'prev' | 'next'; id: string }) {
+  const track = useListen(() => previewStep(direction));
+  const restart = useListen(() => direction === 'prev' && restartsFirst());
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const align = () => {
+      const node = ref.current;
+      if (!node?.parentElement) return;
+      const rect = node.parentElement.getBoundingClientRect();
+      const center = rect.left + rect.width / 2;
+      const edge = node.offsetWidth / 2 + 8;
+      node.style.marginLeft = (Math.min(window.innerWidth - edge, Math.max(edge, center)) - center) + 'px';
+    };
+    align();
+    window.addEventListener('resize', align);
+    return () => window.removeEventListener('resize', align);
+  }, [track]);
+  if (!track && direction === 'next') return null;
+  return (
+    <span ref={ref} id={id} role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 flex w-max max-w-[min(22rem,90vw)] -translate-x-1/2 items-center gap-2 rounded-lg bg-raised p-1.5 pr-3 text-[13px] text-fg shadow-lg">
+      {track ? <>
+        <Cover size={28} src={track.cover_small_url || track.cover_url} alt="" />
+        <span className="min-w-0">
+          <span className="block truncate font-semibold">{track.title}<span className="font-normal text-muted"> · {track.artist}</span></span>
+          {restart && <span className="block text-xs text-muted">Нажмите дважды для перехода</span>}
+        </span>
+      </> : 'С начала трека'}
+    </span>
+  );
+}
+
 function DockSeek() {
   const track = useListen((s) => s.track);
   const info = useListen((s) => s.info);

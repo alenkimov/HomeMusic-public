@@ -475,7 +475,8 @@ Restore: `python -m app.backup restore [--day YYYY-MM-DD] [--yes]` with the Hub 
 ## Playlists
 | Method | Path | Body → Response |
 |---|---|---|
-| GET | `/api/playlists` | `PlaylistOut[]` (current user's Navidrome playlists) |
+| GET | `/api/playlists` | `PlaylistOut[]` in the listener's manual order, new playlists last |
+| PUT | `/api/playlists/order` | `{previous: string[], playlist_ids: string[]}` → `OkOut`. Stale order returns 409, invalid permutation returns 422. |
 | POST | `/api/playlists` | `PlaylistCreateIn` → `PlaylistOut` |
 | POST | `/api/playlists/{id}/add` | `PlaylistAddIn` → `{ok}` |
 | GET | `/api/playlists/{id}` | → `PlaylistPageOut` (`PlaylistOut` + `tracks: NdSongOut[]` in playlist order); `404` unknown or not visible to the user, `502` Navidrome error or no answer |

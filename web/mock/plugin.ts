@@ -1270,9 +1270,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
   }
   if (p === '/api/listen' || p === '/api/listen/stream') {
     const ref = url.searchParams.get('ref') ?? '';
-    if (ref.startsWith('nd:')) {
-      // a mix's song only the library has, or a song of the library pages: its file
-      const lib = ndSong(ref.slice(3));
+    if (ref.startsWith('nd:') || ref.startsWith('lib:')) {
+      // The player requests library tracks by database id, even when the displayed ref is nd:…
+      const lib = ref.startsWith('lib:') ? libTracks.find((t) => t.id === Number(ref.slice(4))) : ndSong(ref.slice(3));
       const t = curMix?.tracks.find((x) => x.ref === ref) ?? (lib ? ndSongOut(lib) : undefined);
       if (!t) return send(res, 404, { detail: 'Песни нет в библиотеке' }), true;
       const pick = { ref, kind: 'library', artist: t.artist, title: t.title, duration_s: t.duration_s, provider: null, bitrate_kbps: null, page_url: null, nd_song_id: t.nd_song_id, stream_url: `/api/listen/stream?ref=${encodeURIComponent(ref)}` };
@@ -1330,7 +1330,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     let playlist_id = (b.playlist_id as string) ?? null;
     if (!playlist_id && typeof b.new_playlist_name === 'string') {
       playlist_id = `pl${playlists.length + 1}`;
-      playlists.unshift({ id: playlist_id, name: b.new_playlist_name, song_count: 0, duration_s: 0 });
+      playlists.push({ id: playlist_id, name: b.new_playlist_name, song_count: 0, duration_s: 0 });
     }
     return send(res, 200, { ...r, playlist_id }), true;
   }
@@ -1763,11 +1763,20 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
   }
 
   // playlists
+  if (p === '/api/playlists/order' && m === 'PUT') {
+    const b = await readJson(req);
+    const ids = playlists.map((x) => x.id);
+    if (JSON.stringify(ids) !== JSON.stringify(b.previous)) return send(res, 409, { detail: 'Порядок изменился' }), true;
+    const order = b.playlist_ids as string[];
+    if (order.length !== ids.length || !ids.every((id) => order.includes(id))) return send(res, 422, {}), true;
+    playlists = order.map((id) => playlists[ids.indexOf(id)]);
+    return send(res, 200, { ok: true }), true;
+  }
   if (p === '/api/playlists' && m === 'GET') return send(res, 200, playlists), true;
   if (p === '/api/playlists' && m === 'POST') {
     const b = await readJson(req);
     const pl = { id: `pl${playlists.length + 1}`, name: String(b.name), song_count: 0, duration_s: 0 };
-    playlists.unshift(pl);
+    playlists.push(pl);
     return send(res, 200, pl), true;
   }
   mm = p.match(/^\/api\/playlists\/([^/]+)\/order$/);

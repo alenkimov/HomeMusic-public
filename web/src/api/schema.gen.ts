@@ -2459,6 +2459,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/playlists/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Order Playlists */
+        put: operations["order_playlists_api_playlists_order_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/playlists/of-track": {
         parameters: {
             query?: never;
@@ -2468,8 +2485,7 @@ export interface paths {
         };
         /**
          * Of Track
-         * @description The user's playlists for a track's «in playlists» window: which of them have the track, the ones changed
-         *     last first.
+         * @description The user's playlists for a track's «in playlists» window: which of them have the track, in the listener's order.
          */
         get: operations["of_track_api_playlists_of_track_get"];
         put?: never;
@@ -12998,6 +13014,13 @@ export interface components {
              */
             tracks: components["schemas"]["NdSongOut"][];
         };
+        /** PlaylistPositionsIn */
+        PlaylistPositionsIn: {
+            /** Previous */
+            previous: string[];
+            /** Playlist Ids */
+            playlist_ids: string[];
+        };
         /** PlaylistRemoveIn */
         PlaylistRemoveIn: {
             /** Track Ids */
@@ -20908,6 +20931,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlaylistOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    order_playlists_api_playlists_order_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistPositionsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */

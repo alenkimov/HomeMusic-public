@@ -101,7 +101,7 @@ export function MobilePlayerSheet() {
  * text in its place), ♥, seek, the controls; under them ⋯ on the left, «Поделиться» and the queue's button on the
  * right; below — «Участники»: who plays it, a tap away from their pages and their ♥. The queue is shown when asked
  * for: a sheet from below on a phone, the right column on a wide screen — the column of the text too: an open queue stands over
- * the text, which is back when the queue is closed; with neither, the player is one column in the middle. */
+ * the text, which is back when the queue is closed. Desktop keeps the artwork and credits visible. */
 export function PlayerPage() {
   const track = useListen((s) => s.track);
   const phase = useListen((s) => s.phase);
@@ -124,7 +124,6 @@ export function PlayerPage() {
   const canPrev = useListen(hasPrev);
   const [busy, setBusy] = useState(false);
   // asked for by the bar's lyrics button: open with the text, whatever was chosen last; else as it was left
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [lyricsWanted] = useState(lyricsAsked);
   const [lyricsOn, setLyrics] = useState(() => {
     if (lyricsWanted) return true;
@@ -166,8 +165,14 @@ export function PlayerPage() {
   const toggleFull = () =>
     void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch((e) => console.debug('fullscreen toggle failed', e));
   // a wide screen has one column for the text and the queue: the queue, while open, stands over the text
-  const textHidden = wide && queueOpen;
+  const textHidden = (desktop || wide) && queueOpen;
   const textShown = lyrics && !textHidden;
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!desktop || !panel) return;
+    if (panel.getBoundingClientRect().top > window.innerHeight * .6) panel.scrollIntoView({ block: 'start' });
+  }, [desktop, queueOpen, textShown]);
   const toggleLyrics = useCallback(() => {
     const on = !textShown; // under the queue the text is not seen: its button then asks for it, and the queue closes
     if (textHidden) setQueueOpen(false);
@@ -194,7 +199,7 @@ export function PlayerPage() {
 
   if (!track)
     return (
-      <div className="pt-safe">
+      <div data-player-panel={hasManual ? 'queue' : undefined} className="pt-safe">
         <div className="flex min-h-14 items-center px-2">
           <IconButton icon="down" label="Свернуть" onClick={() => goBack('/home')} />
         </div>
@@ -218,12 +223,10 @@ export function PlayerPage() {
     await downloadRef(track.ref);
     setBusy(false);
   };
-  // what the right column of a wide screen holds; a narrow one has the text in the cover's place and the queue in a sheet
-  const side = !wide ? null : queueOpen ? 'queue' : lyrics ? 'lyrics' : null;
+  const side = !wide && !desktop ? null : queueOpen ? 'queue' : lyrics ? 'lyrics' : null;
   const text = <Lyrics refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />;
   const trackCtx = !isUpload(track) ? trackMenuAt(menuTrackOf(track, info), undefined, true) : undefined;
 
-  const lyricsOnly = desktop && lyrics && !wide;
   const downloadButton = owned || dl === 'done' ? null : dl ? (
     <span className="flex h-11 w-11 shrink-0 items-center justify-center text-info" title="Скачивается в библиотеку">
       <Spinner size={18} />
@@ -243,7 +246,7 @@ export function PlayerPage() {
   );
 
   return (
-    <div className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', side && 'hm-split lg:max-w-6xl')}>
+    <div data-player-panel={side ?? undefined} className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', side && 'hm-split lg:max-w-6xl')}>
       {/* the page's own light: the look chosen on this device («Меню» → «Фон плеера») */}
       <PlayerLight cover={cover} />
       <div className="flex min-h-14 items-center gap-1 px-2">
@@ -252,17 +255,12 @@ export function PlayerPage() {
           <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted'} />
         )}
         <PlayingFrom context={context} page={page} />
-        {lyricsOnly && downloadButton}
-        {desktop && (
-          <button type="button" className="min-h-11 shrink-0 px-3 text-sm font-medium hover:underline"
-            aria-haspopup="dialog" onClick={() => setDetailsOpen(true)}>О треке</button>
-        )}
         {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />}
       </div>
 
-      <div className={cx(desktop && 'hm-stage-body', side && 'hm-player-columns grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')}>
+      <div className={cx(desktop && 'hm-stage-body', side && !desktop && 'grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')}>
         {side ? (
-          <div className="sticky top-2 order-2 h-[calc(100dvh-5.5rem)] min-w-0">
+          <div ref={panelRef} className={desktop ? 'hm-panel min-w-0' : 'sticky top-2 order-2 h-[calc(100dvh-5.5rem)] min-w-0'}>
             {side === 'queue' ? (
               <section aria-label="Очередь" className="flex h-full flex-col overflow-hidden rounded-2xl bg-surface">
                 <div className="flex items-center gap-2 pl-4 pr-1 pt-1">
@@ -276,10 +274,10 @@ export function PlayerPage() {
             ) : text}
           </div>
         ) : (
-          lyrics && <div data-pull-ignore className={cx('min-h-56 px-3 pt-2', desktop ? 'hm-stage-lyrics' : 'h-[min(58dvh,max(14rem,100dvh-26rem))]')}>{text}</div>
+          lyrics && <div data-pull-ignore className="min-h-56 px-3 pt-2 h-[min(58dvh,max(14rem,100dvh-26rem))]">{text}</div>
         )}
         <div className="hm-now min-w-0">
-      <div className={cx('px-6 pt-2', lyrics && !wide && 'hidden')}>
+      <div className={cx('px-6 pt-2', lyrics && !wide && !desktop && 'hidden')}>
         {/* the line of the text aimed at while seeking lies over the foot of the cover */}
         <div onContextMenu={trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
           <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
@@ -287,7 +285,7 @@ export function PlayerPage() {
         </div>
       </div>
 
-      <div className={cx('flex items-center gap-2 px-6 pt-6', lyricsOnly && 'hidden')}>
+      <div className="flex items-center gap-2 px-6 pt-6">
         <div className="min-w-0 flex-1">
           <PlayingTitle track={track} info={info} mark onContextMenu={trackCtx} className="block truncate text-xl font-bold" />
           <div className="flex items-center gap-1.5 text-[15px] text-muted">
@@ -297,8 +295,8 @@ export function PlayerPage() {
           </div>
         </div>
         {/* a track that is not in the library yet can be downloaded into it; one that is needs no mark */}
-        {!lyricsOnly && downloadButton}
-        {!lyricsOnly && !isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} size={26} />}
+        {downloadButton}
+        {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} size={26} />}
       </div>
 
       {!desktop && <>
@@ -366,15 +364,12 @@ export function PlayerPage() {
         </div>
       )}
 
-      {desktop ? (
-        <Sheet open={detailsOpen} onClose={() => setDetailsOpen(false)} title="О треке">
-          {details}
-        </Sheet>
-      ) : details}
+      {!desktop && details}
         </div>
+        {desktop && <section className="hm-details min-w-0" aria-label="О треке">{details}</section>}
       </div>
 
-      <Sheet open={queueOpen && !wide} onClose={() => setQueueOpen(false)} title="Очередь" footer={<QueueModes onWave={onWave} />}>
+      <Sheet open={queueOpen && !wide && !desktop} onClose={() => setQueueOpen(false)} title="Очередь" footer={<QueueModes onWave={onWave} />}>
         <QueueList queue={queue} index={index} onWave={onWave} shuffle={shuffle} />
       </Sheet>
     </div>

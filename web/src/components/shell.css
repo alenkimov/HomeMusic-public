@@ -1,0 +1,32 @@
+/* The document scrolls under the desktop chrome. Keep the four corners at the viewport edges. */
+@media (hover: hover) and (pointer: fine) {
+  .hm-page { border-radius: var(--radius-2xl); }
+  .hm-page::after {
+    content: "";
+    position: fixed;
+    pointer-events: none;
+    z-index: 31;
+    inset: var(--page-top) 8px var(--tabbar-h) calc(var(--side-w) + 8px);
+    border-radius: inherit;
+    box-shadow: 0 0 0 8px var(--hm-window);
+  }
+  :root { --hm-window: var(--color-bg); }
+}
+
+.hm-order-actions {
+  bottom: calc(var(--tabbar-h) + var(--player-h, 0px) + env(safe-area-inset-bottom));
+  border-radius: var(--radius-lg);
+}
+.hm-order-side .hm-order-actions { bottom: 0; padding: 0; font-size: .8125rem; }
+.hm-order-side fieldset { grid-template-columns: repeat(2, 1fr); font-size: .8125rem; }
+.hm-order-side label { gap: .375rem; }
+@media (width >= 800px) {
+  .hm-order:not(.hm-order-side) .hm-order-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: .25rem .75rem;
+  }
+  .hm-order:not(.hm-order-side) .hm-order-actions > div { gap: 1rem; order: 2; }
+  .hm-order:not(.hm-order-side) fieldset { width: min(60%, 28rem); }
+}

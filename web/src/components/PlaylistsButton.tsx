@@ -161,7 +161,7 @@ export function TrackPlaylists({ track, onClose }: { track: { title: string; nd_
     const p = await attempt(() => api.createPlaylist(name));
     setBusy(false);
     if (!p) return false;
-    setRows((list) => [{ ...p, has: false }, ...(list ?? [])]);
+    setRows((list) => [...(list ?? []), { ...p, has: false }]);
     setWant((w) => ({ ...w, [p.id]: true }));
     return true;
   };
@@ -285,7 +285,7 @@ export function BulkPlaylists({ tracks, onClose, onDone }: { tracks: PickedTrack
     const p = await attempt(() => api.createPlaylist(name));
     setBusy(false);
     if (!p) return false;
-    setRows((list) => [{ ...p, count: 0 }, ...(list ?? [])]);
+    setRows((list) => [...(list ?? []), { ...p, count: 0 }]);
     setWant((w) => ({ ...w, [p.id]: 'all' }));
     return true;
   };
@@ -376,7 +376,7 @@ export function PlaylistsPick({ title, picked, onClose, onDone, single, note, li
     const p = await attempt(() => api.createPlaylist(name));
     setBusy(false);
     if (!p) return false;
-    setRows((list) => [p, ...(list ?? [])]);
+    setRows((list) => [...(list ?? []), p]);
     tick(p.id, true);
     return true;
   };

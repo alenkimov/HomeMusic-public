@@ -83,7 +83,7 @@ async def test_where_a_song_is_and_changing_it_at_once(env):
     (k,) = await tids("ndK")
     r = (await c.get("/api/playlists/of-track", params={"track_id": k})).json()
     assert {x["name"]: (x["has"], x["song_count"]) for x in r} == {"Уважаемые": (True, 2), "JAPAN": (False, 0)}
-    assert r[0]["name"] == "Уважаемые"  # the one changed last first
+    assert r[0]["name"] == "Уважаемые"  # adding a track does not rearrange playlists
 
     r = (await c.post("/api/playlists/membership", json={"track_id": k, "add": [b, b], "remove": [a]})).json()
     assert {x["name"]: x["has"] for x in r} == {"Уважаемые": False, "JAPAN": True}
@@ -442,3 +442,25 @@ async def test_existing_album_star_has_library_card(env, monkeypatch):
     albums = [x for x in response.json()["subjects"] if x["target_type"] == "album"]
     assert len(albums) == 1 and albums[0]["nd_id"] == "a1" and albums[0]["liked"]
     assert albums[0]["target_data"] == {"title": "Album", "artist": "Artist", "cover_url": cover_url("al/a1")}
+
+
+async def test_manual_playlist_positions(env):
+    c = env["client"]
+    path = "/api/playlists"
+
+    async def ids():
+        return [p["id"] for p in (await c.get(path)).json()]
+
+    existing = await ids()
+    a = await new_playlist(c, "Б")
+    b = await new_playlist(c, "А")
+    before = [*existing, a, b]
+    after = [*existing, b, a]
+    assert await ids() == before
+    for invalid in [[*existing, a, a], [*existing, a, "999999"], [a]]:
+        assert (await c.put(path + "/order", json={"previous": before, "playlist_ids": invalid})).status_code == 422
+    body = {"previous": before, "playlist_ids": after}
+    assert (await c.put(path + "/order", json=body)).status_code == 200
+    assert (await c.put(path + "/order", json=body)).status_code == 409
+    last = await new_playlist(c, "В")
+    assert await ids() == [*after, last]

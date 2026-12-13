@@ -1,5 +1,5 @@
 import { LikeButton } from '../components/LikeButton';
-import { PlaylistOrder } from '../components/PlaylistOrder';
+import { OrderEditor, PlaylistOrder, useOrderMode } from '../components/PlaylistOrder';
 import { request } from '../api/http';
 import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArtistBanner, ArtistPage } from './Artist';
@@ -35,7 +35,7 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
 import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
-import { attempt, toastError, confirmDialog } from '../lib/ui';
+import { attempt, confirmDialog } from '../lib/ui';
 import { openPlaylistMenu } from '../lib/playlistMenu';
 import { useSmartPage } from '../lib/smartShuffle';
 import { likedListId, ndAlbumListId, ndArtistListId, playlistListId, selectionListId } from '../lib/playbackModes';
@@ -367,6 +367,7 @@ export function SelectionPage({ id }: { id: string }) {
 }
 
 export function PlaylistPage({ id }: { id: string }) {
+  const { editing, edit, close } = useOrderMode();
   const res = useHubQuery({
     queryKey: qk.library.playlist(id),
     queryFn: (s) => api.playlist(id, s),
@@ -419,7 +420,7 @@ export function PlaylistPage({ id }: { id: string }) {
         // the playlist's own menu — its name, its picture, deleting it — here as where the playlists are listed; a
         // list the Hub makes («Микс дня») has nothing to edit, and no menu
         extra={p.editable !== false && <IconButton icon="more" label="Ещё" onClick={(e) => openPlaylistMenu({ id, name: p.name, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} />}
-        offline={{ key: `playlist:${id}`, to: `/playlist/${id}`, tracks: plays(all) }} search={all.length ? search : undefined} tags={all.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : all.length } : undefined} />
+        offline={{ key: `playlist:${id}`, to: `/playlist/${id}`, tracks: plays(all) }} search={!editing && all.length ? search : undefined} tags={!editing && all.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : all.length } : undefined} />
       {viewing && <CoverView src={cover} title={p.name} playlistId={id} own={ownCover(p.cover_url)} onClose={closeCover} />}
       {!search.alone && <PlaylistHero
         playlist={{ ...playlistLook(p), cover }}
@@ -428,21 +429,26 @@ export function PlaylistPage({ id }: { id: string }) {
         tracks={playing}
         listId={listId}
       />}
-      {all.length > 1 && !search.alone && (
+      {!editing && all.length > 1 && !search.alone && (
         <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} sort={sort} setSort={setSort}
-          save={async (tracks) => {
-            const previous = all.map((t) => t.library_track_id);
-            const track_ids = tracks.map((t) => t.library_track_id);
-            res.setData({ ...p, tracks });
-            try {
-              await request('PUT', '/api/playlists/' + encodeURIComponent(id) + '/order', { json: { previous, track_ids } });
-            } catch (e) {
-              res.setData(p);
-              toastError(e);
-            } finally { res.reload(); }
-          }} />
+          edit={edit} />
       )}
-      {all.length ? (
+      {editing ? <OrderEditor rows={all} close={close}
+        identify={(t) => String(t.library_track_id)}
+        describe={(t) => ({ title: t.title, subtitle: t.artist, album: t.album_title, cover: t.cover_url })}
+        save={async (tracks) => {
+          const previous = all.map((t) => t.library_track_id);
+          const track_ids = tracks.map((t) => t.library_track_id);
+          res.setData({ ...p, tracks });
+          try {
+            await request('PUT', '/api/playlists/' + encodeURIComponent(id) + '/order', { json: { previous, track_ids } });
+            setSort(null);
+          } catch (e) {
+            res.setData((latest) => latest && latest.tracks.length === track_ids.length
+              && latest.tracks.every((t, i) => t.library_track_id === track_ids[i]) ? { ...latest, tracks: all } : latest);
+            throw e;
+          } finally { res.reload(true); }
+        }} /> : all.length ? (
         <>
           {saving && <SaveSelection scope={`playlist:${id}`} filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
           <TagFilterChips filter={filter} onChange={setFilter} count={shown ? shown.length : all.length} />

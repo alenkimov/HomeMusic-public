@@ -124,6 +124,8 @@ export function MorePage() {
             <Item icon="ban" to="/hidden" title="Скрытое" value={hiddenCount ? String(hiddenCount) : undefined} />
           </Group>
           <Group title="Коллекция">
+            <Item icon="disc" to="/lib/albums" title="Все альбомы" />
+            <Item icon="user" to="/artists" title="Исполнители" />
             <Item icon="download" to="/downloads" title="Загрузки" value={downloads > 0 ? `качается ${downloads > 99 ? '99+' : downloads}` : undefined} badge={review ? (review > 999 ? '999+' : String(review)) : undefined} badgeTone="warn" />
             <Item icon="folder" to="/files" title={me.is_admin ? 'Все файлы' : 'Мои файлы'} />
             <Item icon="sparkle" to="/tidy" title="Наведение порядка" badge={tidyWaiting ? (tidyWaiting > 99 ? '99+' : String(tidyWaiting)) : undefined} />
