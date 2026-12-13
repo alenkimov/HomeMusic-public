@@ -6,7 +6,10 @@ import { qk } from './queryKeys';
 /** Central SSE → TanStack Query invalidation bridge (`docs/adr/0004-web-query-cache.md`).
  * Coalesces burst events during bulk imports/transfers so pages refetch once per burst instead of per track. */
 export function startQuerySync(): () => void {
+  const refreshMarks = () => coalesceInvalidate('library:marks', qk.library.marks);
+  const offMarks = hubEvents.on('library_marks', refreshMarks);
   const offLibrary = hubEvents.on('library', (e) => {
+    if (e.kind === 'playlist') refreshMarks();
     coalesceInvalidate('library:playlists', qk.library.playlists());
     if (listChanged(e)) coalesceInvalidate('library:selections', qk.library.selections());
     coalesceInvalidate('library:home', qk.library.home());
@@ -35,6 +38,7 @@ export function startQuerySync(): () => void {
     void queryClient.invalidateQueries({ type: 'active' });
   });
   return () => {
+    offMarks();
     offLibrary();
     offImport();
     offTidy();

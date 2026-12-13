@@ -103,3 +103,19 @@ class ListShuffleMode(Base):
     list_key: Mapped[str] = mapped_column(String(128), primary_key=True)
     mode: Mapped[ShuffleMode] = mapped_column(String(8))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class LibraryMark(Base):
+    """Album pins and playlist preferences. Album likes live in the favorites journal."""
+
+    __tablename__ = "library_marks"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    path: Mapped[str] = mapped_column(String(512), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    playlist_id: Mapped[int | None] = mapped_column(ForeignKey("playlists.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(512))
+    artist: Mapped[str] = mapped_column(String(512))
+    cover: Mapped[str | None] = mapped_column(String(4096))
+    liked: Mapped[bool] = mapped_column(default=False)
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime)

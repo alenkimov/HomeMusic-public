@@ -960,6 +960,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Library Marks */
+        get: operations["library_marks_api_library_marks_get"];
+        /** Set Library Mark */
+        put: operations["set_library_mark_api_library_marks_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/albums": {
         parameters: {
             query?: never;
@@ -11524,6 +11542,47 @@ export interface components {
              */
             versions: number;
         };
+        /** LibraryMarkIn */
+        LibraryMarkIn: {
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /**
+             * Artist
+             * @default
+             */
+            artist?: string;
+            /** Cover */
+            cover?: string | null;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "pin" | "like";
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** LibraryMarkOut */
+        LibraryMarkOut: {
+            /** Path */
+            path: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Cover */
+            cover: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "album" | "playlist";
+            /** Liked */
+            liked: boolean;
+            /** Pinned */
+            pinned: boolean;
+        };
         /** LikedArtistOut */
         LikedArtistOut: {
             /** Artist Id */
@@ -18060,6 +18119,59 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    library_marks_api_library_marks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryMarkOut"][];
+                };
+            };
+        };
+    };
+    set_library_mark_api_library_marks_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryMarkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
             };
             /** @description Validation Error */
             422: {

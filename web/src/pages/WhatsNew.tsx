@@ -70,7 +70,7 @@ export function AboutPage() {
   ] : [];
   return (
     <div className="pb-10">
-      <PageHeader title="О сервере" back="/more" />
+      <PageHeader title="О сервере" back="/more?section=admin" />
       <div className="max-w-2xl">
         {!a ? (
           res.error ? <ErrorState text={res.error} onRetry={() => res.reload()} /> : <SkeletonRows n={8} />

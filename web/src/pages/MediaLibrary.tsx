@@ -1,3 +1,6 @@
+import { useDesktop } from '../lib/desktop';
+import { withAlbumCover } from '../lib/albumTracks';
+import { MarkButtons } from '../components/LibraryMarks';
 import { LikeButton } from '../components/LikeButton';
 import { OrderEditor, PlaylistOrder, useOrderMode } from '../components/PlaylistOrder';
 import { request } from '../api/http';
@@ -374,6 +377,7 @@ export function PlaylistPage({ id }: { id: string }) {
     keep: `playlist:${id}`,
   });
   const p = res.data;
+  const parent = useDesktop() ? '/playlists' : '/library';
   useSmartPage(`playlist:${id}`, p?.name ?? null);
   // the playlist is the Hub's: every track stands in its place, whether the library has its file yet or not
   const all = useMemo(() => p?.tracks ?? [], [p]);
@@ -409,14 +413,14 @@ export function PlaylistPage({ id }: { id: string }) {
       res.setData((prev) => (prev ? { ...prev, song_count: prev.song_count - (t.owned ? 1 : 0), duration_s: Math.max(0, prev.duration_s - (t.duration_s ?? 0)), tracks: prev.tracks.filter((x) => x.library_track_id !== trackId) } : prev));
   };
 
-  if (res.loading && !p) return (<><PageHeader hero title="Плейлист" back="/library" /><HeroSkeleton /></>);
-  if (!p) return (<><PageHeader hero title="Плейлист" back="/library" /><ErrorState text={res.error ?? 'Плейлист не найден'} onRetry={() => res.reload()} /></>);
+  if (res.loading && !p) return (<><PageHeader hero title="Плейлист" back={parent} /><HeroSkeleton /></>);
+  if (!p) return (<><PageHeader hero title="Плейлист" back={parent} /><ErrorState text={res.error ?? 'Плейлист не найден'} onRetry={() => res.reload()} /></>);
   const cover = p.cover_url ? `${p.cover_url}&size=600` : p.tracks[0]?.cover_url;
   const playing = plays(inOrder(shown ? shown.map((f) => all[f.index]) : all, sort));
   const listId = playlistListId(id);
   return (
     <div>
-      <ListBar title={p.name} back="/library" tracks={playing} context="playlist" listId={listId}
+      <ListBar title={p.name} back={parent} tracks={playing} context="playlist" listId={listId}
         // the playlist's own menu — its name, its picture, deleting it — here as where the playlists are listed; a
         // list the Hub makes («Микс дня») has nothing to edit, and no menu
         extra={p.editable !== false && <IconButton icon="more" label="Ещё" onClick={(e) => openPlaylistMenu({ id, name: p.name, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} />}
@@ -424,6 +428,7 @@ export function PlaylistPage({ id }: { id: string }) {
       {viewing && <CoverView src={cover} title={p.name} playlistId={id} own={ownCover(p.cover_url)} onClose={closeCover} />}
       {!search.alone && <PlaylistHero
         playlist={{ ...playlistLook(p), cover }}
+        right={<span className="hm-marks"><MarkButtons target={{ kind: 'playlist', path: '/playlist/' + enc(id), title: p.name, cover }} /></span>}
         onCover={() => setViewing(true)}
         facts={[tracksWord(all.length), p.duration_s ? fmtLength(p.duration_s) : null]}
         tracks={playing}
@@ -474,7 +479,7 @@ export function ArtistsPage() {
   }, [res.data, q]);
   return (
     <div>
-      <PageHeader title="Исполнители" back="/library" sub={res.data ? `${res.data.length}` : undefined} toolbar={
+      <PageHeader title="Исполнители" back="/more" sub={res.data ? `${res.data.length}` : undefined} toolbar={
         <div className="px-4 pb-2">
           <input className="input" type="search" placeholder="Найти исполнителя" aria-label="Найти исполнителя" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
@@ -648,11 +653,11 @@ export function NdAlbumPage({ id }: { id: string }) {
     queryFn: (s) => api.ndAlbum(id, s),
     keep: `nd-album:${id}`,
   });
+  const tracks = useMemo(() => withAlbumCover(res.data?.tracks, res.data?.cover_url), [res.data]);
   useCanonicalPath(`/lib/album/${enc(id)}`, res.data?.release_id ? `/album/${res.data.release_id}` : undefined);
-  if (res.loading) return (<><PageHeader hero title="Альбом" back="/library" /><HeroSkeleton /></>);
-  if (!res.data) return (<><PageHeader hero title="Альбом" back="/library" /><ErrorState text={res.error ?? 'Альбом не найден'} onRetry={() => res.reload()} /></>);
+  if (res.loading) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><HeroSkeleton /></>);
+  if (!res.data) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><ErrorState text={res.error ?? 'Альбом не найден'} onRetry={() => res.reload()} /></>);
   const a = res.data;
-  const tracks = a.tracks ?? [];
   const artwork = { albumId: a.library_album_id, title: a.title, artist: a.artist,
     src: a.cover_url?.replace(/size=\d+/, 'size=1000'), tracks };
   return (
@@ -661,7 +666,7 @@ export function NdAlbumPage({ id }: { id: string }) {
         hero
         title={a.title}
         sub={a.artist}
-        back="/library"
+        back="/lib/albums"
         right={artwork.albumId != null && <LibraryAlbumMenu id={artwork.albumId} title={a.title}
           onCover={() => openAlbumArtwork(artwork, 'edit')}
           onSaved={(saved) => res.setData((prev) => prev && { ...prev, title: saved.title, artist: saved.album_artist })} />}
@@ -672,8 +677,12 @@ export function NdAlbumPage({ id }: { id: string }) {
         artists={[{ name: a.artist, to: a.artist_id ? `/lib/artist/${enc(a.artist_id)}` : null }]}
         facts={[a.year, tracksWord(a.song_count), a.duration_s ? fmtLength(a.duration_s) : null]}
         onCover={() => openAlbumArtwork(artwork)}
-        right={<LikeButton targetType="album" ndId={id} refId={a.release_id ? String(a.release_id) : undefined}
-          title={a.title} data={{ title: a.title, artist: a.artist, cover_url: a.cover_url }} />}
+        right={<span className="hm-marks">
+          <LikeButton targetType="album" ndId={id} refId={a.release_id ? String(a.release_id) : undefined}
+            title={a.title} data={{ title: a.title, artist: a.artist, cover_url: a.cover_url }} />
+          <MarkButtons target={{ kind: 'album', path: a.release_id ? '/album/' + a.release_id : '/lib/album/' + enc(id),
+            title: a.title, artist: a.artist, cover: a.cover_url }} />
+        </span>}
         tracks={tracks}
         listId={ndAlbumListId(id)}
       />
@@ -682,7 +691,7 @@ export function NdAlbumPage({ id }: { id: string }) {
           {tracks.length > 0 && <li><TrackTableHeader numbered /></li>}
           {tracks.map((t, i) => (
             <li key={`${t.nd_song_id}:${i}`}>
-              <TrackRow track={t} showCover={false} number={t.track_no ?? i + 1} queue={tracks} />
+              <TrackRow track={t} number={t.track_no ?? i + 1} queue={tracks} />
             </li>
           ))}
         </ul>
@@ -709,7 +718,7 @@ export function NdAlbumsPage() {
   };
   return (
     <div>
-      <PageHeader title="Все альбомы" back="/library" />
+      <PageHeader title="Все альбомы" back="/more" />
       {first.loading ? (
         <SkeletonRows />
       ) : first.error ? (

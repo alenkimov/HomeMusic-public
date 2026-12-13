@@ -34,7 +34,7 @@ import { cycleRepeat, cycleShuffle, downloadRef, hasNext, hasPrev, next, prev, t
 import { listPolicy } from '../lib/playbackModes';
 import { isUpload, type ListenTrack, artistTo, creditedOf } from '../lib/listenTrack';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
-import { Link, albumPath, enc, goBack } from '../lib/router';
+import { Link, albumPath, enc, closePlayer } from '../lib/router';
 import type { ListenOut } from '../api/types';
 import { openShare } from '../lib/shareTrack';
 import { addRec, hideRec } from '../lib/smartShuffle';
@@ -67,7 +67,7 @@ export function MobilePlayerSheet() {
         closing = distance >= 85;
         const finish = () => {
           animation = null;
-          if (closing) goBack('/home');
+          if (closing) closePlayer('/home');
         };
         const from = layer.style.transform;
         const to = closing ? 'translateY(100%)' : '';
@@ -201,7 +201,7 @@ export function PlayerPage() {
     return (
       <div data-player-panel={hasManual ? 'queue' : undefined} className="pt-safe">
         <div className="flex min-h-14 items-center px-2">
-          <IconButton icon="down" label="Свернуть" onClick={() => goBack('/home')} />
+          <IconButton icon="down" label="Свернуть" onClick={() => closePlayer('/home')} />
         </div>
         {hasManual ? (
           <div className="mx-auto max-w-xl px-5 pb-6">
@@ -250,7 +250,7 @@ export function PlayerPage() {
       {/* the page's own light: the look chosen on this device («Меню» → «Фон плеера») */}
       <PlayerLight cover={cover} />
       <div className="flex min-h-14 items-center gap-1 px-2">
-        <IconButton icon="down" label="Свернуть" onClick={() => goBack('/home')} />
+        <IconButton icon="down" label="Свернуть" onClick={() => closePlayer('/home')} />
         {desktop && canFull && (
           <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted'} />
         )}

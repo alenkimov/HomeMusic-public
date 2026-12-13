@@ -478,6 +478,7 @@ export interface HubEventMap {
   cards: { ids: number[] };
   batch: BatchEvent;
   import: ImportEvent;
+  library_marks: Record<string, never>;
   search_history: Record<string, never>;
   genres: Record<string, never>;
   playback_queue: Record<string, never>;

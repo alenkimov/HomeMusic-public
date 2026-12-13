@@ -19,7 +19,7 @@ export function OutboundPage() {
   });
   return (
     <div className="pb-10">
-      <PageHeader title="Прокси и запросы" back="/more" />
+      <PageHeader title="Прокси и запросы" back="/more?section=admin" />
       <div className="px-4 pb-3 lg:px-6">
         <Segmented
           label="Раздел"

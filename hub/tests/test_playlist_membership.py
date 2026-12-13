@@ -464,3 +464,54 @@ async def test_manual_playlist_positions(env):
     assert (await c.put(path + "/order", json=body)).status_code == 409
     last = await new_playlist(c, "В")
     assert await ids() == [*after, last]
+
+
+async def test_independent_playlist_likes_and_pins(env):
+    c = env["client"]
+    path = "/api/library/marks"
+    pid = await new_playlist(c, "Дорога")
+    target = {"title": "Дорога", "path": f"/playlist/{pid}"}
+
+    async def switch(action, enabled):
+        r = await c.put(path, json={**target, "action": action, "enabled": enabled})
+        assert r.status_code == 200, r.text
+        return (await c.get(path)).json()
+
+    assert (await switch("like", True))[0]["pinned"] is False
+    assert (await switch("pin", True))[0]["liked"] is True
+    assert (await switch("like", False))[0]["pinned"] is True
+    assert await switch("pin", False) == []
+    await switch("pin", True)
+    assert (await c.delete(f"/api/playlists/{pid}")).status_code == 200
+    assert (await c.get(path)).json() == []
+    assert (await c.put(path, json={**target, "action": "like", "enabled": True})).status_code == 404
+
+
+async def test_pin_limits_are_independent_and_idempotent(env):
+    from app.db import session_scope
+    from app.models.base import utcnow
+    from app.models.playlists import LibraryMark, Playlist
+
+    c = env["client"]
+    pid = await new_playlist(c, "Для проверки")
+    async with session_scope() as s:
+        uid = (await s.get(Playlist, int(pid))).user_id
+        for kind, prefix in [("album", "/album/"), ("playlist", "/spotify/playlist/")]:
+            s.add_all(LibraryMark(user_id=uid, path=f"{prefix}{i}", kind=kind, pinned_at=utcnow(),
+                                  title="Моя музыка", artist="") for i in range(1, 100))
+        await s.commit()
+
+    async def write(target, enabled=True, action="pin"):
+        return (await c.put("/api/library/marks", json={"path": target, "title": "Тест", "action": action,
+                                                       "enabled": enabled})).status_code
+
+    assert await write("/album/100") == 200
+    assert await write("/album/100") == 200
+    assert await write("/album/101") == 409
+    assert await write(f"/playlist/{pid}") == 200
+    assert await write("/spotify/playlist/101") == 409
+    assert await write("/spotify/playlist/101", action="like") == 200
+    assert await write("/album/100", False) == 200
+    assert await write("/lib/album/nd100") == 200
+    assert await write("/album/1", action="like") == 422
+    assert await write("/more") == 422

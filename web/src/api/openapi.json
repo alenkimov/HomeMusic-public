@@ -2456,6 +2456,70 @@
     }
    }
   },
+  "/api/library/marks": {
+   "get": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Library Marks",
+    "operationId": "library_marks_api_library_marks_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/LibraryMarkOut"
+         },
+         "type": "array",
+         "title": "Response Library Marks Api Library Marks Get"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Set Library Mark",
+    "operationId": "set_library_mark_api_library_marks_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LibraryMarkIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/library/albums": {
    "get": {
     "tags": [
@@ -32675,6 +32739,114 @@
      "versions"
     ],
     "title": "LibTrackOut"
+   },
+   "LibraryMarkIn": {
+    "properties": {
+     "path": {
+      "type": "string",
+      "maxLength": 512,
+      "title": "Path"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Title"
+     },
+     "artist": {
+      "type": "string",
+      "maxLength": 512,
+      "title": "Artist",
+      "default": ""
+     },
+     "cover": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 4096,
+        "pattern": "^(?:https?://|/[^/])"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "pin",
+       "like"
+      ],
+      "title": "Action"
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled"
+     }
+    },
+    "type": "object",
+    "required": [
+     "path",
+     "title",
+     "action",
+     "enabled"
+    ],
+    "title": "LibraryMarkIn"
+   },
+   "LibraryMarkOut": {
+    "properties": {
+     "path": {
+      "type": "string",
+      "title": "Path"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "artist": {
+      "type": "string",
+      "title": "Artist"
+     },
+     "cover": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cover"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "album",
+       "playlist"
+      ],
+      "title": "Kind"
+     },
+     "liked": {
+      "type": "boolean",
+      "title": "Liked"
+     },
+     "pinned": {
+      "type": "boolean",
+      "title": "Pinned"
+     }
+    },
+    "type": "object",
+    "required": [
+     "path",
+     "title",
+     "artist",
+     "cover",
+     "kind",
+     "liked",
+     "pinned"
+    ],
+    "title": "LibraryMarkOut"
    },
    "LikedArtistOut": {
     "properties": {

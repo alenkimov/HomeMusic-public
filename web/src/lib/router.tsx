@@ -1,5 +1,6 @@
 // A tiny hash router: FastAPI only has to serve index.html, everything after "#" is client side.
 import { useRef, createContext, useContext, useEffect, useMemo, useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
+import { isDesktop } from './desktop';
 import { isDismissEntry } from './backDismiss';
 
 /** Fired by `navigate()` (pushState does not fire `hashchange`). */
@@ -74,8 +75,13 @@ export function navigate(to: string, opts: NavigationOptions = {}) {
   if (!opts.overlay) window.scrollTo(0, 0);
 }
 
-/** Go back if we have in-app history, otherwise to `fallback`. */
-export function goBack(fallback: string) {
+/** Page headers move up the section tree, regardless of which shortcut led here. */
+export function goBack(parent: string) {
+  navigate(parent === '/library' && isDesktop() ? '/home' : parent, { replace: true });
+}
+
+/** Collapsing the player restores the page underneath, including its filters and scroll. */
+export function closePlayer(fallback: string) {
   if (idx() > 0) window.history.back();
   else navigate(fallback, { replace: true });
 }

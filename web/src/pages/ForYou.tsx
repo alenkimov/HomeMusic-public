@@ -1,3 +1,4 @@
+import { MarkButtons } from '../components/LibraryMarks';
 import { useEffect, useMemo, useState } from 'react';
 import { forYouOpened } from '../lib/forYou';
 import { imageUrl } from '../lib/img';
@@ -102,8 +103,8 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
   const title = d?.title ?? TITLES[kind] ?? 'Для вас';
   const icon = ICONS[kind] ?? 'chart';
 
-  if (res.loading && !d) return (<><PageHeader hero title={title} back="/library" /><HeroSkeleton /></>);
-  if (!d) return (<><PageHeader hero title={title} back="/library" /><ErrorState text={res.error ?? 'Список не найден'} onRetry={() => res.reload()} /></>);
+  if (res.loading && !d) return (<><PageHeader hero title={title} back="/home" /><HeroSkeleton /></>);
+  if (!d) return (<><PageHeader hero title={title} back="/home" /><ErrorState text={res.error ?? 'Список не найден'} onRetry={() => res.reload()} /></>);
 
   const run = async (key: string, fn: () => Promise<unknown>, done?: string) => {
     setBusy(key);
@@ -164,24 +165,26 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
     ) : undefined;
 
   const listId = forYouListId(kind);
+  const path = kind === 'mix' ? (mix ? '/mix/' + mix : '/mix') : kind === 'weekly' ? '/discoveries' : '/auto/' + kind;
 
   return (
     <div>
       <ListBar
         title={title}
-        back="/library"
+        back="/home"
         tracks={playing}
         context={d.context}
         listId={listId}
         search={tracks.length ? search : undefined}
         tags={tracks.length ? { songIds, filter, onChange: setFilter, count: list.length } : undefined}
         extra={extra}
-        offline={mix === undefined && issue === null && !mixBuilding && !issueBuilding && tracks.length > 0 ? { key: `foryou:${kind}`, to: kind === 'mix' ? '/mix' : kind === 'weekly' ? '/discoveries' : `/auto/${kind}`, tracks } : undefined}
+        offline={mix === undefined && issue === null && !mixBuilding && !issueBuilding && tracks.length > 0 ? { key: `foryou:${kind}`, to: path, tracks } : undefined}
       />
       {!search.alone && (
         <PlaylistHero
           playlist={{ title, kind: 'Для вас', cover: tracks[0]?.cover_url }}
           art={<ListCover tracks={tracks} icon={icon} />}
+          right={issue == null && <span className="hm-marks"><MarkButtons target={{ kind: 'playlist', path, title, cover: tracks[0]?.cover_url }} /></span>}
           facts={[tracks.length ? tracksWord(tracks.length) : null, length ? fmtLength(length) : null, d.weekly?.week ? weekTitle(d.weekly.week) : null, d.note]}
           tracks={playing}
           context={d.context}

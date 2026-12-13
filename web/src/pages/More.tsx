@@ -10,9 +10,9 @@ import { qk } from '../lib/queryKeys';
 import { useKeptLists } from '../lib/offline';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon, type IconName } from '../components/Icon';
-import { PageHeader, cx, Badge } from '../components/ui';
+import { PageHeader, Badge } from '../components/ui';
 import { useActiveDownloads } from '../lib/activeDownloads';
-import { Link } from '../lib/router';
+import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
 import { getNativeAndroid, isAndroidBrowser } from '../lib/nativeAndroid';
 import { WEB_VERSION, useVersion } from '../lib/version';
@@ -32,13 +32,17 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 export function MorePage() {
   const { me, logout } = useSession();
-  const [adminOpen, setAdminOpen] = useState(false);
+  const section = useRoute().query.get('section');
+  const adminOpen = me.is_admin && section === 'admin';
+  const settings = section === 'settings';
+  const importing = section === 'import';
+  const overview = !adminOpen && !settings && !importing;
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
   const downloads = useActiveDownloads();
   // what stands now behind the lines: asked once the menu opens, kept between visits — a line waits for none of it
-  const quality = useHubQuery({ queryKey: qk.system.quality(), queryFn: (s) => api.quality(s), keep: 'menu:quality' });
+  const quality = useHubQuery({ queryKey: qk.system.quality(), queryFn: (s) => api.quality(s), enabled: overview, keep: 'menu:quality' });
   // what «Наведение порядка» found and waits for an answer: a count draws the eye to it
-  const tidy = useHubQuery({ queryKey: qk.tidy.overview(), queryFn: (s) => api.tidy(s), keep: 'menu:tidy' });
+  const tidy = useHubQuery({ queryKey: qk.tidy.overview(), queryFn: (s) => api.tidy(s), enabled: overview, keep: 'menu:tidy' });
   const tidyWaiting = tidy.data?.total ?? 0;
   // the backups, for an admin: a red word when they are not going off the server
   const version = useVersion(); // the number at the bottom, and a dot while a release is not opened yet
@@ -49,8 +53,8 @@ export function MorePage() {
   const checksWrong = useHubQuery({ queryKey: qk.system.serviceChecks(), queryFn: (s) => api.serviceChecks(s), enabled: me.is_admin && adminOpen, keep: 'menu:checks' }).data?.attention ?? 0;
   const backupWord = !backup ? undefined : !backup.connected ? 'не настроены' : backup.stale || backup.error ? 'не отправляются' : undefined;
   // what waits for the user in «Загрузки»: files to choose, failed ones — a transfer's too
-  const review = useHubQuery({ queryKey: qk.downloads.overview(), queryFn: (s) => api.downloadsOverview(s), keep: 'menu:downloads' }).data?.review ?? 0;
-  const telegram = useHubQuery({ queryKey: qk.system.telegram(), queryFn: (s) => api.telegram(s) });
+  const review = useHubQuery({ queryKey: qk.downloads.overview(), queryFn: (s) => api.downloadsOverview(s), enabled: overview, keep: 'menu:downloads' }).data?.review ?? 0;
+  const telegram = useHubQuery({ queryKey: qk.system.telegram(), queryFn: (s) => api.telegram(s), enabled: settings });
   const kept = useKeptLists().tracks;
   const hiddenCount = useDislikes().length;
   const waiting = (quality.data?.rows ?? []).filter((r) => r.state === 'found').length;
@@ -96,63 +100,30 @@ export function MorePage() {
     if (await confirmDialog({ title: 'Выйти из аккаунта?', okLabel: 'Выйти' })) await logout();
   };
 
-  return (
-    <div className="pb-6">
-      <PageHeader title="Меню" />
-      {/* a line says one thing: what it is — and, at its right, what stands now. What a group is about is said by
-          its heading; a computer has the groups in two columns */}
-      <div className="grid grid-cols-1 items-start gap-5 px-4 min-[900px]:grid-cols-2 lg:px-6">
-        <div className="min-w-0 space-y-5">
+  if (!overview) {
+    return <div className="mx-auto max-w-2xl pb-6">
+      <PageHeader title={adminOpen ? 'Администрирование' : importing ? 'Перенести музыку' : 'Настройки'} back="/more" />
+      <div className="space-y-6 px-3 sm:px-5">
+        {adminOpen ? (
           <Group>
-            <li className="flex min-h-[4.25rem] items-center gap-3.5 pl-3.5 pr-2">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-lg font-bold uppercase text-on-accent">{me.username.slice(0, 1)}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-semibold">{me.username}</span>
-                <span className="block truncate text-[13px] text-muted">{[me.is_admin ? 'Администратор' : 'Пользователь', me.email].filter(Boolean).join(' · ')}</span>
-              </span>
-              <button type="button" onClick={doLogout} aria-label="Выйти из аккаунта" title="Выйти из аккаунта" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-danger hover:bg-danger/10">
-                <Icon name="logout" size={20} />
-              </button>
-            </li>
+            <Item icon="user" to="/admin" title="Пользователи и приглашения" />
+            <Item icon="install" to="/admin/backup" title="Резервные копии" badge={backupWord} badgeTone="warn" />
+            <Item icon="chart" to="/admin/outbound" title="Прокси и запросы" />
+            <Item icon="check" to="/admin/checks" title="Проверка сервисов" badge={checksWrong ? String(checksWrong) : undefined} badgeTone="warn" />
+            <Item icon="help" to="/admin/about" title="О сервере" badge={behind ? String(behind) : undefined} badgeTone="warn" />
           </Group>
-          <Group title="Моя музыка">
-            <Item icon="chart" to="/stats" title="Статистика" />
-            <Item icon="history" to="/history" title="История" />
-            <Item icon="user" to="/taste" title="Мои исполнители" />
-            {me.artist_map && <Item icon="wave" to="/map" title="Карта похожих" />}
-            <Item icon="download" to="/offline" title="Офлайн" value={kept ? tracksWord(kept) : undefined} />
-            <Item icon="ban" to="/hidden" title="Скрытое" value={hiddenCount ? String(hiddenCount) : undefined} />
-          </Group>
-          <Group title="Коллекция">
-            <Item icon="disc" to="/lib/albums" title="Все альбомы" />
-            <Item icon="user" to="/artists" title="Исполнители" />
-            <Item icon="download" to="/downloads" title="Загрузки" value={downloads > 0 ? `качается ${downloads > 99 ? '99+' : downloads}` : undefined} badge={review ? (review > 999 ? '999+' : String(review)) : undefined} badgeTone="warn" />
-            <Item icon="folder" to="/files" title={me.is_admin ? 'Все файлы' : 'Мои файлы'} />
-            <Item icon="sparkle" to="/tidy" title="Наведение порядка" badge={tidyWaiting ? (tidyWaiting > 99 ? '99+' : String(tidyWaiting)) : undefined} />
-            <Item icon="sliders" to="/quality" title="Качество звука" value={waiting ? `ждут решения: ${waiting}` : weak ? `слабых: ${weak}` : undefined} />
-          </Group>
-          <AccentPicker id={me.id} />
-        </div>
-        <div className="min-w-0 space-y-5">
-          {me.is_admin && <details open={adminOpen} onToggle={(e) => setAdminOpen(e.currentTarget.open)}>
-            <summary className="cursor-pointer px-3.5 py-3 text-xl font-semibold">Администрирование</summary>
-            <Group>
-            {me.is_admin && <Item icon="user" to="/admin" title="Пользователи и приглашения" />}
-            {me.is_admin && <Item icon="install" to="/admin/backup" title="Резервные копии" badge={backupWord} badgeTone="warn" />}
-            {me.is_admin && <Item icon="chart" to="/admin/outbound" title="Прокси и запросы" />}
-            {me.is_admin && <Item icon="check" to="/admin/checks" title="Проверка сервисов" badge={checksWrong ? String(checksWrong) : undefined} badgeTone="warn" />}
-            {me.is_admin && <Item icon="help" to="/admin/about" title="О сервере" badge={behind ? String(behind) : undefined} badgeTone="warn" />}
-            </Group>
-          </details>}
-          <Group title="Настройки">
-            <Item icon="link" to="/integrations" title="Сторонние сервисы" />
-            {me.is_admin && <Item icon="lyrics" to="/lyrics-sources" title="Тексты и перевод" />}
-            <Item icon="send" brand="telegram" title="Telegram бот" value={telegramLabel} onClick={() => openTelegramSetup()} />
-          </Group>
-          <Group title="Импорт">
+        ) : importing ? (
+          <Group title="Выберите сервис">
             <Item icon="transfer" brand="yandex" to="/import?from=yandex" title="Я.Музыка" />
             <Item icon="transfer" brand="vk" to="/import?from=vk" title="ВКонтакте" />
             <Item icon="transfer" brand="spotify" to="/import?from=spotify" title="Spotify" />
+          </Group>
+        ) : <>
+          <AccentPicker id={me.id} />
+          <Group title="Подключения">
+            <Item icon="link" to="/integrations" title="Сторонние сервисы" />
+            {me.is_admin && <Item icon="lyrics" to="/lyrics-sources" title="Тексты и перевод" />}
+            <Item icon="send" brand="telegram" title="Бот Telegram" value={telegramLabel} onClick={() => openTelegramSetup()} />
           </Group>
           {me.public_music_url && (
             <Group title="Сервер">
@@ -194,6 +165,51 @@ export function MorePage() {
               )}
             </Group>
           )}
+        </>}
+      </div>
+    </div>;
+  }
+
+  return (
+    <div className="hm-collection pb-6 pt-safe">
+      <h1 className="hm-page-title flex min-h-16 items-center @[44rem]:min-h-20">Меню</h1>
+      <div className="grid items-start gap-(--section-gap) @[46rem]:grid-cols-2 @[46rem]:gap-x-10">
+        <div className="min-w-0 space-y-5">
+          <Group>
+            <li className="flex min-h-[4.25rem] items-center gap-3.5 pl-3.5 pr-2">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent/15 text-lg font-bold uppercase text-accent">{me.username.slice(0, 1)}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{me.username}</span>
+                <span className="block truncate text-[13px] text-muted">{[me.is_admin ? 'Администратор' : 'Пользователь', me.email].filter(Boolean).join(' · ')}</span>
+              </span>
+              <button type="button" onClick={doLogout} aria-label="Выйти из аккаунта" title="Выйти из аккаунта" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-danger/10 hover:text-danger">
+                <Icon name="logout" size={20} />
+              </button>
+            </li>
+          </Group>
+          <Group title="Моя музыка">
+            <Item icon="chart" to="/stats" title="Статистика" />
+            <Item icon="history" to="/history" title="История" />
+            <Item icon="user" to="/taste" title="Мои исполнители" />
+            {me.artist_map && <Item icon="wave" to="/map" title="Карта похожих" />}
+            <Item icon="download" to="/offline" title="Офлайн" value={kept ? tracksWord(kept) : undefined} />
+            <Item icon="ban" to="/hidden" title="Скрытое" value={hiddenCount ? String(hiddenCount) : undefined} />
+          </Group>
+        </div>
+        <div className="min-w-0 space-y-5">
+          <Group title="Коллекция">
+            <Item icon="disc" to="/lib/albums" title="Все альбомы" />
+            <Item icon="user" to="/artists" title="Исполнители" />
+            <Item icon="download" to="/downloads" title="Загрузки" value={downloads > 0 ? `качается ${downloads > 99 ? '99+' : downloads}` : undefined} badge={review ? (review > 999 ? '999+' : String(review)) : undefined} badgeTone="warn" />
+            <Item icon="folder" to="/files" title={me.is_admin ? 'Все файлы' : 'Мои файлы'} />
+            <Item icon="sparkle" to="/tidy" title="Наведение порядка" badge={tidyWaiting ? (tidyWaiting > 99 ? '99+' : String(tidyWaiting)) : undefined} />
+            <Item icon="sliders" to="/quality" title="Качество звука" value={waiting ? `ждут решения: ${waiting}` : weak ? `слабых: ${weak}` : undefined} />
+          </Group>
+          <Group title="Управление">
+            <Item icon="sliders" to="/more?section=settings" title="Настройки" value={androidHasUpdate ? 'Есть обновление' : undefined} />
+            <Item icon="transfer" to="/more?section=import" title="Перенести музыку" />
+            {me.is_admin && <Item icon="menu" to="/more?section=admin" title="Администрирование" />}
+          </Group>
         </div>
       </div>
 
@@ -207,11 +223,10 @@ export function MorePage() {
   );
 }
 
-/** Lines that belong together: one card, its heading over it in small. */
 function Group({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <section>
-      {title && <h2 className="px-3.5 pb-2 text-xl font-semibold">{title}</h2>}
+      {title && <h2 className="px-2 pb-1 text-[17px] font-semibold tracking-tight">{title}</h2>}
       <ul className="space-y-0.5">{children}</ul>
     </section>
   );
@@ -246,18 +261,18 @@ function Item({
 }) {
   const inner = (
     <>
-      <span className={cx('flex h-[1.875rem] w-[1.875rem] shrink-0 items-center justify-center rounded-lg text-white', brand ? 'bg-fg/10' : 'text-muted')}>
+      <span className="grid size-6 shrink-0 place-items-center text-muted">
         {brand ? <BrandIcon service={brand} size={19} /> : <Icon name={icon} size={17} />}
       </span>
-      <span className="flex min-h-12 min-w-0 flex-1 items-center gap-2 pr-3.5">
+      <span className="flex min-h-12 min-w-0 flex-1 items-center gap-2">
         <span className="min-w-0 flex-1 truncate">{title}</span>
-        {value && <span className="max-w-[55%] shrink-0 truncate text-sm text-muted">{value}</span>}
+        {value && <span className="max-w-[42%] shrink-0 truncate text-[13px] text-muted">{value}</span>}
         {badge && <Badge solid size="md" tone={badgeTone}>{badge}</Badge>}
         <Icon name={href ? 'external' : 'chevron'} size={16} className="shrink-0 text-dim" />
       </span>
     </>
   );
-  const cls = 'flex w-full items-center gap-3 pl-3.5 text-left hover:bg-fg/5';
+  const cls = 'flex w-full items-center gap-3 rounded-lg px-2 text-left text-[15px] hover:bg-fg/5';
   return (
     <li className="group/item">
       {to ? (

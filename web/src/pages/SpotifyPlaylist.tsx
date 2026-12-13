@@ -1,3 +1,4 @@
+import { MarkButtons } from '../components/LibraryMarks';
 import { useState } from 'react';
 import { api, withQuery } from '../api/client';
 import { TrackRow, TrackTableHeader } from '../components/catalog';
@@ -36,7 +37,10 @@ export function SpotifyPlaylistPage({ id, query }: { id: string; query: string |
             playlist={{ title: data.playlist.title, kind: 'Плейлист Spotify', cover: data.playlist.cover_url, owners: data.playlist.owner ? [data.playlist.owner] : ['Spotify'] }}
             facts={[tracksWord(data.tracks.length + data.local_tracks)]}
             tracks={data.tracks}
-            right={<Button icon="transfer" variant="primary" onClick={() => void run()} busy={busy}>Импортировать</Button>}
+            right={<span className="hm-marks">
+              <MarkButtons target={{ kind: 'playlist', path: '/spotify/playlist/' + encodeURIComponent(id), title: data.playlist.title, cover: data.playlist.cover_url, artist: data.playlist.owner ?? 'Spotify' }} />
+              <Button icon="transfer" onClick={() => void run()} busy={busy}>Импортировать</Button>
+            </span>}
           />
           {data.local_tracks > 0 && <p className="px-4 pb-2 text-sm text-muted lg:px-6">Локальные треки войдут в перенос — {data.local_tracks}</p>}
           {data.skipped > 0 && <p className="px-4 pb-2 text-sm text-muted lg:px-6">Пропущено недоступных записей и подкастов — {data.skipped}</p>}

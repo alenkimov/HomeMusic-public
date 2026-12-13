@@ -130,7 +130,7 @@ export function TastePage() {
   const title = res.data?.source === 'server' ? 'Слушают на этом сервере' : res.data?.source === 'chart' ? 'Популярное' : null;
   return (
     <div>
-      <PageHeader title="Кого вы слушаете?" back="/home" />
+      <PageHeader title="Кого вы слушаете?" back="/more" />
       <p className="px-4 text-sm text-muted">
         Отметьте хотя бы {PICK_MIN} исполнителей — с них начнутся «Моя волна» и «Микс дня», а об их новых релизах вы узнаете первыми. Дальше всё подстроится под то, что
         вы слушаете.

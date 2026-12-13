@@ -332,7 +332,7 @@ export function IntegrationsPage() {
   }
 
   return <div className="pb-6">
-    <PageHeader title="Сторонние сервисы" back="/more" right={<Button variant="primary" icon="plus" small onClick={() => open('picker')}>Подключить</Button>} />
+    <PageHeader title="Сторонние сервисы" back="/more?section=settings" right={<Button variant="primary" icon="plus" small onClick={() => open('picker')}>Подключить</Button>} />
     {response.error ? <ErrorState text={response.error} onRetry={() => reload()} /> : !response.data ? <SkeletonRows n={4} /> : (
       <div className="space-y-4 px-4 lg:px-6">
         {accounts.length ? <>

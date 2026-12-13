@@ -46,7 +46,7 @@ export function BackupPage() {
 
   return (
     <div className="pb-10">
-      <PageHeader title="Резервные копии" back="/more" />
+      <PageHeader title="Резервные копии" back="/more?section=admin" />
       <div className="max-w-3xl space-y-4 px-4 lg:px-6">
         <p className="text-[15px] leading-relaxed text-muted">
           Каждую ночь Хаб отправляет в Google Drive базу — историю прослушиваний, лайки, плейлисты, теги, правки — и файлы,

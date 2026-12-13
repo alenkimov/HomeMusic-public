@@ -1,3 +1,4 @@
+import { FavoritePlaylistLinks, PinnedShelf, useLibraryLinks } from '../components/LibraryMarks';
 import { PlaylistPositions, useOrderMode } from '../components/PlaylistOrder';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
 import { useLikedCount } from '../lib/stars';
@@ -25,6 +26,10 @@ import { Link, navigate } from '../lib/router';
 export function LibraryPage() {
   const { editing, edit, close } = useOrderMode();
   const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
+  const { pins, liked } = useLibraryLinks(lists.data);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const filtered = favoritesOnly && liked.length > 0;
+
   const { me } = useSession();
   const likedCount = useLikedCount();
   const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s), keep: 'selections' });
@@ -39,6 +44,7 @@ export function LibraryPage() {
         <IconButton icon="plus" size={25} label="Создать плейлист" onClick={() => navigate('/playlists')} />
       </PageBar>
       <div className="flex flex-col gap-(--section-gap)">
+        <PinnedShelf pins={pins} />
         <Link to="/liked" className="flex min-h-14 items-center gap-3 hover:text-accent">
           <span className="grid size-11 place-items-center rounded-lg bg-accent/15 text-accent"><Icon name="heart" size={22} filled /></span>
           <span className="flex-1 font-semibold">Любимое</span>
@@ -56,9 +62,11 @@ export function LibraryPage() {
         <section aria-label="Плейлисты">
           <div className="flex min-h-11 items-center justify-between gap-2">
             <h2 className="hm-section-name">Плейлисты</h2>
-            {!editing && playlists.length > 1 && <button className="flex min-h-11 items-center text-sm text-muted hover:text-fg" onClick={edit}>Изменить порядок</button>}
+            {!!liked.length && !editing && <IconButton icon="heart" filled={filtered} size={19} aria-pressed={filtered}
+              label="Любимые плейлисты" onClick={() => setFavoritesOnly(!filtered)} className={filtered ? '!text-accent' : 'text-muted'} />}
+            {!filtered && !editing && playlists.length > 1 && <button className="flex min-h-11 items-center text-sm text-muted hover:text-fg" onClick={edit}>Изменить порядок</button>}
           </div>
-          {editing ? <PlaylistPositions lists={lists} close={close} /> : <ul className="grid gap-x-6 @[44rem]:grid-cols-2 @[75rem]:grid-cols-3 @[105rem]:grid-cols-4">
+          {filtered ? <FavoritePlaylistLinks rows={liked} /> : editing ? <PlaylistPositions lists={lists} close={close} /> : <ul className="grid gap-x-6 @[44rem]:grid-cols-2 @[75rem]:grid-cols-3 @[105rem]:grid-cols-4">
             {playlists.map((p) => (
               <li key={p.id} className="min-w-0">
                 <PlaylistRow playlist={playlistLook(p)}
@@ -68,7 +76,7 @@ export function LibraryPage() {
             ))}
           </ul>}
           {lists.loading && !lists.data ? <SkeletonRows n={3} /> : lists.error && !lists.data ? <ErrorState text={lists.error} onRetry={() => lists.reload()} />
-            : !playlists.length && <Link to="/playlists" className="inline-flex min-h-11 items-center text-accent">Создать первый плейлист</Link>}
+            : !filtered && !playlists.length && <Link to="/playlists" className="inline-flex min-h-11 items-center text-accent">Создать первый плейлист</Link>}
         </section>
 
         <section aria-label="Подборки по тегам">

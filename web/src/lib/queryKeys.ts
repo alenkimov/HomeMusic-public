@@ -8,6 +8,7 @@ export const qk = {
     all: ['library'] as const,
     likedRoot: ['library', 'liked'] as const,
     liked: (artistId?: number) => ['library', 'liked', artistId ?? 'all'] as const,
+    marks: ['library', 'marks'] as const,
     playlists: () => ['library', 'playlists'] as const,
     playlist: (id: string) => ['library', 'playlist', id] as const,
     selections: () => ['library', 'selections'] as const,

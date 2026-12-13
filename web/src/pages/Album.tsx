@@ -1,3 +1,5 @@
+import { withAlbumCover } from '../lib/albumTracks';
+import { MarkButtons } from '../components/LibraryMarks';
 import { LikeButton } from '../components/LikeButton';
 import { useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
@@ -60,7 +62,7 @@ export function AlbumPage({ refId }: { refId: string }) {
     return tracks === prev.tracks ? prev : { ...prev, tracks };
   }));
 
-  const tracks = useMemo(() => res.data?.tracks ?? [], [res.data]);
+  const tracks = useMemo(() => withAlbumCover(res.data?.tracks, res.data?.cover_url), [res.data]);
   const mainTracks = useMemo(() => tracks.filter((track) => !track.album_bonus), [tracks]);
   const bonusTracks = useMemo(() => tracks.filter((track) => track.album_bonus), [tracks]);
   const playableTracks = useMemo(() => mainTracks.filter((track) => !needsTrackFile(track)), [mainTracks]);
@@ -136,7 +138,7 @@ export function AlbumPage({ refId }: { refId: string }) {
     <div>
       <ListBar
         title={album.title}
-        back="/search"
+        back={album.hub_artist_id || album.artist_ref ? artistPath({ hub_artist_id: album.hub_artist_id, ref: album.artist_ref ?? '' }) : '/search'}
         tracks={playableTracks}
         context="album"
         listId={listId}
@@ -169,8 +171,11 @@ export function AlbumPage({ refId }: { refId: string }) {
           {editionCount} {plural(editionCount, ['издание', 'издания', 'изданий'])}
         </button>}
         onCover={() => openAlbumArtwork(artwork)}
-        right={<LikeButton targetType="album" refId={String(album.release_id ?? album.ref)} title={album.title}
-          data={{ title: album.title, artist: album.artist, cover_url: album.cover_url }} />}
+        right={<span className="hm-marks">
+          <LikeButton targetType="album" refId={String(album.release_id ?? album.ref)} title={album.title}
+            data={{ title: album.title, artist: album.artist, cover_url: album.cover_url }} />
+          <MarkButtons target={{ kind: 'album', path: albumPath(album), title: album.title, artist: album.artist, cover: album.cover_url }} />
+        </span>}
         tracks={playableTracks}
         listId={listId}
       />
@@ -188,7 +193,7 @@ export function AlbumPage({ refId }: { refId: string }) {
             <div key={disc}>
               {discs.length > 1 && <div className="px-4 pb-1 pt-3 text-sm font-semibold text-muted">Диск {disc}</div>}
               {list.map((t, i) => (
-                <TrackRow key={t.ref} track={t} showCover={false} number={t.track_no ?? i + 1} queue={playableTracks} rows={mainTracks} />
+                <TrackRow key={t.ref} track={t} number={t.track_no ?? i + 1} queue={playableTracks} rows={mainTracks} />
               ))}
             </div>
           ))}

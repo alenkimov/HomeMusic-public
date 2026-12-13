@@ -39,7 +39,7 @@ export function ServiceChecksPage() {
     <div className="pb-10">
       <PageHeader
         title="Проверка сервисов"
-        back="/more"
+        back="/more?section=admin"
         sub={d ? `Каждую ночь в 4:00${d.checked_at ? ` · последняя ${fmtWhen(d.checked_at)}${d.took_s != null ? `, шла ${fmtTook(d.took_s)}` : ''}` : ''}` : undefined}
         right={<Button small icon="refresh" busy={running} onClick={() => void run()}>{running ? 'Проверяю…' : 'Проверить сейчас'}</Button>}
       />

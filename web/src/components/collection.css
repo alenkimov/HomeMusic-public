@@ -118,3 +118,21 @@ html[data-kbd='1'] .hm-shelf :focus-visible { outline-offset: -2px; }
 .hm-filter-bar [role=tab]:hover,
 .hm-filter-bar [aria-selected=true] { color: var(--color-fg); }
 .hm-filter-bar [aria-selected=true] { box-shadow: inset 0 -2px var(--color-accent); }
+
+.hm-record-actions:has(.hm-marks) { flex-wrap: wrap; }
+.hm-marks { display: flex; align-items: center; flex-wrap: wrap; }
+.hm-pinned-compact .hm-section-name {
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--color-dim);
+  text-transform: uppercase;
+  letter-spacing: .025em;
+}
+.hm-pinned-compact .hm-shelf { grid-auto-columns: calc((100% - 1rem) / 3); gap: .5rem; }
+.hm-pinned .hm-shelf { grid-auto-columns: clamp(5.5rem, 24cqi, 8rem); }
+
+/* Let the dock scroll as one list when there is too little space below the pins. */
+@media (width >= 1100px) and (height < 36rem) {
+  .hm-sidebar:has(.hm-pinned-compact) { overflow-y: auto; }
+  .hm-sidebar:has(.hm-pinned-compact) > * { flex: none; }
+}

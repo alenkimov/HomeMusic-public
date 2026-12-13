@@ -42,7 +42,7 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
   if (!can)
     return (
       <div>
-        <PageHeader title="Карта похожих" back="/home" />
+        <PageHeader title="Карта похожих" back="/more" />
         <Empty icon="nodes" title="Карты здесь нет" text={<ServiceText text="Кто на кого похож, карта узнаёт у Last.fm, а на этом сервере ключ Last.fm не задан. Похожих по каталогу можно посмотреть на странице исполнителя." />} />
       </div>
     );
@@ -50,7 +50,7 @@ export function ArtistMapPage({ refId }: { refId?: string }) {
     <div>
       <PageHeader
         title="Карта похожих"
-        back="/home"
+        back="/more"
         right={refId ? <IconButton icon={searching ? 'x' : 'search'} label={searching ? 'Закрыть поиск' : 'Найти исполнителя'} onClick={() => setSearching(!searching)} /> : undefined}
         toolbar={choosing && (
           <div className="relative px-4 pt-1">

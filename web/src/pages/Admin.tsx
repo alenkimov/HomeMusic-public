@@ -42,7 +42,7 @@ export function AdminPage() {
 
   return (
     <div className="pb-6">
-      <PageHeader title="Пользователи" back="/more" right={<IconButton icon="refresh" label="Обновить" onClick={() => (users.reload(true), invites.reload(true))} />} />
+      <PageHeader title="Пользователи" back="/more?section=admin" right={<IconButton icon="refresh" label="Обновить" onClick={() => (users.reload(true), invites.reload(true))} />} />
 
       <ul className="mx-4 mb-3 overflow-hidden rounded-2xl bg-surface">
         <InsightLink to="/admin/insights" icon="history" title="Аналитика пользователей" sub="прослушивания, миксы, волна по пользователям" />

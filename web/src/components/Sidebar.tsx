@@ -1,3 +1,4 @@
+import { FavoritePlaylistLinks, PinnedShelf, useLibraryLinks } from './LibraryMarks';
 import { PlaylistPositions } from './PlaylistOrder';
 import { useLikedCount } from '../lib/stars';
 import { queryClient } from '../lib/queryClient';
@@ -34,6 +35,10 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
     queryFn: (s) => api.playlists(s),
     keep: 'playlists',
   });
+  const { pins, liked } = useLibraryLinks(lists.data);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const filtered = favoritesOnly && liked.length > 0;
+
   const albums = useAlbumLinks();
   const recent = useHubQuery({
     queryKey: qk.library.recent(), queryFn: (s) => api.recentPlaces(s), keep: 'home-recent',
@@ -85,10 +90,15 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
         <Link to="/playlists" aria-label="Плейлисты" title="Плейлисты" className={cx(item, 'min-[1100px]:hidden', at('/playlists') ? 'text-accent' : 'text-muted')}><Icon name="playlist" size={20} /></Link>
       </nav>
       <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-surface">
+      <PinnedShelf pins={pins} compact />
       <div className="flex items-center gap-1 px-3 pb-1 pt-3 text-xs text-dim">
         {/* the page of playlists: all of them, and a new one is made there */}
         <Link to="/playlists" className="flex h-7 flex-1 items-center font-semibold uppercase tracking-wide hover:text-fg">Плейлисты</Link>
-        {!editing && (lists.data?.length ?? 0) > 1 && <button onClick={() => setEditing(true)} className="grid size-9 place-items-center hover:text-fg" title="Изменить порядок плейлистов" aria-label="Изменить порядок плейлистов"><Icon name="grip" size={18} /></button>}
+        {!!liked.length && !editing && <button aria-pressed={filtered} aria-label="Любимые плейлисты" title="Любимые плейлисты"
+          className={cx('grid size-8 shrink-0 place-items-center', filtered ? 'text-accent' : 'hover:text-fg')} onClick={() => setFavoritesOnly(!filtered)}>
+          <Icon name="heart" size={16} filled={filtered} />
+        </button>}
+        {!editing && !filtered && (lists.data?.length ?? 0) > 1 && <button onClick={() => setEditing(true)} className="grid size-9 place-items-center hover:text-fg" title="Изменить порядок плейлистов" aria-label="Изменить порядок плейлистов"><Icon name="grip" size={18} /></button>}
         <Link to="/library/search" className="grid size-9 place-items-center hover:text-fg" title="Поиск по библиотеке" aria-label="Поиск по библиотеке"><Icon name="search" size={17} /></Link>
       </div>
       <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2 pt-0">
@@ -104,7 +114,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
           </Link>
           <PlayOver name="Любимое" context="liked" listId={likedListId()} page="/liked" load={async () => (await queryClient.ensureQueryData({ queryKey: qk.library.liked(), queryFn: ({ signal }) => api.ndLiked(signal), revalidateIfStale: true })).songs} />
         </div>
-        {editing ? <PlaylistPositions nested lists={lists} close={() => setEditing(false)} /> : (lists.data ?? []).map((p) => {
+        {filtered ? <FavoritePlaylistLinks rows={liked} /> : editing ? <PlaylistPositions nested lists={lists} close={() => setEditing(false)} /> : (lists.data ?? []).map((p) => {
           const to = `/playlist/${enc(p.id)}`;
           const on = at(`/playlist/${p.id}`) || at(to);
           return (
@@ -121,7 +131,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
             </div>
           );
         })}
-        {lists.data && !lists.data.length && <p className="px-3 py-2 text-xs text-dim">Плейлистов пока нет</p>}
+        {!filtered && lists.data && !lists.data.length && <p className="px-3 py-2 text-xs text-dim">Плейлистов пока нет</p>}
         {!!links.length && <>
           <h2 className="px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wide text-dim">{albums.length ? 'Любимые альбомы' : 'Недавние альбомы'}</h2>
           {links.map((a) => (

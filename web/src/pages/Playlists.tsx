@@ -1,3 +1,4 @@
+import { FavoritePlaylistLinks, PinnedShelf, useLibraryLinks } from '../components/LibraryMarks';
 import { useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
@@ -17,6 +18,10 @@ import { spotifyURL } from '../lib/spotify';
 export function PlaylistsPage() {
   const { editing, edit, close } = useOrderMode();
   const res = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
+  const { pins, liked } = useLibraryLinks(res.data);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const filtered = favoritesOnly && liked.length > 0;
+
   // made, changed or deleted anywhere: the Hub says so
   const later = useCoalesced(() => res.reload(true));
   useHubEvent('library', later);
@@ -51,6 +56,7 @@ export function PlaylistsPage() {
   return (
     <div>
       <PageHeader title="Плейлисты" back="/library" />
+      {!!pins.length && <div className="px-4 pb-4 min-[1100px]:hidden"><PinnedShelf pins={pins} /></div>}
       <form onSubmit={create} className="flex gap-2 px-4 pb-3">
         <input className="input flex-1" placeholder="Название нового плейлиста" aria-label="Название нового плейлиста" value={name} onChange={(e) => setName(e.target.value)} />
         <Button type="submit" variant="primary" icon="plus" busy={busy} disabled={!name.trim()}>
@@ -67,8 +73,13 @@ export function PlaylistsPage() {
       <p className="px-4 pb-2 text-xs text-muted">
         <ServiceText text="Плейлисты хранятся в Navidrome: их видят и другие плееры, подключённые к Navidrome." />
       </p>
-      {!editing && lists && lists.length > 1 && <button onClick={edit} className="flex min-h-11 items-center px-4 text-sm text-muted hover:text-fg">Изменить порядок</button>}
-      {editing ? <PlaylistPositions lists={res} close={close} /> : res.loading ? (
+      <div className="flex flex-wrap items-center">
+      {!!liked.length && !editing && <button className="flex min-h-11 items-center gap-2 px-4 text-sm aria-pressed:text-accent" aria-pressed={filtered} onClick={() => setFavoritesOnly(!filtered)}>
+        <Icon name="heart" size={17} filled={filtered} />Любимые плейлисты
+      </button>}
+      {!filtered && !editing && lists && lists.length > 1 && <button onClick={edit} className="flex min-h-11 items-center px-4 text-sm text-muted hover:text-fg">Изменить порядок</button>}
+      </div>
+      {filtered ? <FavoritePlaylistLinks rows={liked} /> : editing ? <PlaylistPositions lists={res} close={close} /> : res.loading ? (
         <SkeletonRows />
       ) : res.error ? (
         <ErrorState text={res.error} onRetry={() => res.reload()} />

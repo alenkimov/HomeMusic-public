@@ -3,6 +3,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import type { FavoriteSubject, FavoriteTarget, SearchRecent } from '../src/api/types.ts';
+import { applyMark, type LibraryMark, type MarkChange } from '../src/lib/libraryMarks.ts';
 import { insightsMock } from './insights.ts';
 
 type Json = Record<string, unknown>;
@@ -270,6 +271,7 @@ let uploads: Json[] = [
   { id: 61, orig_name: 'Репетиция - Песня у костра (live).mp3', size: 7_340_032, status: 'uploaded', tags: { title: 'Песня у костра', artist: 'Своя группа', album: 'Записи с репетиции', track_no: 2, year: 2026, has_cover: true, duration_s: 204 }, created_at: now() },
 ];
 
+let libraryMarks: LibraryMark[] = [];
 let playlists = [
   { id: 'pl1', name: 'В дорогу', song_count: 42, duration_s: 9840 },
   { id: 'pl2', name: 'Со скриншота 12.10.2026', song_count: 8, duration_s: 1820 },
@@ -1763,6 +1765,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
   }
 
   // playlists
+  if (p === '/api/library/marks' && m === 'GET') return send(res, 200, libraryMarks), true;
+  if (p === '/api/library/marks' && m === 'PUT') {
+    libraryMarks = applyMark(libraryMarks, await readJson(req) as MarkChange);
+    return send(res, 200, { ok: true }), true;
+  }
   if (p === '/api/playlists/order' && m === 'PUT') {
     const b = await readJson(req);
     const ids = playlists.map((x) => x.id);
@@ -1808,6 +1815,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     if (!pl) return send(res, 404, { detail: 'Плейлист не найден' }), true;
     if (m === 'DELETE') {
       playlists = playlists.filter((x) => x.id !== id);
+      libraryMarks = libraryMarks.filter((x) => x.path !== p);
       return send(res, 200, { ok: true }), true;
     }
     const tracks = (playlistSongs.get(id) ?? []).map(ndSong).filter((t) => !!t).map((t) => ndSongOut(t));

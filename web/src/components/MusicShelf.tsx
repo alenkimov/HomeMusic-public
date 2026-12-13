@@ -7,7 +7,7 @@ import { Icon } from './Icon';
 
 /** Native swiping, page controls for mouse and keyboard, scroll restoration after navigation. */
 export function MusicShelf({ storageKey, title, action, children, list, filters, layout = 'albums' }: {
-  layout?: 'albums' | 'artists' | 'releases';
+  layout?: 'albums' | 'artists' | 'releases' | 'pins';
   storageKey: string; title: ReactNode; action?: ReactNode; children: ReactNode; list?: ReactNode; filters?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement | null>(null);
@@ -51,7 +51,7 @@ export function MusicShelf({ storageKey, title, action, children, list, filters,
         {!list && !!edges && (
           <div className="hidden [@media(hover:hover)_and_(pointer:fine)]:flex">
             {[-1, 1].map((dir) => (
-              <button type="button" key={dir} aria-label={(dir < 0 ? 'Предыдущие ' : 'Следующие ') + (layout === 'artists' ? 'исполнители' : 'альбомы')}
+              <button type="button" key={dir} aria-label={(dir < 0 ? 'Предыдущие ' : 'Следующие ') + (layout === 'artists' ? 'исполнители' : layout === 'pins' ? 'закрепления' : 'альбомы')}
                 className="grid size-11 place-items-center rounded-full text-muted enabled:hover:bg-raised enabled:hover:text-fg disabled:opacity-30"
                 disabled={!(edges & (dir < 0 ? 1 : 2))} onClick={() => move(dir)}>
                 <Icon name={dir < 0 ? 'back' : 'chevron'} size={19} />

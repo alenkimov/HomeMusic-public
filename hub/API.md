@@ -475,6 +475,8 @@ Restore: `python -m app.backup restore [--day YYYY-MM-DD] [--yes]` with the Hub 
 ## Playlists
 | Method | Path | Body → Response |
 |---|---|---|
+| GET | `/api/library/marks` | `LibraryMarkOut[]`, pinned first, newest pins first. Album likes still use the favorites journal. |
+| PUT | `/api/library/marks` | `LibraryMarkIn` → `OkOut`. Set a single pin or playlist like. Each account can pin 100 albums and 100 playlists independently. Returns 409 at the limit. |
 | GET | `/api/playlists` | `PlaylistOut[]` in the listener's manual order, new playlists last |
 | PUT | `/api/playlists/order` | `{previous: string[], playlist_ids: string[]}` → `OkOut`. Stale order returns 409, invalid permutation returns 422. |
 | POST | `/api/playlists` | `PlaylistCreateIn` → `PlaylistOut` |
@@ -554,6 +556,7 @@ over, liked albums and artists the library has get ★. The sign-in token is kep
 - `import` → `{id, status}` when an import moves on (sign-in, fetched, a batch matched, done): refetch `/api/imports/{id}`
 - `tidy` → `{kind: "checked"|"decided"}` to everybody: «Наведение порядка» looked through the library, or somebody
   answered it — refetch `/api/tidy`
+- `library_marks` → `{}` after a pin or playlist like changes. Refetch `/api/library/marks`.
 - `search_history` → `{}` after saving/clearing the account's recent queries: refetch `/api/search/history`
 - `ping` → `{}` every 20 s
 
