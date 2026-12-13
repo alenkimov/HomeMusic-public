@@ -65,7 +65,7 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
 export function DownloadedPlaylist({ path, count }: { path: string; count?: number }) {
   const downloaded = useDownloadedPlaylist(path, count);
   if (!downloaded) return null;
-  return <span role="img" aria-label="Скачано на устройство" title="Скачано на устройство" className="inline-flex size-4 shrink-0 rounded-full bg-accent text-on-accent">
+  return <span role="img" aria-label="Скачано на устройство" title="Скачано на устройство" className="inline-flex size-3 shrink-0 rounded-full bg-accent text-on-accent">
     <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
       <path d="M8 3.6v8.6m-3.5-3.5L8 12.2l3.5-3.5" />
     </svg>

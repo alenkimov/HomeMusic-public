@@ -148,10 +148,11 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
         data-pin-index={movable ? i : undefined}
         style={{ height, transform: offset ? 'translateY(' + offset + 'px)' : undefined }}
         className={cx('group relative flex select-none items-center rounded-lg text-sm',
+          drag ? 'cursor-grabbing [&_*]:cursor-grabbing' : 'cursor-default [&_*]:cursor-default',
           drag && i !== from && 'motion-safe:transition-transform',
           i === from ? 'z-10 bg-raised shadow-lg' : 'hover:bg-fg/5', active && 'bg-fg/5')}>
         <Link draggable={false} to={row.path} aria-current={active ? 'page' : undefined}
-          className={cx('flex min-w-0 flex-1 items-center gap-3 self-stretch px-3', movable && (drag ? 'cursor-grabbing' : 'cursor-grab'))}
+          className="flex min-w-0 flex-1 items-center gap-3 self-stretch px-3"
           title={movable ? row.title + ' · Перетащите или используйте Alt + ↑ ↓' : row.title}
           aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
           onKeyDown={(e) => {
