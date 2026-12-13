@@ -12,7 +12,7 @@ import { LIKED_MARK, PlaylistRow, playlistLine, playlistLook } from './Playlist'
 import { Button, Loading, Sheet, cx } from './ui';
 import { MenuLine, menuPressProps } from './ContextMenu';
 
-/** Plus saves to Favorites. Press a check or long-press either state to edit playlist membership. */
+/** Plus saves to Favorites. Press a saved mark or long-press any state to edit playlist membership. */
 export function SaveButton({ songId, refId, listKey, title, data, size = 20, className }: { songId?: string | null; refId?: string | null; /** what the track is called in the list of tracks kept in playlists (`lib/tags.ts` `tagKey`): a track with no file yet has no `songId` */ listKey?: string | null; title: string; data?: Record<string, unknown>; size?: number; className?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -42,14 +42,11 @@ export function SaveButton({ songId, refId, listKey, title, data, size = 20, cla
   );
 }
 
-/** A filled check marks Favorites, an outlined check marks other playlists. */
+/** A heart marks Favorites, a check marks other playlists. */
 export function SaveMark({ state, size = 20 }: { state: 'liked' | 'listed' | 'none'; size?: number }) {
   return (
-    <span aria-hidden className={cx('flex items-center justify-center rounded-full',
-      state === 'liked' ? 'bg-accent text-on-accent' : 'border-2 border-current',
-      state === 'listed' && 'text-accent')}
-      style={{ width: size + 2, height: size + 2 }}>
-      <Icon name={state === 'none' ? 'plus' : 'check'} size={size - 6} stroke={3} />
+    <span className={cx('flex items-center justify-center rounded-full', state === 'none' ? 'border-2 border-current' : 'bg-accent text-on-accent')} style={{ width: size + 2, height: size + 2 }}>
+      {state === 'liked' ? <Icon name="heart" size={Math.round(size * 0.6)} filled /> : <Icon name={state === 'listed' ? 'check' : 'plus'} size={size - 6} stroke={3} />}
     </span>
   );
 }

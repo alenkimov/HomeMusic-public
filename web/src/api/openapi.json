@@ -2520,6 +2520,47 @@
     }
    }
   },
+  "/api/library/marks/order": {
+   "put": {
+    "tags": [
+     "library"
+    ],
+    "summary": "Order Pins",
+    "operationId": "order_pins_api_library_marks_order_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PinOrder"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OkOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/library/albums": {
    "get": {
     "tags": [
@@ -36245,6 +36286,41 @@
     ],
     "title": "PictureOut",
     "description": "A picture of an artist or an album, and the name it is of: where only a ref is known (a player's line)."
+   },
+   "PinOrder": {
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "album",
+       "playlist"
+      ],
+      "title": "Kind"
+     },
+     "previous": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 100,
+      "title": "Previous"
+     },
+     "paths": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 100,
+      "title": "Paths"
+     }
+    },
+    "type": "object",
+    "required": [
+     "kind",
+     "previous",
+     "paths"
+    ],
+    "title": "PinOrder"
    },
    "PlayEventRejected": {
     "properties": {

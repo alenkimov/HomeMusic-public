@@ -1,5 +1,4 @@
-import { FavoritePlaylistLinks, PinnedShelf, useLibraryLinks } from '../components/LibraryMarks';
-import { PlaylistPositions, useOrderMode } from '../components/PlaylistOrder';
+import { CreatePlaylist, EditPins, LibraryList } from '../components/LibraryList';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
 import { useLikedCount } from '../lib/stars';
 import { MusicShelf, ShelfAlbum } from '../components/MusicShelf';
@@ -13,70 +12,67 @@ import { ArtistBubble, TrackRow, TrackTableHeader } from '../components/catalog'
 import { TrackTable } from '../components/TrackTable';
 import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, SkeletonRows } from '../components/ui';
 
-import { tracksWord } from '../lib/format';
+import { plural, tracksWord } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { PlaylistRow, playlistLook } from '../components/Playlist';
-import { useSession } from '../lib/session';
-import { openPlaylistMenu } from '../lib/playlistMenu';
 import { Link, navigate } from '../lib/router';
 
 
-export function LibraryPage() {
-  const { editing, edit, close } = useOrderMode();
-  const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
-  const { pins, liked } = useLibraryLinks(lists.data);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const filtered = favoritesOnly && liked.length > 0;
+export function FavoriteAlbumsPage() {
+  const albums = useAlbumLinks();
+  const [editing, setEditing] = useState(false);
+  return <div>
+    <PageHeader title="Любимые альбомы" back="/library" />
+    <div className="px-4 lg:px-6">
+      <div className="mb-3 flex items-center justify-between text-sm text-muted">
+        <span>{editing ? 'Закрепления' : albums.length + ' ' + plural(albums.length, ['альбом', 'альбома', 'альбомов'])}</span>
+        <EditPins editing={editing} toggle={() => setEditing(!editing)} />
+      </div>
+      {editing ? <LibraryList kind="album" editing /> : !albums.length ?
+        <Empty icon="heart" title="Здесь появятся любимые альбомы" /> :
+        <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]">
+          {albums.map((a) => <ShelfAlbum key={a.to} {...a} />)}
+        </div>}
+    </div>
+  </div>;
+}
 
-  const { me } = useSession();
+export function LibraryPage() {
+  const [editing, setEditing] = useState(false);
+  const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
   const likedCount = useLikedCount();
   const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s), keep: 'selections' });
   const albums = useAlbumLinks();
-  const playlists = lists.data ?? [];
+
 
   return (
     <div className="hm-collection pt-safe pb-4">
       <PageBar className="flex min-h-16 items-center py-2 @[44rem]:min-h-20">
         <h1 className="hm-page-title flex-1">Библиотека</h1>
+        <CreatePlaylist />
+        <EditPins editing={editing} toggle={() => setEditing(!editing)} />
         <IconButton icon="search" size={22} label="Поиск по библиотеке" onClick={() => navigate('/library/search')} />
-        <IconButton icon="plus" size={25} label="Создать плейлист" onClick={() => navigate('/playlists')} />
       </PageBar>
       <div className="flex flex-col gap-(--section-gap)">
-        <PinnedShelf pins={pins} />
-        <Link to="/liked" className="flex min-h-14 items-center gap-3 hover:text-accent">
+        {editing ? <section>
+          <h2 className="hm-section-name">Альбомы</h2>
+          <LibraryList kind="album" editing />
+        </section> : !!albums.length && (
+          <MusicShelf title={<Link to="/liked/albums" className="inline-flex items-center gap-1">Любимые альбомы <Icon name="chevron" size={17} /></Link>} storageKey="library:favorites">
+            {albums.map((a) => <ShelfAlbum key={a.to} {...a} />)}
+          </MusicShelf>
+        )}
+        <section aria-label="Плейлисты">
+          <Link to="/playlists" className="hm-section-name flex min-h-11 items-center justify-between">Плейлисты <span className="text-sm font-medium text-muted">Все ›</span></Link>
+        <Link to="/liked" className="flex min-h-14 px-3 items-center gap-3 hover:text-accent">
           <span className="grid size-11 place-items-center rounded-lg bg-accent/15 text-accent"><Icon name="heart" size={22} filled /></span>
           <span className="flex-1 font-semibold">Любимое</span>
           {likedCount != null && <span className="text-sm text-muted">{tracksWord(likedCount)}</span>}
         </Link>
 
-        {!!albums.length && (
-          <section aria-label="Любимые альбомы">
-            <MusicShelf title="Любимые альбомы" storageKey="library:favorites">
-              {albums.map((a) => <ShelfAlbum key={a.to} {...a} />)}
-            </MusicShelf>
-          </section>
-        )}
-
-        <section aria-label="Плейлисты">
-          <div className="flex min-h-11 items-center justify-between gap-2">
-            <h2 className="hm-section-name">Плейлисты</h2>
-            {!!liked.length && !editing && <IconButton icon="heart" filled={filtered} size={19} aria-pressed={filtered}
-              label="Любимые плейлисты" onClick={() => setFavoritesOnly(!filtered)} className={filtered ? '!text-accent' : 'text-muted'} />}
-            {!filtered && !editing && playlists.length > 1 && <button className="flex min-h-11 items-center text-sm text-muted hover:text-fg" onClick={edit}>Изменить порядок</button>}
-          </div>
-          {filtered ? <FavoritePlaylistLinks rows={liked} /> : editing ? <PlaylistPositions lists={lists} close={close} /> : <ul className="grid gap-x-6 @[44rem]:grid-cols-2 @[75rem]:grid-cols-3 @[105rem]:grid-cols-4">
-            {playlists.map((p) => (
-              <li key={p.id} className="min-w-0">
-                <PlaylistRow playlist={playlistLook(p)}
-                  sub={p.owners?.length === 1 && p.owners[0].name === me.username ? tracksWord(p.song_count + (p.pending_count ?? 0)) : undefined}
-                  onMenu={(at) => openPlaylistMenu(p, at)} className="rounded-lg !px-0 hover:bg-surface" />
-              </li>
-            ))}
-          </ul>}
-          {lists.loading && !lists.data ? <SkeletonRows n={3} /> : lists.error && !lists.data ? <ErrorState text={lists.error} onRetry={() => lists.reload()} />
-            : !filtered && !playlists.length && <Link to="/playlists" className="inline-flex min-h-11 items-center text-accent">Создать первый плейлист</Link>}
+          <LibraryList kind="playlist" lists={lists.data} editing={editing} pinnedOnly />
+          {lists.error && !lists.data && <ErrorState text={lists.error} onRetry={() => lists.reload()} />}
         </section>
 
         <section aria-label="Подборки по тегам">

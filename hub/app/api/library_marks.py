@@ -1,6 +1,7 @@
 """Per-listener shortcuts. A pin never changes which tracks or releases are liked."""
 
 import re
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -58,7 +59,8 @@ async def library_marks(user: User = Depends(current_user),
     rows = await s.scalars(select(LibraryMark).where(LibraryMark.user_id == user.id)
                            .order_by(LibraryMark.pinned_at.desc().nulls_last(), LibraryMark.path))
     return [LibraryMarkOut(path=r.path, title=r.title, artist=r.artist, cover=r.cover, kind=r.kind,
-                           liked=r.liked, pinned=r.pinned_at is not None) for r in rows]
+                           liked=r.liked and r.playlist_id is None, pinned=r.pinned_at is not None)
+            for r in rows if r.playlist_id is None or r.pinned_at is not None]
 
 
 @router.put("")
@@ -73,6 +75,8 @@ async def set_library_mark(body: LibraryMarkIn, user: User = Depends(current_use
         playlist = await playlists.own(s, user.id, pid)
         if playlist is None or playlist.kind != playlists.USER:
             raise HTTPException(404, "Плейлист не найден")
+        if body.action == "like" and body.enabled:
+            raise HTTPException(422, "Этот плейлист уже в вашей библиотеке")
     row = await s.get(LibraryMark, (user.id, body.path))
     if row is None:
         if not body.enabled:
@@ -89,11 +93,39 @@ async def set_library_mark(body: LibraryMarkIn, user: User = Depends(current_use
         row.pinned_at = utcnow()
     elif not body.enabled:
         row.pinned_at = None
+    if pid is not None:
+        row.liked = False
     if row.liked or row.pinned_at:
         row.title, row.artist, row.cover = body.title, body.artist, body.cover
         s.add(row)
     else:
         await s.delete(row)
+    await s.commit()
+    bus.publish(user.id, "library_marks", {})
+    return OkOut()
+
+
+class PinOrder(Schema):
+    kind: Literal["album", "playlist"]
+    previous: list[str] = Field(max_length=PIN_LIMIT)
+    paths: list[str] = Field(max_length=PIN_LIMIT)
+
+
+@router.put("/order")
+async def order_pins(body: PinOrder, user: User = Depends(current_user),
+                     s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+    await s.execute(select(User.id).where(User.id == user.id).with_for_update())
+    rows = await s.scalars(select(LibraryMark).where(
+        LibraryMark.user_id == user.id, LibraryMark.kind == body.kind, LibraryMark.pinned_at.is_not(None)
+    ).order_by(LibraryMark.pinned_at.desc(), LibraryMark.path))
+    pins = {row.path: row for row in rows}
+    if list(pins) != body.previous:
+        raise HTTPException(409, "Закрепления изменились на другом устройстве. Повторите перемещение.")
+    if sorted(pins) != sorted(body.paths):
+        raise HTTPException(422, "Можно перемещать только закреплённые элементы")
+    now = utcnow()
+    for i, path in enumerate(body.paths):
+        pins[path].pinned_at = now - timedelta(microseconds=i)
     await s.commit()
     bus.publish(user.id, "library_marks", {})
     return OkOut()

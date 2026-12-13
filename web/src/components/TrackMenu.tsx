@@ -23,7 +23,7 @@ import { openTagsSheet, tagCompact, tagKey, tagLabel, useTags } from '../lib/tag
 import { tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { closeTrackMenu, openTrackMenu, useTrackMenu, type TrackMenuState } from '../lib/trackMenu';
 import { artistSeed, startWave, trackSeed } from '../lib/wave';
-import { ContextMenu, MenuDetailBadge, menuAtButton, type MenuEntry } from './ContextMenu';
+import { ContextMenu, MenuDetailBadge, menuPoint, menuAtButton, type MenuEntry } from './ContextMenu';
 import { FileInfo, type FileLook } from './FileInfo';
 import { type IconName } from './Icon';
 import { useMenuDestination } from './MenuDestination';
@@ -83,7 +83,7 @@ export function TrackMenuButton({ track, extra, className, inPlayer, picked, onP
   const open = (at: TrackMenuState['at']) => openTrackMenu({ track, extra, inPlayer, at });
   const atMouse = (e: MouseEvent) => {
     e.preventDefault();
-    open({ x: e.clientX, y: e.clientY });
+    open(menuPoint(e));
   };
   return picked ? (
     <IconButton
@@ -217,10 +217,11 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
       ) : undefined,
     },
     tidy && { icon: 'sparkle', label: `Исправить: ${KIND_TITLE[tidy.kind].toLowerCase()}`, onSelect: () => navigate(tidyPath(tidy)) },
-    known && { icon: 'edit', label: 'Переименовать', shortcut: 'F2', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
+    { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(track.title).then((ok) => ok && toast('Название скопировано', 'success')) },
+    known && { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
     // who a track of the library is by: one's own — the person's to say; a catalog's — the catalog's, others added
     track.library_track_id && { icon: 'user', label: 'Исполнители…', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id, artists: true }) },
-    (track.library_track_id || track.nd_song_id || /^(dz|ym):/.test(track.ref ?? '')) && { icon: 'image', label: 'Сменить обложку', onSelect: () => editTrackArtwork({ ...track, src: track.listen?.cover_url ?? track.cover }) },
+    (track.library_track_id || track.nd_song_id || /^(dz|ym):/.test(track.ref ?? '')) && { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => editTrackArtwork({ ...track, src: track.listen?.cover_url ?? track.cover }) },
     trackId != null && albumMembership?.can_change && { icon: 'disc', label: 'Привязать к альбому', onSelect: () => onAlbum(trackId) },
     trackId != null && albumMembership?.can_change && albumMembership.album_id != null && {
       icon: 'unlink', label: 'Убрать из альбома', onSelect: () => void detachTrackAlbum(trackId, albumMembership.title ?? ''),
@@ -241,10 +242,9 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
     { icon: 'ban', label: 'Не нравится', active: disliked, done: disliked, onSelect: () => dislike(target, disliked) },
     artist && { label: 'Не включать исполнителя', active: artistDisliked, done: artistDisliked, onSelect: () => dislike(artist, artistDisliked) },
     'sep',
-    { icon: 'copy', label: 'Скопировать название', onSelect: () => void copyText(track.title).then((ok) => ok && toast('Название скопировано', 'success')) },
     fullCover && {
       icon: 'image',
-      label: 'Скопировать обложку',
+      priority: 'cover', label: 'Скопировать обложку',
       onSelect: () => void copyImage(fullCover).then((r) => r && toast(r === 'image' ? 'Обложка скопирована' : 'Ссылка на обложку скопирована', 'success')),
     },
     !track.unknown && keepable && { icon: 'share', label: 'Поделиться', shortcut: 'S', onSelect: () => openShare(track) },

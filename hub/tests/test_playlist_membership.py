@@ -477,10 +477,14 @@ async def test_independent_playlist_likes_and_pins(env):
         assert r.status_code == 200, r.text
         return (await c.get(path)).json()
 
+    own = target
+    assert (await c.put(path, json={**own, "action": "like", "enabled": True})).status_code == 422
+    target = {**own, "path": "/mix"}
     assert (await switch("like", True))[0]["pinned"] is False
     assert (await switch("pin", True))[0]["liked"] is True
     assert (await switch("like", False))[0]["pinned"] is True
     assert await switch("pin", False) == []
+    target = own
     await switch("pin", True)
     assert (await c.delete(f"/api/playlists/{pid}")).status_code == 200
     assert (await c.get(path)).json() == []
@@ -515,3 +519,15 @@ async def test_pin_limits_are_independent_and_idempotent(env):
     assert await write("/lib/album/nd100") == 200
     assert await write("/album/1", action="like") == 422
     assert await write("/more") == 422
+
+
+async def test_pin_order_per_kind(env):
+    c = env["client"]
+    path = "/api/library/marks"
+    for item in ["/album/a", "/mix", "/album/b"]:
+        assert (await c.put(path, json={"path": item, "title": item, "action": "pin", "enabled": True})).status_code == 200
+    body = {"kind": "album", "previous": ["/album/b", "/album/a"], "paths": ["/album/a", "/album/b"]}
+    assert (await c.put(path + "/order", json={**body, "paths": ["/album/a"] * 2})).status_code == 422
+    assert (await c.put(path + "/order", json=body)).status_code == 200
+    assert (await c.put(path + "/order", json=body)).status_code == 409
+    assert [r["path"] for r in (await c.get(path)).json()] == ["/album/a", "/album/b", "/mix"]

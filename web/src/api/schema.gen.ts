@@ -978,6 +978,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/marks/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Order Pins */
+        put: operations["order_pins_api_library_marks_order_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/albums": {
         parameters: {
             query?: never;
@@ -12684,6 +12701,18 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /** PinOrder */
+        PinOrder: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "album" | "playlist";
+            /** Previous */
+            previous: string[];
+            /** Paths */
+            paths: string[];
+        };
         /** PlayEventRejected */
         PlayEventRejected: {
             /** Index */
@@ -18168,6 +18197,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LibraryMarkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    order_pins_api_library_marks_order_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PinOrder"];
             };
         };
         responses: {

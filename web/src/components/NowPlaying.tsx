@@ -3,7 +3,7 @@ import type { ListenOut } from '../api/types';
 import { artistTo, creditedOf, type ListenTrack } from '../lib/listenTrack';
 import { Link, albumPath } from '../lib/router';
 import type { VersionIdentity } from '../lib/versionLabels';
-import { type MenuAt } from './ContextMenu';
+import { menuPoint, type MenuAt } from './ContextMenu';
 import { CreditedArtistMenu } from './EntityMenus';
 import { Icon } from './Icon';
 import { TrackTitle } from './TrackTitle';
@@ -62,7 +62,7 @@ export function PlayingArtists({ track, link = true }: { track: ListenTrack; lin
     if (!link) return;
     e.preventDefault();
     e.stopPropagation();
-    setPicked({ artist, at: { x: e.clientX, y: e.clientY } });
+    setPicked({ artist, at: menuPoint(e) });
   };
   return (
     <>

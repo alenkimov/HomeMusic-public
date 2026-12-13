@@ -48,7 +48,9 @@ import { ArtistNamedPage, ArtistPage } from './pages/Artist';
 import { ForYouPage } from './pages/ForYou';
 import { HistoryPage } from './pages/History';
 import { HomePage } from './pages/Home';
-import { LibraryPage, LibrarySearchPage } from './pages/Library';
+import { LibraryContextMenu } from './components/LibraryContextMenu';
+import { LibraryVisits } from './components/LibraryList';
+import { FavoriteAlbumsPage, LibraryPage, LibrarySearchPage } from './pages/Library';
 import { LoginPage } from './pages/Login';
 import { ArtistsPage, LikedPage, NdAlbumPage, NdAlbumsPage, NdArtistPage, PlaylistPage, SelectionPage } from './pages/MediaLibrary';
 import { MorePage } from './pages/More';
@@ -118,6 +120,7 @@ type RouteDef = [pattern: string, tab: Tab | null, render: (p: Record<string, st
 const LISTENING_ROUTES: RouteDef[] = [
   ['/home', 'home', () => <HomePage />],
   ['/player', null, () => <PlayerPage />],
+  ['/liked/albums', 'library', () => <FavoriteAlbumsPage />],
   ['/liked', 'library', () => <LikedPage />],
   ['/liked/artist/:id', 'library', (p) => <LikedPage key={p.id} artistId={Number(p.id)} />],
   ['/artists', 'library', () => <ArtistsPage />],
@@ -497,6 +500,8 @@ export function App() {
   const width = playerPage ? '' : !panel ? 'max-w-(--app-w)' : resolved?.width === 'text' ? 'max-w-(--app-w)' : resolved?.width === 'wide' ? 'max-w-6xl' : '';
   return (
     <SessionContext.Provider key={me.id} value={{ me, logout, refresh }}>
+      <LibraryVisits />
+      <LibraryContextMenu />
       <RouteBackground.Provider value={background}>
         <div inert={mobilePlayer}>
           <div className={cx(panel && 'pl-[calc(var(--side-w)+8px)] pr-2 pt-(--page-top)')}>

@@ -36,10 +36,10 @@ import { useListSort } from '../lib/listSort';
 import { useRememberScrollX, useCoalesced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
+import { Link, enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
 import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
 import { attempt, confirmDialog } from '../lib/ui';
-import { openPlaylistMenu } from '../lib/playlistMenu';
+import { openPlaylistMenu, playlistMenuProps } from '../lib/playlistMenu';
 import { useSmartPage } from '../lib/smartShuffle';
 import { likedListId, ndAlbumListId, ndArtistListId, playlistListId, selectionListId } from '../lib/playbackModes';
 import { titleWithVersion } from '../lib/versionLabels';
@@ -426,14 +426,14 @@ export function PlaylistPage({ id }: { id: string }) {
         extra={p.editable !== false && <IconButton icon="more" label="Ещё" onClick={(e) => openPlaylistMenu({ id, name: p.name, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} />}
         offline={{ key: `playlist:${id}`, to: `/playlist/${id}`, tracks: plays(all) }} search={!editing && all.length ? search : undefined} tags={!editing && all.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : all.length } : undefined} />
       {viewing && <CoverView src={cover} title={p.name} playlistId={id} own={ownCover(p.cover_url)} onClose={closeCover} />}
-      {!search.alone && <PlaylistHero
+      {!search.alone && <div {...(p.editable !== false ? playlistMenuProps({ id, name: p.name, cover_url: p.cover_url }) : {})}><PlaylistHero
         playlist={{ ...playlistLook(p), cover }}
-        right={<span className="hm-marks"><MarkButtons target={{ kind: 'playlist', path: '/playlist/' + enc(id), title: p.name, cover }} /></span>}
+
         onCover={() => setViewing(true)}
         facts={[tracksWord(all.length), p.duration_s ? fmtLength(p.duration_s) : null]}
         tracks={playing}
         listId={listId}
-      />}
+      /></div>}
       {!editing && all.length > 1 && !search.alone && (
         <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} sort={sort} setSort={setSort}
           edit={edit} />
@@ -532,6 +532,7 @@ const albumsWord = (n: number) => {
  * name of its own) has the same page drawn of the library: the round picture, «Подписаться», the wave, their tracks
  * the library has and their albums in a row. */
 export function NdArtistPage({ id }: { id: string }) {
+  const artistMenu = useContextMenu();
   const res = useHubQuery({
     queryKey: qk.library.ndArtist(id),
     queryFn: (s) => api.ndArtist(id, s),
@@ -565,7 +566,8 @@ export function NdArtistPage({ id }: { id: string }) {
   return (
     <div>
       <ListBar title={artist.name} back="/artists" tracks={tracks} context="artist" listId={ndArtistListId(id)} />
-      <ArtistBanner name={artist.name} photo={photo ?? null} sub={[tracks.length ? tracksWord(tracks.length) : null, albums.length ? albumsWord(albums.length) : null, 'только в медиатеке'].filter(Boolean).join(' · ')} />
+      {artistMenu.shown && <NdArtistMenu artist={artist} at={artistMenu.at} onClose={artistMenu.close} />}
+      <div onContextMenu={artistMenu.fromMouse}><ArtistBanner name={artist.name} photo={photo ?? null} sub={[tracks.length ? tracksWord(tracks.length) : null, albums.length ? albumsWord(albums.length) : null, 'только в медиатеке'].filter(Boolean).join(' · ')} /></div>
       {/* what goes up over the picture has the page's own colour under it */}
       <div className="relative z-[1] min-h-[60dvh] bg-bg">
       <div className="flex items-center px-4 pb-3 lg:px-6">
@@ -648,6 +650,7 @@ export function NdArtistPage({ id }: { id: string }) {
 }
 
 export function NdAlbumPage({ id }: { id: string }) {
+  const menu = useContextMenu();
   const res = useHubQuery({
     queryKey: qk.library.ndAlbum(id),
     queryFn: (s) => api.ndAlbum(id, s),
@@ -667,11 +670,11 @@ export function NdAlbumPage({ id }: { id: string }) {
         title={a.title}
         sub={a.artist}
         back="/lib/albums"
-        right={artwork.albumId != null && <LibraryAlbumMenu id={artwork.albumId} title={a.title}
+        right={artwork.albumId != null && <LibraryAlbumMenu shared={menu} cover={a.cover_url} id={artwork.albumId} title={a.title}
           onCover={() => openAlbumArtwork(artwork, 'edit')}
           onSaved={(saved) => res.setData((prev) => prev && { ...prev, title: saved.title, artist: saved.album_artist })} />}
       />
-      <AlbumHero
+      <div onContextMenu={menu.fromMouse}><AlbumHero
         album={{ title: a.title, cover: a.cover_url?.replace(/size=\d+/, 'size=600') }}
         mark={a.library_album_id ? { album: a.library_album_id } : null}
         artists={[{ name: a.artist, to: a.artist_id ? `/lib/artist/${enc(a.artist_id)}` : null }]}
@@ -685,7 +688,8 @@ export function NdAlbumPage({ id }: { id: string }) {
         </span>}
         tracks={tracks}
         listId={ndAlbumListId(id)}
-      />
+      /></div>
+      {menu.shown && artwork.albumId == null && <NdAlbumMenu album={a} at={menu.at} onClose={menu.close} />}
       <TrackTable tracks={tracks} numbered kind="album">
         <ul>
           {tracks.length > 0 && <li><TrackTableHeader numbered /></li>}
@@ -719,6 +723,7 @@ export function NdAlbumsPage() {
   return (
     <div>
       <PageHeader title="Все альбомы" back="/more" />
+      <Link to="/liked/albums" className="mx-4 mb-3 inline-flex min-h-11 items-center gap-2 text-sm hover:underline"><Icon name="heart" filled size={17} className="text-accent" />Любимые альбомы</Link>
       {first.loading ? (
         <SkeletonRows />
       ) : first.error ? (

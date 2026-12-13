@@ -419,7 +419,7 @@ export function TrackRow({
                   action();
                 }}
               aria-label={playLabel}
-                className="relative h-10 w-10 shrink-0 cursor-pointer"
+                data-menu-cover className="relative h-10 w-10 shrink-0 cursor-pointer"
               >
                 <Cover src={track.cover_small_url || track.cover_url} size={40} alt="" />
                 <span aria-hidden="true" className={cx('absolute inset-0 flex items-center justify-center rounded-md bg-black/60 text-white', !shownWaiting && 'opacity-0 group-hover/track:opacity-100 group-focus-within/track:opacity-100')}>

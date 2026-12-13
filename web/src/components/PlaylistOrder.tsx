@@ -5,9 +5,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NdSongOut } from '../api/types';
 import type { ListSort } from './catalog';
 import { Cover, cx } from './ui';
-import type { api } from '../api/client';
-import { request } from '../api/http';
-import { tracksWord } from '../lib/format';
 import { toastError } from '../lib/ui';
 
 const ROW = 56;
@@ -39,39 +36,19 @@ export function PlaylistOrder({ tracks, editable, sort, setSort, edit }: {
   tracks: NdSongOut[]; editable: boolean; sort: ListSort; setSort: (s: ListSort) => void; edit: () => void;
 }) {
   return <div className="flex items-center justify-between gap-x-2 px-4 pb-1 text-sm lg:px-6">
-    <select aria-label="Сортировка" className="min-h-11 min-w-0 max-w-[55%] bg-bg text-muted hover:text-fg" value={sort ?? ''} onChange={(e) => setSort((e.target.value || null) as ListSort)}>
+    <label className="relative flex min-w-0 max-w-[55%] items-center text-muted hover:text-fg">
+    <select aria-label="Сортировка" className="min-h-11 min-w-0 cursor-pointer appearance-none bg-bg pr-6" value={sort ?? ''} onChange={(e) => setSort((e.target.value || null) as ListSort)}>
       {choices.map(([value, name]) => <option key={value ?? ''} value={value ?? ''}>{name}</option>)}
     </select>
-    {editable && <button className="min-h-11 shrink-0 font-medium text-muted hover:text-fg disabled:opacity-50"
-      disabled={tracks.some((t) => !t.library_track_id)} onClick={edit}>Изменить порядок</button>}
+    <Icon name="down" size={15} className="pointer-events-none absolute right-0" />
+    </label>
+    {editable && <button className="flex min-h-11 shrink-0 items-center gap-2 font-medium text-muted hover:text-fg disabled:opacity-50"
+      disabled={tracks.some((t) => !t.library_track_id)} onClick={edit}><Icon name="grip" size={18} />Изменить порядок</button>}
   </div>;
 }
 
-type Playlists = Awaited<ReturnType<typeof api.playlists>>;
-
-export function PlaylistPositions({ lists, close, nested }: {
-  lists: { data?: Playlists; setData: (data: Playlists) => void; reload: (quiet?: boolean) => void };
-  close: () => void; nested?: boolean;
-}) {
-  const rows = lists.data ?? [];
-  return <OrderEditor rows={rows} close={close} nested={nested}
-    identify={(p) => p.id}
-    describe={(p) => ({ title: p.name, cover: p.cover_url, subtitle: tracksWord(p.song_count + (p.pending_count ?? 0)) })}
-    save={async (ordered) => {
-      const previous = rows.map((p) => p.id);
-      const playlist_ids = ordered.map((p) => p.id);
-      lists.setData(ordered);
-      try {
-        await request('PUT', '/api/playlists/order', { json: { previous, playlist_ids } });
-      } catch (e) {
-        lists.setData(rows);
-        throw e;
-      } finally { lists.reload(true); }
-    }} />;
-}
-
-export function OrderEditor<T>({ rows, nested, close, identify, describe, save }: {
-  rows: T[]; nested?: boolean; close: () => void; identify: (t: T) => string;
+export function OrderEditor<T>({ rows, close, identify, describe, save }: {
+  rows: T[]; close: () => void; identify: (t: T) => string;
   describe: (t: T) => { title: string; subtitle?: string | null; cover?: string | null; album?: string | null };
   save: (rows: T[]) => Promise<void>;
 }) {
@@ -138,7 +115,7 @@ export function OrderEditor<T>({ rows, nested, close, identify, describe, save }
     active.gap = gap;
     mark(gap);
   };
-  return <section className={nested ? 'hm-order hm-order-side' : 'hm-order px-2 sm:px-4'} aria-label="Изменить порядок">
+  return <section className="hm-order px-2 sm:px-4" aria-label="Изменить порядок">
       <div ref={listRef} inert={busy || changed} className="relative" onPointerCancel={cancel} onLostPointerCapture={(e) => {
         if (e.target === e.currentTarget) cancel();
       }} onPointerMove={(e) => {
@@ -153,19 +130,19 @@ export function OrderEditor<T>({ rows, nested, close, identify, describe, save }
         cancel();
       }}>
       {marker != null && <div aria-hidden className="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-accent" style={{ top: marker * ROW }} />}
-      <VirtualRows nested={nested} items={draft} rowHeight={() => ROW} rowKey={(id) => id} render={(id) => {
+      <VirtualRows items={draft} rowHeight={() => ROW} rowKey={(id) => id} render={(id) => {
         const t = describe(byId.get(id) ?? initial.get(id)!);
-        return <div className={cx('flex h-full items-center gap-2 rounded-lg px-2', selected.has(id) ? 'bg-accent/10' : 'hover:bg-fg/5')}>
-          <label className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
-            <input type="checkbox" className="size-5 shrink-0 accent-accent" checked={selected.has(id)} onChange={() => {
+        return <div className={cx('flex h-full items-center gap-2 rounded-lg px-2', selected.has(id) ? 'bg-accent/15 text-accent' : 'hover:bg-fg/5')}>
+          <button type="button" className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left text-sm"
+            aria-pressed={selected.has(id)} onClick={() => {
               const next = new Set(selected);
               if (!next.delete(id)) next.add(id);
               select(next);
-            }} />
-            {!nested && <Cover size={36} src={t.cover} />}
+            }}>
+            <Cover size={40} src={t.cover} />
             <span className="min-w-0 truncate">{t.title}<span className="block truncate text-xs text-muted">{t.subtitle}</span></span>
             {t.album && <span className="hidden w-1/3 shrink-0 truncate text-sm text-muted lg:ml-auto lg:block">{t.album}</span>}
-          </label>
+          </button>
           <button type="button" className="grid size-11 shrink-0 touch-none cursor-grab place-items-center text-muted" aria-label={'Перетащить ' + t.title}
             onKeyDown={(e) => {
               if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
@@ -202,18 +179,18 @@ export function OrderEditor<T>({ rows, nested, close, identify, describe, save }
       {changed && !busy && <p role="alert" className="py-2 text-warn">Список изменился. Включите редактирование заново.</p>}
       <div className="flex items-center justify-between gap-1">
         <button className="min-h-11 px-1 text-muted hover:text-fg" disabled={busy} onClick={close}>Отмена</button>
-        <button className="min-h-11 px-1 tabular-nums text-muted enabled:hover:text-fg" disabled={!selected.size || busy}
+        <button className="min-h-11 min-w-11 px-1 tabular-nums text-muted enabled:hover:text-fg" disabled={!selected.size || busy}
           onClick={() => select(new Set())} aria-label={'Снять выделение. Выбрано ' + selected.size}>
           {selected.size > 0 && <span className="inline-flex items-center gap-1">{selected.size}<Icon name="x" size={14} /></span>}
         </button>
-        <button className="min-h-11 px-1 font-semibold text-accent disabled:text-dim" disabled={busy || changed || !dirty} onClick={() => void submit()}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
+        <button className="my-1 min-h-10 rounded-full bg-accent px-4 font-semibold text-on-accent disabled:bg-fg/5 disabled:text-muted" disabled={busy || changed || !dirty} onClick={() => void submit()}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
       </div>
-      <fieldset disabled={busy || changed || !selected.size} className="grid grid-cols-4 text-[13px] font-medium disabled:text-dim sm:text-sm">
-        <button className="min-h-11 enabled:hover:text-accent" onClick={() => { move(0); reveal(0); }}>В начало</button>
-        <button className="min-h-11 enabled:hover:text-accent" onClick={() => step(-1)}>Выше</button>
-        <button className="min-h-11 enabled:hover:text-accent" onClick={() => step(1)}>Ниже</button>
-        <button className="min-h-11 enabled:hover:text-accent" onClick={() => { move(draft.length); reveal(draft.length - 1); }}>В конец</button>
-      </fieldset>
+      {selected.size > 0 && <fieldset disabled={busy || changed} className="grid grid-cols-4 text-[13px] font-medium disabled:text-dim sm:text-sm">
+        <button className="min-h-11 rounded-full enabled:hover:bg-fg/5 enabled:hover:text-accent" onClick={() => { move(0); reveal(0); }}>В начало</button>
+        <button className="min-h-11 rounded-full enabled:hover:bg-fg/5 enabled:hover:text-accent" onClick={() => step(-1)}>Выше</button>
+        <button className="min-h-11 rounded-full enabled:hover:bg-fg/5 enabled:hover:text-accent" onClick={() => step(1)}>Ниже</button>
+        <button className="min-h-11 rounded-full enabled:hover:bg-fg/5 enabled:hover:text-accent" onClick={() => { move(draft.length); reveal(draft.length - 1); }}>В конец</button>
+      </fieldset>}
     </footer>
   </section>;
 }

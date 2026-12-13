@@ -26,7 +26,8 @@ import { useSourceRequest } from '../lib/hooks';
 import { AlbumHero, catalogLook } from '../components/Album';
 import { albumListId } from '../lib/playbackModes';
 import { albumPath, artistPath, enc, navigate, useCanonicalPath } from '../lib/router';
-import { copyText } from '../lib/share';
+import { imageUrl as menuImage } from '../lib/img';
+import { copyImage, copyText } from '../lib/share';
 import { attempt, confirmDialog, toast } from '../lib/ui';
 
 /** A release of the catalog (`/album/<ref>`), in the shape of every list: the head — the cover, the kind of release
@@ -158,7 +159,7 @@ export function AlbumPage({ refId }: { refId: string }) {
           </>
         }
       />
-      <AlbumHero
+      <div onContextMenu={menu.fromMouse}><AlbumHero
         album={{ ...catalogLook(album), cover: album.cover_url }}
         mark={album.library_album_id ? { album: album.library_album_id } : null}
         /* everyone the release is credited to, each with their page */
@@ -178,7 +179,7 @@ export function AlbumPage({ refId }: { refId: string }) {
         </span>}
         tracks={playableTracks}
         listId={listId}
-      />
+      /></div>
 
       {!allHere && owned.length > 0 && (
         <div className="px-4 pb-3 lg:px-6">
@@ -231,12 +232,14 @@ export function AlbumPage({ refId }: { refId: string }) {
               onSelect: () => navigate(artistPath({ ref: album.artist_ref ?? '', hub_artist_id: album.hub_artist_id })),
             },
             'sep',
-            { icon: 'edit', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
+            { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(album.title) },
+            { icon: 'edit', priority: 'title', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
             own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },
-            { icon: 'image', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
+            { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
             { icon: 'merge', label: 'Слияние', onSelect: () => setEditionsOpen(true) },
             album.library_album_id != null && { icon: 'history', label: 'История альбома', onSelect: () => navigate(`/history/album/${album.library_album_id}`) },
             'sep',
+            album.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(menuImage(album.cover_url)!) },
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
             // every service that has the release: the catalog its record is of, and the other one where it is too
             ...(album.links ?? []).filter((x, i, links) => links.findIndex((link) => link.service === x.service) === i).map((x) => ({

@@ -1,3 +1,4 @@
+import { copyImage, copyText } from '../lib/share';
 import { useState } from 'react';
 import { api, invalidateCache } from '../api/client';
 import type { AlbumEditOut, AlbumEditTarget } from '../api/types';
@@ -15,14 +16,17 @@ import { Button, ErrorState, IconButton, Sheet, Spinner, cx } from './ui';
 
 /** ⋯ of an album of the library: «Названия альбома…» of a catalog's release, «Переименовать» and «Исполнители…» of
  * one's own (the artists of a catalog's release are the catalog's). */
-export function LibraryAlbumMenu({ id, title, onSaved, onCover, onMerge }: {
+export function LibraryAlbumMenu({ id, title, onSaved, onCover, onMerge, shared, cover }: {
+  shared?: ReturnType<typeof useContextMenu>;
+  cover?: string | null;
   id: number;
   title: string;
   onSaved: (album: AlbumEditOut) => void;
   onCover?: () => void;
   onMerge?: () => void;
 }) {
-  const menu = useContextMenu();
+  const localMenu = useContextMenu();
+  const menu = shared ?? localMenu;
   const [open, setOpen] = useState<'names' | 'artists' | null>(null);
   const info = useHubQuery({
     queryKey: qk.catalog.albumEdit(`album:${id}`),
@@ -39,9 +43,11 @@ export function LibraryAlbumMenu({ id, title, onSaved, onCover, onMerge }: {
           head={{ title, sub: own === false ? 'Альбом из каталога' : own ? 'Свой альбом' : 'Альбом' }}
           onClose={menu.close}
           entries={[
-            { icon: 'edit', label: own === false ? 'Названия альбома…' : 'Переименовать', shortcut: 'F2', onSelect: () => setOpen('names') },
+            { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(title) },
+            cover && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(cover) },
+            { icon: 'edit', priority: 'title', label: own === false ? 'Названия альбома…' : 'Переименовать', shortcut: 'F2', onSelect: () => setOpen('names') },
             own && { icon: 'user', label: 'Исполнители…', onSelect: () => setOpen('artists') },
-            onCover && { icon: 'image', label: 'Сменить обложку', onSelect: onCover },
+            onCover && { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: onCover },
             onMerge && { icon: 'merge', label: 'Объединить с другим альбомом', onSelect: onMerge },
           ]}
         />

@@ -12,7 +12,7 @@ import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistServiceButtons } from '../components/ArtistSources';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { Button, Cover, Empty, ErrorState, HeroSkeleton, PageHeader, Sheet, cx, SectionTitle, Segmented } from '../components/ui';
+import { buttonClass, Spinner, Button, Cover, Empty, ErrorState, HeroSkeleton, PageHeader, Sheet, cx, SectionTitle, Segmented } from '../components/ui';
 import { ContextMenu, useContextMenu } from '../components/ContextMenu';
 import { startDownload } from '../lib/actions';
 import { setDisliked, useDisliked } from '../lib/dislikes';
@@ -24,7 +24,8 @@ import { useHubEvent } from '../lib/events';
 import { imageUrl } from '../lib/img';
 import { MusicShelf } from '../components/MusicShelf';
 import { Link, RouteBackground, artistPath, enc, navigate, useCanonicalPath } from '../lib/router';
-import { copyText } from '../lib/share';
+import { imageUrl as menuImage } from '../lib/img';
+import { copyImage, copyText } from '../lib/share';
 import { useSession } from '../lib/session';
 import { isLiked, toggleLike, useLiked, useLikesKnown } from '../lib/stars';
 import { confirmDialog, toast } from '../lib/ui';
@@ -202,7 +203,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
           </>
         }
       />
-      <ArtistBanner name={shownName} banner={d.banner_url} photo={artist.picture_url} />
+      <div onContextMenu={menu.fromMouse}><ArtistBanner name={shownName} banner={d.banner_url} photo={artist.picture_url} /></div>
 
       <div className="relative z-[1] min-h-[60dvh] bg-bg">
       {hidden ? (
@@ -213,32 +214,35 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
           </Button>
         </div>
       ) : (
-        <div className="flex items-center gap-2 px-4 py-2 lg:px-6">
-          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
-            <button type="button" onClick={() => void changeFollow()}
-              aria-pressed={followed} disabled={!likesKnown || changingFollow}
-              title={followed ? 'Отписаться' : 'Подписаться на новые релизы'}
-              className={cx('min-h-11 shrink-0 rounded-full border px-3 text-sm font-medium max-[360px]:px-2 max-[360px]:text-[13px]',
-                !likesKnown && 'invisible', followed ? 'border-accent/50 text-accent' : 'border-fg/35 hover:border-fg')}>
-              {followed ? 'Вы подписаны' : 'Подписаться'}
+        <div className="flex items-center gap-2 px-4 pb-3 pt-3 lg:px-6">
+          {/* the buttons go sideways where they do not fit; ▶ and the shuffle stay at the right edge, whatever the width */}
+          <div className="no-scrollbar -my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1 pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)] [&>*]:shrink-0">
+          {/* pressed once: an artist followed has no such button — the ⋯ takes it back */}
+          {likesKnown && !followed && (
+            <button
+              type="button"
+              onClick={() => void changeFollow()}
+              disabled={changingFollow}
+              title="Подписаться: новые релизы появятся в «Релизах»"
+              className={buttonClass('outline', true, 'gap-1.5 whitespace-nowrap')}
+            >
+              {changingFollow && <Spinner size={14} />}
+              Подписаться
             </button>
-            {artist.hub_artist_id != null && likedBy > 0 && (
-              <Link
-                to={`/liked/artist/${artist.hub_artist_id}`}
-                title={`Вам нравится: ${tracksWord(likedBy)} этого исполнителя в «Любимом»`}
-                aria-label={'В любимом ' + tracksWord(likedBy)}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 text-sm font-medium hover:underline"
-              >
-                <Icon name="heart" size={15} filled className="text-accent" />
-                <span className="sm:hidden">{likedBy}</span><span className="hidden sm:inline">{tracksWord(likedBy)}</span>
-              </Link>
-            )}
-            {hasProfiles && (
-              <button type="button" className="hidden min-h-11 items-center gap-1 text-sm text-muted hover:text-fg sm:inline-flex"
-                aria-haspopup="dialog" onClick={() => setProfiles(true)}>
-                Профили <Icon name="chevron" size={14} />
-              </button>
-            )}
+          )}
+          {artist.hub_artist_id != null && likedBy > 0 && (
+            <Link
+              to={`/liked/artist/${artist.hub_artist_id}`}
+              title={`Вам нравится: ${tracksWord(likedBy)} этого исполнителя в «Любимом»`}
+              className={buttonClass('outline', true, 'gap-1.5')}
+            >
+              <Icon name="heart" size={15} filled className="text-accent" />
+              {tracksWord(likedBy)}
+            </Link>
+          )}
+          {/* the other projects of who it is: each leads to its own page */}
+          <ArtistProjects card={names.card} />
+          <ArtistServiceButtons sources={d.sources ?? []} />
           </div>
           {top.length > 0 && <PlayPair tracks={top} context="artist" listId={artistId} onPlay={startArtistPlay} />}
         </div>
@@ -294,9 +298,11 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
             hasProfiles && { icon: 'external', label: 'Профили и проекты', onSelect: () => setProfiles(true) },
             'sep',
             names.card && { icon: 'user', label: 'Соцсети, проекты и псевдонимы', shortcut: 'F2', dot: !!artistHint(names.card), onSelect: () => setNaming('names') },
-            names.card && { icon: 'image', label: 'Фото и обложка', onSelect: () => setNaming('looks') },
+            names.card && { icon: 'image', priority: 'cover', label: 'Фото и обложка', onSelect: () => setNaming('looks') },
             names.card && { icon: 'history', label: 'История исполнителя', onSelect: () => navigate(`/history/artist/${names.card!.id}`) },
             'sep',
+            { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(shownName) },
+            artist.picture_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(menuImage(artist.picture_url)!) },
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
             'sep',
             { icon: 'ban', label: hidden ? 'Снова включать исполнителя' : 'Не включать исполнителя', active: hidden, done: hidden, danger: !hidden, onSelect: () => void hide() },

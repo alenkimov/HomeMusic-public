@@ -73,7 +73,7 @@ export function ShelfAlbum({ to, title, artist, cover, date, fresh }: {
 }) {
   const stamp = date ? Date.parse(date) : NaN;
   return (
-    <Link className="group min-w-0" to={to} title={title + (artist ? ' · ' + artist : '')}>
+    <Link data-media-title={title} data-media-artist={artist} className="group min-w-0" to={to} title={title + (artist ? ' · ' + artist : '')}>
       <Cover src={cover} icon="disc" alt="" className="aspect-square w-full" />
       <span className="mt-2 flex items-start gap-1.5">
         {fresh && <span aria-label="Новый релиз" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" />}

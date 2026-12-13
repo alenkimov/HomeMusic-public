@@ -10,6 +10,7 @@ import { cx } from './ui';
  * does it while the menu is open, and its state — on (the icon is green), done (a ✓ at the end), not possible now
  * (grey, does nothing). No explanations under the names. */
 export interface MenuItemSpec {
+  priority?: 'title' | 'cover';
   icon?: IconName;
   /** a picture of its own in place of the icon (a service's logo) */
   glyph?: ReactNode;
@@ -44,6 +45,14 @@ export interface MenuAt {
   x: number;
   y: number;
   right?: boolean;
+  focus?: 'title' | 'cover';
+}
+
+export function menuPoint(e: Pick<MouseEvent, 'clientX' | 'clientY' | 'target'>): MenuAt {
+  const el = e.target instanceof Element ? e.target : null;
+  const cover = el?.closest('img, [role="img"], [data-menu-cover], .hm-art');
+  const title = el?.closest('[data-menu-title], h1, h2, h3, .truncate, a') || el?.childElementCount === 0 && el.textContent?.trim();
+  return { x: e.clientX, y: e.clientY, focus: cover ? 'cover' : title ? 'title' : undefined };
 }
 
 export const menuAtButton = (el: Element): MenuAt => {
@@ -64,7 +73,7 @@ export function useContextMenu() {
       if (typing(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      setAt({ x: e.clientX, y: e.clientY });
+      setAt(menuPoint(e));
     },
     /** from `menuPressProps`: at the mouse, or a sheet (a finger held) */
     openAt: (where?: MenuAt) => setAt(where ?? null),
@@ -114,7 +123,8 @@ function walk(panel: HTMLElement | null, down: boolean) {
 export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null; head: MenuHead; entries: readonly MenuEntry[]; onClose: () => void }) {
   const desktop = useDesktop();
   const popover = desktop && !!at;
-  const items = lines(entries);
+  const first = at?.focus ? entries.filter((item) => item && item !== 'sep' && item.priority === at.focus) : [];
+  const items = lines(first.length ? [...first, 'sep', ...entries.filter((item) => !first.includes(item))] : entries);
   const box = useRef<HTMLDivElement>(null);
   const subBox = useRef<HTMLDivElement>(null);
   // the line whose submenu is open, and where that line is
@@ -416,13 +426,13 @@ export function menuPressProps(open: (at?: MenuAt) => void) {
       e.preventDefault();
       e.stopPropagation();
       if (holdTouch) return; // a finger: the hold itself opens the menu
-      open({ x: e.clientX, y: e.clientY });
+      open(menuPoint(e));
     },
     onPointerDown: (e: ReactPointerEvent) => {
       held = false;
       holdTouch = e.pointerType !== 'mouse';
       if (!holdTouch) return;
-      holdFrom = { x: e.clientX, y: e.clientY };
+      holdFrom = menuPoint(e);
       window.clearTimeout(holdTimer);
       holdTimer = window.setTimeout(() => {
         held = true;

@@ -1,3 +1,5 @@
+import { copyImage, copyText } from '../lib/share';
+import { imageUrl } from '../lib/img';
 import { useEffect, useRef, useState } from 'react';
 import { useBackDismiss } from '../lib/backDismiss';
 import { api } from '../api/client';
@@ -46,12 +48,14 @@ export function PlaylistMenu() {
           head={{ title: p.name, sub: 'Плейлист', cover: <Cover src={p.cover_url ? `${p.cover_url}&size=160` : null} size={44} icon="playlist" /> }}
           onClose={closePlaylistMenu}
           entries={[
-            { icon: 'edit', label: 'Переименовать', shortcut: 'F2', onSelect: () => setRenaming(p) },
-            { icon: 'image', label: 'Сменить обложку', onSelect: () => {
+            { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(p.name) },
+            p.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(imageUrl(p.cover_url)!) },
+            { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', onSelect: () => setRenaming(p) },
+            { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => {
               target.current = p;
               file.current?.click();
             } },
-            ownCover(p.cover_url) && { icon: 'refresh', label: 'Вернуть коллаж', onSelect: () => void attempt(() => api.dropPlaylistCover(p.id), 'Своя обложка убрана') },
+            ownCover(p.cover_url) && { icon: 'refresh', priority: 'cover', label: 'Вернуть коллаж', onSelect: () => void attempt(() => api.dropPlaylistCover(p.id), 'Своя обложка убрана') },
             'sep',
             { icon: 'trash', label: 'Удалить плейлист', shortcut: 'Del', danger: true, onSelect: () => void drop(p) },
           ]}

@@ -1799,7 +1799,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
 
   // playlists
   if (p === '/api/library/marks' && m === 'GET') return send(res, 200, libraryMarks), true;
-  if (p === '/api/library/marks' && m === 'PUT') {
+  if ((p === '/api/library/marks' || p === '/api/library/marks/order') && m === 'PUT') {
     libraryMarks = applyMark(libraryMarks, await readJson(req) as MarkChange);
     return send(res, 200, { ok: true }), true;
   }

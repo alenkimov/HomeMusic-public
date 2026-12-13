@@ -58,8 +58,8 @@ export function AlbumMenu({ album, at, onClose }: { album: MenuAlbum; at: MenuAt
         },
         album.artist_ref && { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ artist_ref: album.artist_ref! }, 'artist_menu') },
         'sep',
-        { icon: 'copy', label: 'Скопировать название', onSelect: () => void copyText(album.title).then((ok) => ok && toast('Название скопировано', 'success')) },
-        (album.cover_url || album.cover_small_url) && { icon: 'image', label: 'Скопировать обложку', onSelect: () => void copyCover(album.cover_url || album.cover_small_url) },
+        { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(album.title).then((ok) => ok && toast('Название скопировано', 'success')) },
+        (album.cover_url || album.cover_small_url) && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyCover(album.cover_url || album.cover_small_url) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'релиз') },
         ...(album.links ?? []).map((x) => ({ glyph: <BrandIcon service={x.service} size={18} />, label: serviceName(x.service), onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer') })),
       ]}
@@ -92,7 +92,8 @@ export function ArtistMenu({ artist, at, onClose, search }: {
         { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ artist_ref: artist.ref }, 'artist_menu') },
         canMap && artist.ref.startsWith('dz:') && { icon: 'nodes', label: 'Карта похожих', onSelect: () => navigate(`/map/${enc(artist.ref)}`) },
         'sep',
-        { icon: 'copy', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },
+        (artist.picture_url || artist.picture_small_url) && { icon: 'image', priority: 'cover', label: 'Скопировать фото', onSelect: () => void copyCover(artist.picture_url || artist.picture_small_url) },
+        { icon: 'copy', priority: 'title', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'исполнителя') },
         'sep',
         { icon: 'ban', label: 'Не включать исполнителя', active: hidden, done: hidden, onSelect: () => void setDisliked(off, !hidden) },
@@ -124,8 +125,8 @@ export function NdAlbumMenu({ album, at, onClose }: { album: MenuNdAlbum; at: Me
         },
         album.artist_id && { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ nd_artist_id: album.artist_id! }, 'artist_menu') },
         'sep',
-        { icon: 'copy', label: 'Скопировать название', onSelect: () => void copyText(album.title).then((ok) => ok && toast('Название скопировано', 'success')) },
-        album.cover_url && { icon: 'image', label: 'Скопировать обложку', onSelect: () => void copyCover(album.cover_url) },
+        { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(album.title).then((ok) => ok && toast('Название скопировано', 'success')) },
+        album.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyCover(album.cover_url) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'альбом') },
       ]}
     />
@@ -147,7 +148,8 @@ export function NdArtistMenu({ artist, at, onClose }: { artist: MenuNdArtist; at
         'sep',
         { icon: 'wave', label: 'Волна по исполнителю', shortcut: 'R', onSelect: () => void startWave({ nd_artist_id: artist.id }, 'artist_menu') },
         'sep',
-        { icon: 'copy', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },
+        (artist.cover_url) && { icon: 'image', priority: 'cover', label: 'Скопировать фото', onSelect: () => void copyCover(artist.cover_url) },
+        { icon: 'copy', priority: 'title', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'исполнителя') },
       ]}
     />
@@ -183,7 +185,8 @@ export function CreditedArtistMenu({ artist, picture, at, onClose }: {
       entries={[
         to && { icon: 'user', label: 'Открыть исполнителя', onSelect: () => navigate(to) },
         'sep',
-        { icon: 'copy', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },
+        (picture) && { icon: 'image', priority: 'cover', label: 'Скопировать фото', onSelect: () => void copyCover(picture) },
+        { icon: 'copy', priority: 'title', label: 'Скопировать имя', onSelect: () => void copyText(artist.name).then((ok) => ok && toast('Имя скопировано', 'success')) },
         to && { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'исполнителя') },
       ]}
     />

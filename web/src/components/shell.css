@@ -17,16 +17,13 @@
   bottom: calc(var(--tabbar-h) + var(--player-h, 0px) + env(safe-area-inset-bottom));
   border-radius: var(--radius-lg);
 }
-.hm-order-side .hm-order-actions { bottom: 0; padding: 0; font-size: .8125rem; }
-.hm-order-side fieldset { grid-template-columns: repeat(2, 1fr); font-size: .8125rem; }
-.hm-order-side label { gap: .375rem; }
 @media (width >= 800px) {
-  .hm-order:not(.hm-order-side) .hm-order-actions {
+  .hm-order .hm-order-actions {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: .25rem .75rem;
   }
-  .hm-order:not(.hm-order-side) .hm-order-actions > div { gap: 1rem; order: 2; }
-  .hm-order:not(.hm-order-side) fieldset { width: min(60%, 28rem); }
+  .hm-order .hm-order-actions > div { margin-left: auto; gap: 1rem; order: 2; }
+  .hm-order fieldset { width: min(60%, 28rem); }
 }

@@ -6,7 +6,16 @@ export type MarkTarget = Pick<LibraryMark, 'path' | 'title' | 'kind'> & Partial<
 
 export const PIN_LIMIT = 100;
 
-export function applyMark(rows: LibraryMark[], change: MarkChange): LibraryMark[] {
+export type LibraryChange = MarkChange | Schemas['PinOrder'];
+
+export function applyMark(rows: LibraryMark[], change: LibraryChange): LibraryMark[] {
+  if ('paths' in change) {
+    const group = rows.filter((m) => m.kind === change.kind && m.pinned);
+    const pins = new Map(group.map((m) => [m.path, m]));
+    if (pins.size !== change.paths.length || new Set(change.paths).size !== pins.size ||
+      change.paths.some((path) => !pins.has(path))) return rows;
+    return [...change.paths.map((path) => pins.get(path)!), ...rows.filter((m) => !pins.has(m.path))];
+  }
   const { path, title, action, enabled } = change;
   const old = rows.find((item) => item.path === path);
   const pinned = action === 'pin' ? enabled : !!old?.pinned;

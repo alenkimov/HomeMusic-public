@@ -37,7 +37,7 @@ export function LikeButton({
   if (!trackId && !songId && !ndId && !refId) return null;
   return (
     <IconButton
-      icon={targetType === 'album' ? (liked ? 'check' : 'plus') : 'heart'}
+      icon="heart"
       filled={liked}
       size={size}
       aria-pressed={liked}
