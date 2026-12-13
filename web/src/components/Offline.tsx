@@ -1,7 +1,7 @@
 import { useHeard } from '../lib/heard';
 import { useEffect } from 'react';
 import type { TrackOut } from '../api/types';
-import { dropList, keepList, offlineSupported, sizeOf, syncList, useKept, useKeptList } from '../lib/offline';
+import { dropList, keepList, offlineSupported, sizeOf, syncList, useDownloadedPlaylist, useKept, useKeptList } from '../lib/offline';
 import { fmtSize } from '../lib/format';
 import { useHubReachable } from '../lib/reach';
 import { confirmDialog, toast } from '../lib/ui';
@@ -60,6 +60,16 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
       </button>
     );
   return <IconButton icon={st.kept ? 'check' : 'download'} label={label} aria-pressed={st.kept} onClick={() => void tap()} className={st.kept ? (st.done < st.total ? '!text-warn' : '!text-accent') : offlineSupported() ? undefined : 'opacity-50'} />;
+}
+
+export function DownloadedPlaylist({ path, count }: { path: string; count?: number }) {
+  const downloaded = useDownloadedPlaylist(path, count);
+  if (!downloaded) return null;
+  return <span role="img" aria-label="Скачано на устройство" title="Скачано на устройство" className="inline-flex size-4 shrink-0 rounded-full bg-accent text-on-accent">
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 3.6v8.6m-3.5-3.5L8 12.2l3.5-3.5" />
+    </svg>
+  </span>;
 }
 
 /** A small mark at a track kept on the device. */

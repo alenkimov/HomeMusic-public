@@ -1,7 +1,8 @@
-import { CreatePlaylist, EditPins, LibraryList, PlayOver } from './LibraryList';
+import { DownloadedPlaylist } from './Offline';
+import { CreatePlaylist, LibraryList, PlayOver } from './LibraryList';
 import { useLikedCount } from '../lib/stars';
 import { queryClient } from '../lib/queryClient';
-import { Fragment, useState } from 'react';
+import { Fragment } from 'react';
 import { likedListId } from '../lib/playbackModes';
 import { api } from '../api/client';
 import { tracksWord } from '../lib/format';
@@ -23,7 +24,6 @@ const NAV: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
 export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const route = useRoute();
   const activeDownloads = useActiveDownloads();
-  const [editing, setEditing] = useState(false);
   const lists = useHubQuery({
     queryKey: qk.library.playlists(),
     queryFn: (s) => api.playlists(s),
@@ -75,7 +75,6 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
       <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-surface">
       <div className="flex items-center justify-between px-3 pt-1 text-muted" role="group" aria-label="Библиотека">
         <CreatePlaylist />
-        <EditPins editing={editing} toggle={() => setEditing(!editing)} />
         <IconButton icon="search" size={19} label="Поиск по библиотеке" onClick={() => navigate('/library/search')} />
       </div>
       <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2 pt-0">
@@ -87,14 +86,17 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
             </span>
             <span className="min-w-0">
               <span className={cx('block truncate', at('/liked') ? 'font-semibold text-accent' : 'text-fg')}>Любимое</span>
-              {likedCount != null && <span className="block truncate text-xs text-dim">{tracksWord(likedCount)}</span>}
+              <span className="flex items-center gap-1 text-xs text-dim">
+                <DownloadedPlaylist path="/liked" count={likedCount} />
+                {likedCount != null && <span className="truncate">{tracksWord(likedCount)}</span>}
+              </span>
             </span>
           </Link>
           <PlayOver name="Любимое" context="liked" listId={likedListId()} page="/liked" load={async () => (await queryClient.ensureQueryData({ queryKey: qk.library.liked(), queryFn: ({ signal }) => api.ndLiked(signal), revalidateIfStale: true })).songs} />
         </div>
-        <LibraryList kind="playlist" lists={lists.data} editing={editing} compact />
+        <LibraryList kind="playlist" lists={lists.data} compact />
         <Link to="/liked/albums" className="block px-3 pb-2 pt-4 text-xs font-semibold uppercase tracking-wide text-dim hover:text-fg">Альбомы</Link>
-        <LibraryList kind="album" editing={editing} compact />
+        <LibraryList kind="album" compact />
         <div className="flex items-center gap-1 px-1 pb-1 pt-4 text-xs text-dim">
           <Link to="/tags" className="flex h-7 flex-1 items-center font-semibold uppercase tracking-wide hover:text-fg">Подборки по тегам</Link>
         </div>

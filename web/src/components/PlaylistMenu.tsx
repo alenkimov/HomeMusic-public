@@ -6,6 +6,8 @@ import { api } from '../api/client';
 import { closePlaylistMenu, usePlaylistMenu, type MenuPlaylist } from '../lib/playlistMenu';
 import { navigate } from '../lib/router';
 import { attempt, confirmDialog } from '../lib/ui';
+import type { ComponentProps } from 'react';
+import { useMarkActions } from './LibraryMarks';
 import { ContextMenu } from './ContextMenu';
 import { Icon } from './Icon';
 import { Button, Cover, Field, Sheet } from './ui';
@@ -13,6 +15,19 @@ import { Button, Cover, Field, Sheet } from './ui';
 /** The picture of a playlist is the user's own, not the one made of its albums' covers. */
 export const ownCover = (url: string | null | undefined): boolean =>
   !!url && url.startsWith('/api/playlists/') && !url.includes('/collage');
+
+function PlaylistActions({ playlist, entries, ...props }: ComponentProps<typeof ContextMenu> & { playlist: MenuPlaylist }) {
+  const { marks, toggle } = useMarkActions();
+  const path = '/playlist/' + encodeURIComponent(playlist.id);
+  const pinned = marks.some((m) => m.path === path && m.pinned);
+  return <ContextMenu {...props} entries={[
+    playlist.editable !== false && {
+      icon: 'pin', active: pinned, label: pinned ? 'Открепить плейлист' : 'Закрепить плейлист',
+      onSelect: () => toggle({ kind: 'playlist', path, title: playlist.name, cover: playlist.cover_url }, 'pin', !pinned),
+    },
+    ...entries,
+  ]} />;
+}
 
 /** The menu of a playlist one keeps (`lib/playlistMenu.ts`): its name, its picture, and deleting it. What it changes
  * the Hub tells every page that lists playlists (the «library» event). */
@@ -44,7 +59,7 @@ export function PlaylistMenu() {
         }}
       />
       {p && (
-        <ContextMenu
+        <PlaylistActions playlist={p}
           at={open.at}
           head={{ title: p.name, sub: 'Плейлист', cover: <Cover src={p.cover_url ? `${p.cover_url}&size=160` : null} size={44} icon="playlist" /> }}
           onClose={closePlaylistMenu}

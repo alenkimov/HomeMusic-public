@@ -1,9 +1,10 @@
+import { DownloadedPlaylist } from './Offline';
 import { createIndexedPlaylist } from '../lib/playlistQueries';
-import { edgeSpeed } from '../lib/playlistOrder';
+import { usePinDrag } from '../lib/usePinDrag';
 import { mediaMenuProps } from '../lib/mediaMenu';
 import type { TrackOut } from '../api/types';
 import { playAll } from './catalog';
-import { type FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
 import type { PlaylistOut } from '../api/types';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
@@ -16,7 +17,6 @@ import { useMarkActions } from './LibraryMarks';
 import { Icon } from './Icon';
 import { Button, Cover, cx, IconButton, Sheet } from './ui';
 import { menuAtButton } from './ContextMenu';
-import { scrollContainer } from './VirtualRows';
 import { attempt } from '../lib/ui';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -63,10 +63,10 @@ function albumAddress(path: string) {
 }
 
 type Row = MarkTarget & { playlist?: PlaylistOut; pinned?: boolean };
-export function LibraryList({ kind, lists, editing, compact, pinnedOnly }: {
-  kind: Row['kind']; lists?: PlaylistOut[]; editing: boolean; compact?: boolean; pinnedOnly?: boolean;
+export function LibraryList({ kind, lists, compact, pinnedOnly }: {
+  kind: Row['kind']; lists?: PlaylistOut[]; compact?: boolean; pinnedOnly?: boolean;
 }) {
-  const { marks, toggle, reorder } = useMarkActions();
+  const { marks, reorder } = useMarkActions();
   const { me } = useSession();
   const key = 'library:visits:' + me.id;
   const { path } = useRoute();
@@ -106,24 +106,8 @@ export function LibraryList({ kind, lists, editing, compact, pinnedOnly }: {
     }
   }
   const pins = group.filter((m) => m.pinned).map((m) => m.path);
-  const rest = pinnedOnly && !editing ? [] : [...rows.values()].filter((m) => !m.pinned)
+  const rest = pinnedOnly ? [] : [...rows.values()].filter((m) => !m.pinned)
     .sort((a, b) => (rank.get(a.path) ?? Infinity) - (rank.get(b.path) ?? Infinity));
-  const [drag, setDrag] = useState<{ path: string; to: number; dy: number }>();
-  const root = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ pointer: number; path: string; y: number; frame: number; to: number; update: () => void } | null>(null);
-  const endDrag = () => {
-    if (gesture.current) cancelAnimationFrame(gesture.current.frame);
-    gesture.current = null;
-    setDrag(undefined);
-  };
-  const signature = JSON.stringify(pins);
-  useEffect(() => {
-    setDrag(undefined);
-    return () => {
-      if (gesture.current) cancelAnimationFrame(gesture.current.frame);
-      gesture.current = null;
-    };
-  }, [editing, signature]);
   const move = (from: number, to: number) => {
     if (from < 0 || from === to || to < 0 || to >= pins.length) return;
     const paths = [...pins];
@@ -131,110 +115,60 @@ export function LibraryList({ kind, lists, editing, compact, pinnedOnly }: {
     reorder({ kind, previous: pins, paths });
   };
   const height = compact ? 52 : 60;
+  const { drag, handlers } = usePinDrag(pins, height, move);
+  const albumSection = kind === 'album' && pinnedOnly;
+  if (albumSection && !pins.length) return null;
   const from = drag ? pins.indexOf(drag.path) : -1;
   if (!rows.size && !compact && !pinnedOnly && lists && kind === 'playlist')
     return <p className="p-4 text-sm text-muted">Здесь появятся созданные и любимые плейлисты.</p>;
-  return <div ref={root}>
+  return <div>
+    {albumSection && <h2 className="hm-section-name mb-3">Закреплённые альбомы</h2>}
+    <div {...handlers}>
     {[...pins.map((p) => rows.get(p)!), ...rest].map((row, i) => {
       const p = row.playlist;
       const active = path === row.path;
       const detail = p ? tracksWord(p.song_count + (p.pending_count ?? 0)) : row.artist;
       const offset = !drag || from < 0 ? 0 : i === from ? drag.dy :
         i > from && i <= drag.to ? -height : i < from && i >= drag.to ? height : 0;
-      const label = (row.pinned ? 'Открепить ' : 'Закрепить ') + row.title;
+      const movable = row.pinned && pins.length > 1;
       const body = <>
-        <Cover src={row.cover || null} size={compact ? 36 : 44} icon={kind === 'album' ? 'disc' : 'playlist'} />
+        <span data-menu-cover className={cx('shrink-0', movable && 'touch-none')}>
+          <Cover src={row.cover || null} size={compact ? 36 : 44} icon={kind === 'album' ? 'disc' : 'playlist'} />
+        </span>
         <span className="min-w-0 flex-1">
           <span data-menu-title className={cx('block truncate font-medium', active && 'text-accent')}>{row.title}</span>
           <span className="flex items-center gap-1 text-xs text-muted">
-            {!editing && row.pinned && <Icon name="pin" size={13} filled className="shrink-0 text-accent" />}
+            {row.pinned && <Icon name="pin" size={13} filled className="shrink-0 text-accent" />}
+            {kind === 'playlist' && <DownloadedPlaylist path={row.path} count={p && p.song_count + (p.pending_count ?? 0)} />}
             <span className="truncate">{detail}</span>
           </span>
         </span>
       </>;
-      const layout = cx('flex min-w-0 flex-1 items-center self-stretch', editing && compact ? 'gap-2' : 'gap-3 px-3');
-      return <div key={row.path} {...(p && !editing ? playlistMenuProps(p) : {})}
+      return <div key={row.path} {...(p ? playlistMenuProps(p) : mediaMenuProps(row))}
+        data-pin-index={movable ? i : undefined}
         style={{ height, transform: offset ? 'translateY(' + offset + 'px)' : undefined }}
         className={cx('group relative flex select-none items-center rounded-lg text-sm',
-          editing && i === pins.length && pins.length > 0 && 'mt-2',
-          i === from ? 'z-10 bg-raised shadow-lg' : 'motion-safe:transition-transform hover:bg-fg/5', active && 'bg-fg/5')}>
-        {editing ? <>
-          <div className={cx(layout, compact && (!row.pinned || pins.length < 2) && 'pl-3')}>{body}</div>
-          <button type="button" className={cx('grid size-11 shrink-0 place-items-center', row.pinned ? 'text-accent' : 'text-muted hover:text-fg')}
-            title={label} aria-label={label} aria-pressed={!!row.pinned}
-            onClick={() => { visit(key, row.path); toggle(row, 'pin', !row.pinned); }}>
-            <Icon name="pin" size={18} filled={row.pinned} />
-          </button>
-          {row.pinned && pins.length > 1 && <button className={cx('grid size-11 shrink-0 touch-none cursor-grab place-items-center text-muted hover:text-fg active:cursor-grabbing', compact && 'order-first -ml-1')}
-            aria-label={'Перетащить ' + row.title} title="Перетащите или используйте стрелки ↑ ↓"
-            onKeyDown={(e) => {
-              if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-              e.preventDefault();
-              move(i, i + (e.key === 'ArrowUp' ? -1 : 1));
-            }}
-            onPointerDown={(e) => {
-              const list = root.current;
-              if (e.button !== 0 || !e.isPrimary || !list || gesture.current) return;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              const start = e.clientY;
-              const pane = scrollContainer(list);
-              const chrome = pane ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tabbar-h')) || 0;
-              const offset = e.clientY - e.currentTarget.getBoundingClientRect().top + (height - e.currentTarget.offsetHeight) / 2;
-              const active = {
-                pointer: e.pointerId, path: row.path, y: e.clientY, frame: 0, to: i,
-                update: () => {
-                  const y = Math.max(0, Math.min((pins.length - 1) * height, active.y - list.getBoundingClientRect().top - offset));
-                  active.to = Math.round(y / height);
-                  const dy = Math.round(y - i * height);
-                  setDrag((prev) => prev?.dy === dy && prev.to === active.to ? prev : { path: active.path, to: active.to, dy });
-                },
-              };
-              gesture.current = active;
-              let last = performance.now();
-              const tick = (now: number) => {
-                if (gesture.current !== active || !list.isConnected) return;
-                const rect = pane?.getBoundingClientRect();
-                const speed = Math.abs(active.y - start) < 4 ? 0 :
-                  edgeSpeed(active.y, rect?.top ?? 0, rect?.bottom ?? innerHeight - chrome);
-                if (speed) {
-                  (pane ?? window).scrollBy(0, speed * Math.min(now - last, 32));
-                  active.update();
-                }
-                last = now;
-                active.frame = requestAnimationFrame(tick);
-              };
-              active.update();
-              active.frame = requestAnimationFrame(tick);
-            }}
-            onPointerMove={(e) => {
-              const active = gesture.current;
-              if (active?.pointer !== e.pointerId) return;
-              active.y = e.clientY;
-              active.update();
-            }}
-            onPointerUp={(e) => {
-              const active = gesture.current;
-              if (active?.pointer !== e.pointerId) return;
-              active.y = e.clientY;
-              active.update();
-              move(pins.indexOf(active.path), active.to);
-              endDrag();
-            }}
-            onPointerCancel={endDrag} onLostPointerCapture={endDrag}
-            onKeyDownCapture={(e) => { if (e.key === 'Escape') endDrag(); }}>
-            <Icon name="grip" size={19} />
-          </button>}
-        </> : <>
-          <Link {...(!p ? mediaMenuProps(row) : {})} className={layout} to={row.path} aria-current={active ? 'page' : undefined}>{body}</Link>
+          drag && i !== from && 'motion-safe:transition-transform',
+          i === from ? 'z-10 bg-raised shadow-lg' : 'hover:bg-fg/5', active && 'bg-fg/5')}>
+        <Link draggable={false} to={row.path} aria-current={active ? 'page' : undefined}
+          className={cx('flex min-w-0 flex-1 items-center gap-3 self-stretch px-3', movable && (drag ? 'cursor-grabbing' : 'cursor-grab'))}
+          title={movable ? row.title + ' · Перетащите или используйте Alt + ↑ ↓' : row.title}
+          aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+          onKeyDown={(e) => {
+            if (!movable || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            move(i, i + (e.key === 'ArrowUp' ? -1 : 1));
+          }}>{body}</Link>
           {p && !compact && <IconButton icon="more" size={20} label={'Меню ' + row.title} onClick={(e) => openPlaylistMenu(p, menuAtButton(e.currentTarget))} />}
           {compact && p && p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={playlistListId(p.id)} page={row.path}
             load={async () => {
               visit(key, row.path);
               return (await queryClient.ensureQueryData({ queryKey: qk.library.playlist(p.id), queryFn: ({ signal }) => api.playlist(p.id, signal), revalidateIfStale: true })).tracks;
             }} />}
-        </>}
       </div>;
     })}
+    </div>
   </div>;
 }
 
@@ -304,9 +238,4 @@ export function CreatePlaylist() {
       </form>
     </Sheet>}
   </>;
-}
-
-export function EditPins({ editing, toggle }: { editing: boolean; toggle: () => void }) {
-  return <IconButton icon="grip" size={21} aria-pressed={editing} className={editing ? '!bg-accent/15 !text-accent' : ''}
-    label={editing ? 'Завершить редактирование' : 'Закрепить и изменить порядок'} onClick={toggle} />;
 }

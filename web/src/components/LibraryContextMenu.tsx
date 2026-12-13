@@ -65,9 +65,14 @@ function Destination({ target, onClose }: { target: Target; onClose: () => void 
   const person = matchPath('/artist/:ref', path)?.ref;
   if (person) return <ArtistMenu {...props} artist={{ ref: person, name: title, picture_url: cover }} />;
   const playlist = /^\/(spotify\/playlist\/[\w-]+|mix(?:\/\d+)?|discoveries|auto\/(top-month|top-year|top-all|forgotten))$/.test(path);
-  const saved = marks.find((m) => m.kind === 'playlist' && m.liked && m.path === path);
+  const mark = marks.find((m) => m.kind === 'playlist' && m.path === path);
+  const saved = mark?.liked;
+  const local = !!matchPath('/playlist/:id', path);
+  const pinned = !!mark?.pinned;
   return <ContextMenu {...props} head={{ title }} entries={[
     path && path !== parseHash(location.hash).path && { icon: 'external', label: 'Открыть', onSelect: () => navigate(path) },
+    (playlist || local) && { icon: 'pin', active: pinned, label: pinned ? 'Открепить плейлист' : 'Закрепить плейлист',
+      onSelect: () => toggle({ path, title, artist, cover: cover || null, kind: 'playlist' }, 'pin', !pinned) },
     playlist && { icon: 'heart', active: !!saved, label: saved ? 'Убрать из любимых' : 'Добавить в любимые', shortcut: 'L',
       onSelect: () => toggle({ path, title, artist, cover: cover || null, kind: 'playlist' }, 'like', !saved) },
     'sep',

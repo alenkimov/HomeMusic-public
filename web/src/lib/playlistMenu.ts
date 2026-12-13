@@ -7,6 +7,7 @@ import { menuPressProps, type MenuAt } from '../components/ContextMenu';
 export interface MenuPlaylist {
   id: string;
   name: string;
+  editable?: boolean;
   cover_url?: string | null;
 }
 

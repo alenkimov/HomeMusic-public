@@ -1,5 +1,6 @@
+import { DownloadedPlaylist } from '../components/Offline';
 import { mediaMenuProps } from '../lib/mediaMenu';
-import { CreatePlaylist, EditPins, LibraryList } from '../components/LibraryList';
+import { CreatePlaylist, LibraryList } from '../components/LibraryList';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
 import { useLikedCount } from '../lib/stars';
 import { MusicShelf, ShelfAlbum } from '../components/MusicShelf';
@@ -22,15 +23,13 @@ import { Link, navigate } from '../lib/router';
 
 export function FavoriteAlbumsPage() {
   const albums = useAlbumLinks();
-  const [editing, setEditing] = useState(false);
   return <div>
     <PageHeader title="Любимые альбомы" back="/library" />
     <div className="px-4 lg:px-6">
       <div className="mb-3 flex items-center justify-between text-sm text-muted">
-        <span>{editing ? 'Закрепления' : albums.length + ' ' + plural(albums.length, ['альбом', 'альбома', 'альбомов'])}</span>
-        <EditPins editing={editing} toggle={() => setEditing(!editing)} />
+        <span>{albums.length + ' ' + plural(albums.length, ['альбом', 'альбома', 'альбомов'])}</span>
       </div>
-      {editing ? <LibraryList kind="album" editing /> : !albums.length ?
+      {!albums.length ?
         <Empty icon="heart" title="Здесь появятся любимые альбомы" /> :
         <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]">
           {albums.map((a) => <ShelfAlbum key={a.to} {...a} />)}
@@ -40,7 +39,6 @@ export function FavoriteAlbumsPage() {
 }
 
 export function LibraryPage() {
-  const [editing, setEditing] = useState(false);
   const lists = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
   const likedCount = useLikedCount();
   const sels = useHubQuery({ queryKey: qk.library.selections(), queryFn: (s) => api.tagSelections(s), keep: 'selections' });
@@ -52,14 +50,10 @@ export function LibraryPage() {
       <PageBar className="flex min-h-16 items-center py-2 @[44rem]:min-h-20">
         <h1 className="hm-page-title flex-1">Библиотека</h1>
         <CreatePlaylist />
-        <EditPins editing={editing} toggle={() => setEditing(!editing)} />
         <IconButton icon="search" size={22} label="Поиск по библиотеке" onClick={() => navigate('/library/search')} />
       </PageBar>
       <div className="flex flex-col gap-(--section-gap)">
-        {editing ? <section>
-          <h2 className="hm-section-name">Альбомы</h2>
-          <LibraryList kind="album" editing />
-        </section> : !!albums.length && (
+        {!!albums.length && (
           <MusicShelf title={<Link to="/liked/albums" className="inline-flex items-center gap-1">Любимые альбомы <Icon name="chevron" size={17} /></Link>} storageKey="library:favorites">
             {albums.map((a) => <ShelfAlbum key={a.to} {...a} />)}
           </MusicShelf>
@@ -69,13 +63,15 @@ export function LibraryPage() {
         <Link {...mediaMenuProps({ path: '/liked', title: 'Любимое' })} to="/liked" className="flex min-h-14 px-3 items-center gap-3 hover:text-accent">
           <span className="grid size-11 place-items-center rounded-lg bg-accent/15 text-accent"><Icon name="heart" size={22} filled /></span>
           <span className="flex-1 font-semibold">Любимое</span>
+          <DownloadedPlaylist path="/liked" count={likedCount} />
           {likedCount != null && <span className="text-sm text-muted">{tracksWord(likedCount)}</span>}
         </Link>
 
-          <LibraryList kind="playlist" lists={lists.data} editing={editing} pinnedOnly />
+          <LibraryList kind="playlist" lists={lists.data} pinnedOnly />
           {lists.error && !lists.data && <ErrorState text={lists.error} onRetry={() => lists.reload()} />}
         </section>
 
+        <LibraryList kind="album" pinnedOnly />
         <section aria-label="Подборки по тегам">
           <h2 className="hm-section-name mb-3">Подборки по тегам</h2>
           <div className="flex flex-wrap gap-2">

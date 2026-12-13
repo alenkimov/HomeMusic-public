@@ -1,4 +1,4 @@
-import { CreatePlaylist, EditPins, LibraryList } from '../components/LibraryList';
+import { CreatePlaylist, LibraryList } from '../components/LibraryList';
 import { useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
@@ -10,7 +10,6 @@ import { attempt } from '../lib/ui';
 import { spotifyURL } from '../lib/spotify';
 
 export function PlaylistsPage() {
-  const [editing, setEditing] = useState(false);
   const [importing, setImporting] = useState(false);
   const res = usePlaylistIndex();
   // a playlist of another service copied by its link: a transfer of that one playlist, opened at its preview
@@ -31,7 +30,6 @@ export function PlaylistsPage() {
       <div className="flex items-center gap-1 px-4 text-muted">
         <CreatePlaylist />
         <IconButton icon="link" label="Импортировать по ссылке" aria-pressed={importing} onClick={() => setImporting(!importing)} />
-        <EditPins editing={editing} toggle={() => setEditing(!editing)} />
       </div>
       {importing && <form onSubmit={copy} className="flex items-center gap-2 px-4 pb-3">
         {link.trim() ? <ServiceIcon service={spotifyURL(link) ? 'spotify' : 'yandex'} size={20} /> : <Icon name="link" size={20} />}
@@ -42,7 +40,7 @@ export function PlaylistsPage() {
       </form>}
       {res.loading && !res.data ? <SkeletonRows /> : res.error && !res.data ?
         <ErrorState text={res.error} onRetry={() => res.reload()} /> :
-        <div className="px-2 lg:px-4"><LibraryList kind="playlist" lists={res.data} editing={editing} /></div>}
+        <div className="px-2 lg:px-4"><LibraryList kind="playlist" lists={res.data} /></div>}
     </div>
   );
 }

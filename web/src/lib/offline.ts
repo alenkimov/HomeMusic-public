@@ -673,6 +673,29 @@ interface ListState {
   busy: boolean;
 }
 
+// Scan the local lists once per offline update, not once for every visible row.
+let downloadedVersion = -1;
+const downloaded = new Map<string, number>();
+function downloadedCount(path: string) {
+  if (downloadedVersion !== version) {
+    downloadedVersion = version;
+    downloaded.clear();
+    for (const list of lists.values()) {
+      if (list.refs.length && list.refs.every((ref) => tracks.has(ref) && !failed.has(ref) && !stale.has(ref) && !busy.has(ref))) {
+        downloaded.set(list.to, list.refs.length);
+      }
+    }
+  }
+  return downloaded.get(path);
+}
+
+export function useDownloadedPlaylist(path: string, expected?: number) {
+  return useSyncExternalStore(subscribe, () => {
+    const count = downloadedCount(path);
+    return count !== undefined && (expected == null || count === expected);
+  }, () => false);
+}
+
 export function useKeptList(key: string | null | undefined): ListState {
   useVersion();
   const l = key ? lists.get(key) : undefined;
