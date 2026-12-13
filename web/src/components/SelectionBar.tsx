@@ -8,7 +8,7 @@ import { clearSelection, playable, selData, selectAll, selectedTracks, useSelect
 import { openShare } from '../lib/shareTrack';
 import { openTagsSheet } from '../lib/tags';
 import { toast } from '../lib/ui';
-import { inPlaylists, useInPlaylists } from '../lib/inPlaylists';
+import { inPlaylists, useMembershipChanges } from '../lib/inPlaylists';
 import { isLiked, useLiked } from '../lib/stars';
 import { BulkPlaylists, SaveMark } from './PlaylistsButton';
 import { IconButton, cx } from './ui';
@@ -20,7 +20,7 @@ export function SelectionBar() {
   const route = useRoute();
   const [lists, setLists] = useState<PickedTrack[] | null>(null);
   useLiked({}); // the bar follows where the picked tracks are kept
-  useInPlaylists(null);
+  useMembershipChanges(count > 0);
   useEffect(() => clearSelection(), [route.path]);
   // Ctrl+A (⌘A): every track of the lists on the screen, not the page's text. Where something is being typed, or a
   // window is open over the page, the keys are that field's and that window's own.

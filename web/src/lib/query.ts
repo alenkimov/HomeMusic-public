@@ -59,6 +59,7 @@ export function useHubQuery<T>({
     queryKey,
     queryFn: async ({ signal }) => {
       const data = await fnRef.current(signal);
+      if (signal.aborted) return data;
       startupStep('hub_list_shown');
       pageData('hub');
       if (keep) rememberSnapshot(keep, data);

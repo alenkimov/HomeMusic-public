@@ -1,3 +1,4 @@
+import { createIndexedPlaylist } from '../lib/playlistQueries';
 import { edgeSpeed } from '../lib/playlistOrder';
 import { mediaMenuProps } from '../lib/mediaMenu';
 import type { TrackOut } from '../api/types';
@@ -283,14 +284,12 @@ export function CreatePlaylist() {
     e.preventDefault();
     if (busy || !name.trim()) return;
     setBusy(true);
-    const p = await attempt(() => api.createPlaylist(name.trim()), 'Плейлист создан');
+    const p = await attempt(() => createIndexedPlaylist(name.trim()), 'Плейлист создан');
     setBusy(false);
     if (p) {
       show(false);
       navigate('/playlist/' + p.id);
       setName('');
-      queryClient.setQueryData<PlaylistOut[]>(qk.library.playlists(), (prev) => prev && [...prev.filter((x) => x.id !== p.id), p]);
-      void queryClient.invalidateQueries({ queryKey: qk.library.playlists() });
     }
   };
 

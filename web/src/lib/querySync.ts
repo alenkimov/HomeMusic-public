@@ -3,6 +3,13 @@ import { hubEvents } from './events';
 import { coalesceInvalidate, queryClient } from './queryClient';
 import { qk } from './queryKeys';
 
+// Mark a changed list stale even when it is off-screen. Only active pages need a background refresh.
+export function refreshPlaylist(id?: string | null) {
+  const key = id ? qk.library.playlist(id) : ['library', 'playlist'];
+  void queryClient.invalidateQueries({ queryKey: key, type: 'inactive', refetchType: 'none' });
+  coalesceInvalidate('playlist:' + (id ?? '*'), key, 400);
+}
+
 /** Central SSE → TanStack Query invalidation bridge (`docs/adr/0004-web-query-cache.md`).
  * Coalesces burst events during bulk imports/transfers so pages refetch once per burst instead of per track. */
 export function startQuerySync(): () => void {
@@ -13,7 +20,10 @@ export function startQuerySync(): () => void {
       coalesceInvalidate('library:releases', qk.library.releases(), 400);
       return;
     }
-    if (e.kind === 'playlist') refreshMarks();
+    if (e.kind === 'playlist') {
+      refreshMarks();
+      refreshPlaylist(e.playlist_id);
+    }
     coalesceInvalidate('library:playlists', qk.library.playlists());
     if (listChanged(e)) coalesceInvalidate('library:selections', qk.library.selections());
     coalesceInvalidate('library:home', qk.library.home());
@@ -27,6 +37,7 @@ export function startQuerySync(): () => void {
     }
   });
   const offImport = hubEvents.on('import', () => {
+    refreshPlaylist();
     coalesceInvalidate('imports', qk.imports.all);
     coalesceInvalidate('library:playlists', qk.library.playlists());
     coalesceInvalidate('library:liked', qk.library.likedRoot);
@@ -39,6 +50,7 @@ export function startQuerySync(): () => void {
     void queryClient.invalidateQueries({ queryKey: qk.search.history() });
   });
   const offReconnect = hubEvents.on('reconnect', () => {
+    void queryClient.invalidateQueries({ queryKey: ['library'], type: 'inactive', refetchType: 'none' });
     void queryClient.invalidateQueries({ type: 'active' });
   });
   return () => {

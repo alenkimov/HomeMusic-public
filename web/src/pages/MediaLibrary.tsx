@@ -1,3 +1,7 @@
+import { useMutation, useMutationState } from '@tanstack/react-query';
+import { queryClient } from '../lib/queryClient';
+import { refreshPlaylist } from '../lib/querySync';
+import { withoutTracks } from '../lib/playlistRemoval';
 import { useDesktop } from '../lib/desktop';
 import { withAlbumCover } from '../lib/albumTracks';
 import { MarkButtons } from '../components/LibraryMarks';
@@ -7,7 +11,7 @@ import { request } from '../api/http';
 import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArtistBanner, ArtistPage } from './Artist';
 import { api } from '../api/client';
-import type { LikedArtistOut, NdAlbumOut, NdArtistOut, NdLikedOut, NdSongOut, TrackOut } from '../api/types';
+import type { LikedArtistOut, NdAlbumOut, NdArtistOut, NdLikedOut, NdSongOut, PlaylistPageOut, TrackOut } from '../api/types';
 import { LibraryAlbumMenu } from '../components/AlbumEdit';
 import { TrackRow, TrackTableHeader, type ListSort } from '../components/catalog';
 import { PlayPair } from '../components/PageHero';
@@ -38,7 +42,7 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link, enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
 import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
-import { attempt, confirmDialog } from '../lib/ui';
+import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { openPlaylistMenu, playlistMenuProps } from '../lib/playlistMenu';
 import { useSmartPage } from '../lib/smartShuffle';
 import { likedListId, ndAlbumListId, ndArtistListId, playlistListId, selectionListId } from '../lib/playbackModes';
@@ -203,8 +207,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   // what only changes cards comes as their own event (`lib/cards.ts`): the list is not read again for it
   // a transfer sends an event per track: the list of thousands is read again once for a burst of them
   const later = useCoalesced(() => res.reload(true));
-  useHubEvent('library', (e) => (scoped || listChanged(e)) && later());
-  useHubEvent('import', later);
+  useHubEvent('library', (e) => scoped && !listChanged(e) && later());
   useCardUpdates(res.data?.songs, (cards) => res.setData((prev) => {
     if (!prev) return prev;
     const songs = patch(prev.songs, cards);
@@ -376,7 +379,28 @@ export function PlaylistPage({ id }: { id: string }) {
     queryFn: (s) => api.playlist(id, s),
     keep: `playlist:${id}`,
   });
-  const p = res.data;
+  const mutationKey = ['remove-track', id];
+  const pending = useMutationState<number>({
+    filters: { mutationKey, status: 'pending' },
+    select: (m) => (m.state.variables as { trackId: number }).trackId,
+  });
+  const p = useMemo(() => res.data && withoutTracks(res.data, new Set(pending)), [res.data, pending]);
+  const { mutate } = useMutation({
+    mutationKey,
+    mutationFn: ({ playlistId, trackId }: { playlistId: string; trackId: number; title: string }) =>
+      api.removeFromPlaylist(playlistId, [trackId]),
+    onMutate: ({ playlistId }) => queryClient.getQueryCache().find({ queryKey: qk.library.playlist(playlistId) }),
+    onSuccess: (_, { playlistId, trackId, title }, original) => {
+      const key = qk.library.playlist(playlistId);
+      if (!original || queryClient.getQueryCache().find({ queryKey: key }) !== original) return;
+      queryClient.setQueryData<PlaylistPageOut>(key, (latest) => latest && withoutTracks(latest, new Set([trackId])));
+      refreshPlaylist(playlistId);
+      toast('«' + title + '» убран из плейлиста', 'success');
+    },
+    onError: (error, { playlistId }, original) => {
+      if (original && queryClient.getQueryCache().find({ queryKey: qk.library.playlist(playlistId) }) === original) toastError(error);
+    },
+  });
   const parent = useDesktop() ? '/playlists' : '/library';
   useSmartPage(`playlist:${id}`, p?.name ?? null);
   // the playlist is the Hub's: every track stands in its place, whether the library has its file yet or not
@@ -389,28 +413,21 @@ export function PlaylistPage({ id }: { id: string }) {
   const shown = useShown(all, search.found, filter);
   const songIds = useMemo(() => all.map(tagKey), [all]);
   const closeCover = useCallback(() => setViewing(false), []);
-  // its name or its picture changed (the playlist's menu, the picture's window), or it is gone: the Hub says so;
-  // what only changes the cards of its tracks comes as their own event (`lib/cards.ts`)
-  const later = useCoalesced(() => res.reload(true));
-  useHubEvent('library', (e) => listChanged(e) && later());
+  // The shared library listener handles playlist changes even while this page is unmounted.
   useCardUpdates(res.data?.tracks, (cards) => res.setData((prev) => {
     if (!prev) return prev;
     const tracks = patch(prev.tracks, cards);
     return tracks === prev.tracks ? prev : { ...prev, tracks: [...tracks] };
   }));
-  useHubEvent('import', later); // a transfer settled its playlists
   useHubEvent('recording', (event) => res.setData((prev) => {
     if (!prev) return prev;
     const tracks = withRecordingAvailability(prev.tracks, event);
     return tracks === prev.tracks ? prev : { ...prev, tracks };
   }));
-  useHubEvent('reconnect', () => res.reload(true));
-
-  const remove = async (t: NdSongOut) => {
+  const remove = (t: NdSongOut) => {
     const trackId = t.library_track_id;
-    if (trackId == null) return;
-    if (await attempt(() => api.removeFromPlaylist(id, [trackId]), `«${titleWithVersion(t.title, t)}» убран из плейлиста`))
-      res.setData((prev) => (prev ? { ...prev, song_count: prev.song_count - (t.owned ? 1 : 0), duration_s: Math.max(0, prev.duration_s - (t.duration_s ?? 0)), tracks: prev.tracks.filter((x) => x.library_track_id !== trackId) } : prev));
+    if (trackId != null && !pending.includes(trackId))
+      mutate({ playlistId: id, trackId, title: titleWithVersion(t.title, t) });
   };
 
   if (res.loading && !p) return (<><PageHeader hero title="Плейлист" back={parent} /><HeroSkeleton /></>);
@@ -435,7 +452,7 @@ export function PlaylistPage({ id }: { id: string }) {
         listId={listId}
       /></div>}
       {!editing && all.length > 1 && !search.alone && (
-        <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} sort={sort} setSort={setSort}
+        <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} pending={pending.length > 0} sort={sort} setSort={setSort}
           edit={edit} />
       )}
       {editing ? <OrderEditor rows={all} close={close}

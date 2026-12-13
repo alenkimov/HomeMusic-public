@@ -32,8 +32,8 @@ export function useOrderMode() {
   };
 }
 
-export function PlaylistOrder({ tracks, editable, sort, setSort, edit }: {
-  tracks: NdSongOut[]; editable: boolean; sort: ListSort; setSort: (s: ListSort) => void; edit: () => void;
+export function PlaylistOrder({ tracks, editable, pending, sort, setSort, edit }: {
+  tracks: NdSongOut[]; editable: boolean; pending?: boolean; sort: ListSort; setSort: (s: ListSort) => void; edit: () => void;
 }) {
   return <div className="flex items-center justify-between gap-x-2 px-4 pb-1 text-sm lg:px-6">
     <label className="relative flex min-w-0 max-w-[55%] items-center text-muted hover:text-fg">
@@ -43,7 +43,7 @@ export function PlaylistOrder({ tracks, editable, sort, setSort, edit }: {
     <Icon name="down" size={15} className="pointer-events-none absolute right-0" />
     </label>
     {editable && <button className="flex min-h-11 shrink-0 items-center gap-2 font-medium text-muted hover:text-fg disabled:opacity-50"
-      disabled={tracks.some((t) => !t.library_track_id)} onClick={edit}><Icon name="grip" size={18} />Изменить порядок</button>}
+      disabled={pending || tracks.some((t) => !t.library_track_id)} onClick={edit}><Icon name="grip" size={18} />Изменить порядок</button>}
   </div>;
 }
 

@@ -1835,7 +1835,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     const b = await readJson(req);
     const songs = playlistSongs.get(id) ?? [];
     if (mm[2] === 'add') songs.push(...((b.song_ids as string[]) ?? []));
-    else for (const i of [...((b.indexes as number[]) ?? [])].sort((x, y) => y - x)) songs.splice(i, 1);
+    else {
+      const removed = new Set((b.track_ids as number[]) ?? []);
+      for (let i = songs.length - 1; i >= 0; i--) {
+        const track = ndSong(songs[i]);
+        if (track && removed.has(track.id)) songs.splice(i, 1);
+      }
+    }
     playlistSongs.set(id, songs);
     const pl = playlists.find((x) => x.id === id);
     if (pl) pl.song_count = songs.length;
@@ -1852,7 +1858,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
       return send(res, 200, { ok: true }), true;
     }
     const tracks = (playlistSongs.get(id) ?? []).map(ndSong).filter((t) => !!t).map((t) => ndSongOut(t));
-    return send(res, 200, { ...pl, song_count: tracks.length, tracks }), true;
+    return send(res, 200, { ...pl, song_count: tracks.length, pending_count: 0, duration_s: tracks.reduce((n, t) => n + t.duration_s, 0), tracks }), true;
   }
 
   // assistant

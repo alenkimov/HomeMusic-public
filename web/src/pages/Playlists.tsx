@@ -4,10 +4,7 @@ import { api } from '../api/client';
 import { Icon } from '../components/Icon';
 import { ServiceIcon } from '../components/ServiceBadge';
 import { Button, IconButton, ErrorState, PageHeader, SkeletonRows } from '../components/ui';
-import { useHubEvent } from '../lib/events';
-import { useCoalesced } from '../lib/hooks';
-import { useHubQuery } from '../lib/query';
-import { qk } from '../lib/queryKeys';
+import { usePlaylistIndex } from '../lib/playlistQueries';
 import { navigate } from '../lib/router';
 import { attempt } from '../lib/ui';
 import { spotifyURL } from '../lib/spotify';
@@ -15,11 +12,7 @@ import { spotifyURL } from '../lib/spotify';
 export function PlaylistsPage() {
   const [editing, setEditing] = useState(false);
   const [importing, setImporting] = useState(false);
-  const res = useHubQuery({ queryKey: qk.library.playlists(), queryFn: (s) => api.playlists(s), keep: 'playlists' });
-  // made, changed or deleted anywhere: the Hub says so
-  const later = useCoalesced(() => res.reload(true));
-  useHubEvent('library', later);
-  useHubEvent('reconnect', () => res.reload(true));
+  const res = usePlaylistIndex();
   // a playlist of another service copied by its link: a transfer of that one playlist, opened at its preview
   const [link, setLink] = useState('');
   const [copying, setCopying] = useState(false);

@@ -113,8 +113,14 @@ export function Link({ to, replace, overlay, onClick, ...rest }: LinkProps) {
   const timer = useRef<number | undefined>(undefined);
   const cancel = () => window.clearTimeout(timer.current);
   useEffect(() => cancel, [to]);
+  const eligible = /^\/(?:(?:playlist|(?:lib\/)?(?:artist|album))\/[^/?#]+|liked|playlists)$/.test(to);
   const warm = () => {
-    if (/^\/(playlist|album|artist)\/|^\/liked$/.test(to)) void import('./prefetch').then((m) => m.warmRoute(to));
+    cancel();
+    if (eligible) void import('./prefetch').then((m) => m.warmRoute(to));
+  };
+  const schedule = () => {
+    cancel();
+    if (eligible) timer.current = window.setTimeout(warm, 120);
   };
   const handle = (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e);
@@ -125,10 +131,15 @@ export function Link({ to, replace, overlay, onClick, ...rest }: LinkProps) {
   return <a href={'#' + to} onClick={handle} {...rest}
     onPointerEnter={(e) => {
       rest.onPointerEnter?.(e);
-      if (e.pointerType === 'mouse') timer.current = window.setTimeout(warm, 120);
+      if (e.pointerType === 'mouse') schedule();
     }}
     onPointerLeave={(e) => { cancel(); rest.onPointerLeave?.(e); }}
-    onPointerDown={(e) => { rest.onPointerDown?.(e); if (e.pointerType === 'touch') warm(); }}
+    onFocus={(e) => { rest.onFocus?.(e); if (e.currentTarget.matches(':focus-visible')) schedule(); }}
+    onBlur={(e) => { cancel(); rest.onBlur?.(e); }}
+    onPointerDown={(e) => {
+      rest.onPointerDown?.(e);
+      if (e.isPrimary && e.button === 0 && !e.defaultPrevented) warm();
+    }}
   />;
 }
 

@@ -84,11 +84,17 @@ export const inPlaylists = (songId?: string | null): boolean => !!songId && ids.
 
 export function useInPlaylists(songId?: string | null): boolean {
   useEffect(() => void refreshInPlaylists(), []);
-  useSyncExternalStore(subscribe, () => version);
-  return inPlaylists(songId);
+  return useSyncExternalStore(subscribe, () => inPlaylists(songId));
 }
 
-hubEvents.on('library', () => void refreshInPlaylists(true));
+// A bulk action depends on the whole selection. Individual rows only observe their own bit.
+export function useMembershipChanges(active: boolean) {
+  useSyncExternalStore(subscribe, () => active ? version : 0);
+}
+
+hubEvents.on('library', (event) => {
+  if (event.kind === 'playlist' || event.kind === 'imported' || event.kind === 'changed') void refreshInPlaylists(true);
+});
 hubEvents.on('reconnect', () => void refreshInPlaylists(true));
 
 export function resetInPlaylists() {

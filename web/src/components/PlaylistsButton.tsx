@@ -1,3 +1,4 @@
+import { cachedPlaylists, createIndexedPlaylist, loadPlaylists, trackPlaylists } from '../lib/playlistQueries';
 import { TrackTitle } from './TrackTitle';
 import { tagKey } from '../lib/tags';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -109,7 +110,7 @@ const LIKED = { name: 'Любимое' };
 
 /** Without the Hub: the playlists as last read (the service worker keeps them), none ticked — where the track is
  * now only the Hub knows; what was changed here meanwhile is ticked over them (`withWaiting`). */
-const offlineRows = (): Promise<PlaylistOfSongOut[]> => api.playlists().then((r) => r.map((p) => ({ ...p, has: false }) as PlaylistOfSongOut));
+const offlineRows = (): Promise<PlaylistOfSongOut[]> => loadPlaylists().then((r) => r.map((p) => ({ ...p, has: false }) as PlaylistOfSongOut));
 
 /** Where one track is kept: «Любимое» first, then the user's playlists — the ones the track is in on top, then the
  * rest, the ones changed last first. It is ticked into some and out of others; nothing changes until «Готово».
@@ -123,13 +124,14 @@ export function TrackPlaylists({ track, onClose }: { track: { title: string; nd_
   const [wasLiked] = useState(() => isLiked(target));
   const [liked, setLiked] = useState(wasLiked);
   // the order of the opening: a tick does not make a row jump
-  const [rows, setRows] = useState<PlaylistOfSongOut[] | null>(null);
+  const [rows, setRows] = useState<PlaylistOfSongOut[] | null>(() =>
+    songId ? null : cachedPlaylists()?.map((p) => ({ ...p, has: false })) ?? null);
   const [want, setWant] = useState<Record<string, boolean>>({});
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
-    (songId ? api.playlistsOfTrack(songId).catch(() => offlineRows()) : api.playlists().then((r) => r.map((p) => ({ ...p, has: false }))))
+    (songId ? trackPlaylists(songId).catch(offlineRows) : offlineRows())
       .then((r) => alive && setRows(songId ? withWaiting([songId], r, (p, has) => ({ ...p, has })) : r))
       .catch(() => {
         if (alive) {
@@ -155,7 +157,7 @@ export function TrackPlaylists({ track, onClose }: { track: { title: string; nd_
 
   const create = async (name: string) => {
     setBusy(true);
-    const p = await attempt(() => api.createPlaylist(name));
+    const p = await attempt(() => createIndexedPlaylist(name));
     setBusy(false);
     if (!p) return false;
     setRows((list) => [...(list ?? []), { ...p, has: false }]);
@@ -242,17 +244,15 @@ export function BulkPlaylists({ tracks, onClose, onDone }: { tracks: PickedTrack
   const targets = useMemo<LikeTarget[]>(() => tracks.map((t) => ({ targetType: 'track' as const, trackId: t.key ? Number(t.key) : null, songId: t.nd_song_id, ref: t.ref, data: t.data })), [tracks]);
   const songIds = useMemo(() => tracks.map((t) => t.key).filter((x): x is string => !!x), [tracks]);
   const [likedCount] = useState(() => targets.filter(isLiked).length);
-  const [rows, setRows] = useState<PlaylistOfSongsOut[] | null>(null);
+  const [rows, setRows] = useState<PlaylistOfSongsOut[] | null>(() =>
+    songIds.length ? null : cachedPlaylists()?.map((p) => ({ ...p, count: 0 })) ?? null);
   const [want, setWant] = useState<Record<string, Mark>>({});
   const [likedWant, setLikedWant] = useState<Mark | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
-    (songIds.length ? api.playlistsOfTracks(songIds).catch(() => offlineRows().then((r) => r.map((p) => {
-      const next = { ...p, count: 0 };
-      delete (next as { has?: boolean }).has;
-      return next;
-    }))) : api.playlists().then((r) => r.map((p) => ({ ...p, count: 0 }))))
+    const index = () => loadPlaylists().then((r) => r.map((p) => ({ ...p, count: 0 })));
+    (songIds.length ? api.playlistsOfTracks(songIds).catch(index) : index())
       .then((r) => alive && setRows(withWaiting(songIds, r, (p, has) => ({ ...p, count: has ? n : 0 }))))
       .catch(() => {
         if (alive) {
@@ -279,7 +279,7 @@ export function BulkPlaylists({ tracks, onClose, onDone }: { tracks: PickedTrack
 
   const create = async (name: string) => {
     setBusy(true);
-    const p = await attempt(() => api.createPlaylist(name));
+    const p = await attempt(() => createIndexedPlaylist(name));
     setBusy(false);
     if (!p) return false;
     setRows((list) => [...(list ?? []), { ...p, count: 0 }]);
@@ -348,14 +348,14 @@ export function BulkPlaylists({ tracks, onClose, onDone }: { tracks: PickedTrack
  * row, ticked or not — its tick comes back as the second argument. `single`: one playlist only — a tick takes the
  * place of the one before. `note`: a line above the list. */
 export function PlaylistsPick({ title, picked, onClose, onDone, single, note, liked }: { title: string; picked: { id: string; name: string }[]; onClose: () => void; onDone: (list: { id: string; name: string }[], liked: boolean) => void; single?: boolean; note?: string; liked?: boolean }) {
-  const [rows, setRows] = useState<PlaylistOut[] | null>(null);
+  const [rows, setRows] = useState<PlaylistOut[] | null>(() => cachedPlaylists() ?? null);
   const [want, setWant] = useState<Record<string, boolean>>(() => Object.fromEntries(picked.map((p) => [p.id, true])));
   const [like, setLike] = useState(!!liked);
   const [busy, setBusy] = useState(false);
   const tick = (id: string, on: boolean) => setWant((w) => (single ? { [id]: on } : { ...w, [id]: on }));
   useEffect(() => {
     let alive = true;
-    api.playlists()
+    loadPlaylists()
       .then((r) => alive && setRows(r))
       .catch(() => {
         if (alive) {
@@ -370,7 +370,7 @@ export function PlaylistsPick({ title, picked, onClose, onDone, single, note, li
   }, []);
   const create = async (name: string) => {
     setBusy(true);
-    const p = await attempt(() => api.createPlaylist(name));
+    const p = await attempt(() => createIndexedPlaylist(name));
     setBusy(false);
     if (!p) return false;
     setRows((list) => [...(list ?? []), p]);
@@ -418,13 +418,14 @@ export function PlaylistsSubmenu({ track, onClose }: { track: { title: string; n
   const songId = tagKey(track);
   const target: LikeTarget = { targetType: 'track', trackId: songId ? Number(songId) : null, songId: track.nd_song_id, ref: track.ref, data: track.data };
   const liked = useLiked(target);
-  const [rows, setRows] = useState<PlaylistOfSongOut[] | null>(null);
+  const [rows, setRows] = useState<PlaylistOfSongOut[] | null>(() =>
+    songId ? null : cachedPlaylists()?.map((p) => ({ ...p, has: false })) ?? null);
   const [q, setQ] = useState('');
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
   useEffect(() => {
     let alive = true;
-    (songId ? api.playlistsOfTrack(songId).catch(() => offlineRows()) : api.playlists().then((r) => r.map((p) => ({ ...p, has: false }))))
+    (songId ? trackPlaylists(songId).catch(offlineRows) : offlineRows())
       .then((r) => alive && setRows(songId ? withWaiting([songId], r, (p, has) => ({ ...p, has })) : r))
       .catch(() => alive && setRows([]));
     return () => {
@@ -445,7 +446,7 @@ export function PlaylistsSubmenu({ track, onClose }: { track: { title: string; n
   const create = async () => {
     const n = name.trim();
     if (!n) return;
-    const p = await attempt(() => api.createPlaylist(n));
+    const p = await attempt(() => createIndexedPlaylist(n));
     if (p) await put(p, true);
   };
 

@@ -1,3 +1,4 @@
+import { usePlaylistIndex } from '../lib/playlistQueries';
 import { NoticeLine } from '../components/Notices';
 import { useDesktop } from '../lib/desktop';
 import { openTagsSheet, tagKey, tagLabel, useTrackTags, type Tag } from '../lib/tags';
@@ -540,12 +541,14 @@ function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | n
     queryFn: (signal) => api.artistNamed(a.name, signal),
     enabled: !known && !!a.name.trim(),
     keep: `credit:${a.name}`,
+    staleTime: 5 * 60_000,
   });
   const who = known ?? named.data?.ref ?? undefined;
   const photo = useHubQuery({
     queryKey: qk.catalog.artistPhoto(who ?? ''),
     queryFn: (signal) => api.catalogArtistPhoto(who!, signal),
     enabled: !!who,
+    staleTime: 5 * 60_000,
   });
   // a catalog's record is followed by its ♥; the Hub's own number is no such record
   const followed = a.ref ?? (who && !/^\d+$/.test(who) ? who : undefined);
@@ -572,18 +575,9 @@ function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | n
 /** The head of the player: what is playing — «Играет из плейлиста · JAPAN», a link to that list. */
 function PlayingFrom({ context, page }: { context: string; page: string }) {
   const id = context === 'playlist' ? /^\/playlist\/([^/]+)$/.exec(page)?.[1] : undefined;
-  const [loaded, setLoaded] = useState<{ id: string; name: string | null } | null>(null);
-  useEffect(() => {
-    if (!id) return;
-    let alive = true;
-    api.playlists()
-      .then((all) => alive && setLoaded({ id, name: all.find((p) => p.id === decodeURIComponent(id))?.name ?? null }))
-      .catch((e) => console.debug('playlist title lookup failed', e));
-    return () => {
-      alive = false;
-    };
-  }, [id]);
-  const name = id && loaded?.id === id ? loaded.name : null;
+  const { data } = usePlaylistIndex(!!id);
+  const playlistId = id && decodeURIComponent(id);
+  const name = playlistId ? data?.find((p) => p.id === playlistId)?.name : undefined;
   const title = context === 'playlist' ? name : context === 'liked' ? 'Любимое' : null;
   const to = context === 'liked' ? '/liked' : page;
   if (!title)

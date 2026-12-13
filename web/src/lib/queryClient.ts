@@ -121,9 +121,9 @@ const coalesced = new Map<string, CoalescedBucket>();
 
 function flushVisibleBuckets() {
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-  for (const bucket of coalesced.values()) {
+  for (const [name, bucket] of coalesced) {
     if (bucket.owed && bucket.timer === undefined) {
-      bucket.owed = false;
+      coalesced.delete(name);
       void queryClient.invalidateQueries({ queryKey: bucket.queryKey });
     }
   }
@@ -154,6 +154,7 @@ export function coalesceInvalidate(name: string, queryKey: QueryKey, ms = QUIET_
       current.owed = true;
       return;
     }
+    coalesced.delete(name);
     void queryClient.invalidateQueries({ queryKey: current.queryKey });
   }, ms);
 }
