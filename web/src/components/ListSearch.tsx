@@ -3,7 +3,7 @@ import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
 import { isCommittedEnter } from '../lib/keys';
-import { buildTrackIndex, normalizeSearchText, searchTrackIndex } from '../lib/trackSearch';
+import { getTrackIndex, normalizeSearchText, searchTrackIndex } from '../lib/trackSearch';
 import { Icon } from './Icon';
 
 /** Provided by `ListBar`'s mobile bottom `SearchDock` so the input renders as a pill beside the separate close button. */
@@ -161,9 +161,10 @@ export function useSearchField(placeholder: string): { q: string; open: boolean;
  * results never jump. */
 export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Название, исполнитель или строчка'): ListSearch {
   const f = useSearchField(placeholder);
-  const indexed = useMemo(() => buildTrackIndex(tracks), [tracks]);
-  const [inLyrics, setInLyrics] = useState<Map<string, string>>(new Map());
   const raw = f.q.trim();
+  // Build/fetch the search index lazily only when the user actually opens list search.
+  const indexed = useMemo(() => (f.open || raw ? getTrackIndex(tracks) : null), [f.open, raw, tracks]);
+  const [inLyrics, setInLyrics] = useState<Map<string, string>>(new Map());
   const needle = normalizeSearchText(raw);
   const searchable = needle.length >= 2 || Array.from(needle).some((ch) => ch.charCodeAt(0) >= 0x2e80);
   const [lyricsNeedle, setLyricsNeedle] = useState(needle);
@@ -198,7 +199,7 @@ export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Наз
   }, [needle, searchable]);
 
   const found = useMemo<Found[] | null>(() => {
-    if (!raw) return null;
+    if (!raw || !indexed) return null;
     const primary = searchTrackIndex(indexed, raw);
     const seen = new Set<number>();
     const out: Found[] = [];

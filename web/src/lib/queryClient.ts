@@ -20,6 +20,7 @@ for (const key of [qk.library.playlists(), qk.library.selections(), qk.library.l
   queryClient.setQueryDefaults(key, { staleTime: 300_000 });
 }
 queryClient.setQueryDefaults(qk.library.recent(), { staleTime: 120_000 });
+queryClient.setQueryDefaults(qk.search.history(), { staleTime: 60_000 });
 queryClient.setQueryDefaults(['source'], { staleTime: 1_800_000 });
 
 // --- cold-start IndexedDB snapshots (`lastStore.ts`) -----------------------------------------------------------------

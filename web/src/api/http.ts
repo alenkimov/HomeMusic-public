@@ -23,6 +23,7 @@ export const UNAUTHORIZED_EVENT = 'hm:unauthorized';
 
 let apiAccount: number | null = null;
 let apiSession = new AbortController();
+let searchCacheEpoch = 0;
 
 /** The lifetime of work started by the current account, including multi-request actions. */
 export const apiSessionSignal = (): AbortSignal => apiSession.signal;
@@ -30,10 +31,14 @@ export const apiSessionSignal = (): AbortSignal => apiSession.signal;
 /** The account the requests are made for (null: signed out). */
 export const currentApiAccount = (): number | null => apiAccount;
 
+/** Monotonic revision bumped whenever search/provider settings or account change. */
+export const currentSearchCacheEpoch = (): number => searchCacheEpoch;
+
 export function setApiAccount(account: number | null) {
   if (account === apiAccount) return;
   const prev = apiAccount;
   apiAccount = account;
+  searchCacheEpoch += 1;
   setQueryAccount(account);
   const old = apiSession;
   apiSession = new AbortController();
@@ -138,24 +143,28 @@ export async function request<T>(method: string, path: string, opts: RequestOpts
 
 // Short-lived cache for GET pages backed by TanStack Query (`docs/adr/0004-web-query-cache.md`).
 const CACHE_TTL = 3 * 60 * 1000;
+const DEGRADED_SEARCH_TTL = 15 * 1000;
 
-export async function cachedGet<T>(path: string, signal?: AbortSignal, fresh = false): Promise<T> {
+export async function cachedGet<T>(path: string, signal?: AbortSignal, fresh = false, cachePath = path): Promise<T> {
   const session = requestSignal(signal);
   session.throwIfAborted();
-  const hit = fresh ? undefined : peekCache<T>(path);
+  const hit = fresh ? undefined : peekCache<T>(cachePath);
   if (hit !== undefined) return hit;
   const data = await request<T>('GET', path, { signal });
   session.throwIfAborted();
-  queryClient.setQueryData(qk.http(path), data);
+  queryClient.setQueryData(qk.http(cachePath), data);
   return data;
 }
 
 export function peekCache<T>(path: string): T | undefined {
   const state = queryClient.getQueryState<T>(qk.http(path));
-  return state?.data !== undefined && Date.now() - state.dataUpdatedAt < CACHE_TTL ? state.data : undefined;
+  return state?.data !== undefined && !state.isInvalidated && Date.now() - state.dataUpdatedAt < CACHE_TTL ? state.data : undefined;
 }
 
 export function invalidateCache(prefix = '') {
+  if (!prefix || prefix === '/api/' || prefix.startsWith('/api/search')) {
+    searchCacheEpoch += 1;
+  }
   invalidateHttpPrefix(prefix);
 }
 
@@ -198,6 +207,7 @@ export async function progressRequest<T>(path: string, signal: AbortSignal, opts
       buffer += decoder.decode(value, { stream: true });
       let next: number;
       while ((next = buffer.indexOf('\n')) >= 0) {
+        signal.throwIfAborted();
         const line = buffer.slice(0, next);
         buffer = buffer.slice(next + 1);
         if (!line.trim()) continue;
@@ -239,28 +249,139 @@ export async function catalogPage<T>(path: string, title: string, signal?: Abort
   return data;
 }
 
-export const searchStreamPath = (q: string, scope: SearchScope) => withQuery('/api/search/stream', { q, scope });
+export const canonicalSearchQuery = (q: string) => q.trim().replace(/\s+/g, ' ').toLowerCase();
 
-export async function searchLive(q: string, scope: SearchScope, update: (snapshot: SearchSnapshot) => void, signal: AbortSignal) {
+export const searchStreamPath = (q: string, scope: SearchScope) => withQuery('/api/search/stream', { q: q.trim(), scope });
+
+/** Cache key scoped to the signed-in account and provider/search settings revision so results never mix. */
+export const searchCacheKey = (q: string, scope: SearchScope) =>
+  withQuery('/api/search/stream', {
+    q: canonicalSearchQuery(q),
+    scope,
+    _a: apiAccount ?? 'anon',
+    _v: searchCacheEpoch,
+  });
+
+export const searchTracksCacheKey = (q: string, offset: number) =>
+  withQuery('/api/search/tracks', {
+    q: canonicalSearchQuery(q),
+    offset,
+    _a: apiAccount ?? 'anon',
+    _v: searchCacheEpoch,
+  });
+
+interface InFlightSearch {
+  controller: AbortController;
+  snapshot: SearchSnapshot;
+  subscribers: Set<(snapshot: SearchSnapshot) => void>;
+  done: Promise<void>;
+}
+
+const inflightSearches = new Map<string, InFlightSearch>();
+
+function isDegradedSearch(snapshot: SearchSnapshot): boolean {
+  if (snapshot.sources.some((s) => s.state === 'error')) return true;
+  if (snapshot.data && 'errors' in snapshot.data && snapshot.data.errors.length > 0) return true;
+  return false;
+}
+
+export async function searchLive(
+  q: string,
+  scope: SearchScope,
+  update: (snapshot: SearchSnapshot) => void,
+  signal: AbortSignal,
+  opts?: { fresh?: boolean },
+) {
   const session = requestSignal(signal);
   session.throwIfAborted();
-  const path = searchStreamPath(q, scope);
-  const hit = peekCache<SearchSnapshot>(path);
-  if (hit) {
-    update(hit);
-    return;
+  const trimmed = q.trim();
+  const path = searchStreamPath(trimmed, scope);
+  const cacheKey = searchCacheKey(trimmed, scope);
+  const fresh = opts?.fresh ?? false;
+
+  if (!fresh) {
+    const hit = peekCache<SearchSnapshot>(cacheKey);
+    if (hit) {
+      update(hit);
+      return;
+    }
   }
-  let snapshot: SearchSnapshot = { sources: [] };
-  const data = await progressRequest<LiveSearchResult>(path, session, {
-    onSources: (sources) => update(snapshot = { ...snapshot, sources }),
-    onPartial: (data) => update(snapshot = { ...snapshot, data }),
-    unavailable: 'Поиск недоступен',
-    interrupted: 'Поиск прервался',
-  });
-  session.throwIfAborted();
-  snapshot = { ...snapshot, data };
-  queryClient.setQueryData(qk.http(path), snapshot);
-  update(snapshot);
+
+  let entry = !fresh ? inflightSearches.get(cacheKey) : undefined;
+  if (!entry) {
+    const controller = new AbortController();
+    const accountAtStart = apiAccount;
+    const epochAtStart = searchCacheEpoch;
+    const streamSignal = requestSignal(controller.signal);
+    const created: InFlightSearch = {
+      controller,
+      snapshot: { sources: [] },
+      subscribers: new Set(),
+      done: Promise.resolve(),
+    };
+    const broadcast = (next: SearchSnapshot) => {
+      created.snapshot = next;
+      for (const fn of created.subscribers) fn(next);
+    };
+    created.done = progressRequest<LiveSearchResult>(path, streamSignal, {
+      onSources: (sources) => broadcast({ ...created.snapshot, sources }),
+      onPartial: (data) => broadcast({ ...created.snapshot, data }),
+      unavailable: 'Поиск недоступен',
+      interrupted: 'Поиск прервался',
+    })
+      .then((data) => {
+        streamSignal.throwIfAborted();
+        const finalSnapshot: SearchSnapshot = { ...created.snapshot, data };
+        // Only write to cache if account and provider settings did not change while streaming.
+        if (accountAtStart === apiAccount && epochAtStart === searchCacheEpoch) {
+          const updatedAt = isDegradedSearch(finalSnapshot)
+            ? Date.now() - (CACHE_TTL - DEGRADED_SEARCH_TTL)
+            : Date.now();
+          queryClient.setQueryData(qk.http(cacheKey), finalSnapshot, { updatedAt });
+        }
+        broadcast(finalSnapshot);
+      })
+      .finally(() => {
+        if (inflightSearches.get(cacheKey) === created) inflightSearches.delete(cacheKey);
+      });
+
+    if (!fresh) inflightSearches.set(cacheKey, created);
+    entry = created;
+  }
+
+  const current = entry;
+  const deliver = (snapshot: SearchSnapshot) => {
+    if (!session.aborted) update(snapshot);
+  };
+  current.subscribers.add(deliver);
+  if (current.snapshot.sources.length || current.snapshot.data) {
+    deliver(current.snapshot);
+  }
+
+  const onAbort = () => {
+    current.subscribers.delete(deliver);
+    if (current.subscribers.size === 0) {
+      current.controller.abort();
+      if (inflightSearches.get(cacheKey) === current) inflightSearches.delete(cacheKey);
+    }
+  };
+  session.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    await Promise.race([
+      current.done,
+      new Promise<never>((_, reject) => {
+        if (session.aborted) {
+          reject(session.reason ?? new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        session.addEventListener('abort', () => reject(session.reason ?? new DOMException('Aborted', 'AbortError')), { once: true });
+      }),
+    ]);
+  } finally {
+    session.removeEventListener('abort', onAbort);
+    current.subscribers.delete(deliver);
+  }
 }
 
 /** multipart POST via XMLHttpRequest to get upload progress (0..1). */

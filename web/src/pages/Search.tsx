@@ -2,8 +2,8 @@ import { queryClient } from '../lib/queryClient';
 import { MusicShelf } from '../components/MusicShelf';
 import { VirtualRows } from '../components/VirtualRows';
 import { TrackTitle } from '../components/TrackTitle';
-import { useCallback, useContext, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, errorMessage, isAbort, peekCache, withQuery } from '../api/client';
+import { useCallback, useContext, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { api, errorMessage, isAbort, peekCache, searchTracksCacheKey, withQuery } from '../api/client';
 import type { NdLikedOut, Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchRecentIn, SearchTrackOut, SearchTracksOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
@@ -15,7 +15,6 @@ import { Icon } from '../components/Icon';
 import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useHubEvent } from '../lib/events';
-import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { isCommittedEnter } from '../lib/keys';
@@ -23,6 +22,7 @@ import { extendQueue, markQueued, useListen } from '../lib/listen';
 import { PlaylistRow } from '../components/Playlist';
 import { RouteBackground, albumPath, artistPath, enc, navigate } from '../lib/router';
 import { useLiveSearch } from '../lib/search';
+import { getTrackIndex, searchTrackIndex } from '../lib/trackSearch';
 import { spotifyURL } from '../lib/spotify';
 import { FOCUS_SEARCH } from '../components/TabBar';
 import { onHubBack } from '../lib/reach';
@@ -31,13 +31,32 @@ type SearchTab = 'catalog' | 'files' | 'reuploads';
 
 export const searchTab = (v: string | null): SearchTab => (v === 'files' || v === 'reuploads' ? v : 'catalog');
 
+/** Debounces incremental typing while letting clear, Enter, recent picks and URL nav settle on the same frame. */
+function useSettledQuery(query: string, immediateSeq: number, ms = 160): string {
+  const [settled, setSettled] = useState(query);
+  const lastSeq = useRef(immediateSeq);
+  if (!query && settled !== '') {
+    setSettled('');
+  } else if (immediateSeq !== lastSeq.current) {
+    lastSeq.current = immediateSeq;
+    if (settled !== query) setSettled(query);
+  }
+  useEffect(() => {
+    if (query === settled) return;
+    const t = window.setTimeout(() => setSettled(query), ms);
+    return () => window.clearTimeout(t);
+  }, [query, settled, ms]);
+  return settled;
+}
+
 export function SearchPage({ initialQuery, initialTab }: { initialQuery: string; initialTab: SearchTab }) {
   const background = useContext(RouteBackground);
   const [q, setQ] = useState(initialQuery);
   const [tab, setTab] = useState<SearchTab>(initialTab);
-  // Only delay the network. A cached hit, clear or pasted link changes the view on this keystroke.
+  const [immediateSeq, setImmediateSeq] = useState(0);
+  // Only delay the network while typing. A cached hit, clear, Enter, recent pick or pasted link acts immediately.
   const query = q.trim();
-  const dq = useDebounced(query, 140);
+  const dq = useSettledQuery(query, immediateSeq, 160);
   const publicLink = spotifyURL(query);
   const inFiles = tab === 'files' || tab === 'reuploads';
   const scope = tab === 'files' ? 'sources' : tab === 'reuploads' ? 'reuploads' : 'catalog';
@@ -47,6 +66,10 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
   const results = useMemo(() => ({ data, loading, error, reload }), [data, loading, error, reload]);
   const showFiles = useCallback(() => setTab('files'), []);
   const toggleReuploads = useCallback((on: boolean) => setTab(on ? 'reuploads' : 'files'), []);
+  const pickRecent = useCallback((next: string) => {
+    setQ(next);
+    setImmediateSeq((n) => n + 1);
+  }, []);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Keep the query in the URL so "back" from an artist/album restores the results.
@@ -56,11 +79,14 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
     if (window.location.hash !== '#' + target) navigate(target, { replace: true });
   }, [background, query, dq, tab]);
 
-  // External navigation to /search?q=… (links, tab bar) replaces the query.
+  // External navigation to /search?q=… (links, tab bar) replaces the query immediately.
   const [prevInitialQuery, setPrevInitialQuery] = useState(initialQuery);
   if (prevInitialQuery !== initialQuery) {
     setPrevInitialQuery(initialQuery);
-    if (q.trim() !== initialQuery) setQ(initialQuery);
+    if (q.trim() !== initialQuery) {
+      setQ(initialQuery);
+      setImmediateSeq((n) => n + 1);
+    }
   }
   const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
   if (prevInitialTab !== initialTab) {
@@ -106,7 +132,8 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
                 (e.target as HTMLInputElement).blur();
                 const link = spotifyURL(q);
                 if (link) { navigate(`/open?url=${enc(link)}`); return; }
-                // Enter is asking for it: the query is kept. What is merely typed is not («still lovi» on the way to a song)
+                // Enter is asking for it: flush debounce immediately and remember the query.
+                setImmediateSeq((n) => n + 1);
                 if (q.trim().length >= 2) remember({ kind: 'query', title: q.trim() });
               }}
             />
@@ -137,7 +164,14 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
                 { value: 'files', label: 'Файлы' },
               ]}
             />
-            {search.sources.length > 0 && <SourceStatuses key={search.key} sources={search.sources} label="Статусы источников поиска" />}
+            {search.sources.length > 0 ? (
+              <SourceStatuses sources={search.sources} label="Статусы источников поиска" />
+            ) : search.loading ? (
+              <div className="flex h-11 shrink-0 items-center gap-1.5 px-1 text-xs text-muted" role="status" aria-label="Поиск в источниках">
+                <span className="hm-spin h-3 w-3 rounded-full border-[1.5px] border-info border-r-transparent motion-reduce:animate-none" />
+                <span className="hidden sm:inline">Источники…</span>
+              </div>
+            ) : null}
           </div>
         )}
       </PageBar>
@@ -145,7 +179,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
       {publicLink ? (
         <div className="p-4"><Button icon="link" onClick={() => navigate(`/open?url=${enc(publicLink)}`)}>Открыть ссылку Spotify</Button></div>
       ) : !q.trim() ? (
-        <RecentSearches onPick={setQ} />
+        <RecentSearches onPick={pickRecent} />
       ) : !inFiles && search.loading && !search.data ? (
         <LocalMatches query={query} />
       ) : !inFiles ? (
@@ -181,12 +215,10 @@ function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
     const wake = () => { if (document.visibilityState === 'visible') reload(true); };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('hm:resume', wake);
-    window.addEventListener('focus', wake);
     const offBack = onHubBack(wake);
     return () => {
       document.removeEventListener('visibilitychange', wake);
       window.removeEventListener('hm:resume', wake);
-      window.removeEventListener('focus', wake);
       offBack();
     };
   }, [reload]);
@@ -198,7 +230,6 @@ function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
     res.setData({ items: [] });
     try {
       await api.clearSearchHistory();
-      res.reload(true);
     } catch (e) {
       if (previous) res.setData(previous);
       setClearError(`Не удалось очистить историю. ${errorMessage(e)}`);
@@ -286,7 +317,7 @@ interface MoreTracks {
 function restoreMore(q: string, first: SearchOut | undefined): MoreTracks {
   const pages: SearchTrackOut[][] = [];
   let next = first?.tracks_next ?? null;
-  for (let p: SearchTracksOut | undefined; next !== null && (p = peekCache(withQuery('/api/search/tracks', { q, offset: next }))); ) {
+  for (let p: SearchTracksOut | undefined; next !== null && (p = peekCache(searchTracksCacheKey(q, next))); ) {
     pages.push(p.tracks);
     next = p.next_offset ?? null;
   }
@@ -554,17 +585,20 @@ function FileAction({ c, st, onDownload }: { c: Candidate; st?: 'busy'; onDownlo
     className={status ? '!text-accent disabled:!opacity-100' : 'text-muted'} />;
 }
 
+const subscribeLikedCache = (listener: () => void) =>
+  queryClient.getQueryCache().subscribe((event) => {
+    const key = event.query.queryKey;
+    if (key[0] === 'library' && key[1] === 'liked' && key[2] === 'all') listener();
+  });
+
+const getLikedSongsSnapshot = () => queryClient.getQueryData<NdLikedOut>(qk.library.liked())?.songs;
+
 const LocalMatches = memo(function LocalMatches({ query }: { query: string }) {
-  const songs = queryClient.getQueryData<NdLikedOut>(qk.library.liked())?.songs;
+  const songs = useSyncExternalStore(subscribeLikedCache, getLikedSongsSnapshot, getLikedSongsSnapshot);
   const matches = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/);
-    const rows = [];
-    for (const t of songs ?? []) {
-      const label = (t.title + ' ' + t.artist + ' ' + (t.album_title ?? '')).toLowerCase();
-      if (words.every((word) => label.includes(word))) rows.push(t);
-      if (rows.length === 8) break;
-    }
-    return rows;
+    if (!songs?.length || !query) return [];
+    const hits = searchTrackIndex(getTrackIndex(songs), query);
+    return hits.slice(0, 8).map((h) => songs[h.index]);
   }, [query, songs]);
   return matches.length ? <section>
     <SectionTitle>Из любимого</SectionTitle>

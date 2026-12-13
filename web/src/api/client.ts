@@ -165,6 +165,7 @@ import {
   request,
   requestSignal,
   searchLive,
+  searchTracksCacheKey,
   uploadWithProgress,
   withQuery,
 } from './http';
@@ -179,6 +180,8 @@ export {
   isAbort,
   peekCache,
   request,
+  searchCacheKey,
+  searchTracksCacheKey,
   setApiAccount,
   withQuery,
 } from './http';
@@ -229,7 +232,7 @@ export const api = {
   /** the search of «Библиотека»: the artists the listener follows and the tracks of their playlists and «Любимое» */
   searchMine: (q: string, signal?: AbortSignal) => request<Answer<'/api/search/mine', 'get'>>('GET', withQuery('/api/search/mine', { q }), { signal }),
   searchTracks: (q: string, offset: number, signal?: AbortSignal) =>
-    cachedGet<SearchTracksOut>(withQuery('/api/search/tracks', { q, offset }), signal),
+    cachedGet<SearchTracksOut>(withQuery('/api/search/tracks', { q: q.trim(), offset }), signal, false, searchTracksCacheKey(q, offset)),
   /** `group`: only the regular sources, or only re-uploads by small channels (slower). */
   searchProviders: (q: string, signal?: AbortSignal, group?: 'sources' | 'reuploads') =>
     cachedGet<ProviderSearchOut>(withQuery('/api/search/providers', { q, group }), signal),
@@ -369,12 +372,31 @@ export const api = {
   serviceChecks: (signal?: AbortSignal) => request<ServiceChecksOut>('GET', '/api/admin/checks', { signal }),
   runServiceChecks: () => request<ServiceChecksOut>('POST', '/api/admin/checks/run'),
   proxies: (signal?: AbortSignal) => request<ProxiesOut>('GET', '/api/admin/proxies', { signal }),
-  addProxy: (url: string, name: string | null) => request<ProxyOut>('POST', '/api/admin/proxies', { json: { url, name } }),
-  changeProxy: (id: number, url: string, name: string | null) => request<ProxyOut>('PATCH', `/api/admin/proxies/${id}`, { json: { url, name } }),
-  dropProxy: (id: number) => request<void>('DELETE', `/api/admin/proxies/${id}`),
+  addProxy: async (url: string, name: string | null) => {
+    const res = await request<ProxyOut>('POST', '/api/admin/proxies', { json: { url, name } });
+    invalidateCache('/api/search');
+    return res;
+  },
+  changeProxy: async (id: number, url: string, name: string | null) => {
+    const res = await request<ProxyOut>('PATCH', `/api/admin/proxies/${id}`, { json: { url, name } });
+    invalidateCache('/api/search');
+    return res;
+  },
+  dropProxy: async (id: number) => {
+    await request<void>('DELETE', `/api/admin/proxies/${id}`);
+    invalidateCache('/api/search');
+  },
   checkProxy: (id: number) => request<ProxyOut>('POST', `/api/admin/proxies/${id}/check`),
-  serviceProxy: (service: string, proxyId: number | null) => request<void>('PUT', `/api/admin/proxies/services/${enc(service)}`, { json: { proxy_id: proxyId } }),
-  accountProxy: (connectionId: number, proxyId: number | null) => request<void>('PUT', `/api/admin/proxies/accounts/${connectionId}`, { json: { proxy_id: proxyId } }),
+  serviceProxy: async (service: string, proxyId: number | null) => {
+    await request<void>('PUT', `/api/admin/proxies/services/${enc(service)}`, { json: { proxy_id: proxyId } });
+    invalidateCache('/api/search');
+    invalidateCache('/api/catalog');
+  },
+  accountProxy: async (connectionId: number, proxyId: number | null) => {
+    await request<void>('PUT', `/api/admin/proxies/accounts/${connectionId}`, { json: { proxy_id: proxyId } });
+    invalidateCache('/api/search');
+    invalidateCache('/api/catalog');
+  },
   outboundSummary: (hours: number, signal?: AbortSignal) => request<OutboundSummaryOut>('GET', withQuery('/api/admin/outbound/summary', { hours }), { signal }),
   outboundRequests: (f: OutboundFilter, signal?: AbortSignal) => request<Answer<'/api/admin/outbound/requests', 'get'>>('GET', withQuery('/api/admin/outbound/requests', { ...f, limit: 100 }), { signal }),
   backupConnect: () => request<Answer<'/api/backup/connect', 'post'>>('POST', '/api/backup/connect'),
@@ -709,12 +731,41 @@ export const api = {
   integrations: (signal?: AbortSignal) => request<IntegrationsOut>('GET', '/api/integrations', { signal }),
   integrationConnect: (provider: 'spotify' | 'yandex', shared: boolean) => request<IntegrationGrant>('POST', `/api/integrations/${provider}/connect`, { json: { shared } }),
   /** The sign-in to Spotify finished on a phone: the address the browser was sent to after it (127.0.0.1…), pasted. */
-  spotifyFinish: (url: string) => request<Answer<'/api/integrations/spotify/finish', 'post'>>('POST', '/api/integrations/spotify/finish', { json: { url } }),
-  integrationPoll: (ticket: string, signal?: AbortSignal) => request<Answer<'/api/integrations/auth/poll', 'post'>>('POST', '/api/integrations/auth/poll', { json: { ticket }, signal }),
-  integrationAccess: (id: number, shared: boolean) => request<IntegrationConnection>('PATCH', `/api/integrations/${id}`, { json: { shared } }),
-  integrationDisconnect: (id: number) => request<Answer<'/api/integrations/{connection_id}', 'delete'>>('DELETE', `/api/integrations/${id}`),
+  spotifyFinish: async (url: string) => {
+    const res = await request<Answer<'/api/integrations/spotify/finish', 'post'>>('POST', '/api/integrations/spotify/finish', { json: { url } });
+    if (res.stage === 'connected') {
+      invalidateCache('/api/search');
+      invalidateCache('/api/catalog');
+    }
+    return res;
+  },
+  integrationPoll: async (ticket: string, signal?: AbortSignal) => {
+    const res = await request<Answer<'/api/integrations/auth/poll', 'post'>>('POST', '/api/integrations/auth/poll', { json: { ticket }, signal });
+    if (res.stage === 'connected') {
+      invalidateCache('/api/search');
+      invalidateCache('/api/catalog');
+    }
+    return res;
+  },
+  integrationAccess: async (id: number, shared: boolean) => {
+    const res = await request<IntegrationConnection>('PATCH', `/api/integrations/${id}`, { json: { shared } });
+    invalidateCache('/api/search');
+    invalidateCache('/api/catalog');
+    return res;
+  },
+  integrationDisconnect: async (id: number) => {
+    const res = await request<Answer<'/api/integrations/{connection_id}', 'delete'>>('DELETE', `/api/integrations/${id}`);
+    invalidateCache('/api/search');
+    invalidateCache('/api/catalog');
+    return res;
+  },
   integrationCheck: (id: number, playlist: string) => request<Answer<'/api/integrations/{connection_id}/check', 'post'>>('POST', `/api/integrations/${id}/check`, { json: { playlist } }),
-  lastfmConnect: (key: string) => request<IntegrationConnection>('POST', '/api/integrations/lastfm', { json: { key } }),
+  lastfmConnect: async (key: string) => {
+    const res = await request<IntegrationConnection>('POST', '/api/integrations/lastfm', { json: { key } });
+    invalidateCache('/api/search');
+    invalidateCache('/api/catalog');
+    return res;
+  },
   // «Открытия недели»
   discoveriesBuild: () => request<OkOut>('POST', '/api/discoveries/build'),
   // «Релизы» (lib/releases.ts)
