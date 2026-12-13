@@ -1,3 +1,4 @@
+import { edgeSpeed } from '../lib/playlistOrder';
 import { mediaMenuProps } from '../lib/mediaMenu';
 import type { TrackOut } from '../api/types';
 import { playAll } from './catalog';
@@ -108,8 +109,22 @@ export function LibraryList({ kind, lists, editing, compact, pinnedOnly }: {
     .sort((a, b) => (rank.get(a.path) ?? Infinity) - (rank.get(b.path) ?? Infinity));
   const [drag, setDrag] = useState<{ path: string; to: number; dy: number }>();
   const root = useRef<HTMLDivElement>(null);
+  const gesture = useRef<{ pointer: number; path: string; y: number; frame: number; to: number; update: () => void } | null>(null);
+  const endDrag = () => {
+    if (gesture.current) cancelAnimationFrame(gesture.current.frame);
+    gesture.current = null;
+    setDrag(undefined);
+  };
+  const signature = JSON.stringify(pins);
+  useEffect(() => {
+    setDrag(undefined);
+    return () => {
+      if (gesture.current) cancelAnimationFrame(gesture.current.frame);
+      gesture.current = null;
+    };
+  }, [editing, signature]);
   const move = (from: number, to: number) => {
-    if (from === to || to < 0 || to >= pins.length) return;
+    if (from < 0 || from === to || to < 0 || to >= pins.length) return;
     const paths = [...pins];
     paths.splice(to, 0, ...paths.splice(from, 1));
     reorder({ kind, previous: pins, paths });
@@ -127,8 +142,7 @@ export function LibraryList({ kind, lists, editing, compact, pinnedOnly }: {
         i > from && i <= drag.to ? -height : i < from && i >= drag.to ? height : 0;
       const label = (row.pinned ? 'Открепить ' : 'Закрепить ') + row.title;
       const body = <>
-        {!(editing && compact && row.pinned && pins.length > 1) &&
-          <Cover src={row.cover || null} size={compact ? 36 : 44} icon={kind === 'album' ? 'disc' : 'playlist'} />}
+        <Cover src={row.cover || null} size={compact ? 36 : 44} icon={kind === 'album' ? 'disc' : 'playlist'} />
         <span className="min-w-0 flex-1">
           <span data-menu-title className={cx('block truncate font-medium', active && 'text-accent')}>{row.title}</span>
           <span className="flex items-center gap-1 text-xs text-muted">
@@ -137,19 +151,20 @@ export function LibraryList({ kind, lists, editing, compact, pinnedOnly }: {
           </span>
         </span>
       </>;
-      const layout = 'flex min-w-0 flex-1 items-center gap-3 self-stretch px-3';
+      const layout = cx('flex min-w-0 flex-1 items-center self-stretch', editing && compact ? 'gap-2' : 'gap-3 px-3');
       return <div key={row.path} {...(p && !editing ? playlistMenuProps(p) : {})}
         style={{ height, transform: offset ? 'translateY(' + offset + 'px)' : undefined }}
         className={cx('group relative flex select-none items-center rounded-lg text-sm',
-          i === from ? 'z-10 bg-raised' : 'motion-safe:transition-transform hover:bg-fg/5', active && 'bg-fg/5')}>
+          editing && i === pins.length && pins.length > 0 && 'mt-2',
+          i === from ? 'z-10 bg-raised shadow-lg' : 'motion-safe:transition-transform hover:bg-fg/5', active && 'bg-fg/5')}>
         {editing ? <>
-          <div className={cx(layout, compact && '!pr-0', compact && row.pinned && pins.length > 1 && '!pl-4')}>{body}</div>
+          <div className={cx(layout, compact && (!row.pinned || pins.length < 2) && 'pl-3')}>{body}</div>
           <button type="button" className={cx('grid size-11 shrink-0 place-items-center', row.pinned ? 'text-accent' : 'text-muted hover:text-fg')}
             title={label} aria-label={label} aria-pressed={!!row.pinned}
             onClick={() => { visit(key, row.path); toggle(row, 'pin', !row.pinned); }}>
             <Icon name="pin" size={18} filled={row.pinned} />
           </button>
-          {row.pinned && pins.length > 1 && <button className={cx('grid size-11 shrink-0 touch-none cursor-grab place-items-center text-muted hover:text-fg active:cursor-grabbing', compact && 'order-first')}
+          {row.pinned && pins.length > 1 && <button className={cx('grid size-11 shrink-0 touch-none cursor-grab place-items-center text-muted hover:text-fg active:cursor-grabbing', compact && 'order-first -ml-1')}
             aria-label={'Перетащить ' + row.title} title="Перетащите или используйте стрелки ↑ ↓"
             onKeyDown={(e) => {
               if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
@@ -157,21 +172,55 @@ export function LibraryList({ kind, lists, editing, compact, pinnedOnly }: {
               move(i, i + (e.key === 'ArrowUp' ? -1 : 1));
             }}
             onPointerDown={(e) => {
-              if (e.button !== 0 || !e.isPrimary) return;
+              const list = root.current;
+              if (e.button !== 0 || !e.isPrimary || !list || gesture.current) return;
               e.currentTarget.setPointerCapture(e.pointerId);
-              setDrag({ path: row.path, to: i, dy: 0 });
+              const start = e.clientY;
+              const pane = scrollContainer(list);
+              const chrome = pane ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tabbar-h')) || 0;
+              const offset = e.clientY - e.currentTarget.getBoundingClientRect().top + (height - e.currentTarget.offsetHeight) / 2;
+              const active = {
+                pointer: e.pointerId, path: row.path, y: e.clientY, frame: 0, to: i,
+                update: () => {
+                  const y = Math.max(0, Math.min((pins.length - 1) * height, active.y - list.getBoundingClientRect().top - offset));
+                  active.to = Math.round(y / height);
+                  const dy = Math.round(y - i * height);
+                  setDrag((prev) => prev?.dy === dy && prev.to === active.to ? prev : { path: active.path, to: active.to, dy });
+                },
+              };
+              gesture.current = active;
+              let last = performance.now();
+              const tick = (now: number) => {
+                if (gesture.current !== active || !list.isConnected) return;
+                const rect = pane?.getBoundingClientRect();
+                const speed = Math.abs(active.y - start) < 4 ? 0 :
+                  edgeSpeed(active.y, rect?.top ?? 0, rect?.bottom ?? innerHeight - chrome);
+                if (speed) {
+                  (pane ?? window).scrollBy(0, speed * Math.min(now - last, 32));
+                  active.update();
+                }
+                last = now;
+                active.frame = requestAnimationFrame(tick);
+              };
+              active.update();
+              active.frame = requestAnimationFrame(tick);
             }}
             onPointerMove={(e) => {
-              if (!e.currentTarget.hasPointerCapture(e.pointerId) || !root.current) return;
-              const pane = scrollContainer(root.current);
-              const rect = pane?.getBoundingClientRect();
-              if (e.clientY < (rect?.top ?? 0) + 52) (pane ?? window).scrollBy(0, -14);
-              if (e.clientY > (rect?.bottom ?? innerHeight) - 96) (pane ?? window).scrollBy(0, 14);
-              const y = Math.max(0, Math.min(pins.length - 1, (e.clientY - root.current.getBoundingClientRect().top) / height - .5));
-              setDrag({ path: row.path, to: Math.round(y), dy: (y - i) * height });
+              const active = gesture.current;
+              if (active?.pointer !== e.pointerId) return;
+              active.y = e.clientY;
+              active.update();
             }}
-            onPointerUp={() => { if (drag?.path === row.path) move(i, drag.to); setDrag(undefined); }}
-            onLostPointerCapture={() => setDrag(undefined)}>
+            onPointerUp={(e) => {
+              const active = gesture.current;
+              if (active?.pointer !== e.pointerId) return;
+              active.y = e.clientY;
+              active.update();
+              move(pins.indexOf(active.path), active.to);
+              endDrag();
+            }}
+            onPointerCancel={endDrag} onLostPointerCapture={endDrag}
+            onKeyDownCapture={(e) => { if (e.key === 'Escape') endDrag(); }}>
             <Icon name="grip" size={19} />
           </button>}
         </> : <>

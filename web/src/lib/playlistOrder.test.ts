@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { moveRows, stepRows } from './playlistOrder';
+import { selectRange, edgeSpeed, recordOrder, moveRows, stepRows } from './playlistOrder';
 
 const rows = [1, 2, 3, 4, 5];
 const ids = (picked: number[], gap: number) => moveRows(rows, new Set(picked), gap);
@@ -22,4 +22,24 @@ it('moves each run by one and respects both boundaries', () => {
   expect(stepRows(rows, new Set([1, 2]), -1)).toBe(rows);
   expect(stepRows(rows, new Set(rows), 1)).toBe(rows);
   expect(rows).toEqual([1, 2, 3, 4, 5]);
+});
+
+it('selects in current list order even when extending upwards', () => {
+  expect([...selectRange(rows, 4, 2)]).toEqual([2, 3, 4]);
+  expect([...selectRange(rows, 9, 3)]).toEqual([3]);
+});
+
+it('keeps redo after a no-op, discards it on a new branch and bounds history', () => {
+  const branch = [rows, [2, 1, 3, 4, 5]];
+  expect(recordOrder(branch, 0, rows).history).toBe(branch);
+  expect(recordOrder(branch, 0, [5]).history).toEqual([rows, [5]]);
+  const many = Array.from({ length: 40 }, (_, i) => [i]);
+  expect(recordOrder(many, 39, [40])).toEqual({ history: [...many.slice(10), [40]], cursor: 30 });
+});
+
+it('only scrolls at the edges and caps the speed outside the pane', () => {
+  expect(edgeSpeed(200, 80, 320)).toBe(0);
+  expect(edgeSpeed(96, 80, 320)).toBe(-edgeSpeed(304, 80, 320));
+  expect(edgeSpeed(0, 80, 320)).toBe(-1);
+  expect(edgeSpeed(400, 80, 320)).toBe(1);
 });

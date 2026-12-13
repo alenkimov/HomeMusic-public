@@ -17,15 +17,31 @@
   bottom: calc(var(--tabbar-h) + var(--player-h, 0px) + env(safe-area-inset-bottom));
   border-radius: var(--radius-lg);
 }
-@media (width >= 800px) {
-  .hm-order .hm-order-actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: .25rem .75rem;
-  }
-  .hm-order .hm-order-actions > div { margin-left: auto; gap: 1rem; order: 2; }
-  .hm-order fieldset { width: min(60%, 28rem); }
+.hm-order { container-type: inline-size; }
+.hm-order-tools, .hm-order-history, .hm-order-move {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.hm-order-tools { flex-wrap: wrap; }
+.hm-order-move { order: 1; width: 100%; }
+.hm-order-tools div button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-lg);
+}
+.hm-order-tools div button:disabled { opacity: .3; }
+.hm-order-tools div button:enabled:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+@container (min-width: 36rem) {
+  .hm-order-tools { flex-wrap: nowrap; }
+  .hm-order-move { order: 0; width: auto; margin: 0 auto; }
+}
+@container (max-width: 19rem) {
+  .hm-order-tools > button { padding-inline: .5rem; font-size: .8125rem; }
 }
 
 @media (pointer: coarse) {

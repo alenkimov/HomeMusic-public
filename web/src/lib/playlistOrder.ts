@@ -26,3 +26,24 @@ export function stepRows<T>(rows: T[], selected: ReadonlySet<T>, direction: -1 |
   }
   return changed ? result : rows;
 }
+
+export function selectRange<T>(rows: readonly T[], anchor: T | undefined, to: T) {
+  const a = anchor === undefined ? -1 : rows.indexOf(anchor);
+  const b = rows.indexOf(to);
+  return new Set(a < 0 || b < 0 ? [to] : rows.slice(Math.min(a, b), Math.max(a, b) + 1));
+}
+
+// Velocity in CSS pixels per millisecond, increasing towards the viewport edge.
+export function edgeSpeed(y: number, top: number, bottom: number) {
+  const zone = Math.min(64, (bottom - top) / 3);
+  if (zone <= 0) return 0;
+  const distance = Math.min(y - top, bottom - y);
+  const strength = Math.min(1, Math.max(0, 1 - distance / zone));
+  return strength ? (y < (top + bottom) / 2 ? -1 : 1) * strength ** 2 : 0;
+}
+
+export function recordOrder<T>(history: T[][], cursor: number, next: T[]) {
+  if (next === history[cursor]) return { history, cursor };
+  const branch = history.slice(Math.max(0, cursor - 29), cursor + 1);
+  return { history: [...branch, next], cursor: branch.length };
+}
