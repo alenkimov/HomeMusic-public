@@ -1,3 +1,4 @@
+import { NoticeLine } from '../components/Notices';
 import { useDesktop } from '../lib/desktop';
 import { openTagsSheet, tagKey, tagLabel, useTrackTags, type Tag } from '../lib/tags';
 import { PlayerLight } from '../components/PlayerLight';
@@ -254,7 +255,10 @@ export function PlayerPage() {
         {desktop && canFull && (
           <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted'} />
         )}
-        <PlayingFrom context={context} page={page} />
+        {desktop ? <PlayingFrom context={context} page={page} /> :
+          <NoticeLine place="full" className="min-w-0 flex-1 text-center text-sm">
+            <PlayingFrom context={context} page={page} />
+          </NoticeLine>}
         {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />}
       </div>
 

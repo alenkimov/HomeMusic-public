@@ -51,3 +51,16 @@
     user-select: none;
   }
 }
+
+.hm-notice-line:has(> [data-place] > [data-show]) > :first-child { visibility: hidden; }
+.hm-notice {
+  inset-inline: var(--side-w, 0px) 0;
+  bottom: calc(var(--tabbar-h) + var(--player-h, 0px) + 8px + env(safe-area-inset-bottom));
+}
+body:has(.hm-order-actions, [aria-label="Выбранные треки"]) .hm-notice {
+  top: calc(var(--page-top) + 56px + env(safe-area-inset-top));
+  bottom: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  .hm-notice { justify-content: flex-end; }
+}

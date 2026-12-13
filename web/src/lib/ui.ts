@@ -52,7 +52,14 @@ export function report(text: string) {
   }
 }
 
-const toastTimers = new Map<number, number>();
+// Only one message can be visible. Repeating it must not restart a paused timer.
+let expiry: number | undefined;
+let heldId: number | undefined;
+
+function expire(id: number, ms: number) {
+  window.clearTimeout(expiry);
+  expiry = heldId === id ? undefined : window.setTimeout(() => dismissToast(id), ms);
+}
 
 /** Said again while it is still shown (a button tapped twice), a toast is not shown twice: the one on the screen
  * stays where it is, for its whole time anew — with the new button, whose undo is of the last action. */
@@ -62,30 +69,27 @@ export function toast(text: string, kind: Toast['kind'] = 'info', link?: Toast['
   const t: Toast = { id: shown?.id ?? ++toastSeq, text, kind, link, services };
   const current = toastStore.get()[0];
   if (current && !shown && kind !== 'error' && !link && (current.link || current.kind === 'error')) return t.id;
-  if (current) {
-    window.clearTimeout(toastTimers.get(current.id));
-    toastTimers.delete(current.id);
-  }
+  if (!shown) heldId = undefined;
+  expire(t.id, kind === 'error' || link || text.length > 150 ? 6000 : kind === 'success' ? 2000 : 3500);
   toastStore.set([t]);
-  window.clearTimeout(toastTimers.get(t.id));
-  toastTimers.set(t.id, window.setTimeout(() => dismissToast(t.id), kind === 'error' || link ? 6000 : kind === 'success' ? 2000 : 3500));
   return t.id;
 }
 
 export function dismissToast(id: number) {
-  window.clearTimeout(toastTimers.get(id));
-  toastTimers.delete(id);
-  toastStore.set(toastStore.get().filter((t) => t.id !== id));
+  if (toastStore.get()[0]?.id !== id) return;
+  window.clearTimeout(expiry);
+  heldId = undefined;
+  toastStore.set([]);
 }
 
 export const toastError = (e: unknown) => { if (!isAbort(e)) toast(errorMessage(e), 'error'); };
 
-export function inlineNotice(t?: Toast) {
-  return t && !t.link && !t.services && t.kind === 'success' && t.text.length <= 56 ? t.text : undefined;
-}
-
-export function useInlineNotice() {
-  return useSyncExternalStore((cb) => toastStore.subscribe(cb), () => inlineNotice(toastStore.get()[0]));
+// Do not take away an action while the listener is reading or using it.
+export function holdToast(id: number, held: boolean) {
+  const toast = toastStore.get()[0];
+  if (toast?.id !== id) return;
+  heldId = held ? id : undefined;
+  expire(id, 4000);
 }
 
 export function useToasts() {
@@ -108,8 +112,8 @@ interface DialogState {
 const dialogStore = createStore<DialogState | null>(null);
 
 export function clearAccountMessages() {
-  toastTimers.forEach((timer) => window.clearTimeout(timer));
-  toastTimers.clear();
+  window.clearTimeout(expiry);
+  heldId = undefined;
   toastStore.set([]);
   dialogStore.get()?.resolve(false);
 }

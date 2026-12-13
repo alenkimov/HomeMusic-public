@@ -1,4 +1,4 @@
-import { useInlineNotice } from '../lib/ui';
+import { NoticeLine } from './Notices';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from './NowPlaying';
 import { askForLyrics, askForQueue } from '../lib/playerQueue';
 import { openTagsSheet, tagKey } from '../lib/tags';
@@ -53,7 +53,6 @@ export function DesktopPlayer() {
     return () => control.removeEventListener('wheel', adjust);
   }, []);
 
-  const notice = useInlineNotice();
   const waiting = phase === 'resolving' || phase === 'loading';
   const playing = phase === 'playing' || waiting;
 
@@ -70,7 +69,7 @@ export function DesktopPlayer() {
                 <Cover src={track.cover_small_url || track.cover_url} size={52} alt="" />
               </Link>
               {/* the name leads to the album, each artist to their page; a long line runs under the mouse (`Marquee`) */}
-              <span className="ml-2 min-w-0">
+              <span className="ml-2 min-w-0 flex-1">
                 <Marquee className="text-sm font-medium leading-5">
                   <PlayingTitle track={track} info={info} mark />
                 </Marquee>
@@ -83,22 +82,22 @@ export function DesktopPlayer() {
                 </span>
                 {/* the file's line: what plays — its source's mark, what it is, its bitrate — or what the player is
                     doing about it */}
-                {notice ? (
-                  <span role="status" title={notice} className="block truncate text-xs leading-4 text-accent">{notice}</span>
-                ) : pending ? (
-                  <span className="block truncate text-[11px] leading-4 text-accent" role="status" title={`Загрузка: «${pending.track.title}»`}>
-                    <span className="hm-spin mr-1.5 inline-block h-2.5 w-2.5 rounded-full border-[1.5px] border-accent/30 border-t-accent align-[-0.1em]" />
-                    Загрузка: «{pending.track.title}»…
-                  </span>
-                ) : (
-                  <PlayLine phase={phase} info={info} error={error} file={track.file} className="block truncate text-[11px] leading-4 text-dim" />
-                )}
+                <NoticeLine place="dock" className="block text-xs leading-4">
+                  {pending ? (
+                    <span className="block truncate text-[11px] leading-4 text-accent" role="status" title={`Загрузка: «${pending.track.title}»`}>
+                      <span className="hm-spin mr-1.5 inline-block h-2.5 w-2.5 rounded-full border-[1.5px] border-accent/30 border-t-accent align-[-0.1em]" />
+                      Загрузка: «{pending.track.title}»…
+                    </span>
+                  ) : (
+                    <PlayLine phase={phase} info={info} error={error} file={track.file} className="block truncate text-[11px] leading-4 text-dim" />
+                  )}
+                </NoticeLine>
               </span>
               <ChoosePlaybackFile compact />
               {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} className="ml-1 !w-9" />}
             </>
           ) : (
-            <span className="truncate text-sm text-muted">Ничего не играет</span>
+            <NoticeLine place="idle" className="min-w-0 flex-1 text-sm"><span className="block truncate text-muted">Ничего не играет</span></NoticeLine>
           )}
         </div>
 

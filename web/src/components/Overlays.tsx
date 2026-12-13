@@ -1,11 +1,9 @@
 import { useBackDismiss } from '../lib/backDismiss';
-import { useListen } from '../lib/listen';
-import { dismissToast, inlineNotice, useDialog, useToasts } from '../lib/ui';
+import { Notices } from './Notices';
+import { useDialog } from '../lib/ui';
 import { TrackEdit } from './TrackEdit';
 import { CoverPicker } from './CoverPicker';
-import { navigate } from '../lib/router';
-import { Button, cx } from './ui';
-import { Icon } from './Icon';
+import { Button } from './ui';
 import { ServiceText } from './ServiceBadge';
 import { useDragAction, type DragKind } from '../lib/dragAction';
 import { tracksWord } from '../lib/format';
@@ -43,47 +41,12 @@ export function closeAccountOverlays() {
   closeVersions();
 }
 
-/** Short confirmations use the player's existing status line when available. */
-export function Overlays({ playerVisible = false }: { playerVisible?: boolean }) {
-  const hasTrack = useListen((s) => !!s.track);
-  const toasts = useToasts().filter((t) => !(playerVisible && hasTrack && inlineNotice(t)));
+export function Overlays() {
   const dialog = useDialog();
   useBackDismiss(!!dialog, () => dialog?.resolve(false));  // «назад» is «Отмена»
   return (
     <>
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar-h)+var(--player-h,0px)+12px+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-3" aria-live="polite">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className={cx(
-              'anim-up flex items-center gap-2 rounded-lg px-3 text-sm bg-raised text-fg',
-              inlineNotice(t) ? 'max-w-sm py-2' : 'pointer-events-auto w-full max-w-sm',
-              t.kind === 'error' && 'border-l-2 border-danger',
-            )}
-            role={t.kind === 'error' ? 'alert' : 'status'}
-          >
-            <Icon name={t.kind === 'error' ? 'alert' : t.kind === 'success' ? 'check' : 'bell'} size={18} className="shrink-0" />
-            <span className="max-h-24 min-w-0 flex-1 overflow-y-auto">{t.kind === 'error' || t.services ? <ServiceText text={t.text} /> : t.text}</span>
-            {t.link && (
-              <button
-                type="button"
-                className="min-h-11 shrink-0 font-semibold text-accent"
-                onClick={() => {
-                  dismissToast(t.id);
-                  if (t.link!.run) t.link!.run();
-                  else if (t.link!.to) navigate(t.link!.to);
-                }}
-              >
-                {t.link.label}
-              </button>
-            )}
-            {!inlineNotice(t) && <button type="button" aria-label="Скрыть" className="grid size-11 shrink-0 place-items-center text-muted" onClick={() => dismissToast(t.id)}>
-              <Icon name="x" size={16} />
-            </button>}
-          </div>
-        ))}
-      </div>
-
+      <Notices />
       <DragActionHint />
       <TagsSheet />
       <PlaylistMenu />

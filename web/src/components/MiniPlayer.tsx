@@ -1,4 +1,4 @@
-import { useInlineNotice } from '../lib/ui';
+import { NoticeLine } from './Notices';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from './NowPlaying';
 import { menuPressProps } from './ContextMenu';
 import { menuTrackOf } from './TrackMenu';
@@ -15,7 +15,6 @@ import { Cover } from './ui';
 
 export function MiniPlayer() {
   const track = useListen((s) => s.track);
-  const notice = useInlineNotice();
   const manualCount = useListen((s) => s.manualQueue.length);
   const phase = useListen((s) => s.phase);
   const info = useListen((s) => s.info);
@@ -66,17 +65,17 @@ export function MiniPlayer() {
       <div className="min-w-0 flex-1">
         {/* the whole bar is a link already: the name and the artists are not */}
         <PlayingTitle track={track} info={info} link={false} className="block truncate text-[15px] font-medium leading-tight" />
-        {notice ? (
-          <span role="status" className="block truncate text-[13px] leading-tight text-accent">{notice}</span>
-        ) : phase === 'error' ? (
+        {phase === 'error' ? (
           // a narrow bar has two lines: what went wrong takes the artists' while it is so
           <PlayLine phase={phase} info={info} error={error} className="block truncate text-[13px] leading-tight" />
         ) : (
-          <div className="flex items-center gap-1.5 text-[13px] leading-tight text-muted">
-            {shownWaiting && <PlayLine phase={phase} info={info} local={local} className="shrink-0" />}
-            <PlayingMarks track={track} onWave={onWave} />
-            <span className="truncate"><PlayingArtists track={track} link={false} /></span>
-          </div>
+          <NoticeLine place="mini" className="text-[13px] leading-tight">
+            <div className="flex items-center gap-1.5 text-muted">
+              {shownWaiting && <PlayLine phase={phase} info={info} local={local} className="shrink-0" />}
+              <PlayingMarks track={track} onWave={onWave} />
+              <span className="truncate"><PlayingArtists track={track} link={false} /></span>
+            </div>
+          </NoticeLine>
         )}
       </div>
     </>
@@ -114,9 +113,7 @@ export function MiniPlayer() {
             aria-label={phase === 'error' ? 'Повторить' : playing ? 'Пауза' : 'Слушать'}
             className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg transition active:scale-90"
           >
-            {notice ? (
-          <span role="status" className="block truncate text-[13px] leading-tight text-accent">{notice}</span>
-        ) : phase === 'error' ? (
+            {phase === 'error' ? (
               <Icon name="refresh" size={24} stroke={2.4} />
             ) : playing ? (
               <Icon name="pause" size={24} stroke={3} />
