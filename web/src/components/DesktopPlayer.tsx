@@ -74,7 +74,7 @@ export function DesktopPlayer() {
                 <Marquee className="text-sm font-medium leading-5">
                   <PlayingTitle track={track} info={info} mark />
                 </Marquee>
-                <span className={cx('flex items-center gap-1.5 text-xs text-muted', (notice || pending || waiting || phase === 'error') && 'hm-dock-secondary')}>
+                <span className="flex items-center gap-1.5 text-xs text-muted">
                   <PlayingMarks track={track} onWave={onWave} size={13} />
                   {/* the artists, always: what the player is doing is said by the line under them */}
                   <Marquee>
@@ -91,7 +91,7 @@ export function DesktopPlayer() {
                     Загрузка: «{pending.track.title}»…
                   </span>
                 ) : (
-                  <PlayLine phase={phase} info={info} error={error} file={track.file} className={cx('block truncate text-[11px] leading-4 text-dim', !waiting && phase !== 'error' && 'hm-dock-secondary')} />
+                  <PlayLine phase={phase} info={info} error={error} file={track.file} className="block truncate text-[11px] leading-4 text-dim" />
                 )}
               </span>
               <ChoosePlaybackFile compact />

@@ -471,19 +471,27 @@ html[data-mobile-search='1'] {
     .hm-dock-volume { width: 76px; }
     .hm-dock-track > a:first-child > * { max-width:40px; max-height:40px; }
   }
+  /* Installed desktop windows can be smaller than the player. Keep one usable layout
+     with an anchored rail and let the document pan to the far edge of the dock. */
   @media (width < 640px) {
-    :root { --side-w:0px; --page-top:48px; --tabbar-h:140px; }
-    .hm-sidebar { inset:0 0 auto; height:48px; width:100%; background:var(--color-bg); }
-    .hm-sidebar nav { display:flex; padding:0; justify-content:space-around; }
-    .hm-sidebar nav a { width:18%; margin:0; }
-    .hm-dock > .grid { grid-template-columns: minmax(0,1fr); gap:0; padding:0 8px; }
-    .hm-dock-tools { grid-row:3; grid-column:1; justify-content:space-between; }
-    .hm-dock-controls { flex-direction:column; gap:0; }
-    .hm-dock-controls input { height:20px; }
-    .hm-dock-secondary { display:none; }
-    .hm-dock-track > span:only-child > span { width:40px; height:40px; }
-    .hm-dock-tools > * { max-height:36px; }
-    .hm-dock-actions { gap:0; }
+    html:has(.hm-dock) {
+      overflow-x: auto;
+      scrollbar-gutter: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--color-dim) var(--color-bg);
+    }
+    html::-webkit-scrollbar { display: block; }
+    html::-webkit-scrollbar-thumb { background-color: var(--color-dim); }
+    body:has(.hm-dock) { min-width: 640px; }
+    .hm-sidebar {
+      background: var(--color-bg);
+      box-shadow: 0 0 0 8px var(--color-bg);
+    }
+    .hm-dock {
+      position: sticky;
+      inset: auto auto 0;
+      margin-top: calc(-1 * var(--tabbar-h));
+    }
   }
 }
 @media (pointer:coarse) {

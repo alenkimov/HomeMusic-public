@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
 import { cx } from './ui';
 
-/** A mouse is there: the window's own bar is hidden (index.css) and this one is drawn instead. */
-const MOUSE = '(hover: hover) and (pointer: fine)';
+/** Below the desktop width floor, native scrollbars handle both axes (index.css). */
+const MOUSE = '(hover: hover) and (pointer: fine) and (min-width: 640px)';
 const mql = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(MOUSE) : null;
 const subscribe = (cb: () => void) => {
   mql?.addEventListener('change', cb);
