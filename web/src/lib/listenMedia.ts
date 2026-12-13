@@ -22,6 +22,11 @@ export const FADE_OUT_MS = 180;
 export const FADE_IN_MS = 300;
 let fadeGain = 1;
 let fadeTimer: number | undefined;
+
+// Ignore late 'playing' events during a requested fade-out, but accept a later external resume.
+export function fadingToPause() {
+  return fadeTimer !== undefined && getListenState().phase === 'paused';
+}
 // a resume waits to fade in until the sound really starts (`playing`): a fade during loading would be lost
 let fadeInOnPlaying = false;
 
@@ -32,14 +37,6 @@ export function applyVolume() {
 export function cancelFade() {
   window.clearInterval(fadeTimer);
   fadeTimer = undefined;
-}
-
-export function setFadeGain(value: number) {
-  fadeGain = value;
-}
-
-export function setFadeInOnPlaying(value: boolean) {
-  fadeInOnPlaying = value;
 }
 
 export function consumeFadeInOnPlaying(): boolean {
@@ -82,10 +79,23 @@ export function hardPause(a: HTMLAudioElement) {
   applyVolume();
 }
 
+// The native pause event arrives after the fade, when the UI is already paused.
+// Publish now so the OS sends 'play' on the next press of the very same key.
+export function pauseAudio(a: HTMLAudioElement) {
+  setState({ phase: 'paused' });
+  setMediaPlaybackState('paused');
+  updateMediaPosition(a.duration || getListenState().duration, a.currentTime, a.playbackRate);
+  if (a.paused) return hardPause(a);
+  fadeInOnPlaying = false;
+  fade(0, FADE_OUT_MS, () => hardPause(a));
+}
+
 /** `soft`: a resume by the listener — the sound comes in from silence (see `fade`). Otherwise at full volume at once,
  * and a fade-out under way (a pause tapped just before) is dropped: it would pause what plays now. */
 export function playAudio(a: HTMLAudioElement, soft = false) {
   cancelFade();
+  // Resuming during fade-out does not fire a new 'playing' event.
+  if (soft && !a.paused) setMediaPlaybackState('playing');
   fadeInOnPlaying = soft && !document.hidden;
   if (fadeInOnPlaying && !a.paused) {
     // still sounding, fading out from a pause a moment ago: back up from where it is
@@ -99,7 +109,10 @@ export function playAudio(a: HTMLAudioElement, soft = false) {
   const attempt = rt.resolving;
   a.play().catch((e: unknown) => {
     if (a !== rt.audio || rt.resolving !== attempt) return;
-    if ((e as Error)?.name === 'NotAllowedError') setState({ phase: 'paused' });
+    if ((e as Error)?.name === 'NotAllowedError' && a.paused) {
+      setState({ phase: 'paused' });
+      setMediaPlaybackState('paused');
+    }
     if (a.paused) {
       fadeInOnPlaying = false;
       fadeGain = 1;

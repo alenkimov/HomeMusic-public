@@ -14,15 +14,14 @@ import {
 import { cancelPendingPlayback, startStandby } from './listenStandby';
 import {
   FADE_IN_MS,
-  FADE_OUT_MS,
   applyVolume,
   clearMediaSession,
   consumeFadeInOnPlaying,
   fade,
+  fadingToPause,
   hardPause,
+  pauseAudio,
   playAudio,
-  setFadeGain,
-  setFadeInOnPlaying,
   setMediaPlaybackState,
   updateMediaPosition,
   updateMediaSession,
@@ -200,7 +199,7 @@ function makeAudio(): HTMLAudioElement {
   });
   a.addEventListener('timeupdate', sync);
   a.addEventListener('durationchange', () => { sync(); syncMediaPos(); });
-  a.addEventListener('playing', () => { if (a === rt.audio) nowPlaying(); });
+  a.addEventListener('playing', () => { if (a === rt.audio && !a.paused && !fadingToPause()) nowPlaying(); });
   a.addEventListener('seeking', () => { if (a === rt.audio) suspendClock(); });
   a.addEventListener('seeked', () => {
     if (a !== rt.audio) return;
@@ -215,7 +214,7 @@ function makeAudio(): HTMLAudioElement {
   });
   // Pauses from outside (audio focus, lock screen); switching tracks also fires one, during 'resolving'.
   a.addEventListener('pause', () => {
-    if (a !== rt.audio) return;
+    if (a !== rt.audio || !a.paused) return;
     suspendClock();
     const s = getListenState();
     if (!a.ended && (s.phase === 'playing' || s.phase === 'loading')) {
@@ -719,14 +718,7 @@ export function pause() {
   const a = rt.audio;
   const s = getListenState();
   if (!a || !s.track || s.phase === 'error' || s.phase === 'ended') return;
-  setState({ phase: 'paused' });
-  if (a.paused) return hardPause(a);
-  setFadeInOnPlaying(false);
-  fade(0, FADE_OUT_MS, () => {
-    a.pause();
-    setFadeGain(1);
-    applyVolume();
-  });
+  pauseAudio(a);
 }
 
 export function setVolume(volume: number) {

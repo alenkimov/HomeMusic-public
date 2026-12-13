@@ -2,12 +2,15 @@ package ru.homemusic.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
@@ -40,7 +43,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -92,7 +94,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#0B0B0B"))
         }
 
-        webView = WebView(this).apply {
+        val retained = PlaybackHost.take(this)
+        webView = retained ?: PlaybackHost.create(this).apply {
             setBackgroundColor(Color.parseColor("#0B0B0B"))
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
@@ -123,15 +126,18 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
-        configureWebView()
+        if (retained == null) configureWebView()
+        attachClients()
         registerBackHandler()
         requestNotificationPermissionIfNeeded()
 
-        MediaSessionHub.actionSink = { action, arg ->
-            runOnUiThread { dispatchToJs(action, arg) }
-        }
-
         val startRoute = extractRoute(intent)
+        if (retained != null) {
+            pageReady = true
+            injectSafeArea()
+            if (startRoute != null) dispatchToJs("openRoute", startRoute)
+            return
+        }
         val initialUrl = if (startRoute != null) {
             "${BuildConfig.SERVER_URL}/#$startRoute"
         } else {
@@ -160,9 +166,9 @@ class MainActivity : AppCompatActivity() {
             setSupportZoom(false)
             userAgentString = "$userAgentString HomeMusicAndroid/${BuildConfig.VERSION_NAME}"
         }
+    }
 
-        webView.addJavascriptInterface(HomeMusicBridge(this), "HomeMusicAndroid")
-
+    private fun attachClients() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
@@ -321,9 +327,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dispatchToJs(action: String, arg: String?) {
-        val jsAction = JSONObject.quote(action)
-        val jsArg = if (arg != null) JSONObject.quote(arg) else "undefined"
-        webView.evaluateJavascript("window.__hmNativeAction && window.__hmNativeAction($jsAction, $jsArg);", null)
+        PlaybackHost.dispatch(action, arg)
     }
 
     private fun openExternalUri(uri: Uri) {
@@ -411,16 +415,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         uiScope.cancel()
-        if (MediaSessionHub.actionSink != null) {
-            MediaSessionHub.actionSink = null
-        }
-        MediaPlaybackService.clear(applicationContext)
-        webView.destroy()
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
+        PlaybackHost.detach(this, pageReady)
         super.onDestroy()
     }
 }
 
-class HomeMusicBridge(private val activity: MainActivity) {
+class HomeMusicBridge(private val app: Context) {
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile internal var activity: MainActivity? = null
+    internal var closed = false
+
+    private fun onMain(block: () -> Unit) {
+        main.post { if (!closed) block() }
+    }
+
 
     @JavascriptInterface
     fun getVersionCode(): Int = BuildConfig.VERSION_CODE
@@ -429,7 +439,7 @@ class HomeMusicBridge(private val activity: MainActivity) {
     fun getVersionName(): String = BuildConfig.VERSION_NAME
 
     @JavascriptInterface
-    fun getSafeTop(): Int = activity.safeTopDp
+    fun getSafeTop(): Int = activity?.safeTopDp ?: 0
 
     @JavascriptInterface
     fun setMetadata(
@@ -441,64 +451,56 @@ class HomeMusicBridge(private val activity: MainActivity) {
         liked: Boolean,
         hasNext: Boolean,
     ) {
-        MediaSessionHub.currentMeta = TrackMeta(
-            title = title,
-            artist = artist,
-            album = album,
-            coverUrl = coverUrl,
-            durationMs = durationMs,
-            liked = liked,
-            hasNext = hasNext,
-        )
-        activity.runOnUiThread {
-            if (MediaSessionHub.currentPlayback.state != "stopped") {
-                MediaPlaybackService.sync(activity.applicationContext)
-            }
+        val meta = TrackMeta(title = title, artist = artist, album = album, coverUrl = coverUrl,
+            durationMs = durationMs, liked = liked, hasNext = hasNext)
+        onMain {
+            MediaSessionHub.currentMeta = meta
+            MediaPlaybackService.sync(app)
         }
     }
 
     @JavascriptInterface
     fun setPlaybackState(state: String, positionMs: Long, speed: Float) {
-        MediaSessionHub.currentPlayback = PlaybackSnapshot(state, positionMs, speed)
-        activity.runOnUiThread {
-            if (state == "playing") {
-                activity.requestNotificationPermissionIfNeeded()
-            }
-            MediaPlaybackService.sync(activity.applicationContext)
+        onMain {
+            val changed = MediaSessionHub.currentPlayback.state != state
+            MediaSessionHub.currentPlayback = PlaybackSnapshot(state, positionMs, speed)
+            if (changed) PlaybackHost.stateChanged()
+            if (state == "playing") activity?.requestNotificationPermissionIfNeeded()
+            MediaPlaybackService.sync(app)
         }
     }
 
     @JavascriptInterface
     fun setLiked(liked: Boolean) {
-        val cur = MediaSessionHub.currentMeta ?: return
-        if (cur.liked == liked) return
-        MediaSessionHub.currentMeta = cur.copy(liked = liked)
-        activity.runOnUiThread {
-            MediaPlaybackService.sync(activity.applicationContext)
+        onMain {
+            val cur = MediaSessionHub.currentMeta ?: return@onMain
+            if (cur.liked == liked) return@onMain
+            MediaSessionHub.currentMeta = cur.copy(liked = liked)
+            MediaPlaybackService.sync(app)
         }
     }
 
     @JavascriptInterface
     fun clearSession() {
-        MediaSessionHub.currentMeta = null
-        MediaSessionHub.currentPlayback = PlaybackSnapshot("stopped", 0L, 1f)
-        activity.runOnUiThread {
-            MediaPlaybackService.clear(activity.applicationContext)
+        onMain {
+            MediaSessionHub.currentMeta = null
+            MediaSessionHub.currentPlayback = PlaybackSnapshot("stopped", 0L, 1f)
+            MediaPlaybackService.clear(app)
         }
     }
 
     @JavascriptInterface
     fun openBatterySettings() {
-        activity.runOnUiThread { activity.openBatteryOptimizationSettings() }
+        onMain { activity?.openBatteryOptimizationSettings() }
     }
 
     @JavascriptInterface
     fun installUpdate(downloadUrl: String) {
-        activity.runOnUiThread { activity.downloadAndInstallApk(downloadUrl) }
+        onMain { activity?.downloadAndInstallApk(downloadUrl) }
     }
 
     @JavascriptInterface
     fun minimize() {
-        activity.runOnUiThread { activity.moveTaskToBack(true) }
+        onMain { activity?.moveTaskToBack(true) }
     }
 }

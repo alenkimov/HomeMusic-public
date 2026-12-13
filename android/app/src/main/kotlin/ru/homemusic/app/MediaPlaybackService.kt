@@ -464,6 +464,7 @@ class MediaPlaybackService : Service() {
         unregisterNoisy()
         mediaSession.isActive = false
         mediaSession.release()
+        PlaybackHost.serviceDestroyed()
         super.onDestroy()
     }
 
