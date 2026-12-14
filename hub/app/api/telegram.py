@@ -6,6 +6,8 @@ import asyncio
 import logging
 import re
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 from mutagen import MutagenError
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,7 +28,41 @@ from app.schema import Schema
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/telegram", tags=["telegram"])
 
-LIGHT_WAIT_S = 120  # a file over Telegram's limit is sent as its light copy; making one takes a while
+LIGHT_WAIT_S = 120  # a file over Telegram's limit or needing transcoding; making one takes a while
+# Telegram Bot API `sendAudio` only guarantees the music player widget for `.mp3` and AAC `.m4a`;
+# `.opus`/`.ogg` (including `light.OPUS`) are turned into voice messages and `.flac`/`.webm` can degrade to documents.
+TELEGRAM_AUDIO_SUFFIXES = frozenset({".mp3", ".m4a"})
+
+
+async def _prepare_audio(src: Path, track_id: int) -> tuple[Path, bool]:
+    """Return `(path, is_light)` guaranteed to be `.mp3` or AAC `.m4a` within Telegram's 50 MB bot limit."""
+    stat = await asyncio.to_thread(src.stat)
+    ident = f"lib:{track_id}:{stat.st_size}:{stat.st_mtime_ns}"
+    oversize = stat.st_size > telegram.MAX_FILE_BYTES
+    suffix = src.suffix.lower()
+    needs_transcode = oversize or suffix not in TELEGRAM_AUDIO_SUFFIXES
+    if not needs_transcode and suffix == ".m4a":
+        codec = await light.codec(src, ident)
+        if codec not in (None, "aac", "mp3"):
+            needs_transcode = True
+    if not needs_transcode:
+        return src, False
+
+    encodings = (light.AAC,) if oversize else (light.PLAYABLE, light.AAC)
+    last_err: Exception | None = None
+    for enc in encodings:
+        try:
+            copy = await asyncio.wait_for(light.convert(src, ident, enc), timeout=LIGHT_WAIT_S)
+        except (RuntimeError, OSError, TimeoutError) as e:
+            last_err = e
+            log.warning("telegram: %s conversion of %s failed: %r", enc.name, src.name, e)
+            continue
+        if (await asyncio.to_thread(copy.stat)).st_size <= telegram.MAX_FILE_BYTES:
+            return copy, oversize
+
+    if oversize:
+        raise HTTPException(413, "Файл больше 50 МБ — Telegram не принимает такие от ботов")
+    raise HTTPException(502, "Не удалось подготовить аудиофайл для Telegram") from last_err
 
 
 class TelegramOut(Schema):
@@ -198,12 +234,7 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
     src = get_settings().library_dir / track.path
     if not src.is_file():
         raise HTTPException(404, "Файл трека не найден в библиотеке")
-    path, is_light = src, False
-    if src.stat().st_size > telegram.MAX_FILE_BYTES:
-        copy, _ = await light.get(src, f"lib:{track.id}", wait_s=LIGHT_WAIT_S)
-        if copy is None or copy.stat().st_size > telegram.MAX_FILE_BYTES:
-            raise HTTPException(413, "Файл больше 50 МБ — Telegram не принимает такие от ботов")
-        path, is_light = copy, True
+    path, is_light = await _prepare_audio(src, track.id)
     try:
         cover = await asyncio.to_thread(tagger.read_cover, src)
     except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError) as e:  # a file the tagger cannot read is still sent, without the picture
@@ -239,7 +270,7 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
     sender_id = await _linked_id(s, user, bot)
     target = sender_id if body.chat is None else (await _allowed_group(s, bot, body.chat, sender_id)).chat_id
     try:
-        await telegram.send_audio(bot.token, target, path, filename=f"{name}{path.suffix}",
+        await telegram.send_audio(bot.token, target, path, filename=f"{name}{path.suffix.lower()}",
                                   title=display_title, performer=track.artist, duration_s=track.duration_s, cover=cover,
                                   lyrics=text, service_links=service_links,
                                   favorite_data=telegram_chats.track_button_data(track, "like"),

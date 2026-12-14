@@ -402,3 +402,55 @@ def test_open_url_uses_public_domain_directly(monkeypatch):
     finally:
         monkeypatch.delenv("PUBLIC_DOMAIN", raising=False)
         get_settings.cache_clear()
+
+
+async def test_prepare_audio_never_sends_opus_or_ogg_to_telegram(monkeypatch, tmp_path):
+    from app import light, telegram
+    from app.api.telegram import _prepare_audio
+
+    calls: list[str] = []
+
+    async def fake_convert(src, ident, enc):
+        calls.append(enc.name)
+        out = tmp_path / f"{src.stem}.{enc.name}{enc.suffix}"
+        out.write_bytes(b"\0" * 512)
+        return out
+
+    async def fake_codec(src, ident):
+        return "opus" if "opus_inside" in src.name else "aac"
+
+    monkeypatch.setattr(light, "convert", fake_convert)
+    monkeypatch.setattr(light, "codec", fake_codec)
+    monkeypatch.setattr(telegram, "MAX_FILE_BYTES", 1024)
+
+    # 1. Normal MP3 under limit -> sent directly without transcoding
+    mp3 = tmp_path / "song.mp3"
+    mp3.write_bytes(b"\0" * 200)
+    path, is_light = await _prepare_audio(mp3, 1)
+    assert path == mp3 and is_light is False and calls == []
+
+    # 2. Normal AAC M4A under limit -> sent directly without transcoding
+    m4a = tmp_path / "song.m4a"
+    m4a.write_bytes(b"\0" * 200)
+    path, is_light = await _prepare_audio(m4a, 2)
+    assert path == m4a and is_light is False and calls == []
+
+    # 3. Ogg Opus (.opus / .ogg) -> converted to AAC M4A (PLAYABLE), never sent as .opus/.ogg
+    opus = tmp_path / "yt.opus"
+    opus.write_bytes(b"\0" * 200)
+    path, is_light = await _prepare_audio(opus, 3)
+    assert path.suffix == ".m4a" and is_light is False and calls == ["playable"]
+
+    # 4. Opus codec inside .m4a -> re-encoded to AAC M4A
+    calls.clear()
+    opus_m4a = tmp_path / "opus_inside.m4a"
+    opus_m4a.write_bytes(b"\0" * 200)
+    path, is_light = await _prepare_audio(opus_m4a, 4)
+    assert path.suffix == ".m4a" and is_light is False and calls == ["playable"]
+
+    # 5. Oversize FLAC (> limit) -> converted to AAC M4A (NOT light.OPUS!), flagged is_light=True
+    calls.clear()
+    big_flac = tmp_path / "huge.flac"
+    big_flac.write_bytes(b"\0" * 2048)
+    path, is_light = await _prepare_audio(big_flac, 5)
+    assert path.suffix == ".m4a" and is_light is True and calls == ["aac"]
