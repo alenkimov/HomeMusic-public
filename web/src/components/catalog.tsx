@@ -39,6 +39,8 @@ import { openTrackMenu, trackMenuAt } from '../lib/trackMenu';
 import { menuPressProps, useContextMenu } from './ContextMenu';
 import { AlbumMenu, ArtistMenu } from './EntityMenus';
 import { AlbumCard, AlbumLink, catalogLook } from './Album';
+import { LikeButton } from './LikeButton';
+import { playCatalogAlbum } from '../lib/quickPlay';
 import { ArtistCard } from './Artist';
 import { Chip } from './Chip';
 import { useTrackTable } from './TrackTable';
@@ -578,20 +580,65 @@ export function ArtistBubble({ artist, search }: { artist: CatalogArtist; search
   );
 }
 
-/** A catalog release as a card (`AlbumCard`): what the library has of it under its line, the services that know it,
- * a download button on its cover. */
+/** A catalog release as a card (`AlbumCard`): instant play and like actions on hover, what the library has of it
+ * under its line, the services that know it, and an optional download button on its cover. */
 export function ReleaseCard({ album, showArtist = false, onDownload, busy, showSources = false }: {
   album: AlbumOut; showArtist?: boolean; onDownload?: () => void; busy?: boolean; showSources?: boolean;
 }) {
+  const [playBusy, setPlayBusy] = useState(false);
+  const albumRef = String(album.release_id ?? album.ref);
+  const albumLiked = useLiked({ targetType: 'album', ref: albumRef, data: { title: album.title, artist: album.artist, cover_url: album.cover_small_url || album.cover_url } });
+  const handlePlay = async () => {
+    if (playBusy) return;
+    setPlayBusy(true);
+    try {
+      await playCatalogAlbum(albumRef, albumPath(album));
+    } finally {
+      setPlayBusy(false);
+    }
+  };
   return (
     <AlbumCard
       album={catalogLook(album)}
       showArtist={showArtist}
       menu={(at, onClose) => <AlbumMenu album={album} at={at} onClose={onClose} />}
-      overlay={onDownload && album.owned_status !== 'full' && (
-        <IconButton icon="download" label={`Скачать «${album.title}»`} onClick={onDownload} busy={busy} size={18}
-          className="!absolute bottom-2 right-2 !h-10 !w-10 bg-black/60 !text-white hover:bg-black/75" />
-      )}
+      overlay={
+        <>
+          <div
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+            className={cx(
+              'absolute right-2 top-2 transition duration-150 focus-within:opacity-100',
+              albumLiked ? 'opacity-100' : 'opacity-0 group-hover/card:opacity-100',
+            )}
+          >
+            <LikeButton
+              targetType="album"
+              refId={albumRef}
+              title={album.title}
+              size={16}
+              data={{ title: album.title, artist: album.artist, cover_url: album.cover_small_url || album.cover_url }}
+              className="!h-8 !w-8 bg-black/65 backdrop-blur-sm hover:bg-black/80"
+            />
+          </div>
+          {onDownload && album.owned_status !== 'full' && (
+            <IconButton icon="download" label={`Скачать «${album.title}»`} onClick={onDownload} busy={busy} size={17}
+              className="!absolute bottom-2 left-2 !h-9 !w-9 bg-black/65 !text-white backdrop-blur-sm hover:bg-black/80" />
+          )}
+          <button
+            type="button"
+            aria-label={`Слушать альбом «${album.title}»`}
+            title={`Слушать «${album.title}»`}
+            disabled={playBusy}
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); void handlePlay(); }}
+            className={cx(
+              'absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-accent text-on-accent shadow-xl transition duration-150 hover:scale-105 active:scale-95 focus-visible:opacity-100',
+              playBusy ? 'opacity-100' : 'translate-y-1 opacity-0 group-hover/card:translate-y-0 group-hover/card:opacity-100',
+            )}
+          >
+            {playBusy ? <Spinner size={18} /> : <Icon name="play" size={19} filled className="translate-x-px" />}
+          </button>
+        </>
+      }
       extra={
         <>
           {showSources && <AlbumSourceMarks album={album} className="mt-1" />}

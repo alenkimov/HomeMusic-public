@@ -4,23 +4,29 @@ import { VirtualRows } from '../components/VirtualRows';
 import { TrackTitle } from '../components/TrackTitle';
 import { useCallback, useContext, memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, errorMessage, isAbort, peekCache, searchTracksCacheKey, withQuery } from '../api/client';
-import type { NdLikedOut, Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchRecentIn, SearchTrackOut, SearchTracksOut } from '../api/types';
+import type { CatalogPlaylist, NdLikedOut, Candidate, SearchArtistOut, SearchOut, SearchRecent, SearchRecentIn, SearchTrackOut, SearchTracksOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, TrackTableHeader, listenTrack } from '../components/catalog';
+import { ContextMenu, useContextMenu } from '../components/ContextMenu';
+import { LikeButton } from '../components/LikeButton';
+import { useMarkActions } from '../components/LibraryMarks';
+import { SaveButton } from '../components/PlaylistsButton';
 import { TrackTable } from '../components/TrackTable';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { CatalogSourceMarks } from '../components/CatalogSourceMarks';
 import { CandidateRow, fileRef } from '../components/candidate';
 import { ServiceText } from '../components/ServiceBadge';
 import { Icon } from '../components/Icon';
-import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner } from '../components/ui';
+import { Button, Cover, Empty, ErrorState, IconButton, Notice, PageBar, SectionTitle, Segmented, SkeletonRows, Spinner, cx } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { useHubEvent } from '../lib/events';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { isCommittedEnter } from '../lib/keys';
-import { extendQueue, markQueued, useListen } from '../lib/listen';
+import { extendQueue, listen, markQueued, useListen } from '../lib/listen';
+import { playCatalogAlbum, playSpotifyPlaylist } from '../lib/quickPlay';
 import { PlaylistRow } from '../components/Playlist';
-import { RouteBackground, albumPath, artistPath, enc, navigate } from '../lib/router';
+import { RouteBackground, albumPath, artistPath, enc, matchPath, navigate } from '../lib/router';
+import { attempt } from '../lib/ui';
 import { useLiveSearch } from '../lib/search';
 import { getTrackIndex, searchTrackIndex } from '../lib/trackSearch';
 import { spotifyURL } from '../lib/spotify';
@@ -271,22 +277,7 @@ function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
       {(clearError || res.error) && <div className="px-4 pb-3"><Notice>{clearError || res.error}</Notice></div>}
       <ul id="recent-searches-list">
         {(expanded ? recent : recent.slice(0, 8)).map((r) => (
-          <li key={r.key} className="flex items-center pr-4 hover:bg-fg/5">
-            <button type="button" className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left" onClick={() => (r.link ? navigate(r.link) : onPick(r.title))}>
-              {r.kind === 'query' ? (
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center text-dim">
-                  <Icon name="search" size={18} />
-                </span>
-              ) : (
-                <Cover src={r.cover_url} size={48} round={r.kind === 'artist'} icon={r.kind === 'artist' ? 'user' : r.kind === 'album' ? 'disc' : 'note'} alt="" />
-              )}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[15px]"><TrackTitle title={r.title} track={r.kind === 'track' ? r : undefined} /></span>
-                <span className="block truncate text-[13px] text-muted">{[RECENT_KIND[r.kind], r.subtitle].filter(Boolean).join(' · ')}</span>
-              </span>
-            </button>
-            <IconButton icon="x" size={16} label={`Убрать из недавнего: ${r.title}`} onClick={() => forget(r.key)} className="w-10 text-dim hover:text-fg" />
-          </li>
+          <RecentSearchItem key={r.key} item={r} onPick={onPick} onForget={() => forget(r.key)} />
         ))}
       </ul>
       {recent.length > 8 && (
@@ -501,10 +492,7 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
           <ul className="space-y-1 px-4">
             {playlists.slice(0, 6).map((p) => (
               <li key={p.id}>
-                <PlaylistRow
-                  playlist={{ title: p.title, to: `/spotify/playlist/${enc(p.id)}?q=${enc(q)}`, cover: p.cover_url, kind: 'Плейлист Spotify', owners: p.owner ? [p.owner] : ['Spotify'], count: p.total_tracks }}
-                  className="rounded-lg !px-2 hover:bg-hover"
-                />
+                <SearchPlaylistRow playlist={p} query={q} />
               </li>
             ))}
           </ul>
@@ -522,6 +510,164 @@ const CatalogResults = memo(function CatalogResults({ q, search, onSearchFiles }
     </div>
   );
 });
+
+/** A recent search item with instant play-over-cover and save/like controls for albums and tracks. */
+function RecentSearchItem({ item: r, onPick, onForget }: { item: SearchRecent; onPick: (q: string) => void; onForget: () => void }) {
+  const [playBusy, setPlayBusy] = useState(false);
+  const albumRef = r.kind === 'album' ? (r.ref || (r.link ? matchPath('/album/:ref', r.link)?.ref : null) || null) : null;
+  const trackRef = r.kind === 'track' ? r.ref : null;
+  const canPlay = !!(albumRef || trackRef);
+
+  const handlePlay = async () => {
+    if (playBusy) return;
+    if (trackRef) {
+      listen({ ref: trackRef, title: r.title, artist: r.subtitle ?? '', cover_url: r.cover_url ?? undefined });
+      return;
+    }
+    if (albumRef) {
+      setPlayBusy(true);
+      try {
+        await playCatalogAlbum(albumRef, r.link ?? undefined);
+      } finally {
+        setPlayBusy(false);
+      }
+    }
+  };
+
+  return (
+    <li className="group relative flex items-center pr-3 hover:bg-fg/5">
+      <button type="button" className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left" onClick={() => (r.link ? navigate(r.link) : onPick(r.title))}>
+        {r.kind === 'query' ? (
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center text-dim">
+            <Icon name="search" size={18} />
+          </span>
+        ) : (
+          <Cover src={r.cover_url} size={48} round={r.kind === 'artist'} icon={r.kind === 'artist' ? 'user' : r.kind === 'album' ? 'disc' : 'note'} alt="" />
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px]"><TrackTitle title={r.title} track={r.kind === 'track' ? r : undefined} /></span>
+          <span className="block truncate text-[13px] text-muted">{[RECENT_KIND[r.kind], r.subtitle].filter(Boolean).join(' · ')}</span>
+        </span>
+      </button>
+      {canPlay && (
+        <button
+          type="button"
+          aria-label={`Слушать: ${r.title}`}
+          title={`Слушать: ${r.title}`}
+          disabled={playBusy}
+          onClick={(e) => { e.stopPropagation(); void handlePlay(); }}
+          className={cx(
+            'absolute left-4 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition focus-visible:opacity-100',
+            playBusy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+          )}
+        >
+          {playBusy ? <Spinner size={18} /> : <Icon name="play" size={20} filled className="translate-x-px" />}
+        </button>
+      )}
+      {albumRef && (
+        <LikeButton
+          targetType="album"
+          refId={albumRef}
+          title={r.title}
+          size={19}
+          data={{ title: r.title, artist: r.subtitle ?? '', cover_url: r.cover_url }}
+          className="!h-10 !w-10"
+        />
+      )}
+      {trackRef && (
+        <SaveButton
+          refId={trackRef}
+          title={r.title}
+          size={19}
+          data={{ ref: trackRef, title: r.title, artist: r.subtitle ?? '', cover_url: r.cover_url }}
+          className="!h-10 !w-10"
+        />
+      )}
+      <IconButton icon="x" size={16} label={`Убрать из недавнего: ${r.title}`} onClick={onForget} className="!h-10 !w-10 text-dim hover:text-fg" />
+    </li>
+  );
+}
+
+/** A Spotify playlist search result with hover play-over-cover, quick save-to-library heart, and context menu. */
+function SearchPlaylistRow({ playlist: p, query }: { playlist: CatalogPlaylist; query: string }) {
+  const [playBusy, setPlayBusy] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const menu = useContextMenu();
+  const { marks, toggle } = useMarkActions();
+  const canonicalPath = `/spotify/playlist/${enc(p.id)}`;
+  const to = `${canonicalPath}?q=${enc(query)}`;
+  const markTarget = { kind: 'playlist' as const, path: canonicalPath, title: p.title, cover: p.cover_url, artist: p.owner ?? 'Spotify' };
+  const rowMark = marks.find((m) => m.path === canonicalPath);
+  const liked = !!rowMark?.liked;
+  const pinned = !!rowMark?.pinned;
+
+  const handlePlay = async () => {
+    if (playBusy) return;
+    setPlayBusy(true);
+    try {
+      await playSpotifyPlaylist(p.id, to);
+    } finally {
+      setPlayBusy(false);
+    }
+  };
+
+  const handleImport = async () => {
+    if (importBusy) return;
+    setImportBusy(true);
+    const imp = await attempt(() => api.createImport({ source: 'spotify', method: 'link', url: `spotify:playlist:${p.id}` }));
+    setImportBusy(false);
+    if (imp) navigate(`/import/${imp.id}`);
+  };
+
+  return (
+    <div className="group relative">
+      <PlaylistRow
+        playlist={{ title: p.title, to, cover: p.cover_url, kind: 'Плейлист Spotify', owners: p.owner ? [p.owner] : ['Spotify'], count: p.total_tracks }}
+        className="rounded-lg !px-2 hover:bg-hover"
+        onMenu={menu.openAt}
+        actions={
+          <IconButton
+            icon="heart"
+            filled={liked}
+            size={19}
+            aria-pressed={liked}
+            label={liked ? `Убрать «${p.title}» из любимых` : `Добавить «${p.title}» в любимые`}
+            onClick={() => toggle(markTarget, 'like', !liked)}
+            className={cx('!h-10 !w-10 shrink-0', liked ? '!text-accent' : 'text-muted hover:text-fg')}
+          />
+        }
+      />
+      <button
+        type="button"
+        aria-label={`Слушать плейлист «${p.title}»`}
+        title={`Слушать «${p.title}»`}
+        disabled={playBusy}
+        onClick={(e) => { e.stopPropagation(); void handlePlay(); }}
+        className={cx(
+          'absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition focus-visible:opacity-100',
+          playBusy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+        )}
+      >
+        {playBusy ? <Spinner size={18} /> : <Icon name="play" size={20} filled className="translate-x-px" />}
+      </button>
+      {menu.shown && (
+        <ContextMenu
+          at={menu.at}
+          head={{ title: p.title, sub: p.owner || 'Spotify', cover: <Cover src={p.cover_url} size={44} icon="playlist" /> }}
+          onClose={menu.close}
+          entries={[
+            { icon: 'play', label: 'Слушать', onSelect: () => void handlePlay() },
+            { icon: 'playlist', label: 'Открыть плейлист', onSelect: () => navigate(to) },
+            'sep',
+            { icon: 'heart', label: liked ? 'Убрать из любимых' : 'Добавить в любимые', active: liked, onSelect: () => toggle(markTarget, 'like', !liked) },
+            { icon: 'pin', label: pinned ? 'Открепить плейлист' : 'Закрепить плейлист', active: pinned, onSelect: () => toggle(markTarget, 'pin', !pinned) },
+            { icon: 'transfer', label: 'Импортировать в библиотеку', disabled: importBusy, onSelect: () => void handleImport() },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
 
 /** A result of the search: whatever is done with it — opened, played, ♥ — it was found, and goes to «Недавнее». */
 function Opened({ item, className, children }: { item: SearchRecentIn; className?: string; children: ReactNode }) {

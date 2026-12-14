@@ -45,7 +45,7 @@ export function AlbumCard({ album, showArtist = true, overlay, extra, menu, clas
   const cover = <Cover src={album.cover} icon="disc" alt={album.title} className="aspect-square w-full" />;
   return (
     <>
-      <div className={cx('relative min-w-0 select-none [-webkit-touch-callout:none]', className)} {...(menu ? menuPressProps(m.openAt) : {})}>
+      <div className={cx('group/card relative min-w-0 select-none [-webkit-touch-callout:none]', className)} {...(menu ? menuPressProps(m.openAt) : {})}>
         <div className="relative">
           {album.to ? <Link to={album.to} className="block" tabIndex={-1} aria-hidden="true">{cover}</Link> : cover}
           {overlay}

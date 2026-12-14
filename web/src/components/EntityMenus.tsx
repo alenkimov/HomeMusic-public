@@ -12,6 +12,7 @@ import { copyImage, copyText } from '../lib/share';
 import { toggleLike, useLiked } from '../lib/stars';
 import { attempt, toast } from '../lib/ui';
 import { startWave } from '../lib/wave';
+import { playCatalogAlbum, playNdAlbum } from '../lib/quickPlay';
 import { BrandIcon } from './BrandIcon';
 import { ContextMenu, type MenuItemSpec, type MenuAt } from './ContextMenu';
 import { useMenuDestination } from './MenuDestination';
@@ -69,6 +70,7 @@ export function AlbumMenu({ album, at, onClose }: { album: MenuAlbum; at: MenuAt
       head={{ title: album.title, sub: album.artist, cover: <Cover src={album.cover_small_url || album.cover_url} size={44} icon="disc" /> }}
       onClose={onClose}
       entries={[
+        { icon: 'play', label: 'Слушать', onSelect: () => void playCatalogAlbum(String(album.release_id ?? album.ref), to) },
         { icon: 'disc', label: 'Открыть альбом', onSelect: () => navigate(to) },
         ...commands,
         full ? { icon: 'download', label: 'Скачано', active: true, done: true, disabled: true, onSelect: () => {} }
@@ -141,6 +143,7 @@ export function NdAlbumMenu({ album, at, onClose }: { album: MenuNdAlbum; at: Me
       head={{ title: album.title, sub: album.artist, cover: <Cover src={album.cover_url} size={44} icon="disc" /> }}
       onClose={onClose}
       entries={[
+        { icon: 'play', label: 'Слушать', onSelect: () => void playNdAlbum(album.id, to) },
         { icon: 'disc', label: 'Открыть альбом', onSelect: () => navigate(to) },
         ...commands,
         album.artist_id && {
