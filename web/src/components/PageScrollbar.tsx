@@ -120,7 +120,7 @@ export function PageScrollbar({ panel }: { panel: boolean }) {
       aria-hidden="true"
       className={cx(
         'pointer-events-none fixed z-30 w-3',
-        // the panel's edge on a computer (it stands 8px in from the window), the window's otherwise
+        // floats cleanly along the right inner edge of .hm-page (panel stands 8px in from the window)
         panel ? 'right-[11px] top-[calc(var(--page-top)+6px)] bottom-[calc(var(--tabbar-h)+6px)]' : 'right-0.5 top-1 bottom-[calc(var(--tabbar-h)+4px)]',
       )}
     >

@@ -31,12 +31,12 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
   // the downloads: in «Меню». A page of the library is none of the sections: its own row below is lit
   const shown = active !== 'library' && active && !NAV.some((x) => x.id === active) ? 'more' : active;
   const item = 'flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors';
-  const navBtn = 'relative flex min-h-10 items-center justify-center rounded-xl transition-colors';
+  const navBtn = 'relative flex min-h-10 items-center justify-center rounded-lg transition-colors';
   const at = (to: string) => route.path === to;
 
   return (
     <aside className="hm-sidebar fixed bottom-(--tabbar-h) left-2 top-2 z-30 flex w-[calc(var(--side-w)-8px)] flex-col gap-2 overflow-hidden overscroll-contain" aria-label="Разделы и медиатека">
-      <nav className="flex flex-col gap-0.5 rounded-2xl bg-surface p-2 min-[1100px]:grid min-[1100px]:grid-cols-3 min-[1100px]:gap-1 min-[1100px]:p-1.5" aria-label="Разделы">
+      <nav className="flex flex-col gap-0.5 rounded-lg bg-surface p-2 min-[1100px]:grid min-[1100px]:grid-cols-3 min-[1100px]:gap-1 min-[1100px]:p-1.5" aria-label="Разделы">
         {NAV.map((t) => {
           const on = shown === t.id;
           return (
@@ -61,7 +61,7 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
         <Link to="/liked/albums" aria-label="Любимые альбомы" title="Любимые альбомы" className={cx(navBtn, 'min-[1100px]:hidden', at('/liked/albums') ? 'text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}><Icon name="disc" size={20} /></Link>
         <Link to="/playlists" aria-label="Плейлисты" title="Плейлисты" className={cx(navBtn, 'min-[1100px]:hidden', at('/playlists') ? 'text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}><Icon name="playlist" size={20} /></Link>
       </nav>
-      <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-surface">
+      <div className="flex min-h-0 flex-1 flex-col rounded-lg bg-surface">
       <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 pl-2 pr-1 pt-1.5">
         <div className="flex items-center justify-between py-1 pl-3 pr-1">
           <Link to="/playlists" className="text-xs font-semibold uppercase tracking-wide text-dim hover:text-fg">Плейлисты</Link>

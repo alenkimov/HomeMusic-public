@@ -1,14 +1,20 @@
-/* The document scrolls under the desktop chrome. Keep the four corners at the viewport edges. */
+/* The document scrolls under the desktop chrome. Keep the four corners crisp at the viewport edges (Spotify-grade 8px). */
 @media (hover: hover) and (pointer: fine) {
-  .hm-page { border-radius: var(--radius-2xl); }
+  .hm-page { border-radius: var(--radius-lg); }
+  .hm-page header.sticky,
+  .hm-page .hm-artist-wide {
+    border-top-left-radius: var(--radius-lg);
+    border-top-right-radius: var(--radius-lg);
+  }
+  .hm-page .hm-artist-wide { overflow: hidden; }
   .hm-page::after {
     content: "";
     position: fixed;
     pointer-events: none;
-    z-index: 31;
+    z-index: 25;
     inset: var(--page-top) 8px var(--tabbar-h) calc(var(--side-w) + 8px);
     border-radius: inherit;
-    box-shadow: 0 0 0 8px var(--hm-window);
+    box-shadow: 0 0 0 100vmax var(--hm-window);
   }
   :root { --hm-window: var(--color-bg); }
 }

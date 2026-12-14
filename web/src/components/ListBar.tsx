@@ -146,7 +146,7 @@ export function BarWindow({ icon, label, children }: { icon: IconName; label: st
       {open && desktop && (
         <div data-scroll-lock className="contents">
           <button type="button" aria-label="Закрыть" className="fixed inset-0 z-10 cursor-default overflow-hidden overscroll-contain" onClick={() => setOpen(false)} />
-          <div className="anim-up absolute right-4 top-full z-20 w-96 max-w-[calc(100vw-2rem)] overflow-hidden overscroll-contain rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label={label}>
+          <div className="anim-up absolute right-4 top-full z-20 w-96 max-w-[calc(100vw-2rem)] overflow-hidden overscroll-contain rounded-xl bg-raised p-4 shadow-2xl" role="dialog" aria-label={label}>
             <div className="pb-2 font-bold">{label}</div>
             {children}
           </div>
@@ -168,7 +168,7 @@ export function BarWindow({ icon, label, children }: { icon: IconName; label: st
 export function InlineTagsPanel({ tags, onClose }: { tags: ListTags; onClose: () => void }) {
   const narrowed = filterActive(tags.filter);
   return (
-    <div className="rounded-2xl border border-line/70 bg-surface/90 p-4" role="region" aria-label="Фильтр по тегам">
+    <div className="rounded-xl border border-line/70 bg-surface/90 p-4" role="region" aria-label="Фильтр по тегам">
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className="text-sm font-semibold">Теги</span>
@@ -292,12 +292,14 @@ export function ListBar({
       <PageBar
         ref={bar}
         className={cx(
-          'pt-safe sticky top-(--page-top) z-20 border-b backdrop-blur-xl transition-colors',
-          solid ? 'border-fg/[0.08] bg-bg/95' : 'border-fg/[0.06] bg-bg/72',
+          'pt-safe sticky top-(--page-top) z-20 backdrop-blur-xl transition-colors',
+          solid
+            ? 'bg-bg/95 shadow-[inset_0_-1px_0_rgb(245_245_247/0.08)]'
+            : 'bg-bg/72 shadow-[inset_0_-1px_0_rgb(245_245_247/0.06)]',
         )}
         toolbar={toolbar}
       >
-        <div className={cx('relative flex min-h-14 items-center gap-0.5 sm:gap-1', compactActions ? 'px-1.5' : 'px-2 lg:px-4')}>
+        <div className={cx('relative flex min-h-14 items-center gap-0.5 sm:gap-1', compactActions ? 'px-1.5' : 'px-2 lg:px-5')}>
           {search?.alone ? (
             <>
               <IconButton icon="back" label="Закрыть поиск" onClick={search.close} />
@@ -373,7 +375,7 @@ export function ListBar({
           {tags && !isInlineTags && internalTagsOpen && desktop && (
             <div data-scroll-lock className="contents">
               <button type="button" aria-label="Закрыть теги" className="fixed inset-0 z-10 cursor-default overflow-hidden overscroll-contain" onClick={closeTags} />
-              <div className="anim-up absolute right-4 top-full z-20 max-h-[70dvh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label="Теги">
+              <div className="anim-up absolute right-4 top-full z-20 max-h-[70dvh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-xl bg-raised p-4 shadow-2xl" role="dialog" aria-label="Теги">
                 <TagFilterBody {...tags} wrap />
                 <div className="flex items-center justify-between pt-3 text-sm text-muted">
                   <span className="tabular-nums">{tags.count} из {tags.songIds.length}</span>
