@@ -6,7 +6,7 @@ import { fmtSize } from '../lib/format';
 import { useHubReachable } from '../lib/reach';
 import { confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
-import { IconButton, Spinner, cx } from './ui';
+import { cx } from './ui';
 
 /** The mark of a list's bar that keeps the list on the device (`lib/offline.ts`): a tap fetches its tracks, so they
  * play without the network; a tap on a kept list lets it go. While it is being fetched the mark says how far it is.
@@ -52,14 +52,48 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
       : st.done < st.total
         ? `На устройстве ${st.done} из ${st.total}${st.failed ? ` — ${st.failed} не скачалось` : ''}. Нажмите, чтобы убрать`
         : 'На устройстве, играет без сети. Нажмите, чтобы убрать';
-  if (st.kept && st.busy)
-    return (
-      <button type="button" onClick={() => void tap()} title={label} aria-label={label} className="flex h-11 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs tabular-nums text-accent">
-        <Spinner size={16} />
-        {st.done}/{st.total}
-      </button>
-    );
-  return <IconButton icon={st.kept ? 'check' : 'download'} label={label} aria-pressed={st.kept} onClick={() => void tap()} className={st.kept ? (st.done < st.total ? '!text-warn' : '!text-accent') : offlineSupported() ? undefined : 'opacity-50'} />;
+  const busy = st.kept && st.busy;
+  const partial = st.kept && !st.busy && st.done < st.total;
+  return (
+    <button
+      type="button"
+      onClick={() => void tap()}
+      title={label}
+      aria-label={label}
+      aria-pressed={st.kept}
+      aria-busy={busy || undefined}
+      className={cx(
+        'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:bg-fg/10 active:scale-95',
+        !st.kept && (offlineSupported() ? 'text-muted hover:text-fg' : 'text-muted opacity-50'),
+      )}
+    >
+      {busy ? (
+        <span className="relative flex size-6 items-center justify-center text-accent" aria-hidden="true">
+          <svg viewBox="0 0 24 24" className="hm-spin absolute inset-0 size-6" fill="none">
+            <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2" />
+            <path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+          </svg>
+          <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 3.2v8.2M4.7 8.4 8 11.7l3.3-3.3" />
+          </svg>
+        </span>
+      ) : st.kept ? (
+        <span
+          className={cx(
+            'flex size-[22px] items-center justify-center rounded-full',
+            partial ? 'bg-warn text-bg' : 'bg-accent text-on-accent',
+          )}
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 3.2v8.2M4.7 8.4 8 11.7l3.3-3.3" />
+          </svg>
+        </span>
+      ) : (
+        <Icon name="download" size={20} />
+      )}
+    </button>
+  );
 }
 
 export function DownloadedPlaylist({ path, count }: { path: string; count?: number }) {
