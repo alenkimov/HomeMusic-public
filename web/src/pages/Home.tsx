@@ -33,8 +33,8 @@ export function HomePage() {
           className="grid size-11 place-items-center rounded-full text-muted hover:bg-raised hover:text-fg">
           <Icon name="history" size={21} />
         </Link>
-        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы" className="shrink-0 [@media(hover:hover)_and_(pointer:fine)_and_(min-width:1100px)]:hidden">
-          <span className="relative flex h-11 w-11 items-center justify-center rounded-full text-fg">
+        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы" className="shrink-0">
+          <span className="relative flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-fg">
             <Icon name="bell" size={21} />
             {fresh > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-bg" />}
           </span>

@@ -1,10 +1,8 @@
 import { CreatePlaylist, LibraryList } from './LibraryList';
-import { Fragment } from 'react';
 import { api } from '../api/client';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { useUnseenReleases } from '../lib/releases';
 import { Link, navigate, useRoute } from '../lib/router';
 import { Icon, type IconName } from './Icon';
 import type { Tab } from './TabBar';
@@ -24,7 +22,6 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
     queryFn: (s) => api.playlists(s),
     keep: 'playlists',
   });
-  const fresh = useUnseenReleases();
   // the saved filters by tags (lib/tags.ts)
   const sels = useHubQuery({
     queryKey: qk.library.selections(),
@@ -34,44 +31,45 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
   // the downloads: in «Меню». A page of the library is none of the sections: its own row below is lit
   const shown = active !== 'library' && active && !NAV.some((x) => x.id === active) ? 'more' : active;
   const item = 'flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors';
+  const navBtn = 'relative flex min-h-10 items-center justify-center rounded-xl transition-colors';
   const at = (to: string) => route.path === to;
 
   return (
-    <aside className="hm-sidebar fixed bottom-(--tabbar-h) left-2 top-2 z-30 flex w-[calc(var(--side-w)-8px)] flex-col gap-2" aria-label="Разделы и медиатека">
-      <nav className="space-y-0.5 rounded-2xl bg-surface p-2" aria-label="Разделы">
+    <aside className="hm-sidebar fixed bottom-(--tabbar-h) left-2 top-2 z-30 flex w-[calc(var(--side-w)-8px)] flex-col gap-2 overflow-hidden overscroll-contain" aria-label="Разделы и медиатека">
+      <nav className="flex flex-col gap-0.5 rounded-2xl bg-surface p-2 min-[1100px]:grid min-[1100px]:grid-cols-3 min-[1100px]:gap-1 min-[1100px]:p-1.5" aria-label="Разделы">
         {NAV.map((t) => {
           const on = shown === t.id;
           return (
-            <Fragment key={t.id}>
-            {/* what the followed artists released: before «Меню», which is the last of the sections */}
-            {t.id === 'more' && (
-            <Link title="Релизы" aria-label="Релизы" to="/subscriptions" aria-current={at('/subscriptions') ? 'page' : undefined} className={cx(item, at('/subscriptions') ? 'bg-accent/15 font-semibold text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}>
-              <Icon name="bell" size={20} stroke={at('/subscriptions') ? 2.4 : 2} />
-              <span className="flex-1">Релизы</span>
-              {fresh > 0 && <span className="min-w-5 rounded-full bg-accent px-1.5 text-center text-[11px] font-bold leading-5 text-on-accent">{fresh > 99 ? '99+' : fresh}</span>}
-            </Link>
-            )}
-            <Link title={t.label} aria-label={t.label} to={on ? t.to : (last[t.id] ?? t.to)} aria-current={on ? 'page' : undefined} className={cx(item, on ? 'bg-accent/15 font-semibold text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}>
+            <Link
+              key={t.id}
+              title={t.label}
+              aria-label={t.label}
+              to={on ? t.to : (last[t.id] ?? t.to)}
+              aria-current={on ? 'page' : undefined}
+              className={cx(navBtn, on ? 'bg-accent/15 text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}
+            >
               <Icon name={t.icon} size={20} stroke={on ? 2.4 : 2} />
-              <span className="flex-1">{t.label}</span>
               {t.id === 'more' && activeDownloads > 0 && (
-                <span className="min-w-5 rounded-full bg-accent px-1.5 text-center text-[11px] font-bold leading-5 text-on-accent">{activeDownloads > 99 ? '99+' : activeDownloads}</span>
+                <span className="absolute left-1/2 top-1 ml-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold leading-none text-on-accent ring-2 ring-bg">
+                  {activeDownloads > 99 ? '99+' : activeDownloads}
+                </span>
               )}
             </Link>
-            </Fragment>
           );
         })}
-        <Link to="/liked" aria-label="Любимое" title="Любимое" className={cx(item, 'min-[1100px]:hidden', at('/liked') ? 'text-accent' : 'text-muted')}><Icon name="heart" size={20} /></Link>
-        <Link to="/liked/albums" aria-label="Любимые альбомы" title="Любимые альбомы" className={cx(item, 'min-[1100px]:hidden text-muted')}><Icon name="disc" size={20} /></Link>
-        <Link to="/playlists" aria-label="Плейлисты" title="Плейлисты" className={cx(item, 'min-[1100px]:hidden', at('/playlists') ? 'text-accent' : 'text-muted')}><Icon name="playlist" size={20} /></Link>
+        <Link to="/liked" aria-label="Любимое" title="Любимое" className={cx(navBtn, 'min-[1100px]:hidden', at('/liked') ? 'text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}><Icon name="heart" size={20} /></Link>
+        <Link to="/liked/albums" aria-label="Любимые альбомы" title="Любимые альбомы" className={cx(navBtn, 'min-[1100px]:hidden', at('/liked/albums') ? 'text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}><Icon name="disc" size={20} /></Link>
+        <Link to="/playlists" aria-label="Плейлисты" title="Плейлисты" className={cx(navBtn, 'min-[1100px]:hidden', at('/playlists') ? 'text-accent' : 'text-muted hover:bg-fg/5 hover:text-fg')}><Icon name="playlist" size={20} /></Link>
       </nav>
       <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-surface">
-      <div className="flex items-center justify-between px-3 pt-1 text-muted" role="group" aria-label="Библиотека">
-        <CreatePlaylist />
-        <IconButton icon="search" size={19} label="Поиск по библиотеке" onClick={() => navigate('/library/search')} />
-      </div>
-      <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2 pt-0">
-        <Link to="/playlists" className="block px-3 py-2 text-xs font-semibold uppercase tracking-wide text-dim hover:text-fg">Плейлисты</Link>
+      <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 pl-2 pr-1 pt-1.5">
+        <div className="flex items-center justify-between py-1 pl-3 pr-1">
+          <Link to="/playlists" className="text-xs font-semibold uppercase tracking-wide text-dim hover:text-fg">Плейлисты</Link>
+          <div className="flex items-center gap-0.5 text-muted" role="group" aria-label="Библиотека">
+            <CreatePlaylist compact />
+            <IconButton icon="search" size={17} label="Поиск по библиотеке" onClick={() => navigate('/library/search')} className="!h-8 !w-8" />
+          </div>
+        </div>
         <LibraryList kind="playlist" lists={lists.data} compact />
         <Link to="/liked/albums" className="block px-3 pb-2 pt-4 text-xs font-semibold uppercase tracking-wide text-dim hover:text-fg">Альбомы</Link>
         <LibraryList kind="album" compact />

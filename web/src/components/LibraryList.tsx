@@ -22,7 +22,9 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { queryClient } from '../lib/queryClient';
 import { useLikedCount } from '../lib/stars';
-import { likedListId, playlistListId } from '../lib/playbackModes';
+import { albumListId, likedListId, ndAlbumListId, playlistListId } from '../lib/playbackModes';
+import { withAlbumCover } from '../lib/albumTracks';
+import { needsTrackFile } from '../lib/findFile';
 
 const changes = new EventTarget();
 function subscribe(fn: () => void) {
@@ -61,6 +63,43 @@ function albumAddress(path: string) {
   const key = ref ? qk.source('album:' + ref, 0) : nd ? qk.library.ndAlbum(nd) : null;
   const release = key && queryClient.getQueryData<{ release_id?: number }>(key)?.release_id;
   return release ? '/album/' + release : path;
+}
+
+function albumPlayLoader(path: string, visitKey: string) {
+  const ref = matchPath('/album/:ref', path)?.ref;
+  if (ref) {
+    return async () => {
+      visit(visitKey, path);
+      const album = await queryClient.ensureQueryData({
+        queryKey: qk.source('album:' + ref, 0),
+        queryFn: ({ signal }) => api.album(ref, signal),
+        revalidateIfStale: true,
+      });
+      const all = withAlbumCover(album.tracks, album.cover_url);
+      const main = all.filter((t) => !t.album_bonus);
+      const playableMain = main.filter((t) => !needsTrackFile(t));
+      const tracks = playableMain.length ? playableMain : all.filter((t) => !needsTrackFile(t));
+      return { tracks, context: 'album', listId: albumListId(album.ref, album.release_id) };
+    };
+  }
+  const ndId = matchPath('/lib/album/:id', path)?.id;
+  if (ndId) {
+    return async () => {
+      visit(visitKey, path);
+      const album = await queryClient.ensureQueryData({
+        queryKey: qk.library.ndAlbum(ndId),
+        queryFn: ({ signal }) => api.ndAlbum(ndId, signal),
+        revalidateIfStale: true,
+      });
+      const tracks = withAlbumCover(album.tracks, album.cover_url);
+      return {
+        tracks,
+        context: 'album',
+        listId: album.release_id ? albumListId(String(album.release_id), album.release_id) : ndAlbumListId(ndId),
+      };
+    };
+  }
+  return null;
 }
 
 type Row = MarkTarget & { playlist?: PlaylistOut; pinned?: boolean };
@@ -204,6 +243,10 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
               visit(key, row.path);
               return (await queryClient.ensureQueryData({ queryKey: qk.library.playlist(p.id), queryFn: ({ signal }) => api.playlist(p.id, signal), revalidateIfStale: true })).tracks;
             }} />}
+          {compact && kind === 'album' && (() => {
+            const load = albumPlayLoader(row.path, key);
+            return load ? <PlayOver name={row.title} context="album" page={row.path} load={load} /> : null;
+          })()}
       </div>;
     })}
     </div>
@@ -222,7 +265,7 @@ export function PlayOver({
   context?: string;
   listId?: string | null;
   page: string;
-  load: () => Promise<readonly TrackOut[] | { tracks: readonly TrackOut[]; context?: string }>;
+  load: () => Promise<readonly TrackOut[] | { tracks: readonly TrackOut[]; context?: string; listId?: string | null }>;
 }) {
   const [busy, setBusy] = useState(false);
   const play = async () => {
@@ -233,7 +276,8 @@ export function PlayOver({
     if (!res) return;
     const tracks = 'tracks' in res ? res.tracks : res;
     const ctx = 'tracks' in res ? (res.context ?? context) : context;
-    if (tracks.length) playAll(tracks, { context: ctx, listId, page });
+    const id = 'tracks' in res && 'listId' in res ? res.listId : listId;
+    if (tracks.length) playAll(tracks, { context: ctx, listId: id, page });
   };
   return (
     <button
@@ -248,7 +292,7 @@ export function PlayOver({
   );
 }
 
-export function CreatePlaylist() {
+export function CreatePlaylist({ compact }: { compact?: boolean } = {}) {
   const [open, show] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -266,7 +310,7 @@ export function CreatePlaylist() {
   };
 
   return <>
-    <IconButton icon="plus" size={22} label="Создать плейлист" onClick={() => show(true)} />
+    <IconButton icon="plus" size={compact ? 19 : 22} label="Создать плейлист" onClick={() => show(true)} className={compact ? '!h-8 !w-8' : undefined} />
     {open && <Sheet open title="Новый плейлист" onClose={() => show(false)}>
       <form onSubmit={create} className="flex flex-col gap-4">
         <input autoFocus className="input flex-1" placeholder="Название нового плейлиста" aria-label="Название нового плейлиста" value={name} onChange={(e) => setName(e.target.value)} />
