@@ -6,9 +6,9 @@ import { useDesktop } from '../lib/desktop';
 import { useClaimMobileSearch } from '../lib/mobileSearch';
 import { goBack } from '../lib/router';
 import { filterActive } from '../lib/tags';
-import { playAll } from '../lib/playList';
 import { Icon, type IconName } from './Icon';
 import { SearchDockContext, type ListSearch } from './ListSearch';
+import { PlayPair } from './PageHero';
 import { TagFilterBody, type ListTags } from './Tags';
 import { Button, IconButton, PageBar, Sheet, cx } from './ui';
 
@@ -144,13 +144,13 @@ export function BarWindow({ icon, label, children }: { icon: IconName; label: st
     <>
       <IconButton icon={icon} label={label} aria-pressed={open} onClick={() => setOpen((v) => !v)} />
       {open && desktop && (
-        <>
-          <button type="button" aria-label="Закрыть" className="fixed inset-0 z-10 cursor-default" onClick={() => setOpen(false)} />
-          <div className="anim-up absolute right-4 top-full z-20 w-96 max-w-[calc(100vw-2rem)] rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label={label}>
+        <div data-scroll-lock className="contents">
+          <button type="button" aria-label="Закрыть" className="fixed inset-0 z-10 cursor-default overflow-hidden overscroll-contain" onClick={() => setOpen(false)} />
+          <div className="anim-up absolute right-4 top-full z-20 w-96 max-w-[calc(100vw-2rem)] overflow-hidden overscroll-contain rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label={label}>
             <div className="pb-2 font-bold">{label}</div>
             {children}
           </div>
-        </>
+        </div>
       )}
       {/* beside the page, not in the bar: the bar is a layer of its own, under the player and the tabs */}
       {!desktop &&
@@ -164,84 +164,241 @@ export function BarWindow({ icon, label, children }: { icon: IconName; label: st
   );
 }
 
-/** The bar of a list of tracks (a playlist, «Любимое», a selection): it stays at the top of the screen. Over the
- * list's head it is only «back» and, at the right, the tags and the search; once the head has gone up it gets the
- * list's name and ▶. The search opens in the bar itself; the tags — in a window (`TagFilterBody`); the ones chosen
- * are a line above the tracks (`TagFilterChips`, the page's own). */
-export function ListBar({ title, back, tracks, context, listId, onPlay, search, tags, extra, end, offline, plain, toolbar }: { /** what stands at the very end of the bar, after ▶ (an artist's ⋯): there whether the page is scrolled or not */ end?: ReactNode; /** a page with no head of its own («История»): the bar is its title, there from the start */ plain?: boolean; title: string; back: string; tracks?: readonly TrackOut[]; context?: string; listId?: string | null; onPlay?: () => void; search?: ListSearch; tags?: ListTags; /** the list can be kept on the device: its key, its page and all of its tracks (`components/Offline.tsx`) */ offline?: { key: string; to: string; tracks: readonly TrackOut[] }; /** a mark of the list's own, before the tags («Режим микса») */ extra?: ReactNode; toolbar?: ReactNode }) {
+/** Inline desktop tags panel rendered directly beside the playlist cover inside `Hero`. */
+export function InlineTagsPanel({ tags, onClose }: { tags: ListTags; onClose: () => void }) {
+  const narrowed = filterActive(tags.filter);
+  return (
+    <div className="rounded-2xl border border-line/70 bg-surface/90 p-4" role="region" aria-label="Фильтр по тегам">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="text-sm font-semibold">Теги</span>
+          <span className="text-xs text-dim">1 клик — включить · 2 — исключить</span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Свернуть панель тегов"
+          title="Свернуть панель тегов"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-fg/10 hover:text-fg"
+        >
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      <div className="max-h-60 overflow-y-auto pr-1">
+        <TagFilterBody {...tags} wrap />
+      </div>
+      <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2.5 text-xs text-muted">
+        <span className="tabular-nums">{tags.count} из {tags.songIds.length}</span>
+        {narrowed && (
+          <button type="button" className="text-fg hover:underline" onClick={() => tags.onChange({})}>
+            Сбросить
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Unified sticky top bar for media pages (Artist, Album, Playlist, Liked, Selection, For You).
+ * Renders a single full-width translucent backdrop instead of per-button circular pills,
+ * shows the screen type (`kind`) beside Back (and smoothly reveals `title` on scroll),
+ * and keeps controls in a consistent order:
+ * `before · menu (⋯) · extra · pin (📌) · offline (⬇) · tags (🏷) · search (🔍) · like (♡) · shuffle (🔀) · play (▶) · end`. */
+export function ListBar({
+  title,
+  kind,
+  back,
+  tracks,
+  context,
+  listId,
+  onPlay,
+  before,
+  menu,
+  extra,
+  pin,
+  offline,
+  tags,
+  tagsOpen: controlledTagsOpen,
+  onTagsToggle,
+  search,
+  searchAction,
+  like,
+  end,
+  plain,
+  toolbar,
+}: {
+  title: string;
+  /** Screen type shown beside Back before scrolling (e.g. «Артист», «Альбом», «Плейлист», «Для вас»). */
+  kind?: string;
+  back: string;
+  tracks?: readonly TrackOut[];
+  context?: string;
+  listId?: string | null;
+  onPlay?: () => void;
+  /** Optional status indicator before the action buttons (e.g. `SourceStatuses`). */
+  before?: ReactNode;
+  /** Overflow ⋯ button. */
+  menu?: ReactNode;
+  /** Screen-specific control (e.g. mix mode / weekly issues / import). */
+  extra?: ReactNode;
+  /** Pin button (albums, playlists, selections). */
+  pin?: ReactNode;
+  /** Keep list offline on device (`components/Offline.tsx`). */
+  offline?: { key: string; to: string; tracks: readonly TrackOut[] };
+  tags?: ListTags;
+  /** Controlled open state for desktop inline tags panel (mobile still opens a bottom Sheet). */
+  tagsOpen?: boolean;
+  onTagsToggle?: () => void;
+  search?: ListSearch;
+  /** Custom search icon action (e.g. Artist -> discography search). */
+  searchAction?: ReactNode;
+  /** Favorite / follow heart button. */
+  like?: ReactNode;
+  /** Trailing content after play controls (e.g. Discography source marks). */
+  end?: ReactNode;
+  /** A page with no head of its own («История», «Загрузки», «Файлы»): shows `title` immediately. */
+  plain?: boolean;
+  toolbar?: ReactNode;
+}) {
   const desktop = useDesktop();
   const bar = useRef<HTMLElement>(null);
   const scrolled = useHeadGone(bar);
   const gone = scrolled || !!plain;
-  const [tagsOpen, setTagsOpen] = useState(false);
+  const [internalTagsOpen, setInternalTagsOpen] = useState(false);
+  const isInlineTags = onTagsToggle !== undefined;
+  const tagsOpen = isInlineTags ? !!controlledTagsOpen : internalTagsOpen;
+  const toggleTags = () => {
+    if (desktop && isInlineTags) onTagsToggle();
+    else setInternalTagsOpen((v) => !v);
+  };
+  const closeTags = () => {
+    if (desktop && isInlineTags) {
+      if (controlledTagsOpen) onTagsToggle();
+    } else {
+      setInternalTagsOpen(false);
+    }
+  };
+
+  const activeTagCount = tags ? Object.keys(tags.filter).length : 0;
   const narrowed = !!tags && filterActive(tags.filter);
   const solid = gone || !!search?.alone;
   useClaimMobileSearch(!!search?.alone);
-  const play = gone && !!tracks?.length && (
-    <button
-      type="button"
-      aria-label="Слушать"
-      title="Слушать"
-      onClick={() => (onPlay ? onPlay() : playAll(tracks, { context, listId }))}
-      className="ml-1 mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition hover:scale-105 active:scale-95"
-    >
-      <Icon name="play" size={20} filled className="translate-x-px" />
-    </button>
-  );
-  // the windows are beside the bar, not in it: the bar is a layer of its own, under the player and the tabs
+
+  const compactActions = !desktop;
+  const showPlay = !plain && !!tracks?.length;
+
   return (
     <>
-    <PageBar ref={bar} className={cx('pt-safe sticky top-(--page-top) z-20 transition-colors', solid ? 'bg-bg' : 'bg-transparent')} toolbar={toolbar}>
-      <div className="relative flex min-h-14 items-center gap-1 px-2">
-        {search?.alone ? (
-          <>
-            <IconButton icon="back" label="Закрыть поиск" onClick={search.close} />
-            <h1 className="min-w-0 flex-1 truncate px-1 text-lg font-bold">{title}</h1>
-            {end}
-          </>
-        ) : (
-          <>
-            <IconButton icon="back" label="Назад" onClick={() => goBack(back)} className={solid ? undefined : 'ml-1 bg-bg/40'} />
-            <h1 className={cx('min-w-0 flex-1 truncate px-1 text-lg font-bold transition-opacity', gone ? 'opacity-100' : 'opacity-0')} aria-hidden={!gone}>
-              {title}
-            </h1>
-            {extra}
-            {offline && <OfflineButton listKey={offline.key} title={title} to={offline.to} tracks={offline.tracks} />}
-            {tags && <IconButton icon="tag" label={narrowed ? 'Теги: отбор включён' : 'Теги'} aria-pressed={tagsOpen} onClick={() => setTagsOpen((v) => !v)} className={narrowed ? '!text-accent' : undefined} />}
-            {search && (search.open ? <div className="flex w-80 pl-1">{search.field}</div> : <IconButton icon="search" label="Поиск по списку (Ctrl+F)" onClick={search.show} />)}
-            {play}
-            {end}
-          </>
+      <PageBar
+        ref={bar}
+        className={cx(
+          'pt-safe sticky top-(--page-top) z-20 border-b backdrop-blur-xl transition-colors',
+          solid ? 'border-fg/[0.08] bg-bg/95' : 'border-fg/[0.06] bg-bg/72',
         )}
-        {tags && tagsOpen && desktop && (
-          <>
-            <button type="button" aria-label="Закрыть теги" className="fixed inset-0 z-10 cursor-default" onClick={() => setTagsOpen(false)} />
-            <div className="anim-up absolute right-4 top-full z-20 max-h-[70dvh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label="Теги">
-              <TagFilterBody {...tags} wrap />
-              <div className="flex items-center justify-between pt-3 text-sm text-muted">
-                <span className="tabular-nums">{tags.count} из {tags.songIds.length}</span>
-                {narrowed && (
-                  <button type="button" className="text-fg hover:underline" onClick={() => tags.onChange({})}>
-                    Сбросить
+        toolbar={toolbar}
+      >
+        <div className={cx('relative flex min-h-14 items-center gap-0.5 sm:gap-1', compactActions ? 'px-1.5' : 'px-2 lg:px-4')}>
+          {search?.alone ? (
+            <>
+              <IconButton icon="back" label="Закрыть поиск" onClick={search.close} />
+              <h1 className="min-w-0 flex-1 truncate px-1 text-lg font-bold">{title}</h1>
+              {end}
+            </>
+          ) : (
+            <>
+              <IconButton
+                icon="back"
+                label="Назад"
+                onClick={() => goBack(back)}
+                className={compactActions ? '!h-9 !w-9 shrink-0' : '!h-10 !w-10 shrink-0'}
+              />
+              {plain ? (
+                <h1 className="min-w-0 flex-1 truncate px-1 text-lg font-bold">{title}</h1>
+              ) : kind ? (
+                gone ? (
+                  <div className="min-w-0 flex-1 px-1 leading-tight">
+                    <div className="truncate text-[11px] font-medium leading-none text-muted">{kind}</div>
+                    <h1 className="mt-0.5 truncate text-sm font-bold leading-tight">{title}</h1>
+                  </div>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate px-1 text-sm font-semibold text-fg/90">{kind}</span>
+                )
+              ) : (
+                <h1 className={cx('min-w-0 flex-1 truncate px-1 text-lg font-bold transition-opacity', gone ? 'opacity-100' : 'opacity-0')} aria-hidden={!gone}>
+                  {title}
+                </h1>
+              )}
+              <div className={cx(
+                'flex shrink-0 items-center',
+                compactActions ? 'gap-0.5 [&>button]:!h-9 [&>button]:!w-9' : 'gap-0.5 sm:gap-1',
+              )}>
+                {before}
+                {menu}
+                {extra}
+                {pin}
+                {offline && <OfflineButton listKey={offline.key} title={title} to={offline.to} tracks={offline.tracks} />}
+                {tags && (
+                  <button
+                    type="button"
+                    aria-label={narrowed ? `Теги: выбрано ${activeTagCount}` : 'Теги'}
+                    title={narrowed ? `Теги: выбрано ${activeTagCount}` : 'Теги'}
+                    aria-pressed={desktop ? tagsOpen : internalTagsOpen}
+                    onClick={toggleTags}
+                    className={cx(
+                      'relative inline-flex shrink-0 items-center justify-center rounded-full transition hover:bg-fg/10 active:scale-95',
+                      compactActions ? 'h-9 w-9' : 'h-10 w-10',
+                      (desktop ? tagsOpen : internalTagsOpen)
+                        ? 'bg-accent/15 text-accent'
+                        : narrowed
+                          ? 'text-accent'
+                          : 'text-muted hover:text-fg',
+                    )}
+                  >
+                    <Icon name="tag" size={20} />
+                    {activeTagCount > 0 && (
+                      <span className="pointer-events-none absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold leading-none text-on-accent tabular-nums">
+                        {activeTagCount}
+                      </span>
+                    )}
                   </button>
                 )}
+                {search && (search.open ? <div className="flex w-64 pl-1 lg:w-72">{search.field}</div> : <IconButton icon="search" label="Поиск по списку (Ctrl+F)" onClick={search.show} className="text-muted hover:text-fg" />)}
+                {!search && searchAction}
+                {like}
+                {showPlay && <PlayPair tracks={tracks!} context={context} listId={listId} onPlay={onPlay} compact />}
+                {end}
+              </div>
+            </>
+          )}
+          {tags && !isInlineTags && internalTagsOpen && desktop && (
+            <div data-scroll-lock className="contents">
+              <button type="button" aria-label="Закрыть теги" className="fixed inset-0 z-10 cursor-default overflow-hidden overscroll-contain" onClick={closeTags} />
+              <div className="anim-up absolute right-4 top-full z-20 max-h-[70dvh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-2xl bg-raised p-4 shadow-2xl" role="dialog" aria-label="Теги">
+                <TagFilterBody {...tags} wrap />
+                <div className="flex items-center justify-between pt-3 text-sm text-muted">
+                  <span className="tabular-nums">{tags.count} из {tags.songIds.length}</span>
+                  {narrowed && (
+                    <button type="button" className="text-fg hover:underline" onClick={() => tags.onChange({})}>
+                      Сбросить
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </>
-        )}
-      </div>
-    </PageBar>
+          )}
+        </div>
+      </PageBar>
       {tags && !desktop && (
         <Sheet
-          open={tagsOpen}
-          onClose={() => setTagsOpen(false)}
+          open={internalTagsOpen}
+          onClose={() => setInternalTagsOpen(false)}
           title="Теги"
           footer={
             <div className="flex gap-2">
               <Button className="flex-1" disabled={!narrowed} onClick={() => tags.onChange({})}>
                 Сбросить
               </Button>
-              <Button variant="primary" className="flex-[2]" onClick={() => setTagsOpen(false)}>
+              <Button variant="primary" className="flex-[2]" onClick={() => setInternalTagsOpen(false)}>
                 Показать {tags.count}
               </Button>
             </div>

@@ -1,6 +1,6 @@
 import { menuGroup } from '../lib/menuLayout';
 import { withAlbumCover } from '../lib/albumTracks';
-import { MarkButtons } from '../components/LibraryMarks';
+import { PinButton } from '../components/LibraryMarks';
 import { LikeButton } from '../components/LikeButton';
 import { useMemo, useRef, useState } from 'react';
 import { api } from '../api/client';
@@ -21,7 +21,7 @@ import { startDownload } from '../lib/actions';
 import { openAlbumArtwork } from '../lib/coverPicker';
 import { useHubEvent } from '../lib/events';
 import { needsTrackFile, withRecordingAvailability } from '../lib/findFile';
-import { fmtLength, plural, tracksWord, yearOf } from '../lib/format';
+import { fmtLength, plural, recordTypeLabel, tracksWord, yearOf } from '../lib/format';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { useSourceRequest } from '../lib/hooks';
 import { AlbumHero, catalogLook } from '../components/Album';
@@ -140,24 +140,24 @@ export function AlbumPage({ refId }: { refId: string }) {
     <div>
       <ListBar
         title={album.title}
+        kind={recordTypeLabel(album.record_type) || 'Альбом'}
         back={album.hub_artist_id || album.artist_ref ? artistPath({ hub_artist_id: album.hub_artist_id, ref: album.artist_ref ?? '' }) : '/search'}
         tracks={playableTracks}
         context="album"
         listId={listId}
-        // what is done with the release as a whole stands at the top, as on a playlist's page
-        extra={
-          <>
-            {(res.loading || sources.some((s) => s.state === 'searching')) && status}
-            <IconButton icon="more" label="Ещё" onClick={menu.fromButton} />
-            <IconButton
-              icon={allHere ? 'check' : 'download'}
-              label={allHere ? 'Всё скачано' : owned.length ? `Скачать недостающие ${missing.length} из ${tracks.length}` : 'Скачать альбом'}
-              busy={dlBusy}
-              disabled={allHere || !tracks.length}
-              onClick={() => void downloadAlbum()}
-              className={allHere ? '!text-accent' : undefined}
-            />
-          </>
+        before={(res.loading || sources.some((s) => s.state === 'searching')) ? status : undefined}
+        menu={<IconButton icon="more" label="Ещё" onClick={menu.fromButton} className="text-muted hover:text-fg" />}
+        pin={
+          <PinButton target={{ kind: 'album', path: albumPath(album), title: album.title, artist: album.artist, cover: album.cover_url }} />
+        }
+        offline={playableTracks.length ? { key: `album:${album.release_id ?? album.ref}`, to: albumPath(album), tracks: playableTracks } : undefined}
+        like={
+          <LikeButton
+            targetType="album"
+            refId={String(album.release_id ?? album.ref)}
+            title={album.title}
+            data={{ title: album.title, artist: album.artist, cover_url: album.cover_url }}
+          />
         }
       />
       <div {...menuPressProps(menu.openAt)}><AlbumHero
@@ -173,11 +173,6 @@ export function AlbumPage({ refId }: { refId: string }) {
           {editionCount} {plural(editionCount, ['издание', 'издания', 'изданий'])}
         </button>}
         onCover={() => openAlbumArtwork(artwork)}
-        right={<span className="hm-marks">
-          <LikeButton targetType="album" refId={String(album.release_id ?? album.ref)} title={album.title}
-            data={{ title: album.title, artist: album.artist, cover_url: album.cover_url }} />
-          <MarkButtons target={{ kind: 'album', path: albumPath(album), title: album.title, artist: album.artist, cover: album.cover_url }} />
-        </span>}
         tracks={playableTracks}
         listId={listId}
       /></div>
@@ -223,8 +218,8 @@ export function AlbumPage({ refId }: { refId: string }) {
           onClose={menu.close}
           entries={[
             tracks.length > 0 && (allHere
-              ? { icon: 'download', label: 'Скачано', active: true, done: true, disabled: true, onSelect: () => {} }
-              : { icon: 'download', label: owned.length ? `Скачать недостающие (${missing.length})` : 'Скачать альбом', shortcut: 'D', onSelect: () => void downloadAlbum() }),
+              ? { icon: 'download', label: 'В медиатеке', active: true, done: true, disabled: true, onSelect: () => {} }
+              : { icon: 'download', label: owned.length ? `Скачать в медиатеку (${missing.length})` : 'Скачать в медиатеку', shortcut: 'D', disabled: dlBusy, onSelect: () => void downloadAlbum() }),
             playableTracks.length > 0 && { icon: 'queue', label: 'Добавить в очередь', shortcut: 'Q', onSelect: () => void addToQueue(playableTracks.map(listenTrack)) },
             'sep',
             (album.artist_ref || album.hub_artist_id) && {

@@ -4,7 +4,7 @@ import { refreshPlaylist } from '../lib/querySync';
 import { withoutTracks } from '../lib/playlistRemoval';
 import { useDesktop } from '../lib/desktop';
 import { withAlbumCover } from '../lib/albumTracks';
-import { MarkButtons } from '../components/LibraryMarks';
+import { PinButton } from '../components/LibraryMarks';
 import { LikeButton } from '../components/LikeButton';
 import { OrderEditor, PlaylistOrder, useOrderMode } from '../components/PlaylistOrder';
 import { request } from '../api/http';
@@ -14,10 +14,9 @@ import { api } from '../api/client';
 import type { LikedArtistOut, NdAlbumOut, NdArtistOut, NdLikedOut, NdSongOut, PlaylistPageOut, TrackOut } from '../api/types';
 import { LibraryAlbumMenu } from '../components/AlbumEdit';
 import { TrackRow, TrackTableHeader, type ListSort } from '../components/catalog';
-import { PlayPair } from '../components/PageHero';
 import { TrackTable } from '../components/TrackTable';
 import { Icon } from '../components/Icon';
-import { ListBar } from '../components/ListBar';
+import { InlineTagsPanel, ListBar } from '../components/ListBar';
 import { useListSearch, type Found } from '../components/ListSearch';
 import { CoverView, ownCover } from '../components/PlaylistMenu';
 import { ContextMenu, menuPressProps, menuAtButton, useContextMenu, type MenuAt } from '../components/ContextMenu';
@@ -30,7 +29,7 @@ import { listChanged, patch, useCardUpdates } from '../lib/cards';
 import { SaveSelection, TagFilterChips } from '../components/Tags';
 import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, Spinner, cx , SectionTitle, buttonClass } from '../components/ui';
+import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, cx , SectionTitle, buttonClass } from '../components/ui';
 import { fmtLength, tracksWord, parseTime } from '../lib/format';
 import { playCount, usePlayCounts } from '../lib/stats';
 import { openAlbumArtwork } from '../lib/coverPicker';
@@ -42,6 +41,7 @@ import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link, enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
 import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
+import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { openPlaylistMenu, playlistMenuProps } from '../lib/playlistMenu';
 import { useSmartPage } from '../lib/smartShuffle';
@@ -231,20 +231,36 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   const length = useMemo(() => songs.reduce((sum, t) => sum + (t.duration_s ?? 0), 0), [songs]);
   const title = by ? `Вам нравится · ${by.artist_name}` : scoped ? 'Вам нравится' : 'Любимое';
   const back = scoped ? `/artist/${by?.artist_id ?? artistId}` : '/library';
+  const desktop = useDesktop();
   const search = useListSearch(songs);
   const [sort, setSort] = useListSort('liked');
-  const [filter, setFilter] = useState<TagFilter>({});
+  const [filter, setFilter] = useSavedTagFilter(scoped ? `liked:artist:${artistId}` : 'liked');
+  const [tagsOpen, setTagsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const shown = useShown(songs, search.found, filter);
   const songIds = useMemo(() => songs.map(tagKey), [songs]);
   const playing = plays(inOrder(shown ? shown.map((f) => songs[f.index]) : songs, sort));
 
   const listId = likedListId(artistId);
+  const tagsCfg = songs.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : songs.length } : undefined;
+  const showInlineTags = desktop && tagsOpen && !!tagsCfg;
 
   return (
     <div>
       {saving && <SaveSelection scope="liked" filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
-      <ListBar title={title} back={back} tracks={playing} context="liked" listId={listId} offline={!scoped && res.data ? { key: 'liked', to: '/liked', tracks: plays(songs) } : undefined} search={songs.length ? search : undefined} tags={songs.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : songs.length } : undefined} />
+      <ListBar
+        title={title}
+        kind={by ? 'Из «Любимого»' : 'Плейлист'}
+        back={back}
+        tracks={playing}
+        context="liked"
+        listId={listId}
+        offline={!scoped && res.data ? { key: 'liked', to: '/liked', tracks: plays(songs) } : undefined}
+        search={songs.length ? search : undefined}
+        tags={tagsCfg}
+        tagsOpen={tagsOpen}
+        onTagsToggle={() => setTagsOpen((v) => !v)}
+      />
       {res.data && !search.alone && (
         <PlaylistHero
           playlist={{ title, kind: by ? 'Из «Любимого»' : 'Плейлист', owners: [me.username], mark: LIKED_MARK }}
@@ -252,6 +268,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
           tracks={playing}
           context="liked"
           listId={listId}
+          tagsPanel={showInlineTags ? <InlineTagsPanel tags={tagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
         />
       )}
       {res.loading ? (
@@ -262,7 +279,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
         <Empty icon="heart" title="Пока ничего" text="Нажмите «+» у трека — он окажется здесь." />
       ) : (
         <>
-          <TagFilterChips filter={filter} onChange={setFilter} count={shown ? shown.length : songs.length} />
+          {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={shown ? shown.length : songs.length} />}
           <SongList tracks={songs} found={shown} sort={sort} onSort={setSort} />
         </>
       )}
@@ -307,7 +324,9 @@ export function SelectionPage({ id }: { id: string }) {
   const laterSrc = useCoalesced(() => src.reload(true));
   useHubEvent('library', laterSrc);
   useHubEvent('reconnect', () => src.reload(true));
+  const desktop = useDesktop();
   const [filter, setFilter] = useState<TagFilter>({});
+  const [tagsOpen, setTagsOpen] = useState(false);
   const [sort, setSort] = useListSort(`selection:${id}`);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -347,16 +366,32 @@ export function SelectionPage({ id }: { id: string }) {
   if (!src.data) return (<><PageHeader hero title={name} back="/tags" /><ErrorState text={src.error ?? 'Не удалось получить треки'} onRetry={() => src.reload()} /></>);
   const list = shown ? shown.map((f) => tracks[f.index]) : tracks;
   const listId = selectionListId(id);
+  const selTagsCfg = { songIds, filter, onChange: setFilter, onSave: unsaved ? () => setSaving(true) : undefined, count: list.length };
+  const showInlineTags = desktop && tagsOpen;
   return (
     <div>
       {saving && <SaveSelection scope="library" filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`, { replace: true })} />}
-      <ListBar title={name} back="/tags" tracks={inOrder(list, sort)} context="selection" listId={listId} search={search} tags={{ songIds, filter, onChange: setFilter, onSave: unsaved ? () => setSaving(true) : undefined, count: list.length }} />
+      <ListBar
+        title={name}
+        kind={unsaved ? 'Фильтр по тегам' : 'Подборка'}
+        back="/tags"
+        tracks={inOrder(list, sort)}
+        context="selection"
+        listId={listId}
+        pin={!unsaved ? <PinButton target={{ kind: 'playlist', path: `/selection/${enc(id)}`, title: name }} /> : undefined}
+        offline={!unsaved && list.length ? { key: `selection:${id}`, to: `/selection/${enc(id)}`, tracks: plays(list) } : undefined}
+        search={search}
+        tags={selTagsCfg}
+        tagsOpen={tagsOpen}
+        onTagsToggle={() => setTagsOpen((v) => !v)}
+      />
       {!search.alone && <PlaylistHero
         playlist={{ title: name, kind: unsaved ? 'Фильтр по тегам' : 'Подборка по тегам', owners: [me.username], mark: { icon: 'filter' } }}
         facts={[unsaved ? null : src.data.title, filterActive(filter) ? filterWords(filter, tags.byId) : 'теги не выбраны', `${tracksWord(list.length)}${list.length ? ` · ${fmtLength(list.reduce((n, t) => n + (t.duration_s ?? 0), 0))}` : ''}`]}
         tracks={inOrder(list, sort)}
         context="selection"
         listId={listId}
+        tagsPanel={showInlineTags ? <InlineTagsPanel tags={selTagsCfg} onClose={() => setTagsOpen(false)} /> : undefined}
       />}
       <ListActions>
         {!unsaved && changed && filterActive(filter) && (
@@ -366,7 +401,7 @@ export function SelectionPage({ id }: { id: string }) {
         )}
         {!unsaved && <IconButton icon="trash" size={24} label="Удалить подборку" onClick={() => void drop()} className="text-muted hover:text-danger" />}
       </ListActions>
-      <TagFilterChips filter={filter} onChange={setFilter} count={list.length} />
+      {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={list.length} />}
       <SongList tracks={tracks} found={shown ?? (filterActive(filter) ? [] : null)} sort={sort} onSort={setSort} />
     </div>
   );
@@ -401,14 +436,16 @@ export function PlaylistPage({ id }: { id: string }) {
       if (original && queryClient.getQueryCache().find({ queryKey: qk.library.playlist(playlistId) }) === original) toastError(error);
     },
   });
-  const parent = useDesktop() ? '/playlists' : '/library';
+  const desktop = useDesktop();
+  const parent = desktop ? '/playlists' : '/library';
   useSmartPage(`playlist:${id}`, p?.name ?? null);
   // the playlist is the Hub's: every track stands in its place, whether the library has its file yet or not
   const all = useMemo(() => p?.tracks ?? [], [p]);
   const search = useListSearch(all);
   const [sort, setSort] = useListSort(`playlist:${id}`);
   const [viewing, setViewing] = useState(false);
-  const [filter, setFilter] = useState<TagFilter>({});
+  const [filter, setFilter] = useSavedTagFilter(`playlist:${id}`);
+  const [tagsOpen, setTagsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const shown = useShown(all, search.found, filter);
   const songIds = useMemo(() => all.map(tagKey), [all]);
@@ -435,21 +472,33 @@ export function PlaylistPage({ id }: { id: string }) {
   const cover = p.cover_url ? `${p.cover_url}&size=600` : p.tracks[0]?.cover_url;
   const playing = plays(inOrder(shown ? shown.map((f) => all[f.index]) : all, sort));
   const listId = playlistListId(id);
+  const plTagsCfg = !editing && all.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : all.length } : undefined;
+  const showInlineTags = desktop && tagsOpen && !!plTagsCfg;
   return (
     <div>
-      <ListBar title={p.name} back={parent} tracks={playing} context="playlist" listId={listId}
-        // the playlist's own menu — its name, its picture, deleting it — here as where the playlists are listed; a
-        // list the Hub makes («Микс дня») has nothing to edit, and no menu
-        extra={p.editable !== false && <IconButton icon="more" label="Ещё" onClick={(e) => openPlaylistMenu({ id, name: p.name, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} />}
-        offline={{ key: `playlist:${id}`, to: `/playlist/${id}`, tracks: plays(all) }} search={!editing && all.length ? search : undefined} tags={!editing && all.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : all.length } : undefined} />
+      <ListBar
+        title={p.name}
+        kind="Плейлист"
+        back={parent}
+        tracks={playing}
+        context="playlist"
+        listId={listId}
+        menu={p.editable !== false ? <IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={(e) => openPlaylistMenu({ id, name: p.name, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} /> : undefined}
+        pin={<PinButton target={{ kind: 'playlist', path: `/playlist/${enc(id)}`, title: p.name, cover: p.cover_url }} />}
+        offline={{ key: `playlist:${id}`, to: `/playlist/${id}`, tracks: plays(all) }}
+        search={!editing && all.length ? search : undefined}
+        tags={plTagsCfg}
+        tagsOpen={tagsOpen}
+        onTagsToggle={() => setTagsOpen((v) => !v)}
+      />
       {viewing && <CoverView src={cover} title={p.name} playlistId={id} own={ownCover(p.cover_url)} onClose={closeCover} />}
       {!search.alone && <div {...(p.editable !== false ? playlistMenuProps({ id, name: p.name, cover_url: p.cover_url }) : {})}><PlaylistHero
         playlist={{ ...playlistLook(p), cover }}
-
         onCover={() => setViewing(true)}
         facts={[tracksWord(all.length), p.duration_s ? fmtLength(p.duration_s) : null]}
         tracks={playing}
         listId={listId}
+        tagsPanel={showInlineTags ? <InlineTagsPanel tags={plTagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
       /></div>}
       {!editing && all.length > 1 && !search.alone && (
         <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} pending={pending.length > 0} sort={sort} setSort={setSort}
@@ -473,7 +522,7 @@ export function PlaylistPage({ id }: { id: string }) {
         }} /> : all.length ? (
         <>
           {saving && <SaveSelection scope={`playlist:${id}`} filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
-          <TagFilterChips filter={filter} onChange={setFilter} count={shown ? shown.length : all.length} />
+          {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={shown ? shown.length : all.length} />}
           <SongList tracks={all} found={shown} sort={sort} onSort={setSort} extra={(t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => void remove(t) }]} />
         </>
       ) : (
@@ -582,24 +631,43 @@ export function NdArtistPage({ id }: { id: string }) {
   };
   return (
     <div>
-      <ListBar title={artist.name} back="/artists" tracks={tracks} context="artist" listId={ndArtistListId(id)} />
+      <ListBar
+        title={artist.name}
+        kind="Артист"
+        back="/artists"
+        tracks={tracks}
+        context="artist"
+        listId={ndArtistListId(id)}
+        menu={
+          names.card ? (
+            <button type="button" onClick={(e) => {
+              setNamingAt(menuAtButton(e.currentTarget));
+              setNaming('menu');
+            }} aria-label="Ещё" title="Ещё" className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg active:scale-95">
+              <Icon name="more" size={22} />
+              {artistHint(names.card) && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-ai" />}
+            </button>
+          ) : undefined
+        }
+        like={
+          <IconButton
+            icon="heart"
+            filled={followed}
+            size={20}
+            busy={busy}
+            aria-pressed={followed}
+            label={followed ? 'Вы подписаны на исполнителя' : 'Подписаться на исполнителя'}
+            onClick={() => void follow()}
+            className={followed ? '!text-accent' : 'text-muted hover:text-fg'}
+          />
+        }
+      />
       {artistMenu.shown && <NdArtistMenu artist={artist} at={artistMenu.at} onClose={artistMenu.close} />}
       <div {...menuPressProps(artistMenu.openAt)}><ArtistBanner name={artist.name} photo={photo ?? null} sub={[tracks.length ? tracksWord(tracks.length) : null, albums.length ? albumsWord(albums.length) : null, 'только в медиатеке'].filter(Boolean).join(' · ')} /></div>
       {/* what goes up over the picture has the page's own colour under it */}
       <div className="relative z-[1] min-h-[60dvh] bg-bg">
-      <div className="flex items-center px-4 pb-3 lg:px-6">
-        {/* the buttons go sideways where they do not fit; the ⋯ stays at the right edge, whatever the width */}
+      <div className="flex items-center px-4 pb-3 pt-3 lg:px-6">
         <div className="no-scrollbar -my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1 pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)] [&>*]:shrink-0">
-        <button
-          type="button"
-          onClick={() => void follow()}
-          disabled={busy}
-          aria-pressed={followed}
-          className={buttonClass('outline', true, cx('gap-1.5', followed && '!border-accent !text-accent'))}
-        >
-          {busy ? <Spinner size={14} /> : followed && <Icon name="check" size={15} stroke={3} />}
-          {followed ? 'Вы подписаны' : 'Подписаться'}
-        </button>
         <button
           type="button"
           disabled={starting === seedKey({ nd_artist_id: artist.id })}
@@ -611,17 +679,6 @@ export function NdArtistPage({ id }: { id: string }) {
         </button>
         <ArtistProjects card={names.card} />
         </div>
-        {/* ▶ and the shuffle, as on a catalog artist's page: of the row under the head */}
-        {tracks.length > 0 && <PlayPair tracks={tracks} context="artist" listId={ndArtistListId(id)} />}
-        {names.card && (
-          <button type="button" onClick={(e) => {
-            setNamingAt(menuAtButton(e.currentTarget));
-            setNaming('menu');
-          }} aria-label="Ещё" title="Ещё" className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:text-fg">
-            <Icon name="more" size={24} />
-            {artistHint(names.card) && <span aria-hidden="true" className="absolute right-2 top-2 h-2 w-2 rounded-full bg-ai" />}
-          </button>
-        )}
       </div>
       {naming === 'menu' && (
         <ContextMenu
@@ -680,16 +737,31 @@ export function NdAlbumPage({ id }: { id: string }) {
   const a = res.data;
   const artwork = { albumId: a.library_album_id, title: a.title, artist: a.artist,
     src: a.cover_url?.replace(/size=\d+/, 'size=1000'), tracks };
+  const albumRoutePath = a.release_id ? '/album/' + a.release_id : '/lib/album/' + enc(id);
   return (
     <div>
-      <PageHeader
-        hero
+      <ListBar
         title={a.title}
-        sub={a.artist}
+        kind="Альбом"
         back="/lib/albums"
-        right={artwork.albumId != null && <LibraryAlbumMenu shared={menu} cover={a.cover_url} id={artwork.albumId} title={a.title}
-          onCover={() => openAlbumArtwork(artwork, 'edit')}
-          onSaved={(saved) => res.setData((prev) => prev && { ...prev, title: saved.title, artist: saved.album_artist })} />}
+        tracks={tracks}
+        context="album"
+        listId={ndAlbumListId(id)}
+        menu={artwork.albumId != null ? (
+          <LibraryAlbumMenu shared={menu} cover={a.cover_url} id={artwork.albumId} title={a.title}
+            onCover={() => openAlbumArtwork(artwork, 'edit')}
+            onSaved={(saved) => res.setData((prev) => prev && { ...prev, title: saved.title, artist: saved.album_artist })} />
+        ) : (
+          <IconButton icon="more" label="Ещё" onClick={menu.fromButton} className="text-muted hover:text-fg" />
+        )}
+        pin={
+          <PinButton target={{ kind: 'album', path: albumRoutePath, title: a.title, artist: a.artist, cover: a.cover_url }} />
+        }
+        offline={tracks.length ? { key: `nd-album:${id}`, to: albumRoutePath, tracks } : undefined}
+        like={
+          <LikeButton targetType="album" ndId={id} refId={a.release_id ? String(a.release_id) : undefined}
+            title={a.title} data={{ title: a.title, artist: a.artist, cover_url: a.cover_url }} />
+        }
       />
       <div {...menuPressProps(menu.openAt)}><AlbumHero
         album={{ title: a.title, cover: a.cover_url?.replace(/size=\d+/, 'size=600') }}
@@ -697,12 +769,6 @@ export function NdAlbumPage({ id }: { id: string }) {
         artists={[{ name: a.artist, to: a.artist_id ? `/lib/artist/${enc(a.artist_id)}` : null }]}
         facts={[a.year, tracksWord(a.song_count), a.duration_s ? fmtLength(a.duration_s) : null]}
         onCover={() => openAlbumArtwork(artwork)}
-        right={<span className="hm-marks">
-          <LikeButton targetType="album" ndId={id} refId={a.release_id ? String(a.release_id) : undefined}
-            title={a.title} data={{ title: a.title, artist: a.artist, cover_url: a.cover_url }} />
-          <MarkButtons target={{ kind: 'album', path: a.release_id ? '/album/' + a.release_id : '/lib/album/' + enc(id),
-            title: a.title, artist: a.artist, cover: a.cover_url }} />
-        </span>}
         tracks={tracks}
         listId={ndAlbumListId(id)}
       /></div>

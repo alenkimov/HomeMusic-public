@@ -90,8 +90,8 @@ export function PlaylistRow({ playlist, showOwner = true, lead, actions, sub, on
   );
 }
 
-/** The head of a playlist's page: its kind, its name, who made it, the facts after them. */
-export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'playlist', listId, right, art }: {
+/** The head of a playlist's page: its cover, name, who made it, and facts (plus optional desktop inline tags panel). */
+export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'playlist', listId, right, art, tagsPanel }: {
   playlist: PlaylistLook;
   /** a picture of the list's own making (the collage of «Для вас») */
   art?: ReactNode;
@@ -102,12 +102,12 @@ export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'play
   context?: string;
   listId?: string | null;
   right?: ReactNode;
+  tagsPanel?: ReactNode;
 }) {
   const shown = facts.filter((x) => x !== null && x !== undefined && x !== '');
   const who = playlist.owners?.length ? playlist.owners : [HUB_NAME];
   return (
     <Hero
-      kicker={playlist.kind || 'Плейлист'}
       cover={playlist.cover}
       art={art ?? (playlist.mark && !playlist.cover ? (
         <span className="flex h-full w-full items-center justify-center bg-accent/20 text-accent">
@@ -117,6 +117,7 @@ export function PlaylistHero({ playlist, facts, onCover, tracks, context = 'play
       onCover={onCover}
       title={playlist.title}
       right={right}
+      tagsPanel={tagsPanel}
       sub={
         <span className="flex flex-wrap items-center gap-x-1.5">
           <span className="font-semibold text-fg">{who.join(', ')}</span>

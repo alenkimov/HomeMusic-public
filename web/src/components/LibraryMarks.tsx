@@ -52,6 +52,24 @@ export function useMarkActions() {
   return { marks, toggle, reorder: mutate };
 }
 
+export function PinButton({ target, className }: { target: MarkTarget; className?: string }) {
+  const { marks, toggle } = useMarkActions();
+  const row = marks.find((m) => m.path === target.path);
+  const pinned = !!row?.pinned;
+  const what = target.kind === 'album' ? 'альбом' : 'плейлист';
+  return (
+    <IconButton
+      icon="pin"
+      filled={pinned}
+      size={20}
+      label={(pinned ? 'Открепить ' : 'Закрепить ') + what}
+      aria-pressed={pinned}
+      className={pinned ? '!text-accent' : className ?? 'text-muted hover:text-fg'}
+      onClick={() => toggle(target, 'pin', !pinned)}
+    />
+  );
+}
+
 export function MarkButtons({ target }: { target: MarkTarget }) {
   const { marks, toggle } = useMarkActions();
   const row = marks.find((m) => m.path === target.path);

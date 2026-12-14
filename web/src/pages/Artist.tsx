@@ -13,7 +13,7 @@ import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistServiceButtons } from '../components/ArtistSources';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { buttonClass, Spinner, Button, Cover, Empty, ErrorState, HeroSkeleton, PageHeader, Sheet, cx, SectionTitle, Segmented } from '../components/ui';
+import { buttonClass, Button, Cover, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, Sheet, cx, SectionTitle, Segmented } from '../components/ui';
 import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
 import { startDownload } from '../lib/actions';
 import { setDisliked, useDisliked } from '../lib/dislikes';
@@ -33,7 +33,6 @@ import { confirmDialog, toast } from '../lib/ui';
 import { playArtist, prefetchArtistTracks } from '../lib/artistShuffle';
 import { artistListId } from '../lib/playbackModes';
 import { startWave } from '../lib/wave';
-import { PlayPair } from '../components/PageHero';
 
 function PopularTracks({ tracks }: { tracks: readonly TrackOut[] }) {
   const twoLists = useTrackTable()?.twoLists;
@@ -183,25 +182,42 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
     <div className={hidden ? 'grayscale' : undefined}>
       <ListBar
         title={shownName}
+        kind="Артист"
         back="/search"
         tracks={hidden ? undefined : top}
         context="artist"
         listId={artistId}
         onPlay={hidden ? undefined : startArtistPlay}
-        end={
-          <>
-          {(res.loading || sources.some((s) => s.state === 'searching')) && status}
-          {/* the search through everything of the artist — their releases and every track: the page of them all */}
-          <button type="button" onClick={() => navigate(`${artistPath(artist)}/discography?view=tracks&search=1`)} aria-label="Поиск по трекам и релизам исполнителя" title="Поиск по трекам и релизам" className="flex size-11 shrink-0 items-center justify-center rounded-full bg-bg/65 text-fg hover:bg-bg/70">
-            <Icon name="search" size={20} />
-          </button>
-          {/* the ⋯ of the artist: at the top right, and there still when the page is scrolled */}
-          <button type="button" onClick={menu.fromButton} aria-label="Ещё" title="Ещё" className="relative mr-1 flex size-11 shrink-0 items-center justify-center rounded-full bg-bg/65 text-fg hover:bg-bg/70">
+        before={(res.loading || sources.some((s) => s.state === 'searching')) ? status : undefined}
+        menu={
+          <button type="button" onClick={menu.fromButton} aria-label="Ещё" title="Ещё" className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg active:scale-95">
             <Icon name="more" size={22} />
             {/* somebody looks like the same artist under another spelling: «Соцсети, проекты и псевдонимы» says who */}
             {artistHint(names.card) && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-ai" />}
           </button>
-          </>
+        }
+        searchAction={
+          <IconButton
+            icon="search"
+            size={20}
+            label="Поиск по трекам и релизам исполнителя"
+            onClick={() => navigate(`${artistPath(artist)}/discography?view=tracks&search=1`)}
+            className="text-muted hover:text-fg"
+          />
+        }
+        like={
+          !hidden && likesKnown ? (
+            <IconButton
+              icon="heart"
+              filled={followed}
+              size={20}
+              busy={changingFollow}
+              aria-pressed={followed}
+              label={followed ? 'Вы подписаны на исполнителя' : 'Подписаться: новые релизы появятся в «Релизах»'}
+              onClick={() => void changeFollow()}
+              className={followed ? '!text-accent' : 'text-muted hover:text-fg'}
+            />
+          ) : undefined
         }
       />
       <div {...menuPressProps(menu.openAt)}><ArtistBanner name={shownName} banner={d.banner_url} photo={artist.picture_url} /></div>
@@ -214,23 +230,9 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
             Вернуть
           </Button>
         </div>
-      ) : (
+      ) : ((artist.hub_artist_id != null && likedBy > 0) || hasProfiles) ? (
         <div className="flex items-center gap-2 px-4 pb-3 pt-3 lg:px-6">
-          {/* the buttons go sideways where they do not fit; ▶ and the shuffle stay at the right edge, whatever the width */}
           <div className="no-scrollbar -my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1 pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)] [&>*]:shrink-0">
-          {/* pressed once: an artist followed has no such button — the ⋯ takes it back */}
-          {likesKnown && !followed && (
-            <button
-              type="button"
-              onClick={() => void changeFollow()}
-              disabled={changingFollow}
-              title="Подписаться: новые релизы появятся в «Релизах»"
-              className={buttonClass('outline', true, 'gap-1.5 whitespace-nowrap')}
-            >
-              {changingFollow && <Spinner size={14} />}
-              Подписаться
-            </button>
-          )}
           {artist.hub_artist_id != null && likedBy > 0 && (
             <Link
               to={`/liked/artist/${artist.hub_artist_id}`}
@@ -245,9 +247,8 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
           <ArtistProjects card={names.card} />
           <ArtistServiceButtons sources={d.sources ?? []} />
           </div>
-          {top.length > 0 && <PlayPair tracks={top} context="artist" listId={artistId} onPlay={startArtistPlay} />}
         </div>
-      )}
+      ) : null}
 
       {profiles && (
         <Sheet open onClose={() => setProfiles(false)} title="Профили и проекты">

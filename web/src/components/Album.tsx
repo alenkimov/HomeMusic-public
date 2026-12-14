@@ -131,7 +131,6 @@ export function AlbumHero({ album, mark, artists, facts, onCover, tracks, contex
   const shown = facts.filter((x) => x !== null && x !== undefined && x !== '');
   return (
     <Hero
-      kicker={recordTypeLabel(album.type) || 'Альбом'}
       cover={album.cover}
       onCover={onCover}
       title={album.title}

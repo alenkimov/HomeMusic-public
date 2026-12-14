@@ -4,8 +4,9 @@ import { useState } from 'react';
 import { api, withQuery } from '../api/client';
 import { TrackRow, TrackTableHeader } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
+import { ListBar } from '../components/ListBar';
 import { PlaylistHero } from '../components/Playlist';
-import { Button, ErrorState, Loading, PageHeader } from '../components/ui';
+import { ErrorState, IconButton, Loading } from '../components/ui';
 import { tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -27,21 +28,26 @@ export function SpotifyPlaylistPage({ id, query }: { id: string; query: string |
     setBusy(false);
     if (imp) navigate(`/import/${imp.id}`);
   };
+  const path = '/spotify/playlist/' + encodeURIComponent(id);
   return (
     <div>
-      <PageHeader hero title={data?.playlist.title || 'Плейлист Spotify'} back={back} />
+      <ListBar
+        title={data?.playlist.title || 'Плейлист Spotify'}
+        kind="Плейлист Spotify"
+        back={back}
+        tracks={data?.tracks}
+        context="playlist"
+        extra={data ? <IconButton icon="transfer" label="Импортировать плейлист" busy={busy} onClick={() => void run()} className="text-muted hover:text-fg" /> : undefined}
+        like={data ? <MarkButtons target={{ kind: 'playlist', path, title: data.playlist.title, cover: data.playlist.cover_url, artist: data.playlist.owner ?? 'Spotify' }} /> : undefined}
+      />
       {res.error && <ErrorState text={res.error} onRetry={() => res.reload()} />}
       {!data && !res.error && <Loading text="Читаю плейлист Spotify…" />}
       {data && (
         <>
-          <div {...mediaMenuProps({ path: '/spotify/playlist/' + encodeURIComponent(id), title: data.playlist.title, cover: data.playlist.cover_url, artist: data.playlist.owner })}><PlaylistHero
+          <div {...mediaMenuProps({ path, title: data.playlist.title, cover: data.playlist.cover_url, artist: data.playlist.owner })}><PlaylistHero
             playlist={{ title: data.playlist.title, kind: 'Плейлист Spotify', cover: data.playlist.cover_url, owners: data.playlist.owner ? [data.playlist.owner] : ['Spotify'] }}
             facts={[tracksWord(data.tracks.length + data.local_tracks)]}
             tracks={data.tracks}
-            right={<span className="hm-marks">
-              <MarkButtons target={{ kind: 'playlist', path: '/spotify/playlist/' + encodeURIComponent(id), title: data.playlist.title, cover: data.playlist.cover_url, artist: data.playlist.owner ?? 'Spotify' }} />
-              <Button icon="transfer" onClick={() => void run()} busy={busy}>Импортировать</Button>
-            </span>}
           /></div>
           {data.local_tracks > 0 && <p className="px-4 pb-2 text-sm text-muted lg:px-6">Локальные треки войдут в перенос — {data.local_tracks}</p>}
           {data.skipped > 0 && <p className="px-4 pb-2 text-sm text-muted lg:px-6">Пропущено недоступных записей и подкастов — {data.skipped}</p>}
