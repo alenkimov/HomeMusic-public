@@ -151,6 +151,10 @@ export const artistPath = (artist: { hub_artist_id?: number | null; ref: string 
 export const albumPath = (album: { release_id?: number | null; ref: string }) =>
   `/album/${enc(album.release_id ?? album.ref)}`;
 
+/** Fired right before `useCanonicalPath` replaces a redirecting path (e.g. `/lib/album/:id` -> `/album/:releaseId`),
+ *  so tab history never stays pointed at a route that immediately bounces elsewhere. */
+export const CANONICAL_EVENT = 'hm:canonical-replace';
+
 export function useCanonicalPath(from: string, path?: string) {
   const background = useContext(RouteBackground);
   useEffect(() => {
@@ -164,6 +168,8 @@ export function useCanonicalPath(from: string, path?: string) {
       return;
     }
     const query = current.query.toString();
-    navigate(query ? `${path}?${query}` : path, { replace: true });
+    const target = query ? `${path}?${query}` : path;
+    window.dispatchEvent(new CustomEvent(CANONICAL_EVENT, { detail: { from: current.full, to: target } }));
+    navigate(target, { replace: true });
   }, [background, from, path]);
 }

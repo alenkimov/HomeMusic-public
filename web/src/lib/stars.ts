@@ -35,12 +35,46 @@ const albumTargets = new Map<string, LikeTarget>();
 function rememberAlbum(target: LikeTarget) {
   const keys = aliases(target);
   const old = keys.map((k) => albumTargets.get(k)).find(Boolean);
-  if (!old || target.data) for (const key of keys) albumTargets.set(key, target);
+  const merged: LikeTarget = old
+    ? {
+        ...old,
+        ...target,
+        ref: target.ref ?? old.ref,
+        ndId: target.ndId ?? old.ndId,
+        data: target.data || old.data ? { ...(old.data ?? {}), ...(target.data ?? {}) } : undefined,
+      }
+    : target;
+  for (const key of keys) albumTargets.set(key, merged);
+}
+
+/** Link a Navidrome album id with its canonical catalog release id (learned when /lib/album/:id resolves to /album/:releaseId)
+ *  so AlbumPage shows the accurate heart state and unliking it also unstars the Navidrome album. */
+export function linkAlbumAlias(ndId: string, releaseId: number | string) {
+  const ndKey = typedKey('album', `nd:${ndId}`);
+  const refKey = typedKey('album', `ref:${releaseId}`);
+  const merged = [...new Set([ndKey, refKey, ...(linkedAliases.get(ndKey) ?? []), ...(linkedAliases.get(refKey) ?? [])])];
+  if (merged.every((k) => linkedAliases.get(k)?.length === merged.length)) return;
+  for (const key of merged) linkedAliases.set(key, merged);
+  const existing = albumTargets.get(ndKey) ?? albumTargets.get(refKey);
+  if (existing) {
+    const updated: LikeTarget = { ...existing, ndId: existing.ndId ?? ndId, ref: existing.ref ?? String(releaseId) };
+    for (const key of merged) albumTargets.set(key, updated);
+  }
+  emit();
 }
 
 export function useFavoriteAlbums() {
   useSyncExternalStore(subscribe, () => version);
-  return [...new Set(albumTargets.values())].filter(isLiked);
+  const seen = new Set<string>();
+  const out: LikeTarget[] = [];
+  for (const target of albumTargets.values()) {
+    if (!isLiked(target)) continue;
+    const keys = aliases(target);
+    if (keys.some((k) => seen.has(k))) continue;
+    for (const k of keys) seen.add(k);
+    out.push(target);
+  }
+  return out;
 }
 
 function downloadAlbum(target: FavoriteTarget) {
@@ -113,12 +147,25 @@ function applyStarred(r: StarredOut, acknowledgedBeforeRequest?: number) {
   }
   snapshot = next;
   own = decisions;
+  // Preserve any client-learned alias links (e.g. from NdAlbumPage -> release_id) merged with server links.
+  for (const [key, prevGroup] of linkedAliases) {
+    if (!key.startsWith('album:')) continue;
+    const combined = [...new Set([...prevGroup, ...(links.get(key) ?? [])])];
+    if (combined.length > 1) for (const k of combined) links.set(k, combined);
+  }
   linkedAliases = links;
+  // Rebuild albumTargets from the fresh server snapshot while preserving optimistic local likes.
+  const localAlbums = new Map<string, LikeTarget>();
+  for (const [k, v] of albumTargets) {
+    if ([...local.values()].some((d) => d.liked && d.aliases.includes(k))) localAlbums.set(k, v);
+  }
+  albumTargets.clear();
   for (const subject of r.subjects ?? []) {
     if (subject.target_type === 'album' && subject.liked) {
       rememberAlbum({ targetType: 'album', ref: subject.ref, ndId: subject.nd_id, data: subject.target_data ?? undefined });
     }
   }
+  for (const target of localAlbums.values()) rememberAlbum(target);
   showWaiting();
   emit();
 }
@@ -186,7 +233,13 @@ export function useLiked(t: LikeTarget): boolean {
 
 function apiTarget(t: LikeTarget): FavoriteTarget {
   const type = typeOf(t);
-  const id = t.ndId ?? t.songId ?? (type === 'track' && t.ref ? refSongs.get(t.ref) : undefined);
+  const linkedNd =
+    type !== 'track'
+      ? aliases(t)
+          .find((k) => k.startsWith(`${type}:nd:`))
+          ?.slice(`${type}:nd:`.length)
+      : undefined;
+  const id = t.ndId ?? t.songId ?? (type === 'track' && t.ref ? refSongs.get(t.ref) : undefined) ?? linkedNd;
   return {
     target_type: type, ref: t.ref, target_data: t.data,
     ...(type === 'track' && t.trackId ? { track_id: t.trackId } : {}),

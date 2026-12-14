@@ -41,7 +41,7 @@ import { clearSelection } from './lib/selection';
 import { cancelDragAction } from './lib/dragAction';
 import { startActiveDownloads, stopActiveDownloads } from './lib/activeDownloads';
 import { SessionContext } from './lib/session';
-import { RouteBackground, backgroundRoute, matchPath, navigate, parseHash, useRoute, type Route } from './lib/router';
+import { CANONICAL_EVENT, RouteBackground, backgroundRoute, matchPath, navigate, parseHash, useRoute, type Route } from './lib/router';
 import { usePagePull } from './lib/topPull';
 import { LibraryContextMenu } from './components/LibraryContextMenu';
 import { LibraryVisits } from './components/LibraryList';
@@ -209,7 +209,15 @@ const ROUTES: RouteDef[] = [
   ['/open', null, (_, r) => <OpenPage key={r.full} query={r.query} />, 'text'],
 ];
 
+const TAB_ROOT: Record<Tab, string> = {
+  home: '/home',
+  search: '/search',
+  downloads: '/downloads',
+  library: '/library',
+  more: '/more',
+};
 const lastByTab: Partial<Record<Tab, string>> = {};
+const prevByTab: Partial<Record<Tab, string>> = {};
 
 function resolve(route: Route): { tab: Tab | null; node: ReactNode; width?: Width } | null {
   for (const [pattern, tab, render, width] of ROUTES) {
@@ -444,8 +452,27 @@ export function App() {
   // Each tab remembers where you were (Spotify-like); tapping the active tab goes to its root.
   const resolvedTab = resolved?.tab;
   useEffect(() => {
-    if (!background && resolvedTab) lastByTab[resolvedTab] = route.full;
+    if (background || !resolvedTab) return;
+    // Never record a route that a child already redirected away from via useCanonicalPath.
+    if (parseHash(window.location.hash).full !== route.full) return;
+    if (lastByTab[resolvedTab] && lastByTab[resolvedTab] !== route.full) {
+      prevByTab[resolvedTab] = lastByTab[resolvedTab];
+    }
+    lastByTab[resolvedTab] = route.full;
   }, [background, resolvedTab, route.full]);
+  useEffect(() => {
+    const onCanonical = (e: Event) => {
+      const { from } = (e as CustomEvent<{ from: string; to: string }>).detail ?? {};
+      if (!from) return;
+      for (const tab of Object.keys(lastByTab) as Tab[]) {
+        if (lastByTab[tab] === from) {
+          lastByTab[tab] = prevByTab[tab] && prevByTab[tab] !== from ? prevByTab[tab] : TAB_ROOT[tab];
+        }
+      }
+    };
+    window.addEventListener(CANONICAL_EVENT, onCanonical);
+    return () => window.removeEventListener(CANONICAL_EVENT, onCanonical);
+  }, []);
   useEffect(() => {
     if (me && !resolved) navigate(START, { replace: true });
   }, [me, resolved]);

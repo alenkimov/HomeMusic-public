@@ -26,6 +26,7 @@ from app.library import artists
 from app.library import tracks as registry
 from app.models.accounts import User
 from app.models.base import utcnow
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.imports import Import, ImportCollection, ImportItem
 from app.models.library import Track, TrackFile
 from app.models.plays import FavoriteSubject, PlayEvent
@@ -300,7 +301,75 @@ async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iter
             for group in await _artist_records(s, out, {*(a for e in events if e.target_type == "artist"
                                                           for a in aliases(e)),
                                                         *(name for typ, name in names if typ == "artist")})]
+    out += await _album_records(s, out, {*(a for e in events if e.target_type == "album" for a in aliases(e)),
+                                         *(name for typ, name in names if typ == "album")})
     return out + await _track_subjects(s, events, refs=refs, songs=songs)
+
+
+async def _album_records(s: AsyncSession, kept: Sequence[Subject], seen: set[str]) -> list[SubjectView]:
+    """Tie all catalog/library refs of a release (`ref:<release_id>`, `ref:dz:...`, `ref:ym:...`, `ref:lib:<album_id>`)
+    so album likes and unlikes stay consistent regardless of which address opened the album."""
+    pairs = [set(x.aliases or ()) for x in kept if x.target_type == "album"]
+    refs = {a[4:] for a in seen if a.startswith("ref:")}
+    for pair in pairs:
+        if pair & seen or any(a.startswith("ref:") for a in pair):
+            refs.update(a[4:] for a in pair if a.startswith("ref:"))
+    if not refs:
+        return []
+    rel_ids = {int(r) for r in refs if r.isdecimal()}
+    lib_ids = {int(r[4:]) for r in refs if r.startswith("lib:") and r[4:].isdecimal()}
+    ext_refs = {r for r in refs if ":" in r and not r.startswith("lib:")}
+    if ext_refs:
+        rel_ids.update((await s.execute(
+            select(CatalogReleaseRef.release_id).where(CatalogReleaseRef.ref.in_(ext_refs))
+        )).scalars())
+    if lib_ids:
+        rel_ids.update((await s.execute(
+            select(CatalogRelease.id).where(CatalogRelease.album_id.in_(lib_ids))
+        )).scalars())
+    if not rel_ids:
+        return []
+    # Follow merged_into_id chains (typically 0-1 hop) so merged releases share one alias group.
+    rows = list((await s.execute(select(CatalogRelease).where(CatalogRelease.id.in_(rel_ids)))).scalars())
+    by_id = {r.id: r for r in rows}
+    frontier = {r.merged_into_id for r in rows if r.merged_into_id and r.merged_into_id not in by_id}
+    while frontier:
+        more = list((await s.execute(select(CatalogRelease).where(CatalogRelease.id.in_(frontier)))).scalars())
+        for r in more:
+            by_id[r.id] = r
+        frontier = {r.merged_into_id for r in more if r.merged_into_id and r.merged_into_id not in by_id}
+    all_ids = set(by_id)
+    # Also include releases merged into any of these roots.
+    merged_in = list((await s.execute(
+        select(CatalogRelease).where(CatalogRelease.merged_into_id.in_(all_ids))
+    )).scalars())
+    for r in merged_in:
+        by_id[r.id] = r
+        all_ids.add(r.id)
+
+    def root_of(rid: int) -> int:
+        seen_ids: set[int] = set()
+        cur = rid
+        while cur not in seen_ids and (row := by_id.get(cur)) and row.merged_into_id and row.merged_into_id in by_id:
+            seen_ids.add(cur)
+            cur = row.merged_into_id
+        return cur
+
+    groups: dict[int, set[str]] = {}
+    for rid, row in by_id.items():
+        rt = root_of(rid)
+        g = groups.setdefault(rt, set())
+        g.add(f"ref:{rid}")
+        if row.album_id is not None:
+            g.add(f"ref:lib:{row.album_id}")
+    for ref, rid in (await s.execute(
+        select(CatalogReleaseRef.ref, CatalogReleaseRef.release_id).where(CatalogReleaseRef.release_id.in_(all_ids))
+    )).all():
+        groups.setdefault(root_of(rid), set()).add(f"ref:{ref}")
+    return [
+        SubjectView(target_type="album", canonical_key=f"ref:{rt}", ref=str(rt), aliases=sorted(group), data={})
+        for rt, group in groups.items() if len(group) > 1
+    ]
 
 
 async def _artist_records(s: AsyncSession, kept: Sequence[Subject], seen: set[str]) -> list[list[str]]:

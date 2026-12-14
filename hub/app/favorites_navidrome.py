@@ -36,6 +36,7 @@ from app.library import presence
 from app.library.navidrome import SubsonicError
 from app.models.accounts import User
 from app.models.base import utcnow
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.library import Album, LibraryEvent, Track
 from app.models.plays import FavoriteSubject, NavidromeSync, PlayEvent
 from app.play_events import FavoriteTarget
@@ -233,11 +234,31 @@ async def enrich_pending_subjects(s: AsyncSession, nd) -> None:
         try:
             nd_id = None
             if row.target_type == "album" and row.ref:
-                src, id_ = split_ref(row.ref)
-                if src != "dz":
-                    continue
-                song = (await s.execute(select(Track.nd_song_id).join(Album, Album.id == Track.album_id).where(
-                    Album.deezer_album_id == id_, Track.nd_song_id.is_not(None)).limit(1))).scalar_one_or_none()
+                song = None
+                if row.ref.isdecimal():
+                    song = (await s.execute(
+                        select(Track.nd_song_id).join(CatalogRelease, CatalogRelease.album_id == Track.album_id)
+                        .where(CatalogRelease.id == int(row.ref), Track.nd_song_id.is_not(None)).limit(1)
+                    )).scalar_one_or_none()
+                elif row.ref.startswith("lib:") and row.ref[4:].isdecimal():
+                    song = (await s.execute(
+                        select(Track.nd_song_id)
+                        .where(Track.album_id == int(row.ref[4:]), Track.nd_song_id.is_not(None)).limit(1)
+                    )).scalar_one_or_none()
+                else:
+                    song = (await s.execute(
+                        select(Track.nd_song_id)
+                        .join(CatalogRelease, CatalogRelease.album_id == Track.album_id)
+                        .join(CatalogReleaseRef, CatalogReleaseRef.release_id == CatalogRelease.id)
+                        .where(CatalogReleaseRef.ref == row.ref, Track.nd_song_id.is_not(None)).limit(1)
+                    )).scalar_one_or_none()
+                    if not song:
+                        src, id_ = split_ref(row.ref)
+                        if src == "dz":
+                            song = (await s.execute(
+                                select(Track.nd_song_id).join(Album, Album.id == Track.album_id)
+                                .where(Album.deezer_album_id == id_, Track.nd_song_id.is_not(None)).limit(1)
+                            )).scalar_one_or_none()
                 if song:
                     nd_id = (await nd.get_song(song)).get("albumId")
             elif name := (row.data or {}).get("name"):

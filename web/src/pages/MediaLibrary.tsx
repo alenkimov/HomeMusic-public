@@ -47,7 +47,7 @@ import { openPlaylistMenu, playlistMenuProps } from '../lib/playlistMenu';
 import { useSmartPage } from '../lib/smartShuffle';
 import { likedListId, ndAlbumListId, ndArtistListId, playlistListId, selectionListId } from '../lib/playbackModes';
 import { titleWithVersion } from '../lib/versionLabels';
-import { toggleLike, useLiked } from '../lib/stars';
+import { linkAlbumAlias, toggleLike, useLiked } from '../lib/stars';
 import { seedKey, startWave, useWave } from '../lib/wave';
 import { VirtualRows } from '../components/VirtualRows';
 
@@ -733,7 +733,11 @@ export function NdAlbumPage({ id }: { id: string }) {
     keep: `nd-album:${id}`,
   });
   const tracks = useMemo(() => withAlbumCover(res.data?.tracks, res.data?.cover_url), [res.data]);
-  useCanonicalPath(`/lib/album/${enc(id)}`, res.data?.release_id ? `/album/${res.data.release_id}` : undefined);
+  const releaseId = res.data?.release_id;
+  useEffect(() => {
+    if (releaseId) linkAlbumAlias(id, releaseId);
+  }, [id, releaseId]);
+  useCanonicalPath(`/lib/album/${enc(id)}`, releaseId ? `/album/${releaseId}` : undefined);
   if (res.loading) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><HeroSkeleton /></>);
   if (!res.data) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><ErrorState text={res.error ?? 'Альбом не найден'} onRetry={() => res.reload()} /></>);
   const a = res.data;

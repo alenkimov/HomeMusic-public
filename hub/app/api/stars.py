@@ -50,37 +50,66 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
     provenance = await imported_targets(s, user.id)
     looked_up = {*provenance, *((typ, f"nd:{obj['id']}") for typ in ("album", "artist") for obj in body.get(typ, [])
                                 if obj.get("id")), *((x.target_type, a) for x in states.values() for a in x.aliases)}
-    index = AliasIndex([x.event for x in states.values()], await subjects_of(s, names=looked_up))  # albums and artists
+    all_subjects = await subjects_of(s, names=looked_up)
+    index = AliasIndex([x.event for x in states.values()], all_subjects)  # albums and artists
     for state in states.values():
         index.join(state.target_type, set(state.aliases))
+    root_aliases: dict[tuple[str, str], set[str]] = {}
+    for node in list(index.parent):
+        root_aliases.setdefault(index.root(node), set()).add(node[1])
+    root_ref: dict[tuple[str, str], str] = {}
+    root_data: dict[tuple[str, str], dict] = {}
+    for subj in all_subjects:
+        if not subj.aliases:
+            continue
+        rkey = index.root((subj.target_type, min(subj.aliases)))
+        if subj.ref and (rkey not in root_ref or subj.ref.isdecimal()):
+            root_ref[rkey] = subj.ref
+        if subj.data:
+            root_data[rkey] = {**root_data.get(rkey, {}), **subj.data}
+    by_root: dict[tuple[str, str], dict] = {}
+    for item in subjects:
+        rkey = index.root((item["target_type"], item["aliases"][0] if item["aliases"] else item["key"]))
+        item["aliases"] = sorted(set(item["aliases"]) | root_aliases.get(rkey, set()))
+        if not item.get("ref") and rkey in root_ref:
+            item["ref"] = root_ref[rkey]
+        by_root[rkey] = item
     imported = {index.root(k) for k in provenance}
+    unliked_roots = {index.root((x.target_type, a)) for x in states.values() if not x.liked for a in x.aliases}
     for typ, field in (("album", "album"), ("artist", "artist")):
         for obj in body.get(field, []):
-            if not obj.get("id"):
+            if not (oid := obj.get("id")):
                 continue
-            target = FavoriteTarget(target_type=typ, **{ND_FIELDS[typ]: obj["id"]})
+            target = FavoriteTarget(target_type=typ, **{ND_FIELDS[typ]: oid})
             key = index.key(target)
-            if key in imported and key not in states:
-                subjects.append(dict(target_type=typ, key=key[1], nd_id=obj["id"], liked=True,
-                                     aliases=[f"nd:{obj['id']}"], provenance="import"))
-    # Include covers for existing Navidrome stars without loading the complete track collection.
-    known = {item["nd_id"]: item for item in subjects if item["target_type"] == "album" and item.get("nd_id")}
-    for album in body.get("album", []):
-        if not (aid := album.get("id")):
-            continue
-        if aid not in known:
-            known[aid] = dict(target_type="album", key=f"nd:{aid}", nd_id=aid, liked=True,
-                              aliases=[f"nd:{aid}"], provenance="import")
-            subjects.append(known[aid])
-        if not known[aid].get("target_data"):
-            known[aid]["target_data"] = {"title": album.get("name") or album.get("title"),
-                                          "artist": album.get("artist"), "cover_url": cover_url(album.get("coverArt"))}
+            if key in unliked_roots:
+                continue  # User explicitly unliked this album/artist; never resurrect stale Navidrome star.
+            if key in by_root:
+                existing = by_root[key]
+                if typ == "album" and existing.get("liked") and not existing.get("target_data"):
+                    existing["target_data"] = {"title": obj.get("name") or obj.get("title"),
+                                               "artist": obj.get("artist"), "cover_url": cover_url(obj.get("coverArt"))}
+                continue
+            if typ == "album" or key in imported:
+                item_aliases = sorted(root_aliases.get(key, set()) | {f"nd:{oid}"})
+                item_data = dict(root_data.get(key, {}))
+                if typ == "album" and not item_data.get("title"):
+                    item_data = {**item_data, "title": obj.get("name") or obj.get("title"),
+                                 "artist": obj.get("artist"), "cover_url": cover_url(obj.get("coverArt"))}
+                item = dict(target_type=typ, key=key[1], ref=root_ref.get(key), nd_id=oid, liked=True,
+                            aliases=item_aliases, provenance="import", target_data=item_data or None)
+                subjects.append(item)
+                by_root[key] = item
     refs = {ref for ref, nd_id in liked if ref and not nd_id}  # liked tracks the library has no song of yet
     unliked = {a for x in states.values() if x.target_type == "track" and not x.liked for a in x.aliases}
     foreign = [x["id"] for x in body.get("song", []) if x.get("id") and f"nd:{x['id']}" not in unliked]
+    album_ids = [x["id"] for x in body.get("album", []) if x.get("id")
+                 and index.root(("album", f"nd:{x['id']}")) not in unliked_roots]
+    artist_ids = [x["id"] for x in body.get("artist", []) if x.get("id")
+                  and index.root(("artist", f"nd:{x['id']}")) not in unliked_roots]
     return StarredOut(song_ids=list(dict.fromkeys([*(nd_id for _, nd_id in liked if nd_id), *foreign])),
-                      album_ids=[x["id"] for x in body.get("album", []) if x.get("id")],
-                      artist_ids=[x["id"] for x in body.get("artist", []) if x.get("id")],
+                      album_ids=album_ids,
+                      artist_ids=artist_ids,
                       refs=sorted(refs), subjects=subjects)
 
 
