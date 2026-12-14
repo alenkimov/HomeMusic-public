@@ -126,10 +126,14 @@ function workerBuild(sw: ServiceWorkerContainer): Promise<string | null> {
   });
 }
 
-async function onResume() {
-  if (document.visibilityState !== 'visible') return;
+async function checkAndReload() {
   await check(false);
   if (newer && !holdsState() && canReload()) void reload();
+}
+
+async function onResume() {
+  if (document.visibilityState !== 'visible') return;
+  await checkAndReload();
 }
 
 function onRouteChange() {
@@ -150,5 +154,9 @@ export function startUpdateWatcher() {
   document.addEventListener('visibilitychange', () => void onResume());
   window.addEventListener('hashchange', onRouteChange);
   window.addEventListener(ROUTE_EVENT, onRouteChange);
-  void check(false);
+  const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+  if (sw?.controller) {
+    sw.addEventListener('controllerchange', () => void checkAndReload());
+  }
+  void checkAndReload();
 }

@@ -73,20 +73,20 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
             <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2" />
             <path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
           </svg>
-          <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 3.2v8.2M4.7 8.4 8 11.7l3.3-3.3" />
+          <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 3.6v8.6m-3.5-3.5L8 12.2l3.5-3.5" />
           </svg>
         </span>
       ) : st.kept ? (
         <span
           className={cx(
-            'flex size-[22px] items-center justify-center rounded-full',
+            'inline-flex size-5 shrink-0 items-center justify-center rounded-full',
             partial ? 'bg-warn text-bg' : 'bg-accent text-on-accent',
           )}
           aria-hidden="true"
         >
-          <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 3.2v8.2M4.7 8.4 8 11.7l3.3-3.3" />
+          <svg viewBox="0 0 16 16" className="size-full" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 3.6v8.6m-3.5-3.5L8 12.2l3.5-3.5" />
           </svg>
         </span>
       ) : (
