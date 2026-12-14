@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MainStar } from './MainStar';
 import { api } from '../api/client';
 import type { ArtistCardOut, ArtistFindOut, ArtistOtherIn, ArtistProfileOut } from '../api/types';
@@ -37,30 +38,120 @@ const SOURCE: Record<string, string> = { catalog: 'каталог', library: 'и
 const enc = encodeURIComponent;
 
 /** An artist's round picture in a button: the catalog's or an album's cover — else the first letter of the name. */
-function Avatar({ name, src, big }: { name: string; src?: string | null; big?: boolean }) {
+function Avatar({ name, src, big, size }: { name: string; src?: string | null; big?: boolean; size?: 'xs' | 'sm' | 'md' | 'lg' }) {
+  const s = size ?? (big ? 'lg' : 'md');
+  const cls =
+    s === 'xs'
+      ? 'h-4 w-4 text-[9px] ring-[1.5px] ring-bg'
+      : s === 'sm'
+        ? 'h-5 w-5 text-[10px]'
+        : s === 'lg'
+          ? 'h-10 w-10 text-sm'
+          : 'h-7 w-7 text-xs';
   return (
-    <span className={cx(big ? 'h-10 w-10 text-sm' : 'h-7 w-7 text-xs', 'flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-fg/15 font-semibold text-muted')}>
+    <span className={cx(cls, 'flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-fg/15 font-semibold text-muted')}>
       {src ? <img src={imageUrl(src) as string} alt="" loading="lazy" className="h-full w-full object-cover" /> : name.trim().charAt(0).toUpperCase()}
     </span>
   );
 }
 
-/** The other projects of who the artist is, as buttons of the page's row — each a round picture and the name,
- * leading to the project's own page. */
-export function ArtistProjects({ card }: { card: ArtistCardOut | null }) {
+/** The other projects of who the artist is, as borderless ghost items — each a round picture and name.
+ *  When `collapse` is set (e.g. `2` on desktop) and more projects exist, extra projects fold into a compact `+N`
+ *  stacked-avatar button that opens a floating popover with all projects. */
+export function ArtistProjects({ card, collapse }: { card: ArtistCardOut | null; collapse?: number }) {
+  const projects = card?.projects ?? [];
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('keydown', key);
+    window.addEventListener('scroll', close, { passive: true, capture: true });
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('scroll', close, { capture: true });
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+
+  if (!projects.length) return null;
+  const limit = collapse && projects.length > collapse ? collapse : projects.length;
+  const visible = projects.slice(0, limit);
+  const hidden = projects.slice(limit);
+
+  const toggle = () => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (r) setAt({ left: Math.max(8, Math.min(r.left, window.innerWidth - 264)), top: r.bottom + 6 });
+    setOpen((v) => !v);
+  };
+
   return (
     <>
-      {(card?.projects ?? []).map((p) => (
+      {visible.map((p) => (
         <Link
           key={p.id}
           to={p.ref ? `/artist/${enc(p.ref)}` : `/artist-named/${enc(p.name)}`}
           title={`Другой проект: ${[p.name, ...p.also].join(', ')}`}
-          className="flex h-9 min-w-0 max-w-full items-center gap-2 rounded-full border border-fg/40 pl-1 pr-4 text-sm text-fg transition hover:border-fg active:scale-95"
+          className="inline-flex h-8 min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-fg transition hover:bg-fg/[0.08] active:scale-[0.98]"
         >
-          <Avatar name={p.name} src={p.picture_url} />
+          <Avatar name={p.name} src={p.picture_url} size="sm" />
           <span className="truncate">{p.name}</span>
         </Link>
       ))}
+      {hidden.length > 0 && (
+        <>
+          <button
+            ref={btnRef}
+            type="button"
+            onClick={toggle}
+            aria-expanded={open}
+            aria-haspopup="menu"
+            title={`Ещё ${hidden.length} ${plural(hidden.length, ['проект', 'проекта', 'проектов'])}`}
+            className={cx(
+              'inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition active:scale-[0.98]',
+              open ? 'bg-accent/15 text-accent' : 'bg-fg/[0.06] text-muted hover:bg-fg/[0.12] hover:text-fg',
+            )}
+          >
+            <span className="inline-flex items-center -space-x-1.5" aria-hidden="true">
+              {hidden.slice(0, 3).map((p) => (
+                <Avatar key={p.id} name={p.name} src={p.picture_url} size="xs" />
+              ))}
+            </span>
+            <span className="tabular-nums">+{hidden.length}</span>
+          </button>
+          {open && at && createPortal(
+            <div data-scroll-lock className="contents">
+              <button type="button" aria-label="Закрыть" className="fixed inset-0 z-40 cursor-default overflow-hidden overscroll-contain" onClick={() => setOpen(false)} />
+              <div
+                role="menu"
+                aria-label="Проекты и псевдонимы"
+                style={{ left: at.left, top: at.top }}
+                className="anim-up fixed z-50 w-64 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-fg/[0.08] bg-raised p-1.5 shadow-2xl"
+              >
+                <div className="px-2 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wide text-dim">
+                  Проекты и псевдонимы · {projects.length}
+                </div>
+                {projects.map((p) => (
+                  <Link
+                    key={p.id}
+                    to={p.ref ? `/artist/${enc(p.ref)}` : `/artist-named/${enc(p.name)}`}
+                    onClick={() => setOpen(false)}
+                    className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-medium text-fg transition hover:bg-fg/[0.08]"
+                  >
+                    <Avatar name={p.name} src={p.picture_url} size="md" />
+                    <span className="min-w-0 truncate">{p.name}</span>
+                  </Link>
+                ))}
+              </div>
+            </div>,
+            document.body,
+          )}
+        </>
+      )}
     </>
   );
 }

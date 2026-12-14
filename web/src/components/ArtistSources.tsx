@@ -4,7 +4,7 @@ import type { ArtistSourceOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
 import { fmtCompactCount, plural } from '../lib/format';
 import { imageUrl } from '../lib/img';
-import { ServiceBadge } from './ServiceBadge';
+import { ServiceBadge, ServiceIcon } from './ServiceBadge';
 import { Icon } from './Icon';
 import { Sheet, cx } from './ui';
 
@@ -35,19 +35,29 @@ const people = (s: ArtistSourceOut) =>
  * records of one artist: then the button opens the list of them — each with its picture, the name the artist has
  * there and its own followers — and a tap on one opens that page. The list hangs under the button on a computer and
  * is a window at the foot of the screen on a phone. */
-export function ArtistServiceButtons({ sources, compact = false }: { sources: ArtistSourceOut[]; compact?: boolean }) {
+export function ArtistServiceButtons({ sources, compact = false, showNames = false }: {
+  sources: ArtistSourceOut[]; compact?: boolean; showNames?: boolean;
+}) {
   const services = [...new Set(sources.map((s) => s.service))].sort((a, b) => artistServiceRank(a) - artistServiceRank(b));
   if (!services.length) return null;
   return (
     <>
       {services.map((service) => (
-        <ServiceButton key={service} service={service} records={sources.filter((s) => s.service === service)} compact={compact} />
+        <ServiceButton
+          key={service}
+          service={service}
+          records={sources.filter((s) => s.service === service)}
+          compact={compact}
+          showNames={showNames}
+        />
       ))}
     </>
   );
 }
 
-function ServiceButton({ service, records, compact }: { service: string; records: ArtistSourceOut[]; compact: boolean }) {
+function ServiceButton({ service, records, compact, showNames }: {
+  service: string; records: ArtistSourceOut[]; compact: boolean; showNames: boolean;
+}) {
   const desktop = useDesktop();
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null); // where the list hangs (a computer)
@@ -58,14 +68,34 @@ function ServiceButton({ service, records, compact }: { service: string; records
     : total > 0 ? total : null;
   const audience = count == null ? '' : records.length === 1 ? people(records[0]) : `${num(count)} суммарно по профилям`;
   const name = NAMES[service] ?? service;
-  const box = cx('flex items-center gap-2 rounded-full border border-fg/40 text-fg transition hover:border-fg active:scale-95',
-    compact ? 'h-8 px-2.5 text-xs' : 'h-9 pl-1.5 pr-4 text-sm');
-  const body = (
+
+  const box = compact
+    ? 'inline-flex h-7 items-center gap-1.5 rounded-lg bg-fg/[0.06] px-2 text-xs text-fg transition hover:bg-fg/[0.12] active:scale-[0.98]'
+    : showNames
+      ? 'group inline-flex min-h-10 items-center gap-2 rounded-lg bg-fg/[0.05] px-3 text-sm text-fg transition hover:bg-fg/[0.1] active:scale-[0.98]'
+      : cx(
+          'group inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg text-xs font-medium text-muted transition hover:bg-fg/[0.08] hover:text-fg active:scale-[0.98]',
+          count != null || records.length > 1 ? 'px-2' : 'px-1.5',
+        );
+
+  const body = compact ? (
+    <ServiceBadge service={service} label={name} size={14} />
+  ) : showNames ? (
     <>
-      <ServiceBadge service={service} label={name} size={compact ? 15 : 18} />
-      {!compact && count != null && (
-        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums text-dim">
-          <Icon name="headphones" size={14} />
+      <ServiceBadge service={service} label={name} size={18} />
+      {count != null && (
+        <span className="whitespace-nowrap tabular-nums text-dim transition-colors group-hover:text-muted">
+          <span aria-hidden="true">{fmtCompactCount(count)}</span>
+          <span className="sr-only">{audience}</span>
+        </span>
+      )}
+    </>
+  ) : (
+    <>
+      <ServiceIcon service={service} size={18} className="block !align-baseline" />
+      <span className="sr-only">{name}</span>
+      {count != null && (
+        <span className="whitespace-nowrap tabular-nums text-dim transition-colors group-hover:text-muted">
           <span aria-hidden="true">{fmtCompactCount(count)}</span>
           <span className="sr-only">{audience}</span>
         </span>
@@ -90,13 +120,13 @@ function ServiceButton({ service, records, compact }: { service: string; records
 
   if (records.length === 1) {
     const s = records[0];
-    const title = [s.name, audience].filter(Boolean).join(' · ');
+    const title = [name, s.name !== name ? s.name : '', audience].filter(Boolean).join(' · ');
     return s.url ? (
-      <a href={s.url} target="_blank" rel="noopener noreferrer" title={title} className={box}>
+      <a href={s.url} target="_blank" rel="noopener noreferrer" title={title} aria-label={title} className={box}>
         {body}
       </a>
     ) : (
-      <span title={title} className={cx(box, 'hover:border-fg/40 active:scale-100')}>{body}</span>
+      <span title={title} className={cx(box, 'hover:bg-transparent active:scale-100')}>{body}</span>
     );
   }
 
@@ -129,23 +159,24 @@ function ServiceButton({ service, records, compact }: { service: string; records
       </span>
     );
   });
+  const multiTitle = [name, `${records.length} ${plural(records.length, ['профиль', 'профиля', 'профилей'])}`, audience].filter(Boolean).join(' · ');
   return (
     <>
-      <button ref={button} type="button" onClick={show} aria-expanded={open} aria-haspopup="menu" title={[`${records.length} ${plural(records.length, ['профиль', 'профиля', 'профилей'])}`, audience].filter(Boolean).join(' · ')} className={cx(box, open && 'border-fg')}>
+      <button ref={button} type="button" onClick={show} aria-expanded={open} aria-haspopup="menu" title={multiTitle} aria-label={multiTitle} className={cx(box, open && 'bg-fg/[0.12] text-fg')}>
         {body}
-        <Icon name="chevron" size={12} className={cx('-mr-1 text-dim transition-transform', open ? '-rotate-90' : 'rotate-90')} />
+        <Icon name="chevron" size={11} className={cx('-mr-0.5 text-dim transition-transform', open ? '-rotate-90' : 'rotate-90')} />
       </button>
       {desktop
         ? open &&
           at &&
           createPortal(
-            <>
-              <button type="button" aria-label="Закрыть" className="fixed inset-0 z-40 cursor-default" onClick={() => setOpen(false)} />
-              <div role="menu" aria-label={`Профили в ${name}`} style={{ left: at.left, top: at.top }} className="anim-up fixed z-50 w-80 rounded-2xl bg-raised p-2 shadow-2xl">
+            <div data-scroll-lock className="contents">
+              <button type="button" aria-label="Закрыть" className="fixed inset-0 z-40 cursor-default overflow-hidden overscroll-contain" onClick={() => setOpen(false)} />
+              <div role="menu" aria-label={`Профили в ${name}`} style={{ left: at.left, top: at.top }} className="anim-up fixed z-50 w-80 overflow-hidden overscroll-contain rounded-xl border border-fg/[0.08] bg-raised p-2 shadow-2xl">
                 <p className="px-2 pb-1 pt-1 text-xs text-dim">Профили в <ServiceBadge service={service} label={name} /></p>
                 {list}
               </div>
-            </>,
+            </div>,
             document.body,
           )
         : (

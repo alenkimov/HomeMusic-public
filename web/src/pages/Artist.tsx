@@ -13,7 +13,8 @@ import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistServiceButtons } from '../components/ArtistSources';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { buttonClass, Button, Cover, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, Sheet, cx, SectionTitle, Segmented } from '../components/ui';
+import { Button, Cover, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, Sheet, cx, SectionTitle, Segmented } from '../components/ui';
+import { useDesktop } from '../lib/desktop';
 import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
 import { startDownload } from '../lib/actions';
 import { setDisliked, useDisliked } from '../lib/dislikes';
@@ -108,6 +109,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
   });
   const status = sources.length > 0 && <SourceStatuses sources={sources} label="Статусы источников исполнителя" />;
   const canMap = !!useSession().me.artist_map; // «Карта похожих» is there
+  const desktop = useDesktop();
   const menu = useContextMenu();
   const [naming, setNaming] = useState<'names' | 'looks' | null>(null); // a window of the artist's ⋯
   const [profiles, setProfiles] = useState(false);
@@ -177,6 +179,20 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
 
   const shownName = names.card?.name ?? artist.name;
   const startArtistPlay = () => void playArtist(artistTracksRef!, artistId!, top, artistPath(artist));
+  const sourcesList = d.sources ?? [];
+  const hasLiked = artist.hub_artist_id != null && likedBy > 0;
+  const hasProjects = (names.card?.projects?.length ?? 0) > 0;
+  const hasServices = sourcesList.length > 0;
+  const likedChip = hasLiked ? (
+    <Link
+      to={`/liked/artist/${artist.hub_artist_id}`}
+      title={`Вам нравится: ${tracksWord(likedBy)} этого исполнителя в «Любимом»`}
+      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-fg transition hover:bg-fg/[0.08] active:scale-[0.98]"
+    >
+      <Icon name="heart" size={15} filled className="text-accent" />
+      <span className="tabular-nums">{tracksWord(likedBy)}</span>
+    </Link>
+  ) : null;
 
   return (
     <div className={hidden ? 'grayscale' : undefined}>
@@ -230,31 +246,51 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
             Вернуть
           </Button>
         </div>
-      ) : ((artist.hub_artist_id != null && likedBy > 0) || hasProfiles) ? (
-        <div className="flex items-center gap-2 px-4 pb-3 pt-3 lg:px-6">
-          <div className="no-scrollbar -my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1 pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)] [&>*]:shrink-0">
-          {artist.hub_artist_id != null && likedBy > 0 && (
-            <Link
-              to={`/liked/artist/${artist.hub_artist_id}`}
-              title={`Вам нравится: ${tracksWord(likedBy)} этого исполнителя в «Любимом»`}
-              className={buttonClass('outline', true, 'gap-1.5')}
-            >
-              <Icon name="heart" size={15} filled className="text-accent" />
-              {tracksWord(likedBy)}
-            </Link>
-          )}
-          {/* the other projects of who it is: each leads to its own page */}
-          <ArtistProjects card={names.card} />
-          <ArtistServiceButtons sources={d.sources ?? []} />
+      ) : (hasLiked || hasProjects || hasServices) ? (
+        desktop ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 pb-3 pt-2.5 lg:px-6">
+            {(hasLiked || hasProjects) && (
+              <div className="-ml-2 flex min-w-0 flex-wrap items-center gap-0.5">
+                {likedChip}
+                {hasLiked && hasProjects && <span aria-hidden="true" className="mx-1.5 h-3.5 w-px shrink-0 bg-fg/[0.12]" />}
+                {hasProjects && <ArtistProjects card={names.card} collapse={2} />}
+              </div>
+            )}
+            {hasServices && (
+              <div className={cx('flex shrink-0 items-center gap-0.5', (hasLiked || hasProjects) ? '-mr-1.5' : '-ml-1.5')}>
+                <ArtistServiceButtons sources={sourcesList} />
+              </div>
+            )}
           </div>
-        </div>
+        ) : hasProjects ? (
+          <div className="flex flex-col gap-1 px-4 pb-3 pt-2.5">
+            <div className="no-scrollbar -ml-2 flex items-center gap-0.5 overflow-x-auto pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)]">
+              {likedChip}
+              {hasLiked && <span aria-hidden="true" className="mx-1.5 h-3.5 w-px shrink-0 bg-fg/[0.12]" />}
+              <ArtistProjects card={names.card} />
+            </div>
+            {hasServices && (
+              <div className="no-scrollbar -ml-1.5 flex items-center gap-0.5 overflow-x-auto pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)]">
+                <ArtistServiceButtons sources={sourcesList} />
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="px-4 pb-3 pt-2.5">
+            <div className="no-scrollbar -ml-2 flex items-center gap-0.5 overflow-x-auto pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)]">
+              {likedChip}
+              {hasLiked && hasServices && <span aria-hidden="true" className="mx-1.5 h-3.5 w-px shrink-0 bg-fg/[0.12]" />}
+              {hasServices && <ArtistServiceButtons sources={sourcesList} />}
+            </div>
+          </div>
+        )
       ) : null}
 
       {profiles && (
         <Sheet open onClose={() => setProfiles(false)} title="Профили и проекты">
-          <div className="flex flex-wrap gap-2 [&>*]:min-h-11">
+          <div className="flex flex-wrap gap-2 [&>*]:min-h-10">
             <ArtistProjects card={names.card} />
-            <ArtistServiceButtons sources={d.sources ?? []} />
+            <ArtistServiceButtons sources={sourcesList} showNames />
           </div>
         </Sheet>
       )}

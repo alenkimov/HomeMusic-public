@@ -29,7 +29,7 @@ import { listChanged, patch, useCardUpdates } from '../lib/cards';
 import { SaveSelection, TagFilterChips } from '../components/Tags';
 import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, cx , SectionTitle, buttonClass } from '../components/ui';
+import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, cx, SectionTitle } from '../components/ui';
 import { fmtLength, tracksWord, parseTime } from '../lib/format';
 import { playCount, usePlayCounts } from '../lib/stats';
 import { openAlbumArtwork } from '../lib/coverPicker';
@@ -598,6 +598,7 @@ const albumsWord = (n: number) => {
  * name of its own) has the same page drawn of the library: the round picture, «Подписаться», the wave, their tracks
  * the library has and their albums in a row. */
 export function NdArtistPage({ id }: { id: string }) {
+  const desktop = useDesktop();
   const artistMenu = useContextMenu();
   const res = useHubQuery({
     queryKey: qk.library.ndArtist(id),
@@ -666,18 +667,19 @@ export function NdArtistPage({ id }: { id: string }) {
       <div {...menuPressProps(artistMenu.openAt)}><ArtistBanner name={artist.name} photo={photo ?? null} sub={[tracks.length ? tracksWord(tracks.length) : null, albums.length ? albumsWord(albums.length) : null, 'только в медиатеке'].filter(Boolean).join(' · ')} /></div>
       {/* what goes up over the picture has the page's own colour under it */}
       <div className="relative z-[1] min-h-[60dvh] bg-bg">
-      <div className="flex items-center px-4 pb-3 pt-3 lg:px-6">
-        <div className="no-scrollbar -my-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1 pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)] [&>*]:shrink-0">
+      <div className="flex items-center px-4 pb-3 pt-2.5 lg:px-6">
+        <div className="no-scrollbar -ml-2 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pr-5 [mask-image:linear-gradient(to_right,#000_calc(100%-1.25rem),transparent)] [&>*]:shrink-0">
         <button
           type="button"
           disabled={starting === seedKey({ nd_artist_id: artist.id })}
           onClick={() => void startWave({ nd_artist_id: artist.id }, 'radio')}
-          className={buttonClass('outline', true, 'gap-1.5 disabled:opacity-60')}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-fg transition hover:bg-fg/[0.08] active:scale-[0.98] disabled:opacity-60"
         >
           <Icon name="wave" size={16} className="text-accent" />
           Волна по исполнителю
         </button>
-        <ArtistProjects card={names.card} />
+        {(names.card?.projects?.length ?? 0) > 0 && <span aria-hidden="true" className="mx-1.5 h-3.5 w-px shrink-0 bg-fg/[0.12]" />}
+        <ArtistProjects card={names.card} collapse={desktop ? 2 : undefined} />
         </div>
       </div>
       {naming === 'menu' && (
