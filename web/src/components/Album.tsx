@@ -47,11 +47,11 @@ export function AlbumCard({ album, showArtist = true, overlay, extra, menu, clas
     <>
       <div className={cx('group/card relative min-w-0 select-none [-webkit-touch-callout:none]', className)} {...(menu ? menuPressProps(m.openAt) : {})}>
         <div className="relative">
-          {album.to ? <Link to={album.to} className="block" tabIndex={-1} aria-hidden="true">{cover}</Link> : cover}
+          {album.to ? <Link to={album.to} className="block transition-[filter,transform] duration-150 group-hover/card:brightness-[1.07] active:scale-[0.985]" tabIndex={-1} aria-hidden="true">{cover}</Link> : cover}
           {overlay}
         </div>
         {album.to ? (
-          <Link to={album.to} title={album.title} className="mt-2 block text-sm font-medium leading-tight hover:underline"><AlbumTitle title={album.title} /></Link>
+          <Link to={album.to} title={album.title} className="mt-2 block text-sm font-medium leading-tight transition-opacity duration-150 group-hover/card:underline active:opacity-75"><AlbumTitle title={album.title} /></Link>
         ) : (
           <div className="mt-2 text-sm font-medium leading-tight"><AlbumTitle title={album.title} /></div>
         )}
@@ -81,7 +81,7 @@ export function AlbumRow({ album, showArtist = true, lead, actions, below, menu,
   );
   const main = 'group/album flex min-w-0 flex-1 items-center gap-3 py-2 text-left';
   return (
-    <div className={cx('select-none [-webkit-touch-callout:none]', className)} {...(menu ? menuPressProps(m.openAt) : {})}>
+    <div className={cx('select-none rounded-lg transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11] [-webkit-touch-callout:none]', className)} {...(menu ? menuPressProps(m.openAt) : {})}>
       <div className="flex min-h-16 items-center gap-3 px-4">
         {lead}
         {onClick ? (
@@ -92,7 +92,7 @@ export function AlbumRow({ album, showArtist = true, lead, actions, below, menu,
           <div className={main}>{body}</div>
         )}
         {actions}
-        {menu && <IconButton icon="more" size={20} label={`Меню альбома «${album.title}»`} onClick={m.fromButton} className="!h-10 !w-10 shrink-0 text-muted" />}
+        {menu && <IconButton icon="more" size={20} label={`Меню альбома «${album.title}»`} onClick={m.fromButton} className="!h-10 !w-10 shrink-0 text-muted hover:text-fg" />}
       </div>
       {below}
       {menu && m.shown && menu(m.at, m.close)}
@@ -104,7 +104,7 @@ export function AlbumRow({ album, showArtist = true, lead, actions, below, menu,
 export function AlbumLink({ title, to, className }: { title?: string | null; to?: string | null; className?: string }) {
   if (!title) return null;
   return to ? (
-    <Link to={to} className={cx('truncate text-sm text-muted hover:text-fg hover:underline', className)}>{title}</Link>
+    <Link to={to} className={cx('truncate text-sm text-muted transition-[color,opacity] duration-150 hover:text-fg hover:underline active:opacity-75', className)}>{title}</Link>
   ) : (
     <span className={cx('truncate text-sm text-muted', className)}>{title}</span>
   );
@@ -141,7 +141,7 @@ export function AlbumHero({ album, mark, artists, facts, onCover, tracks, contex
           {artists.map((a, i) => (
             <span key={`${a.name}:${i}`} className="font-semibold text-fg">
               {i > 0 && <span className="pr-1.5 font-normal text-muted">,</span>}
-              {a.to ? <Link to={a.to} className="hover:underline">{a.name}</Link> : a.name}
+              {a.to ? <Link to={a.to} className="transition-opacity duration-150 hover:underline active:opacity-75">{a.name}</Link> : a.name}
               {a.id ? <TidyMark on={{ artist: a.id }} className="ml-1.5" /> : null}
             </span>
           ))}

@@ -19,19 +19,41 @@ export { cx };
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-solid' | 'outline';
 
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-accent text-on-accent hover:bg-accent-strong active:scale-[0.98] font-semibold disabled:bg-raised disabled:text-dim disabled:opacity-100',
-  secondary: 'bg-raised text-fg hover:bg-hover active:scale-[0.98]',
-  ghost: 'text-fg hover:bg-fg/5',
-  danger: 'bg-danger/15 text-danger border border-danger/30 hover:bg-danger/25',
-  'danger-solid': 'bg-[#b52e29] text-white hover:bg-[#9f2723] font-semibold',
+  primary: 'bg-accent text-on-accent hover:brightness-[1.08] font-semibold disabled:bg-raised disabled:text-dim disabled:opacity-100',
+  secondary: 'bg-raised text-fg hover:bg-[#2d2d31]',
+  ghost: 'text-fg hover:bg-fg/[0.08]',
+  danger: 'bg-danger/15 text-danger border border-danger/30 hover:bg-danger/25 hover:border-danger/50',
+  'danger-solid': 'bg-[#c5342f] text-white hover:bg-[#d63d37] font-semibold',
   // the light buttons of a page's head (an artist's «Подписаться», «Все треки»)
-  outline: 'border border-fg/40 text-fg font-semibold hover:border-fg active:scale-95',
+  outline: 'border border-fg/35 text-fg font-semibold hover:border-fg/75 hover:bg-fg/[0.06]',
 };
 
 /** A link drawn as a `Button`: the same look (`variant`, `small`), for what leads somewhere rather than does. */
 export function buttonClass(variant: Variant = 'secondary', small = false, className?: string): string {
-  return cx('inline-flex select-none items-center justify-center gap-2 rounded-full transition', small ? 'min-h-9 px-3.5 text-sm' : 'min-h-12 px-5 text-[15px]',
-    VARIANTS[variant], className);
+  return cx(
+    'inline-flex select-none items-center justify-center gap-2 rounded-full transition-[background-color,border-color,color,transform,opacity,filter] duration-150 active:scale-[0.975]',
+    small ? 'min-h-9 px-3.5 text-sm' : 'min-h-12 px-5 text-[15px]',
+    VARIANTS[variant],
+    className,
+  );
+}
+
+/** Shared interactive look for frameless icon controls (IconButton, icon Links, custom icon toggles):
+ * no circular hover backdrop — clean brighten + 1.08× scale on hover, tactile 0.92× press. */
+export function iconButtonClass(className?: string): string {
+  return cx(
+    'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg transition-[color,transform,opacity,filter] duration-150 hover:scale-[1.08] hover:brightness-110 focus-visible:bg-fg/10 active:scale-[0.92] disabled:pointer-events-none disabled:opacity-40',
+    className,
+  );
+}
+
+/** Shared interactive look for circular primary Play/Pause CTAs (`accent` green or `solid` white in player). */
+export function playButtonClass(tone: 'accent' | 'solid' = 'accent', className?: string): string {
+  return cx(
+    'inline-flex shrink-0 items-center justify-center rounded-full transition-[transform,background-color,filter,opacity] duration-150 hover:scale-105 active:scale-95 disabled:pointer-events-none disabled:opacity-40',
+    tone === 'accent' ? 'bg-accent text-on-accent hover:brightness-[1.08]' : 'bg-fg text-bg hover:bg-white',
+    className,
+  );
 }
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -65,10 +87,7 @@ export function IconButton({ icon, label, busy, size = 22, filled, className, di
       type="button"
       aria-label={label}
       title={label}
-      className={cx(
-        'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg transition hover:scale-115 hover:brightness-125 focus-visible:bg-fg/10 active:scale-95 disabled:opacity-40',
-        className,
-      )}
+      className={iconButtonClass(className)}
       disabled={disabled || busy}
       {...rest}
     >
@@ -366,10 +385,10 @@ export function Segmented<T extends string>({
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
           className={cx(
-            'min-h-9 shrink-0 rounded-full px-4 text-sm transition',
+            'min-h-9 shrink-0 rounded-full px-4 text-sm transition-[background-color,color,transform,filter] duration-150 active:scale-[0.97]',
             value === o.value
-              ? o.urgent ? 'bg-danger font-semibold text-white' : 'bg-accent font-semibold text-on-accent'
-              : o.urgent ? 'bg-danger/15 text-danger' : 'bg-raised text-fg hover:bg-hover',
+              ? o.urgent ? 'bg-danger font-semibold text-white hover:brightness-[1.08]' : 'bg-accent font-semibold text-on-accent hover:brightness-[1.08]'
+              : o.urgent ? 'bg-danger/15 text-danger hover:bg-danger/25' : 'bg-raised text-fg hover:bg-[#2d2d31]',
           )}
         >
           {o.label}

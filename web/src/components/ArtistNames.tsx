@@ -16,7 +16,7 @@ import { Icon } from './Icon';
 import { ArtistRow } from './Artist';
 import { ArtistServiceButtons, artistServiceRank } from './ArtistSources';
 import { ServiceBadge, serviceName } from './ServiceBadge';
-import { Button, Sheet, cx } from './ui';
+import { Button, Sheet, cx, iconButtonClass } from './ui';
 
 /** An artist as the Hub knows them — the one name, the other spellings, the other projects — for a page of theirs:
  * by what the catalog calls its own artist (`ref`) or by the name. The page shows `card.name` as its title. */
@@ -164,8 +164,8 @@ type OnProfileDetached = (ref: string, card: ArtistCardOut) => void;
 
 const REWRITE = 'Библиотека переписывается: треки, альбомы и теги файлов. Это займёт немного времени';
 const heading = 'pb-1 text-[12px] font-semibold uppercase tracking-wider text-muted';
-const cross = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-dim hover:bg-fg/10 hover:text-fg';
-const pill = 'min-h-9 rounded-full px-3 text-[13px] font-semibold transition active:scale-95';
+const cross = iconButtonClass('!h-9 !w-9 text-dim hover:text-fg');
+const pill = 'min-h-9 rounded-full px-3 text-[13px] font-semibold transition-[background-color,color,transform,filter] duration-150 active:scale-[0.975]';
 /** a catalog's record -> its service (`app/catalog/models.py` CATALOG_SERVICES) */
 const SERVICE_OF: Record<string, string> = { dz: 'deezer', ym: 'yandex', sp: 'spotify', am: 'applemusic', hm: 'hitmoz', mb: 'musicbrainz' };
 const fans = (n: number) => `${n.toLocaleString('ru-RU')} ${plural(n, ['поклонник', 'поклонника', 'поклонников'])}`;
@@ -195,7 +195,7 @@ export function ArtistAnswers({ onMerge, onProject, onApart, busy, className }: 
   const quiet = cx(pill, 'flex-1 whitespace-nowrap bg-ai/15 text-ai hover:bg-ai/25 disabled:opacity-50');
   return (
     <div className={cx('flex flex-wrap gap-1.5', className)}>
-      <button type="button" disabled={busy} className={cx(pill, 'flex-1 whitespace-nowrap bg-ai text-bg hover:opacity-90 disabled:opacity-50')} onClick={onMerge}>Привязать</button>
+      <button type="button" disabled={busy} className={cx(pill, 'flex-1 whitespace-nowrap bg-ai text-bg hover:brightness-[1.08] disabled:opacity-50')} onClick={onMerge}>Привязать</button>
       <button type="button" disabled={busy} className={quiet} onClick={onProject}>Это его проект</button>
       <button type="button" disabled={busy} className={quiet} onClick={onApart}>Это другой</button>
     </div>
@@ -340,7 +340,7 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
               <p className="break-words text-[15px] font-semibold">{proposed.name}</p>
               {proposed.why && <p className="text-xs text-muted">{proposed.why}</p>}
               <div className="flex flex-wrap gap-1.5">
-                <button type="button" disabled={busy} className={cx(pill, 'flex-1 whitespace-nowrap bg-ai text-bg hover:opacity-90 disabled:opacity-50')} onClick={() => void takeProposed()}>Сделать основным</button>
+                <button type="button" disabled={busy} className={cx(pill, 'flex-1 whitespace-nowrap bg-ai text-bg hover:brightness-[1.08] disabled:opacity-50')} onClick={() => void takeProposed()}>Сделать основным</button>
                 <button type="button" disabled={busy} className={cx(pill, 'flex-1 whitespace-nowrap bg-ai/15 text-ai hover:bg-ai/25 disabled:opacity-50')} onClick={() => void keepName()}>Оставить как есть</button>
               </div>
             </div>

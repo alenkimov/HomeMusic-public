@@ -5,7 +5,7 @@ import { Chip } from '../components/Chip';
 import { Icon } from '../components/Icon';
 import { TrackTitle, VersionBadge } from '../components/TrackTitle';
 import { listenTrack } from '../components/catalog';
-import { Button, Cover, Field, IconButton, Sheet, Spinner, cx } from '../components/ui';
+import { Button, Cover, Field, IconButton, Sheet, Spinner, cx, iconButtonClass } from '../components/ui';
 import { fmtDuration, pictureWords, plural, tracksWord } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
@@ -119,14 +119,12 @@ export function AlbumHead({ g, now, confirmed, name, versionTrack, onChoose, sho
             <h3 className="min-w-0 truncate text-xl font-bold"><TrackTitle title={name || 'без названия'} track={versionTrack} /></h3>
             {/* the release the catalog took it for: its page, in a tab of its own — the choices made here stay */}
             {linked && g.release?.match?.album_ref && (
-              <a href={`#/album/${encodeURIComponent(g.release.match.album_ref)}`} target="_blank" rel="noreferrer" aria-label={`${kind} в каталоге`} title={`${kind} в каталоге`} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-info hover:bg-fg/10">
+              <a href={`#/album/${encodeURIComponent(g.release.match.album_ref)}`} target="_blank" rel="noreferrer" aria-label={`${kind} в каталоге`} title={`${kind} в каталоге`} className={iconButtonClass('!h-8 !w-8 !text-info')}>
                 <Icon name="external" size={16} />
               </a>
             )}
             {linked && (
-              <button type="button" aria-label="Открепить от каталога" title="Открепить от каталога: это другая запись — название, исполнителя и год впишу сам" onClick={onUnlink} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-dim hover:bg-fg/10 hover:text-fg">
-                <Icon name="unlink" size={16} />
-              </button>
+              <IconButton icon="unlink" size={16} label="Открепить от каталога" title="Открепить от каталога: это другая запись — название, исполнителя и год впишу сам" onClick={onUnlink} className="!h-8 !w-8 text-dim hover:text-fg" />
             )}
           </div>
         ) : (

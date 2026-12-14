@@ -10,7 +10,7 @@ import { isLiked, setLikes, toggleLike, useLiked, type LikeTarget } from '../lib
 import { attempt, toast } from '../lib/ui';
 import { Icon } from './Icon';
 import { LIKED_MARK, PlaylistRow, playlistLine, playlistLook } from './Playlist';
-import { Button, Loading, Sheet, cx } from './ui';
+import { Button, Loading, Sheet, cx, iconButtonClass } from './ui';
 import { MenuLine, menuPressProps } from './ContextMenu';
 
 /** Plus saves to Favorites. Press a saved mark or long-press any state to edit playlist membership. */
@@ -35,7 +35,7 @@ export function SaveButton({ songId, refId, listKey, title, data, size = 20, cla
   };
   return (
     <>
-      <button {...press} onPointerDown={(e) => { e.stopPropagation(); press.onPointerDown(e); }} type="button" disabled={busy && !kept} onClick={() => void click()} aria-label={label} title={liked ? 'В любимом — изменить' : listed ? 'В плейлистах — изменить' : 'В любимое'} className={cx('flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition hover:scale-110 disabled:opacity-60', kept ? 'text-accent' : 'text-muted hover:text-fg', className)}>
+      <button {...press} onPointerDown={(e) => { e.stopPropagation(); press.onPointerDown(e); }} type="button" disabled={busy && !kept} onClick={() => void click()} aria-label={label} title={liked ? 'В любимом — изменить' : listed ? 'В плейлистах — изменить' : 'В любимое'} className={iconButtonClass(cx(kept ? '!text-accent' : 'text-muted hover:text-fg', className))}>
         <SaveMark state={liked ? 'liked' : listed ? 'listed' : 'none'} size={size} />
       </button>
       {open && <TrackPlaylists track={{ title, nd_song_id: songId, ref: refId, data, key: listKey }} onClose={() => setOpen(false)} />}
@@ -61,7 +61,7 @@ function LikedRow({ mark, sub, changed, onClick }: { mark: Mark; sub: string; ch
       onClick={onClick}
       button={{ role: 'checkbox', 'aria-checked': mark === 'all' ? true : mark === 'some' ? 'mixed' : false }}
       actions={<Tick mark={mark} />}
-      className="transition hover:bg-fg/5"
+      className="transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
     />
   );
 }
@@ -189,7 +189,7 @@ export function TrackPlaylists({ track, onClose }: { track: { title: string; nd_
     return (
       <li key={p.id}>
         <PlaylistRow playlist={playlistLook(p, 96)} onClick={() => setWant((w) => ({ ...w, [p.id]: !on }))}
-          button={{ role: 'checkbox', 'aria-checked': on }} actions={<Tick mark={on ? 'all' : 'none'} />} className="transition hover:bg-fg/5" />
+          button={{ role: 'checkbox', 'aria-checked': on }} actions={<Tick mark={on ? 'all' : 'none'} />} className="transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]" />
       </li>
     );
   };
@@ -331,7 +331,7 @@ export function BulkPlaylists({ tracks, onClose, onDone }: { tracks: PickedTrack
                   <PlaylistRow playlist={playlistLook(p, 96)} onClick={() => setWant((w) => ({ ...w, [p.id]: next(at, was(p)) }))}
                     button={{ role: 'checkbox', 'aria-checked': at === 'all' ? true : at === 'some' ? 'mixed' : false }}
                     sub={<span className={at !== was(p) ? 'text-accent' : undefined}>{sub(at, was(p), p.count, playlistLine(playlistLook(p)))}</span>}
-                    actions={<Tick mark={at} />} className="transition hover:bg-fg/5" />
+                    actions={<Tick mark={at} />} className="transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]" />
                 </li>
               );
             })}
@@ -398,7 +398,7 @@ export function PlaylistsPick({ title, picked, onClose, onDone, single, note, li
               return (
                 <li key={p.id}>
                   <PlaylistRow playlist={playlistLook(p, 96)} onClick={() => tick(p.id, !on)}
-                    button={{ role: single ? 'radio' : 'checkbox', 'aria-checked': on }} actions={<Tick mark={on ? 'all' : 'none'} />} className="transition hover:bg-fg/5" />
+                    button={{ role: single ? 'radio' : 'checkbox', 'aria-checked': on }} actions={<Tick mark={on ? 'all' : 'none'} />} className="transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]" />
                 </li>
               );
             })}

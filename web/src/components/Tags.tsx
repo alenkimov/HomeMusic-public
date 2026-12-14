@@ -287,7 +287,7 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
         onClick={() => tap(key)}
         aria-pressed={!!mode}
         title={mode === 'yes' ? `Нужен «${name}» — нажмите, чтобы исключить` : mode === 'no' ? `Без «${name}» — нажмите, чтобы сбросить` : `${name}: ${tracksWord(n)}`}
-        className={cx('flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition', mode === 'yes' ? 'bg-accent text-on-accent' : mode === 'no' ? 'bg-danger/20 text-danger line-through' : 'bg-fg/10 text-fg hover:bg-fg/15')}
+        className={cx('flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-[background-color,color,transform,filter] duration-150 active:scale-[0.96]', mode === 'yes' ? 'bg-accent text-on-accent hover:brightness-[1.08]' : mode === 'no' ? 'bg-danger/20 text-danger line-through hover:bg-danger/30' : 'bg-fg/10 text-fg hover:bg-fg/15')}
       >
         {mode && <Icon name={mode === 'yes' ? 'check' : 'minus'} size={12} stroke={3} />}
         {name}
@@ -315,7 +315,7 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
             <div className={wrap ? 'flex flex-wrap gap-1.5' : 'no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4'}>
               {all.map((t) => chip(String(t.id), tagLabel(t), count(t)))}
               {rest > 0 && (
-                <button type="button" onClick={() => setWhole((w) => [...w, g.id])} className="flex h-8 shrink-0 items-center rounded-full px-3 text-sm text-muted hover:text-fg">
+                <button type="button" onClick={() => setWhole((w) => [...w, g.id])} className="flex h-8 shrink-0 items-center rounded-full px-3 text-sm text-muted transition-[color,transform] duration-150 hover:text-fg active:scale-[0.96]">
                   ещё {rest}
                 </button>
               )}

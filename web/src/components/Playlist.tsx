@@ -75,7 +75,7 @@ export function PlaylistRow({ playlist, showOwner = true, lead, actions, sub, on
   );
   const main = 'group/playlist flex min-w-0 flex-1 items-center gap-3 py-2 text-left';
   return (
-    <div className={cx('flex min-h-16 select-none items-center gap-3 px-4 [-webkit-touch-callout:none]', className)} {...(onMenu ? menuPressProps(onMenu) : {})}>
+    <div className={cx('flex min-h-16 select-none items-center gap-3 rounded-lg px-4 transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11] [-webkit-touch-callout:none]', className)} {...(onMenu ? menuPressProps(onMenu) : {})}>
       {lead}
       {onClick ? (
         <button type="button" {...button} onClick={onClick} className={main}>{body}{actions}</button>
@@ -85,7 +85,7 @@ export function PlaylistRow({ playlist, showOwner = true, lead, actions, sub, on
         <div className={main}>{body}</div>
       )}
       {!onClick && actions}
-      {onMenu && <IconButton icon="more" size={20} label={`Меню плейлиста «${playlist.title}»`} onClick={(e) => onMenu(menuAtButton(e.currentTarget))} className="!h-11 !w-11 shrink-0 text-muted" />}
+      {onMenu && <IconButton icon="more" size={20} label={`Меню плейлиста «${playlist.title}»`} onClick={(e) => onMenu(menuAtButton(e.currentTarget))} className="!h-11 !w-11 shrink-0 text-muted hover:text-fg" />}
     </div>
   );
 }

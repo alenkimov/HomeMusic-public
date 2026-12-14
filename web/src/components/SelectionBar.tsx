@@ -11,7 +11,7 @@ import { toast } from '../lib/ui';
 import { inPlaylists, useMembershipChanges } from '../lib/inPlaylists';
 import { isLiked, useLiked } from '../lib/stars';
 import { BulkPlaylists, SaveMark } from './PlaylistsButton';
-import { IconButton, cx } from './ui';
+import { IconButton, cx, iconButtonClass } from './ui';
 
 /** What to do with the tracks picked in a list (`lib/selection.ts`): a bar over the player while something is
  * picked. Esc and leaving the page drop the selection. */
@@ -64,7 +64,7 @@ export function SelectionBar() {
           aria-label="В «Любимое» и плейлисты: добавить или убрать"
           title="В «Любимое» и плейлисты"
           onClick={() => setLists(picked.map((t) => ({ ref: t.ref, nd_song_id: t.nd_song_id, key: t.tag_key, data: selData(t) })))}
-          className={cx('flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:scale-110', kept === 'none' ? 'text-muted hover:text-fg' : 'text-accent')}
+          className={iconButtonClass(cx('!h-10 !w-10', kept === 'none' ? 'text-muted hover:text-fg' : '!text-accent'))}
         >
           <SaveMark state={kept} size={18} />
         </button>

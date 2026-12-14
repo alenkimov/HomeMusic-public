@@ -148,7 +148,7 @@ function ServiceButton({ service, records, compact, showNames }: {
         {s.url && <Icon name="external" size={16} className="shrink-0 text-dim" />}
       </>
     );
-    const cls = 'flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-fg/5';
+    const cls = 'flex min-h-12 w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]';
     return s.url ? (
       <a key={s.ref ?? i} href={s.url} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)} className={cls}>
         {row}

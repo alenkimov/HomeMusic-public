@@ -18,7 +18,7 @@ import { SaveButton } from './PlaylistsButton';
 import { SeekLine } from './SeekLine';
 import { TrackMenuButton, menuTrackOf, type MenuTrack } from './TrackMenu';
 import { trackMenuAt } from '../lib/trackMenu';
-import { Button, Cover, IconButton, Marquee, cx } from './ui';
+import { Button, Cover, IconButton, Marquee, cx, iconButtonClass, playButtonClass } from './ui';
 
 function ChoosePlaybackFile({ compact = false }: { compact?: boolean }) {
   const track = useListen((state) => state.track);
@@ -123,7 +123,7 @@ export function DesktopPlayer() {
               aria-pressed={shuffle && allowShuffle}
               disabled={!track || !allowShuffle}
               onClick={cycleShuffle}
-              className={cx('!h-9 !w-9', shuffle && allowShuffle ? '!text-accent' : 'text-muted')}
+              className={cx('!h-9 !w-9', shuffle && allowShuffle ? '!text-accent' : 'text-muted hover:text-fg')}
             />
             <StepButton direction="prev" label={canPrev ? 'Предыдущий трек' : 'Сначала'} disabled={!track} pending={pending?.dir === 'prev'} />
             <button
@@ -131,7 +131,7 @@ export function DesktopPlayer() {
               onClick={toggle}
               disabled={!track}
               aria-label={phase === 'error' ? 'Повторить' : playing ? 'Пауза' : 'Слушать'}
-              className="mx-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fg text-bg transition hover:scale-110 active:scale-95 disabled:opacity-40"
+              className={playButtonClass('solid', 'mx-1 h-9 w-9')}
             >
               {phase === 'error' ? <Icon name="refresh" size={18} stroke={2.4} /> : playing ? <Icon name="pause" size={18} stroke={3} /> : <Icon name="play" size={18} filled className="translate-x-px" />}
             </button>
@@ -142,7 +142,7 @@ export function DesktopPlayer() {
               label={repeat === 'off' ? 'Повтор выключен' : repeat === 'all' ? 'Повтор очереди' : 'Повтор трека'}
               disabled={!track || (onWave && repeat !== 'one')}
               onClick={cycleRepeat}
-              className={cx('!h-9 !w-9', repeat !== 'off' ? '!text-accent' : 'text-muted')}
+              className={cx('!h-9 !w-9', repeat !== 'off' ? '!text-accent' : 'text-muted hover:text-fg')}
             />
           </div>
           <DockSeek />
@@ -175,10 +175,10 @@ export function DesktopPlayer() {
           )}
           <PlaybackDevicesButton />
           {/* the full player, opened with the text of the song */}
-          {track && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:lyrics')); } else askForLyrics(); }} data-panel="lyrics" title="Текст песни" aria-label="Текст песни" className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg">
+          {track && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:lyrics')); } else askForLyrics(); }} data-panel="lyrics" title="Текст песни" aria-label="Текст песни" className={iconButtonClass('!h-9 !w-9 text-muted hover:text-fg')}>
             <Icon name="lyrics" size={19} />
           </Link>}
-          {(track || hasManual) && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:queue')); } else askForQueue(); }} data-panel="queue" title="Очередь" aria-label="Очередь" className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition hover:scale-115 hover:text-fg">
+          {(track || hasManual) && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:queue')); } else askForQueue(); }} data-panel="queue" title="Очередь" aria-label="Очередь" className={iconButtonClass('!h-9 !w-9 text-muted hover:text-fg')}>
             <Icon name="queue" size={20} />
           </Link>}
           </div>
@@ -219,7 +219,7 @@ function StepButton({ direction, label, disabled, pending }: {
         onFocus={(e) => setFocus(e.currentTarget.matches(':focus-visible'))} onBlur={() => setFocus(false)}
         onKeyDown={(e) => { if (e.key === 'Escape') { setFocus(false); setHover(false); } }}
         onClick={() => direction === 'prev' ? prev() : void next()}
-        className={cx('grid size-9 place-items-center rounded-full hover:text-fg disabled:opacity-40', pending ? 'text-accent' : 'text-muted')}>
+        className={iconButtonClass(cx('!h-9 !w-9', pending ? '!text-accent' : 'text-muted hover:text-fg'))}>
         <Icon name={direction} filled size={20} />
       </button>
       {pending && <span aria-hidden className="hm-spin pointer-events-none absolute inset-0.5 rounded-full border-2 border-accent/25 border-t-accent" />}

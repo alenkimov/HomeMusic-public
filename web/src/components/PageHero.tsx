@@ -4,7 +4,7 @@ import { cycleListShuffle, useListen } from '../lib/listen';
 import { playAll } from '../lib/playList';
 import { listPolicy, useListShuffle } from '../lib/playbackModes';
 import { Icon } from './Icon';
-import { Cover, IconButton, cx } from './ui';
+import { Cover, IconButton, cx, playButtonClass } from './ui';
 
 /** ▶ and the per-list shuffle toggle. Shuffle is remembered per `listId` (playlists, «Любимое», albums, artists,
  * selections); fixed-order feeds («Микс дня», «Открытия недели») show it disabled. */
@@ -50,10 +50,7 @@ export function PlayPair({ tracks, context, listId, onPlay, compact = false }: {
         aria-label="Слушать"
         title="Слушать"
         onClick={() => (onPlay ? onPlay() : playAll(tracks, { context, listId }))}
-        className={cx(
-          'flex shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition hover:scale-105 active:scale-95',
-          compact ? 'ml-0.5 size-9 sm:ml-1 sm:size-10' : 'size-12',
-        )}
+        className={playButtonClass('accent', compact ? 'ml-0.5 size-9 sm:ml-1 sm:size-10' : 'size-12')}
       >
         <Icon name="play" size={compact ? 18 : 23} filled className="translate-x-0.5" />
       </button>

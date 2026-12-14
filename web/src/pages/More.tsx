@@ -10,7 +10,7 @@ import { qk } from '../lib/queryKeys';
 import { useKeptLists } from '../lib/offline';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon, type IconName } from '../components/Icon';
-import { PageHeader, Badge } from '../components/ui';
+import { IconButton, PageHeader, Badge } from '../components/ui';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
@@ -182,9 +182,7 @@ export function MorePage() {
                 <span className="block truncate font-semibold">{me.username}</span>
                 <span className="block truncate text-[13px] text-muted">{[me.is_admin ? 'Администратор' : 'Пользователь', me.email].filter(Boolean).join(' · ')}</span>
               </span>
-              <button type="button" onClick={doLogout} aria-label="Выйти из аккаунта" title="Выйти из аккаунта" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-danger/10 hover:text-danger">
-                <Icon name="logout" size={20} />
-              </button>
+              <IconButton icon="logout" size={20} label="Выйти из аккаунта" onClick={doLogout} className="text-muted hover:text-danger" />
             </li>
           </Group>
           <Group title="Моя музыка">
@@ -214,7 +212,7 @@ export function MorePage() {
       </div>
 
       <p className="px-6 pt-6 text-center text-xs text-dim">
-        <Link to="/whats-new" className="inline-flex items-center gap-1.5 hover:text-fg">
+        <Link to="/whats-new" className="inline-flex items-center gap-1.5 transition-[color,opacity] duration-150 hover:text-fg active:opacity-75">
           HomeMusic {version.data?.version ?? WEB_VERSION} · <span className="text-accent">Что нового</span>
           {version.fresh && <span className="size-2 rounded-full bg-accent" aria-label="есть новое" />}
         </Link>
@@ -272,7 +270,7 @@ function Item({
       </span>
     </>
   );
-  const cls = 'flex w-full items-center gap-3 rounded-lg px-2 text-left text-[15px] hover:bg-fg/5';
+  const cls = 'flex w-full items-center gap-3 rounded-lg px-2 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]';
   return (
     <li className="group/item">
       {to ? (

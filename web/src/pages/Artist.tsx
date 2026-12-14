@@ -13,7 +13,7 @@ import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistServiceButtons } from '../components/ArtistSources';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { Button, Cover, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, Sheet, cx, SectionTitle, Segmented } from '../components/ui';
+import { Button, Cover, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, Sheet, cx, iconButtonClass, SectionTitle, Segmented } from '../components/ui';
 import { useDesktop } from '../lib/desktop';
 import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
 import { startDownload } from '../lib/actions';
@@ -206,7 +206,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
         onPlay={hidden ? undefined : startArtistPlay}
         before={(res.loading || sources.some((s) => s.state === 'searching')) ? status : undefined}
         menu={
-          <button type="button" onClick={menu.fromButton} aria-label="Ещё" title="Ещё" className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg active:scale-95">
+          <button type="button" onClick={menu.fromButton} aria-label="Ещё" title="Ещё" className={iconButtonClass('relative !h-10 !w-10 text-muted hover:text-fg')}>
             <Icon name="more" size={22} />
             {/* somebody looks like the same artist under another spelling: «Соцсети, проекты и псевдонимы» says who */}
             {artistHint(names.card) && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-ai" />}

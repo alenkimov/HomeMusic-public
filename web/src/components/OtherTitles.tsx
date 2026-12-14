@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import type { AlternateNameOut } from '../api/types';
 import { isCommittedEnter } from '../lib/keys';
-import { Icon } from './Icon';
 import { MainStar } from './MainStar';
-import { Button, cx } from './ui';
+import { Button, IconButton, cx } from './ui';
 
 const sources: Record<string, string> = { renamed: 'прежнее', file: 'из файла', manual: 'вручную', catalog: 'каталог' };
 
@@ -46,10 +45,8 @@ export function OtherTitles({ subject, main, names, readOnly, busy, maxLength, o
             <span className={cx('min-w-0 flex-1 truncate text-[15px]', n.main ? 'font-bold' : 'font-medium')} title={n.name}>{n.name}</span>
             <span className={cx('shrink-0 text-[12px]', n.main ? 'text-warn' : 'text-dim')}>{n.main ? 'основное' : (sources[n.source] ?? n.source)}</span>
             {!readOnly && !n.main && n.id != null ? (
-              <button type="button" disabled={off} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-dim hover:bg-fg/10 hover:text-fg"
-                aria-label={`Убрать название: ${n.name}`} title="Убрать" onClick={() => onRemove(n.id as number)}>
-                <Icon name="x" size={14} />
-              </button>
+              <IconButton icon="x" size={14} disabled={off} className="!h-9 !w-9 text-dim hover:text-fg"
+                label={`Убрать название: ${n.name}`} title="Убрать" onClick={() => onRemove(n.id as number)} />
             ) : <span className="w-9 shrink-0" />}
           </li>
         ))}

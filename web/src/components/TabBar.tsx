@@ -42,7 +42,7 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
                 // «Поиск» tapped again (the second tap of a double one): the field takes the cursor and the keyboard
                 // comes up. Said within the tap itself — a phone opens its keyboard only for a touch
                 onClick={t.id === 'search' && on ? () => window.dispatchEvent(new Event(FOCUS_SEARCH)) : undefined}
-                className={cx('relative flex h-(--tabbar-h) flex-col items-center justify-center gap-1 text-[11px] transition-colors', on ? 'text-fg' : 'text-muted hover:text-muted')}
+                className={cx('relative flex h-(--tabbar-h) flex-col items-center justify-center gap-1 text-[11px] transition-[color,transform,opacity] duration-150 active:scale-95 active:opacity-80', on ? 'text-fg' : 'text-muted hover:text-fg')}
               >
                 <span className="relative">
                   <Icon name={t.icon} size={24} stroke={on ? 2.4 : 2} />

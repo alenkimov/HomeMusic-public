@@ -7,7 +7,7 @@ import { TrackRow } from '../components/catalog';
 import { ForYouTiles } from '../components/ForYouTiles';
 import { Icon, type IconName } from '../components/Icon';
 import { WaveHero } from '../components/WaveHero';
-import { Cover, PageBar } from '../components/ui';
+import { Cover, PageBar, iconButtonClass } from '../components/ui';
 import { withAlbumCover } from '../lib/albumTracks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
@@ -30,14 +30,13 @@ export function HomePage() {
       <PageBar className="flex min-h-16 items-center gap-1 py-2 @[44rem]:min-h-20">
         <h1 className="hm-page-title flex-1">{hasRecent ? 'Продолжить' : 'Главная'}</h1>
         <Link to="/history" title="История прослушиваний" aria-label="История прослушиваний"
-          className="grid size-11 place-items-center rounded-full text-muted hover:bg-raised hover:text-fg">
+          className={iconButtonClass('text-muted hover:text-fg')}>
           <Icon name="history" size={21} />
         </Link>
-        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы" className="shrink-0">
-          <span className="relative flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-raised hover:text-fg">
-            <Icon name="bell" size={21} />
-            {fresh > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-bg" />}
-          </span>
+        <Link to="/subscriptions" aria-label={fresh ? `Релизы: новых ${fresh}` : 'Релизы'} title="Релизы"
+          className={iconButtonClass('relative text-muted hover:text-fg')}>
+          <Icon name="bell" size={21} />
+          {fresh > 0 && <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-bg" />}
         </Link>
       </PageBar>
       <div className="flex flex-col gap-(--section-gap)">
@@ -59,7 +58,7 @@ export function HomePage() {
 
 function Place({ p }: { p: RecentPlaceOut }) {
   return (
-    <Link {...mediaMenuProps({ path: p.to, title: p.title, cover: p.cover_url })} to={p.to} title={p.title} className="flex h-(--place-size) min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-surface pr-2 hover:bg-raised @[44rem]:gap-3">
+    <Link {...mediaMenuProps({ path: p.to, title: p.title, cover: p.cover_url })} to={p.to} title={p.title} className="flex h-(--place-size) min-w-0 items-center gap-2 overflow-hidden rounded-lg bg-surface pr-2 transition-[background-color,transform] duration-150 hover:bg-raised active:scale-[0.985] @[44rem]:gap-3">
       {p.cover_url ? (
         <Cover src={p.cover_url} round={p.round} icon={p.icon as IconName} alt="" className={p.round ? 'ml-1 size-[calc(var(--place-size)-.5rem)]' : 'size-(--place-size) !rounded-none'} />
       ) : (
@@ -93,10 +92,10 @@ function NewReleases({ res }: { res: ReturnType<typeof useReleases> }) {
   return (
     <section aria-label="Новые релизы">
       <MusicShelf storageKey="home:releases"
-        title={<Link to="/subscriptions" title="Все релизы" className="inline-flex min-h-11 items-center gap-1 hover:underline">
-          Новые релизы <Icon name="chevron" size={17} className="text-muted" />
+        title={<Link to="/subscriptions" title="Все релизы" className="group inline-flex min-h-11 items-center gap-1 transition-opacity duration-150 active:opacity-75">
+          Новые релизы <Icon name="chevron" size={17} className="text-muted transition-[transform,color] duration-150 group-hover:translate-x-0.5 group-hover:text-fg" />
         </Link>}
-        action={!!rows.length && <button type="button" className="flex min-h-11 min-w-11 items-center justify-center gap-2 text-sm text-muted hover:text-fg"
+        action={!!rows.length && <button type="button" className="flex min-h-11 min-w-11 items-center justify-center gap-2 text-sm text-muted transition-[color,transform] duration-150 hover:text-fg active:scale-[0.97]"
           aria-label={showList ? 'Показать альбомы' : 'Показать треки'} onClick={() => showTracks(!tracks)}>
           <Icon name={showList ? 'disc' : 'queue'} size={18} />
           <span className="hidden @[25rem]:inline">{showList ? 'Альбомы' : 'Треки'}</span>

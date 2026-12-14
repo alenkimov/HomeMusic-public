@@ -1,5 +1,5 @@
 import { Icon } from './Icon';
-import { Spinner, cx } from './ui';
+import { Spinner, cx, iconButtonClass } from './ui';
 
 /** The one of several that is the main one — an artist's name, an album's or a track's name, a version of a song, a
  * track's file, the text of its words: a yellow star, the same everywhere. Filled: the main one; outlined: a press
@@ -24,11 +24,11 @@ export function MainStar({ main, label, title, onMake, disabled, busy, size = 20
       title={title ?? label}
       disabled={main || disabled || busy || !onMake}
       onClick={onMake}
-      className={cx(
-        'flex h-10 w-10 shrink-0 items-center justify-center rounded-full disabled:cursor-default',
-        main ? 'text-warn' : 'text-dim enabled:hover:bg-fg/10 enabled:hover:text-warn disabled:opacity-50',
+      className={iconButtonClass(cx(
+        '!h-10 !w-10',
+        main ? '!text-warn !opacity-100' : 'text-dim hover:text-warn',
         className,
-      )}
+      ))}
     >
       {busy ? <Spinner size={16} /> : <Icon name="star" size={size} filled={main} />}
     </button>

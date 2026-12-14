@@ -409,9 +409,13 @@ export function MenuLine({ item, big = false, open = false, onRun, onHover }: { 
       onClick={(e) => onRun(e.currentTarget)}
       onMouseEnter={onHover ? (e) => onHover(e.currentTarget) : undefined}
       className={cx(
-        'flex w-full shrink-0 items-center text-left outline-none',
+        'flex w-full shrink-0 items-center text-left outline-none transition-colors duration-150',
         big ? 'min-h-12 gap-4 px-4 text-[15px]' : 'h-9 gap-2.5 rounded-md px-2.5',
-        item.disabled ? 'cursor-default' : 'hover:bg-fg/10 focus-visible:bg-fg/10 active:bg-fg/15',
+        item.disabled
+          ? 'cursor-default'
+          : item.danger
+            ? 'hover:bg-danger/14 focus-visible:bg-danger/14 active:bg-danger/20'
+            : 'hover:bg-fg/10 focus-visible:bg-fg/10 active:bg-fg/[0.16]',
         open && 'bg-fg/10',
         tone,
       )}

@@ -25,17 +25,18 @@ export function ArtistCard({ artist, sub, overlay, selected, onClick, button, on
   artist: ArtistLook; sub?: ReactNode | false; overlay?: ReactNode; selected?: boolean; onClick?: () => void;
   button?: ButtonHTMLAttributes<HTMLButtonElement>; onMenu?: (at?: MenuAt) => void; size?: number; className?: string;
 }) {
+  const interactive = !!(onClick || artist.to);
   const body = (
     <>
       <span className="relative">
-        <Cover src={artist.photo} size={size} round icon="user" alt="" className={cx('transition', selected && 'ring-4 ring-accent')} />
+        <Cover src={artist.photo} size={size} round icon="user" alt="" className={cx('transition-[filter,transform] duration-150', interactive && 'group-hover/artist:scale-[1.02] group-hover/artist:brightness-[1.08]', selected && 'ring-4 ring-accent')} />
         {overlay}
       </span>
-      <span className={cx('line-clamp-2 w-full text-sm font-medium leading-tight', selected && 'text-accent')}>{artist.name}</span>
+      <span className={cx('line-clamp-2 w-full text-sm font-medium leading-tight', interactive && 'group-hover/artist:underline', selected && 'text-accent')}>{artist.name}</span>
       {sub !== false && <span className="-mt-1.5 block w-full truncate text-xs text-muted">{sub ?? artistLine()}</span>}
     </>
   );
-  const cls = cx('flex shrink-0 select-none flex-col items-center gap-2 text-center [-webkit-touch-callout:none]', className);
+  const cls = cx('group/artist flex shrink-0 select-none flex-col items-center gap-2 text-center [-webkit-touch-callout:none]', interactive && 'transition-transform duration-150 active:scale-[0.97]', className);
   const press = onMenu ? menuPressProps(onMenu) : {};
   const style = { width: size + 8 };
   if (onClick) return <button type="button" {...button} {...press} onClick={onClick} className={cls} style={style}>{body}</button>;
@@ -62,7 +63,7 @@ export function ArtistRow({ artist, sub, lead, actions, onMenu, onNavigate, pict
   );
   const main = 'group/artist flex min-w-0 flex-1 items-center gap-3 py-2 text-left';
   return (
-    <div className={cx('flex min-h-16 select-none items-center gap-3 px-4 [-webkit-touch-callout:none]', className)} {...(onMenu ? menuPressProps(onMenu) : {})}>
+    <div className={cx('flex min-h-16 select-none items-center gap-3 rounded-lg px-4 transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11] [-webkit-touch-callout:none]', className)} {...(onMenu ? menuPressProps(onMenu) : {})}>
       {lead}
       {artist.to ? (
         <Link to={artist.to} className={main} onClick={(e) => {
@@ -70,7 +71,7 @@ export function ArtistRow({ artist, sub, lead, actions, onMenu, onNavigate, pict
         }}>{body}</Link>
       ) : <div className={main}>{body}</div>}
       {actions}
-      {onMenu && <IconButton icon="more" size={20} label={`Меню исполнителя «${artist.name}»`} onClick={(e) => onMenu(menuAtButton(e.currentTarget))} className="!h-10 !w-10 shrink-0 text-muted" />}
+      {onMenu && <IconButton icon="more" size={20} label={`Меню исполнителя «${artist.name}»`} onClick={(e) => onMenu(menuAtButton(e.currentTarget))} className="!h-10 !w-10 shrink-0 text-muted hover:text-fg" />}
     </div>
   );
 }

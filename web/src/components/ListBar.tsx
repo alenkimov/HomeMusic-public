@@ -10,7 +10,7 @@ import { Icon, type IconName } from './Icon';
 import { SearchDockContext, type ListSearch } from './ListSearch';
 import { PlayPair } from './PageHero';
 import { TagFilterBody, type ListTags } from './Tags';
-import { Button, IconButton, PageBar, Sheet, cx } from './ui';
+import { Button, IconButton, PageBar, Sheet, cx, iconButtonClass } from './ui';
 
 /** The list's head has gone up under the bar: its name (`data-list-title` of `Hero`) is not seen any more. */
 function useHeadGone(bar: RefObject<HTMLElement | null>): boolean {
@@ -174,15 +174,13 @@ export function InlineTagsPanel({ tags, onClose }: { tags: ListTags; onClose: ()
           <span className="text-sm font-semibold">Теги</span>
           <span className="text-xs text-dim">1 клик — включить · 2 — исключить</span>
         </div>
-        <button
-          type="button"
+        <IconButton
+          icon="x"
+          size={16}
+          label="Свернуть панель тегов"
           onClick={onClose}
-          aria-label="Свернуть панель тегов"
-          title="Свернуть панель тегов"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-fg/10 hover:text-fg"
-        >
-          <Icon name="x" size={16} />
-        </button>
+          className="!h-8 !w-8 text-muted hover:text-fg"
+        />
       </div>
       <div className="max-h-60 overflow-y-auto pr-1">
         <TagFilterBody {...tags} wrap />
@@ -346,15 +344,13 @@ export function ListBar({
                     title={narrowed ? `Теги: выбрано ${activeTagCount}` : 'Теги'}
                     aria-pressed={desktop ? tagsOpen : internalTagsOpen}
                     onClick={toggleTags}
-                    className={cx(
-                      'relative inline-flex shrink-0 items-center justify-center rounded-full transition hover:bg-fg/10 active:scale-95',
-                      compactActions ? 'h-9 w-9' : 'h-10 w-10',
-                      (desktop ? tagsOpen : internalTagsOpen)
-                        ? 'bg-accent/15 text-accent'
-                        : narrowed
-                          ? 'text-accent'
-                          : 'text-muted hover:text-fg',
-                    )}
+                    className={iconButtonClass(cx(
+                      'relative',
+                      compactActions ? '!h-9 !w-9' : '!h-10 !w-10',
+                      (desktop ? tagsOpen : internalTagsOpen) || narrowed
+                        ? '!text-accent'
+                        : 'text-muted hover:text-fg',
+                    ))}
                   >
                     <Icon name="tag" size={20} />
                     {activeTagCount > 0 && (

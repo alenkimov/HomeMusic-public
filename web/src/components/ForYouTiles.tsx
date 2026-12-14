@@ -10,7 +10,7 @@ import { forYouListId } from '../lib/playbackModes';
 import { attempt } from '../lib/ui';
 import { playAll } from './catalog';
 import { Icon } from './Icon';
-import { cx } from './ui';
+import { cx, playButtonClass } from './ui';
 
 
 /** «Для вас»: the lists that make themselves — «Микс дня», «Открытия недели», the tops, «Давно не слушал» — as
@@ -63,9 +63,11 @@ function Tile({ kind, to, design, title, sub, fresh }: { kind?: string; to: stri
   };
   return (
     <div className="group relative min-w-0 snap-start">
-      <Link {...mediaMenuProps({ path: to, title })} to={to} className="block rounded-lg focus-visible:outline-offset-[-2px]">
-        <Sleeve design={design} />
-        <span className="mt-2 flex items-center gap-1.5 text-sm font-semibold leading-tight">
+      <Link {...mediaMenuProps({ path: to, title })} to={to} className="block rounded-lg transition-transform duration-150 active:scale-[0.985] focus-visible:outline-offset-[-2px]">
+        <div className="transition-[filter] duration-150 group-hover:brightness-[1.06]">
+          <Sleeve design={design} />
+        </div>
+        <span className="mt-2 flex items-center gap-1.5 text-sm font-semibold leading-tight group-hover:underline">
           {fresh && <span aria-label="Новый" className="size-1.5 shrink-0 rounded-full bg-accent" />}
           {title}
         </span>
@@ -77,10 +79,10 @@ function Tile({ kind, to, design, title, sub, fresh }: { kind?: string; to: stri
           disabled={busy}
           onClick={() => void play()}
           aria-label={`Слушать: ${title}`}
-          className={cx(
-            'absolute right-2 top-2 hidden size-11 items-center justify-center rounded-full bg-accent text-on-accent transition [@media(hover:hover)]:flex focus-visible:opacity-100 hover:scale-105 active:scale-95',
+          className={playButtonClass('accent', cx(
+            'absolute right-2 top-2 hidden size-11 [@media(hover:hover)]:inline-flex focus-visible:opacity-100',
             busy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-          )}
+          ))}
         >
           <Icon name="play" size={16} filled className="translate-x-px" />
         </button>

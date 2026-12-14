@@ -535,7 +535,7 @@ function RecentSearchItem({ item: r, onPick, onForget }: { item: SearchRecent; o
   };
 
   return (
-    <li className="group relative flex items-center pr-3 hover:bg-fg/5">
+    <li className="group relative flex items-center rounded-lg pr-3 transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]">
       <button type="button" className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-2 pl-4 text-left" onClick={() => (r.link ? navigate(r.link) : onPick(r.title))}>
         {r.kind === 'query' ? (
           <span className="flex h-12 w-12 shrink-0 items-center justify-center text-dim">
@@ -557,7 +557,7 @@ function RecentSearchItem({ item: r, onPick, onForget }: { item: SearchRecent; o
           disabled={playBusy}
           onClick={(e) => { e.stopPropagation(); void handlePlay(); }}
           className={cx(
-            'absolute left-4 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition focus-visible:opacity-100',
+            'absolute left-4 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color,transform] duration-150 hover:bg-black/75 active:scale-[0.92] focus-visible:opacity-100',
             playBusy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
           )}
         >
@@ -623,7 +623,7 @@ function SearchPlaylistRow({ playlist: p, query }: { playlist: CatalogPlaylist; 
     <div className="group relative">
       <PlaylistRow
         playlist={{ title: p.title, to, cover: p.cover_url, kind: 'Плейлист Spotify', owners: p.owner ? [p.owner] : ['Spotify'], count: p.total_tracks }}
-        className="rounded-lg !px-2 hover:bg-hover"
+        className="rounded-lg !px-2 transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
         onMenu={menu.openAt}
         actions={
           <IconButton
@@ -644,7 +644,7 @@ function SearchPlaylistRow({ playlist: p, query }: { playlist: CatalogPlaylist; 
         disabled={playBusy}
         onClick={(e) => { e.stopPropagation(); void handlePlay(); }}
         className={cx(
-          'absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition focus-visible:opacity-100',
+          'absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color,transform] duration-150 hover:bg-black/75 active:scale-[0.92] focus-visible:opacity-100',
           playBusy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
         )}
       >

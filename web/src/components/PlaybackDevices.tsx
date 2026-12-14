@@ -5,7 +5,7 @@ import { OFFLINE_WAVE } from '../lib/offlineWave';
 import { answerPlaybackTransfer, transferPlayback, usePlaybackDevices } from '../lib/playbackDevices';
 import { Icon } from './Icon';
 import { TrackCell } from './Track';
-import { IconButton, Sheet, Spinner } from './ui';
+import { Button, IconButton, Sheet, Spinner } from './ui';
 
 export function PlaybackDevicesButton() {
   const [open, setOpen] = useState(false);
@@ -25,7 +25,7 @@ export function PlaybackDevicesButton() {
           </div>
           {devices.map((device) => (
             <button key={device.id} type="button" disabled={!available || !connected || sending}
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-raised disabled:opacity-50"
+              className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11] disabled:opacity-50"
               onClick={() => { setOpen(false); void transferPlayback(device.id); }}>
               <Icon name={device.mobile ? 'phone' : 'devices'} size={20} className="shrink-0 text-muted" />
               <span className="min-w-0 flex-1 truncate">{device.name}</span>
@@ -50,10 +50,10 @@ export function PlaybackTransferOffer() {
     <Sheet open={!!incoming || receiving} onClose={() => answerPlaybackTransfer(false)} title="Продолжить здесь?"
       footer={incoming && (
         <div className="flex justify-end gap-2 px-4 py-3">
-          <button type="button" className="rounded-full bg-raised px-4 py-2.5" onClick={() => answerPlaybackTransfer(false)}>Отмена</button>
-          <button type="button" className="rounded-full bg-accent px-4 py-2.5 font-semibold text-bg" onClick={() => answerPlaybackTransfer(true)}>
+          <Button small onClick={() => answerPlaybackTransfer(false)}>Отмена</Button>
+          <Button small variant="primary" onClick={() => answerPlaybackTransfer(true)}>
             {incoming.snapshot.autoplay ? 'Продолжить' : 'Принять'}
-          </button>
+          </Button>
         </div>
       )}>
       {track && (

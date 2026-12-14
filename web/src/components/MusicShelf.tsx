@@ -3,7 +3,7 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { useRememberScrollX } from '../lib/hooks';
 import { Link } from '../lib/router';
 import { AlbumTitle } from './AlbumTitle';
-import { Cover } from './ui';
+import { Cover, iconButtonClass } from './ui';
 import { Icon } from './Icon';
 
 /** Native swiping, page controls for mouse and keyboard, scroll restoration after navigation. */
@@ -53,7 +53,7 @@ export function MusicShelf({ storageKey, title, action, children, list, filters,
           <div className="hidden [@media(hover:hover)_and_(pointer:fine)]:flex">
             {[-1, 1].map((dir) => (
               <button type="button" key={dir} aria-label={(dir < 0 ? 'Предыдущие ' : 'Следующие ') + (layout === 'artists' ? 'исполнители' : layout === 'pins' ? 'закрепления' : 'альбомы')}
-                className="grid size-11 place-items-center rounded-full text-muted enabled:hover:bg-raised enabled:hover:text-fg disabled:opacity-30"
+                className={iconButtonClass('text-muted hover:text-fg disabled:opacity-30')}
                 disabled={!(edges & (dir < 0 ? 1 : 2))} onClick={() => move(dir)}>
                 <Icon name={dir < 0 ? 'back' : 'chevron'} size={19} />
               </button>
@@ -74,8 +74,8 @@ export function ShelfAlbum({ to, title, artist, cover, date, fresh }: {
 }) {
   const stamp = date ? Date.parse(date) : NaN;
   return (
-    <Link {...mediaMenuProps({ path: to, title, artist, cover })} className="group min-w-0" to={to} title={title + (artist ? ' · ' + artist : '')}>
-      <Cover src={cover} icon="disc" alt="" className="aspect-square w-full" />
+    <Link {...mediaMenuProps({ path: to, title, artist, cover })} className="group min-w-0 transition-transform duration-150 active:scale-[0.985]" to={to} title={title + (artist ? ' · ' + artist : '')}>
+      <Cover src={cover} icon="disc" alt="" className="aspect-square w-full transition-[filter] duration-150 group-hover:brightness-[1.07]" />
       <span className="mt-2 flex items-start gap-1.5">
         {fresh && <span aria-label="Новый релиз" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" />}
         <span className="min-w-0 text-sm font-semibold leading-tight group-hover:underline @[40rem]:text-[15px]">

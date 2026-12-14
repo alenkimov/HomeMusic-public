@@ -44,7 +44,7 @@ import { playCatalogAlbum } from '../lib/quickPlay';
 import { ArtistCard } from './Artist';
 import { Chip } from './Chip';
 import { useTrackTable } from './TrackTable';
-import { Checkbox, Cover, IconButton, OwnedBadge, PlayingBars, Spinner, cx } from './ui';
+import { Checkbox, Cover, IconButton, OwnedBadge, PlayingBars, Spinner, cx, playButtonClass } from './ui';
 
 export { listenTrack, playAll } from '../lib/playList';
 
@@ -392,7 +392,7 @@ export function TrackRow({
         data-track-row
         data-track-audience={table ? audienceKey(track) : undefined}
         aria-selected={selected}
-        className={cx('group/track mx-2 grid min-h-14 items-center gap-3 rounded-lg px-2 transition-colors', unreachable && 'opacity-40', grey, selected ? 'bg-accent/15 hover:bg-accent/20' : dragMark ? 'bg-accent/10' : 'hover:bg-fg/5 focus-within:bg-fg/5')}
+        className={cx('group/track mx-2 grid min-h-14 items-center gap-3 rounded-lg px-2 transition-colors duration-150', unreachable && 'opacity-40', grey, selected ? 'bg-accent/15 hover:bg-accent/20' : dragMark ? 'bg-accent/10' : 'hover:bg-fg/[0.06] focus-within:bg-fg/[0.06] active:bg-fg/[0.11]')}
         style={{ gridTemplateColumns: trackGrid(rowNumber !== undefined, visible) }}
       >
         {/* the number is the queue button: «в очередь» on hovering the row, green once the track is queued */}
@@ -537,7 +537,7 @@ export function TrackRow({
         right={{ icon: 'queue', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueue([menuTrack.listen as ListenTrack])) toast(`В очереди: «${displayTitle}»`, 'success'); })(); } }}
         left={{ icon: 'plus', armedIcon: 'check', onAction: () => setPicking(true) }}
       >
-        <div className={cx('flex min-h-16 items-center', releaseFeed ? 'group/track min-w-0 gap-1 rounded-lg pl-2 py-1 @min-[27rem]/releases:gap-2 @min-[27rem]/releases:pr-2 hover:bg-fg/5 focus-within:bg-fg/5' : 'gap-1 pl-4 pr-1', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
+        <div className={cx('flex min-h-16 items-center transition-colors duration-150', releaseFeed ? 'group/track min-w-0 gap-1 rounded-lg pl-2 py-1 @min-[27rem]/releases:gap-2 @min-[27rem]/releases:pr-2 hover:bg-fg/[0.06] focus-within:bg-fg/[0.06] active:bg-fg/[0.11]' : 'gap-1 pl-4 pr-1 active:bg-fg/[0.08]', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
           {releaseFeed ? (
             <>
               {tap('flex min-h-11 shrink-0 items-center gap-2 rounded-md', lead(desktop))}
@@ -630,10 +630,10 @@ export function ReleaseCard({ album, showArtist = false, onDownload, busy, showS
             title={`Слушать «${album.title}»`}
             disabled={playBusy}
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); void handlePlay(); }}
-            className={cx(
-              'absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-accent text-on-accent shadow-xl transition duration-150 hover:scale-105 active:scale-95 focus-visible:opacity-100',
+            className={playButtonClass('accent', cx(
+              'absolute bottom-2 right-2 h-10 w-10 shadow-xl focus-visible:opacity-100',
               playBusy ? 'opacity-100' : 'translate-y-1 opacity-0 group-hover/card:translate-y-0 group-hover/card:opacity-100',
-            )}
+            ))}
           >
             {playBusy ? <Spinner size={18} /> : <Icon name="play" size={19} filled className="translate-x-px" />}
           </button>

@@ -192,10 +192,8 @@ function OwnNames({ info, target, onChanged, onSaved, onClose, onArtists }: Vari
                 onKeyDown={(e) => { if (isCommittedEnter(e)) { e.preventDefault(); void putRight(n.id, n.name); } }} />
             </label>
             {info.can_edit ? (
-              <button type="button" disabled={!!busy} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-dim hover:bg-fg/10 hover:text-fg"
-                aria-label={`Убрать название: ${n.name}`} title="Убрать" onClick={() => void run(`drop:${n.id}`, () => api.dropAlbumName(target, n.id))}>
-                <Icon name="x" size={14} />
-              </button>
+              <IconButton icon="x" size={14} disabled={!!busy} className="!h-9 !w-9 text-dim hover:text-fg"
+                label={`Убрать название: ${n.name}`} title="Убрать" onClick={() => void run(`drop:${n.id}`, () => api.dropAlbumName(target, n.id))} />
             ) : <span className="w-9 shrink-0" />}
           </li>
         ))}

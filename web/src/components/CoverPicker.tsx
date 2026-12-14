@@ -127,11 +127,9 @@ function Variants({ target }: { target: Target }) {
                     onMake={() => void run(`main:${v.id}`, () => api.coverMain(v.id), 'Обложка выбрана')} />
                   <span className="min-w-0 flex-1 truncate text-xs tabular-nums text-muted">{v.width}×{v.height} · {pictureWords({ w: v.width, h: v.height, size: v.size })[1]}</span>
                   {!v.main && (
-                    <button type="button" disabled={!!busy} aria-label="Убрать вариант" title="Убрать вариант"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-dim hover:bg-fg/10 hover:text-fg"
-                      onClick={() => void run(`drop:${v.id}`, () => api.coverDrop(v.id), 'Вариант убран')}>
-                      <Icon name="x" size={14} />
-                    </button>
+                    <IconButton icon="x" size={14} disabled={!!busy} label="Убрать вариант"
+                      className="!h-8 !w-8 text-dim hover:text-fg"
+                      onClick={() => void run(`drop:${v.id}`, () => api.coverDrop(v.id), 'Вариант убран')} />
                   )}
                 </div>
                 <div className="flex flex-wrap gap-x-2 gap-y-0.5 px-1 pb-0.5 text-xs text-muted">

@@ -23,7 +23,7 @@ import { OtherVersions } from '../components/Versions';
 import { ServiceBadge } from '../components/ServiceBadge';
 import { ArtistRow } from '../components/Artist';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from '../components/NowPlaying';
-import { Cover, Empty, IconButton, Sheet, Spinner, cx } from '../components/ui';
+import { Cover, Empty, IconButton, Sheet, Spinner, cx, playButtonClass } from '../components/ui';
 import { fmtDuration, fmtNum } from '../lib/format';
 import { useLasting } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
@@ -254,13 +254,13 @@ export function PlayerPage() {
       <div className="flex min-h-14 items-center gap-1 px-2">
         <IconButton icon="down" label="Свернуть" onClick={() => closePlayer('/home')} />
         {desktop && canFull && (
-          <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted'} />
+          <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted hover:text-fg'} />
         )}
         {desktop ? <PlayingFrom context={context} page={page} /> :
           <NoticeLine place="full" className="min-w-0 flex-1 text-center text-sm">
             <PlayingFrom context={context} page={page} />
           </NoticeLine>}
-        {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted'} />}
+        {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted hover:text-fg'} />}
       </div>
 
       <div className={cx(desktop && 'hm-stage-body', side && !desktop && 'grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')}>
@@ -270,7 +270,7 @@ export function PlayerPage() {
               <section aria-label="Очередь" className="flex h-full flex-col overflow-hidden rounded-2xl bg-surface">
                 <div className="flex items-center gap-2 pl-4 pr-1 pt-1">
                   <h2 className="flex-1 text-lg font-bold">Очередь</h2>
-                  <IconButton icon="x" label="Закрыть очередь" onClick={() => setQueueOpen(false)} className="text-muted" />
+                  <IconButton icon="x" label="Закрыть очередь" onClick={() => setQueueOpen(false)} className="text-muted hover:text-fg" />
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
                   <QueueList queue={queue} index={index} onWave={onWave} shuffle={shuffle} />
@@ -313,7 +313,7 @@ export function PlayerPage() {
           aria-pressed={shuffle && allowShuffle}
           disabled={!allowShuffle}
           onClick={cycleShuffle}
-          className={shuffle && allowShuffle ? '!text-accent' : 'text-muted'}
+          className={shuffle && allowShuffle ? '!text-accent' : 'text-muted hover:text-fg'}
         />
         <span className="relative inline-flex items-center justify-center">
           <IconButton icon="prev" filled label={canPrev ? 'Предыдущий трек' : 'Сначала'} onClick={prev} size={30} className={cx('h-14 w-14', pending?.dir === 'prev' && '!text-accent')} />
@@ -323,7 +323,7 @@ export function PlayerPage() {
           type="button"
           onClick={toggle}
           aria-label={phase === 'error' ? 'Повторить' : playing ? 'Пауза' : 'Слушать'}
-          className="inline-flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-fg text-bg transition active:scale-95"
+          className={playButtonClass('solid', 'h-16 w-16')}
         >
           {phase === 'error' ? (
             <Icon name="refresh" size={28} stroke={2.4} />
@@ -342,7 +342,7 @@ export function PlayerPage() {
           label={repeat === 'off' ? 'Повтор выключен' : repeat === 'all' ? 'Повтор очереди' : 'Повтор трека'}
           disabled={onWave && repeat !== 'one'}
           onClick={cycleRepeat}
-          className={repeat !== 'off' ? '!text-accent' : 'text-muted'}
+          className={repeat !== 'off' ? '!text-accent' : 'text-muted hover:text-fg'}
         />
       </div>
       {pending && (
@@ -355,9 +355,9 @@ export function PlayerPage() {
       <div className="flex items-center justify-between px-4 pt-2">
         {isUpload(track) ? <span /> : <TrackMenuButton track={menuTrackOf(track, info)} inPlayer />}
         <div className="flex items-center">
-          {!isUpload(track) && <IconButton icon="share" label="Поделиться" onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })} className="text-muted" />}
+          {!isUpload(track) && <IconButton icon="share" label="Поделиться" onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })} className="text-muted hover:text-fg" />}
           <PlaybackDevicesButton />
-          <IconButton icon="queue" label={queueOpen ? 'Скрыть очередь' : 'Очередь'} aria-pressed={queueOpen} onClick={() => setQueueOpen((v) => !v)} className={queueOpen ? '!text-accent' : 'text-muted'} />
+          <IconButton icon="queue" label={queueOpen ? 'Скрыть очередь' : 'Очередь'} aria-pressed={queueOpen} onClick={() => setQueueOpen((v) => !v)} className={queueOpen ? '!text-accent' : 'text-muted hover:text-fg'} />
         </div>
       </div>
       </>}

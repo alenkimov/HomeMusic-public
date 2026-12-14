@@ -11,7 +11,7 @@ import { isUpload } from '../lib/listenTrack';
 import { Link, navigate } from '../lib/router';
 import { Icon } from './Icon';
 import { tracksWord } from '../lib/format';
-import { Cover } from './ui';
+import { Cover, cx, iconButtonClass } from './ui';
 
 export function MiniPlayer() {
   const track = useListen((s) => s.track);
@@ -119,7 +119,7 @@ export function MiniPlayer() {
             type="button"
             onClick={toggle}
             aria-label={phase === 'error' ? 'Повторить' : playing ? 'Пауза' : 'Слушать'}
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg transition active:scale-90"
+            className={iconButtonClass()}
           >
             {phase === 'error' ? (
               <Icon name="refresh" size={24} stroke={2.4} />
@@ -131,7 +131,7 @@ export function MiniPlayer() {
           </button>
           <button
             type="button"
-            className={`grid size-11 shrink-0 place-items-center disabled:opacity-40 ${pending?.dir === 'next' ? 'text-accent' : ''}`}
+            className={iconButtonClass(cx(pending?.dir === 'next' ? '!text-accent' : 'text-fg'))}
             aria-label="Следующий трек"
             disabled={!canNext}
             onClick={() => next()}

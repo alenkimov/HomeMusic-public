@@ -5,6 +5,7 @@ import { Link, navigate } from '../lib/router';
 import { tastePath, useNewcomer } from '../lib/taste';
 import { startWave, useWave } from '../lib/wave';
 import { Icon } from './Icon';
+import { iconButtonClass } from './ui';
 
 export function WaveHero() {
   const { personal, starting, usingReserve } = useWave();
@@ -37,7 +38,7 @@ export function WaveHero() {
           disabled={starting !== null || (!online && !on && !reserve.ready)}
           aria-label={label}
           className="group inline-flex min-h-11 items-center gap-3 rounded-full disabled:opacity-60">
-        <span className="grid size-11 place-items-center rounded-full bg-accent text-on-accent transition-transform group-hover:scale-105 group-active:scale-95">
+        <span className="grid size-11 place-items-center rounded-full bg-accent text-on-accent transition-[transform,filter] duration-150 group-hover:scale-105 group-hover:brightness-[1.08] group-active:scale-95">
           <Icon name={running ? 'pause' : 'play'} size={20} filled />
         </span>
         <span className="text-left">
@@ -45,7 +46,7 @@ export function WaveHero() {
           {(offline || pick || busy) && <span className="block text-xs text-muted" role="status">{note}</span>}
         </span>
       </button>
-      <Link to={online ? tastePath() : '/offline'} title="Настройки волны" aria-label="Настройки волны" className="grid size-11 place-items-center rounded-full text-muted hover:bg-raised hover:text-fg">
+      <Link to={online ? tastePath() : '/offline'} title="Настройки волны" aria-label="Настройки волны" className={iconButtonClass('text-muted hover:text-fg')}>
         <Icon name="sliders" size={20} />
       </Link>
     </section>

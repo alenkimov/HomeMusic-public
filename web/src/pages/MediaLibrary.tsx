@@ -29,7 +29,7 @@ import { listChanged, patch, useCardUpdates } from '../lib/cards';
 import { SaveSelection, TagFilterChips } from '../components/Tags';
 import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, cx, SectionTitle } from '../components/ui';
+import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, cx, iconButtonClass, SectionTitle } from '../components/ui';
 import { fmtLength, tracksWord, parseTime } from '../lib/format';
 import { playCount, usePlayCounts } from '../lib/stats';
 import { openAlbumArtwork } from '../lib/coverPicker';
@@ -644,7 +644,7 @@ export function NdArtistPage({ id }: { id: string }) {
             <button type="button" onClick={(e) => {
               setNamingAt(menuAtButton(e.currentTarget));
               setNaming('menu');
-            }} aria-label="Ещё" title="Ещё" className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-fg/10 hover:text-fg active:scale-95">
+            }} aria-label="Ещё" title="Ещё" className={iconButtonClass('relative !h-10 !w-10 text-muted hover:text-fg')}>
               <Icon name="more" size={22} />
               {artistHint(names.card) && <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-ai" />}
             </button>

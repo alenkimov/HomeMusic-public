@@ -126,8 +126,8 @@ const likedRow: Row = { kind: 'playlist', path: '/liked', title: 'Любимое
 
 // Outside the sortable list so the fixed row never enters pin limits or drag offsets.
 function LikedPlaylist({ compact, active }: { compact?: boolean; active: boolean }) {
-  return <div {...mediaMenuProps(likedRow)} className={cx('group relative flex select-none items-center rounded-lg text-sm hover:bg-fg/5',
-    compact ? 'h-[52px]' : 'h-[60px]', active && 'bg-fg/5')}>
+  return <div {...mediaMenuProps(likedRow)} className={cx('group relative flex select-none items-center rounded-lg text-sm transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]',
+    compact ? 'h-[52px]' : 'h-[60px]', active && 'bg-fg/[0.08]')}>
     <Link draggable={false} to="/liked" aria-current={active ? 'page' : undefined}
       className="flex min-w-0 flex-1 cursor-default items-center gap-3 self-stretch px-3">
       <span data-menu-cover className={cx('grid shrink-0 place-items-center rounded-md bg-accent/15 text-accent', compact ? 'size-9' : 'size-11')}>
@@ -223,10 +223,10 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
       return <div key={row.path} {...(p ? playlistMenuProps(p) : mediaMenuProps(row))}
         data-pin-index={movable ? i : undefined}
         style={{ height, transform: offset ? 'translateY(' + offset + 'px)' : undefined }}
-        className={cx('group relative flex select-none items-center rounded-lg text-sm',
+        className={cx('group relative flex select-none items-center rounded-lg text-sm transition-colors duration-150',
           drag ? 'cursor-grabbing [&_*]:cursor-grabbing' : 'cursor-default [&_*]:cursor-default',
           drag && i !== from && 'motion-safe:transition-transform',
-          i === from ? 'z-10 bg-raised shadow-lg' : 'hover:bg-fg/5', active && 'bg-fg/5')}>
+          i === from ? 'z-10 bg-raised shadow-lg' : 'hover:bg-fg/[0.06] active:bg-fg/[0.11]', active && 'bg-fg/[0.08]')}>
         <Link draggable={false} to={row.path} aria-current={active ? 'page' : undefined}
           className="flex min-w-0 flex-1 items-center gap-3 self-stretch px-3"
           title={movable ? row.title + ' · Перетащите или используйте Alt + ↑ ↓' : row.title}
@@ -285,7 +285,7 @@ export function PlayOver({
       data-menu-cover onClick={() => void play()}
       aria-label={`Слушать: ${name}`}
       title={`Слушать: ${name}`}
-      className={cx('absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition focus-visible:opacity-100', busy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')}
+      className={cx('absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color,transform] duration-150 hover:bg-black/75 active:scale-[0.92] focus-visible:opacity-100', busy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')}
     >
       <Icon name="play" size={20} filled className="translate-x-px" />
     </button>
@@ -310,7 +310,7 @@ export function CreatePlaylist({ compact }: { compact?: boolean } = {}) {
   };
 
   return <>
-    <IconButton icon="plus" size={compact ? 19 : 22} label="Создать плейлист" onClick={() => show(true)} className={compact ? '!h-8 !w-8' : undefined} />
+    <IconButton icon="plus" size={compact ? 19 : 22} label="Создать плейлист" onClick={() => show(true)} className={compact ? '!h-8 !w-8 text-muted hover:text-fg' : undefined} />
     {open && <Sheet open title="Новый плейлист" onClose={() => show(false)}>
       <form onSubmit={create} className="flex flex-col gap-4">
         <input autoFocus className="input flex-1" placeholder="Название нового плейлиста" aria-label="Название нового плейлиста" value={name} onChange={(e) => setName(e.target.value)} />

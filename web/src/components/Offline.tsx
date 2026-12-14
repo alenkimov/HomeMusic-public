@@ -6,7 +6,7 @@ import { fmtSize } from '../lib/format';
 import { useHubReachable } from '../lib/reach';
 import { confirmDialog, toast } from '../lib/ui';
 import { Icon } from './Icon';
-import { cx } from './ui';
+import { cx, iconButtonClass } from './ui';
 
 /** The mark of a list's bar that keeps the list on the device (`lib/offline.ts`): a tap fetches its tracks, so they
  * play without the network; a tap on a kept list lets it go. While it is being fetched the mark says how far it is.
@@ -62,10 +62,10 @@ export function OfflineButton({ listKey, title, to, tracks }: { listKey: string;
       aria-label={label}
       aria-pressed={st.kept}
       aria-busy={busy || undefined}
-      className={cx(
-        'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:bg-fg/10 active:scale-95',
+      className={iconButtonClass(cx(
+        '!h-10 !w-10',
         !st.kept && (offlineSupported() ? 'text-muted hover:text-fg' : 'text-muted opacity-50'),
-      )}
+      ))}
     >
       {busy ? (
         <span className="relative flex size-6 items-center justify-center text-accent" aria-hidden="true">

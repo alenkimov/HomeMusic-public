@@ -43,8 +43,18 @@ export function Chip({ children, size = 'md', tone = 'plain', icon, iconClass, i
   className?: string;
 }) {
   // the large one stands on the page's cards, not on a tint
-  const look = size === 'lg' ? 'bg-surface text-fg hover:bg-raised' : cx(TONE[tone], (onClick || to) && tone === 'plain' && 'hover:text-fg');
-  const cls = cx('flex min-w-0 shrink-0 items-center whitespace-nowrap rounded-full transition', SIZE[size], look, onRemove && '!pr-1', className);
+  const interactive = !!(onClick || to);
+  const hoverTone: Record<ChipTone, string> = {
+    plain: 'hover:bg-fg/15 hover:text-fg',
+    on: 'hover:brightness-[1.08]',
+    some: 'hover:bg-warn/30',
+    no: 'hover:bg-danger/30',
+    remove: 'hover:bg-danger/30',
+  };
+  const look = size === 'lg'
+    ? cx('bg-surface text-fg', interactive && 'hover:bg-raised active:scale-[0.97]')
+    : cx(TONE[tone], interactive && cx(hoverTone[tone], 'active:scale-[0.96]'));
+  const cls = cx('flex min-w-0 shrink-0 items-center whitespace-nowrap rounded-full transition-[background-color,color,transform,filter] duration-150', SIZE[size], look, onRemove && '!pr-1', className);
   const body = (
     <>
       {icon && <Icon name={icon} size={size === 'lg' ? 18 : size === 'xs' ? 11 : 13} className={cx('shrink-0', iconClass)} filled={iconFilled} />}
@@ -52,7 +62,7 @@ export function Chip({ children, size = 'md', tone = 'plain', icon, iconClass, i
       {after}
       {onRemove && (
         <button type="button" aria-label={removeLabel} title={removeLabel} onClick={onRemove}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted hover:bg-fg/10 hover:text-fg">
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted transition-[color,transform] duration-150 hover:scale-110 hover:text-fg active:scale-90">
           <Icon name="x" size={13} stroke={2.5} />
         </button>
       )}
