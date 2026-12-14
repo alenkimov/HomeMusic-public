@@ -6,6 +6,7 @@ import { useHubReachEpoch } from '../lib/reach';
 import { goBack } from '../lib/router';
 import { downloadStatusLabel, percent } from '../lib/format';
 import { useBackDismiss } from '../lib/backDismiss';
+import { useSheetSwipeDismiss } from '../lib/topPull';
 import type { OwnedStatus } from '../api/types';
 import { Icon, type IconName } from './Icon';
 import { ServiceText } from './ServiceBadge';
@@ -415,16 +416,17 @@ export function Radio({ checked }: { checked: boolean }) {
 
 export function Sheet({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const headingId = useId();
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLButtonElement>(null);
   useBackDismiss(open, onClose);
+  useSheetSwipeDismiss({ enabled: open, sheetRef, scrollRef, backdropRef, onClose });
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prev;
     };
   }, [open, onClose]);
   if (!open) return null;
@@ -433,14 +435,19 @@ export function Sheet({ open, onClose, title, children, footer, wide }: { open: 
   // only, and whatever is drawn above the layer shows through it (the seek bar's hint over «Перевод текста», a sheet
   // under the tab bar).
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-labelledby={headingId}>
-      <button type="button" aria-label="Закрыть" className="absolute inset-0 bg-black/70" onClick={onClose} />
-      <div className={cx('anim-up pb-safe relative flex max-h-[88dvh] w-full flex-col rounded-t-2xl bg-surface sm:rounded-2xl', wide ? 'max-w-2xl' : 'max-w-lg')}>
-        <div className="flex items-center gap-2 border-b border-line px-4 py-2">
-          <h2 id={headingId} className="min-w-0 flex-1 truncate text-base font-bold">{title}</h2>
-          <IconButton icon="x" label="Закрыть" onClick={onClose} />
+    <div className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden overscroll-contain sm:items-center" role="dialog" aria-modal="true" aria-labelledby={headingId}>
+      <button ref={backdropRef} type="button" aria-label="Закрыть" className="absolute inset-0 touch-none overflow-hidden overscroll-contain bg-black/70" onClick={onClose} />
+      <div ref={sheetRef} className={cx('anim-up pb-safe relative flex max-h-[88dvh] w-full flex-col overflow-hidden overscroll-contain rounded-t-2xl bg-surface sm:rounded-2xl', wide ? 'max-w-2xl' : 'max-w-lg')}>
+        <div className="touch-none">
+          <div className="flex justify-center pt-2 sm:hidden" aria-hidden="true">
+            <span className="h-1 w-9 rounded-full bg-line" />
+          </div>
+          <div className="flex items-center gap-2 border-b border-line px-4 py-2">
+            <h2 id={headingId} className="min-w-0 flex-1 truncate text-base font-bold">{title}</h2>
+            <IconButton icon="x" label="Закрыть" onClick={onClose} />
+          </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">{children}</div>
         {footer && <div className="border-t border-line px-4 py-3">{footer}</div>}
       </div>
     </div>,

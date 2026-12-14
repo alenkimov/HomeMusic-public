@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { autoUpdate, computePosition, flip, offset, shift, type Placement, type VirtualElement } from '@floating-ui/dom';
 import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
+import { useSheetSwipeDismiss } from '../lib/topPull';
 import { Icon, type IconName } from './Icon';
 import { cx } from './ui';
 
@@ -117,6 +118,9 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
   const { items, commands } = menuLayout(entries, at?.focus);
   const box = useRef<HTMLDivElement>(null);
   const subBox = useRef<HTMLDivElement>(null);
+  const mobileList = useRef<HTMLDivElement>(null);
+  const mobileBackdrop = useRef<HTMLButtonElement>(null);
+  useSheetSwipeDismiss({ enabled: !popover, sheetRef: box, scrollRef: mobileList, backdropRef: mobileBackdrop, onClose });
   // the line whose submenu is open, and where that line is
   const [sub, setSub] = useState<{ label: string; row: Element } | null>(null);
   const subItem = sub ? items.find((it): it is MenuItemSpec => it !== 'sep' && it.label === sub.label) : undefined;
@@ -231,22 +235,24 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={head.title}>
-      <button type="button" aria-label="Закрыть" className="absolute inset-0 bg-black/70" onClick={onClose} />
-      <div ref={box} role="menu" className="anim-up pb-safe relative flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-2xl bg-surface">
-        <div className="flex justify-center pb-1 pt-2" aria-hidden="true">
-          <span className="h-1 w-9 rounded-full bg-line" />
+    <div className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden overscroll-contain" role="dialog" aria-modal="true" aria-label={head.title}>
+      <button ref={mobileBackdrop} type="button" aria-label="Закрыть" className="absolute inset-0 touch-none overflow-hidden overscroll-contain bg-black/70" onClick={onClose} />
+      <div ref={box} role="menu" className="anim-up pb-safe relative flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden overscroll-contain rounded-t-2xl bg-surface">
+        <div className="touch-none">
+          <div className="flex justify-center pb-1 pt-2" aria-hidden="true">
+            <span className="h-1 w-9 rounded-full bg-line" />
+          </div>
+          <div className="flex items-center gap-3 border-b border-line px-4 pb-3 pt-1">
+            {mobileGroup ? <button type="button" className="-ml-2 grid size-11 place-items-center" aria-label="Назад" onClick={() => setSub(null)}>
+              <Icon name="back" size={22} />
+            </button> : head.cover}
+            <span className="min-w-0">
+              <span className="block truncate font-semibold">{mobileGroup?.label ?? head.title}</span>
+              {(mobileGroup || head.sub) && <span className="block truncate text-[13px] text-muted">{mobileGroup ? head.title : head.sub}</span>}
+            </span>
+          </div>
         </div>
-        <div className="flex items-center gap-3 border-b border-line px-4 pb-3 pt-1">
-          {mobileGroup ? <button type="button" className="-ml-2 grid size-11 place-items-center" aria-label="Назад" onClick={() => setSub(null)}>
-            <Icon name="back" size={22} />
-          </button> : head.cover}
-          <span className="min-w-0">
-            <span className="block truncate font-semibold">{mobileGroup?.label ?? head.title}</span>
-            {(mobileGroup || head.sub) && <span className="block truncate text-[13px] text-muted">{mobileGroup ? head.title : head.sub}</span>}
-          </span>
-        </div>
-        <div key={mobileGroup?.label ?? "root"} className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">{list}</div>
+        <div ref={mobileList} key={mobileGroup?.label ?? "root"} className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">{list}</div>
       </div>
     </div>,
     document.body,
@@ -310,9 +316,9 @@ function Popover({ at, label, box, onClose, children, wide, submenu }: {
   }), [at.x, at.y]);
   const style = useFloatingPosition(box, reference, at.right ? 'bottom-end' : 'bottom-start');
   return createPortal(
-    <>
+    <div data-scroll-lock className="contents">
       <div
-        className="fixed inset-0 z-50"
+        className="fixed inset-0 z-50 overflow-hidden overscroll-contain"
         onMouseDown={onClose}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -323,7 +329,7 @@ function Popover({ at, label, box, onClose, children, wide, submenu }: {
         ref={box}
         role="menu"
         aria-label={label}
-        className={cx('fixed z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl bg-raised p-1 text-sm shadow-lg',
+        className={cx('fixed z-50 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-xl bg-raised p-1 text-sm shadow-lg',
           wide ? 'w-[22rem]' : 'w-72')}
         style={style}
         onContextMenu={(e) => e.preventDefault()}
@@ -333,7 +339,7 @@ function Popover({ at, label, box, onClose, children, wide, submenu }: {
       {submenu && <SubPanel row={submenu.row} parent={box} box={submenu.box} label={submenu.label} onEnter={submenu.onEnter}>
         {submenu.content}
       </SubPanel>}
-    </>,
+    </div>,
     document.body,
   );
 }

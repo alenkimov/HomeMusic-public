@@ -8,6 +8,7 @@ import { ErrorBoundary, reloadOnStaleChunk } from './components/ErrorBoundary';
 import { queryClient } from './lib/queryClient';
 import '@fontsource-variable/inter';
 import './lib/noZoom';
+import './lib/scrollTrap';
 import './lib/smartShuffle';
 import './lib/artistShuffle';
 import './lib/netNotice';
