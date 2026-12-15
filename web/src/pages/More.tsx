@@ -11,7 +11,8 @@ import { qk } from '../lib/queryKeys';
 import { useKeptLists } from '../lib/offline';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon, type IconName } from '../components/Icon';
-import { IconButton, PageHeader, Badge } from '../components/ui';
+import { IconButton, PageHeader, Badge, cx } from '../components/ui';
+import { setDockLyricEnabled, useDockLyricEnabled } from '../components/SeekLine';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
@@ -33,6 +34,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 
 export function MorePage() {
   const { me, logout } = useSession();
+  const dockLyric = useDockLyricEnabled();
   const section = useRoute().query.get('section');
   const adminOpen = me.is_admin && section === 'admin';
   const settings = section === 'settings';
@@ -121,6 +123,28 @@ export function MorePage() {
           </Group>
         ) : <>
           <AccentPicker id={me.id} />
+          <Group title="Плеер">
+            <li>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={dockLyric}
+                onClick={() => setDockLyricEnabled(!dockLyric)}
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
+              >
+                <span className="grid size-6 shrink-0 place-items-center text-muted">
+                  <Icon name="lyrics" size={17} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">Слово караоке над полосой</span>
+                  <span className="block text-xs text-muted">Текущее слово над полосой перемотки в плеере на ПК</span>
+                </span>
+                <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', dockLyric ? 'bg-accent' : 'bg-fg/20')}>
+                  <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', dockLyric ? 'left-[18px]' : 'left-0.5')} />
+                </span>
+              </button>
+            </li>
+          </Group>
           {me.is_admin && <BackgroundPolicyCard />}
           <Group title="Подключения">
             <Item icon="link" to="/integrations" title="Сторонние сервисы" />

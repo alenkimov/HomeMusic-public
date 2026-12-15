@@ -1,9 +1,40 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmtDuration } from '../lib/format';
 import { activeLine, breakAt, type LyricsLine } from '../lib/lyrics';
 import { useTrackLyrics } from '../lib/trackLyrics';
 import { groupWords } from './LyricsKaraoke';
 import { cx } from './ui';
+
+const DOCK_LYRIC_KEY = 'hm-dock-lyric';
+const dockLyricEvents = new EventTarget();
+
+function readDockLyricEnabled(): boolean {
+  try {
+    return localStorage.getItem(DOCK_LYRIC_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setDockLyricEnabled(on: boolean) {
+  try {
+    localStorage.setItem(DOCK_LYRIC_KEY, on ? '1' : '0');
+  } catch {
+    /* Storage is optional. */
+  }
+  dockLyricEvents.dispatchEvent(new Event('change'));
+}
+
+export function useDockLyricEnabled(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      dockLyricEvents.addEventListener('change', cb);
+      return () => dockLyricEvents.removeEventListener('change', cb);
+    },
+    readDockLyricEnabled,
+    () => false,
+  );
+}
 
 /** The line of the text that is sung at the place the listener aims the seek bar at (`lib/seek.ts`): the word, where
  * the text is timed by the word; how long till the singing, where there is none. Nothing for a track whose text is
@@ -88,7 +119,8 @@ export function DockLyric({
   playing: boolean;
   hidden?: boolean;
 }) {
-  const text = useTrackLyrics(refId, songId);
+  const enabled = useDockLyricEnabled();
+  const text = useTrackLyrics(enabled ? refId : null, enabled ? songId : null);
   const lines = text?.lines;
   const offset = text?.offset_ms ?? 0;
   const clock = useRef({ pos: position, at: 0 });
@@ -100,7 +132,7 @@ export function DockLyric({
   }, [position]);
 
   useEffect(() => {
-    if (!playing || !lines?.length) return;
+    if (!enabled || !playing || !lines?.length) return;
     let raf = 0;
     const tick = (now: number) => {
       const { pos, at } = clock.current;
@@ -115,9 +147,9 @@ export function DockLyric({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [lines, offset, playing, trackKey]);
+  }, [enabled, lines, offset, playing, trackKey]);
 
-  if (!lines?.length) return null;
+  if (!enabled || !lines?.length) return null;
   const shown = playing && live?.key === trackKey ? live.item : currentDockLyric(lines, position * 1000 - offset);
   return (
     <div
