@@ -557,11 +557,11 @@ function RecentSearchItem({ item: r, onPick, onForget }: { item: SearchRecent; o
           disabled={playBusy}
           onClick={(e) => { e.stopPropagation(); void handlePlay(); }}
           className={cx(
-            'absolute left-4 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color,transform] duration-150 hover:bg-black/75 active:scale-[0.92] focus-visible:opacity-100',
+            'group/play absolute left-4 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color] duration-150 hover:bg-black/75 focus-visible:opacity-100',
             playBusy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
           )}
         >
-          {playBusy ? <Spinner size={18} /> : <Icon name="play" size={20} filled className="translate-x-px" />}
+          {playBusy ? <Spinner size={18} /> : <Icon name="play" size={20} filled className="transition-transform duration-150 group-active/play:scale-90" />}
         </button>
       )}
       {albumRef && (
@@ -644,11 +644,11 @@ function SearchPlaylistRow({ playlist: p, query }: { playlist: CatalogPlaylist; 
         disabled={playBusy}
         onClick={(e) => { e.stopPropagation(); void handlePlay(); }}
         className={cx(
-          'absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color,transform] duration-150 hover:bg-black/75 active:scale-[0.92] focus-visible:opacity-100',
+          'group/play absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color] duration-150 hover:bg-black/75 focus-visible:opacity-100',
           playBusy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
         )}
       >
-        {playBusy ? <Spinner size={18} /> : <Icon name="play" size={20} filled className="translate-x-px" />}
+        {playBusy ? <Spinner size={18} /> : <Icon name="play" size={20} filled className="transition-transform duration-150 group-active/play:scale-90" />}
       </button>
       {menu.shown && (
         <ContextMenu

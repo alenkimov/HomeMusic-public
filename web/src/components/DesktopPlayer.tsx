@@ -15,7 +15,7 @@ import { PlaybackDevicesButton } from './PlaybackDevices';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { Icon } from './Icon';
 import { SaveButton } from './PlaylistsButton';
-import { SeekLine } from './SeekLine';
+import { DockLyric, SeekLine } from './SeekLine';
 import { TrackMenuButton, menuTrackOf, type MenuTrack } from './TrackMenu';
 import { trackMenuAt } from '../lib/trackMenu';
 import { Button, Cover, IconButton, Marquee, cx, iconButtonClass, playButtonClass } from './ui';
@@ -133,7 +133,7 @@ export function DesktopPlayer() {
               aria-label={phase === 'error' ? 'Повторить' : playing ? 'Пауза' : 'Слушать'}
               className={playButtonClass('solid', 'mx-1 h-9 w-9')}
             >
-              {phase === 'error' ? <Icon name="refresh" size={18} stroke={2.4} /> : playing ? <Icon name="pause" size={18} stroke={3} /> : <Icon name="play" size={18} filled className="translate-x-px" />}
+              {phase === 'error' ? <Icon name="refresh" size={18} stroke={2.4} /> : playing ? <Icon name="pause" size={18} stroke={3} /> : <Icon name="play" size={18} filled />}
             </button>
             <StepButton direction="next" label="Следующий трек" disabled={!track || !canNext} pending={pending?.dir === 'next'} />
             <IconButton
@@ -269,18 +269,21 @@ function DockSeek() {
   return (
     <>
       <SeekLine aim={aim} refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} className="absolute bottom-full left-1/2 mb-3 w-[min(90vw,40rem)] -translate-x-1/2" />
-      <div className="flex w-full items-center gap-2 text-[11px] tabular-nums text-muted">
-        <span className="w-9 shrink-0 text-right">{track ? fmtDuration(shownPos) || '0:00' : ''}</span>
-        <span className="relative flex min-w-0 flex-1">
-          <input {...range} className="hm-range min-w-0 flex-1" disabled={!track || !duration || phase === 'resolving' || phase === 'error'} />
-          {/* the time aimed at goes with the handle (the eye is there anyway); the line of the text stands still, above */}
-          {aim !== null && (
-            <span className="pointer-events-none absolute bottom-full mb-0.5 -translate-x-1/2 rounded bg-fg px-1.5 py-px text-bg" style={{ left: `calc(6px + (100% - 12px) * ${aimPct / 100})` }}>
-              {fmtDuration(aim) || '0:00'}
-            </span>
-          )}
-        </span>
-        <span className="w-9 shrink-0">{track ? fmtDuration(duration) || '–:––' : ''}</span>
+      <div className="flex w-full flex-col items-center">
+        <DockLyric refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} position={position} playing={phase === 'playing'} hidden={aim !== null} />
+        <div className="flex w-full items-center gap-2 text-[11px] tabular-nums text-muted">
+          <span className="w-9 shrink-0 text-right">{track ? fmtDuration(shownPos) || '0:00' : ''}</span>
+          <span className="relative flex min-w-0 flex-1">
+            <input {...range} className="hm-range min-w-0 flex-1" disabled={!track || !duration || phase === 'resolving' || phase === 'error'} />
+            {/* the time aimed at goes with the handle (the eye is there anyway); the line of the text stands still, above */}
+            {aim !== null && (
+              <span className="pointer-events-none absolute bottom-full mb-0.5 -translate-x-1/2 rounded bg-fg px-1.5 py-px text-bg" style={{ left: `calc(6px + (100% - 12px) * ${aimPct / 100})` }}>
+                {fmtDuration(aim) || '0:00'}
+              </span>
+            )}
+          </span>
+          <span className="w-9 shrink-0">{track ? fmtDuration(duration) || '–:––' : ''}</span>
+        </div>
       </div>
     </>
   );

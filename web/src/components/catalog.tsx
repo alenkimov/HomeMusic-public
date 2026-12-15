@@ -635,7 +635,7 @@ export function ReleaseCard({ album, showArtist = false, onDownload, busy, showS
               playBusy ? 'opacity-100' : 'translate-y-1 opacity-0 group-hover/card:translate-y-0 group-hover/card:opacity-100',
             ))}
           >
-            {playBusy ? <Spinner size={18} /> : <Icon name="play" size={19} filled className="translate-x-px" />}
+            {playBusy ? <Spinner size={18} /> : <Icon name="play" size={19} filled />}
           </button>
         </>
       }

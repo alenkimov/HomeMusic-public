@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useBackDismiss } from '../lib/backDismiss';
 import { api } from '../api/client';
 import { closePlaylistMenu, usePlaylistMenu, type MenuPlaylist } from '../lib/playlistMenu';
-import { navigate } from '../lib/router';
+import { goBack, navigate } from '../lib/router';
 import { attempt, confirmDialog } from '../lib/ui';
 import type { ComponentProps } from 'react';
 import { useMarkActions } from './LibraryMarks';
@@ -42,7 +42,7 @@ export function PlaylistMenu() {
   const drop = async (x: MenuPlaylist) => {
     if (!(await confirmDialog({ title: `Удалить плейлист «${x.name}»?`, body: 'Песни останутся в библиотеке.', okLabel: 'Удалить', danger: true }))) return;
     if (!(await attempt(() => api.deletePlaylist(x.id), 'Плейлист удалён'))) return;
-    if (decodeURIComponent(window.location.hash).includes(`/playlist/${x.id}`)) navigate('/library', { replace: true });
+    if (decodeURIComponent(window.location.hash).includes(`/playlist/${x.id}`)) goBack('/library');
   };
   return (
     <>

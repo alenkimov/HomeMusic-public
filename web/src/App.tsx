@@ -21,6 +21,7 @@ import { SelectionBar } from './components/SelectionBar';
 import { TabBar, type Tab } from './components/TabBar';
 import { ErrorState, Spinner, cx } from './components/ui';
 import { useDesktop } from './lib/desktop';
+import { installHorizontalWheel } from './lib/horizontalWheel';
 import { useMobileSearchActive } from './lib/mobileSearch';
 import { hubEvents } from './lib/events';
 import { isDismissEntry } from './lib/backDismiss';
@@ -389,6 +390,7 @@ export function App() {
   }, [initialKnown]);
   // the app on screen: its tabs, for somebody
   useEffect(() => { if (me) startupStep('app_on_screen'); }, [me]);
+  useEffect(() => installHorizontalWheel(), []);
   useEffect(() => { runBoot(); }, [runBoot]);
 
   useEffect(() => {

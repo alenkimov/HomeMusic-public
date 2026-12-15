@@ -62,7 +62,7 @@ export function MusicShelf({ storageKey, title, action, children, list, filters,
         )}
       </div>
       {filters}
-      {list ?? <div key={storageKey} data-layout={layout} ref={bind} className="hm-shelf no-scrollbar grid grid-flow-col snap-x snap-mandatory overflow-x-auto overscroll-x-contain [&>*]:min-w-0 [&>*]:snap-start">{children}</div>}
+      {list ?? <div key={storageKey} data-layout={layout} ref={bind} className="hm-shelf no-scrollbar grid grid-flow-col snap-x snap-mandatory [@media(hover:hover)_and_(pointer:fine)]:snap-none overflow-x-auto overscroll-x-contain [&>*]:min-w-0 [&>*]:snap-start">{children}</div>}
     </div>
   );
 }

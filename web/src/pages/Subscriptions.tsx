@@ -12,7 +12,7 @@ import { AlbumRow } from '../components/Album';
 import { ArtistRow } from '../components/Artist';
 import { AlbumMenu } from '../components/EntityMenus';
 import { VirtualRows } from '../components/VirtualRows';
-import { enc, Link, navigate, useRoute } from '../lib/router';
+import { enc, goBack, Link, useRoute } from '../lib/router';
 import { toggleLike, useLiked, useLikesKnown } from '../lib/stars';
 
 type Kind = 'all' | 'album' | 'single';
@@ -37,7 +37,7 @@ export function SubscriptionsPage() {
     (kind === 'all' || kindOf(r) === kind) && (!ref || r.artist_ref === ref)), [feed?.items, kind, ref]);
   const pick = (id: string) => {
     setOnly(id === ref ? null : id);
-    if (directory) navigate(feedPath, { replace: true });
+    if (directory) goBack(feedPath);
     else window.scrollTo(0, 0);
   };
   const header = <PageHeader title={directory ? 'Подписки' : 'Релизы'} back={directory ? feedPath : '/home'}

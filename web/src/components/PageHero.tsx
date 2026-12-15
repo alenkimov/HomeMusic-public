@@ -52,7 +52,7 @@ export function PlayPair({ tracks, context, listId, onPlay, compact = false }: {
         onClick={() => (onPlay ? onPlay() : playAll(tracks, { context, listId }))}
         className={playButtonClass('accent', compact ? 'ml-0.5 size-9 sm:ml-1 sm:size-10' : 'size-12')}
       >
-        <Icon name="play" size={compact ? 18 : 23} filled className="translate-x-0.5" />
+        <Icon name="play" size={compact ? 18 : 23} filled />
       </button>
     </div>
   );

@@ -1,6 +1,8 @@
+import { useEffect, useRef, useState } from 'react';
 import { fmtDuration } from '../lib/format';
-import { activeLine, breakAt } from '../lib/lyrics';
+import { activeLine, breakAt, type LyricsLine } from '../lib/lyrics';
 import { useTrackLyrics } from '../lib/trackLyrics';
+import { groupWords } from './LyricsKaraoke';
 import { cx } from './ui';
 
 /** The line of the text that is sung at the place the listener aims the seek bar at (`lib/seek.ts`): the word, where
@@ -43,5 +45,90 @@ function Aimed({ words, ms, dim }: { words: readonly { t: number; text: string }
         <span key={i} className={i === on ? undefined : dim}>{w.text}</span>
       ))}
     </>
+  );
+}
+
+const WORD_HOLD_MS = 450;
+
+/** Extracts the currently sung karaoke word (joining multi-syllable parts) or compact synced line at `ms`. */
+export function currentDockLyric(lines: readonly LyricsLine[], ms: number): { text: string; word: boolean } | null {
+  const at = activeLine(lines, ms);
+  if (at < 0 || breakAt(lines, at, ms)) return null;
+  const line = lines[at];
+  if (line.words?.length) {
+    const groups = groupWords(line.words, line.text, line.end);
+    let hit = -1;
+    for (let i = 0; i < groups.length; i++) {
+      if (groups[i].items[0].w.t <= ms) hit = i;
+      else break;
+    }
+    if (hit < 0) return null;
+    const group = groups[hit];
+    const end = group.items[group.items.length - 1].end;
+    if (ms > end + WORD_HOLD_MS) return null;
+    const text = group.items.map((x) => x.text).join('');
+    return text ? { text, word: true } : null;
+  }
+  if (line.end && ms > line.end + WORD_HOLD_MS) return null;
+  const text = line.text.trim();
+  return text ? { text, word: false } : null;
+}
+
+/** Compact live karaoke word (or synced line fallback) shown directly above the desktop seek bar. */
+export function DockLyric({
+  refId,
+  songId,
+  position,
+  playing,
+  hidden,
+}: {
+  refId?: string | null;
+  songId?: string | null;
+  position: number;
+  playing: boolean;
+  hidden?: boolean;
+}) {
+  const text = useTrackLyrics(refId, songId);
+  const lines = text?.lines;
+  const offset = text?.offset_ms ?? 0;
+  const clock = useRef({ pos: position, at: 0 });
+  const trackKey = `${refId ?? ''}|${songId ?? ''}`;
+  const [live, setLive] = useState<{ key: string; item: { text: string; word: boolean } | null } | null>(null);
+
+  useEffect(() => {
+    clock.current = { pos: position, at: performance.now() };
+  }, [position]);
+
+  useEffect(() => {
+    if (!playing || !lines?.length) return;
+    let raf = 0;
+    const tick = (now: number) => {
+      const { pos, at } = clock.current;
+      const ms = pos * 1000 + (at ? Math.max(0, now - at) : 0) - offset;
+      const item = currentDockLyric(lines, ms);
+      setLive((prev) =>
+        prev?.key === trackKey && prev.item?.text === item?.text && prev.item?.word === item?.word
+          ? prev
+          : { key: trackKey, item },
+      );
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [lines, offset, playing, trackKey]);
+
+  if (!lines?.length) return null;
+  const shown = playing && live?.key === trackKey ? live.item : currentDockLyric(lines, position * 1000 - offset);
+  return (
+    <div
+      aria-hidden="true"
+      className={cx(
+        'pointer-events-none h-3.5 max-w-[min(22rem,calc(100%-5rem))] truncate text-center text-[11px] leading-[14px] transition-opacity duration-150',
+        shown?.word ? 'font-medium text-fg/80' : 'text-muted/85',
+        hidden || !shown ? 'opacity-0' : 'opacity-100',
+      )}
+    >
+      {shown?.text ?? '\u00A0'}
+    </div>
   );
 }

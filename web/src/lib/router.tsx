@@ -48,6 +48,16 @@ const idx = (): number => {
   return typeof st?.idx === 'number' ? st.idx : 0;
 };
 
+const scrollByIdx = new Map<number, number>();
+if (typeof window !== 'undefined') {
+  window.addEventListener('hashchange', () => {
+    const saved = scrollByIdx.get(idx());
+    if (saved !== undefined) {
+      requestAnimationFrame(() => window.scrollTo(0, saved));
+    }
+  });
+}
+
 export function backgroundRoute(): Route | null {
   const background = (window.history.state as HistoryEntry | null)?.background;
   return background ? parseHash(background) : null;
@@ -61,11 +71,18 @@ export function navigate(to: string, opts: NavigationOptions = {}) {
   } else if (isDismissEntry()) {
     // gone to from what was open over the page (a line of a menu): the page takes the place of its entry — its
     // «назад» goes back to the page it was opened on, not to the same page without the menu
-    const state: HistoryEntry = { idx: idx() };
+    const cur = idx();
+    scrollByIdx.set(Math.max(0, cur - 1), window.scrollY);
+    const state: HistoryEntry = { idx: cur };
     if (opts.overlay) state.background = getHash();
     window.history.replaceState(state, '', target);
   } else if (window.location.hash !== target) {
-    const state: HistoryEntry = { idx: idx() + 1 };
+    const cur = idx();
+    scrollByIdx.set(cur, window.scrollY);
+    for (const key of scrollByIdx.keys()) {
+      if (key > cur) scrollByIdx.delete(key);
+    }
+    const state: HistoryEntry = { idx: cur + 1 };
     if (opts.overlay) state.background = getHash();
     window.history.pushState(state, '', target);
   } else {
@@ -75,9 +92,10 @@ export function navigate(to: string, opts: NavigationOptions = {}) {
   if (!opts.overlay) window.scrollTo(0, 0);
 }
 
-/** Page headers move up the section tree, regardless of which shortcut led here. */
-export function goBack(parent: string) {
-  navigate(parent === '/library' && isDesktop() ? '/home' : parent, { replace: true });
+/** Steps back through in-app history (Spotify-style), falling back to a logical parent on direct deep links. */
+export function goBack(fallback: string) {
+  if (idx() > 0) window.history.back();
+  else navigate(fallback === '/library' && isDesktop() ? '/home' : fallback, { replace: true });
 }
 
 /** Collapsing the player restores the page underneath, including its filters and scroll. */

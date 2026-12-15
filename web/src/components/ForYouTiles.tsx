@@ -21,7 +21,7 @@ export function ForYouTiles({ className }: { className?: string }) {
   const newcomer = useNewcomer();
   const count = (n: number | undefined) => (n ? tracksWord(n) : newcomer ? 'появится позже' : n === undefined ? ' ' : tracksWord(n));
   return (
-    <div className={cx('no-scrollbar grid grid-flow-col auto-cols-[42%] gap-3 overflow-x-auto snap-x @[27rem]:auto-cols-[30%] @[44rem]:auto-cols-[22%] @[52rem]:grid-cols-6 @[52rem]:gap-4', className)}>
+    <div className={cx('no-scrollbar grid grid-flow-col auto-cols-[42%] gap-3 overflow-x-auto snap-x [@media(hover:hover)_and_(pointer:fine)]:snap-none @[27rem]:auto-cols-[30%] @[44rem]:auto-cols-[22%] @[52rem]:grid-cols-6 @[52rem]:gap-4', className)}>
       <Tile
         kind={!newcomer && (counts.mix ?? 0) > 0 ? 'mix' : undefined}
         to={newcomer ? tastePath('mix') : '/mix'}
@@ -84,7 +84,7 @@ function Tile({ kind, to, design, title, sub, fresh }: { kind?: string; to: stri
             busy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
           ))}
         >
-          <Icon name="play" size={16} filled className="translate-x-px" />
+          <Icon name="play" size={16} filled />
         </button>
       )}
     </div>

@@ -6,7 +6,9 @@ import { qk } from '../lib/queryKeys';
 import { Link, navigate, useRoute } from '../lib/router';
 import { Icon, type IconName } from './Icon';
 import type { Tab } from './TabBar';
-import { cx, IconButton } from './ui';
+import { cx, IconButton, PlayingBars } from './ui';
+import { useListen } from '../lib/listen';
+import { selectionListId } from '../lib/playbackModes';
 
 const NAV: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
   { id: 'home', to: '/home', label: 'Главная', icon: 'home' },
@@ -17,6 +19,9 @@ const NAV: Array<{ id: Tab; to: string; label: string; icon: IconName }> = [
 export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const route = useRoute();
   const activeDownloads = useActiveDownloads();
+  const activeListId = useListen((s) => (s.track ? s.listId : null));
+  const activePage = useListen((s) => (s.track ? s.page : ''));
+  const playingPhase = useListen((s) => s.phase === 'playing');
   const lists = useHubQuery({
     queryKey: qk.library.playlists(),
     queryFn: (s) => api.playlists(s),
@@ -79,6 +84,8 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
         {(sels.data ?? []).map((x) => {
           const to = `/selection/${x.id}`;
           const on = at(to);
+          const selId = selectionListId(String(x.id));
+          const current = (!!selId && activeListId === selId) || activePage === to;
           const from = x.scope === 'liked' ? 'Любимое' : x.scope === 'library' ? 'Вся библиотека' : (lists.data?.find((p) => `playlist:${p.id}` === x.scope)?.name ?? 'Плейлист');
           return (
             <Link key={x.id} to={to} aria-current={on ? 'page' : undefined} className={cx(item, 'py-1.5', on ? 'bg-fg/[0.08]' : 'hover:bg-fg/[0.06] active:bg-fg/[0.11]')}>
@@ -86,7 +93,10 @@ export function Sidebar({ active, last }: { active: Tab | null; last: Partial<Re
                 <Icon name="filter" size={17} />
               </span>
               <span className="min-w-0">
-                <span className={cx('block truncate', on ? 'font-semibold text-accent' : 'text-fg')}>{x.name}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {current && <PlayingBars on={playingPhase} />}
+                  <span className={cx('min-w-0 truncate font-medium', current ? 'text-accent' : 'text-fg')}>{x.name}</span>
+                </span>
                 <span className="block truncate text-xs text-dim">{from}</span>
               </span>
             </Link>

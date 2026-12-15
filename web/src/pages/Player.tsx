@@ -36,7 +36,7 @@ import { cycleRepeat, cycleShuffle, downloadRef, hasNext, hasPrev, next, prev, t
 import { listPolicy } from '../lib/playbackModes';
 import { isUpload, type ListenTrack, artistTo, creditedOf } from '../lib/listenTrack';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
-import { Link, albumPath, enc, closePlayer } from '../lib/router';
+import { Link, albumPath, backgroundRoute, enc, closePlayer } from '../lib/router';
 import type { ListenOut } from '../api/types';
 import { openShare } from '../lib/shareTrack';
 import { addRec, hideRec } from '../lib/smartShuffle';
@@ -330,7 +330,7 @@ export function PlayerPage() {
           ) : playing ? (
             <Icon name="pause" size={28} stroke={3} />
           ) : (
-            <Icon name="play" size={28} filled className="translate-x-0.5" />
+            <Icon name="play" size={28} filled />
           )}
         </button>
         <span className="relative inline-flex items-center justify-center">
@@ -461,7 +461,7 @@ function Credits({ track, info, phase, error, waiting, local }: {
       </span>
     </>
   ) : null;
-  const albumRow = 'group/album flex min-h-16 items-center gap-3 py-2';
+  const albumRow = 'group/album flex min-w-0 flex-1 items-center gap-3 py-2';
   // another file for the track: the library's, put in place of its own; else the first one for it
   const libraryId = info?.track_id ?? track.library_track_id;
   const target = isUpload(track) ? null
@@ -470,14 +470,34 @@ function Credits({ track, info, phase, error, waiting, local }: {
       : filePickerTarget({ ...track, library_track_id: libraryId });
   const findFile = target ? () => openFindFile(target) : undefined;
   const albumCover = track.cover_url ?? track.cover_small_url;
+  const albumRefId = track.release_id ? String(track.release_id) : track.album_ref ?? undefined;
+  const albumNdId = track.nd_album_id ?? undefined;
+  const albumLike = track.album && (albumRefId || albumNdId) ? (
+    <LikeButton
+      targetType="album"
+      refId={albumRefId}
+      ndId={albumNdId}
+      title={track.album}
+      data={{ title: track.album, artist: track.artist, cover_url: albumCover }}
+      className="-mr-1 shrink-0"
+    />
+  ) : null;
   return (
     <section aria-label="Исполнители, альбом и файл" className="mx-4 mt-5 rounded-2xl bg-surface px-4 py-1.5">
       <ul>
         {people.map((a, i) => <li key={`${a.ref ?? a.name}:${i}`}><Credit a={a} /></li>)}
       </ul>
-      {album && (albumTo
-        ? <Link to={albumTo} {...menuPressProps(albumMenu.openAt)} className={albumRow}>{album}</Link>
-        : <div {...menuPressProps(albumMenu.openAt)} className={albumRow}>{album}</div>)}
+      {album && (
+        <div
+          {...menuPressProps(albumMenu.openAt)}
+          className="-mx-2.5 flex min-h-16 select-none items-center gap-3 rounded-xl px-2.5 transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11] [-webkit-touch-callout:none]"
+        >
+          {albumTo
+            ? <Link to={albumTo} className={albumRow}>{album}</Link>
+            : <div className={albumRow}>{album}</div>}
+          {albumLike}
+        </div>
+      )}
       {albumMenu.shown && track.album && (
         track.album_ref || track.release_id ? (
           <AlbumMenu
@@ -557,8 +577,8 @@ function Credit({ a }: { a: { name: string; ref?: string | null; nd?: string | n
       <ArtistRow
         artist={{ name: a.name, to: artistTo(a.ref || a.id ? a : who ? { ...a, ref: who } : a) }}
         picture={<Cover src={photo.data?.url} size={48} round alt="" icon="user" />}
-        actions={followed && <LikeButton targetType="artist" refId={followed} title={a.name} data={{ name: a.name }} className="-mr-2" />}
-        className="!px-0"
+        actions={followed && <LikeButton targetType="artist" refId={followed} title={a.name} data={{ name: a.name }} className="-mr-1" />}
+        className="-mx-2.5 !px-2.5 rounded-xl"
       />
       {menu.shown && (
         <CreditedArtistMenu
@@ -582,10 +602,17 @@ function PlayingFrom({ context, page }: { context: string; page: string }) {
   const to = context === 'liked' ? '/liked' : page;
   if (!title)
     return <div className="min-w-0 flex-1 text-center text-xs uppercase tracking-wide text-muted">{contextLabel(context)}</div>;
+  const sameAsBackground = backgroundRoute()?.full === to;
   return (
     <div className="min-w-0 flex-1 text-center leading-tight">
       <div className="text-[11px] uppercase tracking-wide text-muted">{context === 'playlist' ? 'Играет из плейлиста' : 'Играет из'}</div>
-      <Link to={to} className="block truncate text-sm font-semibold hover:underline">{title}</Link>
+      <Link
+        to={to}
+        onClick={sameAsBackground ? (e) => { e.preventDefault(); closePlayer(to); } : undefined}
+        className="block truncate text-sm font-semibold hover:underline"
+      >
+        {title}
+      </Link>
     </div>
   );
 }

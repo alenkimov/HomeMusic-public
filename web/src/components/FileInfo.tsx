@@ -173,11 +173,11 @@ export function FileRow({ info: told, file, trackId, phase, error, waiting, loca
     </>
   );
   return (
-    <div className="flex min-h-16 items-center gap-2 py-2">
+    <div className={cx('-mx-2.5 flex min-h-16 select-none items-center gap-2 rounded-xl px-2.5 py-2 transition-colors duration-150', journal && 'hover:bg-fg/[0.06] active:bg-fg/[0.11]')}>
       {journal
         ? <Link to={journal} className={row} title="Файлы трека: откуда каждый, какой играет">{body}</Link>
         : <div className={row}>{body}</div>}
-      {onFind && <IconButton icon="search" label={info.kind === 'library' ? 'Найти другой файл' : 'Выбрать файл'} onClick={onFind} className="-mr-2 shrink-0" />}
+      {onFind && <IconButton icon="search" label={info.kind === 'library' ? 'Найти другой файл' : 'Выбрать файл'} onClick={onFind} className="-mr-1 shrink-0" />}
     </div>
   );
 }

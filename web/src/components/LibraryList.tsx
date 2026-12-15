@@ -15,7 +15,8 @@ import { useSession } from '../lib/session';
 import { Link, matchPath, navigate, useRoute } from '../lib/router';
 import { useMarkActions } from './LibraryMarks';
 import { Icon } from './Icon';
-import { Button, Cover, cx, IconButton, Sheet } from './ui';
+import { Button, Cover, cx, IconButton, PlayingBars, Sheet } from './ui';
+import { toggle, useListen } from '../lib/listen';
 import { menuAtButton } from './ContextMenu';
 import { attempt } from '../lib/ui';
 import { useHubQuery } from '../lib/query';
@@ -124,8 +125,29 @@ function LikedCount() {
 
 const likedRow: Row = { kind: 'playlist', path: '/liked', title: 'Любимое' };
 
+function rowListId(row: Row): string | null {
+  if (row.path === '/liked') return likedListId();
+  if (row.playlist) return playlistListId(row.playlist.id);
+  const ref = matchPath('/album/:ref', row.path)?.ref;
+  if (ref) return albumListId(ref);
+  const nd = matchPath('/lib/album/:id', row.path)?.id;
+  if (nd) return ndAlbumListId(nd);
+  return null;
+}
+
+function matchesPlayback(activeListId: string | null, activePage: string, listId: string | null | undefined, page: string) {
+  if (!activeListId && !activePage) return false;
+  if (listId && activeListId === listId) return true;
+  if (activePage === page) return true;
+  return (page.startsWith('/album/') || page.startsWith('/lib/album/')) && !!activePage && albumAddress(activePage) === albumAddress(page);
+}
+
 // Outside the sortable list so the fixed row never enters pin limits or drag offsets.
 function LikedPlaylist({ compact, active }: { compact?: boolean; active: boolean }) {
+  const activeListId = useListen((s) => (s.track ? s.listId : null));
+  const activePage = useListen((s) => (s.track ? s.page : ''));
+  const playingPhase = useListen((s) => s.phase === 'playing');
+  const current = matchesPlayback(activeListId, activePage, likedListId(), '/liked');
   return <div {...mediaMenuProps(likedRow)} className={cx('group relative flex select-none items-center rounded-lg text-sm transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]',
     compact ? 'h-[52px]' : 'h-[60px]', active && 'bg-fg/[0.08]')}>
     <Link draggable={false} to="/liked" aria-current={active ? 'page' : undefined}
@@ -134,7 +156,10 @@ function LikedPlaylist({ compact, active }: { compact?: boolean; active: boolean
         <Icon name="heart" size={compact ? 18 : 22} filled />
       </span>
       <span className="min-w-0 flex-1">
-        <span data-menu-title className={cx('block truncate font-medium', active && 'text-accent')}>Любимое</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          {current && <PlayingBars on={playingPhase} />}
+          <span data-menu-title className={cx('min-w-0 truncate font-medium', current && 'text-accent')}>Любимое</span>
+        </span>
         <RowDetails row={likedRow} />
       </span>
     </Link>
@@ -150,6 +175,9 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
   const { me } = useSession();
   const key = 'library:visits:' + me.id;
   const { path } = useRoute();
+  const activeListId = useListen((s) => (s.track ? s.listId : null));
+  const activePage = useListen((s) => (s.track ? s.page : ''));
+  const playingPhase = useListen((s) => s.phase === 'playing');
   const albums = useAlbumLinks();
   const places = useHubQuery({
     queryKey: qk.library.recent(), queryFn: (s) => api.recentPlaces(s), keep: 'home-recent',
@@ -208,6 +236,8 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
     {[...pins.map((p) => rows.get(p)!), ...rest].map((row, i) => {
       const p = row.playlist;
       const active = path === row.path;
+      const listId = rowListId(row);
+      const current = matchesPlayback(activeListId, activePage, listId, row.path);
       const offset = !drag || from < 0 ? 0 : i === from ? drag.dy :
         i > from && i <= drag.to ? -height : i < from && i >= drag.to ? height : 0;
       const movable = row.pinned && pins.length > 1;
@@ -216,7 +246,10 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
           <Cover src={row.cover || null} size={compact ? 36 : 44} icon={kind === 'album' ? 'disc' : 'playlist'} />
         </span>
         <span className="min-w-0 flex-1">
-          <span data-menu-title className={cx('block truncate font-medium', active && 'text-accent')}>{row.title}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            {current && <PlayingBars on={playingPhase} />}
+            <span data-menu-title className={cx('min-w-0 truncate font-medium', current && 'text-accent')}>{row.title}</span>
+          </span>
           <RowDetails row={row} />
         </span>
       </>;
@@ -238,14 +271,14 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
             move(i, i + (e.key === 'ArrowUp' ? -1 : 1));
           }}>{body}</Link>
           {p && !compact && <IconButton icon="more" size={20} label={'Меню ' + row.title} onClick={(e) => openPlaylistMenu(p, menuAtButton(e.currentTarget))} />}
-          {compact && p && p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={playlistListId(p.id)} page={row.path}
+          {compact && p && p.song_count > 0 && <PlayOver name={p.name} context="playlist" listId={listId} page={row.path}
             load={async () => {
               visit(key, row.path);
               return (await queryClient.ensureQueryData({ queryKey: qk.library.playlist(p.id), queryFn: ({ signal }) => api.playlist(p.id, signal), revalidateIfStale: true })).tracks;
             }} />}
           {compact && kind === 'album' && (() => {
             const load = albumPlayLoader(row.path, key);
-            return load ? <PlayOver name={row.title} context="album" page={row.path} load={load} /> : null;
+            return load ? <PlayOver name={row.title} context="album" listId={listId} page={row.path} load={load} /> : null;
           })()}
       </div>;
     })}
@@ -253,7 +286,7 @@ export function LibraryList({ kind, lists, compact, pinnedOnly }: {
   </div>;
 }
 
-/** ▶ over a list's picture while the pointer is on its row: plays the list from the top without opening it. */
+/** ▶/⏸ over a list's picture while the pointer is on its row: plays the list, or pauses/resumes if it is already playing. */
 export function PlayOver({
   name,
   context,
@@ -268,7 +301,16 @@ export function PlayOver({
   load: () => Promise<readonly TrackOut[] | { tracks: readonly TrackOut[]; context?: string; listId?: string | null }>;
 }) {
   const [busy, setBusy] = useState(false);
+  const current = useListen((s) => matchesPlayback(s.track ? s.listId : null, s.track ? s.page : '', listId, page));
+  const playing = useListen((s) =>
+    matchesPlayback(s.track ? s.listId : null, s.track ? s.page : '', listId, page) &&
+    (s.phase === 'playing' || s.phase === 'loading' || s.phase === 'resolving'),
+  );
   const play = async () => {
+    if (current) {
+      toggle();
+      return;
+    }
     if (busy) return;
     setBusy(true);
     const res = await attempt(load);
@@ -279,15 +321,16 @@ export function PlayOver({
     const id = 'tracks' in res && 'listId' in res ? res.listId : listId;
     if (tracks.length) playAll(tracks, { context: ctx, listId: id, page });
   };
+  const label = playing ? `Пауза: ${name}` : current ? `Продолжить: ${name}` : `Слушать: ${name}`;
   return (
     <button
       type="button"
       data-menu-cover onClick={() => void play()}
-      aria-label={`Слушать: ${name}`}
-      title={`Слушать: ${name}`}
-      className={cx('absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color,transform] duration-150 hover:bg-black/75 active:scale-[0.92] focus-visible:opacity-100', busy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')}
+      aria-label={label}
+      title={label}
+      className={cx('group/play absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md bg-black/60 text-white transition-[opacity,background-color] duration-150 hover:bg-black/75 focus-visible:opacity-100', busy ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')}
     >
-      <Icon name="play" size={20} filled className="translate-x-px" />
+      <Icon name={playing ? 'pause' : 'play'} size={20} filled className="transition-transform duration-150 group-active/play:scale-90" />
     </button>
   );
 }
