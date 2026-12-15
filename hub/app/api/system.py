@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import re
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import background_policy
@@ -24,6 +26,7 @@ from app.errors import EXTERNAL_ERRORS
 from app.housekeeping import smoke_test_providers
 from app.library.navidrome import admin_client
 from app.models.accounts import User
+from app.models.downloads import DownloadItem
 from app.schema import Schema
 from app.services import svc
 
@@ -200,3 +203,62 @@ async def put_background_policy(
 ) -> BackgroundPolicyOut:
     pol = await background_policy.save(s, mode=body.mode, start_hour=body.start_hour, end_hour=body.end_hour)
     return _bg_policy_out(pol)
+
+
+_ACTIVE_DL_STATUSES = ("queued", "searching", "downloading", "tagging", "importing")
+_REVIEW_DL_STATUSES = ("needs_review", "failed")
+
+
+def _is_direct_local_request(request: Request) -> bool:
+    """Allow only direct local host requests (e.g. Windows tray monitor -> 127.0.0.1:4381), never proxied/public ones."""
+    if any(h in request.headers for h in ("x-forwarded-for", "x-forwarded-proto", "x-forwarded-host")):
+        return False
+    host = (request.headers.get("host") or "").strip().lower()
+    hostname = host.split(":", 1)[0]
+    if hostname not in ("127.0.0.1", "localhost", "[::1]", "::1"):
+        return False
+    client_host = request.client.host if request.client else ""
+    try:
+        ip = ipaddress.ip_address(client_host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private
+
+
+class TraySummaryOut(Schema):
+    ok: bool = True
+    navidrome: bool
+    active_downloads: int
+    review_downloads: int
+    background_policy: BackgroundPolicyOut
+    web_build: str | None = None
+
+
+@router.get("/api/system/tray-summary", response_model=TraySummaryOut, include_in_schema=False)
+async def tray_summary(
+    request: Request,
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> TraySummaryOut:
+    if not _is_direct_local_request(request):
+        raise HTTPException(status_code=403, detail="Localhost only")
+    nav_task = asyncio.create_task(_navidrome_ok())
+    try:
+        pol = await background_policy.read(s)
+        counts_rows = await s.execute(
+            select(DownloadItem.status, func.count())
+            .where(DownloadItem.status.in_(_ACTIVE_DL_STATUSES + _REVIEW_DL_STATUSES))
+            .group_by(DownloadItem.status)
+        )
+        nav_ok = await nav_task
+    except BaseException:
+        nav_task.cancel()
+        raise
+    by_status = {status: int(cnt) for status, cnt in counts_rows.all()}
+    return TraySummaryOut(
+        ok=True,
+        navidrome=nav_ok,
+        active_downloads=sum(by_status.get(st, 0) for st in _ACTIVE_DL_STATUSES),
+        review_downloads=sum(by_status.get(st, 0) for st in _REVIEW_DL_STATUSES),
+        background_policy=_bg_policy_out(pol),
+        web_build=web_build(get_settings().static_dir),
+    )

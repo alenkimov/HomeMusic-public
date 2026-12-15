@@ -83,3 +83,18 @@ async def test_background_policy_db_roundtrip(hub_env) -> None:
     async with db.session_scope() as s:
         reloaded = await background_policy.read(s)
         assert reloaded == saved
+
+
+def test_tray_summary_local_request_guard() -> None:
+    from types import SimpleNamespace
+    from app.api.system import _is_direct_local_request
+
+    def req(host: str, client: str, headers: dict[str, str] | None = None):
+        hdrs = {"host": host, **(headers or {})}
+        return SimpleNamespace(headers=hdrs, client=SimpleNamespace(host=client))
+
+    assert _is_direct_local_request(req("127.0.0.1:4381", "127.0.0.1"))
+    assert _is_direct_local_request(req("localhost:4381", "172.18.0.1"))
+    assert not _is_direct_local_request(req("127.0.0.1:4381", "127.0.0.1", {"x-forwarded-for": "1.2.3.4"}))
+    assert not _is_direct_local_request(req("music.example.com", "172.18.0.1"))
+    assert not _is_direct_local_request(req("127.0.0.1:4381", "8.8.8.8"))
