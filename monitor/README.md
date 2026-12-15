@@ -2,6 +2,10 @@
 
 Лёгкий Windows-монитор для HomeMusic в трее (Tauri v2: Rust + WebView2).
 
+<p align="center">
+  <img src="preview.png" alt="HomeMusic Monitor" width="380" />
+</p>
+
 ## Возможности
 - Иконка в трее с цветом статуса (зелёный / жёлтый / красный / серый) и всплывающая панель в стиле HomeMusic.
 - **Zero-wake WSL2**: не будит выключенный WSL2; в фоне опрашивает статус раз в 12 с, при открытом окне — live раз в 2 с через один persistent helper.
