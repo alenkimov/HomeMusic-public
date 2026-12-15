@@ -42,6 +42,7 @@ class CatalogRelease(Base):
     album_id: Mapped[int | None] = mapped_column(ForeignKey("albums.id", ondelete="SET NULL"), index=True)
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("catalog_releases.id", ondelete="SET NULL", deferrable=True), index=True)
     edition_of_id: Mapped[int | None] = mapped_column(ForeignKey("catalog_releases.id", ondelete="SET NULL"), index=True)
+    is_clean_edition: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     album_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
@@ -133,3 +134,16 @@ class CatalogCache(Base):
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB)
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     ttl_s: Mapped[int] = mapped_column(Integer)
+
+
+class CatalogCleanIsrc(Base):
+    """ISRC known to belong to an official Clean/Censored edition of a recording."""
+
+    __tablename__ = "catalog_clean_isrcs"
+
+    isrc: Mapped[str] = mapped_column(String(16), primary_key=True)
+    explicit_isrc: Mapped[str | None] = mapped_column(String(16), index=True)
+    release_id: Mapped[int | None] = mapped_column(ForeignKey("catalog_releases.id", ondelete="SET NULL"), index=True)
+    clean_ref: Mapped[str | None] = mapped_column(String(128))
+    explicit_ref: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

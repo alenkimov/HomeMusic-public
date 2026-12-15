@@ -384,12 +384,14 @@ class TrackApart(Base):
 class TrackIsrc(Base):
     """Another recording code a track is known by, beside its own (`Track.isrc`, the one its file is tagged with): of
     a copy joined with it, of a catalog's record of it. A code is one recording's: one code under two tracks makes
-    them a double."""
+    them a double. Rows with `censored=True` record a known clean/edited master's ISRC so download matching can reject
+    it immediately without treating it as the same uncensored master."""
 
     __tablename__ = "track_isrcs"
 
     isrc: Mapped[str] = mapped_column(String(16), primary_key=True)
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    censored: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
 
 class TrackName(Base):

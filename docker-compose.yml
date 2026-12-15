@@ -45,6 +45,7 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    shm_size: 256m
     command:
       - postgres
       - -c

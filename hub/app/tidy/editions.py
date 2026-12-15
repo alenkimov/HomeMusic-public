@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import listen
-from app.catalog import corrections, release_consolidation, release_matches, release_records
+from app.catalog import clean_editions, corrections, release_consolidation, release_matches, release_records
 from app.catalog.models import CatalogAlbum
 from app.db import session_scope
 from app.events import bus
@@ -83,6 +83,9 @@ async def offer_for_artist(s: AsyncSession, artist_id: int, *, changes: ReleaseC
         records = await artist_records(s, artist_id)
     else:
         records = copies
+    if await clean_editions.fold_clean_editions(s, records):
+        records = await artist_records(s, artist_id)
+        consolidated = True
     if changes is not None and consolidated:
         affected = await affected_ids(s, changes)
     count = await _offer(s, artist_id, records, affected=affected, changes=changes)

@@ -6,8 +6,11 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app import db
+from app.catalog.clean_editions import known_censored_isrcs
 from app.config import get_settings
 from app.errors import EXTERNAL_ERRORS, explain
+from app.matching.normalize import clean_isrc
 from app.matching.select import (
     rank_candidates,
     uploaded_in_time,
@@ -22,6 +25,26 @@ MAX_TRIES_PER_PROVIDER = 3
 
 # a source of files as a service of `app.errors` (whose words say who failed)
 PROVIDER_SERVICES = {"ytdlp": "youtube", "yt_reupload": "youtube", "hitmos_fm": "hitmos_fm"}
+
+
+async def _annotate_known_censored(cands: list[Candidate]) -> list[Candidate]:
+    """Mark candidates whose ISRC is in `catalog_clean_isrcs` / `track_isrcs(censored=True)` as `explicit=False`."""
+    codes = {
+        code for c in cands
+        if c.explicit is not False and isinstance(raw := c.extra.get("isrc"), str) and (code := clean_isrc(raw))
+    }
+    if not codes or db._sessionmaker is None:
+        return cands
+    async with db.session_scope() as s:
+        censored = await known_censored_isrcs(s, codes)
+    if not censored:
+        return cands
+    return [
+        c.model_copy(update={"explicit": False})
+        if c.explicit is not False and isinstance(raw := c.extra.get("isrc"), str) and clean_isrc(raw) in censored
+        else c
+        for c in cands
+    ]
 
 
 async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
@@ -39,11 +62,13 @@ async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
     except (*EXTERNAL_ERRORS, ValueError, RuntimeError) as e:
         log.warning("provider %s search failed: %r", p.name, e, extra={"item_id": item_id})
         return [], str(explain(e, PROVIDER_SERVICES.get(p.name, p.name)))
-    ranked = rank_candidates(q, [c for c in raw if uploaded_in_time(c, cutoffs)], cfg)
+    eligible = await _annotate_known_censored([c for c in raw if uploaded_in_time(c, cutoffs)])
+    ranked = rank_candidates(q, eligible, cfg)
     if ranked and n_enrich:
         top = ranked[:n_enrich]
         enriched = await asyncio.gather(*(p.enrich(c) for c in top), return_exceptions=True)
         top = [e if isinstance(e, Candidate) else c for c, e in zip(top, enriched, strict=True)]
+        top = await _annotate_known_censored([c for c in top if uploaded_in_time(c, cutoffs)])
         # the track page may tell the upload date the search didn't
-        ranked = rank_candidates(q, [c for c in top if uploaded_in_time(c, cutoffs)] + ranked[n_enrich:], cfg)
+        ranked = rank_candidates(q, top + ranked[n_enrich:], cfg)
     return ranked, None

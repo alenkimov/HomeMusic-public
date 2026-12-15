@@ -72,9 +72,13 @@ async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: in
         combined.append(album)
     annotated = await annotate_albums(s, combined, user_id)
     cards = {
-        root.id: edition_out(out, root, [ref for row in (root, *members[root.id]) if row.id not in attached
-                                         for ref in refs.get(row.id, [])],
-                              1 + len(members[root.id]))
+        root.id: edition_out(
+            out,
+            root,
+            [ref for row in (root, *members[root.id]) if row.id not in attached and not row.is_clean_edition
+             for ref in refs.get(row.id, [])],
+            1 + sum(1 for row in members[root.id] if not row.is_clean_edition),
+        )
         for root, out in zip(roots, annotated, strict=True)
     }
     active = {album.release_id for album in albums if not album.catalog_unlisted}

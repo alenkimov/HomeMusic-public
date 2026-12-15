@@ -46,6 +46,14 @@ def combined_track(group: list[CatalogTrack]) -> CatalogTrack:
     credits = preferred_credits(group)
     spotify = next((t for t in group if t.source == "sp"), None)
     title, names = readable(head.title, [*head.alternate_titles, *(t.title for t in others)])
+    explicit: bool | None = (
+        True if any(t.explicit is True for t in group)
+        else False if any(t.explicit is False and t.source not in ("dz", "sp") for t in group)
+        else head.explicit
+    )
+    isrc = next((t.isrc for t in group if t.isrc and t.explicit is not False), None) or next(
+        (t.isrc for t in group if t.isrc), None
+    )
     return head.model_copy(update={
         "title": title,
         "alternate_titles": names,
@@ -54,6 +62,7 @@ def combined_track(group: list[CatalogTrack]) -> CatalogTrack:
         "artist_ref": credits.artist_ref,
         "artist_refs": credits.artist_refs,
         "credits_complete": credits.credits_complete,
-        "isrc": next((t.isrc for t in group if t.isrc), None),
+        "explicit": explicit,
+        "isrc": isrc,
         **({"spotify_id": spotify.id, "spotify_plays": spotify.spotify_plays} if spotify else {}),
     })

@@ -138,7 +138,9 @@ async def with_copy_codes(s: AsyncSession, albums: dict[int, CatalogAlbum]) -> d
 
 async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, include_attached: bool = True) -> CatalogAlbum:
     attached = await release_links.links(s, [row.id for row in rows[1:]])
-    included = [row for row in rows if include_attached or row.id not in attached]
+    included = [row for row in rows if not row.is_clean_edition and (include_attached or row.id not in attached)]
+    if not included:
+        included = [rows[0]]
     albums = await corrections.albums(s, [edition_snapshot(row) for row in included])
     head, *rest = [album for row, album in zip(included, albums, strict=True) if row.id not in attached]
     library = await library_album(s, rows[0].album_id) if rows[0].album_id is not None else None

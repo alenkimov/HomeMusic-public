@@ -165,7 +165,7 @@ def _track(row: Any, *, artist: CatalogArtist | None = None, album: CatalogAlbum
         cover_url=album.cover_url if album else _image(getattr(release, "cover_art", None)),
         cover_small_url=album.cover_small_url if album else _image(getattr(release, "cover_art", None), 240),
         duration_s=round(row.duration.total_milliseconds / 1000) if row.duration else None,
-        explicit=rating == "EXPLICIT" if rating in {"EXPLICIT", "NONE"} else None,
+        explicit=True if rating == "EXPLICIT" else None,
         track_no=getattr(row, "track_number", None), disc_no=getattr(row, "disc_number", None),
         spotify_plays=int(count) if count.isdecimal() else None,
     )

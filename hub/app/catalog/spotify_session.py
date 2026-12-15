@@ -236,7 +236,7 @@ def _track(ident: str, song: metadata.Track) -> dict[str, Any]:
         "duration_s": round(song.duration / 1000) or None,
         "track_no": song.number or None, "disc_no": song.disc_number or None,
         "isrc": next((item.id for item in song.external_id if item.type == "isrc"), None),
-        "explicit": song.explicit if song.HasField("explicit") else None,
+        "explicit": True if song.HasField("explicit") and song.explicit else None,
         "cover_url": f"https://i.scdn.co/image/{cover.file_id.hex()}" if cover else None,
         "cover_small_url": f"https://i.scdn.co/image/{thumb.file_id.hex()}" if thumb else None,
     }

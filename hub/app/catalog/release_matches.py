@@ -29,7 +29,7 @@ from app.identity.tracklists import TOLERANCE
 from app.library import album_names, artists, track_names
 from app.library.tracks import bind_refs, tracks_by_refs
 from app.matching import versions
-from app.matching.normalize import normalize_title
+from app.matching.normalize import explicit_marker, normalize_title
 from app.models.catalog import CatalogReleaseMatch, CatalogReleaseRef
 from app.models.library import Album
 
@@ -59,6 +59,20 @@ def same_kind(a: CatalogAlbum, b: CatalogAlbum) -> bool:
         return True
     return ((a.source == "ym" and a.record_type == "album" and b.record_type == "ep")
             or (b.source == "ym" and b.record_type == "album" and a.record_type == "ep"))
+
+
+def effective_explicit(source: str, explicit: bool | None, title: str = "") -> bool | None:
+    """Distinguish a confirmed Clean edition (`False`) from an untagged boolean (`None`).
+    Deezer (`explicit_lyrics`) and Spotify (`NONE`) emit `False` whenever a release/track has no explicit tag,
+    not only for censored/clean editions; Apple Music (`contentRating == 'clean'`) and explicit title markers
+    (`(Clean)`, `(Edited)`) identify actual clean editions."""
+    if explicit is True:
+        return True
+    if title and explicit_marker(title) is False:
+        return False
+    if explicit is False and source not in ("dz", "sp"):
+        return False
+    return None
 
 
 def track_count(a: CatalogAlbum) -> int | None:
@@ -101,7 +115,9 @@ def _veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None
     year_a, year_b = a.release_date.year if a.release_date else a.year, b.release_date.year if b.release_date else b.year
     if year_a and year_b and year_a != year_b and not dated:
         return no("year", "Вышли в разные годы")
-    if a.explicit is not None and b.explicit is not None and a.explicit != b.explicit:
+    exp_a = effective_explicit(a.source, a.explicit, a.title)
+    exp_b = effective_explicit(b.source, b.explicit, b.title)
+    if exp_a is not None and exp_b is not None and exp_a != exp_b:
         return no("explicit", "Один с цензурой, другой без")
     if (versions.edition_marks(a.title) != versions.edition_marks(b.title)
             or names.version(versions.release_title(a.title)) != names.version(versions.release_title(b.title))):
@@ -122,10 +138,18 @@ def _tracklist_veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | N
         return Verdict(False, "tracks", "Трек-листы расходятся")
     # both catalogs say the same of the whole release («explicit»): one marking a track of it so and the other not is
     # their own way of marking (Deezer and Yandex part on «Любовь и Ракеты, Ч.1»), not a clean cut of the release
-    noise = {"explicit"} if a.explicit is not None and a.explicit == b.explicit else set()
+    exp_a = effective_explicit(a.source, a.explicit, a.title)
+    exp_b = effective_explicit(b.source, b.explicit, b.title)
+    noise = {"explicit"} if exp_a is not None and exp_a == exp_b else set()
     for x, y in zip(left, right, strict=True):
         pair = recording_evidence(x, y, tolerance=TOLERANCE, people=people or artists.NOBODY_KNOWN)
-        if set(pair.conflicts) - noise or (pair.duration_delta is None and not pair.same_recording):
+        conflicts = set(pair.conflicts) - noise
+        if "explicit" in conflicts:
+            tx = effective_explicit(a.source, x.explicit, x.title)
+            ty = effective_explicit(b.source, y.explicit, y.title)
+            if tx is None or ty is None or tx == ty:
+                conflicts.discard("explicit")
+        if conflicts or (pair.duration_delta is None and not pair.same_recording):
             return Verdict(False, "tracks", f"Трек-листы расходятся: «{x.title}» и «{y.title}»")
     return None
 
@@ -300,9 +324,17 @@ def combined(group: list[CatalogAlbum]) -> CatalogAlbum:
     paired = track_groups(group)
     by_ref = {rows[0].ref: rows for rows in paired}
     title, others = readable(head.title, [*head.alternate_titles, *(a.title for a in rest)])
+    explicit: bool | None = (
+        True if any(a.explicit is True for a in group)
+        else False if any(effective_explicit(a.source, a.explicit, a.title) is False for a in group)
+        else head.explicit
+    )
+    upc = head.upc or next((a.upc for a in rest if a.upc), None)
     return head.model_copy(update={
         "title": title,
         "alternate_titles": others,
+        "explicit": explicit,
+        "upc": upc,
         "tracks": [combined_track(by_ref[t.ref]) for t in head.tracks] if head.tracks is not None and paired else head.tracks,
     })
 
@@ -426,7 +458,7 @@ def _album_key(a: CatalogAlbum, saved: dict[str, list[CatalogAlbum]], people: ar
         release_date=a.release_date,
         year=year,
         has_time=bool(a.year or a.release_date),
-        explicit=a.explicit,
+        explicit=effective_explicit(a.source, a.explicit, a.title),
         folded_title=artists.fold(a.title),
         edition=(versions.edition_marks(a.title), names.version(versions.release_title(a.title))),
         credited=frozenset(people.credited(a)),

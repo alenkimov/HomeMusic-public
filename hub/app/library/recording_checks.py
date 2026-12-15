@@ -64,8 +64,11 @@ def review_pair(
 
 async def recording_codes(s: AsyncSession, ids: set[int] | None = None) -> dict[int, set[str]]:
     codes: dict[int, set[str]] = defaultdict(set)
-    for ident, field in ((Track.id, Track.isrc), (TrackIsrc.track_id, TrackIsrc.isrc)):
-        query = select(ident, field).where(field.is_not(None))
+    for ident, field, extra in (
+        (Track.id, Track.isrc, ()),
+        (TrackIsrc.track_id, TrackIsrc.isrc, (TrackIsrc.censored.is_(False),)),
+    ):
+        query = select(ident, field).where(field.is_not(None), *extra)
         if ids is not None:
             query = query.where(ident.in_(ids))
         for track_id, raw in await s.execute(query):
@@ -79,7 +82,9 @@ async def code_peers(s: AsyncSession, track_id: int) -> set[int]:
     if not codes:
         return set()
     direct = set(await s.scalars(select(Track.id).where(Track.isrc.in_(codes))))
-    aliases = set(await s.scalars(select(TrackIsrc.track_id).where(TrackIsrc.isrc.in_(codes))))
+    aliases = set(await s.scalars(
+        select(TrackIsrc.track_id).where(TrackIsrc.isrc.in_(codes), TrackIsrc.censored.is_(False))
+    ))
     return (direct | aliases) - {track_id}
 
 

@@ -193,7 +193,7 @@ async def find(s: AsyncSession, *, deezer: str | None = None, isrc: str | None =
                        .where(here, TrackLink.service == "spotify", TrackLink.external_id == spotify))
     if isrc:
         code = isrc.upper().replace("-", "")
-        known = select(TrackIsrc.track_id).where(TrackIsrc.isrc == code)
+        known = select(TrackIsrc.track_id).where(TrackIsrc.isrc == code, TrackIsrc.censored.is_(False))
         queries.append(select(Track).where(here, (Track.isrc == code) | Track.id.in_(known)))
     if artist and title and not spotify:
         queries.append(select(Track).where(here, Track.fingerprint == fingerprint(artist, title)))
