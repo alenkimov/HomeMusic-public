@@ -120,6 +120,28 @@ def library_abs(rel: str | PurePosixPath) -> Path:
     return get_settings().library_dir / Path(*PurePosixPath(rel).parts)
 
 
+def canonical_relpath(rel: str | PurePosixPath, *, root: Path | None = None) -> str:
+    """Resolve each existing component of `rel` to its actual on-disk casing (prevents NTFS/Linux case drift)."""
+    cur = root if root is not None else get_settings().library_dir
+    resolved: list[str] = []
+    for part in PurePosixPath(rel).parts:
+        chosen = part
+        if cur.is_dir():
+            try:
+                entries = list(os.scandir(cur))
+            except OSError:
+                entries = []
+            names = {e.name for e in entries}
+            if part not in names:
+                folded = part.casefold()
+                hit = next((e.name for e in entries if e.name.casefold() == folded), None)
+                if hit is not None:
+                    chosen = hit
+        resolved.append(chosen)
+        cur = cur / chosen
+    return PurePosixPath(*resolved).as_posix()
+
+
 def move_file(src: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:

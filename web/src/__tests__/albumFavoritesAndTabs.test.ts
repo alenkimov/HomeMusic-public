@@ -68,10 +68,10 @@ import { isLiked, linkAlbumAlias, resetStars, setStarsAccount, toggleLike } from
 describe('album favorite alias linking and unliking', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    (globalThis as unknown as { window: unknown }).window = {
+    Reflect.set(globalThis, 'window', {
       setTimeout: globalThis.setTimeout,
       clearTimeout: globalThis.clearTimeout,
-    };
+    });
     resetStars();
   });
 

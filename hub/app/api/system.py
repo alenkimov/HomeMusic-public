@@ -13,7 +13,6 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import Field
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import background_policy
@@ -23,10 +22,9 @@ from app.auth import COOKIE, admin_user, current_user
 from app.config import get_settings
 from app.db import get_session
 from app.errors import EXTERNAL_ERRORS
-from app.housekeeping import smoke_test_providers
+from app.housekeeping import download_status_counts, smoke_test_providers
 from app.library.navidrome import admin_client
 from app.models.accounts import User
-from app.models.downloads import DownloadItem
 from app.schema import Schema
 from app.services import svc
 
@@ -244,16 +242,11 @@ async def tray_summary(
     nav_task = asyncio.create_task(_navidrome_ok())
     try:
         pol = await background_policy.read(s)
-        counts_rows = await s.execute(
-            select(DownloadItem.status, func.count())
-            .where(DownloadItem.status.in_(_ACTIVE_DL_STATUSES + _REVIEW_DL_STATUSES))
-            .group_by(DownloadItem.status)
-        )
+        by_status = await download_status_counts(s, _ACTIVE_DL_STATUSES + _REVIEW_DL_STATUSES)
         nav_ok = await nav_task
-    except BaseException:
-        nav_task.cancel()
-        raise
-    by_status = {status: int(cnt) for status, cnt in counts_rows.all()}
+    finally:
+        if not nav_task.done():
+            nav_task.cancel()
     return TraySummaryOut(
         ok=True,
         navidrome=nav_ok,

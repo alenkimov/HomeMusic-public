@@ -137,8 +137,9 @@ def album_search_folded(album_artist: str | None, title: str | None) -> str:
 
 
 def album_split_key(title: str | None, album_artist: str | None) -> str | None:
-    norm_title = normalize_title(title).text
-    main = main_artist(album_artist).casefold()
+    nt = normalize_title(title)
+    norm_title = nt.latin or nt.text
+    main = fold_text(main_artist(album_artist))
     if norm_title and main:
         return f"{norm_title}{_SPLIT_SEP}{main}"
     return None

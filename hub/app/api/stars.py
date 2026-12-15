@@ -157,7 +157,11 @@ async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession
             for target in targets:
                 if target.target_type != "track" or not target.ref:
                     continue
-                state = next((x for x in states.values() if x.target_type == "track" and x.ref == target.ref), None)
+                state = next(
+                    (x for x in states.values()
+                     if x.target_type == "track" and (x.ref == target.ref or f"ref:{target.ref}" in x.aliases)),
+                    None,
+                )
                 if state and not state.liked:
                     await clear_pending(s, user.id, target.ref)
                     if duplicate_unlike and state.nd_id:

@@ -242,7 +242,7 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
                 known.update(related)
         tracks = await _tracks([a.ref for _, a in fresh])
         added = len(fresh)
-        async with registry.write_lock, session_scope() as s:
+        async with session_scope() as s:
             for _, a in fresh:
                 related = groups.get(a.ref, [a])
                 record = release_matches.combined(related) if len(related) > 1 else a

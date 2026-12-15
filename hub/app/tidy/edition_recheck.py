@@ -72,7 +72,10 @@ def speed_version(title: str) -> tuple[str, str | None]:
 
 def edition_key(album: CatalogAlbum) -> tuple[str, str] | None:
     if album.record_type == "album":
-        return "album", normalize_title(versions.without_expanded(album.title)).text
+        nt = normalize_title(versions.without_expanded(album.title))
+        return "album", nt.latin or nt.text
     if album.record_type == "single" and len(tracks := whole_tracklist(album)) == 1:
-        return "single", speed_version(tracks[0].title)[0]
+        name = speed_version(tracks[0].title)[0]
+        nt = normalize_title(name)
+        return "single", nt.latin or name
     return None

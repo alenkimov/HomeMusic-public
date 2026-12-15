@@ -14,6 +14,7 @@ from datetime import timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth, mailer
@@ -22,6 +23,7 @@ from app.db import session_scope
 from app.library.navidrome import AuthError, NavidromeAdmin, NavidromeUserExists
 from app.models.accounts import ND_USERNAME_KEY, EmailCode, Invite, User, nd_username_key
 from app.models.base import utcnow
+from app.models.system import AppSetting
 
 log = logging.getLogger(__name__)
 
@@ -279,3 +281,16 @@ async def by_username(s: AsyncSession, name: str) -> User | None:
 async def first_admin(s: AsyncSession) -> User | None:
     """The admin who came first: whose hands what is done from outside (the diag endpoints) is done by."""
     return (await s.execute(select(User).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()
+
+
+async def lock_user(s: AsyncSession, user_id: int) -> None:
+    """Serialize per-user order/preference updates."""
+    await s.execute(select(User.id).where(User.id == user_id).with_for_update())
+
+
+async def set_appearance(s: AsyncSession, user_id: int, value: dict[str, str]) -> None:
+    stmt = pg_insert(AppSetting).values(key=f"appearance:{user_id}", value_json=value)
+    await s.execute(stmt.on_conflict_do_update(
+        index_elements=[AppSetting.key],
+        set_={"value_json": stmt.excluded.value_json},
+    ))

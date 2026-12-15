@@ -47,6 +47,33 @@ def edition_sources(refs: list[str]) -> list[str]:
                               if (source := ref.partition(":")[0]) in CATALOG_SERVICES))
 
 
+async def _lightweight_edition_card(
+    s: AsyncSession,
+    root: CatalogRelease,
+    children: list[CatalogRelease],
+    attached: dict[int, dict],
+) -> CatalogAlbum:
+    """Build a collapsed edition card header without running track-level `combined_edition()`."""
+    head = release_links.edition_snapshot(root)
+    rest = [
+        release_links.edition_snapshot(row)
+        for row in children
+        if not row.is_clean_edition and row.id not in attached and row.album_json is not None
+    ]
+    library = await registry.library_album(s, root.album_id, with_tracks=False) if root.album_id is not None else None
+    nb_tracks = max(
+        (a.nb_tracks or (len(a.tracks) if a.tracks else 0) for a in (head, *rest)),
+        default=head.nb_tracks or 0,
+    ) or head.nb_tracks
+    return head.model_copy(update={
+        "title": library.title if library else head.title,
+        "cover_url": (library.cover_url if library else None) or head.cover_url,
+        "alternate_titles": list(dict.fromkeys([*head.alternate_titles, *(a.title for a in rest)])),
+        "tracks": None,
+        "nb_tracks": nb_tracks,
+    })
+
+
 async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: int) -> list[AlbumOut]:
     ids = {album.release_id for album in albums if album.release_id is not None}
     if not ids:
@@ -65,10 +92,11 @@ async def collapse_editions(s: AsyncSession, albums: list[AlbumOut], user_id: in
     with_tracks = {album.release_id for album in albums if album.tracks is not None}
     combined = []
     for root in roots:
-        group = [root, *members[root.id]]
-        album = await registry.combined_edition(s, group)
-        if root.id not in with_tracks:
-            album.tracks = None
+        if root.id in with_tracks:
+            group = [root, *members[root.id]]
+            album = await registry.combined_edition(s, group)
+        else:
+            album = await _lightweight_edition_card(s, root, members[root.id], attached)
         combined.append(album)
     annotated = await annotate_albums(s, combined, user_id)
     cards = {
@@ -134,8 +162,15 @@ async def merge_release_editions(s: AsyncSession, user: User, target_id: int, so
                 await store(s, row.id, matches)
             except ValueError as error:
                 raise HTTPException(422, str(error)) from error
+        moved_ids = [row.id for row in children]
         for row in children:
             row.edition_of_id = target.id
+        if moved_ids:
+            await s.execute(
+                update(CatalogRelease)
+                .where(CatalogRelease.merged_into_id.in_(moved_ids))
+                .values(merged_into_id=target.id)
+            )
         await s.flush()
         return target.id, {"source": source.id, "target": target.id, "children": [row.id for row in children[1:]],
                            "source_album_id": source.album_id, "attached": True}

@@ -29,7 +29,7 @@ from app.jobs.queue import enqueue
 from app.library import artists
 from app.models.artists import Artist, ArtistRef
 from app.models.base import utcnow
-from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
+from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseMatch, CatalogReleaseRef
 from app.models.system import Job
 from app.tidy import edition_recheck
 
@@ -94,23 +94,69 @@ def _matching_snapshot(snapshot: dict) -> dict:
 
 async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict[str, set[str]],
                complete: set[str], *, summary: bool = False) -> None:
-    albums = {album.ref: album for album in albums}
+    by_ref: dict[str, CatalogAlbum] = {album.ref: album for album in albums}
     await registry.lock_editions(s)
-    await corrections.observe_dates(s, albums.values())
+    await corrections.observe_dates(s, by_ref.values())
     entries = {row.ref: row for row in await s.scalars(
-        select(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(albums))
+        select(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(by_ref))
     )}
     previous = {ref: row.album_json for ref, row in entries.items() if row.album_json is not None}
-    new = {ref: CatalogRelease(album_json=kept_snapshot(album, None))
-           for ref, album in albums.items() if ref not in entries}
-    s.add_all(new.values())
+    missing_refs = [ref for ref in by_ref if ref not in entries]
+    # Reuse existing CatalogRelease roots for refs that already belong to a confirmed CatalogReleaseMatch group.
+    matched_release_id: dict[str, int] = {}
+    if missing_refs:
+        group_by_ref = dict((await s.execute(
+            select(CatalogReleaseMatch.ref, CatalogReleaseMatch.group_ref)
+            .where(CatalogReleaseMatch.ref.in_(missing_refs))
+        )).all())
+        if group_by_ref:
+            peer_rows = (await s.execute(
+                select(CatalogReleaseMatch.group_ref, CatalogReleaseRef.release_id)
+                .join(CatalogReleaseRef, CatalogReleaseRef.ref == CatalogReleaseMatch.ref)
+                .join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
+                .where(
+                    CatalogReleaseMatch.group_ref.in_(set(group_by_ref.values())),
+                    CatalogRelease.merged_into_id.is_(None),
+                )
+                .order_by(CatalogRelease.id)
+            )).all()
+            release_by_group: dict[str, int] = {}
+            for gref, rid in peer_rows:
+                release_by_group.setdefault(gref, rid)
+            for ref, gref in group_by_ref.items():
+                if gref in release_by_group:
+                    matched_release_id[ref] = release_by_group[gref]
+        # Also collapse multiple missing refs from the same match group onto a single new CatalogRelease.
+        new_by_group: dict[str, CatalogRelease] = {}
+        new: dict[str, CatalogRelease] = {}
+        for ref in missing_refs:
+            if ref in matched_release_id:
+                continue
+            gref = group_by_ref.get(ref)
+            if gref and gref in new_by_group:
+                new[ref] = new_by_group[gref]
+            else:
+                rel = CatalogRelease(album_json=kept_snapshot(by_ref[ref], None))
+                new[ref] = rel
+                if gref:
+                    new_by_group[gref] = rel
+                s.add(rel)
+    else:
+        new = {}
     await s.flush()
-    for ref, album in albums.items():
+    for ref, album in by_ref.items():
         if entry := entries.get(ref):
             entry.album_json = kept_snapshot(album, entry.album_json)
+        elif ref in matched_release_id:
+            entry = entries[ref] = CatalogReleaseRef(
+                ref=ref, release_id=matched_release_id[ref], album_json=kept_snapshot(album, None),
+            )
+            s.add(entry)
         else:
             release = new[ref]
-            entry = entries[ref] = CatalogReleaseRef(ref=ref, release_id=release.id, album_json=release.album_json)
+            entry = entries[ref] = CatalogReleaseRef(
+                ref=ref, release_id=release.id, album_json=kept_snapshot(album, None),
+            )
             s.add(entry)
     # Keep the canonical fallback usable even when the first sighting only had a summary.
     by_id = {row.id: row for row in await s.scalars(select(CatalogRelease).where(
@@ -122,7 +168,7 @@ async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict
     for entry in entries.values():
         root = by_id[entry.release_id]
         if root.album_json is None or (root.id not in aliases and root.album_json.get("ref") == entry.ref):
-            root.album_json = kept_snapshot(albums[entry.ref], root.album_json)
+            root.album_json = kept_snapshot(by_ref[entry.ref], root.album_json)
     await s.flush()
 
     profiles = dict((await s.execute(select(ArtistRef.ref, ArtistRef.artist_id).where(ArtistRef.ref.in_(by_profile)))).all())
@@ -134,7 +180,7 @@ async def save(s: AsyncSession, albums: Iterable[CatalogAlbum], by_profile: dict
     memberships = []
     by_artist: dict[int, edition_recheck.ReleaseChanges] = {}
     for profile, artist_id in profiles.items():
-        refs = by_profile[profile] & albums.keys()
+        refs = by_profile[profile] & by_ref.keys()
         memberships.extend({"profile_ref": profile, "release_ref": ref, "seen_at": now, "listed": True} for ref in refs)
         for ref in refs:
             if ref in changed or (profile, ref) not in known_memberships:

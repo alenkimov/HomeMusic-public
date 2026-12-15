@@ -210,7 +210,9 @@ export function ContextMenu({ at, head, entries, onClose }: { at?: MenuAt | null
           const show = (it.children || it.submenu) && !it.disabled;
           if (!show && !sub) return;
           hoverTimer.current = window.setTimeout(() => {
-            if (row.isConnected) show ? openSub(it, row) : setSub(null);
+            if (!row.isConnected) return;
+            if (show) openSub(it, row);
+            else setSub(null);
           }, show ? 110 : 200);
         } : undefined}
       />

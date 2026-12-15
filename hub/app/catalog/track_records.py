@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from app.catalog.cache import cache_get, cache_put, cache_set
-from app.catalog.models import CatalogNotFound, CatalogTrack, split_ref
+from app.catalog.models import STREAMING_CATALOGS, CatalogNotFound, CatalogTrack, split_ref
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.library.tracks import by_ref
@@ -34,7 +34,7 @@ async def catalog_track(ref: str) -> CatalogTrack | None:
     """The catalog's record of a track (a source's match remembered, else read from the catalog it is of)."""
     if (hit := await remembered_track(ref)) is not None:
         return hit
-    if split_ref(ref)[0] not in ("dz", "ym", "sp"):
+    if split_ref(ref)[0] not in STREAMING_CATALOGS:
         return None
     try:
         t = await svc.track(ref)

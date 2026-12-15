@@ -239,14 +239,14 @@ export function AlbumPage({ refId }: { refId: string }) {
               album.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(menuImage(album.cover_url)!) },
             ]),
             { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void share() },
-            menuGroup('external', 'Открыть в сервисе', [
+            menuGroup('external', 'Открыть в сервисе',
               // every service that has the release: the catalog its record is of, and the other one where it is too
-              ...(album.links ?? []).filter((x, i, links) => links.findIndex((link) => link.service === x.service) === i).map((x) => ({
+              (album.links ?? []).filter((x, i, links) => links.findIndex((link) => link.service === x.service) === i).map((x) => ({
                 glyph: <BrandIcon service={x.service} size={18} />,
                 label: x.service === 'yandex' ? 'Открыть в Яндекс Музыке' : x.service === 'spotify' ? 'Открыть в Spotify' : 'Открыть в Deezer',
                 onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer'),
               })),
-            ]),
+            ),
             'sep',
             album.artist_ref?.startsWith('dz:') && { icon: 'ban', label: `Это другой ${album.artist}`, danger: true, onSelect: () => void namesake() },
           ]}

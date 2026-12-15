@@ -173,7 +173,7 @@ def _official_latin(said: list[tuple[str, str]], artist_name: str) -> bool:
         return True
     cyr_sources = {src for src, n in said if has_cyrillic(n)}
     lat_sources = {src for src, n in said if not has_cyrillic(n) and artists_.fold(n) == fold_target}
-    return not cyr_sources and len(lat_sources) >= 2 and "ym" in lat_sources
+    return not cyr_sources and len(lat_sources) >= 2
 
 
 async def _catalog_titles(s: AsyncSession, track_ids: Iterable[int], album_ids: set[int]) -> dict[int, list[str]]:

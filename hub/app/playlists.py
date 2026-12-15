@@ -68,7 +68,7 @@ async def counts(s: AsyncSession, playlist_ids: Iterable[int]) -> dict[int, tupl
     ids = list(playlist_ids)
     if not ids:
         return {}
-    filed = select(TrackFile.track_id).distinct().subquery()
+    filed = select(TrackFile.track_id).where(TrackFile.main.is_(True)).distinct().subquery()
     rows = (await s.execute(
         select(PlaylistItem.playlist_id, func.count(PlaylistItem.id), func.count(filed.c.track_id),
                func.coalesce(func.sum(Track.duration_s), 0))
@@ -198,10 +198,10 @@ async def liked_id(s: AsyncSession, user_id: int) -> int | None:
 
 
 async def song_ids(s: AsyncSession, playlist_id: int) -> set[str]:
-    """The Navidrome songs of the playlist's tracks."""
+    """The Navidrome songs of the playlist's tracks (main files only)."""
     return {song for song in (await s.execute(
         select(TrackFile.nd_song_id).join(PlaylistItem, PlaylistItem.track_id == TrackFile.track_id)
-        .where(PlaylistItem.playlist_id == playlist_id).distinct())).scalars() if song}
+        .where(PlaylistItem.playlist_id == playlist_id, TrackFile.main.is_(True)).distinct())).scalars() if song}
 
 
 async def trashed_song_ids(s: AsyncSession, candidate_ids: Iterable[str]) -> set[str]:

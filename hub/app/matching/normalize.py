@@ -112,10 +112,20 @@ _UNCENSORED = r"uncensored|(?:без|до)\s+цензур\w*|нецензур\w*
 _UNCENSORED_RE = re.compile(rf"(?<!\w)(?:{_UNCENSORED})(?!\w)", re.IGNORECASE)
 _EXPLICIT_RE = re.compile(rf"(?<!\w)(?:explicit|dirty|nsfw|{_UNCENSORED})(?!\w)|(?<![\w+])18\+", re.IGNORECASE)
 _CLEAN_RE = re.compile(
-    r"(?<!\w)(?:clean(?:\s+edit)?|censored|radio\s+(?:edit|version)|радио\s+верси\w*|без\s+мата|цензур\w*)(?!\w)",
+    r"(?<!\w)(?:clean(?:\s+edit)?|edited|censored|radio\s+(?:edit|version)|радио\s+верси\w*|без\s+мата|цензур\w*)(?!\w)",
+    re.IGNORECASE,
+)
+# Clean/censored edition marker without Radio Edit (a radio edit is a track cut, not a clean release edition).
+_CLEAN_EDITION_RE = re.compile(
+    r"(?<!\w)(?:clean(?:\s+(?:edit|version))?|edited|censored|без\s+мата|цензур\w*)(?!\w)",
     re.IGNORECASE,
 )
 _MARKER_FILLER_RE = re.compile(r"(?<!\w)(?:version|versión|версия|ver|edition|content|lyrics|mix)(?!\w)", re.IGNORECASE)
+_VERSION_NOISE_RE = re.compile(
+    r"(?<!\w)(?:remaster\w*|ремастер\w*|mono|stereo|original|album|deluxe|bonus\s+tracks?|anniversary|single|"
+    r"\d{1,2}/\d{1,2}/\d{2,4}|(?:19|20)\d{2})(?!\w)",
+    re.IGNORECASE,
+)
 
 
 _KIND_RES = [(kind, re.compile(rf"(?<!\w)(?:{pat})(?!\w)", re.IGNORECASE)) for kind, pat in KINDS]
@@ -145,17 +155,20 @@ def version_kind(version: str | None) -> str | None:
     return None
 
 
-def same_version(left: str | None, right: str | None) -> bool:
-    """Identified versions must agree, including the name of the remix or edit."""
-    kind = version_kind(left)
-    if kind != version_kind(right):
-        return False
+@lru_cache(maxsize=16384)
+def version_signature(version: str | None) -> tuple[str | None, str]:
+    """Canonical `(kind, modifier)` for a version tag: kind + script-folded modifier without dates/remaster noise."""
+    kind = version_kind(version)
     if kind is None:
-        return True
+        return None, ""
     marker = next(rx for name, rx in _KIND_RES if name == kind)
-    return _clean(_MARKER_FILLER_RE.sub(" ", marker.sub(" ", left or ""))) == _clean(
-        _MARKER_FILLER_RE.sub(" ", marker.sub(" ", right or "")),
-    )
+    rest = _VERSION_NOISE_RE.sub(" ", _MARKER_FILLER_RE.sub(" ", marker.sub(" ", version or "")))
+    return kind, to_latin(_clean(rest))
+
+
+def same_version(left: str | None, right: str | None) -> bool:
+    """Identified versions must agree, including the canonical name of the remix or edit."""
+    return version_signature(left) == version_signature(right)
 
 
 def _is_pure_marker(c: str) -> bool:
@@ -383,6 +396,35 @@ def explicit_marker(s: str | None) -> bool | None:
     if _EXPLICIT_RE.search(hay) or re.search(r"(?<![\w+])18\+$", s) or (_is_pure_marker(s) and _EXPLICIT_RE.search(s)):
         return True
     if _CLEAN_RE.search(hay):
+        return False
+    return None
+
+
+def clean_edition_marker(s: str | None) -> bool | None:
+    """Like `explicit_marker`, but ignores Radio Edit/Version (which are track cuts, not clean editions)."""
+    s = _prep(s)
+    if not s:
+        return None
+    hay = " | ".join([inner for _, _, inner in _top_groups(s)] + _DASH_SPLIT_RE.split(s)[1:])
+    if _EXPLICIT_RE.search(hay) or re.search(r"(?<![\w+])18\+$", s) or (_is_pure_marker(s) and _EXPLICIT_RE.search(s)):
+        return True
+    if _CLEAN_EDITION_RE.search(hay):
+        return False
+    return None
+
+
+def effective_explicit(source: str, explicit: bool | None, title: str = "") -> bool | None:
+    """Canonical explicit-status interpreter across catalogs.
+
+    Deezer (`explicit_lyrics`) and Spotify (`NONE`) emit `False` whenever a release/track has no
+    explicit tag, not only for censored/clean editions; Apple Music (`contentRating == 'clean'`),
+    Yandex explicit `False`, and explicit Clean/Edited title markers identify actual clean editions.
+    """
+    if explicit is True:
+        return True
+    if title and clean_edition_marker(title) is False:
+        return False
+    if explicit is False and source in ("am", "ym"):
         return False
     return None
 

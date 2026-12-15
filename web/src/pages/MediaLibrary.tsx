@@ -11,7 +11,7 @@ import { request } from '../api/http';
 import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArtistBanner, ArtistPage } from './Artist';
 import { api } from '../api/client';
-import type { LikedArtistOut, NdAlbumOut, NdArtistOut, NdLikedOut, NdSongOut, PlaylistPageOut, TrackOut } from '../api/types';
+import type { LikedArtistOut, NdArtistOut, NdLikedOut, NdSongOut, PlaylistPageOut, TrackOut } from '../api/types';
 import { LibraryAlbumMenu } from '../components/AlbumEdit';
 import { TrackRow, TrackTableHeader, type ListSort } from '../components/catalog';
 import { TrackTable } from '../components/TrackTable';
@@ -21,7 +21,9 @@ import { useListSearch, type Found } from '../components/ListSearch';
 import { CoverView, ownCover } from '../components/PlaylistMenu';
 import { ContextMenu, menuPressProps, menuAtButton, useContextMenu, type MenuAt } from '../components/ContextMenu';
 import { NdAlbumMenu, NdArtistMenu } from '../components/EntityMenus';
-import { AlbumCard, AlbumHero } from '../components/Album';
+import { AlbumHero } from '../components/Album';
+import { NdAlbumCard, NdAlbumsPage } from './NdAlbumsPage';
+export { NdAlbumsPage };
 import { ArtistRow, artistLine } from '../components/Artist';
 import { LIKED_MARK, PlaylistHero, playlistLook } from '../components/Playlist';
 import { useSession } from '../lib/session';
@@ -29,7 +31,7 @@ import { listChanged, patch, useCardUpdates } from '../lib/cards';
 import { SaveSelection, TagFilterChips } from '../components/Tags';
 import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
-import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, cx, iconButtonClass, SectionTitle } from '../components/ui';
+import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, iconButtonClass, SectionTitle } from '../components/ui';
 import { fmtLength, tracksWord, parseTime } from '../lib/format';
 import { playCount, usePlayCounts } from '../lib/stats';
 import { openAlbumArtwork } from '../lib/coverPicker';
@@ -39,7 +41,7 @@ import { useListSort } from '../lib/listSort';
 import { useRememberScrollX, useCoalesced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
-import { Link, enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
+import { enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
 import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
 import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
@@ -54,17 +56,6 @@ import { VirtualRows } from '../components/VirtualRows';
 /** The Navidrome library as a player shows it. Songs are `NdSongOut` (owned catalog-like tracks), so `TrackRow` plays them. */
 
 // --- pieces ------------------------------------------------------------------------------------------------
-
-function NdAlbumCard({ album, showArtist = true }: { album: NdAlbumOut; showArtist?: boolean }) {
-  return (
-    <AlbumCard
-      album={{ title: album.title, to: `/lib/album/${enc(album.id)}`, cover: album.cover_url, artist: album.artist, year: album.year }}
-      showArtist={showArtist}
-      menu={(at, onClose) => <NdAlbumMenu album={album} at={at} onClose={onClose} />}
-    />
-  );
-}
-
 
 export { Hero, PlayPair } from '../components/PageHero';
 
@@ -523,7 +514,7 @@ export function PlaylistPage({ id }: { id: string }) {
         <>
           {saving && <SaveSelection scope={`playlist:${id}`} filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
           {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={shown ? shown.length : all.length} />}
-          <SongList tracks={all} found={shown} sort={sort} onSort={setSort} extra={(t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => void remove(t) }]} />
+          <SongList tracks={all} found={shown} sort={sort} onSort={setSort} extra={(t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => remove(t) }]} />
         </>
       ) : (
         <Empty icon="playlist" title="Плейлист пуст" text="Добавляйте треки через ⋯ → «Добавить в плейлист»." />
@@ -789,50 +780,6 @@ export function NdAlbumPage({ id }: { id: string }) {
           ))}
         </ul>
       </TrackTable>
-    </div>
-  );
-}
-
-/** «Все альбомы» of the library, by name, a page at a time. */
-export function NdAlbumsPage() {
-  const [pages, setPages] = useState<NdAlbumOut[][]>([]);
-  const first = useHubQuery({
-    queryKey: qk.library.ndAlbums(),
-    queryFn: (s) => api.ndAlbums('alphabeticalByName', 0, 60, s),
-  });
-  const [busy, setBusy] = useState(false);
-  const all = [...(first.data ?? []), ...pages.flat()];
-  const done = (first.data?.length ?? 0) < 60 || (pages.length > 0 && pages[pages.length - 1].length < 60);
-  const more = async () => {
-    setBusy(true);
-    const next = await attempt(() => api.ndAlbums('alphabeticalByName', all.length, 60));
-    setBusy(false);
-    if (next) setPages((p) => [...p, next]);
-  };
-  return (
-    <div>
-      <PageHeader title="Все альбомы" back="/more" />
-      <Link to="/liked/albums" className="mx-4 mb-3 inline-flex min-h-11 items-center gap-2 text-sm hover:underline"><Icon name="heart" filled size={17} className="text-accent" />Любимые альбомы</Link>
-      {first.loading ? (
-        <SkeletonRows />
-      ) : first.error ? (
-        <ErrorState text={first.error} onRetry={() => first.reload()} />
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-4 px-4 pb-4 sm:grid-cols-3">
-            {all.map((a) => (
-              <NdAlbumCard key={a.id} album={a} />
-            ))}
-          </div>
-          {!done && (
-            <div className={cx('px-4 pb-6')}>
-              <Button block onClick={more} busy={busy}>
-                Показать ещё
-              </Button>
-            </div>
-          )}
-        </>
-      )}
     </div>
   );
 }

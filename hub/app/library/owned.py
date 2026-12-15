@@ -30,9 +30,10 @@ from app.matching.normalize import (
     fingerprint,
     normalize_title,
 )
-from app.models.catalog import CatalogRelease, CatalogReleaseRef
+from app.models.artists import AlbumArtist
+from app.models.catalog import CatalogRelease
 from app.models.downloads import DownloadItem
-from app.models.library import Album, Track, TrackFile, TrackLink
+from app.models.library import Album, AlbumName, Track, TrackCatalogRef, TrackFile, TrackIsrc, TrackLink
 from app.providers.base import TrackQuery
 
 ACTIVE_STATUSES = ("queued", "searching", "downloading", "tagging", "importing")
@@ -216,19 +217,26 @@ async def annotate_tracks(
     internal = {t.ref: ident for t in tracks if t.ref.startswith("lib:")
                 and (ident := numeric_id(t.ref[4:])) is not None}
     variants = await _track_variants(s, tracks)
-    isrcs = {t.isrc.upper() for t in tracks if t.isrc}
+    isrcs = {c for t in tracks if t.isrc and (c := clean_isrc(t.isrc))}
     refs = {t.ref for t in tracks if t.source in ("dz", "sp", "am", "ym")}
     refs.update(ref for peers in variants.values() for ref in peers)
     fps = {fingerprint(t.artist, t.title) for t in tracks}
     spotify_ids = {t.spotify_id for t in tracks if t.spotify_id}
     linked = dict((await s.execute(select(TrackLink.external_id, TrackLink.track_id)
         .where(TrackLink.service == "spotify", TrackLink.external_id.in_(spotify_ids)))).all()) if spotify_ids else {}
+    isrc_alias_ids: dict[str, list[int]] = {}
+    if isrcs:
+        for code, tid in (await s.execute(
+            select(TrackIsrc.isrc, TrackIsrc.track_id).where(TrackIsrc.isrc.in_(isrcs), TrackIsrc.censored.is_(False))
+        )).all():
+            isrc_alias_ids.setdefault(code, []).append(tid)
     by_ref = await tracks_by_refs(s, refs)
+    alias_tids = {tid for tids in isrc_alias_ids.values() for tid in tids}
     rows = (
         await s.execute(
             select(Track).where(
                 or_(Track.isrc.in_(isrcs), Track.fingerprint.in_(fps),
-                    Track.id.in_({*linked.values(), *internal.values(), *(t.id for t in by_ref.values())}))
+                    Track.id.in_({*linked.values(), *internal.values(), *alias_tids, *(t.id for t in by_ref.values())}))
             ).order_by(Track.id.desc())
         )
     ).scalars().all()
@@ -241,6 +249,10 @@ async def annotate_tracks(
         by_fp.setdefault(r.fingerprint, []).append(r)
         if r.isrc:
             by_isrc.setdefault(r.isrc, []).append(r)
+    for code, tids in isrc_alias_ids.items():
+        for tid in tids:
+            if (row := by_id.get(tid)) is not None and row not in by_isrc.get(code, ()):
+                by_isrc.setdefault(code, []).append(row)
 
     active = (
         await s.execute(
@@ -313,9 +325,9 @@ async def annotate_tracks(
 
 def _album_key(people: Any, artist: str, title: str, ref: str | None = None) -> tuple[str, str, str | None]:
     """An album as it is looked for in the library: whose (the artist here, under any name of theirs — `Reader.who`),
-    its name and its version."""
+    its script-folded name and its version."""
     name = normalize_title(title)
-    return people.who(artist, ref), name.text, name.version
+    return people.who(artist, ref), (name.latin or name.text), name.version
 
 
 async def annotate_albums(
@@ -324,57 +336,131 @@ async def annotate_albums(
     albums = list(albums)
     if not albums:
         return []
-    dz_ids = {a.id for a in albums if a.source == "dz"}
-    counts_dz = dict(
-        (
-            await s.execute(
-                select(Album.deezer_album_id, func.count(Track.id))
-                .join(Track, Track.album_id == Album.id)
-                .where(Album.deezer_album_id.in_(dz_ids))
-                .group_by(Album.deezer_album_id)
-            )
-        ).all()
+    confirmed = await release_matches.groups_for(s, (a.ref for a in albums))
+    peers = {a.ref: a for group in confirmed.values() for a in group}
+    fixed_peers = {a.ref: a for a in await corrections.albums(s, peers.values())}
+    albums = await corrections.albums(s, albums)
+
+    album_refs = {a.ref for a in albums} | set(confirmed) | set(peers)
+    dz_ids = {a.id for a in (*albums, *peers.values()) if a.source == "dz"}
+    lib_ids = {ident for a in albums if a.ref.startswith("lib:") and (ident := numeric_id(a.ref[4:])) is not None}
+    catalog_uids = {uid for ref in album_refs if (uid := album_names.catalog_uid(ref))}
+    title_keys = {k for a in albums if (k := artists.key(a.title))}
+
+    spelt = await artists.reader(
+        s,
+        [n for a in albums for n in (a.artist, *(a.artists or []))],
+        [r for a in albums for r in (a.artist_ref, *(a.artist_refs or []))],
     )
-    # albums without a Deezer id (hitmoz catalog, own uploads): match by normalized artist + title
-    lib_albums = (await s.execute(select(Album, func.count(Track.id))
-        .outerjoin(Track, Track.album_id == Album.id).group_by(Album.id).order_by(Album.id))).all()
-    counts_key: dict[tuple[str, str, str | None], int] = {}
+    hub_artist_ids: set[int] = set()
+    for a in albums:
+        if hit := spelt.artist(a.artist, a.artist_ref):
+            hub_artist_ids.add(hit[0])
+        for i, nm in enumerate(a.artists or ()):
+            aref = a.artist_refs[i] if i < len(a.artist_refs or ()) else None
+            if hit := spelt.artist(nm, aref):
+                hub_artist_ids.add(hit[0])
+
+    # Resolve release roots (following merged_into_id and edition_of_id) and direct album links in targeted queries.
+    release_by_ref, _ = await registry.addresses(s, album_refs)
+    root_release_ids = set(release_by_ref.values())
+    local_by_release: dict[int, int] = {}
+    if root_release_ids:
+        for rid, aid in (await s.execute(
+            select(CatalogRelease.id, CatalogRelease.album_id)
+            .where(CatalogRelease.id.in_(root_release_ids), CatalogRelease.album_id.is_not(None))
+        )).all():
+            if aid is not None:
+                local_by_release[rid] = aid
+
+    local_by_ref: dict[str, int] = {}
+    if album_refs:
+        saved_ref = Track.catalog["album_ref"].as_string()
+        local_by_ref.update((await s.execute(select(saved_ref, Track.album_id).where(
+            saved_ref.in_(album_refs), Track.album_id.is_not(None),
+        ).distinct().order_by(Track.album_id.desc()))).all())
+        for ref, rid in release_by_ref.items():
+            if (aid := local_by_release.get(rid)) is not None:
+                local_by_ref[ref] = aid
+
+    known_refs = {t.ref for group in confirmed.values() for a in group for t in a.tracks or []}
+    known_isrcs = {c for group in confirmed.values() for a in group for t in a.tracks or [] if t.isrc and (c := clean_isrc(t.isrc))}
+    local_refs: dict[str, int] = {}
+    if known_refs:
+        local_refs.update((await s.execute(select(Track.ref, Track.album_id).where(
+            Track.ref.in_(known_refs), Track.album_id.is_not(None),
+        ).order_by(Track.id.desc()))).all())
+        local_refs.update((await s.execute(
+            select(TrackCatalogRef.ref, Track.album_id).join(Track, Track.id == TrackCatalogRef.track_id)
+            .where(TrackCatalogRef.ref.in_(known_refs), Track.album_id.is_not(None))
+            .order_by(Track.id.desc())
+        )).all())
+    local_isrcs: dict[str, int] = {}
+    if known_isrcs:
+        local_isrcs.update((await s.execute(select(Track.isrc, Track.album_id).where(
+            Track.isrc.in_(known_isrcs), Track.album_id.is_not(None),
+        ).order_by(Track.id.desc()))).all())
+        local_isrcs.update((await s.execute(
+            select(TrackIsrc.isrc, Track.album_id).join(Track, Track.id == TrackIsrc.track_id)
+            .where(TrackIsrc.isrc.in_(known_isrcs), TrackIsrc.censored.is_(False), Track.album_id.is_not(None))
+            .order_by(Track.id.desc())
+        )).all())
+
+    candidate_album_ids: set[int] = (
+        set(lib_ids) | set(local_by_ref.values()) | set(local_refs.values()) | set(local_isrcs.values())
+    )
+    if dz_ids:
+        candidate_album_ids.update(await s.scalars(select(Album.id).where(Album.deezer_album_id.in_(dz_ids))))
+    if catalog_uids:
+        candidate_album_ids.update(await s.scalars(select(Album.id).where(Album.uid.in_(catalog_uids))))
+    if hub_artist_ids:
+        candidate_album_ids.update(await s.scalars(select(AlbumArtist.album_id).where(AlbumArtist.artist_id.in_(hub_artist_ids))))
+    if title_keys:
+        candidate_album_ids.update(await s.scalars(select(AlbumName.album_id).where(
+            AlbumName.key.in_(title_keys), AlbumName.source.in_(("catalog", "renamed")),
+        )))
+    # Also include local albums matching exact title when artist isn't linked via AlbumArtist yet.
+    raw_titles = {a.title for a in albums if a.title}
+    if raw_titles and len(raw_titles) <= 200:
+        candidate_album_ids.update(await s.scalars(select(Album.id).where(Album.title.in_(raw_titles))))
+
+    lib_albums: list[tuple[Album, int]] = []
+    if candidate_album_ids:
+        id_list = sorted(candidate_album_ids)
+        for start in range(0, len(id_list), 500):
+            chunk = id_list[start : start + 500]
+            lib_albums.extend((await s.execute(
+                select(Album, func.count(Track.id))
+                .outerjoin(Track, Track.album_id == Album.id)
+                .where(Album.id.in_(chunk))
+                .group_by(Album.id)
+                .order_by(Album.id)
+            )).all())
+
+    if lib_albums:
+        extra_artists = [local.album_artist for local, _ in lib_albums if local.album_artist]
+        if extra_artists:
+            spelt = await artists.reader(
+                s,
+                [*(n for a in albums for n in (a.artist, *(a.artists or []))), *extra_artists],
+                [r for a in albums for r in (a.artist_ref, *(a.artist_refs or []))],
+            )
+
     by_deezer: dict[str, Album] = {}
     by_name: dict[tuple[str, str, str | None], Album] = {}
     unnamed: dict[tuple[str, str, str | None], Album] = {}
     by_id = {local.id: (local, n) for local, n in lib_albums}
     by_uid = {local.uid: local for local, _ in lib_albums}
-
-    spelt = await artists.reader(s, [*(n for a in albums for n in (a.artist, *(a.artists or []))),
-                                     *(local.album_artist for local, _ in lib_albums)],
-                                 [r for a in albums for r in (a.artist_ref, *(a.artist_refs or []))])
-    for local, n in lib_albums:
+    for local, _n in lib_albums:
         k = _album_key(spelt, local.album_artist, local.title)
-        counts_key[k] = max(counts_key.get(k, 0), n)
         by_name.setdefault(k, local)
         if local.deezer_album_id:
             by_deezer.setdefault(local.deezer_album_id, local)
         else:
             unnamed.setdefault(k, local)
 
-    confirmed = await release_matches.groups_for(s, (a.ref for a in albums))
-    peers = {a.ref: a for group in confirmed.values() for a in group}
-    fixed_peers = {a.ref: a for a in await corrections.albums(s, peers.values())}
-    albums = await corrections.albums(s, albums)
-    album_refs = {a.ref for a in albums} | set(confirmed)
-    release_by_ref, release_by_album = await registry.addresses(s, album_refs, by_id)
-    saved_ref = Track.catalog["album_ref"].as_string()
-    local_by_ref = dict((await s.execute(select(saved_ref, Track.album_id).where(
-        saved_ref.in_(album_refs), Track.album_id.is_not(None),
-    ).distinct().order_by(Track.album_id.desc()))).all())
-    local_by_ref.update((await s.execute(select(CatalogReleaseRef.ref, CatalogRelease.album_id).join(CatalogRelease).where(
-        CatalogReleaseRef.ref.in_(album_refs), CatalogRelease.album_id.is_not(None),
-    ))).all())
-    known_refs = {t.ref for group in confirmed.values() for a in group for t in a.tracks or []}
-    local_refs = dict((await s.execute(select(Track.ref, Track.album_id).where(
-        Track.ref.in_(known_refs), Track.album_id.is_not(None),
-    ).order_by(Track.id.desc()))).all()) if known_refs else {}
-    names = await album_names.listed(s)
+    _, release_by_album = await registry.addresses(s, (), by_id)
+    names = await album_names.listed(s, list(by_id)) if by_id else {}
     by_former: dict[str, list[Album]] = {}
     for local, _ in lib_albums:
         for name in names.get(local.id, []):
@@ -401,8 +487,10 @@ async def annotate_albums(
                                if (uid := album_names.catalog_uid(item.ref)) in by_uid), None)
         local = local or next((by_id[aid][0] for item in group if (aid := local_by_ref.get(item.ref)) in by_id), None)
         if local is None and a.ref in confirmed:
-            confirmed_ids = {local_refs[t.ref] for item in confirmed[a.ref] for t in item.tracks or []
-                             if local_refs.get(t.ref) in by_id}
+            confirmed_ids = {
+                aid for item in confirmed[a.ref] for t in item.tracks or []
+                if (aid := (local_refs.get(t.ref) or (local_isrcs.get(clean_isrc(t.isrc) or "") if t.isrc else None))) in by_id
+            }
             if confirmed_ids:
                 local = by_id[min(confirmed_ids)][0]
         if local is None:
@@ -432,9 +520,8 @@ async def annotate_albums(
             ])
             if cover := album_cover_url(local):
                 o.cover_url, o.cover_small_url = cover, f"{cover}&size=300"
-        n = by_id[local.id][1] if local else (counts_dz.get(a.id, 0) if a.source == "dz" else 0)
-        if not n:
-            n = counts_key.get(k, 0)
+        # No phantom counts_key fallback when `local is None`: a card without a bound library album has 0 owned tracks.
+        n = by_id[local.id][1] if local else 0
         o.owned_count = n
         total = a.nb_tracks or (len(a.tracks) if a.tracks else None)
         if n and total and n >= total:

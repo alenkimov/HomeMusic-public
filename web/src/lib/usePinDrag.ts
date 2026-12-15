@@ -12,6 +12,7 @@ type Gesture = {
 // only artwork opts out of vertical scrolling. Holding still opens the usual menu.
 export function usePinDrag(pins: string[], height: number, move: (from: number, to: number) => void) {
   const [drag, setDrag] = useState<Drag>();
+  const [dragSig, setDragSig] = useState(() => JSON.stringify(pins));
   const gesture = useRef<Gesture | null>(null);
   const dragged = useRef(false);
   const end = () => {
@@ -20,11 +21,14 @@ export function usePinDrag(pins: string[], height: number, move: (from: number, 
     setDrag(undefined);
   };
   const signature = JSON.stringify(pins);
+  if (signature !== dragSig) {
+    setDragSig(signature);
+    if (drag !== undefined) setDrag(undefined);
+  }
   useEffect(() => {
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape' && gesture.current) end(); };
     window.addEventListener('keydown', escape);
     window.addEventListener('blur', end);
-    setDrag(undefined);
     return () => {
       if (gesture.current) cancelAnimationFrame(gesture.current.frame);
       gesture.current = null;

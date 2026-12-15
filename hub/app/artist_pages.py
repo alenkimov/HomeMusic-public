@@ -146,7 +146,7 @@ async def refresh(ref: str) -> set[str]:
     timer = SourceTimer()
     async with session_scope() as s:
         page = await assemble_artist(s, ref, tie=True, timer=timer)
-    await write(page.who_id, page.model_dump(mode="json"), complete=True)
+    await write(page.who_id, page.model_dump(mode="json"), complete=not timer.errors)
     bus.broadcast("artist", {"id": page.who_id, "refs": page.records})
     return timer.errors
 

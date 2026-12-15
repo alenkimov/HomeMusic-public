@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import listen
 from app.catalog import clean_editions, corrections, release_consolidation, release_matches, release_records
+from app.catalog.cache import drop_artist_pages
 from app.catalog.models import CatalogAlbum
 from app.db import session_scope
 from app.events import bus
@@ -77,15 +78,16 @@ async def check_refresh(job: Job) -> None:
 
 async def offer_for_artist(s: AsyncSession, artist_id: int, *, changes: ReleaseChanges | None = None) -> int:
     affected = await affected_ids(s, changes) if changes is not None else None
-    copies = await artist_records(s, artist_id, include_attached=changes is not None)
+    # Include trackless releases so `_with_tracklists()` and offline UPC/cover consolidation actually run!
+    copies = await artist_records(s, artist_id, include_attached=changes is not None, require_tracks=False)
     consolidated = await release_consolidation.consolidate(s, copies, fetch_covers=changes is not None, affected=affected)
-    if changes is not None or consolidated:
-        records = await artist_records(s, artist_id)
-    else:
-        records = copies
-    if await clean_editions.fold_clean_editions(s, records):
-        records = await artist_records(s, artist_id)
+    if consolidated:
+        copies = await artist_records(s, artist_id, include_attached=changes is not None, require_tracks=False)
+    if await clean_editions.fold_clean_editions(s, copies):
         consolidated = True
+    records = await artist_records(s, artist_id)
+    if consolidated:
+        await drop_artist_pages(s, artist_id)
     if changes is not None and consolidated:
         affected = await affected_ids(s, changes)
     count = await _offer(s, artist_id, records, affected=affected, changes=changes)
@@ -140,6 +142,16 @@ async def _scan_artist_ids(s: AsyncSession, *, only_dirty: bool) -> list[int]:
         .where(Artist.merged_into_id.is_(None), Artist.editions_dirty.is_(True))
         .distinct()
     ))
+    open_unconfirmed = set(await s.scalars(
+        select(TidyProposal.was_json["artist_id"].as_integer())
+        .where(
+            TidyProposal.kind == "album_edition",
+            TidyProposal.state == "open",
+            TidyProposal.sure.is_(False),
+        )
+        .distinct()
+    ))
+    dirty.update(aid for aid in open_unconfirmed if isinstance(aid, int))
     return sorted(dirty)
 
 

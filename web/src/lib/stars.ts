@@ -41,7 +41,7 @@ function rememberAlbum(target: LikeTarget) {
         ...target,
         ref: target.ref ?? old.ref,
         ndId: target.ndId ?? old.ndId,
-        data: target.data || old.data ? { ...(old.data ?? {}), ...(target.data ?? {}) } : undefined,
+        data: target.data || old.data ? { ...old.data, ...target.data } : undefined,
       }
     : target;
   for (const key of keys) albumTargets.set(key, merged);

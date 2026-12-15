@@ -40,11 +40,11 @@ export const searchTab = (v: string | null): SearchTab => (v === 'files' || v ==
 /** Debounces incremental typing while letting clear, Enter, recent picks and URL nav settle on the same frame. */
 function useSettledQuery(query: string, immediateSeq: number, ms = 160): string {
   const [settled, setSettled] = useState(query);
-  const lastSeq = useRef(immediateSeq);
+  const [lastSeq, setLastSeq] = useState(immediateSeq);
   if (!query && settled !== '') {
     setSettled('');
-  } else if (immediateSeq !== lastSeq.current) {
-    lastSeq.current = immediateSeq;
+  } else if (immediateSeq !== lastSeq) {
+    setLastSeq(immediateSeq);
     if (settled !== query) setSettled(query);
   }
   useEffect(() => {

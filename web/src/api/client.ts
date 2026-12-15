@@ -1,7 +1,7 @@
 import type { ListenTrack } from '../lib/listenTrack';
 import type { RemoteQueueEntry } from '../lib/manualQueue';
 import { formats, type Formats } from '../lib/formats';
-import type { LyricsBgTranslateStatus, LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators, LyricsVariant } from '../lib/lyrics';
+import { clientExtras } from './clientExtras';
 import type { StatsBy, StatsImportOut, StatsOut, StatsPeriod, StatsTrackOut } from '../lib/statsTypes';
 import { timeZone } from '../lib/statsTypes';
 import { hubFetch } from '../lib/reach';
@@ -41,11 +41,6 @@ import type {
   ReleasesOut,
   DownloadItemOut,
   DownloadsOverviewOut,
-  ImportActivityOut,
-  ImportIn,
-  ImportSource,
-  ImportOut,
-  ImportStartIn,
   IntegrationConnection,
   IntegrationGrant,
   IntegrationsOut,
@@ -60,8 +55,6 @@ import type {
   MixSettingsIn,
   MixSettingsOut,
   DiscographyOut,
-  TrackAudience,
-  TrackAudienceRequest,
   CatalogPlaylistOut,
   NamesakeOut,
   DownloadStepsOut,
@@ -782,59 +775,7 @@ export const api = {
     return uploadWithProgress<StatsImportOut>('/api/stats/import', form, onProgress);
   },
   statsForget: () => request<OkOut>('DELETE', '/api/stats/import'),
-  // a track on music services («Поделиться ссылкой»)
-  links: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
-    request<Answer<'/api/links', 'get'>>(
-      'GET', withQuery('/api/links', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), { signal }),
-  /** a «HomeMusic» link opened here: the library's track, the catalog's, or the words to search by */
-  openLink: (q: { dz?: string | null; isrc?: string | null; sp?: string | null; a?: string | null; t?: string | null; url?: string | null }, signal?: AbortSignal) =>
-    request<Answer<'/api/links/open', 'get'>>(
-      'GET', withQuery('/api/links/open', { dz: q.dz ?? undefined, isrc: q.isrc ?? undefined, sp: q.sp ?? undefined, a: q.a ?? undefined, t: q.t ?? undefined, url: q.url ?? undefined }), { signal }),
-  spotifyTrack: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
-    cachedGet<{ spotify_plays?: number | null; spotify_id?: string | null }>(
-      withQuery('/api/links/spotify-track', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), signal),
-  trackAudience: (tracks: TrackAudienceRequest[], signal: AbortSignal) =>
-    request<TrackAudience[]>('POST', '/api/links/track-audience', { json: { tracks }, signal }),
-  // lyrics of a library track (lib/lyrics.ts)
-  lyrics: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
-    request<LyricsOut>('GET', withQuery('/api/lyrics', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), { signal }),
-  lyricsSearch: (q: string, signal?: AbortSignal) =>
-    request<Answer<'/api/lyrics/search', 'get'>>('GET', withQuery('/api/lyrics/search', { q }), { signal }),
-  lyricsVariants: (track_id: number) => request<LyricsVariant[]>('GET', withQuery('/api/lyrics/variants', { track_id })),
-  // the lyrics in another language (lib/lyrics.ts): made on the first ask, then from the Hub's database
-  lyricsTranslation: (track_id: number, lang: string, skip: readonly string[] = [], force = false, variant_id?: number | null) =>
-    request<LyricsTranslation>('GET', withQuery('/api/lyrics/translation', { track_id, lang, skip: skip.join(',') || undefined, force: force || undefined, variant_id: variant_id ?? undefined })),
-  lyricsRetranslate: (track_id: number, lang: string, provider: string | null, variant_id?: number | null) =>
-    request<LyricsTranslation>('POST', '/api/lyrics/translation/redo', { json: { track_id, lang, provider, variant_id } }),
-  lyricsTranslationLine: (track_id: number, lang: string, index: number, text: string, variant_id?: number | null) =>
-    request<LyricsTranslation>('PUT', '/api/lyrics/translation/line', { json: { track_id, lang, index, text, variant_id } }),
-  lyricsTranslators: (signal?: AbortSignal) => request<LyricsTranslators>('GET', '/api/lyrics/translators', { signal }),
-  lyricsTranslateBg: (signal?: AbortSignal) => request<LyricsBgTranslateStatus>('GET', '/api/lyrics/translation/bg', { signal }),
-  lyricsTranslateBgToggle: (enabled: boolean) => request<LyricsBgTranslateStatus>('PUT', '/api/lyrics/translation/bg', { json: { enabled } }),
-  lyricsSources: () => request<Answer<'/api/lyrics/sources', 'get'>>('GET', '/api/lyrics/sources'),
-  lyricsProbe: (track_id: number, source: string, refresh = false) =>
-    request<Answer<'/api/lyrics/probe', 'get'>>('GET', withQuery('/api/lyrics/probe', { track_id, source, refresh: refresh || undefined })),
-  lyricsReset: (track_id: number) => request<LyricsOut>('POST', '/api/lyrics/reset', { json: { track_id } }),
-  lyricsChoose: (track_id: number, variant_id: number | null) => request<LyricsOut>('POST', '/api/lyrics/choose', { json: { track_id, variant_id } }),
-  lyricsManual: (track_id: number, text: string) => request<LyricsOut>('POST', '/api/lyrics/manual', { json: { track_id, text } }),
-  lyricsOffset: (track_id: number, offset_ms: number) => request<LyricsOut>('POST', '/api/lyrics/offset', { json: { track_id, offset_ms } }),
-  lyricsSettings: (signal?: AbortSignal) => request<LyricsSettings>('GET', '/api/lyrics/settings', { signal }),
-  lyricsSaveSettings: (body: { sources: { id: string; on: boolean }[]; retry_days: number; on_add: boolean }) =>
-    request<LyricsSettings>('PUT', '/api/lyrics/settings', { json: body }),
-  lyricsScan: () => request<LyricsSettings>('POST', '/api/lyrics/scan'),
-  imports: (signal?: AbortSignal) => request<ImportOut[]>('GET', '/api/imports', { signal }),
-  importAccounts: (source: ImportSource, signal?: AbortSignal) => request<Answer<'/api/imports/accounts/{source}', 'get'>>('GET', `/api/imports/accounts/${source}`, { signal }),
-  disconnectVk: (id: number) => request<OkOut>('DELETE', `/api/imports/accounts/${id}`),
-  createImport: (body: ImportIn) => request<ImportOut>('POST', '/api/imports', { json: body }),
-  /** What VK asked for at the sign-in: the code it sent, or what its captcha page answered with. */
-  importAuth: (id: number, body: { code?: string; captcha?: string }) => request<ImportOut>('POST', `/api/imports/${id}/auth`, { json: body }),
-  importGet: (id: number, signal?: AbortSignal) => request<ImportOut>('GET', `/api/imports/${id}`, { signal }),
-  importActivity: (id: number, signal?: AbortSignal) => request<ImportActivityOut>('GET', `/api/imports/${id}/activity`, { signal }),
-  importStart: (id: number, body: ImportStartIn) => request<ImportOut>('POST', `/api/imports/${id}/start`, { json: body }),
-  importDownloadAll: (id: number) => request<ImportOut>('POST', `/api/imports/${id}/download_all`),
-  importSync: (id: number) => request<ImportOut>('POST', `/api/imports/${id}/sync`),
-  importSetPaused: (id: number, paused: boolean) => request<ImportOut>('PUT', `/api/imports/${id}/pause`, { json: { paused } }),
-  importDelete: (id: number) => request<OkOut>('DELETE', `/api/imports/${id}`),
+  ...clientExtras,
 };
 
 export const libraryCoverUrl = (albumId: number, size = 300, bust?: string | number) =>

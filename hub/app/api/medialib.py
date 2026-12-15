@@ -21,7 +21,7 @@ from app.auth import current_user, user_navidrome
 from app.catalog import registry as releases
 from app.db import get_session, session_scope
 from app.errors import EXTERNAL_ERRORS
-from app.favorites import parse_time, snapshot
+from app.favorites import AliasIndex, parse_time, snapshot, subjects_of
 from app.favorites_liked import project_liked
 from app.library import artists as artist_names
 from app.library import cards, catalog_tracks
@@ -148,6 +148,10 @@ async def _artist_tracks(s: AsyncSession, name: str) -> list[Track]:
     want = artist_names.key(name)
     if not want:
         return []
+    if local := await artist_names.holder(s, name):
+        by_credit = await registry.filed_of_artist(s, local.id)
+        if by_credit:
+            return by_credit
     rows = await filed_with_artist_words(s, name.strip())
     return [t for t in rows if want in _credited(t)]
 
@@ -207,7 +211,7 @@ async def _in_catalog(name: str) -> str | None:
     if not name.strip():
         return None
     want = artist_names.key(name)
-    for catalog in (svc.deezer, svc.spotify):
+    for catalog in (svc.deezer, svc.spotify, svc.apple):
         if catalog is None:
             continue
         try:
@@ -268,10 +272,22 @@ async def liked(request: Request, user: User = Depends(current_user),
     await s.commit()
     body = body or {}
     pid = (await playlists.liked(s, user.id)).id
-    # the user's own word on what Navidrome stars, of each kind apart (`snapshot`): the track likes — thousands —
-    # are read only if Navidrome stars a song the playlist has not
-    decisions = {(st.target_type, alias): st for kind in ("album", "artist")
-                 for st in (await snapshot(s, user.id, only=kind)).values() for alias in st.aliases}
+    # Resolve album/artist decisions through AliasIndex (same identity graph as /api/starred).
+    alb_art_states = [
+        st for kind in ("album", "artist")
+        for st in (await snapshot(s, user.id, only=kind)).values()
+    ]
+    starred_names = {
+        *((typ, f"nd:{obj['id']}") for typ in ("album", "artist") for obj in body.get(typ, []) if obj.get("id")),
+        *((st.target_type, a) for st in alb_art_states for a in st.aliases),
+    }
+    all_subjects = await subjects_of(s, names=starred_names) if starred_names else []
+    alias_index = AliasIndex([st.event for st in alb_art_states], all_subjects)
+    for st in alb_art_states:
+        alias_index.join(st.target_type, set(st.aliases))
+    unliked_roots = {
+        alias_index.root((st.target_type, a)) for st in alb_art_states if not st.liked for a in st.aliases
+    }
     # a song starred in Navidrome that the Hub has no track of (a file put into the library by hand) is no part
     # of the playlist: it is listed as Navidrome gives it
     have = await playlists.song_ids(s, pid)
@@ -281,16 +297,16 @@ async def liked(request: Request, user: User = Depends(current_user),
         if superseded:
             foreign = [x for x in foreign if x["id"] not in superseded]
     if foreign:
-        decisions |= {(st.target_type, alias): st for st in (await snapshot(s, user.id, only="track")).values()
-                      for alias in st.aliases}
-        foreign = [x for x in foreign if not ((st := decisions.get(("track", f"nd:{x['id']}"))) and not st.liked)]
+        track_decisions = {(st.target_type, alias): st for st in (await snapshot(s, user.id, only="track")).values()
+                           for alias in st.aliases}
+        foreign = [x for x in foreign if not ((st := track_decisions.get(("track", f"nd:{x['id']}"))) and not st.liked)]
     extra = []
     for raw, song in zip(foreign, await cards.of_songs(s, foreign) if foreign else [], strict=True):
         song.added_at = naive(parse_time(raw.get("starred"))) or song.added_at
         extra.append(song.model_dump(mode="json"))
     def visible(typ, obj):
-        st = decisions.get((typ, f"nd:{obj.get('id')}"))
-        return st is None or st.liked
+        oid = obj.get("id")
+        return not oid or alias_index.root((typ, f"nd:{oid}")) not in unliked_roots
 
     albums = json.dumps([album_out(a).model_dump(mode="json") for a in sorted(
         body.get("album") or [], key=lambda x: x.get("starred") or "", reverse=True) if visible("album", a)])

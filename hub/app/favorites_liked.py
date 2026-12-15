@@ -150,7 +150,7 @@ async def project_liked(s: AsyncSession, user_id: int, starred: list[dict] | Non
                                                            .where(Track.id.in_({i.track_id for i in have})))).all()}
         for item in have:
             ref, song = names.get(item.track_id, (None, None))
-            if not {f"ref:{ref}" if ref else "", f"nd:{song}" if song else ""} & unliked:
+            if not {f"t:{item.track_id}", f"ref:{ref}" if ref else "", f"nd:{song}" if song else ""} & unliked:
                 want.setdefault(item.track_id, item.added_at)
     order = sorted(want, key=lambda t: (want[t], t), reverse=True)
 

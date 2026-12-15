@@ -30,7 +30,8 @@ describe('media key routing', () => {
         audio.paused = false;
       }),
     };
-    const a = rt.audio = audio as unknown as HTMLAudioElement;
+    Reflect.set(rt, 'audio', audio);
+    const a = rt.audio!;
     const track = { ref: 'dz:1', artist: 'Artist', title: 'Title', duration_s: 180 };
     setState({ track, phase: 'playing' });
     updateMediaSession(track, { pause: () => pauseAudio(a), resume: () => playAudio(a, true), seek: vi.fn(), next: null, prev: vi.fn() });

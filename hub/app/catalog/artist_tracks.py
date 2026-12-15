@@ -20,7 +20,7 @@ from app.catalog.schemas import AlbumOut, ArtistTracksOut, TrackOut
 from app.jobs.queue import notify
 from app.library import versions
 from app.library.owned import annotate_albums, annotate_tracks
-from app.matching.normalize import clean_isrc, normalize_title, version_kind
+from app.matching.normalize import clean_isrc, normalize_title, version_signature
 from app.models.artists import ArtistRef, TrackArtist
 from app.models.library import Track, TrackFile
 
@@ -41,11 +41,10 @@ def _is_playable(track: TrackOut) -> bool:
     return bool(track.owned) or not (track.unknown or track.unavailable)
 
 
-def _title_dedupe_key(title: str) -> tuple[str, str]:
+def _title_dedupe_key(title: str) -> tuple[str, tuple[str | None, str]]:
     norm = normalize_title(title)
     base = norm.latin or title.strip().casefold()
-    vk = version_kind(norm.version) or ""
-    return (base, vk)
+    return (base, version_signature(norm.version))
 
 
 def dedupe_discography_tracks(
@@ -64,7 +63,7 @@ def dedupe_discography_tracks(
     by_ref: dict[str, int] = {}
     by_lib: dict[int, int] = {}
     by_isrc: dict[str, int] = {}
-    by_title: dict[tuple[str, str], int] = {}
+    by_title: dict[tuple[str, tuple[str | None, str]], int] = {}
 
     def register(idx: int, track: TrackOut) -> None:
         by_ref[track.ref] = idx

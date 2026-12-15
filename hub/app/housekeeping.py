@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.accounts import purge_email_codes
 from app.backup import service as backup
@@ -19,6 +21,7 @@ from app.library import acoustic, catalog_tracks, trash, upgrade
 from app.library.editor import purge_trash
 from app.library.uploads import purge_stale
 from app.models.base import utcnow
+from app.models.downloads import DownloadItem
 from app.models.system import Job
 from app.providers.base import TrackQuery
 from app.services import svc
@@ -61,6 +64,15 @@ async def purge_old_jobs(days: int = JOBS_KEEP_DAYS) -> int:
             break
         await asyncio.sleep(0.05)
     return total
+
+
+async def download_status_counts(s: AsyncSession, statuses: Sequence[str]) -> dict[str, int]:
+    rows = await s.execute(
+        select(DownloadItem.status, func.count())
+        .where(DownloadItem.status.in_(statuses))
+        .group_by(DownloadItem.status)
+    )
+    return {str(status): int(cnt) for status, cnt in rows.all()}
 
 
 async def run_daily() -> None:

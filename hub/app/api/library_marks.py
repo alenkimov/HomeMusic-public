@@ -1,12 +1,10 @@
 """Per-listener shortcuts. A pin never changes which tracks or releases are liked."""
 
 import re
-from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import playlists
@@ -14,6 +12,7 @@ from app.api.schemas.common import OkOut
 from app.auth import current_user
 from app.db import get_session
 from app.events import bus
+from app.library import marks
 from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.playlists import LibraryMark
@@ -56,8 +55,7 @@ def _target(path: str) -> tuple[Literal["album", "playlist"], int | None]:
 @router.get("")
 async def library_marks(user: User = Depends(current_user),
                         s: AsyncSession = Depends(get_session, scope="function")) -> list[LibraryMarkOut]:
-    rows = await s.scalars(select(LibraryMark).where(LibraryMark.user_id == user.id)
-                           .order_by(LibraryMark.pinned_at.desc().nulls_last(), LibraryMark.path))
+    rows = await marks.list_for_user(s, user.id)
     return [LibraryMarkOut(path=r.path, title=r.title, artist=r.artist, cover=r.cover, kind=r.kind,
                            liked=r.liked and r.playlist_id is None, pinned=r.pinned_at is not None)
             for r in rows if r.playlist_id is None or r.pinned_at is not None]
@@ -70,7 +68,7 @@ async def set_library_mark(body: LibraryMarkIn, user: User = Depends(current_use
     if kind == "album" and body.action == "like":
         raise HTTPException(422, "Для альбомов используйте избранное")
     # Serialize both switches across devices. The limit applies only to a new pin of this kind.
-    await s.execute(select(User.id).where(User.id == user.id).with_for_update())
+    await marks.lock_user(s, user.id)
     if pid is not None:
         playlist = await playlists.own(s, user.id, pid)
         if playlist is None or playlist.kind != playlists.USER:
@@ -85,9 +83,8 @@ async def set_library_mark(body: LibraryMarkIn, user: User = Depends(current_use
     if body.action == "like":
         row.liked = body.enabled
     elif body.enabled and row.pinned_at is None:
-        count = await s.scalar(select(func.count()).select_from(LibraryMark).where(
-            LibraryMark.user_id == user.id, LibraryMark.kind == kind, LibraryMark.pinned_at.is_not(None)))
-        if count is not None and count >= PIN_LIMIT:
+        count = await marks.pinned_count(s, user.id, kind)
+        if count >= PIN_LIMIT:
             noun = "альбомов" if kind == "album" else "плейлистов"
             raise HTTPException(409, f"Можно закрепить до {PIN_LIMIT} {noun}. Сначала открепите один.")
         row.pinned_at = utcnow()
@@ -114,18 +111,14 @@ class PinOrder(Schema):
 @router.put("/order")
 async def order_pins(body: PinOrder, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
-    await s.execute(select(User.id).where(User.id == user.id).with_for_update())
-    rows = await s.scalars(select(LibraryMark).where(
-        LibraryMark.user_id == user.id, LibraryMark.kind == body.kind, LibraryMark.pinned_at.is_not(None)
-    ).order_by(LibraryMark.pinned_at.desc(), LibraryMark.path))
+    await marks.lock_user(s, user.id)
+    rows = await marks.pinned_for_user(s, user.id, body.kind)
     pins = {row.path: row for row in rows}
     if list(pins) != body.previous:
         raise HTTPException(409, "Закрепления изменились на другом устройстве. Повторите перемещение.")
     if sorted(pins) != sorted(body.paths):
         raise HTTPException(422, "Можно перемещать только закреплённые элементы")
-    now = utcnow()
-    for i, path in enumerate(body.paths):
-        pins[path].pinned_at = now - timedelta(microseconds=i)
+    marks.apply_pin_order(pins, body.paths)
     await s.commit()
     bus.publish(user.id, "library_marks", {})
     return OkOut()

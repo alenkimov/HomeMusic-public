@@ -64,6 +64,13 @@ async def cache_delete(key: str) -> None:
         await s.execute(delete(CatalogCache).where(CatalogCache.key == key))
 
 
+async def drop_artist_pages(s, *artist_ids: int) -> None:
+    """Invalidate cached `artistpage:<id>` entries inside the caller's transaction."""
+    keys = [f"artistpage:{ident}" for ident in dict.fromkeys(artist_ids) if ident]
+    if keys:
+        await s.execute(delete(CatalogCache).where(CatalogCache.key.in_(keys)))
+
+
 # the nightly check of the services (`app.checks.probes`) reads anew what it asks: the service, not the cache
 fresh: contextvars.ContextVar[bool] = contextvars.ContextVar("catalog_fresh", default=False)
 

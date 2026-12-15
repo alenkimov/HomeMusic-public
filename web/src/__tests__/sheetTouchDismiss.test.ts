@@ -32,16 +32,19 @@ class FakeEl extends EventTarget {
 
   closest(sel: string): FakeEl | null {
     const parts = sel.split(',').map((s) => s.trim());
-    let cur: FakeEl | null = this;
-    while (cur) {
-      for (const p of parts) {
-        if (p === 'input[type="range"]' && cur.tag === 'input' && cur.attrs.type === 'range') return cur;
-        if (p === '[role="dialog"]' && cur.attrs.role === 'dialog') return cur;
-        if (p === '[data-pull-ignore]' && 'data-pull-ignore' in cur.attrs) return cur;
+    const walk = (el: FakeEl | null): FakeEl | null => {
+      let cur = el;
+      while (cur) {
+        for (const p of parts) {
+          if (p === 'input[type="range"]' && cur.tag === 'input' && cur.attrs.type === 'range') return cur;
+          if (p === '[role="dialog"]' && cur.attrs.role === 'dialog') return cur;
+          if (p === '[data-pull-ignore]' && 'data-pull-ignore' in cur.attrs) return cur;
+        }
+        cur = cur.parentElement;
       }
-      cur = cur.parentElement;
-    }
-    return null;
+      return null;
+    };
+    return walk(this);
   }
 }
 
@@ -54,12 +57,20 @@ function touchEvt(type: string, target: EventTarget, clientX: number, clientY: n
   return ev;
 }
 
+function setGlobal(key: string, value: unknown): void {
+  Reflect.set(globalThis, key, value);
+}
+
+function asHtmlEl(el: FakeEl): HTMLElement {
+  return Object.assign(el) as HTMLElement;
+}
+
 describe('listenTopPull for bottom sheets', () => {
   it('drags down from header even when body list is scrolled, and reports distance + velocity', () => {
     const prevElement = globalThis.Element;
     const prevNode = globalThis.Node;
-    globalThis.Element = FakeEl as unknown as typeof Element;
-    globalThis.Node = FakeEl as unknown as typeof Node;
+    setGlobal('Element', FakeEl);
+    setGlobal('Node', FakeEl);
     try {
       const sheet = new FakeEl();
       const header = sheet.append(new FakeEl());
@@ -68,8 +79,8 @@ describe('listenTopPull for bottom sheets', () => {
 
       const moves: number[] = [];
       const onEnd = vi.fn();
-      const stop = listenTopPull(sheet as unknown as HTMLElement, {
-        ready: (target) => !(target instanceof Node && list.contains(target as unknown as FakeEl)) || list.scrollTop <= 1,
+      const stop = listenTopPull(asHtmlEl(sheet), {
+        ready: (target) => !(target instanceof Node && list.contains(target)) || list.scrollTop <= 1,
         move: (d) => moves.push(d),
         end: onEnd,
       });
@@ -125,13 +136,13 @@ describe('scrollTrap touch containment on mobile overlays', () => {
 
     fakeDoc.querySelectorAll = () => [dialog];
 
-    globalThis.document = fakeDoc as unknown as Document;
-    globalThis.Element = FakeEl as unknown as typeof Element;
-    globalThis.HTMLElement = FakeEl as unknown as typeof HTMLElement;
-    globalThis.getComputedStyle = ((el: FakeEl) => ({
+    setGlobal('document', fakeDoc);
+    setGlobal('Element', FakeEl);
+    setGlobal('HTMLElement', FakeEl);
+    setGlobal('getComputedStyle', (el: FakeEl) => ({
       overflowY: el.overflowY,
       overflowX: el.overflowX,
-    })) as unknown as typeof getComputedStyle;
+    }));
 
     try {
       vi.resetModules();

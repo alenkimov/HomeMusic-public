@@ -6,19 +6,20 @@ from __future__ import annotations
 import asyncio
 import re
 from collections import defaultdict
+from datetime import date
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import corrections, namesakes, registry, release_links
-from app.catalog.identity import edition_pairs, edition_version, edition_weights_matrix
+from app.catalog.identity import edition_pairs, edition_version, edition_weights_matrix, match_edition_tracks
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.release_editions import merge_release_editions, part_release_editions
 from app.identity.tracklists import pair_positions_matrix
 from app.library.artists import Reader, reader_of
 from app.matching import versions
-from app.matching.normalize import normalize_title
+from app.matching.normalize import effective_explicit, normalize_title
 from app.models.accounts import User
 from app.models.artists import ArtistRef
 from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
@@ -42,6 +43,8 @@ def _deluxe_pairs_confirmed(
     right: list[CatalogTrack],
     weights: list[list[int]],
     pairs: tuple[tuple[int, int], ...],
+    *,
+    same_recording_weight: int = SAME_RECORDING_WEIGHT,
 ) -> bool:
     if len(pairs) != len(left):
         return False
@@ -54,7 +57,7 @@ def _deluxe_pairs_confirmed(
         if not row and not column:  # alone alike it
             return True
         others = [weights[i][k] for k in row] + [weights[k][j] for k in column]
-        if weights[i][j] >= SAME_RECORDING_WEIGHT and max(others) < SAME_RECORDING_WEIGHT:
+        if weights[i][j] >= same_recording_weight and max(others) < same_recording_weight:
             return True  # the same recording by its code or reference, the rest alike by name only
         # named the same word for word, the rest otherwise: «I Eat Boys», not «I Eat Boys (feat. dodie)» beside it
         return (left_names[i] == right_names[j]
@@ -72,27 +75,53 @@ def _evidence_and_confirmed(
         return None, False
     left, right = whole_tracklist(target), whole_tracklist(source)
     if target.record_type == source.record_type == "album":
-        if versions.expanded(target.title) or not versions.expanded(source.title):
+        if not versions.expanded(source.title):
             return None, False
-        if normalize_title(target.title).text != normalize_title(versions.without_expanded(source.title)).text:
+        if versions.expanded(target.title):
+            # Allow Deluxe -> Super Deluxe (expanded -> larger expanded) when distinct marks and strictly more tracks.
+            if (len(right) <= len(left)
+                    or versions.edition_marks(target.title) == versions.edition_marks(source.title)):
+                return None, False
+        nt_t = normalize_title(versions.without_expanded(target.title))
+        nt_s = normalize_title(versions.without_expanded(source.title))
+        if (nt_t.latin or nt_t.text) != (nt_s.latin or nt_s.text):
             return None, False
         if len(left) < 2 or len(right) < len(left):
             return None, False
         weights = edition_weights_matrix(left, right, people)
         pairs = pair_positions_matrix(weights)
+        rec_weight = SAME_RECORDING_WEIGHT
+        if len(pairs) < len(left):
+            # Try strict-ISRC order-independent matching before relaxing ISRC conflicts so swapped tracks
+            # pair by exact ISRC instead of being mis-paired by title in LCS order.
+            reordered = match_edition_tracks(left, right, people, allow_reissue_isrc=False)
+            if len(reordered) == len(left):
+                pairs = reordered
+        if len(pairs) < len(left):
+            weights = edition_weights_matrix(left, right, people, allow_reissue_isrc=True)
+            pairs = pair_positions_matrix(weights)
+            rec_weight = 80
+            if len(pairs) < len(left) or not _deluxe_pairs_confirmed(
+                left, right, weights, pairs, same_recording_weight=rec_weight,
+            ):
+                reordered = match_edition_tracks(left, right, people, allow_reissue_isrc=True)
+                if len(reordered) == len(left):
+                    pairs = reordered
         if len(pairs) == len(left):
             extra = len(right) - len(left)
             why = f"Издание Deluxe · основных треков совпало {len(left)} · дополнительных треков {extra}"
-            return why, _deluxe_pairs_confirmed(left, right, weights, pairs)
+            return why, _deluxe_pairs_confirmed(left, right, weights, pairs, same_recording_weight=rec_weight)
         return None, False
     if target.record_type == source.record_type == "single" and len(left) == len(right) == 1:
         target_name, target_kind = speed_version(left[0].title)
         source_name, source_kind = speed_version(right[0].title)
         target_kind = target_kind or speed_version(target.title)[1]
         source_kind = source_kind or speed_version(source.title)[1]
-        if (target_name and target_name == source_name and target_kind is None and source_kind in {"sped up", "slowed"}
-                and not (left[0].explicit is not None and right[0].explicit is not None
-                         and left[0].explicit != right[0].explicit)):
+        exp_t = effective_explicit(target.source, left[0].explicit, left[0].title)
+        exp_s = effective_explicit(source.source, right[0].explicit, right[0].title)
+        if (target_name and (normalize_title(target_name).latin or target_name) == (normalize_title(source_name).latin or source_name)
+                and target_kind is None and source_kind in {"sped up", "slowed"}
+                and not (exp_t is not None and exp_s is not None and exp_t != exp_s)):
             why = f"Синглы с одной песней · оригинал и {source_kind}"
             confirmed = speed_version(right[0].title)[1] in {"sped up", "slowed"}
             return why, confirmed
@@ -134,7 +163,7 @@ def _part(album: CatalogAlbum, ident: int) -> dict:
 
 
 async def artist_records(s: AsyncSession, artist_id: int, ids: set[int] | None = None, *, raw: bool = False,
-                   include_attached: bool = False) -> dict[int, list[CatalogAlbum]]:
+                   include_attached: bool = False, require_tracks: bool = True) -> dict[int, list[CatalogAlbum]]:
     profiles = set(await s.scalars(select(ArtistRef.ref).where(ArtistRef.artist_id == artist_id)))
     if not profiles:
         return {}
@@ -144,21 +173,25 @@ async def artist_records(s: AsyncSession, artist_id: int, ids: set[int] | None =
         .join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
         .where(ArtistCatalogRelease.profile_ref.in_(profiles),
                CatalogRelease.merged_into_id.is_(None),
-               CatalogReleaseRef.has_tracks.is_(True),
                CatalogReleaseRef.album_json.is_not(None))
         .order_by(CatalogRelease.id, CatalogReleaseRef.ref)
     )
+    if require_tracks:
+        query = query.where(CatalogReleaseRef.has_tracks.is_(True))
     if not include_attached:
         query = query.where(CatalogRelease.edition_of_id.is_(None))
     rows = await s.execute(query if ids is None else query.where(CatalogRelease.id.in_(ids)))
     albums: dict[int, list[CatalogAlbum]] = {}
     seen = set()
     for profile, ident, snapshot in rows:
+        if not isinstance(snapshot, dict) or not all(snapshot.get(k) for k in ("ref", "source", "id", "artist")):
+            continue
         album = CatalogAlbum.model_validate(snapshot)
         # the artist's: theirs first, or one of the artists of the whole release (a joint single a catalog files
         # under the other one) — as their discography shows it; not a compilation with one track of theirs
         if (album.ref not in seen and ({album.artist_ref, *(album.artist_refs or [])} & profiles)
-                and album.ref not in namesakes.of(profile) and whole_tracklist(album)):
+                and album.ref not in namesakes.of(profile)
+                and (not require_tracks or whole_tracklist(album))):
             albums.setdefault(ident, []).append(album)
             seen.add(album.ref)
     if raw:
@@ -289,6 +322,7 @@ def _plan_cpu(
     """Run the CPU-heavy matching core of `plan()` off the asyncio event loop."""
     targets = _studio_albums(raw_targets, {ident for ident, tkeys in target_keys.items() if tkeys & wanted}, people)
     originals: dict[tuple[str, str], list[tuple[int, CatalogAlbum]]] = {}
+    expanded_targets: dict[tuple[str, str], list[tuple[int, CatalogAlbum]]] = {}
     editions: dict[tuple[str, str], list[CatalogAlbum]] = {}
     for ident, album in albums.items():
         key = edition_key(album)
@@ -297,6 +331,8 @@ def _plan_cpu(
         editions.setdefault(key, []).append(album)
         if not (versions.expanded(album.title) or speed_version(album.title)[1]):
             originals.setdefault(key, []).append((ident, album))
+        elif album.record_type == "album" and versions.expanded(album.title):
+            expanded_targets.setdefault(key, []).append((ident, album))
 
     attached_cands: dict[int, tuple[int, str]] = {}
     edition_cands: dict[int, tuple[int, CatalogAlbum, str, bool]] = {}
@@ -309,26 +345,44 @@ def _plan_cpu(
                     attached_cands[ident] = attached
         key = edition_key(album)
         matched_editions: list[tuple[int, CatalogAlbum, str, bool]] = []
-        for target_id, target in originals.get(key, []):
-            if ident == target_id:
-                continue
-            best_why: str | None = None
-            is_conf = False
-            for a in records[target_id]:
-                for b in records[ident]:
-                    why, conf = _evidence_and_confirmed(a, b, people)
-                    if why:
-                        if best_why is None:
-                            best_why = why
-                        if conf:
-                            is_conf = True
-                            break
-                if is_conf:
-                    break
-            if best_why is not None:
-                matched_editions.append((target_id, target, best_why, is_conf))
+        # Prefer folding into an unexpanded original album; if none matches, allow folding into a smaller expanded edition.
+        for pool in (originals.get(key, []), expanded_targets.get(key, [])):
+            for target_id, target in pool:
+                if ident == target_id:
+                    continue
+                best_why: str | None = None
+                is_conf = False
+                for a in records[target_id]:
+                    for b in records[ident]:
+                        why, conf = _evidence_and_confirmed(a, b, people)
+                        if why:
+                            if best_why is None:
+                                best_why = why
+                            if conf:
+                                is_conf = True
+                                break
+                    if is_conf:
+                        break
+                if best_why is not None:
+                    matched_editions.append((target_id, target, best_why, is_conf))
+            if matched_editions:
+                break
         if len(matched_editions) == 1:
             edition_cands[ident] = matched_editions[0]
+        elif len(matched_editions) > 1 and album.record_type == "album":
+            # Multiple unmerged copies of the same base album (e.g. original + Remastered) all match 100% of their
+            # tracks inside this Deluxe/Expanded edition: pick the canonical target deterministically.
+            edition_cands[ident] = min(
+                matched_editions,
+                key=lambda m: (
+                    0 if m[3] else 1,
+                    0 if not versions.expanded(m[1].title) else 1,
+                    0 if not versions.edition_marks(m[1].title) else 1,
+                    -len(records.get(m[0], ())),
+                    m[1].release_date or date.max,
+                    m[0],
+                ),
+            )
     return targets, attached_cands, edition_cands, editions
 
 

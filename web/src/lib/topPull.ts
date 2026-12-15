@@ -106,7 +106,9 @@ export function useSheetSwipeDismiss({
   onClose: () => void;
 }) {
   const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     const sheet = sheetRef.current;

@@ -116,7 +116,7 @@ def _named_as_remixer(track: Track, peers: list[Track]) -> bool:
         if v is None or version_kind(v.label) not in DERIVATIVE_KINDS:
             continue
         label_lat = normalize_artist(v.label).latin
-        if artist_lat in label_lat and peer.id == track.id:
+        if artist_lat in label_lat:
             return True
     return False
 

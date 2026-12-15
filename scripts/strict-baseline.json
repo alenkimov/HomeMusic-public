@@ -1,5 +1,5 @@
 {
-  "py.suppressions": 43,
+  "py.suppressions": 42,
   "py.any": 769,
   "py.cast": 3,
   "py.broad_except": 50,
@@ -12,10 +12,10 @@
   "py.router_queries": 0,
   "big.excess_lines": 0,
   "ts.suppressions": 10,
-  "ts.any": 5,
+  "ts.any": 4,
   "ts.empty_catch": 0,
-  "hub.ruff": 166,
-  "hub.ty": 1381,
+  "hub.ruff": 165,
+  "hub.ty": 1368,
   "embedder.ruff": 0,
   "embedder.ty": 15,
   "web.oxlint": 0

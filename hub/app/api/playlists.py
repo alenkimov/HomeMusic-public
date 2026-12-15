@@ -10,7 +10,6 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from PIL import Image, ImageOps
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import accounts, playlists
@@ -123,7 +122,7 @@ class PlaylistPositionsIn(Schema):
 async def order_playlists(body: PlaylistPositionsIn, user: User = Depends(current_user),
                           s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     # Serialize edits before reading the previous order. A concurrent new list always appends.
-    await s.execute(select(User.id).where(User.id == user.id).with_for_update())
+    await accounts.lock_user(s, user.id)
     rows = {str(p.id): p for p in await playlists.of_user(s, user.id)}
     if list(rows) != body.previous:
         raise HTTPException(409, "Список плейлистов изменился. Откройте редактор заново.")

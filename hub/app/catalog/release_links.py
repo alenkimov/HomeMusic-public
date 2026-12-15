@@ -16,7 +16,7 @@ from app.identity.recordings import ROUNDING_S
 from app.library import tracks
 from app.library.artists import NOBODY_KNOWN, reader_of
 from app.matching import versions
-from app.matching.normalize import clean_isrc, same_version, version_kind
+from app.matching.normalize import clean_isrc, same_version, to_latin
 from app.models.base import utcnow
 from app.models.catalog import CatalogCache, CatalogRelease, CatalogReleaseRef, CatalogReleaseTrackLink
 from app.models.library import Track, TrackApart
@@ -45,8 +45,9 @@ class AttachmentEvidence:
 
 
 def _name_version(track: CatalogTrack) -> tuple[str, str | None]:
-    """The track's name and the version it says (`versions.track_version`)."""
-    return versions.track_version(track.title)
+    """The track's script-folded name and the version it says (`versions.track_version`)."""
+    text, label = versions.track_version(track.title)
+    return (to_latin(text) or text), label
 
 
 def recording_keys(album: CatalogAlbum) -> set[str]:
@@ -79,6 +80,10 @@ def _credited(album: CatalogAlbum, single: CatalogAlbum, people: Reader) -> bool
 def recording_weight(a: CatalogTrack, b: CatalogTrack, people: Reader | None = None) -> int:
     people = people or _nobody()
     evidence = recording_evidence(a, b, people=people)
+    if evidence.same_ref:
+        return SAME_REF_WEIGHT
+    if evidence.same_code and not ({"explicit", "artist_ref"} & set(evidence.conflicts)):
+        return SAME_ISRC_WEIGHT
     if evidence.conflicts:
         return 0
     title_a, label_a = _name_version(a)
@@ -89,16 +94,12 @@ def recording_weight(a: CatalogTrack, b: CatalogTrack, people: Reader | None = N
         return SAME_REF_WEIGHT if evidence.same_ref else SAME_ISRC_WEIGHT
     if evidence.same_code or evidence.duration_delta is None:
         return 0
-    if title_a == title_b and label_a == label_b and (artists := people.credited(a)):
+    if title_a and title_a == title_b and (artists := people.credited(a)):
         peers = people.credited(b)
         # one catalog credits the track to its main artist alone, another to everyone on it (Deezer's «WE», Spotify's
         # «WE, Daniel Shake»): the one within the other
-        if (peers and (artists <= peers or peers <= artists)
-                and (label_a not in {"remix", "live", "edit"} or len(artists | peers) > 1)):
+        if peers and (artists <= peers or peers <= artists):
             return 4 if evidence.duration_delta == 0 else 3
-        if (label_a and (kind := version_kind(label_a)) in {"remix", "live"} and label_a != kind
-                and (artists <= peers or peers <= artists) and peers):
-            return 3
     return 0
 
 

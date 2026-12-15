@@ -320,7 +320,7 @@ export type PlaylistPageOut = Schemas['PlaylistPageOut'];
 // --- the Navidrome library (the PWA in a browser: /api/nd) ------------------------------------
 
 /** A library song or a catalog-only favorite (/nd/liked, without nd_song_id until downloaded). */
-/** A track of «Все файлы»: the track as any list shows it (`added_at` — when its file came), and what the page
+/** A track of «Все файлы»: the track as every list shows it (`added_at` — when its file came), and what the page
  * sorts it out by. */
 export type FileRowOut = Schemas['FileRowOut'];
 

@@ -84,7 +84,7 @@ export function OrderEditor<T>({ rows, close, identify, describe, save }: {
     if (top < box.top) (pane ?? window).scrollBy(0, top - box.top);
     else if (top + ROW > box.bottom) (pane ?? window).scrollBy(0, top + ROW - box.bottom);
   };
-  const changed = useMemo(() => rows.length !== original.length || rows.some((t, i) => identify(t) !== original[i]), [rows, original, identify]);
+  const changed = rows.length !== original.length || rows.some((t, i) => identify(t) !== original[i]);
   const dirty = useMemo(() => draft.some((id, i) => id !== original[i]), [draft, original]);
   const move = (at: number, picked = selected) => {
     if (picked.size) setDraft(moveRows(draft, picked, at));
@@ -107,6 +107,7 @@ export function OrderEditor<T>({ rows, close, identify, describe, save }: {
     }
   };
   const drag = useRef<{ pointer: number; picked: Set<string>; y: number; from: number; frame: number; gap?: number } | null>(null);
+  const frameRef = useRef(0);
   const [marker, mark] = useState<number>();
   const preview = useRef<HTMLDivElement>(null);
   const [moving, setMoving] = useState<string>();
@@ -114,12 +115,14 @@ export function OrderEditor<T>({ rows, close, identify, describe, save }: {
   const canDown = useMemo(() => draft.some((id, i) => selected.has(id) && i + 1 < draft.length && !selected.has(draft[i + 1])), [draft, selected]);
   const cancel = () => {
     if (drag.current) cancelAnimationFrame(drag.current.frame);
+    if (frameRef.current) cancelAnimationFrame(frameRef.current);
+    frameRef.current = 0;
     drag.current = null;
     mark(undefined);
     setMoving(undefined);
   };
   useEffect(() => () => {
-    if (drag.current) cancelAnimationFrame(drag.current.frame);
+    if (frameRef.current) cancelAnimationFrame(frameRef.current);
   }, []);
   const locate = (list: HTMLElement, y: number) => {
     const active = drag.current;
@@ -131,7 +134,7 @@ export function OrderEditor<T>({ rows, close, identify, describe, save }: {
       const top = Math.max(0, Math.min(rect.height - ROW, y - rect.top - ROW / 2));
       preview.current.style.transform = 'translateY(' + top + 'px)';
     }
-    active.gap = gap;
+    drag.current = { ...active, gap };
     mark(gap);
   };
   const floating = moving ? describe(initial.get(moving)!) : null;
@@ -151,7 +154,7 @@ export function OrderEditor<T>({ rows, close, identify, describe, save }: {
         if (e.target === e.currentTarget) cancel();
       }} onPointerMove={(e) => {
         if (drag.current?.pointer !== e.pointerId) return;
-        drag.current.y = e.clientY;
+        drag.current = { ...drag.current, y: e.clientY };
         locate(e.currentTarget, e.clientY);
       }} onPointerUp={(e) => {
         const active = drag.current;
@@ -218,6 +221,7 @@ export function OrderEditor<T>({ rows, close, identify, describe, save }: {
                   }
                 }
                 active.frame = requestAnimationFrame(tick);
+                frameRef.current = active.frame;
               };
               tick(time);
             }}><Icon name="grip" size={20} /></button>

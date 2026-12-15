@@ -28,7 +28,15 @@ from app.library.artists import credit_line, holder, key, track_credits, trusted
 from app.library.credits import split_artists
 from app.library.files import main_of, of_track
 from app.library.importer import _write_cover_file, album_reldir, find_album, tagdata_for, track_reldir
-from app.library.layout import library_abs, lock_library, move_file, remove_empty_dirs, same_file, unique_path
+from app.library.layout import (
+    canonical_relpath,
+    library_abs,
+    lock_library,
+    move_file,
+    remove_empty_dirs,
+    same_file,
+    unique_path,
+)
 from app.matching.normalize import fingerprint
 from app.models.artists import AlbumArtist, Artist, TrackArtist
 from app.models.base import utcnow
@@ -81,7 +89,7 @@ async def relocate_track(s: AsyncSession, track: Track, album: Album | None, *, 
         if dest.exists():
             dest = unique_path(dest.parent, old_abs.name)
         await asyncio.to_thread(move_file, old_abs, dest)
-        file.path = (new_dir_rel / dest.name).as_posix()
+        file.path = await asyncio.to_thread(canonical_relpath, new_dir_rel / dest.name)
         file.nd_song_id = None
         if clean_source:
             await asyncio.to_thread(remove_empty_dirs, old_abs.parent)
@@ -101,7 +109,7 @@ async def update_album(s: AsyncSession, album: Album, **fields) -> Album:
     if cover and old_dir != new_dir:
         await asyncio.to_thread(_write_cover_file, new_dir, cover)
         await asyncio.to_thread(remove_empty_dirs, old_dir)
-    album.cover_path = (album_reldir(album) / "cover.jpg").as_posix() if cover else album.cover_path
+    album.cover_path = await asyncio.to_thread(canonical_relpath, album_reldir(album) / "cover.jpg") if cover else album.cover_path
     await s.flush()
     return album
 
@@ -111,7 +119,7 @@ async def set_album_cover(s: AsyncSession, album: Album, image: bytes) -> Album:
     await lock_library(s)
     d = library_abs(album_reldir(album))
     await asyncio.to_thread(_write_cover_file, d, cover)
-    album.cover_path = (album_reldir(album) / "cover.jpg").as_posix()
+    album.cover_path = await asyncio.to_thread(canonical_relpath, album_reldir(album) / "cover.jpg")
     album.updated_at = utcnow()
     # a track with a cover of its own keeps it
     paths = (await s.execute(select(TrackFile.path).join(Track, Track.id == TrackFile.track_id)
@@ -216,7 +224,7 @@ async def part_albums(s: AsyncSession, target: Album, record: dict) -> Album:
     if record.get("cover"):
         folder = library_abs(album_reldir(album))
         await asyncio.to_thread(_write_cover_file, folder, base64.b64decode(record["cover"]))
-        album.cover_path = (album_reldir(album) / "cover.jpg").as_posix()
+        album.cover_path = await asyncio.to_thread(canonical_relpath, album_reldir(album) / "cover.jpg")
     else:
         album.cover_path = None
     await s.flush()

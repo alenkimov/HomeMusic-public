@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.catalog.models import CATALOGS, CatalogTrack
+from app.catalog.models import CATALOGS, STREAMING_CATALOGS, CatalogTrack
 from app.catalog.schemas import TrackOut
 from app.catalog.track_records import remembered_track
 from app.imports.resolve import track_query
@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 
 async def catalog_of(it: ImportItem) -> CatalogTrack | None:
-    if not it.ref or it.ref.partition(":")[0] not in ("dz", "ym", "sp"):
+    if not it.ref or it.ref.partition(":")[0] not in STREAMING_CATALOGS:
         return None
     record = (it.raw_json or {}).get("catalog")
     if isinstance(record, dict) and record.get("ref") == it.ref:

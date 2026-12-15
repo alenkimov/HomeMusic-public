@@ -30,6 +30,7 @@ from app.catalog import (
 from app.catalog.asking import SourceProgress, SourceState, SourceTimer, availability, ref_parts, tracked
 from app.catalog.models import (
     CATALOG_SERVICES,
+    CATALOGS,
     ArtistPage,
     CatalogAlbum,
     CatalogArtist,
@@ -53,7 +54,7 @@ log = logging.getLogger(__name__)
 _artist_registration = asyncio.Lock()
 
 
-COVER_CATALOGS = {"dz", "ym", "sp", "hm"}
+COVER_CATALOGS = set(CATALOGS)
 
 
 async def get_artist_page(ref: str) -> ArtistPage:
@@ -287,24 +288,59 @@ async def artist_albums(
     rows = list(by_ref.values())
     confirmed = (await release_matches.discover(s, rows, lambda a: tracked(progress, a.source, release_records.get_album(a.ref)))
                  if discover else await release_matches.groups_for(s, by_ref))
+    release_roots, _ = await registry.addresses(s, by_ref)
     groups: dict[str, list[CatalogAlbum]] = {}
-    singles = []
+    by_root: dict[int, str] = {}
+    singles: list[CatalogAlbum] = []
     for a in rows:
         if group := confirmed.get(a.ref):
             head = release_matches.combined(group)
-            groups.setdefault(head.ref, [head, *(other for other in group if other.ref != head.ref)])
+            key = head.ref
+            if key not in groups:
+                groups[key] = [head, *(other for other in group if other.ref != head.ref)]
+                for item in group:
+                    if (rid := release_roots.get(item.ref)) is not None:
+                        by_root.setdefault(rid, key)
         else:
             singles.append(a)
+    # First attach singletons that already share an active CatalogRelease root with a confirmed group.
+    unmatched: list[CatalogAlbum] = []
     for a in singles:
-        matches = [group for group in groups.values()
-                   if all(release_records.same_release(a, b, linked_profiles=True) for b in group)
-                   and all(sum(release_records.same_release(peer, b, linked_profiles=True)
-                               for peer in singles if peer.source == a.source) == 1
-                           for b in group)]
-        if len(matches) == 1:
-            matches[0].append(a)
+        rid = release_roots.get(a.ref)
+        if rid is not None and rid in by_root:
+            grp = groups[by_root[rid]]
+            if not any(x.ref == a.ref for x in grp):
+                grp.append(a)
         else:
-            groups[a.ref] = [a]
+            unmatched.append(a)
+    # Group remaining singletons via O(N) canonical title buckets + shared CatalogRelease root.
+    if unmatched:
+        bucket_groups: dict[str, list[list[CatalogAlbum]]] = {}
+        for grp in groups.values():
+            tk = release_records.release_title_key(grp[0].title)
+            if tk:
+                bucket_groups.setdefault(tk, []).append(grp)
+        for a in unmatched:
+            rid = release_roots.get(a.ref)
+            if rid is not None and rid in by_root:
+                grp = groups[by_root[rid]]
+                if not any(x.ref == a.ref for x in grp):
+                    grp.append(a)
+                continue
+            tk = release_records.release_title_key(a.title)
+            cands = bucket_groups.get(tk, []) if tk else []
+            matches = [
+                grp for grp in cands
+                if all(release_records.same_release(a, b, linked_profiles=True) for b in grp)
+            ]
+            if len(matches) == 1:
+                matches[0].append(a)
+            else:
+                groups[a.ref] = [a]
+                if rid is not None:
+                    by_root.setdefault(rid, a.ref)
+                if tk:
+                    bucket_groups.setdefault(tk, []).append(groups[a.ref])
     return groups
 
 
@@ -396,7 +432,7 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
             await profiles.record(s, page.artist.ref, profiles.own(page.artist.ref, page.albums))
     await s.commit()  # who the record is of is known from now on
     t = step("records", t0)
-    groups = await artist_albums(s, [a for page in pages for a in page.albums], timer)
+    # Persist freshly fetched discographies BEFORE discovery so save_pairs -> registry.remember always merges into real roots.
     fresh_pages = [page for page in pages if page.artist.ref in observed and page.albums]
     if fresh_pages:
         await discographies.save(s, (a for page in fresh_pages for a in page.albums), {
@@ -404,6 +440,7 @@ async def assemble_artist(s: AsyncSession, ref: str, *, progress: SourceProgress
         }, set(), summary=True)
         await s.commit()
         notify()
+    groups = await artist_albums(s, [a for page in pages for a in page.albums], timer)
     t = step("releases", t)
     who = await artists.by_id(s, profile.hub_artist_id)
     heads = [group[0].model_copy(update={"tracks": None}) for group in groups.values()]
@@ -443,7 +480,8 @@ async def present_artist(s: AsyncSession, who: Any, page: ArtistAssembly, user_i
     profile = page.artist
     _, _, saved = await discographies.stored(s, who, with_tracks=False)
     groups = await artist_albums(s, [*saved, *page.albums], discover=False) if saved else {}
-    albums = await annotate_albums(s, [group[0] for group in groups.values()] if groups else page.albums, user_id)
+    cards = [group[0].model_copy(update={"tracks": None}) for group in groups.values()] if groups else page.albums
+    albums = await annotate_albums(s, cards, user_id)
     for album in albums:
         album.found_in = list(dict.fromkeys([*page.found_in.get(album.ref, []), *release_records.album_sources(groups.get(album.ref, []))]))
     represented = {a.library_album_id for a in albums}

@@ -12,17 +12,24 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import registry
 from app.catalog.models import CatalogAlbum, CatalogTrack
-from app.catalog.release_matches import effective_explicit, same_kind, track_count
-from app.identity import names
+from app.catalog.release_matches import (
+    _release_version,
+    _same_upc,
+    _strong_isrc_match,
+    _titles_alike,
+    effective_explicit,
+    same_kind,
+    track_count,
+)
 from app.library import artists
 from app.matching import versions
-from app.matching.normalize import clean_isrc, normalize_title
+from app.matching.normalize import clean_isrc, normalize_title, same_version
 from app.models.base import utcnow
 from app.models.catalog import CatalogCleanIsrc, CatalogRelease
 from app.models.library import Track, TrackCatalogRef, TrackIsrc
@@ -30,7 +37,7 @@ from app.models.library import Track, TrackCatalogRef, TrackIsrc
 log = logging.getLogger(__name__)
 
 _CLEAN_DURATION_TOLERANCE_S = 5
-_CLEAN_DATE_DAYS = 7
+_CLEAN_DATE_DAYS = 30
 
 
 def _ordered_tracks(album: CatalogAlbum) -> list[CatalogTrack]:
@@ -44,7 +51,8 @@ def _base_key(album: CatalogAlbum) -> tuple[str, int] | None:
     count = track_count(album)
     if not count:
         return None
-    title = artists.fold(normalize_title(versions.release_title(album.title)).text)
+    nt = normalize_title(versions.release_title(album.title))
+    title = nt.latin or artists.fold(nt.text)
     if not title:
         return None
     return title, count
@@ -68,29 +76,83 @@ def _is_clean_copy(explicit: CatalogAlbum, clean: CatalogAlbum) -> bool:
     return clean.source == explicit.source and clean.explicit is False
 
 
+def _is_trackless_clean_match(explicit: CatalogAlbum, clean: CatalogAlbum) -> bool:
+    """Confirm a trackless Clean edition (e.g. Apple Music `contentRating == 'clean'` or `(Clean)` title)
+    matches an Explicit release on near date, track count, kind, edition marks, and title."""
+    if explicit.ref == clean.ref or explicit.explicit is not True:
+        return False
+    if effective_explicit(clean.source, clean.explicit, clean.title) is not False:
+        return False
+    if _same_upc(explicit, clean):
+        return False
+    if not same_kind(explicit, clean):
+        return False
+    if (versions.edition_marks(explicit.title) != versions.edition_marks(clean.title)
+            or not same_version(_release_version(explicit.title), _release_version(clean.title))):
+        return False
+    if not _titles_alike(versions.release_title(explicit.title), versions.release_title(clean.title)):
+        return False
+    cnt = track_count(explicit)
+    if not cnt or cnt != track_count(clean):
+        return False
+    return _near_dates(explicit, clean)
+
+
+def _clean_tracks_compatible(
+    left: list[CatalogTrack], right: list[CatalogTrack], *, confirmed_clean: bool, near_date: bool,
+) -> bool:
+    """Verify tracklists match for Explicit vs Clean, allowing shortened censored cuts and reissue date drift."""
+    close_durs = 0
+    shared_isrcs = 0
+    all_tight_durs = True
+    for e_tr, c_tr in zip(left, right, strict=True):
+        if not _titles_alike(e_tr.title, c_tr.title):
+            return False
+        e_code, c_code = clean_isrc(e_tr.isrc), clean_isrc(c_tr.isrc)
+        if e_code and c_code and e_code == c_code:
+            shared_isrcs += 1
+        if e_tr.duration_s and c_tr.duration_s:
+            diff = abs(e_tr.duration_s - c_tr.duration_s)
+            if diff > 2:
+                all_tight_durs = False
+            if diff <= _CLEAN_DURATION_TOLERANCE_S:
+                close_durs += 1
+            elif confirmed_clean and c_tr.duration_s < e_tr.duration_s and c_tr.explicit is not True:
+                continue  # Censored track cut shorter than explicit master (e.g. explicit skit/outro removed).
+            else:
+                return False
+        else:
+            all_tight_durs = False
+            close_durs += 1
+    if not near_date:
+        return confirmed_clean and len(left) >= 3 and all_tight_durs
+    if close_durs == len(left):
+        return True
+    return shared_isrcs * 2 >= len(left) or (len(left) >= 3 and close_durs >= len(left) - max(1, len(left) // 4))
+
+
 def clean_explicit_track_pairs(
     explicit: CatalogAlbum, clean: CatalogAlbum,
 ) -> list[tuple[CatalogTrack, CatalogTrack]] | None:
     """Pair tracks of an Explicit release and its confirmed Clean edition, or None if they don't match."""
     if explicit.ref == clean.ref or explicit.explicit is not True or not _is_clean_copy(explicit, clean):
         return None
+    # Same UPC or 100% shared ISRCs means one master with a mis-tagged flag, NOT a Clean edition.
+    if _same_upc(explicit, clean) or _strong_isrc_match(explicit, clean, require_all=True):
+        return None
     if not same_kind(explicit, clean):
         return None
     if (versions.edition_marks(explicit.title) != versions.edition_marks(clean.title)
-            or names.version(versions.release_title(explicit.title)) != names.version(versions.release_title(clean.title))):
+            or not same_version(_release_version(explicit.title), _release_version(clean.title))):
         return None
-    if normalize_title(versions.release_title(explicit.title)).text != normalize_title(versions.release_title(clean.title)).text:
+    if not _titles_alike(versions.release_title(explicit.title), versions.release_title(clean.title)):
         return None
     left, right = _ordered_tracks(explicit), _ordered_tracks(clean)
     if not left or len(left) != track_count(explicit) or len(right) != track_count(clean) or len(left) != len(right):
         return None
-    if not _near_dates(explicit, clean):
+    confirmed_clean = effective_explicit(clean.source, clean.explicit, clean.title) is False
+    if not _clean_tracks_compatible(left, right, confirmed_clean=confirmed_clean, near_date=_near_dates(explicit, clean)):
         return None
-    for e_tr, c_tr in zip(left, right, strict=True):
-        if normalize_title(e_tr.title).text != normalize_title(c_tr.title).text:
-            return None
-        if e_tr.duration_s and c_tr.duration_s and abs(e_tr.duration_s - c_tr.duration_s) > _CLEAN_DURATION_TOLERANCE_S:
-            return None
     return list(zip(left, right, strict=True))
 
 
@@ -98,15 +160,25 @@ async def _record_clean_isrcs(
     s: AsyncSession,
     release_id: int,
     pairs: list[tuple[CatalogTrack, CatalogTrack]],
+    *,
+    parent_isrcs: set[str] | frozenset[str] = frozenset(),
+    clean_confirmed: bool = False,
 ) -> int:
     rows: list[dict[str, object]] = []
     explicit_to_clean: dict[str, set[str]] = defaultdict(set)
     ref_to_clean: dict[str, set[str]] = defaultdict(set)
     now = utcnow()
     for e_tr, c_tr in pairs:
+        # Only tracks that are actually explicit on the Explicit edition and non-explicit on the Clean edition
+        # carry censored Clean ISRCs (prevents poisoning non-explicit tracks on an Explicit album).
+        if e_tr.explicit is not True or c_tr.explicit is True:
+            continue
         c_code = clean_isrc(c_tr.isrc)
         e_code = clean_isrc(e_tr.isrc)
-        if not c_code or (e_code and c_code == e_code):
+        if not c_code or c_code in parent_isrcs or (e_code and c_code == e_code):
+            continue
+        # Without a differing explicit ISRC, only trust an explicitly confirmed Clean master's track.
+        if e_code is None and not (clean_confirmed and c_tr.explicit is False):
             continue
         rows.append({
             "isrc": c_code,
@@ -153,6 +225,10 @@ async def _record_clean_isrcs(
     return len(deduped)
 
 
+def _parent_isrcs(copies: list[CatalogAlbum]) -> set[str]:
+    return {c for a in copies for t in (a.tracks or ()) if t.isrc and (c := clean_isrc(t.isrc))}
+
+
 async def fold_clean_editions(s: AsyncSession, releases: dict[int, list[CatalogAlbum]]) -> int:
     """Fold standalone Clean editions under their matching Explicit releases and persist their censored ISRCs."""
     buckets: dict[tuple[str, int], list[int]] = defaultdict(list)
@@ -161,7 +237,7 @@ async def fold_clean_editions(s: AsyncSession, releases: dict[int, list[CatalogA
         for key in keys:
             buckets[key].append(ident)
 
-    matches: list[tuple[int, int, list[tuple[CatalogTrack, CatalogTrack]]]] = []
+    matches: list[tuple[int, int, list[tuple[CatalogTrack, CatalogTrack]], bool]] = []
     used_clean: set[int] = set()
     for group in buckets.values():
         if len(group) < 2:
@@ -178,17 +254,25 @@ async def fold_clean_editions(s: AsyncSession, releases: dict[int, list[CatalogA
                 continue
             for eid in explicit_ids:
                 paired: list[tuple[CatalogTrack, CatalogTrack]] | None = None
-                for exp_album in releases[eid]:
-                    if exp_album.explicit is not True:
-                        continue
+                paired_confirmed = False
+                trackless_ok = False
+                # Prefer explicit copies carrying ISRCs (am/dz/sp) over ISRC-less copies (ym).
+                exp_ordered = sorted(
+                    (a for a in releases[eid] if a.explicit is True),
+                    key=lambda a: (0 if any(t.isrc for t in (a.tracks or ())) else 1, a.ref),
+                )
+                for exp_album in exp_ordered:
                     for cln_album in clean_copies:
                         if (hit := clean_explicit_track_pairs(exp_album, cln_album)) is not None:
                             paired = hit
+                            paired_confirmed = effective_explicit(cln_album.source, cln_album.explicit, cln_album.title) is False
                             break
+                        if not trackless_ok and _is_trackless_clean_match(exp_album, cln_album):
+                            trackless_ok = True
                     if paired is not None:
                         break
-                if paired is not None:
-                    matches.append((eid, cid, paired))
+                if paired is not None or trackless_ok:
+                    matches.append((eid, cid, paired or [], paired_confirmed))
                     used_clean.add(cid)
                     break
 
@@ -196,14 +280,10 @@ async def fold_clean_editions(s: AsyncSession, releases: dict[int, list[CatalogA
         return 0
 
     await registry.lock_editions(s)
-    ids = {i for eid, cid, _ in matches for i in (eid, cid)}
+    ids = {i for eid, cid, _, _ in matches for i in (eid, cid)}
     rows = {r.id: r for r in await s.scalars(select(CatalogRelease).where(CatalogRelease.id.in_(ids)))}
-    parents_with_children = set(await s.scalars(
-        select(CatalogRelease.edition_of_id).where(CatalogRelease.edition_of_id.in_([cid for _, cid, _ in matches]))
-    ))
-
     folded = 0
-    for eid, cid, paired in matches:
+    for eid, cid, paired, paired_confirmed in matches:
         exp_row, cln_row = rows.get(eid), rows.get(cid)
         if exp_row is None or cln_row is None:
             continue
@@ -211,11 +291,24 @@ async def fold_clean_editions(s: AsyncSession, releases: dict[int, list[CatalogA
             continue
         if cln_row.merged_into_id is not None or cln_row.edition_of_id is not None:
             continue
-        if cln_row.album_id is not None or cid in parents_with_children:
+        if cln_row.album_id is not None:
             continue
+        # Reparent any child editions of the Clean release and repoint any merged rows to the active Explicit root.
+        await s.execute(
+            update(CatalogRelease)
+            .where(CatalogRelease.edition_of_id == cln_row.id)
+            .values(edition_of_id=exp_row.id)
+        )
+        await s.execute(
+            update(CatalogRelease)
+            .where(CatalogRelease.merged_into_id == cln_row.id)
+            .values(merged_into_id=exp_row.id)
+        )
         cln_row.edition_of_id = exp_row.id
         cln_row.is_clean_edition = True
-        saved_codes = await _record_clean_isrcs(s, exp_row.id, paired)
+        saved_codes = await _record_clean_isrcs(
+            s, exp_row.id, paired, parent_isrcs=_parent_isrcs(releases[eid]), clean_confirmed=paired_confirmed,
+        )
         folded += 1
         log.info("clean edition %d folded into explicit release %d (%d censored ISRCs)", cid, eid, saved_codes)
     if folded:

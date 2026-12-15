@@ -100,7 +100,7 @@ async def _resolve(ref: str, *, probe: bool, remembered: bool) -> Choice:
         return await _resolve_file(ref, probe=probe, remembered=remembered)
     if src == "nd":
         return await _resolve_song(ref, id_)
-    if src not in ("lib", "dz", "ym", "sp", "hm") or (src == "hm" and "hitmoz" not in svc.providers):
+    if src not in ("lib", *CATALOGS) or (src == "hm" and "hitmoz" not in svc.providers):
         raise ListenError(400, "Этот трек нельзя послушать")
     choice = await _remembered(ref) if remembered else None
     how = "remembered"

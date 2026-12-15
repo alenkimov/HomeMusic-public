@@ -32,6 +32,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit
+from app.catalog.cache import drop_artist_pages
 from app.catalog.credits import contains_multiple_credits
 from app.catalog.models import numeric_id
 from app.library.credits import composite, split_artists
@@ -358,7 +359,7 @@ def beside(names_: list[str] | None, refs: list[str | None] | None) -> dict[str,
     one, or say nothing: a list of another length is of other names (a service's names by the catalog's records),
     and would give an artist somebody else's record."""
     names_, refs = names_ or [], refs or []
-    return {key(n): r for n, r in zip(names_, refs) if n and r} if len(names_) == len(refs) else {}
+    return {key(n): r for n, r in zip(names_, refs, strict=True) if n and r} if len(names_) == len(refs) else {}
 
 
 def refs_of(catalog: dict[str, Any] | None) -> dict[str, str]:
@@ -372,7 +373,7 @@ def refs_of(catalog: dict[str, Any] | None) -> dict[str, str]:
 
 def credit_line(text: str | None, parts: list[str], theirs: list[Artist]) -> str:
     """A line of credits in the artists' names; one that names them rightly already stays as it was written."""
-    if all(a.name == p for a, p in zip(theirs, parts)):
+    if all(a.name == p for a, p in zip(theirs, parts, strict=False)):
         return (text or "").strip()
     out: list[str] = []
     for a in theirs:
@@ -627,6 +628,7 @@ async def set_main(s: AsyncSession, user_id: int | None, artist: Artist, name_id
         return False
     _journal(s, user_id, artist.id, {"main": [artist.name, row.name]})
     artist.name = row.name
+    await drop_artist_pages(s, artist.id)
     await s.flush()
     return True
 
@@ -706,6 +708,7 @@ async def merge(s: AsyncSession, user_id: int | None, into: Artist, other: Artis
     await s.execute(update(Artist).where(Artist.merged_into_id == other.id).values(merged_into_id=into.id))
     other.merged_into_id = into.id
     into.editions_dirty = True
+    await drop_artist_pages(s, into.id, other.id)
     await s.flush()
     return was
 
@@ -744,6 +747,7 @@ async def unmerge(s: AsyncSession, user_id: int | None, into: Artist, other: Art
             await s.execute(insert(table).values(low_id=low, high_id=high).on_conflict_do_nothing())
     await audit.revert_transfer(s, "artist", into.id, other.id, list(was.get("events") or []))
     _journal(s, user_id, into.id, {"unmerged": [into.name, other.name]})
+    await drop_artist_pages(s, into.id, other.id)
     await s.flush()
 
 
@@ -790,5 +794,6 @@ async def detach_profile(s: AsyncSession, user_id: int, artist: Artist, ref: str
         artist_id=detached.id, name=detached.name, key=key(detached.name), folded=fold(detached.name), source="catalog",
     ).on_conflict_do_nothing(index_elements=[ArtistName.key]))
     await apart(s, artist, detached)
+    await drop_artist_pages(s, artist.id)
     _journal(s, user_id, artist.id, {"profile": [ref, None], "detached_artist": [None, detached.id]})
     return True

@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog.cache import drop_artist_pages
 from app.catalog.models import CatalogAlbum, CatalogNotFound
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
@@ -157,6 +158,7 @@ async def tie_profile(s: AsyncSession, artist_id: int, ref: str) -> None:
     if await known_empty(s, [ref]):
         return
     await s.execute(insert(ArtistRef).values(ref=ref, artist_id=artist_id).on_conflict_do_nothing())
+    await drop_artist_pages(s, artist_id)
 
 
 async def apart_in_a_catalog(s: AsyncSession, pairs: Iterable[tuple[int, int]]) -> set[tuple[int, int]]:

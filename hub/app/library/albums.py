@@ -6,11 +6,12 @@ from __future__ import annotations
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.catalog import registry as release_registry
 from app.catalog.models import split_ref
 from app.library import access, artists
 from app.models.accounts import User
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
-from app.models.library import Album, AlbumName, Track
+from app.models.library import Album, AlbumName, Track, TrackFile
 
 
 async def found(s: AsyncSession, user: User, q: str | None, *, offset: int, limit: int) -> list[Album]:
@@ -60,9 +61,27 @@ async def named_by_catalog(s: AsyncSession, a: Album) -> bool:
 
 
 async def song_of_catalog_album(s: AsyncSession, ref: str) -> str | None:
-    """A Navidrome song of the library's album a catalog's album is (only Deezer's are tied by id)."""
-    src, id_ = split_ref(ref)
-    if src != "dz":
-        return None
-    return (await s.execute(select(Track.nd_song_id).join(Album, Album.id == Track.album_id)
-                            .where(Track.nd_song_id.is_not(None), Album.deezer_album_id == id_).limit(1))).scalar_one_or_none()
+    """A Navidrome song of the library's album a catalog release is (works for all catalogs via `CatalogReleaseRef`)."""
+    if ref.startswith("lib:") and ref[4:].isdecimal():
+        return (await s.execute(
+            select(TrackFile.nd_song_id).join(Track, Track.id == TrackFile.track_id)
+            .where(Track.album_id == int(ref[4:]), TrackFile.main.is_(True), TrackFile.nd_song_id.is_not(None)).limit(1)
+        )).scalar_one_or_none()
+    if (rel := await release_registry.by_address(s, ref)) is not None:
+        root = await release_registry.primary(s, rel)
+        if root.album_id is not None:
+            song = (await s.execute(
+                select(TrackFile.nd_song_id).join(Track, Track.id == TrackFile.track_id)
+                .where(Track.album_id == root.album_id, TrackFile.main.is_(True), TrackFile.nd_song_id.is_not(None)).limit(1)
+            )).scalar_one_or_none()
+            if song is not None:
+                return song
+    if ":" in ref:
+        src, id_ = split_ref(ref)
+        if src == "dz":
+            return (await s.execute(
+                select(TrackFile.nd_song_id).join(Track, Track.id == TrackFile.track_id)
+                .join(Album, Album.id == Track.album_id)
+                .where(TrackFile.main.is_(True), TrackFile.nd_song_id.is_not(None), Album.deezer_album_id == id_).limit(1)
+            )).scalar_one_or_none()
+    return None

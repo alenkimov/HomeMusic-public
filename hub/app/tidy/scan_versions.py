@@ -80,6 +80,7 @@ async def find_versions(
                 TidyProposal.undo_json["different_song"].as_boolean().is_(True)))).all()
     }
     different.update(await manually_separated(s, scope))
+    different.update(frozenset(pair) for pair in await _apart(s, track_id))
     first_list = list(first)
     with_file: set[int] = set()
     # Lightweight scan tuples: tid -> (title, artist, song_key)

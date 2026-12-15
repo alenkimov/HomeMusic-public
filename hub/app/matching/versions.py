@@ -24,35 +24,54 @@ import re
 from app.matching.normalize import normalize_title, version_kind
 
 # the kinds a track of a single may be, set apart from the album's recording of the song
-TRACK_KINDS = {"remix", "live", "acoustic", "instrumental", "extended", "edit", "demo", "sped up", "slowed"}
+TRACK_KINDS = {"remix", "live", "acoustic", "instrumental", "a cappella", "extended", "edit", "demo", "sped up", "slowed"}
 # a track's own cut of the recording: another track, told by its length
 TRACK_EDITS = re.compile(r"\b(single version|radio (?:edit|version))\b", re.I)
 _TRACK_EDIT_SUFFIX = re.compile(r"(?:\s*\(|\s+-\s+)([^()]*\b(?:radio (?:edit|version)|single version)\b)[\s)]*$", re.I)
-_A_CAPPELLA = re.compile(r"[\s\-–—([]+(a\s*cap{1,2}ella)(?:\s+version)?[\s)\]]*$", re.I)
+_BARE_A_CAPPELLA = re.compile(r"[\s\-–—([]+(a\s*cap{1,2}ella)(?:\s+version)?[\s)\]]*$", re.I)
 # a version named as such: «String Quintet Version», «Orchestral Version», «Версия 2026» — another recording of the
 # song; not the album's own one («Album Version», «Original Version»)
 _NAMED_VERSION = re.compile(r"\bversion\b|\bверси[яи]\b", re.I)
 _SAME_AS_ALBUM = re.compile(r"\b(?:album|original|lp|main|explicit|clean|dirty)\s+version\b", re.I)
 
-# another edition of a release
+# another edition of a release (orthogonal to clean/explicit, which is handled by `effective_explicit`)
 EDITIONS = re.compile(
-    r"\b(?:deluxe|expanded|anniversary|remaster\w*|reissue|bonus|international edition|"
-    r"special edition|limited edition|standard edition|complete edition|super deluxe|mono|stereo|clean|explicit)\b"
+    r"\b(?:super\s+deluxe|deluxe|expanded|anniversary|remaster\w*|reissue|bonus|international edition|"
+    r"special edition|limited edition|standard edition|complete edition|mono|stereo)\b"
     r"|デラックス|リマスター|限定盤|通常盤|初回盤|делюкс|ремастер\w*",
     re.IGNORECASE,
 )
+_EDITION_CANON = (
+    (re.compile(r"^(?:remaster\w*|ремастер\w*|リマスター)$", re.I), "remaster"),
+    (re.compile(r"^(?:делюкс|デラックス)$", re.I), "deluxe"),
+)
 # an edition with more tracks than the album: what is put with the album as its Deluxe
 # — «Deluxe» however it is written; the rest in brackets or with «Edition» («Something Special» is a name)
-_MORE = r"(?:\d+(?:st|nd|rd|th)\s+)?(?:expanded|anniversary|complete|special|bonus\s+tracks?)"
+_REMASTER_TAIL = re.compile(
+    r"\s*[(\[]\s*(?:(?:\d{4}\s+)?(?:remix\s*[&+]\s*)?remaster\w*(?:\s+\d{4})?)\s*[)\]]\s*$", re.I,
+)
+_DELUXE_CORE = (
+    r"(?:(?:(?:the|\d{4}|\d+(?:st|nd|rd|th)\s+anniversary|remaster\w*)[\s/&,;–-]+)+)?"
+    r"(?:super\s+)?deluxe(?:\s+(?:box\s+set|edition|version))?"
+    r"(?:[\s/&,;–-]+(?:remaster\w*(?:\s+\d{4})?|box\s+set|edition|version))*"
+)
+_MORE_PREFIX = r"(?:(?:the|\d{4}|\d+(?:st|nd|rd|th)\s+anniversary|\d+(?:st|nd|rd|th)|remaster\w*|collector'?s)[\s/&,–-]+)*"
+_MORE_CORE = (
+    r"(?:expanded|anniversary|complete|special|"
+    r"bonus(?:\s+(?:tracks?|videos?|audio))?(?=\s+(?:edition|version|box\s+set))|bonus\s+tracks?)"
+)
+_MORE_SUFFIX = r"(?:[\s/&,–-]+(?:expanded|anniversary|complete|special|edition|version|box\s+set|remaster\w*(?:\s+\d{4})?))*"
 _EXPANDED = re.compile(
-    r"[\s\-–—([]+(?:super\s+)?deluxe(?:\s+(?:edition|version))?[\s)\]]*$"
-    rf"|\s*[(\[]\s*{_MORE}(?:\s+(?:edition|version))?\s*[)\]]\s*$"
-    rf"|\s+[-–—]\s+{_MORE}\s+(?:edition|version)\s*$", re.I)
+    rf"[\s\-–—([]+{_DELUXE_CORE}[\s)\]]*$"
+    rf"|\s*[(\[]\s*{_MORE_PREFIX}{_MORE_CORE}{_MORE_SUFFIX}\s*[)\]]\s*$"
+    rf"|\s+[-–—]\s+{_MORE_PREFIX}{_MORE_CORE}(?:[\s/&,–-]+(?:expanded|edition|version|box\s+set))+\s*$", re.I)
 # what only one catalog writes of a release
 _RELEASE_LABEL = re.compile(
-    r"\s*[(\[]\s*(?:single version|album version|original version|original|explicit|explicit version"
+    r"\s*[(\[]\s*(?:single version|album version|original version|original|"
+    r"explicit|explicit version|clean|clean version|clean edit|edited|censored"
     # a soundtrack said so by one catalog of the release named for its film or series («… Opening Theme (Soundtrack)»)
-    r"|(?:original\s+)?(?:motion\s+picture\s+|television\s+|tv\s+|game\s+)?soundtrack|ost)\s*[)\]]\s*$", re.I)
+    r"|(?:original\s+)?(?:motion\s+picture\s+|television\s+|tv\s+|game\s+)?soundtrack|ost"
+    r"|music\s+from\s+(?:the\s+)?[^()\[\]]+)\s*[)\]]\s*$", re.I)
 _TAIL = re.compile(r"\s*[(\[]\s*([^()\[\]]+?)\s*[)\]]\s*$")
 # the guests a catalog writes in a release's name («Wah Wah World (feat. Hatsune Miku & Kagamine Rin)» of Yandex,
 # «Wah Wah World» of Deezer): credits, not the name
@@ -76,20 +95,28 @@ def track_version(title: str) -> tuple[str, str | None]:
     """A track's name as compared, and the version it says, if it says another recording or a cut of it (`None`:
     the recording the name alone is)."""
 
-    if marker := _A_CAPPELLA.search(title):
-        return normalize_title(title[:marker.start()]).text, "a cappella"
     if marker := _TRACK_EDIT_SUFFIX.search(title):
         return normalize_title(title[:marker.start()]).text, marker[1].casefold()[:64]
     name = normalize_title(title)
     if name.version and (TRACK_EDITS.search(name.version) or version_kind(name.version) in TRACK_KINDS or (
             _NAMED_VERSION.search(name.version) and not _SAME_AS_ALBUM.search(name.version))):
         return name.text, name.version[:64]
+    if marker := _BARE_A_CAPPELLA.search(title):
+        return normalize_title(title[:marker.start()]).text, "a cappella"
     return name.text, None
 
 
+def _canon_edition(mark: str) -> str:
+    low = " ".join(mark.casefold().split())
+    for rx, canon in _EDITION_CANON:
+        if rx.match(low):
+            return canon
+    return low
+
+
 def edition_marks(title: str) -> frozenset[str]:
-    """The words that tell an edition of a release apart («deluxe», «remastered»…), as a set to compare."""
-    return frozenset(m.casefold() for m in EDITIONS.findall(release_title(title)))
+    """The words that tell an edition of a release apart («deluxe», «remaster»…), normalized to compare."""
+    return frozenset(_canon_edition(m) for m in EDITIONS.findall(release_title(title)))
 
 
 def release_title(title: str) -> str:
@@ -106,12 +133,15 @@ def release_title(title: str) -> str:
 
 def expanded(title: str) -> bool:
     """An edition of an album with more tracks than it: Deluxe, Expanded, Anniversary, Special, Complete."""
-    return bool(_EXPANDED.search(title))
+    base = _REMASTER_TAIL.sub("", title)
+    return bool(_EXPANDED.search(base))
 
 
 def without_expanded(title: str) -> str:
     """The album's name under its Deluxe's («Juno (Deluxe)» → «Juno»)."""
-    return _EXPANDED.sub("", title)
+    base = _REMASTER_TAIL.sub("", title)
+    cut = _EXPANDED.sub("", base)
+    return _REMASTER_TAIL.sub("", cut)
 
 
 def speed(title: str) -> tuple[str, str | None]:

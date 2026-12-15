@@ -21,9 +21,20 @@ from app.library import artists
 from app.library.schemas import LibTrackOut
 from app.lyrics import archive
 from app.matching.normalize import fingerprint
+from app.models.artists import TrackArtist
 from app.models.downloads import DownloadItem
 from app.models.imports import ImportItem
-from app.models.library import Track, TrackCatalogRef, TrackFile
+from app.models.library import (
+    Song,
+    SongTrack,
+    Track,
+    TrackApart,
+    TrackCatalogRef,
+    TrackFile,
+    TrackIsrc,
+    TrackLink,
+    TrackName,
+)
 from app.models.playlists import Playlist, PlaylistItem
 from app.models.plays import PlayEvent
 from app.models.tags import TrackTag
@@ -202,6 +213,69 @@ async def merge_into(s: AsyncSession, gone: Track, keep: Track) -> dict[str, Any
         ids = list((await s.execute(update(model).where(model.track_id == gone.id).values(track_id=keep.id)
                                     .returning(model.id))).scalars())
         record[key] = ids
+    # Transfer TrackIsrc (non-conflicting), TrackName (non-conflicting), TrackLink (non-conflicting).
+    transferred_codes: list[str] = []
+    for row in list(await s.scalars(select(TrackIsrc).where(TrackIsrc.track_id == gone.id))):
+        row.track_id = keep.id
+        transferred_codes.append(row.isrc)
+    record["codes"] = transferred_codes
+    record["code_added"] = None
+    own_isrc = (gone.isrc or "").upper()
+    if own_isrc and own_isrc != (keep.isrc or "").upper():
+        if not keep.isrc:
+            keep.isrc = gone.isrc
+            record["isrc_filled"] = gone.isrc
+        elif await s.get(TrackIsrc, own_isrc) is None:
+            s.add(TrackIsrc(isrc=own_isrc, track_id=keep.id, censored=False))
+            record["code_added"] = own_isrc
+    keep_name_keys = set(await s.scalars(select(TrackName.key).where(TrackName.track_id == keep.id)))
+    for tn in list(await s.scalars(select(TrackName).where(TrackName.track_id == gone.id))):
+        if tn.key not in keep_name_keys:
+            tn.track_id = keep.id
+            keep_name_keys.add(tn.key)
+    keep_link_svcs = set(await s.scalars(select(TrackLink.service).where(TrackLink.track_id == keep.id)))
+    for tl in list(await s.scalars(select(TrackLink).where(TrackLink.track_id == gone.id))):
+        if tl.service not in keep_link_svcs:
+            tl.track_id = keep.id
+            keep_link_svcs.add(tl.service)
+    # Transfer SongTrack membership cleanly while preserving Song invariants (no singleton Song, valid preferred_track_id, respect TrackApart).
+    gone_st = await s.get(SongTrack, gone.id)
+    if gone_st is not None:
+        keep_st = await s.get(SongTrack, keep.id)
+        gone_song_id = gone_st.song_id
+        peers = list(await s.scalars(select(SongTrack.track_id).where(
+            SongTrack.song_id == gone_song_id, SongTrack.track_id != gone.id,
+        )))
+        apart_peers = set()
+        if peers:
+            for lo, hi in (await s.execute(select(TrackApart.low_id, TrackApart.high_id).where(
+                (TrackApart.low_id == keep.id) | (TrackApart.high_id == keep.id)
+            ))).all():
+                apart_peers.add(hi if lo == keep.id else lo)
+        if keep_st is None and peers and not (set(peers) & apart_peers):
+            # Move `gone`'s slot to `keep` in the same Song.
+            gone_st.track_id = keep.id
+            song_row = await s.get(Song, gone_song_id)
+            if song_row is not None and song_row.preferred_track_id == gone.id:
+                song_row.preferred_track_id = keep.id
+        else:
+            # Either `keep` already has a Song or `keep` is apart from `gone`'s peers: detach `gone` cleanly.
+            await s.delete(gone_st)
+            await s.flush()
+            if keep_st is not None and gone_song_id != keep_st.song_id and peers and not (set(peers) & apart_peers):
+                await s.execute(update(SongTrack).where(SongTrack.song_id == gone_song_id).values(song_id=keep_st.song_id))
+                await s.execute(delete(Song).where(Song.id == gone_song_id))
+            else:
+                remaining = list(await s.scalars(
+                    select(SongTrack.track_id).where(SongTrack.song_id == gone_song_id).order_by(SongTrack.joined_at, SongTrack.track_id)
+                ))
+                if len(remaining) < 2:
+                    await s.execute(delete(SongTrack).where(SongTrack.song_id == gone_song_id))
+                    await s.execute(delete(Song).where(Song.id == gone_song_id))
+                else:
+                    song_row = await s.get(Song, gone_song_id)
+                    if song_row is not None and song_row.preferred_track_id == gone.id:
+                        song_row.preferred_track_id = keep.id if keep.id in remaining else remaining[0]
     record["refs"] = sorted({r for r in (gone.ref, *(await s.execute(
         select(TrackCatalogRef.ref).where(TrackCatalogRef.track_id == gone.id))).scalars()) if r})
     record["playlists"] = sorted(set(record["playlists"]))
@@ -235,6 +309,13 @@ async def unmerge(s: AsyncSession, back: Track, keep: Track, record: dict[str, A
         if record.get(key):
             await s.execute(update(model).where(model.id.in_(record[key]), model.track_id == keep.id)
                             .values(track_id=back.id))
+    if record.get("codes"):
+        await s.execute(update(TrackIsrc).where(TrackIsrc.isrc.in_(record["codes"]), TrackIsrc.track_id == keep.id)
+                        .values(track_id=back.id))
+    if record.get("code_added"):
+        await s.execute(delete(TrackIsrc).where(TrackIsrc.isrc == record["code_added"], TrackIsrc.track_id == keep.id))
+    if record.get("isrc_filled") and keep.isrc == record["isrc_filled"]:
+        keep.isrc = None
     if record.get("bound"):
         await s.execute(delete(TrackCatalogRef).where(TrackCatalogRef.track_id == keep.id,
                                                       TrackCatalogRef.ref.in_(record["bound"])))
@@ -300,10 +381,27 @@ async def ids_by_songs(s: AsyncSession, nd_song_ids: set[str]) -> dict[str, int]
 
 
 async def ids_by_refs(s: AsyncSession, refs: set[str]) -> dict[str, int]:
-    """The track of each of these catalog refs."""
+    """The track of each of these catalog refs (`TrackCatalogRef` union `Track.ref`)."""
     if not refs:
         return {}
-    return dict((await s.execute(select(Track.ref, Track.id).where(Track.ref.in_(refs)))).all())
+    out = dict((await s.execute(
+        select(TrackCatalogRef.ref, TrackCatalogRef.track_id).where(TrackCatalogRef.ref.in_(refs))
+    )).all())
+    missing = refs - out.keys()
+    if missing:
+        out.update((await s.execute(select(Track.ref, Track.id).where(Track.ref.in_(missing)))).all())
+    return out
+
+
+async def filed_of_artist(s: AsyncSession, artist_id: int) -> list[Track]:
+    """Tracks with a main file credited to `artist_id` via `TrackArtist`, newest first."""
+    return list(await s.scalars(
+        select(Track)
+        .join(TrackArtist, TrackArtist.track_id == Track.id)
+        .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main.is_(True))
+        .where(TrackArtist.artist_id == artist_id)
+        .order_by(Track.id.desc())
+    ))
 
 
 async def album_ids(s: AsyncSession, track_ids: list[int]) -> set[int]:

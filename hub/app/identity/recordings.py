@@ -7,8 +7,8 @@ from functools import lru_cache
 
 from app.matching.normalize import (
     Norm,
+    clean_edition_marker,
     clean_isrc,
-    explicit_marker,
     normalize_artist,
     normalize_title,
     same_version,
@@ -48,6 +48,7 @@ class Recording:
     # who it is credited to, as the Hub knows them (`artists.Reader.credited`): one artist here under the names the
     # catalogs part them by («Auktyon», «АукцЫон») — said where it is known, then it decides over the names
     people: frozenset[str] = frozenset()
+    source: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,8 +95,8 @@ def compare(
         artist_similarity = 1.0
     duration = abs(left.duration - right.duration) if left.duration and right.duration else None
     version_a, version_b = version_of(left), version_of(right)
-    explicit_a = left.explicit if left.explicit is not None else explicit_marker(left.title)
-    explicit_b = right.explicit if right.explicit is not None else explicit_marker(right.title)
+    explicit_a = left.explicit if left.explicit is not None else clean_edition_marker(left.title)
+    explicit_b = right.explicit if right.explicit is not None else clean_edition_marker(right.title)
     conflicts = []
     if codes_a and codes_b and not same_code:
         conflicts.append("isrc")

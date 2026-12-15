@@ -28,7 +28,7 @@ from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.imports import Import, ImportCollection, ImportItem
-from app.models.library import Track, TrackFile
+from app.models.library import Track, TrackCatalogRef, TrackFile
 from app.models.plays import FavoriteSubject, PlayEvent
 from app.play_events import FavoriteTarget, event_time
 from app.song_ids import Ids
@@ -308,12 +308,17 @@ async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iter
 
 async def _album_records(s: AsyncSession, kept: Sequence[Subject], seen: set[str]) -> list[SubjectView]:
     """Tie all catalog/library refs of a release (`ref:<release_id>`, `ref:dz:...`, `ref:ym:...`, `ref:lib:<album_id>`)
-    so album likes and unlikes stay consistent regardless of which address opened the album."""
+    so album likes and unlikes stay consistent regardless of which address or edition opened the album."""
     pairs = [set(x.aliases or ()) for x in kept if x.target_type == "album"]
-    refs = {a[4:] for a in seen if a.startswith("ref:")}
-    for pair in pairs:
-        if pair & seen or any(a.startswith("ref:") for a in pair):
-            refs.update(a[4:] for a in pair if a.startswith("ref:"))
+    expanded = set(seen)
+    changed = True
+    while changed:
+        changed = False
+        for pair in pairs:
+            if pair & expanded and not pair <= expanded:
+                expanded |= pair
+                changed = True
+    refs = {a[4:] for a in expanded if a.startswith("ref:")}
     if not refs:
         return []
     rel_ids = {int(r) for r in refs if r.isdecimal()}
@@ -329,30 +334,41 @@ async def _album_records(s: AsyncSession, kept: Sequence[Subject], seen: set[str
         )).scalars())
     if not rel_ids:
         return []
-    # Follow merged_into_id chains (typically 0-1 hop) so merged releases share one alias group.
+    # Follow merged_into_id and edition_of_id chains so merged releases and editions share one alias group.
     rows = list((await s.execute(select(CatalogRelease).where(CatalogRelease.id.in_(rel_ids)))).scalars())
     by_id = {r.id: r for r in rows}
-    frontier = {r.merged_into_id for r in rows if r.merged_into_id and r.merged_into_id not in by_id}
+    frontier = {
+        t for r in rows for t in (r.merged_into_id, r.edition_of_id) if t and t not in by_id
+    }
     while frontier:
         more = list((await s.execute(select(CatalogRelease).where(CatalogRelease.id.in_(frontier)))).scalars())
         for r in more:
             by_id[r.id] = r
-        frontier = {r.merged_into_id for r in more if r.merged_into_id and r.merged_into_id not in by_id}
+        frontier = {
+            t for r in more for t in (r.merged_into_id, r.edition_of_id) if t and t not in by_id
+        }
     all_ids = set(by_id)
-    # Also include releases merged into any of these roots.
-    merged_in = list((await s.execute(
-        select(CatalogRelease).where(CatalogRelease.merged_into_id.in_(all_ids))
+    # Also include releases merged into or attached as editions of any of these roots.
+    related_in = list((await s.execute(
+        select(CatalogRelease).where(
+            or_(CatalogRelease.merged_into_id.in_(all_ids), CatalogRelease.edition_of_id.in_(all_ids))
+        )
     )).scalars())
-    for r in merged_in:
+    for r in related_in:
         by_id[r.id] = r
         all_ids.add(r.id)
 
     def root_of(rid: int) -> int:
         seen_ids: set[int] = set()
         cur = rid
-        while cur not in seen_ids and (row := by_id.get(cur)) and row.merged_into_id and row.merged_into_id in by_id:
+        while cur not in seen_ids and (row := by_id.get(cur)):
+            nxt = row.merged_into_id if row.merged_into_id in by_id else (
+                row.edition_of_id if row.edition_of_id in by_id else None
+            )
+            if nxt is None:
+                break
             seen_ids.add(cur)
-            cur = row.merged_into_id
+            cur = nxt
         return cur
 
     groups: dict[int, set[str]] = {}
@@ -410,10 +426,12 @@ async def _track_subjects(s: AsyncSession, events: Iterable[Any] = (), *, refs: 
 
     for part in chunks(refs):
         ids.update((await s.execute(select(Track.id).where(Track.ref.in_(part)))).scalars())
+        ids.update((await s.execute(select(TrackCatalogRef.track_id).where(TrackCatalogRef.ref.in_(part)))).scalars())
     for part in chunks(songs):
         ids.update((await s.execute(select(TrackFile.track_id).where(TrackFile.nd_song_id.in_(part)))).scalars())
     tracks: dict[int, tuple] = {}
     files: dict[int, list[str]] = {}
+    extra_refs: dict[int, set[str]] = {}
     for part in chunks(ids):
         for row in (await s.execute(select(Track.id, Track.ref, Track.title, Track.artist, Track.duration_s)
                                     .where(Track.id.in_(part)))).all():
@@ -422,13 +440,18 @@ async def _track_subjects(s: AsyncSession, events: Iterable[Any] = (), *, refs: 
                 TrackFile.track_id.in_(part), TrackFile.nd_song_id.is_not(None))
                 .order_by(TrackFile.main, TrackFile.id))).all():
             files.setdefault(track_id, []).append(song)
+        for track_id, cref in (await s.execute(
+            select(TrackCatalogRef.track_id, TrackCatalogRef.ref).where(TrackCatalogRef.track_id.in_(part))
+        )).all():
+            extra_refs.setdefault(track_id, set()).add(cref)
     for track_id, ref, title, artist, duration in tracks.values():
         own = files.get(track_id, [])
-        names = [f"t:{track_id}", *([f"ref:{ref}"] if ref else []), *(f"nd:{x}" for x in own)]
+        all_refs = {*(extra_refs.get(track_id, set())), *([ref] if ref else [])}
+        names = [f"t:{track_id}", *(f"ref:{r}" for r in all_refs), *(f"nd:{x}" for x in own)]
         data = {k: v for k, v in (("title", title), ("artist", artist), ("duration_s", duration)) if v}
         out.append(SubjectView(target_type="track", canonical_key=f"t:{track_id}", ref=ref,
                                nd_id=own[-1] if own else None,  # the main file's song (the last) is the one that plays
-                               aliases=sorted(names), data=data))
+                               aliases=sorted(set(names)), data=data))
     return out
 
 

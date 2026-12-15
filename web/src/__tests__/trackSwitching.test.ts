@@ -216,10 +216,15 @@ describe('track switching races, manual queue and pause during transition', () =
     vi.unstubAllGlobals();
   });
 
+function asFakeAudio(el: HTMLAudioElement | null): FakeAudio {
+  if (!(el instanceof FakeAudio)) throw new Error('expected FakeAudio');
+  return el;
+}
+
   it('handles rapid Next -> Next -> Prev without starting stale tracks and measures UI vs audio latency', async () => {
     const queue = [makeTrack(1), makeTrack(2), makeTrack(3), makeTrack(4)];
     listenMod.listen(queue[0], queue, 'playlist', 'playlist');
-    const deckA = stateMod.rt.audio as unknown as FakeAudio;
+    const deckA = asFakeAudio(stateMod.rt.audio);
     deckA.emitReadyAndPlay();
     expect(stateMod.getListenState().phase).toBe('playing');
     expect(stateMod.getListenState().track?.ref).toBe('dz:1');
@@ -227,7 +232,7 @@ describe('track switching races, manual queue and pause during transition', () =
     // Rapid burst: Next -> Track 2, Next -> Track 3, Prev -> Track 2
     listenMod.next();
     expect(stateMod.getListenState().pending?.track.ref).toBe('dz:2');
-    const standby = stateMod.rt.standby as unknown as FakeAudio;
+    const standby = asFakeAudio(stateMod.rt.standby);
     expect(standby.src).toContain('dz%3A2');
 
     listenMod.next();
@@ -267,7 +272,7 @@ describe('track switching races, manual queue and pause during transition', () =
       .mockImplementationOnce(() => new Promise((r) => { resolveM2 = r; }));
 
     listenMod.listen(queue[0], queue, 'playlist', 'playlist');
-    (stateMod.rt.audio as unknown as FakeAudio).emitReadyAndPlay();
+    asFakeAudio(stateMod.rt.audio).emitReadyAndPlay();
 
     stateMod.setState({
       manualQueue: [
@@ -308,13 +313,13 @@ describe('track switching races, manual queue and pause during transition', () =
   it('cancels pending standby track on both explicit pause and external OS audio focus pause', () => {
     const queue = [makeTrack(1), makeTrack(2), makeTrack(3)];
     listenMod.listen(queue[0], queue, 'playlist', 'playlist');
-    const deckA = stateMod.rt.audio as unknown as FakeAudio;
+    const deckA = asFakeAudio(stateMod.rt.audio);
     deckA.emitReadyAndPlay();
 
     // Start standby switch to Track 2, then pause explicitly
     listenMod.next();
     expect(stateMod.getListenState().pending?.track.ref).toBe('dz:2');
-    const standby = stateMod.rt.standby as unknown as FakeAudio;
+    const standby = asFakeAudio(stateMod.rt.standby);
 
     listenMod.pause();
     expect(stateMod.getListenState().phase).toBe('paused');
@@ -340,7 +345,7 @@ describe('track switching races, manual queue and pause during transition', () =
   it('pauses immediately without a fade timer when pausing during resolving before audio buffers', () => {
     const queue = [makeTrack(1)];
     listenMod.listen(queue[0], queue, 'playlist', 'playlist');
-    const deckA = stateMod.rt.audio as unknown as FakeAudio;
+    const deckA = asFakeAudio(stateMod.rt.audio);
     expect(stateMod.getListenState().phase).toBe('resolving');
     expect(deckA.readyState).toBe(0);
 

@@ -1,7 +1,6 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import accounts, auth, guard, links, mailer
@@ -82,16 +81,15 @@ class Appearance(Schema):
 
 
 @router.get("/appearance")
-async def appearance(user: User = Depends(auth.current_user), s: AsyncSession = Depends(get_session)) -> Appearance:
+async def appearance(user: User = Depends(auth.current_user),
+                     s: AsyncSession = Depends(get_session, scope="function")) -> Appearance:
     row = await s.get(AppSetting, f"appearance:{user.id}")
     return Appearance(**row.value_json) if row else Appearance()
 
 
 @router.put("/appearance")
 async def set_appearance(body: Appearance, user: User = Depends(auth.current_user),
-                         s: AsyncSession = Depends(get_session)) -> Appearance:
-    stmt = insert(AppSetting).values(key=f"appearance:{user.id}", value_json=body.model_dump())
-    await s.execute(stmt.on_conflict_do_update(index_elements=[AppSetting.key],
-                                             set_={"value_json": stmt.excluded.value_json}))
+                         s: AsyncSession = Depends(get_session, scope="function")) -> Appearance:
+    await accounts.set_appearance(s, user.id, body.model_dump())
     await s.commit()
     return body

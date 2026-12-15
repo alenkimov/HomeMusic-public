@@ -28,6 +28,7 @@ from app.library.artists import key
 from app.library.files import kept, main_of, trash
 from app.library.layout import (
     album_dirname,
+    canonical_relpath,
     library_abs,
     lock_library,
     move_file,
@@ -38,6 +39,8 @@ from app.library.layout import (
 )
 from app.library.tracks import bind_refs, by_ref, catalog_bound, dz_id, dz_ref
 from app.matching.normalize import fingerprint, normalize_title
+from app.matching.search_keys import album_split_key
+from app.models.artists import AlbumArtist
 from app.models.base import utcnow
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.library import Album, AlbumName, LibraryEvent, Track, TrackFile
@@ -130,8 +133,17 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
     nt = normalize_title(title)
     rows = (await s.execute(select(Album).where(Album.title == title))).scalars().all()
     if not rows:
-        # same album typed with a different case/ё/punctuation
-        rows = (await s.execute(select(Album))).scalars().all()
+        # same album typed with a different case/ё/punctuation: use indexed split_key + artist albums first
+        skey = album_split_key(title, album_artist)
+        conds = []
+        if skey:
+            conds.append(Album.split_key == skey)
+        if who := await artists.holder(s, album_artist):
+            conds.append(Album.id.in_(select(AlbumArtist.album_id).where(AlbumArtist.artist_id == who.id)))
+        if conds:
+            rows = (await s.execute(select(Album).where(or_(*conds)))).scalars().all()
+        if not rows:
+            rows = (await s.execute(select(Album))).scalars().all()
     # whose album it is: the artist here under any spelling of theirs («Auktyon» of a catalog is «Аукцыон» here)
     people = await artists.reader(s, [album_artist, *(a.album_artist for a in rows)])
     na = people.who(album_artist)
@@ -143,7 +155,7 @@ async def find_album(s: AsyncSession, *, title: str, album_artist: str, deezer_a
                 and not (year and a.year and year != a.year))
     for a in rows:
         current = normalize_title(a.title)
-        if (current.text, current.version) == (nt.text, nt.version) and compatible(a):
+        if (current.latin or current.text, current.version) == (nt.latin or nt.text, nt.version) and compatible(a):
             return a
     if catalog_refs:
         former = (await s.scalars(select(Album).join(AlbumName).where(
@@ -408,11 +420,11 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
     await asyncio.to_thread(move_file, src, dest)
     if album and cover and not (album_dir / "cover.jpg").is_file():
         await asyncio.to_thread(_write_cover_file, album_dir, cover)
-        album.cover_path = (album_dir_rel / "cover.jpg").as_posix()
+        album.cover_path = await asyncio.to_thread(canonical_relpath, album_dir_rel / "cover.jpg")
     elif album and not album.cover_path and (album_dir / "cover.jpg").is_file():
-        album.cover_path = (album_dir_rel / "cover.jpg").as_posix()  # the folder has its picture: so has the album
+        album.cover_path = await asyncio.to_thread(canonical_relpath, album_dir_rel / "cover.jpg")  # the folder has its picture: so has the album
 
-    file.path = PurePosixPath(album_dir_rel, dest.name).as_posix()
+    file.path = await asyncio.to_thread(canonical_relpath, PurePosixPath(album_dir_rel, dest.name))
     if file.chroma is None:  # the picture of its sound: the next file that is this recording is known by it
 
         got = await acoustic.of_file(dest)

@@ -30,6 +30,8 @@ from app.catalog.schemas import ServiceLinkOut
 from app.catalog.yandex import split_suffix
 from app.errors import EXTERNAL_ERRORS, http_error
 from app.library import artists
+from app.matching import versions
+from app.matching.normalize import normalize_title
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.library import Track
 from app.services import svc
@@ -46,6 +48,14 @@ ALBUM_URLS = {"dz": "https://www.deezer.com/album/{}", "ym": "https://music.yand
 TWIN_WAIT_S = 4.0  # a release's page does not wait longer for the other catalog
 
 
+def release_title_key(title: str) -> str:
+    """Canonical script-folded release title key for grouping and matching."""
+    base, suffix = split_suffix(title)
+    cleaned = base if suffix.lstrip(" ([–-").casefold().startswith(("prod. ", "prod by ")) else title
+    nt = normalize_title(versions.release_title(cleaned))
+    return nt.latin or artists.fold(nt.text) or artists.fold(cleaned)
+
+
 def same_release(a: CatalogAlbum, b: CatalogAlbum, *, linked_profiles: bool = False) -> bool:
     """Recognize the same catalog title when neither provider gives conflicting edition metadata."""
 
@@ -56,11 +66,8 @@ def same_release(a: CatalogAlbum, b: CatalogAlbum, *, linked_profiles: bool = Fa
         return False
     if not release_matches.compatible(a, b, linked_profiles=linked_profiles):
         return False
-    def title(x: CatalogAlbum) -> str:
-        base, suffix = split_suffix(x.title)
-        return artists.fold(base if suffix.lstrip(" ([–-").casefold().startswith(("prod. ", "prod by ")) else x.title)
-
-    if title(a) != title(b):
+    ta, tb = release_title_key(a.title), release_title_key(b.title)
+    if not ta or ta != tb:
         return False
     if not linked_profiles and not {artists.key(n) for n in [a.artist, *a.artists]} & {artists.key(n) for n in [b.artist, *b.artists]}:
         return False
