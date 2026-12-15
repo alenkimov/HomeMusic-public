@@ -42,7 +42,8 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
     await project_liked(s, user.id, body.get("song") or [] if body is not None else None)
     await s.commit()
     body = body or {}
-    liked = await playlists.item_refs_and_songs(s, (await playlists.liked(s, user.id)).id)
+    liked_pid = (await playlists.liked(s, user.id)).id
+    liked = await playlists.item_refs_and_songs(s, liked_pid)
     states = await snapshot(s, user.id)
     subjects = [dict(target_type=x.target_type, key=x.key, ref=x.ref, nd_id=x.nd_id,
                      liked=x.liked, liked_since=x.since, target_data=x.data,
@@ -102,7 +103,7 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
                 by_root[key] = item
     refs = {ref for ref, nd_id in liked if ref and not nd_id}  # liked tracks the library has no song of yet
     unliked = {a for x in states.values() if x.target_type == "track" and not x.liked for a in x.aliases}
-    have_nd = {nd_id for _, nd_id in liked if nd_id}
+    have_nd = await playlists.song_ids(s, liked_pid)
     raw_foreign = [x["id"] for x in body.get("song", []) if x.get("id") and f"nd:{x['id']}" not in unliked]
     unmatched_nd = [sid for sid in raw_foreign if sid not in have_nd]
     superseded = await playlists.trashed_song_ids(s, unmatched_nd)
