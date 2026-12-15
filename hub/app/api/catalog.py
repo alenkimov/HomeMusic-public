@@ -19,7 +19,7 @@ from app.api.medialib import _in_catalog
 from app.api.progress import progress_stream
 from app.api.schemas.catalog import NamesakeIn, NamesakeOut
 from app.api.schemas.library import AlbumEditionIn, AlbumEditionOut, AlbumEditionTrackOut, LibAlbumOut
-from app.auth import current_user
+from app.auth import admin_user, current_user
 from app.catalog import (
     artist_page,
     artist_tracks,
@@ -418,7 +418,7 @@ class ReleaseIdOut(Schema):
 
 
 @router.post("/album/{ref}/editions")
-async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends(current_user),
+async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends(admin_user),
                             s: AsyncSession = Depends(get_session, scope="function")) -> ReleaseIdOut:
     target = await release_editions.registered_edition(s, ref, user.id)
     source = await registry.by_address(s, body.source_ref)

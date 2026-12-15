@@ -5,6 +5,7 @@ import { fmtDuration, tracksWord, yearOf } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
+import { useSession } from '../lib/session';
 import { attempt } from '../lib/ui';
 import { ServiceIcon, serviceName } from './ServiceBadge';
 import { Button, Cover, ErrorState, Loading, Sheet } from './ui';
@@ -95,6 +96,7 @@ export function EditionPreview({ release, compareWith, label = 'Треклист
 }
 
 export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; onClose: () => void; onMerged: (id: number) => void }) {
+  const canAdd = useSession().me.is_admin;
   const ref = String(album.release_id ?? album.ref);
   const editions = useHubQuery({
     queryKey: qk.catalog.albumEditions(ref),
@@ -123,7 +125,7 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
       })),
     ];
     },
-    enabled: search && q.length >= 2,
+    enabled: canAdd && search && q.length >= 2,
   });
 
   const merge = async () => {
@@ -140,7 +142,7 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
 
   return (
     <Sheet open wide title="Слияние" onClose={() => { if (!busy) onClose(); }}
-      footer={picked && <div className="flex items-center justify-between gap-3">
+      footer={canAdd && picked && <div className="flex items-center justify-between gap-3">
         <span className="min-w-0 truncate text-sm text-muted">{picked.title}</span>
         <Button busy={busy} onClick={() => void merge()}>Объединить</Button>
       </div>}>
@@ -162,7 +164,7 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
           </div>
         </li>)}
       </ul>
-      {!search ? <Button variant="secondary" className="mt-4" onClick={() => setSearch(true)}>Добавить релиз</Button> : (
+      {canAdd && (!search ? <Button variant="secondary" className="mt-4" onClick={() => setSearch(true)}>Добавить релиз</Button> : (
         <div className="mt-4 border-t border-line pt-4">
           <input type="search" aria-label="Найти релиз для слияния" placeholder="Название или исполнитель" value={query} autoFocus
             onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
@@ -184,7 +186,7 @@ export function AlbumEditions({ album, onClose, onMerged }: { album: AlbumOut; o
           {q.length >= 2 && query.trim() === q && !results.loading && !results.error && results.data?.length === 0 &&
             <p className="py-3 text-sm text-muted">Релизы не найдены</p>}
         </div>
-      )}
+      ))}
     </Sheet>
   );
 }

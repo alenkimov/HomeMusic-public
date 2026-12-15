@@ -21,7 +21,7 @@ import { startDownload } from '../lib/actions';
 import { openAlbumArtwork } from '../lib/coverPicker';
 import { useHubEvent } from '../lib/events';
 import { needsTrackFile, withRecordingAvailability } from '../lib/findFile';
-import { fmtLength, plural, recordTypeLabel, tracksWord, yearOf } from '../lib/format';
+import { fmtLength, recordTypeLabel, tracksWord, yearOf } from '../lib/format';
 import { SourceStatuses } from '../components/SourceStatuses';
 import { useSourceRequest } from '../lib/hooks';
 import { AlbumHero, catalogLook } from '../components/Album';
@@ -168,10 +168,6 @@ export function AlbumPage({ refId }: { refId: string }) {
           .map((a) => ({ name: a.name, to: a.ref || a.id ? artistPath({ ref: a.ref ?? '', hub_artist_id: a.id }) : null, id: a.id, photo: a.id ? String(a.id) : a.ref }))}
         facts={facts}
         yearMark={<CatalogCorrectionMark corrections={album.corrections} original={album.original_release} />}
-        afterFacts={editionCount > 1 && <button type="button" onClick={() => setEditionsOpen(true)}
-          className="ml-1 rounded-full border border-current px-2.5 py-0.5 text-xs font-medium text-fg hover:bg-fg/10">
-          {editionCount} {plural(editionCount, ['издание', 'издания', 'изданий'])}
-        </button>}
         onCover={() => openAlbumArtwork(artwork)}
         tracks={playableTracks}
         listId={listId}
@@ -233,7 +229,12 @@ export function AlbumPage({ refId }: { refId: string }) {
               { icon: 'edit', priority: 'title', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
               own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },
               { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
-              { icon: 'merge', label: 'Слияние', onSelect: () => setEditionsOpen(true) },
+              {
+                icon: 'merge',
+                label: 'Слияние',
+                detail: editionCount > 2 ? <span className="tabular-nums text-xs text-muted">{editionCount}</span> : undefined,
+                onSelect: () => setEditionsOpen(true),
+              },
               album.library_album_id != null && { icon: 'history', label: 'История альбома', onSelect: () => navigate(`/history/album/${album.library_album_id}`) },
               'sep',
               album.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(menuImage(album.cover_url)!) },
