@@ -492,3 +492,69 @@ async def test_import_collab_promotion_and_wrong_lyrics_reconcile(env):
         assert dropped == 1
         rem_wl = list(await s.scalars(select(TidyProposal).where(TidyProposal.kind == "wrong_lyrics", TidyProposal.state == "open")))
         assert rem_wl == []
+
+
+async def test_neutral_cross_version_and_trashed_song_filter(env):
+    """Same-song cross-artist pairs without a proven original link neutrally (no `preferred_track_id`, no fake `Кавер`
+    label) and revert cleanly; `playlists.trashed_song_ids` suppresses replaced Navidrome stars."""
+    from app import audit, db, playlists
+    from app.library import versions
+    from app.models.accounts import User
+    from app.models.library import Song, SongTrack, Track
+    from app.models.lyrics import Lyrics
+    from app.models.tidy import TidyProposal
+    from app.tidy import kind_versions, scan_cross_versions
+    from app.tidy.outcome import After
+
+    shared_lyrics = (
+        "земля в иллюминаторе земля в иллюминаторе видна как сын грустит о матери как сын грустит о матери "
+        "грустим мы о земле она одна а звезды тем не менее а звезды тем не менее чуть ближе но все так же холодны "
+        "и снится нам не рокот космодрома не эта ледяная синева а снится нам трава трава у дома зеленая трава"
+    )
+    t_cover_band = await _add(artist="Приключения Электроников", title="Трава у дома", year=2006)
+    t_real_orig = await _add(artist="Земляне", title="Трава у дома", year=2010)
+
+    async with db.session_scope() as s:
+        s.add_all([
+            Lyrics(track_id=t_cover_band, kind="plain", source="lrclib", plain=shared_lyrics, search_text=shared_lyrics),
+            Lyrics(track_id=t_real_orig, kind="plain", source="lrclib", plain=shared_lyrics, search_text=shared_lyrics),
+        ])
+        await s.flush()
+
+        offered = await scan_cross_versions.find(s, None)
+        assert offered == 1
+        prop = await s.scalar(select(TidyProposal).where(TidyProposal.kind == "version", TidyProposal.state == "open"))
+        assert prop is not None
+        assert prop.sure is True
+        assert prop.to_json.get("neutral") is True
+        assert prop.to_json.get("label") is None
+
+        user = await s.scalar(select(User).limit(1))
+        assert user is not None
+        after = After(rewrite=set())
+        await kind_versions.version_apply(s, user, prop, after, frozenset())
+        rows = {
+            st.track_id: st
+            for st in await s.scalars(select(SongTrack).where(SongTrack.track_id.in_((t_cover_band, t_real_orig))))
+        }
+        assert len(rows) == 2 and rows[t_cover_band].song_id == rows[t_real_orig].song_id
+        assert rows[t_cover_band].label is None and rows[t_real_orig].label is None
+        song = await s.get(Song, rows[t_real_orig].song_id)
+        assert song is not None and song.preferred_track_id is None
+
+        tr = await s.get(Track, t_real_orig)
+        assert tr is not None
+        card = await versions.card(s, tr)
+        assert all(v["preferred"] is False for v in card["versions"])
+
+        await kind_versions.version_revert(s, user, prop, after)
+        assert await s.get(Song, song.id) is None
+
+        # Verify replaced Navidrome song ids are caught by `playlists.trashed_song_ids`.
+        audit.record(
+            s, "track", t_real_orig, category="file", kind="file.trashed",
+            meta={"file": {"nd_song_id": "stale-nd-1"}}, star_from="stale-nd-2",
+        )
+        await s.flush()
+        superseded = await playlists.trashed_song_ids(s, ["stale-nd-1", "stale-nd-2", "fresh-nd-3"])
+        assert superseded == {"stale-nd-1", "stale-nd-2"}

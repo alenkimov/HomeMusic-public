@@ -69,7 +69,7 @@ MUQ_VETO_MAX = 0.72  # audio below this proves different songs -> never escalate
 
 _TRIBUTE_ARTIST_RE = re.compile(
     r"\b(?:karaoke|instrumental|tribute|cover|nightcore|sped\s*up|slowed|8-?bit|lullaby|piano\s+version"
-    r"|backing\s+track|minus|remix(?:es)?|bootleg)\b|караоке|минус(?:овка)?|кавер",
+    r"|backing\s+track|minus|remix(?:es)?|bootleg|studio\s+allstars)\b|караоке|минус(?:овка)?|кавер",
     re.I,
 )
 
@@ -172,6 +172,28 @@ def eligible_for_text_ai(base: Track, track: Track, key: str) -> bool:
     return len(key.split()) >= 2
 
 
+def has_proven_anchor(base: Track, track: Track) -> bool:
+    """True only when `base` is unambiguously proven to be the original and `track` the cover/derivative
+    (so stamping `preferred_track_id=base.id` and `label='Кавер'` will not invert real originals vs cover bands)."""
+    if _is_tribute_artist(base.artist) or is_derivative(base.title) or rules.version_of(base.title) is not None:
+        return False
+    if _is_tribute_artist(track.artist):
+        return True
+    bp, tp = _spotify_plays(base), _spotify_plays(track)
+    if bp >= 50_000 and bp >= 3 * max(tp, 1):
+        return True
+    b_art = normalize_artist(base.artist).latin
+    if len(b_art) >= 3 and b_art in normalize_artist(track.title).latin:
+        return True
+    return False
+
+
+def own_version_label(track: Track) -> str | None:
+    """Version label stated by the track's own title (`Remix`, `Slowed`, `Single Mix`…), or None (never invents `Кавер`)."""
+    v = rules.version_of(track.title)
+    return v.label[:64] if v is not None else None
+
+
 def is_sure_lyric_cross_version(
     base: Track,
     track: Track,
@@ -183,32 +205,23 @@ def is_sure_lyric_cross_version(
     shingle_count: int,
     both_curated_lyrics: bool,
 ) -> bool:
-    """True when a cross-artist same-title cover/remix is objectively verified by full curated lyrics on both tracks
-    and has an unambiguous non-versioned original anchor (safe for reversible `SongTrack` autopilot)."""
+    """True when a cross-artist same-title pair is objectively verified as the same song by full curated lyrics
+    on both tracks (safe for reversible `SongTrack` autopilot; links neutrally when `has_proven_anchor` is False)."""
     if not both_curated_lyrics or len(key) < 4:
         return False
     if tok_count < SURE_LYRIC_MIN_WORDS or shingle_count < SURE_LYRIC_MIN_SHINGLES:
-        return False
-    if _is_tribute_artist(base.artist) or is_derivative(base.title) or rules.version_of(base.title) is not None:
-        return False
-    # Require explicit anchor proof so famous originals without `year`/`spotify_plays` never get labeled "Кавер".
-    bp, tp = _spotify_plays(base), _spotify_plays(track)
-    by = base.year if (base.year and 1900 <= base.year <= 2100) else None
-    ty = track.year if (track.year and 1900 <= track.year <= 2100) else None
-    clear_anchor = (
-        _is_tribute_artist(track.artist)
-        or is_derivative(track.title)
-        or (bp >= 50_000 and bp >= 3 * max(tp, 1))
-        or (by is not None and ty is not None and by <= ty - 2)
-    )
-    if not clear_anchor:
         return False
     if cont >= SURE_LYRIC_CONTAINMENT and jac >= SURE_LYRIC_JACCARD:
         return True
     if (
         cont >= SURE_DERIV_CONTAINMENT
         and jac >= SURE_DERIV_JACCARD
-        and (_is_tribute_artist(track.artist) or is_derivative(track.title))
+        and (
+            _is_tribute_artist(track.artist)
+            or _is_tribute_artist(base.artist)
+            or is_derivative(track.title)
+            or is_derivative(base.title)
+        )
     ):
         return True
     return False
@@ -429,7 +442,6 @@ async def find(
                 if min(len(sh_a), len(sh_b)) >= SAME_TITLE_MIN_SHINGLES:
                     jac, cont = similarity.text_similarity(sh_a, sh_b)
                     if cont >= SAME_TITLE_CONTAINMENT or jac >= SAME_TITLE_JACCARD:
-                        label = _cross_label(t)
                         pct = round(max(cont, jac) * 100)
                         sure = is_sure_lyric_cross_version(
                             base,
@@ -441,10 +453,21 @@ async def find(
                             shingle_count=min(len(sh_a), len(sh_b)),
                             both_curated_lyrics=(base.id in curated_lyrics_ids and t.id in curated_lyrics_ids),
                         )
+                        proven = has_proven_anchor(base, t)
+                        if sure and not proven:
+                            label = own_version_label(t)
+                            to_payload: dict[str, object] = {"of": base.id, "label": label, "neutral": True}
+                            show_label = label or "Версия"
+                            why_text = f"Совпадает текст песни ({pct}%) и название (равноправные версии)"
+                        else:
+                            label = _cross_label(t)
+                            to_payload = {"of": base.id, "label": label}
+                            show_label = label
+                            why_text = f"Совпадает текст песни ({pct}%) и название"
                         offered += await kinds.offer(
                             s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
-                            to={"of": base.id, "label": label}, show=_version_show(t, base, label, albums),
-                            by="rule", sure=sure, why=f"Совпадает текст песни ({pct}%) и название",
+                            to=to_payload, show=_version_show(t, base, show_label, albums),
+                            by="rule", sure=sure, why=why_text,
                         )
                         claimed.add(t.id)
                         continue

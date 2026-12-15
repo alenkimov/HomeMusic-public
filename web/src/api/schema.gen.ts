@@ -14401,6 +14401,8 @@ export interface components {
              * @default []
              */
             refs: string[];
+            /** Liked Count */
+            liked_count?: number | null;
         };
         /** StatsHeatmap */
         StatsHeatmap: {

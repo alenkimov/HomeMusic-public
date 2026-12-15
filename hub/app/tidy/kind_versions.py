@@ -65,7 +65,7 @@ async def version_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None
 
 async def version_apply(s: AsyncSession, user: User, p: TidyProposal, after: After, skip: frozenset[str]) -> dict[str, Any]:
     track, of = await s.get(Track, p.subject_id), await s.get(Track, p.to_json["of"])
-    await versions.link(s, user.id, of, track)
+    await versions.link(s, user.id, of, track, prefer_of=not bool(p.to_json.get("neutral")))
     if p.to_json.get("label"):
         await versions.label(s, user.id, track, p.to_json["label"])
     return {}

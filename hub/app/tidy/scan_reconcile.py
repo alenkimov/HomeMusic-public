@@ -211,6 +211,12 @@ async def reconcile_open(s: AsyncSession) -> int:
                     shingle_count=min(len(sh_a), len(sh_b)),
                     both_curated_lyrics=True,
                 ):
+                    if not scan_cross_versions.has_proven_anchor(base, t):
+                        own_lbl = scan_cross_versions.own_version_label(t)
+                        prop.to_json = {**(prop.to_json or {}), "label": own_lbl, "neutral": True}
+                        prop.show_json = {**(prop.show_json or {}), "label": own_lbl or "Версия"}
+                        if "равноправные версии" not in (prop.why or ""):
+                            prop.why = f"{prop.why} (равноправные версии)"[:295]
                     prop.sure = True
                     promoted += 1
         if promoted:

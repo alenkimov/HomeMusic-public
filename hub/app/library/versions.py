@@ -285,17 +285,21 @@ async def card(s: AsyncSession, track: Track) -> dict[str, Any]:
     row = group.manual.get(member)
     manual = sorted(group.manual.values(), key=lambda entry: (entry.joined_at, entry.track_id))
     song = await s.get(Song, (row or manual[0]).song_id) if manual else None
-    preferred = song.preferred_track_id if song and song.preferred_track_id in group.members else min(
+    if song is not None:
+        preferred_id = song.preferred_track_id if song.preferred_track_id in group.members else None
+    else:
+        preferred_id = min(group.originals or {member})
+    first_id = preferred_id if preferred_id is not None else min(
         group.originals or {manual[0].track_id if manual else member},
     )
-    order = [preferred, *(entry.track_id for entry in manual if entry.track_id != preferred)]
+    order = [first_id, *(entry.track_id for entry in manual if entry.track_id != first_id)]
     order.extend(sorted(group.members - set(order)))
     tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(order)))}
     files = await mains(s, order)
     out = []
     for tid in order:
         entry = group.manual.get(tid)
-        version = await _out(s, tracks[tid], entry, tid == preferred, files.get(tid))
+        version = await _out(s, tracks[tid], entry, preferred_id is not None and tid == preferred_id, files.get(tid))
         if entry is None:
             version.update(label=group.labels.get(tid), catalog_link=True)
         out.append(version)
@@ -306,14 +310,15 @@ def _journal(s: AsyncSession, user_id: int | None, track_id: int, changes: dict[
     audit.record_edit(s, "track", track_id, changes, user_id=user_id)
 
 
-async def link(s: AsyncSession, user_id: int | None, of: Track, other: Track) -> None:
+async def link(s: AsyncSession, user_id: int | None, of: Track, other: Track, *, prefer_of: bool = True) -> None:
     """`other` is another recording of the song `of` is. A song is made of the two where neither had one (`of` is
-    the preferred version then); where both had, the two songs are one from now on."""
+    the preferred version when `prefer_of` is True, else left unset so both stand as equal versions); where both had,
+    the two songs are one from now on."""
     if of.id == other.id:
         raise ValueError("Это тот же трек")
     mine, theirs = await _row(s, of.id), await _row(s, other.id)
     if mine is None:
-        song = Song(preferred_track_id=of.id)
+        song = Song(preferred_track_id=of.id if prefer_of else None)
         s.add(song)
         await s.flush()
         mine = SongTrack(track_id=of.id, song_id=song.id, label=_guess(of.title))
@@ -358,7 +363,7 @@ async def unlink(s: AsyncSession, user_id: int | None, track: Track, *, keep_sep
         await s.execute(delete(Song).where(Song.id == song_id))
     else:
         song = await s.get(Song, song_id)
-        if song is not None and song.preferred_track_id not in left:
+        if song is not None and song.preferred_track_id is not None and song.preferred_track_id not in left:
             song.preferred_track_id = left[0]
     changes: dict[str, list[Any]] = {"version_of": ["", None]}
     if keep_separate and left:

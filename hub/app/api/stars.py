@@ -102,7 +102,12 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
                 by_root[key] = item
     refs = {ref for ref, nd_id in liked if ref and not nd_id}  # liked tracks the library has no song of yet
     unliked = {a for x in states.values() if x.target_type == "track" and not x.liked for a in x.aliases}
-    foreign = [x["id"] for x in body.get("song", []) if x.get("id") and f"nd:{x['id']}" not in unliked]
+    have_nd = {nd_id for _, nd_id in liked if nd_id}
+    raw_foreign = [x["id"] for x in body.get("song", []) if x.get("id") and f"nd:{x['id']}" not in unliked]
+    unmatched_nd = [sid for sid in raw_foreign if sid not in have_nd]
+    superseded = await playlists.trashed_song_ids(s, unmatched_nd)
+    foreign = [sid for sid in raw_foreign if sid not in superseded]
+    foreign_extra = list(dict.fromkeys(sid for sid in unmatched_nd if sid not in superseded))
     album_ids = [x["id"] for x in body.get("album", []) if x.get("id")
                  and index.root(("album", f"nd:{x['id']}")) not in unliked_roots]
     artist_ids = [x["id"] for x in body.get("artist", []) if x.get("id")
@@ -110,7 +115,8 @@ async def starred(user: User = Depends(current_user), s: AsyncSession = Depends(
     return StarredOut(song_ids=list(dict.fromkeys([*(nd_id for _, nd_id in liked if nd_id), *foreign])),
                       album_ids=album_ids,
                       artist_ids=artist_ids,
-                      refs=sorted(refs), subjects=subjects)
+                      refs=sorted(refs), subjects=subjects,
+                      liked_count=len(liked) + len(foreign_extra))
 
 
 class StarOut(Schema):

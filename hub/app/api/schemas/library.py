@@ -308,3 +308,5 @@ class StarredOut(Schema):
     subjects: list[FavoriteSubjectOut] = []
     # catalog tracks the user liked in another service (an import) that are not in the library yet
     refs: list[str] = []
+    # total tracks in «Любимое» (including tracks without a file or catalog ref, matching /api/nd/liked)
+    liked_count: int | None = None

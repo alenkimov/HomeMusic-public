@@ -8,15 +8,15 @@ elsewhere; nothing below waits for it.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.artists import TrackArtist
 from app.models.base import utcnow
-from app.models.library import Track, TrackCard, TrackFile
+from app.models.library import LibraryEvent, Track, TrackCard, TrackFile
 from app.models.playlists import Playlist, PlaylistCover, PlaylistItem
 
 LIKED = "liked"
@@ -202,6 +202,34 @@ async def song_ids(s: AsyncSession, playlist_id: int) -> set[str]:
     return {song for song in (await s.execute(
         select(TrackFile.nd_song_id).join(PlaylistItem, PlaylistItem.track_id == TrackFile.track_id)
         .where(PlaylistItem.playlist_id == playlist_id).distinct())).scalars() if song}
+
+
+async def trashed_song_ids(s: AsyncSession, candidate_ids: Iterable[str]) -> set[str]:
+    """Navidrome song ids among `candidate_ids` whose file was already replaced or trashed by the Hub (so stale
+    Navidrome stars during the rescan window do not appear as phantom foreign rows in «Любимое»)."""
+    ids = list(dict.fromkeys(cid for cid in candidate_ids if cid))
+    if not ids:
+        return set()
+    trashed_nd = LibraryEvent.meta_json["file"]["nd_song_id"].as_string()
+    cutoff = utcnow() - timedelta(days=7)
+    rows = (await s.execute(
+        select(LibraryEvent.star_from, trashed_nd)
+        .where(
+            LibraryEvent.entity_type == "track",
+            or_(
+                LibraryEvent.star_from.in_(ids),
+                (LibraryEvent.kind == "file.trashed") & (LibraryEvent.at >= cutoff) & trashed_nd.in_(ids),
+            ),
+        )
+    )).all()
+    want = set(ids)
+    found: set[str] = set()
+    for star_from, old_nd in rows:
+        if star_from in want:
+            found.add(star_from)
+        if old_nd in want:
+            found.add(old_nd)
+    return found
 
 
 async def collage_cover_urls(s: AsyncSession, playlist_id: int, limit: int = 4) -> list[str]:

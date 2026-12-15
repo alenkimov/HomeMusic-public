@@ -126,7 +126,7 @@ let answeredAt = 0;
 let forcedLater: number | undefined;
 
 function applyStarred(r: StarredOut, acknowledgedBeforeRequest?: number) {
-  likedCount = (r.song_ids?.length ?? 0) + (r.refs?.length ?? 0);
+  likedCount = r.liked_count ?? ((r.song_ids?.length ?? 0) + (r.refs?.length ?? 0));
   const next = new Map<string, boolean>();
   for (const [type, ids] of [['track', r.song_ids ?? []], ['album', r.album_ids ?? []], ['artist', r.artist_ids ?? []]] as const) {
     for (const id of ids) next.set(typedKey(type, `nd:${id}`), true);

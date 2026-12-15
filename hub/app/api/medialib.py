@@ -277,6 +277,10 @@ async def liked(request: Request, user: User = Depends(current_user),
     have = await playlists.song_ids(s, pid)
     foreign = [x for x in body.get("song") or [] if x.get("id") and x["id"] not in have]
     if foreign:
+        superseded = await playlists.trashed_song_ids(s, [x["id"] for x in foreign])
+        if superseded:
+            foreign = [x for x in foreign if x["id"] not in superseded]
+    if foreign:
         decisions |= {(st.target_type, alias): st for st in (await snapshot(s, user.id, only="track")).values()
                       for alias in st.aliases}
         foreign = [x for x in foreign if not ((st := decisions.get(("track", f"nd:{x['id']}"))) and not st.liked)]
