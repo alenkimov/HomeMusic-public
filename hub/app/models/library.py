@@ -28,6 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
+from app.matching.normalize import normalize_title
 from app.matching.search_keys import album_search_folded, album_split_key, fold_text, track_search_folded
 from app.models.base import Base, utcnow
 
@@ -84,6 +85,8 @@ class Track(Base):
     __tablename__ = "tracks"
     __table_args__ = (
         Index("ix_tracks_fingerprint", "fingerprint"),
+        Index("ix_tracks_song_key", "song_key"),
+        Index("ix_tracks_duration_s", "duration_s"),
         Index("ix_tracks_search_folded_trgm", "search_folded", postgresql_using="gin", postgresql_ops={"search_folded": "gin_trgm_ops"}),
     )
 
@@ -123,6 +126,7 @@ class Track(Base):
     # the last tail of its name that is its version though no word of a version says so («(Night)» of «Valak
     # Mountain (Night)»), as the AI or a person told (`app/library/version_tail.py`); the rest the rule reads
     version: Mapped[str | None] = mapped_column(String(200))
+    song_key: Mapped[str] = mapped_column(String(256), default="", server_default="")
     search_folded: Mapped[str] = mapped_column(Text, default="", server_default="")
     # its files: given with a new track they are saved with it. Never read through here (a query names them)
     files: Mapped[list[TrackFile]] = relationship(lazy="raise", passive_deletes=True, cascade="save-update, merge")
@@ -424,6 +428,7 @@ def _sync_album_name_folded(_mapper: object, _connection: object, target: AlbumN
 @event.listens_for(Track, "before_update")
 def _sync_track_search_folded(_mapper: object, _connection: object, target: Track) -> None:
     target.search_folded = track_search_folded(target.artist, target.title, target.album, target.catalog)
+    target.song_key = normalize_title(target.title).latin[:256]
 
 
 @event.listens_for(TrackName, "before_insert")

@@ -10,13 +10,28 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
+from app import uncensor_audio
 from app.catalog import identity, release_consolidation, release_links, release_matches
 from app.catalog.models import CatalogAlbum, CatalogTrack
-from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO
+from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO, Recording
+from app.identity.recordings import compare as compare_recording
 from app.identity.tracklists import pair_positions
-from app.library import artists
+from app.imports.resolve import is_obvious_match
+from app.library import artists, recording_checks
 from app.matching.normalize import clean_isrc, normalize_title
-from app.tidy import edition_recheck, edition_ties, editions
+from app.models.library import Track, TrackFile
+from app.providers.base import TrackQuery
+from app.tidy import (
+    edition_recheck,
+    edition_ties,
+    editions,
+    profanity,
+    rules,
+    scan_cross_versions,
+    scan_lyrics,
+    scan_names,
+    vocal_match,
+)
 from tests.tidy_history import history_report
 from tests.tidy_text_replay import compare_removal, compare_restoration
 
@@ -25,7 +40,7 @@ Case = dict[str, Any]
 
 
 def load_cases() -> list[Case]:
-    return [case for name in ("cases.json", "imports.json", "lyrics.json")
+    return [case for name in ("cases.json", "imports.json", "lyrics.json", "adversarial.json")
             for case in json.loads((FIXTURES / name).read_text(encoding="utf-8"))]
 
 
@@ -174,12 +189,116 @@ def _file_report(case: Case) -> tuple[dict, dict]:
     return {"acoustic_band": band, "likeness": likeness}, {"decision": decision}
 
 
+def _title_clean_report(case: Case) -> tuple[dict, dict]:
+    got = rules.clean_title(case["title"], case.get("artist"), case.get("track_no"))
+    res = {"cleaned": got.title if got else None}
+    return res, res
+
+
+def _cyrillic_artist_report(case: Case) -> tuple[dict, dict]:
+    entries = [(src, nm) for src, nm in case.get("catalog_names") or []]
+    official = scan_names._official_latin(entries, case["artist"])
+    res: dict[str, object] = {"official_latin": official}
+    if "sample_titles" in case:
+        res["translit_signal"] = scan_names._has_translit_signal(case["artist"], case["sample_titles"])
+    return res, res
+
+
+def _cross_anchor_report(case: Case) -> tuple[dict, dict]:
+    cands = [
+        Track(
+            id=int(t["id"]),
+            artist=t["artist"],
+            title=t["title"],
+            year=t.get("year"),
+            fingerprint=f"{t['artist']}|{t['title']}",
+            catalog={"spotify_plays": t.get("plays", 0)},
+        )
+        for t in case["tracks"]
+    ]
+    anchor = scan_cross_versions.choose_anchor(cands, {}, {t.id for t in cands})
+    res = {"anchor_id": anchor.id}
+    return res, res
+
+
+def _censored_bitrate_report(case: Case) -> tuple[dict, dict]:
+    old = TrackFile(track_id=1, uid="old", path="old.audio", codec=case["old_codec"], bitrate_kbps=case["old_kbps"], main=True)
+    ok = uncensor_audio._bitrate_acceptable(old, case["new_codec"], case["new_kbps"])
+    res = {"acceptable": ok}
+    return res, res
+
+
+def _vocal_lyrics_report(case: Case) -> tuple[dict, dict]:
+    bucket, score = vocal_match.classify_match(
+        case["lyrics"], case["whisper"], vocal_ratio=case.get("vocal_ratio"),
+    )
+    return {"bucket": bucket, "score": score}, {"bucket": bucket}
+
+
+def _cross_ai_gate_report(case: Case) -> tuple[dict, dict]:
+    base_raw, other_raw = case["base"], case["other"]
+    base = Track(id=1, artist=base_raw["artist"], title=base_raw["title"], fingerprint="b")
+    other = Track(id=2, artist=other_raw["artist"], title=other_raw["title"], fingerprint="o")
+    key = rules.song_key(other.title)
+    res = {"eligible": scan_cross_versions.eligible_for_text_ai(base, other, key)}
+    return res, res
+
+
+def _import_exact_report(case: Case) -> tuple[dict, dict]:
+    q_raw, t_raw = case["query"], case["track"]
+    q = TrackQuery(artist=q_raw["artist"], title=q_raw["title"], duration_s=q_raw.get("duration_s"), isrc=q_raw.get("isrc"))
+    ok = is_obvious_match(
+        q, title=t_raw["title"], artist=t_raw["artist"], version=t_raw.get("version"),
+        duration_s=t_raw.get("duration_s"), isrc=t_raw.get("isrc"),
+        credited=tuple(t_raw.get("credited") or ()),
+        incoming_artists=tuple(q_raw.get("artists") or ()),
+    )
+    res = {"obvious": ok}
+    return res, res
+
+
+def _double_split_report(case: Case) -> tuple[dict, dict]:
+    left, right = case["left"], case["right"]
+    ev = compare_recording(
+        Recording(title=left["title"], artists=(left["artist"],), duration=left.get("duration_s")),
+        Recording(title=right["title"], artists=(right["artist"],), duration=right.get("duration_s")),
+        sound=case["likeness"],
+    )
+    kind = recording_checks.review_pair(ev, left_title=left["title"], right_title=right["title"])
+    res = {"kind": kind}
+    return res, res
+
+
+def _uncensor_guard_report(case: Case) -> tuple[dict, dict]:
+    if "word" in case:
+        res = {"known": profanity.known(case["word"])}
+        return res, res
+    u = rules.unmask(case["line"], case["other_lines"])
+    accepted = bool(u and not any(rules.is_mask(w) or w.casefold() in scan_lyrics._BLEEP_WORDS for w in u.words))
+    res = {"accepted": accepted}
+    return res, res
+
+
 async def compare(case: Case) -> tuple[dict, dict]:
     if case["kind"] == "edition":
         return await _edition_report(_albums(case), verified_artist=case.get("verified_artist", False),
                                      same_cover=case.get("same_cover", False))
-    checks = {"recording": _recording_report, "artist": _artist_report, "file": _file_report,
-              "lyric_removal": compare_removal, "lyric_restoration": compare_restoration}
+    checks = {
+        "recording": _recording_report,
+        "artist": _artist_report,
+        "file": _file_report,
+        "lyric_removal": compare_removal,
+        "lyric_restoration": compare_restoration,
+        "title_clean": _title_clean_report,
+        "cyrillic_artist": _cyrillic_artist_report,
+        "cross_anchor": _cross_anchor_report,
+        "cross_ai_gate": _cross_ai_gate_report,
+        "censored_bitrate": _censored_bitrate_report,
+        "vocal_lyrics": _vocal_lyrics_report,
+        "import_exact": _import_exact_report,
+        "double_split": _double_split_report,
+        "uncensor_guard": _uncensor_guard_report,
+    }
     return checks[case["kind"]](case)
 
 

@@ -705,6 +705,7 @@ async def merge(s: AsyncSession, user_id: int | None, into: Artist, other: Artis
     await s.flush()
     await s.execute(update(Artist).where(Artist.merged_into_id == other.id).values(merged_into_id=into.id))
     other.merged_into_id = into.id
+    into.editions_dirty = True
     await s.flush()
     return was
 
@@ -715,6 +716,7 @@ async def unmerge(s: AsyncSession, user_id: int | None, into: Artist, other: Art
     if other.merged_into_id != into.id:
         raise ValueError("Исполнители уже не объединены")
     other.merged_into_id = None
+    into.editions_dirty = other.editions_dirty = True
     if was.get("merged_in"):
         await s.execute(update(Artist).where(Artist.id.in_(was["merged_in"]), Artist.merged_into_id == into.id)
                         .values(merged_into_id=other.id))

@@ -274,6 +274,7 @@ class EmbedderClient:
         line_starts_ms: list[int] | None = None,
         language: str | None = None,
         watch_words: list[str] | None = None,
+        expected_duration_ms: int | None = None,
     ) -> VocalAnalysis:
         """Run GPU vocal separation + Whisper ASR + lyrics alignment + audio censor detection (`/vocal/analyze`)."""
         payload: dict[str, object] = {
@@ -285,6 +286,8 @@ class EmbedderClient:
             payload["line_starts_ms"] = line_starts_ms
         if language:
             payload["language"] = language
+        if expected_duration_ms is not None and expected_duration_ms > 0:
+            payload["expected_duration_ms"] = expected_duration_ms
         try:
             r = await self._client.post(f"{self.base_url}/vocal/analyze", json=payload, timeout=180.0)
             r.raise_for_status()
@@ -301,6 +304,7 @@ class EmbedderClient:
         line_starts_ms: list[int] | None = None,
         language: str | None = None,
         watch_words: list[str] | None = None,
+        expected_duration_ms: int | None = None,
     ) -> VocalAnalysis:
         """Stream temporary audio bytes to `/vocal/analyze-bytes` for candidate censor/lyrics verification."""
         meta: dict[str, object] = {
@@ -312,6 +316,8 @@ class EmbedderClient:
             meta["line_starts_ms"] = line_starts_ms
         if language:
             meta["language"] = language
+        if expected_duration_ms is not None and expected_duration_ms > 0:
+            meta["expected_duration_ms"] = expected_duration_ms
         header_val = base64.b64encode(json.dumps(meta, ensure_ascii=False).encode("utf-8")).decode("ascii")
         try:
             r = await self._client.post(

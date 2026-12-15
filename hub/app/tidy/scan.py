@@ -18,8 +18,10 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import vocal
 from app.db import session_scope
 from app.events import bus
+from app.imports import review as import_review
 from app.jobs.queue import enqueue, handler
 from app.library import artists as artists_
 from app.models.base import utcnow
@@ -27,6 +29,7 @@ from app.models.system import AppSetting, Job
 from app.models.tidy import TidyRun
 from app.tidy import (
     ai,
+    ai_flush,
     areas,
     autopilot,
     editions,
@@ -34,8 +37,8 @@ from app.tidy import (
     kinds,
     progress,
     recordings,
+    scan_reconcile,
     scan_tags,
-    scan_wrong_audio,
     vocal_match,
 )
 
@@ -109,6 +112,7 @@ async def run() -> dict[str, Any]:
 
     async with session_scope() as s:
         dropped = await kinds.drop_stale(s)
+        dropped += await scan_reconcile.reconcile_open(s)
         row = TidyRun()
         s.add(row)
         await s.flush()
@@ -116,9 +120,11 @@ async def run() -> dict[str, Any]:
     await progress.start(run_id)
     try:
         checked = await recordings.run(run_id=run_id)
+        found = checked.found
+        found += await ai_flush.flush_all(force=True, run_id=run_id)
         await progress.step("editions")
+        found += await editions.scan_chunked(only_dirty=True)
         async with session_scope() as s:
-            found = checked.found + await editions.scan(s)
             await isrc_requests.request(s)
         await progress.step("attach")
         applied_albums = await autopilot.apply(run_id, areas={areas.ALBUM_ATTACHMENTS})
@@ -128,7 +134,15 @@ async def run() -> dict[str, Any]:
             if forgotten := await artists_.forget_unused(s):
                 log.info("tidy: %s artists nothing is of any more, forgotten: %s", len(forgotten), ", ".join(forgotten[:20]))
         async with session_scope() as s:
-            found += await scan_wrong_audio.scan(s)
+            repaired_lyrics, dropped_trunc = await vocal.repair_falsely_trimmed_karaoke(s)
+            dropped += dropped_trunc
+            if repaired_lyrics or dropped_trunc:
+                log.info("tidy: repaired %s truncated karaoke rows, dropped %s false truncated_audio proposals",
+                         repaired_lyrics, dropped_trunc)
+        async with session_scope() as s:
+            promoted_imports = await import_review.promote_obvious_matches(s, run_id=run_id)
+            if promoted_imports:
+                log.info("tidy: promoted %s obvious import_match proposals", promoted_imports)
         async with session_scope() as s:
             vocal_budget = await ai.Budget.of_month(s) if ai.available() else None
             vocal_found, vocal_dropped = await vocal_match.reconcile_wrong_lyrics(s, vocal_budget)
@@ -141,12 +155,13 @@ async def run() -> dict[str, Any]:
     finally:
         await progress.finish()
     dropped += checked.dropped
-    done = checked.done + applied_albums
+    done = checked.done + applied_albums + promoted_imports
     value = {"checked_at": utcnow().isoformat(), "found": found, "dropped": dropped, "ai": checked.ai_state, "done": done,
              "run_id": run_id}
     async with session_scope() as s:
         row = await s.get(TidyRun, run_id)
-        row.finished_at, row.found, row.done = utcnow(), found, done
+        if row is not None:
+            row.finished_at, row.found, row.done = utcnow(), found, done
         await _save_status(s, value)
     log.info("tidy: %s proposals found, %s done by itself, %s dropped as stale, ai %s", found, done, dropped,
              checked.ai_state)

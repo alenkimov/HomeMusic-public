@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    column,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -55,7 +56,14 @@ class TidyProposal(Base):
     «нет») is not asked again, and a subject that has changed since is a new question."""
 
     __tablename__ = "tidy_proposals"
-    __table_args__ = (Index("ix_tidy_proposals_open", "section", "state"),)
+    __table_args__ = (
+        Index("ix_tidy_proposals_open", "section", "state"),
+        Index("ix_tidy_proposals_open_kind", "kind", "subject_id", postgresql_where=column("state") == "open"),
+        Index(
+            "ix_tidy_proposals_open_sure", "kind", "id",
+            postgresql_where=(column("state") == "open") & column("sure").is_(True) & column("user_id").is_(None),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     key: Mapped[str] = mapped_column(String(128), unique=True)
@@ -88,4 +96,20 @@ class TidyAsked(Base):
     __tablename__ = "tidy_asked"
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    task: Mapped[str | None] = mapped_column(String(32), index=True)
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TidyAiQueue(Base):
+    """Buffered single-item AI questions waiting to be flushed in a cost-efficient batch."""
+
+    __tablename__ = "tidy_ai_queue"
+    __table_args__ = (Index("ix_tidy_ai_queue_task_created", "task", "created_at"),)
+
+    asked_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    task: Mapped[str] = mapped_column(String(32))
+    subject_type: Mapped[str] = mapped_column(String(16))
+    subject_id: Mapped[int] = mapped_column(Integer, index=True)
+    question_json: Mapped[dict[str, object]] = mapped_column(JSONB)
+    meta_json: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

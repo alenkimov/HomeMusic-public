@@ -155,6 +155,7 @@ class VocalAnalyzeIn(BaseModel):
     line_starts_ms: list[int] | None = None
     language: str | None = Field(default=None, max_length=16)
     watch_words: list[str] = Field(default_factory=list, max_length=500)
+    expected_duration_ms: int | None = Field(default=None, ge=0)
 
 
 class WordStampOut(BaseModel):
@@ -579,6 +580,7 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
                 line_starts_ms=body.line_starts_ms,
                 language=body.language,
                 watch_words=body.watch_words,
+                expected_duration_ms=body.expected_duration_ms,
             )
         except (AudioError, RuntimeError, ValueError, OSError) as exc:
             raise HTTPException(503, f"vocal analysis unavailable: {exc}") from exc

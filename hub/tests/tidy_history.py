@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
+from datetime import datetime
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,8 +16,10 @@ from app.models.imports import ImportItem
 from app.models.library import Track
 from app.models.lyrics import Lyrics, LyricsVariant
 from app.models.tidy import TidyProposal
-from app.tidy import kind_common, kinds
+from app.tidy import areas, kind_common, kinds
 from tests.tidy_text_replay import mask_evidence, removal_evidence
+
+SPLIT_CUTOFF = datetime(2026, 12, 3, 0, 0, 0)  # T1_early (< cutoff) vs T2_recent (>= cutoff)
 
 
 async def _original_text(s: AsyncSession, proposal: TidyProposal) -> list[str] | None:
@@ -78,6 +81,54 @@ async def _open_signals(s: AsyncSession, proposal: TidyProposal) -> dict[str, st
     }
 
 
+def _temporal_split_summary(journal: list[TidyProposal]) -> dict[str, object]:
+    """Out-of-sample temporal replay metrics (`T1_early` vs `T2_recent`) by AREA and overall."""
+    splits: dict[str, dict[str, dict[str, int]]] = {
+        "T1_early": defaultdict(lambda: {"auto_acc": 0, "auto_rev": 0, "man_acc": 0, "man_rej": 0, "man_rev": 0, "no_undo": 0}),
+        "T2_recent": defaultdict(lambda: {"auto_acc": 0, "auto_rev": 0, "man_acc": 0, "man_rej": 0, "man_rev": 0, "no_undo": 0}),
+    }
+    for p in journal:
+        if p.state == "open":
+            continue
+        ts = p.decided_at or p.created_at
+        bucket = "T2_recent" if ts is not None and ts >= SPLIT_CUTOFF else "T1_early"
+        area = areas.AREA_OF.get(p.kind, f"other:{p.kind}")
+        stats = splits[bucket][area]
+        if p.auto and p.state == "accepted":
+            stats["auto_acc"] += 1
+            if p.undo_json is None:
+                stats["no_undo"] += 1
+        elif p.auto and p.state == "reverted":
+            stats["auto_rev"] += 1
+        elif not p.auto and p.state == "accepted":
+            stats["man_acc"] += 1
+        elif not p.auto and p.state == "rejected":
+            stats["man_rej"] += 1
+        elif not p.auto and p.state == "reverted":
+            stats["man_rev"] += 1
+
+    out: dict[str, object] = {}
+    for split_name, by_area in splits.items():
+        area_out: dict[str, dict[str, object]] = {}
+        tot_acc = tot_rev = tot_no_undo = 0
+        for area, st in sorted(by_area.items()):
+            denom = st["auto_acc"] + st["auto_rev"]
+            prec = round(st["auto_acc"] / denom, 6) if denom else None
+            area_out[area] = {**st, "auto_precision": prec}
+            tot_acc += st["auto_acc"]
+            tot_rev += st["auto_rev"]
+            tot_no_undo += st["no_undo"]
+        denom_all = tot_acc + tot_rev
+        out[split_name] = {
+            "auto_accepted": tot_acc,
+            "auto_reverted": tot_rev,
+            "auto_no_undo": tot_no_undo,
+            "auto_precision": round(tot_acc / denom_all, 6) if denom_all else None,
+            "by_area": area_out,
+        }
+    return out
+
+
 async def history_report() -> dict:
     db_engine = engine()
     async with db_engine.connect() as conn, conn.begin():
@@ -85,11 +136,13 @@ async def history_report() -> dict:
         async with AsyncSession(bind=conn) as s:
             journal = list(await s.scalars(select(TidyProposal).order_by(TidyProposal.id)))
             counts = Counter((p.kind, p.state, p.by, p.auto) for p in journal)
+            open_props = [p for p in journal if p.state == "open"]
+            valid_map = await kinds.holds_batch(s, open_props)
             open_cases = []
             text_cases = []
             for proposal in journal:
                 if proposal.state == "open":
-                    holds = await kinds.holds(s, proposal)
+                    holds = valid_map.get(proposal.id, False)
                     open_cases.append({
                         "id": proposal.id, "kind": proposal.kind, "sure": proposal.sure,
                         "matches_saved_state": holds, "signals": await _open_signals(s, proposal) if holds else {},
@@ -100,5 +153,6 @@ async def history_report() -> dict:
                 "total": len(journal), "open_cases": open_cases,
                 "counts": [{"kind": kind, "state": state, "by": by, "auto": auto, "count": n}
                            for (kind, state, by, auto), n in sorted(counts.items())],
+                "temporal_replay": _temporal_split_summary(journal),
                 "text_cases": text_cases,
             }

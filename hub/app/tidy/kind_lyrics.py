@@ -12,7 +12,7 @@ from app.library.versions import label_of
 from app.lyrics import archive, parse
 from app.lyrics.service import _retag
 from app.models.accounts import User
-from app.models.library import Track, TrackFile
+from app.models.library import SongTrack, Track, TrackFile
 from app.models.lyrics import Lyrics, LyricsVariant
 from app.models.tidy import TidyProposal
 from app.tidy import rules
@@ -26,6 +26,45 @@ async def lyrics_state(s: AsyncSession, track: Track, row: Lyrics, file: TrackFi
         "version": await label_of(s, track.id) or track.version, "explicit": track.explicit, "duration": track.duration_s,
         "file_uid": file.uid if file else None,
     }}
+
+
+async def lyrics_states(
+    s: AsyncSession,
+    tracks: dict[int, Track],
+    rows: dict[int, Lyrics],
+    files: dict[int, TrackFile],
+) -> dict[int, dict[str, object]]:
+    """Batch version of `lyrics_state`: loads `SongTrack.label` in chunked queries instead of N+1."""
+    if not tracks:
+        return {}
+    labels: dict[int, str | None] = {}
+    id_list = list(tracks)
+    for start in range(0, len(id_list), 500):
+        chunk = id_list[start : start + 500]
+        labels.update((await s.execute(
+            select(SongTrack.track_id, SongTrack.label).where(SongTrack.track_id.in_(chunk))
+        )).all())
+    out: dict[int, dict[str, object]] = {}
+    for tid, track in tracks.items():
+        row = rows.get(tid)
+        if row is None:
+            continue
+        f = files.get(tid)
+        out[tid] = {
+            "text": text_hash(row),
+            "variant_id": row.variant_id,
+            "recording": {
+                "ref": track.ref,
+                "isrc": track.isrc,
+                "artist": track.artist,
+                "title": track.title,
+                "version": labels.get(tid) or track.version,
+                "explicit": track.explicit,
+                "duration": track.duration_s,
+                "file_uid": f.uid if f else None,
+            },
+        }
+    return out
 
 
 def recording_peer():

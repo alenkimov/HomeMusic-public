@@ -4,7 +4,7 @@ change asked for gathered in it (`app.tidy.editions` checks)."""
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import release_links
@@ -12,6 +12,7 @@ from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.jobs.queue import enqueue
 from app.matching import versions
 from app.matching.normalize import normalize_title
+from app.models.artists import Artist
 from app.models.system import Job
 
 JOB = "tidy_discography"
@@ -50,6 +51,7 @@ def check_payload(artist_id: int, changes: ReleaseChanges) -> dict:
 
 async def request(s: AsyncSession, artist_id: int, changes: ReleaseChanges) -> None:
     await lock_check_queue(s, artist_id)
+    await s.execute(update(Artist).where(Artist.id == artist_id).values(editions_dirty=True))
     job = await s.scalar(queued_check(artist_id).limit(1))
     if job is None:
         await enqueue(s, JOB, check_payload(artist_id, changes), priority=-4, delay_s=2)

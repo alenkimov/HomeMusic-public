@@ -3,6 +3,7 @@ evidence that they are one release, the plan of what goes where, and doing it an
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import defaultdict
 
@@ -11,9 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import corrections, namesakes, registry, release_links
-from app.catalog.identity import edition_pairs, edition_version, edition_weight
+from app.catalog.identity import edition_pairs, edition_version, edition_weights_matrix
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.release_editions import merge_release_editions, part_release_editions
+from app.identity.tracklists import pair_positions_matrix
 from app.library.artists import Reader, reader_of
 from app.matching import versions
 from app.matching.normalize import normalize_title
@@ -35,48 +37,16 @@ EDITION_SUFFIX = re.compile(r"\s+\([^()]+\)$")
 SAME_RECORDING_WEIGHT = 8  # `edition_weight` of one recording by its code (8) or reference (12); below: by name
 
 
-def evidence(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None) -> str | None:
-    if target.ref == source.ref:
-        return None
-    left, right = whole_tracklist(target), whole_tracklist(source)
-    if target.record_type == source.record_type == "album":
-        if versions.expanded(target.title) or not versions.expanded(source.title):
-            return None
-        if normalize_title(target.title).text != normalize_title(versions.without_expanded(source.title)).text:
-            return None
-        if len(left) < 2 or len(right) < len(left):
-            return None
-        if len(edition_pairs(left, right, people)) == len(left):
-            extra = len(right) - len(left)
-            return f"Издание Deluxe · основных треков совпало {len(left)} · дополнительных треков {extra}"
-        return None
-    if target.record_type == source.record_type == "single" and len(left) == len(right) == 1:
-        target_name, target_kind = speed_version(left[0].title)
-        source_name, source_kind = speed_version(right[0].title)
-        target_kind = target_kind or speed_version(target.title)[1]
-        source_kind = source_kind or speed_version(source.title)[1]
-        if (target_name and target_name == source_name and target_kind is None and source_kind in {"sped up", "slowed"}
-                and not (left[0].explicit is not None and right[0].explicit is not None
-                         and left[0].explicit != right[0].explicit)):
-            return f"Синглы с одной песней · оригинал и {source_kind}"
-    return None
-
-
-def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None) -> bool:
-    """A Deluxe edition put with its album by itself: every track of the album has its one recording in the Deluxe,
-    in the album's order, told from anything else there alike it — its pair is more alike than any other track of
-    either: the same recording by its code where the rest is alike by name only, or the one named the same word for
-    word where the rest is named otherwise («I Eat Boys», not «I Eat Boys (feat. dodie)» beside it); a song twice
-    under one name is a person's to look at. The Deluxe's other tracks are its bonus tracks: the edition keeps them."""
-    if not evidence(target, source, people) or not versions.expanded(source.title):
-        return False
-    left, right = whole_tracklist(target), whole_tracklist(source)
-    pairs = edition_pairs(left, right, people)
+def _deluxe_pairs_confirmed(
+    left: list[CatalogTrack],
+    right: list[CatalogTrack],
+    weights: list[list[int]],
+    pairs: tuple[tuple[int, int], ...],
+) -> bool:
     if len(pairs) != len(left):
         return False
-    weights = [[edition_weight(a, b, people) for b in right] for a in left]
-    def named(a: CatalogTrack, b: CatalogTrack) -> bool:
-        return " ".join(a.title.casefold().split()) == " ".join(b.title.casefold().split())
+    left_names = [" ".join(a.title.casefold().split()) for a in left]
+    right_names = [" ".join(b.title.casefold().split()) for b in right]
 
     def told(i: int, j: int) -> bool:
         row = [k for k, w in enumerate(weights[i]) if k != j and w]
@@ -87,18 +57,70 @@ def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader 
         if weights[i][j] >= SAME_RECORDING_WEIGHT and max(others) < SAME_RECORDING_WEIGHT:
             return True  # the same recording by its code or reference, the rest alike by name only
         # named the same word for word, the rest otherwise: «I Eat Boys», not «I Eat Boys (feat. dodie)» beside it
-        return (named(left[i], right[j]) and not any(named(left[i], right[k]) for k in row)
-                and not any(named(left[k], right[j]) for k in column))
+        return (left_names[i] == right_names[j]
+                and not any(left_names[i] == right_names[k] for k in row)
+                and not any(left_names[k] == right_names[j] for k in column))
 
     return all(told(i, j) for i, j in pairs)
+
+
+def _evidence_and_confirmed(
+    target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None,
+) -> tuple[str | None, bool]:
+    """Compute `(evidence_reason, confirmed_edition)` in a single weight-matrix pass."""
+    if target.ref == source.ref:
+        return None, False
+    left, right = whole_tracklist(target), whole_tracklist(source)
+    if target.record_type == source.record_type == "album":
+        if versions.expanded(target.title) or not versions.expanded(source.title):
+            return None, False
+        if normalize_title(target.title).text != normalize_title(versions.without_expanded(source.title)).text:
+            return None, False
+        if len(left) < 2 or len(right) < len(left):
+            return None, False
+        weights = edition_weights_matrix(left, right, people)
+        pairs = pair_positions_matrix(weights)
+        if len(pairs) == len(left):
+            extra = len(right) - len(left)
+            why = f"Издание Deluxe · основных треков совпало {len(left)} · дополнительных треков {extra}"
+            return why, _deluxe_pairs_confirmed(left, right, weights, pairs)
+        return None, False
+    if target.record_type == source.record_type == "single" and len(left) == len(right) == 1:
+        target_name, target_kind = speed_version(left[0].title)
+        source_name, source_kind = speed_version(right[0].title)
+        target_kind = target_kind or speed_version(target.title)[1]
+        source_kind = source_kind or speed_version(source.title)[1]
+        if (target_name and target_name == source_name and target_kind is None and source_kind in {"sped up", "slowed"}
+                and not (left[0].explicit is not None and right[0].explicit is not None
+                         and left[0].explicit != right[0].explicit)):
+            why = f"Синглы с одной песней · оригинал и {source_kind}"
+            confirmed = speed_version(right[0].title)[1] in {"sped up", "slowed"}
+            return why, confirmed
+    return None, False
+
+
+def evidence(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None) -> str | None:
+    return _evidence_and_confirmed(target, source, people)[0]
+
+
+def deluxe_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None) -> bool:
+    """A Deluxe edition put with its album by itself: every track of the album has its one recording in the Deluxe,
+    in the album's order, told from anything else there alike it — its pair is more alike than any other track of
+    either: the same recording by its code where the rest is alike by name only, or the one named the same word for
+    word where the rest is named otherwise («I Eat Boys», not «I Eat Boys (feat. dodie)» beside it); a song twice
+    under one name is a person's to look at. The Deluxe's other tracks are its bonus tracks: the edition keeps them."""
+    if not versions.expanded(source.title):
+        return False
+    why, confirmed = _evidence_and_confirmed(target, source, people)
+    return bool(why) and confirmed
 
 
 def speed_confirmed(target: CatalogAlbum, source: CatalogAlbum, people: Reader | None = None) -> bool:
     """A single of a song sped up or slowed down, put with the single of the song by itself: the catalog names its
     one track the same song of the same artists, and nothing but the speed tells them apart (`evidence`) — the
     track's own name says so: one named as the original («Song» in «Song Sped Up») may be the original itself."""
-    return bool((why := evidence(target, source, people)) and why.startswith("Синглы с одной песней")
-                and speed_version(whole_tracklist(source)[0].title)[1] in {"sped up", "slowed"})
+    why, confirmed = _evidence_and_confirmed(target, source, people)
+    return bool(why and why.startswith("Синглы с одной песней") and confirmed)
 
 
 def confirmed_tie(show: dict) -> bool:
@@ -114,12 +136,16 @@ def _part(album: CatalogAlbum, ident: int) -> dict:
 async def artist_records(s: AsyncSession, artist_id: int, ids: set[int] | None = None, *, raw: bool = False,
                    include_attached: bool = False) -> dict[int, list[CatalogAlbum]]:
     profiles = set(await s.scalars(select(ArtistRef.ref).where(ArtistRef.artist_id == artist_id)))
+    if not profiles:
+        return {}
     query = (
         select(ArtistCatalogRelease.profile_ref, CatalogRelease.id, CatalogReleaseRef.album_json)
         .join(CatalogReleaseRef, CatalogReleaseRef.ref == ArtistCatalogRelease.release_ref)
         .join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
         .where(ArtistCatalogRelease.profile_ref.in_(profiles),
-               CatalogRelease.merged_into_id.is_(None), CatalogReleaseRef.album_json.is_not(None))
+               CatalogRelease.merged_into_id.is_(None),
+               CatalogReleaseRef.has_tracks.is_(True),
+               CatalogReleaseRef.album_json.is_not(None))
         .order_by(CatalogRelease.id, CatalogReleaseRef.ref)
     )
     if not include_attached:
@@ -244,6 +270,68 @@ def _attachment(single: CatalogAlbum, albums: dict[int, CatalogAlbum], grouped: 
     return ident, f"{reason} · совпало {same} · новых версий {extra}"
 
 
+def _plan_cpu(
+    records: dict[int, list[CatalogAlbum]],
+    albums: dict[int, CatalogAlbum],
+    keys: dict[int, set[str]],
+    candidates: list[tuple[int, CatalogAlbum]],
+    raw_targets: dict[int, CatalogAlbum],
+    grouped: set[int],
+    target_keys: dict[int, set[str]],
+    people: Reader,
+    wanted: set[str],
+) -> tuple[
+    dict[int, CatalogAlbum],
+    dict[int, tuple[int, str]],
+    dict[int, tuple[int, CatalogAlbum, str, bool]],
+    dict[tuple[str, str], list[CatalogAlbum]],
+]:
+    """Run the CPU-heavy matching core of `plan()` off the asyncio event loop."""
+    targets = _studio_albums(raw_targets, {ident for ident, tkeys in target_keys.items() if tkeys & wanted}, people)
+    originals: dict[tuple[str, str], list[tuple[int, CatalogAlbum]]] = {}
+    editions: dict[tuple[str, str], list[CatalogAlbum]] = {}
+    for ident, album in albums.items():
+        key = edition_key(album)
+        if not key:
+            continue
+        editions.setdefault(key, []).append(album)
+        if not (versions.expanded(album.title) or speed_version(album.title)[1]):
+            originals.setdefault(key, []).append((ident, album))
+
+    attached_cands: dict[int, tuple[int, str]] = {}
+    edition_cands: dict[int, tuple[int, CatalogAlbum, str, bool]] = {}
+    for ident, album in candidates:
+        if album.record_type in release_links.SHORT_RELEASES and targets:
+            sub_targets = {i: target for i, target in targets.items() if target_keys[i] & keys[ident]}
+            if sub_targets:
+                attached = _attachment(album, sub_targets, grouped, people)
+                if attached is not None:
+                    attached_cands[ident] = attached
+        key = edition_key(album)
+        matched_editions: list[tuple[int, CatalogAlbum, str, bool]] = []
+        for target_id, target in originals.get(key, []):
+            if ident == target_id:
+                continue
+            best_why: str | None = None
+            is_conf = False
+            for a in records[target_id]:
+                for b in records[ident]:
+                    why, conf = _evidence_and_confirmed(a, b, people)
+                    if why:
+                        if best_why is None:
+                            best_why = why
+                        if conf:
+                            is_conf = True
+                            break
+                if is_conf:
+                    break
+            if best_why is not None:
+                matched_editions.append((target_id, target, best_why, is_conf))
+        if len(matched_editions) == 1:
+            edition_cands[ident] = matched_editions[0]
+    return targets, attached_cands, edition_cands, editions
+
+
 async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affected: set[int] | None = None,
                changes: ReleaseChanges | None = None, allow_attachments: bool = True,
                ) -> tuple[set[int] | None, list[tuple[int, int, str, dict]]]:
@@ -262,49 +350,66 @@ async def plan(s: AsyncSession, records: dict[int, list[CatalogAlbum]], *, affec
                                    album.record_type in release_links.SHORT_RELEASES and keys[ident] & related)}
     candidates = [(ident, album) for ident, album in albums.items() if subjects is None or ident in subjects]
     wanted = {key for ident, album in candidates if album.record_type in release_links.SHORT_RELEASES for key in keys[ident]}
-    targets, grouped = await _attached_targets(s, albums) if wanted and allow_attachments else ({}, set())
-    target_keys = {ident: release_links.recording_keys(album) for ident, album in targets.items()}
+    raw_targets, grouped = await _attached_targets(s, albums) if wanted and allow_attachments else ({}, set())
+    target_keys = {ident: release_links.recording_keys(album) for ident, album in raw_targets.items()}
     # who is who on all of them, as the Hub knows: one artist under every name and catalog record of theirs
-    people = await reader_of(s, [*(a for copies in records.values() for a in copies), *targets.values()])
-    targets = _studio_albums(targets, {ident for ident, keys in target_keys.items() if keys & wanted}, people)
-    originals: dict[tuple[str, str], list[tuple[int, CatalogAlbum]]] = {}
-    editions: dict[tuple[str, str], list[CatalogAlbum]] = {}
-    for ident, album in albums.items():
-        key = edition_key(album)
-        if not key:
-            continue
-        editions.setdefault(key, []).append(album)
-        if not (versions.expanded(album.title) or speed_version(album.title)[1]):
-            originals.setdefault(key, []).append((ident, album))
-    proposals = []
+    people = await reader_of(s, [*(a for copies in records.values() for a in copies), *raw_targets.values()])
+
+    targets, attached_cands, edition_cands, editions = await asyncio.to_thread(
+        _plan_cpu, records, albums, keys, candidates, raw_targets, grouped, target_keys, people, wanted,
+    )
+
+    # Batch-load CatalogRelease roots and their edition children for all attached single candidates in 1 query.
+    children_by_root: dict[int, list[CatalogRelease]] = {}
+    if attached_cands:
+        att_ids = list(attached_cands)
+        rel_rows = list(await s.scalars(select(CatalogRelease).where(
+            CatalogRelease.id.in_(att_ids) | CatalogRelease.edition_of_id.in_(att_ids)
+        ).order_by(CatalogRelease.id)))
+        roots_map = {r.id: r for r in rel_rows if r.id in attached_cands}
+        kids_map: dict[int, list[CatalogRelease]] = defaultdict(list)
+        for r in rel_rows:
+            if r.edition_of_id in attached_cands:
+                kids_map[r.edition_of_id].append(r)
+        for ident, root in roots_map.items():
+            children_by_root[ident] = [root, *kids_map.get(ident, [])]
+
+    proposals: list[tuple[int, int, str, dict]] = []
     for ident, album in candidates:
         key = edition_key(album)
-        proof = release_links.AttachmentEvidence()
-        attached = (_attachment(album, {i: target for i, target in targets.items() if target_keys[i] & keys[ident]}, grouped, people)
-                    if album.record_type in release_links.SHORT_RELEASES else None)
-        if attached:
-            target_id, reason = attached
-            source = await s.get_one(CatalogRelease, ident)
-            children = await registry.editions(s, source)
+        if ident in attached_cands:
+            target_id, reason = attached_cands[ident]
+            children = children_by_root.get(ident)
+            if not children:
+                continue
             target = targets[target_id]
             pairs = await release_links.match_editions(s, target, children)
-            if not pairs:
-                attached = None
-            else:
+            if pairs:
                 proof = await release_links.attachment_evidence(s, target, children, pairs)
-        matches = ([(target_id, albums[target_id], reason)] if attached else
-                   [(target_id, target, reason) for target_id, target in originals.get(key, [])
-                    if ident != target_id and (reason := next((why for a in records[target_id] for b in records[ident]
-                                                              if (why := evidence(a, b, people))), None))])
-        if len(matches) == 1:
-            target_id, target, reason = matches[0]
-            warning = _warning(album, editions.get(key, []), target, people)
-            show = {"source_edition": _part(album, ident), "target_edition": _part(target, target_id),
-                    "attachment": attached is not None, "edition_warning": warning,
+                warning = await asyncio.to_thread(_warning, album, editions.get(key, []), albums[target_id], people)
+                show = {
+                    "source_edition": _part(album, ident),
+                    "target_edition": _part(albums[target_id], target_id),
+                    "attachment": True,
+                    "edition_warning": warning,
                     "confirmed_attachment": proof.confirmed and not warning,
-                    "confirmed_edition": not attached and not warning and any(
-                        deluxe_confirmed(a, b, people) or speed_confirmed(a, b, people) for a in records[target_id] for b in records[ident]),
-                    "spotify_isrc_refs": sorted(proof.missing_spotify_refs) if not warning else []}
+                    "confirmed_edition": False,
+                    "spotify_isrc_refs": sorted(proof.missing_spotify_refs) if not warning else [],
+                }
+                proposals.append((ident, target_id, reason, show))
+                continue
+        if ident in edition_cands:
+            target_id, target, reason, confirmed_ed = edition_cands[ident]
+            warning = await asyncio.to_thread(_warning, album, editions.get(key, []), target, people)
+            show = {
+                "source_edition": _part(album, ident),
+                "target_edition": _part(target, target_id),
+                "attachment": False,
+                "edition_warning": warning,
+                "confirmed_attachment": False,
+                "confirmed_edition": not warning and confirmed_ed,
+                "spotify_isrc_refs": [],
+            }
             proposals.append((ident, target_id, reason, show))
     return subjects, proposals
 
@@ -323,12 +428,86 @@ async def now(s: AsyncSession, proposal: TidyProposal) -> dict | None:
     return None
 
 
+async def now_batch(s: AsyncSession, proposals: list[TidyProposal]) -> dict[int, bool]:
+    """Batch evaluation of `now(s, p) == p.was_json` for `album_edition`, grouped by `artist_id`."""
+    out: dict[int, bool] = {}
+    by_artist: dict[int, list[TidyProposal]] = defaultdict(list)
+    for p in proposals:
+        aid = (p.was_json or {}).get("artist_id")
+        if isinstance(aid, int):
+            by_artist[aid].append(p)
+        else:
+            out[p.id] = False
+    for artist_id, group in by_artist.items():
+        rel_ids = {i for p in group for i in (p.subject_id, int(p.to_json["into"]))}
+        records = await artist_records(s, artist_id, rel_ids)
+        ed_props = [p for p in group if not (p.was_json or {}).get("attachment")]
+        att_props = [p for p in group if (p.was_json or {}).get("attachment")]
+        if ed_props:
+            people = await reader_of(s, [a for copies in records.values() for a in copies])
+            for p in ed_props:
+                target = int(p.to_json["into"])
+                ok = any(evidence(a, b, people) for a in records.get(target, []) for b in records.get(p.subject_id, []))
+                out[p.id] = ok
+        if att_props:
+            need_ids = {
+                i for p in att_props
+                if records.get(int(p.to_json["into"])) and records.get(p.subject_id)
+                for i in (p.subject_id, int(p.to_json["into"]))
+            }
+            rel_rows = list(await s.scalars(select(CatalogRelease).where(
+                CatalogRelease.id.in_(need_ids) | CatalogRelease.edition_of_id.in_(need_ids)
+            ).order_by(CatalogRelease.id))) if need_ids else []
+            roots = {r.id: r for r in rel_rows if r.id in need_ids}
+            kids: dict[int, list[CatalogRelease]] = defaultdict(list)
+            for r in rel_rows:
+                if r.edition_of_id in need_ids:
+                    kids[r.edition_of_id].append(r)
+            combined_cache: dict[int, CatalogAlbum] = {}
+            for p in att_props:
+                target = int(p.to_json["into"])
+                if not (records.get(target) and records.get(p.subject_id)) or target not in roots or p.subject_id not in roots:
+                    out[p.id] = False
+                    continue
+                if target not in combined_cache:
+                    combined_cache[target] = await registry.combined_edition(
+                        s, [roots[target], *kids.get(target, [])], include_attached=False,
+                    )
+                source_eds = [roots[p.subject_id], *kids.get(p.subject_id, [])]
+                out[p.id] = bool(await release_links.match_editions(s, combined_cache[target], source_eds))
+        await asyncio.sleep(0)
+    return out
+
+
 async def still_confirmed(s: AsyncSession, proposal: TidyProposal) -> bool:
     if not proposal.sure or proposal.show_json.get("manual_review"):
         return False
     records = await artist_records(s, proposal.was_json["artist_id"])
     _, proposals = await plan(s, records, affected={proposal.subject_id})
     return any(target == proposal.to_json["into"] and confirmed_tie(show) for _, target, _, show in proposals)
+
+
+async def still_confirmed_batch(s: AsyncSession, proposals: list[TidyProposal]) -> dict[int, bool]:
+    """Validate a batch of open `album_edition` proposals with at most one `plan()` per artist."""
+    out: dict[int, bool] = {}
+    by_artist: dict[int, list[TidyProposal]] = defaultdict(list)
+    for p in proposals:
+        if not p.sure or (p.show_json or {}).get("manual_review"):
+            out[p.id] = False
+            continue
+        aid = (p.was_json or {}).get("artist_id")
+        if not isinstance(aid, int):
+            out[p.id] = False
+            continue
+        by_artist[aid].append(p)
+    for artist_id, group in by_artist.items():
+        records = await artist_records(s, artist_id)
+        affected = {p.subject_id for p in group}
+        _, planned = await plan(s, records, affected=affected)
+        confirmed_pairs = {(ident, target) for ident, target, _, show in planned if confirmed_tie(show)}
+        for p in group:
+            out[p.id] = (p.subject_id, int(p.to_json["into"])) in confirmed_pairs
+    return out
 
 
 async def apply(s: AsyncSession, user: User, proposal: TidyProposal, after: After, skip: frozenset[str], *,

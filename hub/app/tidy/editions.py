@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import listen
@@ -14,7 +14,8 @@ from app.db import session_scope
 from app.events import bus
 from app.jobs.queue import handler
 from app.library import artists
-from app.models.artists import ArtistRef
+from app.models.artists import Artist, ArtistRef
+from app.models.base import utcnow
 from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
 from app.models.system import Job
 from app.models.tidy import TidyProposal
@@ -84,7 +85,12 @@ async def offer_for_artist(s: AsyncSession, artist_id: int, *, changes: ReleaseC
         records = copies
     if changes is not None and consolidated:
         affected = await affected_ids(s, changes)
-    return await _offer(s, artist_id, records, affected=affected, changes=changes)
+    count = await _offer(s, artist_id, records, affected=affected, changes=changes)
+    if changes is None:
+        await s.execute(
+            update(Artist).where(Artist.id == artist_id).values(editions_dirty=False, editions_checked_at=utcnow())
+        )
+    return count
 
 
 async def recheck_attachments(s: AsyncSession, artist_id: int, release_ids: set[int]) -> None:
@@ -120,11 +126,23 @@ async def _offer(s: AsyncSession, artist_id: int, records: dict[int, list[Catalo
     return count
 
 
-async def scan(s: AsyncSession, artist_ids: Iterable[int] | None = None) -> int:
+async def _scan_artist_ids(s: AsyncSession, *, only_dirty: bool) -> list[int]:
+    query = select(ArtistRef.artist_id).join(
+        ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref,
+    )
+    if not only_dirty:
+        return list(await s.scalars(query.distinct()))
+    dirty = set(await s.scalars(
+        query.join(Artist, Artist.id == ArtistRef.artist_id)
+        .where(Artist.merged_into_id.is_(None), Artist.editions_dirty.is_(True))
+        .distinct()
+    ))
+    return sorted(dirty)
+
+
+async def scan(s: AsyncSession, artist_ids: Iterable[int] | None = None, *, only_dirty: bool = False) -> int:
     if artist_ids is None:
-        artist_ids = list(await s.scalars(select(ArtistRef.artist_id).join(
-            ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref,
-        ).distinct()))
+        artist_ids = await _scan_artist_ids(s, only_dirty=only_dirty)
 
     artist_ids = list(artist_ids)
     await progress.more(len(artist_ids))
@@ -132,6 +150,29 @@ async def scan(s: AsyncSession, artist_ids: Iterable[int] | None = None) -> int:
     for ident in artist_ids:
         found += await offer_for_artist(s, ident)
         await progress.tick()
+    return found
+
+
+async def scan_chunked(
+    artist_ids: Iterable[int] | None = None,
+    *,
+    only_dirty: bool = True,
+    batch_size: int = 10,
+) -> int:
+    """Scan artists in small independent DB transactions so the nightly scan never holds one giant transaction."""
+    if artist_ids is None:
+        async with session_scope() as s:
+            ids = await _scan_artist_ids(s, only_dirty=only_dirty)
+    else:
+        ids = list(artist_ids)
+    await progress.more(len(ids))
+    found = 0
+    for start in range(0, len(ids), batch_size):
+        chunk = ids[start : start + batch_size]
+        async with session_scope() as s:
+            for ident in chunk:
+                found += await offer_for_artist(s, ident)
+                await progress.tick()
     return found
 
 

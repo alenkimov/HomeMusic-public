@@ -55,7 +55,7 @@ from app.playlists_mirror import loop as playlists_loop
 from app.plays import scrobbles_loop
 from app.releases import loop as releases_loop
 from app.services import svc
-from app.tidy import lyric_sources, recordings, spotify_isrc
+from app.tidy import ai_flush, lyric_sources, recordings, scan_wrong_audio, spotify_isrc
 from app.timings import TimingMiddleware
 from app.uncensor_audio import loop as uncensor_loop
 from app.updates import loop as updates_loop
@@ -135,6 +135,8 @@ async def lifespan(app: FastAPI):
         tasks.append(_loop_task(audio_features_loop(), "audio-features"))
         tasks.append(_loop_task(vocal_loop(), "vocal"))
         tasks.append(_loop_task(uncensor_loop(), "uncensor-audio"))
+        tasks.append(_loop_task(ai_flush.loop(), "tidy-ai-flush"))
+        tasks.append(_loop_task(scan_wrong_audio.loop(), "wrong-audio"))
         tasks.append(_loop_task(lyrics_translate_loop(), "lyrics-translate"))
 
         tasks.append(_loop_task(artist_pages_loop(), "artist-pages"))

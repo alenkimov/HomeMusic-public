@@ -283,12 +283,13 @@ class VocalEngine:
         line_starts_ms: list[int] | None = None,
         language: str | None = None,
         watch_words: list[str] | None = None,
+        expected_duration_ms: int | None = None,
     ) -> VocalResult:
         """Full vocal analysis: BS-RoFormer -> faster-whisper -> trim/MMS_FA alignment -> censor-cut check."""
         if self.s.model == "fake":
             return await self._fake_analyze(
                 path, lyrics_lines=lyrics_lines, line_starts_ms=line_starts_ms,
-                language=language, watch_words=watch_words,
+                language=language, watch_words=watch_words, expected_duration_ms=expected_duration_ms,
             )
         stereo = await decode_stereo(path)
         async with self.lock:
@@ -329,7 +330,10 @@ class VocalEngine:
                 trim: TrimSpan | None = None
                 forced_spans: list[tuple[int, int]] | None = None
                 if lyrics_lines:
-                    trim = detect_trimmed_slice(lyrics_lines, words, vocal_mono=vocal_16k, sr=WHISPER_SR)
+                    trim = detect_trimmed_slice(
+                        lyrics_lines, words, vocal_mono=vocal_16k, sr=WHISPER_SR,
+                        expected_duration_ms=expected_duration_ms,
+                    )
                     active_lines = lyrics_lines[trim.start_idx : trim.end_idx] if trim.trimmed else lyrics_lines
                     if active_lines and whisper_match_ratio(active_lines, words) >= 0.35:
                         forced_spans = force_align_mms(vocal_16k, active_lines, mms_bundle, device)
@@ -365,6 +369,7 @@ class VocalEngine:
             watch_words=set(watch_words or []),
             forced_spans=forced_spans,
             trim=trim,
+            expected_duration_ms=expected_duration_ms,
         )
         return VocalResult(vocal_ratio=ratio, language=lang, words=words, alignment=alignment)
 
@@ -376,6 +381,7 @@ class VocalEngine:
         line_starts_ms: list[int] | None,
         language: str | None,
         watch_words: list[str] | None,
+        expected_duration_ms: int | None = None,
     ) -> VocalResult:
         """Deterministic lightweight vocal analysis for unit tests (`EMBEDDER_MODEL=fake`)."""
         stereo = await decode_stereo(path, sr=WHISPER_SR, max_s=10.0)
@@ -395,6 +401,7 @@ class VocalEngine:
             vocal_mono=mono,
             sr=WHISPER_SR,
             watch_words=set(watch_words or []),
+            expected_duration_ms=expected_duration_ms,
         )
         return VocalResult(vocal_ratio=ratio, language=language or "en", words=words, alignment=alignment)
 
@@ -425,6 +432,8 @@ async def analyze_bytes(
     language = str(meta.get("language")) if meta.get("language") else None
     raw_watch = meta.get("watch_words")
     watch_words = [str(x) for x in raw_watch] if isinstance(raw_watch, list) else []
+    raw_exp = meta.get("expected_duration_ms")
+    expected_duration_ms = int(raw_exp) if isinstance(raw_exp, (int, float)) and raw_exp > 0 else None
     with tempfile.TemporaryDirectory(prefix="vocal-cand-") as tmp:
         audio_path = Path(tmp) / f"candidate{suffix}"
         await asyncio.to_thread(audio_path.write_bytes, raw)
@@ -434,4 +443,5 @@ async def analyze_bytes(
             line_starts_ms=line_starts,
             language=language,
             watch_words=watch_words,
+            expected_duration_ms=expected_duration_ms,
         )

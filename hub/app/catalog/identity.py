@@ -8,8 +8,8 @@ from typing import Any
 from app.catalog.credits import contains_multiple_credits
 from app.catalog.models import CatalogTrack
 from app.identity.recordings import SAME_RECORDING_S, TRACKLIST_S, Comparison, Recording, compare
-from app.identity.tracklists import pair_positions
-from app.matching.normalize import normalize_title, version_kind
+from app.identity.tracklists import pair_positions_matrix
+from app.matching.normalize import Norm, clean_isrc, normalize_title, version_kind
 
 
 def edition_version(track: CatalogTrack) -> str | None:
@@ -58,10 +58,31 @@ def matched_track(track: Any, candidates: list[CatalogTrack]) -> CatalogTrack | 
     return next(iter(matches.values())) if len(matches) == 1 else None
 
 
-def edition_weight(a: CatalogTrack, b: CatalogTrack, people: Any = None) -> int:
-    if edition_version(a) != edition_version(b):
+def _compiled(track: CatalogTrack, people: object) -> tuple[str | None, Recording, Norm, frozenset[str]]:
+    rec = recording(track, people=people)
+    codes = frozenset(c for raw in rec.codes if (c := clean_isrc(raw)))
+    return edition_version(track), rec, normalize_title(track.title), codes
+
+
+def _compiled_weight(
+    left: tuple[str | None, Recording, Norm, frozenset[str]],
+    right: tuple[str | None, Recording, Norm, frozenset[str]],
+) -> int:
+    ev_a, rec_a, title_a, codes_a = left
+    ev_b, rec_b, title_b, codes_b = right
+    if ev_a != ev_b:
         return 0
-    evidence = recording_evidence(a, b, people=people)
+    # Fast exact reject: `edition_weight` requires `same_ref`, `same_code`, or `title_matches`.
+    if not (rec_a.refs & rec_b.refs) and not (codes_a & codes_b):
+        if title_a.truncated or title_b.truncated or not title_a.text:
+            return 0
+        if title_a.text != title_b.text and (not title_a.latin or title_a.latin != title_b.latin):
+            return 0
+    combined = bool(codes_a and codes_b) and (
+        any(contains_multiple_credits(name, list(rec_b.artists)) for name in rec_a.artists)
+        or any(contains_multiple_credits(name, list(rec_a.artists)) for name in rec_b.artists)
+    )
+    evidence = compare(rec_a, rec_b, tolerance=SAME_RECORDING_S, combined_credits=combined)
     if evidence.conflicts:
         return 0
     if evidence.same_recording:
@@ -71,5 +92,18 @@ def edition_weight(a: CatalogTrack, b: CatalogTrack, people: Any = None) -> int:
     return 0
 
 
+def edition_weight(a: CatalogTrack, b: CatalogTrack, people: Any = None) -> int:
+    return _compiled_weight(_compiled(a, people), _compiled(b, people))
+
+
+def edition_weights_matrix(
+    left: Sequence[CatalogTrack], right: Sequence[CatalogTrack], people: object = None,
+) -> list[list[int]]:
+    """Precompile both tracklists once and compute their exact `edition_weight` matrix."""
+    c_left = [_compiled(t, people) for t in left]
+    c_right = [_compiled(t, people) for t in right]
+    return [[_compiled_weight(a, b) for b in c_right] for a in c_left]
+
+
 def edition_pairs(left: Sequence[CatalogTrack], right: Sequence[CatalogTrack], people: Any = None) -> tuple[tuple[int, int], ...]:
-    return pair_positions(left, right, lambda a, b: edition_weight(a, b, people))
+    return pair_positions_matrix(edition_weights_matrix(left, right, people))

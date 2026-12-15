@@ -45,9 +45,11 @@ class Budget:
     async def of_month(cls, s: AsyncSession) -> Budget:
         return cls(await spent(s), get_settings().tidy_ai_usd_month)
 
-    async def pay(self, s: AsyncSession, usage: LLMUsage) -> None:
+    async def pay(self, s: AsyncSession, usage: LLMUsage, *, task: str | None = None,
+                  batch_size: int | None = None) -> None:
         self.spent += usage.cost_usd
-        s.add(AiUsage(user_id=None, kind=KIND, tokens_in=usage.tokens_in, tokens_out=usage.tokens_out,
+        s.add(AiUsage(user_id=None, kind=KIND, task=task, batch_size=batch_size,
+                      tokens_in=usage.tokens_in, tokens_out=usage.tokens_out,
                       cost_usd=usage.cost_usd))
         await s.flush()
 
@@ -76,13 +78,21 @@ async def unasked(s: AsyncSession, task: str, questions: list[dict[str, Any]]) -
     keys = {asked_key(task, q): q for q in questions}
     if not keys:
         return []
-    seen = set((await s.execute(select(TidyAsked.key).where(TidyAsked.key.in_(list(keys))))).scalars())
+    key_list = list(keys)
+    seen: set[str] = set()
+    for start in range(0, len(key_list), 500):
+        chunk = key_list[start : start + 500]
+        seen.update((await s.execute(select(TidyAsked.key).where(TidyAsked.key.in_(chunk)))).scalars())
     return [q for k, q in keys.items() if k not in seen]
 
 
 async def mark_asked(s: AsyncSession, task: str, questions: list[dict[str, Any]]) -> None:
-    for q in questions:
-        await s.execute(insert(TidyAsked).values(key=asked_key(task, q), at=utcnow()).on_conflict_do_nothing())
+    if not questions:
+        return
+    now = utcnow()
+    rows = [{"key": asked_key(task, q), "task": task[:32], "at": now} for q in questions]
+    for start in range(0, len(rows), 500):
+        await s.execute(insert(TidyAsked).values(rows[start : start + 500]).on_conflict_do_nothing())
     await s.flush()
 
 
@@ -305,7 +315,7 @@ async def ask(s: AsyncSession, budget: Budget, task: str, questions: list[dict[s
             except LLMError as e:
                 log.info("tidy: %s: the AI failed: %s", task, e)
                 break
-            await budget.pay(s, usage)
+            await budget.pay(s, usage, task=task, batch_size=len(batch))
             for item in got.get("items") or []:
                 if isinstance(item, dict) and item.get("id") in ids:
                     out.append(item)

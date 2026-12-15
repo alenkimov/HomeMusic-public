@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections import defaultdict
 from dataclasses import replace
 
@@ -14,21 +15,47 @@ from app.catalog.identity import recording
 from app.identity.recordings import SAME_AUDIO, SIMILAR_AUDIO, Comparison, Recording, compare
 from app.library import acoustic
 from app.library.files import mains
-from app.matching.normalize import clean_isrc
+from app.matching.normalize import clean_isrc, normalize_title
 from app.models.artists import Artist, TrackArtist
 from app.models.library import RecordingLikeness, SongTrack, Track, TrackFile, TrackIsrc
 
+_OST_TAIL_RE = re.compile(
+    r"\s*[\(\[]\s*(?:from\s+[\"«'].*?[\"»']|from\s+the\s+.*?|original\s+(?:motion\s+picture\s+)?soundtrack"
+    r"|ost|из\s+(?:к/ф|м/ф|т/с|фильма|сериала|мультфильма|игры)\b.*?)[\)\]]",
+    re.I,
+)
 
-def confirmed_duplicate(evidence: Comparison) -> bool:
-    return evidence.same_recording and (evidence.title_matches or evidence.same_ref)
+
+def benign_title_match(left_title: str, right_title: str) -> bool:
+    """True when two titles match after stripping non-version soundtrack/OST parentheticals."""
+    a = normalize_title(_OST_TAIL_RE.sub("", left_title or "").strip())
+    b = normalize_title(_OST_TAIL_RE.sub("", right_title or "").strip())
+    if a.truncated or b.truncated or not a.text:
+        return False
+    return a.text == b.text or (bool(a.latin) and a.latin == b.latin)
 
 
-def review_pair(evidence: Comparison, *, related: bool = False) -> str | None:
+def confirmed_duplicate(evidence: Comparison, *, left_title: str = "", right_title: str = "") -> bool:
+    if evidence.same_recording and (evidence.title_matches or evidence.same_ref):
+        return True
+    if not evidence.conflicts and evidence.sound is not None and evidence.sound >= SAME_AUDIO:
+        if evidence.same_code and evidence.artist_similarity >= 0.85:
+            return True
+        if evidence.artist_similarity >= 0.92 and (
+            evidence.title_matches or (left_title and right_title and benign_title_match(left_title, right_title))
+        ):
+            return True
+    return False
+
+
+def review_pair(
+    evidence: Comparison, *, related: bool = False, left_title: str = "", right_title: str = "",
+) -> str | None:
     if related:
         if evidence.sound is not None and evidence.sound >= SAME_AUDIO and evidence.conflicts:
             return "listen"
         return None
-    if confirmed_duplicate(evidence):
+    if confirmed_duplicate(evidence, left_title=left_title, right_title=right_title):
         return "double"
     if evidence.same_code or (evidence.sound is not None and evidence.sound >= SIMILAR_AUDIO):
         return "listen"
@@ -89,6 +116,19 @@ async def file_likeness(s: AsyncSession, left: TrackFile, right: TrackFile) -> f
     if chroma.get(left.id) and chroma.get(right.id):
         return await asyncio.to_thread(acoustic.likeness, chroma[left.id], chroma[right.id])
     return None
+
+
+async def duplicate_confirmed(s: AsyncSession, left: int, right: int) -> bool:
+    ids = {left, right}
+    files = await mains(s, ids)
+    tracks = {track.id: track for track in await s.scalars(select(Track).where(Track.id.in_(ids)))}
+    if len(files) != 2 or len(tracks) != 2:
+        return False
+    codes = await recording_codes(s, ids)
+    facts = await library_recordings(s, tracks, codes)
+    likeness = await file_likeness(s, files[left], files[right])
+    evidence = compare(facts[left], facts[right], sound=likeness)
+    return confirmed_duplicate(evidence, left_title=facts[left].title, right_title=facts[right].title)
 
 
 async def duplicate_evidence(s: AsyncSession, left: int, right: int) -> Comparison | None:

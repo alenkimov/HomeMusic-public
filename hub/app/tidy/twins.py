@@ -27,7 +27,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.identity import recording
@@ -57,6 +57,8 @@ ALIAS_WEIGHT = 4
 SOUND_WEIGHT, SOUND_MOST = 3, 3  # each recording under both, the first three counted
 ALBUM_WEIGHT = {"title": 2, "title+cover": 3, "tracks+cover": 3}
 CATALOG_WEIGHT = 5  # shared solo discography across different catalogs: enough to ask (and let AI judge)
+CATALOG_SURE_MIN = 10  # >=10 shared solo releases across disjoint catalogs without conflict: sure by rule
+CATALOG_SURE_WEIGHT = 9
 
 
 def better(f: TrackFile | None, t: Track) -> tuple:
@@ -80,8 +82,19 @@ async def _credits(s: AsyncSession, track_ids: set[int]) -> dict[int, set[int]]:
 
 async def _catalog_overlaps(s: AsyncSession, who: set[int]) -> dict[tuple[int, int], list[str]]:
     """Pairs of artists with disjoint catalog profiles (never two distinct profiles on one catalog) whose saved
-    solo discographies share the same releases (same title and exact release day) across different catalogs."""
-    refs_rows = (await s.execute(select(ArtistRef.artist_id, ArtistRef.ref).where(ArtistRef.artist_id.in_(who)))).all()
+    solo discographies share the same releases (same title and exact release day) across different catalogs.
+
+    Uses the indexed columns `(title_key, release_day)` with `is_solo IS TRUE` in SQL so only colliding keys are
+    transferred to Python instead of scanning all 850k+ JSONB rows.
+    """
+    if not who:
+        return {}
+    who_list = list(who)
+    refs_rows: list[tuple[int, str]] = []
+    for start in range(0, len(who_list), 500):
+        refs_rows.extend((await s.execute(
+            select(ArtistRef.artist_id, ArtistRef.ref).where(ArtistRef.artist_id.in_(who_list[start : start + 500]))
+        )).all())
     if len(refs_rows) < 2:
         return {}
     by_source: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
@@ -90,44 +103,93 @@ async def _catalog_overlaps(s: AsyncSession, who: set[int]) -> dict[tuple[int, i
         src = ref.partition(":")[0]
         by_source[artist_id][src].add(ref)
         profile_owner[ref] = artist_id
+
+    # Step 1: SQL GROUP BY over indexed `(title_key, release_day)` where `is_solo IS TRUE` to find only colliding keys.
+    colliding = (
+        select(CatalogReleaseRef.title_key, CatalogReleaseRef.release_day)
+        .join(ArtistCatalogRelease, ArtistCatalogRelease.release_ref == CatalogReleaseRef.ref)
+        .join(ArtistRef, ArtistRef.ref == ArtistCatalogRelease.profile_ref)
+        .where(
+            CatalogReleaseRef.is_solo.is_(True),
+            CatalogReleaseRef.title_key.is_not(None),
+            CatalogReleaseRef.release_day.is_not(None),
+        )
+        .group_by(CatalogReleaseRef.title_key, CatalogReleaseRef.release_day)
+        .having(func.count(func.distinct(ArtistRef.artist_id)) >= 2)
+        .subquery()
+    )
     rows = (await s.execute(
-        select(ArtistCatalogRelease.profile_ref, CatalogReleaseRef.ref, CatalogReleaseRef.album_json)
+        select(
+            ArtistRef.artist_id,
+            CatalogReleaseRef.ref,
+            CatalogReleaseRef.title_key,
+            CatalogReleaseRef.release_day,
+            CatalogReleaseRef.album_json["title"].astext,
+        )
+        .join(ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref)
         .join(CatalogReleaseRef, CatalogReleaseRef.ref == ArtistCatalogRelease.release_ref)
-        .where(ArtistCatalogRelease.profile_ref.in_(list(profile_owner)), CatalogReleaseRef.album_json.is_not(None))
+        .join(
+            colliding,
+            (colliding.c.title_key == CatalogReleaseRef.title_key)
+            & (colliding.c.release_day == CatalogReleaseRef.release_day),
+        )
+        .where(CatalogReleaseRef.is_solo.is_(True))
     )).all()
+    if not rows:
+        return {}
+
     by_key: dict[tuple[str, str], list[tuple[int, str, str]]] = defaultdict(list)
-    totals: dict[int, set[tuple[str, str]]] = defaultdict(set)
-    for profile_ref, release_ref, raw in rows:
-        if not isinstance(raw, dict):
+    involved_artists: set[int] = set()
+    for idx, (artist_id, release_ref, tkey, day, raw_title) in enumerate(rows):
+        if idx and idx % 1000 == 0:
+            await asyncio.sleep(0)
+        if artist_id not in who or not tkey or not day:
             continue
-        title = (raw.get("title") or "").strip()
-        day = str(raw.get("release_date") or "")[:10]
-        if not title or len(day) != 10 or day.endswith("-01-01") or len(raw.get("artists") or []) > 1:
-            continue
-        key = (names.title(title), day)
-        if not key[0]:
-            continue
-        artist_id = profile_owner[profile_ref]
-        totals[artist_id].add(key)
-        by_key[key].append((artist_id, release_ref.partition(":")[0], title))
+        title = (raw_title or tkey).strip()
+        involved_artists.add(artist_id)
+        by_key[(tkey, day)].append((artist_id, release_ref.partition(":")[0], title))
+
     shared: dict[tuple[int, int], dict[tuple[str, str], str]] = defaultdict(dict)
-    for key, entries in by_key.items():
+    for k_idx, (key, entries) in enumerate(by_key.items()):
+        if k_idx and k_idx % 500 == 0:
+            await asyncio.sleep(0)
         if len(entries) < 2:
             continue
         for i, (a, sa, ta) in enumerate(entries):
-            for b, sb, tb in entries[i + 1:]:
+            for b, sb, tb in entries[i + 1 :]:
                 if a == b or sa == sb:
                     continue
                 pair = _pair(a, b)
                 if key not in shared[pair]:
                     shared[pair][key] = ta if has_cyrillic(ta) or not has_cyrillic(tb) else tb
+    if not shared:
+        return {}
+
+    # Step 2: Count total distinct solo releases only for the few artists in colliding pairs.
+    pair_artists = list({i for pair in shared for i in pair})
+    totals: dict[int, int] = {}
+    for start in range(0, len(pair_artists), 500):
+        chunk = pair_artists[start : start + 500]
+        total_rows = (await s.execute(
+            select(
+                ArtistRef.artist_id,
+                func.count(func.distinct(CatalogReleaseRef.title_key + "|" + CatalogReleaseRef.release_day)),
+            )
+            .join(ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref)
+            .join(CatalogReleaseRef, CatalogReleaseRef.ref == ArtistCatalogRelease.release_ref)
+            .where(ArtistRef.artist_id.in_(chunk), CatalogReleaseRef.is_solo.is_(True))
+            .group_by(ArtistRef.artist_id)
+        )).all()
+        for aid, cnt in total_rows:
+            totals[int(aid)] = int(cnt)
+
     out: dict[tuple[int, int], list[str]] = {}
     for pair, matched in shared.items():
         a, b = pair
         if any(by_source[a][src] and by_source[b][src] and by_source[a][src] != by_source[b][src]
                for src in by_source[a].keys() & by_source[b].keys()):
             continue
-        n, smaller = len(matched), min(len(totals[a]), len(totals[b]))
+        n, smaller = len(matched), min(totals.get(a, 0), totals.get(b, 0))
         if n >= 2 and (n * 2 >= smaller or n >= 5):
             out[pair] = list(matched.values())
     return out
@@ -177,7 +239,8 @@ async def _tracklists(s: AsyncSession, album_ids: list[int]) -> dict[int, list[I
     for album_id, length, isrc, title in (await s.execute(
             select(Track.album_id, Track.duration_s, Track.isrc, Track.title).where(Track.album_id.in_(album_ids))
             .order_by(Track.album_id, Track.disc_no, Track.track_no, Track.id))).all():
-        out[album_id].append(Item(length=length, code=isrc, version=names.version(title)))
+        if album_id is not None:
+            out[album_id].append(Item(length=length, code=isrc, version=names.version(title)))
     return out
 
 
@@ -218,7 +281,13 @@ async def same_albums(s: AsyncSession, goes: list[Album], stays: list[Album]) ->
     return out
 
 
-async def find(s: AsyncSession, sound_pairs: dict[tuple[int, int], float], music: dict[int, int]) -> list[dict[str, Any]]:
+async def find(
+    s: AsyncSession,
+    sound_pairs: dict[tuple[int, int], float],
+    music: dict[int, int],
+    *,
+    lyric_pairs: list[tuple[int, int, float]] | None = None,
+) -> list[dict[str, Any]]:
     """The cases of the library: `{"into", "other", "clues": [Clue.out()], "score", "sure"}` — `into` the artist who
     stays (more music; a name without brackets), `sure` the band (`BANDS`). `sound_pairs`: direct comparisons by
     sound; `music`: tracks per artist. Pairs said to be two people, or two projects of one, are not cases."""
@@ -232,12 +301,18 @@ async def find(s: AsyncSession, sound_pairs: dict[tuple[int, int], float], music
 
     # an alias in the name, which is the other's name (or one of its spellings)
     holders: dict[str, set[int]] = defaultdict(set)
-    for artist_id, name_key in (await s.execute(select(ArtistName.artist_id, ArtistName.key))).all():
+    for idx, (artist_id, name_key) in enumerate((await s.execute(select(ArtistName.artist_id, ArtistName.key))).all()):
+        if idx and idx % 1000 == 0:
+            await asyncio.sleep(0)
         if artist_id in who:
             holders[name_key].add(artist_id)
-    for a in who.values():
+    for idx, a in enumerate(who.values()):
+        if idx and idx % 1000 == 0:
+            await asyncio.sleep(0)
         holders[names.key(a.name)].add(a.id)
-    for a in who.values():
+    for idx, a in enumerate(who.values()):
+        if idx and idx % 1000 == 0:
+            await asyncio.sleep(0)
         if (m := ALIAS.match(a.name)) is None:
             continue
         for part in m.groups():
@@ -256,11 +331,13 @@ async def find(s: AsyncSession, sound_pairs: dict[tuple[int, int], float], music
     for pair, titles in (await _catalog_overlaps(s, set(who))).items():
         n = len(titles)
         shown = ", ".join(f"«{t}»" for t in titles[:3]) + ("…" if n > 3 else "")
-        clues[pair].append(Clue("catalog", CATALOG_WEIGHT,
+        weight = CATALOG_SURE_WEIGHT if n >= CATALOG_SURE_MIN else CATALOG_WEIGHT
+        clues[pair].append(Clue("catalog", weight,
                                 f"В каталогах {count(n, 'общий релиз', 'общих релиза', 'общих релизов')}: {shown}"))
 
     # identical lyrics sung under two different artist entries (covers/translit/aliases)
-    lyric_pairs = await lyrics_similarity.find_lyric_twin_pairs(s)
+    if lyric_pairs is None:
+        lyric_pairs = await lyrics_similarity.find_lyric_twin_pairs(s)
     if lyric_pairs:
         l_ids = {tid for a_tid, b_tid, _ in lyric_pairs for tid in (a_tid, b_tid)}
         l_credits = await _credits(s, l_ids)
@@ -277,13 +354,21 @@ async def find(s: AsyncSession, sound_pairs: dict[tuple[int, int], float], music
                 clues[pair].append(Clue("lyrics", 2 * min(n, 2),
                                         f"{count(n, 'песня', 'песни', 'песен')} с одинаковым текстом"))
 
-    # one album under both — asked of the pairs something else tells already: an album of one name is no clue alone
+    # one album under both — asked ONLY of the pairs something else tells already (scoped SQL, never all 15k albums)
+    clue_artists = list({aid for pair in clues for aid in pair})
     by_artist: dict[int, list[Album]] = defaultdict(list)
-    for album, artist_id in (await s.execute(select(Album, AlbumArtist.artist_id)
-                                             .join(AlbumArtist, AlbumArtist.album_id == Album.id))).all():
-        if artist_id in who:
-            by_artist[artist_id].append(album)
-    for pair in list(clues):
+    for start in range(0, len(clue_artists), 500):
+        chunk = clue_artists[start : start + 500]
+        for album, artist_id in (await s.execute(
+            select(Album, AlbumArtist.artist_id)
+            .join(AlbumArtist, AlbumArtist.album_id == Album.id)
+            .where(AlbumArtist.artist_id.in_(chunk))
+        )).all():
+            if artist_id in who:
+                by_artist[artist_id].append(album)
+    for p_idx, pair in enumerate(list(clues)):
+        if p_idx and p_idx % 20 == 0:
+            await asyncio.sleep(0)
         a, b = pair
         for x, y, how in (await same_albums(s, by_artist.get(a, []), by_artist.get(b, [])))[:1]:
             text = {"title": f"Альбом «{y.title}»: то же название",
@@ -292,15 +377,18 @@ async def find(s: AsyncSession, sound_pairs: dict[tuple[int, int], float], music
             clues[pair].append(Clue("album", ALBUM_WEIGHT[how], text))
 
     out = []
+    order = ("alias", "sound", "album", "catalog", "lyrics")
     for (a, b), found in clues.items():
         if (a, b) in off:
+            continue
+        # Same-name artist pairs belong to deterministic `ONE_NAME` in `find_artists`, not `twin`.
+        if artists_.key(who[a].name) == artists_.key(who[b].name):
             continue
         judged = judge(found, BANDS)
         if judged.band == "no":
             continue
         into, other = sorted((a, b), key=lambda i: (-music.get(i, 0), bool(ALIAS.match(who[i].name)),
                                                      not has_cyrillic(who[i].name), i))
-        order = ("alias", "sound", "album", "catalog")
         out.append({"into": into, "other": other, "score": judged.score, "sure": judged.one,
                     "clues": [c.out() for c in sorted(found, key=lambda c: order.index(c.kind))]})
     return out

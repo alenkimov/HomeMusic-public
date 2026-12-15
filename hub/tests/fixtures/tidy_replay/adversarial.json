@@ -1,0 +1,278 @@
+[
+  {
+    "id": "adv-title-generic-best-of",
+    "kind": "title_clean",
+    "origin": "adversarial",
+    "title": "Nirvana - Best Of",
+    "artist": "Nirvana",
+    "expected": {"cleaned": null}
+  },
+  {
+    "id": "adv-title-generic-ep",
+    "kind": "title_clean",
+    "origin": "adversarial",
+    "title": "Daft Punk - EP",
+    "artist": "Daft Punk",
+    "expected": {"cleaned": null}
+  },
+  {
+    "id": "adv-title-generic-the-best",
+    "kind": "title_clean",
+    "origin": "adversarial",
+    "title": "Кино - The Best",
+    "artist": "Кино",
+    "expected": {"cleaned": null}
+  },
+  {
+    "id": "adv-title-video-note-cleaned",
+    "kind": "title_clean",
+    "origin": "adversarial",
+    "title": "LSP - Монетка (Official Music Video)",
+    "artist": "ЛСП",
+    "expected": {"cleaned": "Монетка"}
+  },
+  {
+    "id": "adv-cyrillic-official-latin-sqwoz-bab",
+    "kind": "cyrillic_artist",
+    "origin": "adversarial",
+    "artist": "SQWOZ BAB",
+    "catalog_names": [["ym", "SQWOZ BAB"], ["sp", "SQWOZ BAB"]],
+    "expected": {"official_latin": true}
+  },
+  {
+    "id": "adv-cyrillic-official-latin-feduk",
+    "kind": "cyrillic_artist",
+    "origin": "adversarial",
+    "artist": "FEDUK",
+    "catalog_names": [["ym", "FEDUK"]],
+    "expected": {"official_latin": true}
+  },
+  {
+    "id": "adv-cyrillic-translit-mikhail-krug",
+    "kind": "cyrillic_artist",
+    "origin": "adversarial",
+    "artist": "Mikhail Krug",
+    "catalog_names": [],
+    "sample_titles": ["Vladimirskiy central"],
+    "expected": {"official_latin": false, "translit_signal": true}
+  },
+  {
+    "id": "adv-cyrillic-foreign-radiohead",
+    "kind": "cyrillic_artist",
+    "origin": "adversarial",
+    "artist": "Radiohead",
+    "catalog_names": [["sp", "Radiohead"]],
+    "sample_titles": ["Creep", "Karma Police"],
+    "expected": {"official_latin": false, "translit_signal": false}
+  },
+  {
+    "id": "adv-anchor-anti-karaoke",
+    "kind": "cross_anchor",
+    "origin": "adversarial",
+    "tracks": [
+      {"id": 1, "artist": "Karaoke", "title": "Around The World", "year": 2022, "plays": 500000},
+      {"id": 2, "artist": "A Touch Of Class", "title": "Around The World", "year": 2000, "plays": 100000}
+    ],
+    "expected": {"anchor_id": 2}
+  },
+  {
+    "id": "adv-anchor-original-over-remix",
+    "kind": "cross_anchor",
+    "origin": "adversarial",
+    "tracks": [
+      {"id": 10, "artist": "Astrophysics", "title": "After Dark (Mr.Kitty Remix)", "year": 2023, "plays": 900000},
+      {"id": 11, "artist": "Mr.Kitty", "title": "After Dark", "year": 2014, "plays": 500000}
+    ],
+    "expected": {"anchor_id": 11}
+  },
+  {
+    "id": "adv-anchor-original-over-instrumental-artist",
+    "kind": "cross_anchor",
+    "origin": "adversarial",
+    "tracks": [
+      {"id": 20, "artist": "Dazegxd Instrumental", "title": "Flashing Lights", "year": 2024, "plays": 300000},
+      {"id": 21, "artist": "Kanye West", "title": "Flashing Lights", "year": 2007, "plays": 200000}
+    ],
+    "expected": {"anchor_id": 21}
+  },
+  {
+    "id": "adv-censored-bitrate-opus-vs-mp3-320",
+    "kind": "censored_bitrate",
+    "origin": "adversarial",
+    "old_codec": "mp3",
+    "old_kbps": 320,
+    "new_codec": "opus",
+    "new_kbps": 133,
+    "expected": {"acceptable": true}
+  },
+  {
+    "id": "adv-censored-bitrate-aac-vs-mp3-320",
+    "kind": "censored_bitrate",
+    "origin": "adversarial",
+    "old_codec": "mp3",
+    "old_kbps": 320,
+    "new_codec": "aac",
+    "new_kbps": 147,
+    "expected": {"acceptable": true}
+  },
+  {
+    "id": "adv-censored-bitrate-opus-vs-flac",
+    "kind": "censored_bitrate",
+    "origin": "adversarial",
+    "old_codec": "flac",
+    "old_kbps": 1050,
+    "new_codec": "opus",
+    "new_kbps": 128,
+    "expected": {"acceptable": true}
+  },
+  {
+    "id": "adv-censored-bitrate-potato-mp3-96",
+    "kind": "censored_bitrate",
+    "origin": "adversarial",
+    "old_codec": "mp3",
+    "old_kbps": 320,
+    "new_codec": "mp3",
+    "new_kbps": 96,
+    "expected": {"acceptable": false}
+  },
+  {
+    "id": "adv-vocal-whisper-loop-hallucination",
+    "kind": "vocal_lyrics",
+    "origin": "adversarial",
+    "lyrics": ["We are walking through the city lights tonight", "Holding hands beneath the neon sky"],
+    "whisper": ["Thank you.", "Thank you.", "Thank you.", "Thank you.", "Thank you.", "Thank you.", "Thank you.", "Thank you."],
+    "expected": {"bucket": "unusable"}
+  },
+  {
+    "id": "adv-vocal-romaji-vs-japanese-whisper",
+    "kind": "vocal_lyrics",
+    "origin": "adversarial",
+    "lyrics": ["yoru ni kakeru shizumu you ni tokete yuku you ni", "futari dake no sora ga hirogaru yoru ni"],
+    "whisper": ["夜に駆ける 沈むように溶けてゆくように", "二人だけの空が広がる夜に"],
+    "expected": {"bucket": "same"}
+  },
+  {
+    "id": "adv-vocal-low-ratio-metal-guard",
+    "kind": "vocal_lyrics",
+    "origin": "adversarial",
+    "lyrics": ["Raining blood from a lacerated sky bleeding its horror", "Creating my structure now I shall reign in blood"],
+    "whisper": ["some random muffled guitar noise echo sound fading away in darkness forever here now"],
+    "vocal_ratio": 0.09,
+    "expected": {"bucket": "grey"}
+  },
+  {
+    "id": "adv-import-obvious-exact",
+    "kind": "import_exact",
+    "origin": "adversarial",
+    "query": {"artist": "Кино", "title": "Группа крови", "duration_s": 284},
+    "track": {"artist": "Кино", "title": "Группа крови", "duration_s": 285},
+    "expected": {"obvious": true}
+  },
+  {
+    "id": "adv-import-vocaloid-mismatch-rejected",
+    "kind": "import_exact",
+    "origin": "adversarial",
+    "query": {"artist": "DECO*27", "title": "Ghost Rule", "duration_s": 210},
+    "track": {"artist": "DECO*27", "title": "Ghost Rule (Reloaded Remix)", "duration_s": 211},
+    "expected": {"obvious": false}
+  },
+  {
+    "id": "adv-import-duration-drift-rejected",
+    "kind": "import_exact",
+    "origin": "adversarial",
+    "query": {"artist": "The Weeknd", "title": "Blinding Lights", "duration_s": 200},
+    "track": {"artist": "The Weeknd", "title": "Blinding Lights", "duration_s": 208},
+    "expected": {"obvious": false}
+  },
+  {
+    "id": "adv-double-ost-tail-promotion",
+    "kind": "double_split",
+    "origin": "adversarial",
+    "left": {"artist": "Billie Eilish", "title": "What Was I Made For?", "duration_s": 222},
+    "right": {"artist": "Billie Eilish", "title": "What Was I Made For? (From The Motion Picture \"Barbie\")", "duration_s": 222},
+    "likeness": 0.99,
+    "expected": {"kind": "double"}
+  },
+  {
+    "id": "adv-listen-version-conflict-stays-listen",
+    "kind": "double_split",
+    "origin": "adversarial",
+    "left": {"artist": "The Weeknd", "title": "Wanderlust", "duration_s": 306},
+    "right": {"artist": "The Weeknd", "title": "Wanderlust (Pharrell Remix)", "duration_s": 306},
+    "likeness": 0.99,
+    "expected": {"kind": "listen"}
+  },
+  {
+    "id": "adv-uncensor-literal-beep-rejected",
+    "kind": "uncensor_guard",
+    "origin": "adversarial",
+    "line": "They say **** **** **** on the radio",
+    "other_lines": ["They say Beep Beep Beep on the radio"],
+    "expected": {"accepted": false}
+  },
+  {
+    "id": "adv-uncensor-russian-stemmer-known",
+    "kind": "uncensor_guard",
+    "origin": "adversarial",
+    "word": "пиздатый",
+    "expected": {"known": true}
+  },
+  {
+    "id": "adv-anchor-remastered-beats-newer-cover",
+    "kind": "cross_anchor",
+    "origin": "adversarial",
+    "tracks": [
+      {"id": 30, "artist": "Urbandawn", "title": "Come Together", "year": 2021, "plays": 0},
+      {"id": 31, "artist": "The Beatles", "title": "Come Together (Remastered 2009)", "year": 1969, "plays": 0}
+    ],
+    "expected": {"anchor_id": 31}
+  },
+  {
+    "id": "adv-cross-ai-third-party-remixer-blocked",
+    "kind": "cross_ai_gate",
+    "origin": "adversarial",
+    "base": {"artist": "Plum Shed", "title": "AFTER HOURS"},
+    "other": {"artist": "The Weeknd", "title": "After Hours - The Blaze Remix"},
+    "expected": {"eligible": false}
+  },
+  {
+    "id": "adv-cross-ai-script-mismatch-blocked",
+    "kind": "cross_ai_gate",
+    "origin": "adversarial",
+    "base": {"artist": "MiyaGi", "title": "Море"},
+    "other": {"artist": "Jan Blomqvist", "title": "More - Zerb Remix"},
+    "expected": {"eligible": false}
+  },
+  {
+    "id": "adv-cross-ai-fan-hoodtrap-allowed",
+    "kind": "cross_ai_gate",
+    "origin": "adversarial",
+    "base": {"artist": "Frou Frou", "title": "A New Kind Of Love (Demo)"},
+    "other": {"artist": "neverbadagain", "title": "A New Kind Of Love (Hoodtrap)"},
+    "expected": {"eligible": true}
+  },
+  {
+    "id": "adv-import-collab-credit-obvious",
+    "kind": "import_exact",
+    "origin": "adversarial",
+    "query": {"artist": "Emilia Ali", "artists": ["Emilia Ali", "OHILO"], "title": "Hard to Love", "duration_s": 182},
+    "track": {"artist": "OHILO", "title": "Hard to Love", "duration_s": 182},
+    "expected": {"obvious": true}
+  },
+  {
+    "id": "adv-import-various-artists-rejected",
+    "kind": "import_exact",
+    "origin": "adversarial",
+    "query": {"artist": "DROELOE", "title": "Collisions", "duration_s": 147},
+    "track": {"artist": "Various Artists", "title": "Collisions", "duration_s": 147},
+    "expected": {"obvious": false}
+  },
+  {
+    "id": "adv-vocal-jp-subscribe-hallucination",
+    "kind": "vocal_lyrics",
+    "origin": "adversarial",
+    "lyrics": ["夜に駆ける 沈むように溶けてゆくように", "二人だけの空が広がる夜に"],
+    "whisper": ["チャンネル登録よろしくお願いします", "ご視聴ありがとうございました"],
+    "expected": {"bucket": "unusable"}
+  }
+]

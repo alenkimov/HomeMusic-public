@@ -340,6 +340,12 @@ async def compare_new(budget: int | None = API_BUDGET) -> int:
     all, by batches) — none at all if there are more, the rest wait for the pass. Returns how many were compared."""
     async with _lock:  # one comparing at a time
         async with session_scope() as db:
+            pending_q = select(TrackFile.id).where(TrackFile.chroma.is_not(None), TrackFile.compared.is_(False))
+            if budget is not None:
+                pending_q = pending_q.limit(budget + 1)
+            pending_ids = list(await db.scalars(pending_q))
+            if not pending_ids or (budget is not None and len(pending_ids) > budget):
+                return 0
             files = (await db.execute(select(TrackFile.id, TrackFile.track_id, Track.duration_s, TrackFile.compared)
                                       .join(Track, Track.id == TrackFile.track_id).where(TrackFile.chroma.is_not(None)))).all()
         new = sorted(f for f, _, _, done in files if not done)
@@ -422,38 +428,97 @@ class MainPair:
     score: float
 
 
-async def main_pairs_for(s: AsyncSession, track_id: int) -> dict[tuple[int, int], MainPair]:
-    seed = (await s.execute(select(TrackFile.id, Track.duration_s, TrackFile.chroma)
-                           .join(Track).where(TrackFile.track_id == track_id, TrackFile.main))).one_or_none()
+async def main_pairs_for(s: AsyncSession, track_id: int, *, persist: bool = True) -> dict[tuple[int, int], MainPair]:
+    """Exact acoustic main-file peers for `track_id` (`score >= SIMILAR_AUDIO`).
+
+    When `TrackFile.compared` is already True, reads persisted hits from `RecordingLikeness` and compares only
+    against peers whose `compared` flag is still False (O(1) in the steady state, 100% exact). For a new
+    uncompared file, compares against all duration-window peers off the event loop, persists hits `>= ALIKE` into
+    `RecordingLikeness`, and marks `compared = True`.
+    """
+    seed = (await s.execute(
+        select(TrackFile.id, Track.duration_s, TrackFile.chroma, TrackFile.compared)
+        .join(Track, Track.id == TrackFile.track_id)
+        .where(TrackFile.track_id == track_id, TrackFile.main.is_(True))
+    )).one_or_none()
     if seed is None or not seed.chroma:
         return {}
-    old = dict((await s.execute(select(RecordingLikeness.file_b, RecordingLikeness.likeness)
-                                .where(RecordingLikeness.file_a == seed.id))).all())
-    old.update((await s.execute(select(RecordingLikeness.file_a, RecordingLikeness.likeness)
-                                .where(RecordingLikeness.file_b == seed.id))).all())
-    query = select(TrackFile.id, TrackFile.track_id, TrackFile.chroma).join(Track).where(
-        TrackFile.main, TrackFile.track_id != track_id, TrackFile.chroma.is_not(None))
-    if seed.duration_s:
-        query = query.where(Track.duration_s.is_(None) | Track.duration_s.between(seed.duration_s - NEAR_S,
-                                                                                 seed.duration_s + NEAR_S))
-    rows = (await s.execute(query)).all()
 
-    def compare_files():
-        scores = {}
-        for file_id, peer, picture in rows:
-            if not picture:
-                continue
-            score = old.get(file_id)
-            if score is None:
-                score = likeness(seed.chroma, picture)
-            if score >= SIMILAR_AUDIO:
-                if track_id < peer:
-                    scores[track_id, peer] = MainPair((seed.id, file_id), score)
-                else:
-                    scores[peer, track_id] = MainPair((file_id, seed.id), score)
+    fa = TrackFile.__table__.alias("peer_file")
+    known_a = (await s.execute(
+        select(RecordingLikeness.file_b, fa.c.track_id, fa.c.main, RecordingLikeness.likeness)
+        .join(fa, fa.c.id == RecordingLikeness.file_b)
+        .where(RecordingLikeness.file_a == seed.id, fa.c.track_id != track_id)
+    )).all()
+    known_b = (await s.execute(
+        select(RecordingLikeness.file_a, fa.c.track_id, fa.c.main, RecordingLikeness.likeness)
+        .join(fa, fa.c.id == RecordingLikeness.file_a)
+        .where(RecordingLikeness.file_b == seed.id, fa.c.track_id != track_id)
+    )).all()
+
+    old: dict[int, float] = {}
+    scores: dict[tuple[int, int], MainPair] = {}
+    for file_id, peer_tid, is_main, score in (*known_a, *known_b):
+        old[file_id] = score
+        if is_main and score >= SIMILAR_AUDIO:
+            if track_id < peer_tid:
+                scores[track_id, peer_tid] = MainPair((seed.id, file_id), score)
+            else:
+                scores[peer_tid, track_id] = MainPair((file_id, seed.id), score)
+
+    query = (
+        select(TrackFile.id, TrackFile.track_id, TrackFile.main, TrackFile.chroma)
+        .join(Track, Track.id == TrackFile.track_id)
+        .where(TrackFile.track_id != track_id, TrackFile.chroma.is_not(None))
+    )
+    if seed.compared:
+        query = query.where(TrackFile.compared.is_(False), TrackFile.main.is_(True))
+    if seed.duration_s:
+        query = query.where(
+            Track.duration_s.is_(None)
+            | Track.duration_s.between(seed.duration_s - NEAR_S, seed.duration_s + NEAR_S)
+        )
+    elif not seed.compared and len(seed.chroma) >= 900 * 4:
+        query = query.where(Track.duration_s.is_(None) | (Track.duration_s >= LENGTH_S - NEAR_S))
+    rows = (await s.execute(query)).all()
+    if not rows:
+        if not seed.compared and persist:
+            await s.execute(update(TrackFile).where(TrackFile.id == seed.id).values(compared=True))
         return scores
 
-    return await asyncio.to_thread(compare_files)
+    seed_chroma = seed.chroma
+
+    def compare_files() -> tuple[list[tuple[int, int, float]], list[tuple[int, int, float]]]:
+        hits_all: list[tuple[int, int, float]] = []
+        main_hits: list[tuple[int, int, float]] = []
+        for file_id, peer_tid, is_main, picture in rows:
+            if not picture or file_id in old:
+                continue
+            score = likeness(seed_chroma, picture)
+            if score >= ALIKE:
+                hits_all.append((min(seed.id, file_id), max(seed.id, file_id), round(score, 4)))
+            if is_main and score >= SIMILAR_AUDIO:
+                main_hits.append((file_id, peer_tid, score))
+        return hits_all, main_hits
+
+    hits_all, main_hits = await asyncio.to_thread(compare_files)
+    for file_id, peer_tid, score in main_hits:
+        if track_id < peer_tid:
+            scores[track_id, peer_tid] = MainPair((seed.id, file_id), score)
+        else:
+            scores[peer_tid, track_id] = MainPair((file_id, seed.id), score)
+
+    if persist and (not seed.compared or hits_all):
+        if hits_all:
+            q = insert(RecordingLikeness).values([
+                {"file_a": a, "file_b": b, "likeness": v} for a, b, v in hits_all
+            ])
+            await s.execute(q.on_conflict_do_update(
+                index_elements=["file_a", "file_b"], set_={"likeness": q.excluded.likeness},
+            ))
+        if not seed.compared:
+            await s.execute(update(TrackFile).where(TrackFile.id == seed.id).values(compared=True))
+    return scores
 
 
 async def refresh() -> list[list[int]]:

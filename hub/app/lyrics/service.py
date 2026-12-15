@@ -33,7 +33,7 @@ from app.library import catalog_tracks
 from app.library.files import main_of
 from app.library.tracks import dz_id
 from app.library.versions import label_of
-from app.lyrics import archive, parse, providers
+from app.lyrics import archive, parse, providers, similarity
 from app.lyrics.providers import ORDER, TITLES, Found, Query
 from app.matching.search_keys import normalize_lyrics_search
 from app.models.base import utcnow
@@ -225,6 +225,7 @@ async def ensure(s: AsyncSession, track: Track, *, force: bool = False) -> Lyric
     if force:
         row.pinned = False
     await s.flush()
+    await similarity.sync_signatures(s, {track.id})
     if variant is not None and (was_kind != variant.kind or force):
         audit.record(
             s, "track", track.id, category="lyrics", kind="lyrics.updated",
@@ -383,6 +384,7 @@ async def choose(s: AsyncSession, track: Track, source: str | None, *, variant_i
     archive.activate(row, variant)
     row.pinned = True
     await s.flush()
+    await similarity.sync_signatures(s, {track.id})
     if changed:
         audit.record(
             s, "track", track.id, category="lyrics", kind="lyrics.updated",
@@ -426,6 +428,7 @@ async def save_manual(s: AsyncSession, track: Track, raw_text: str, *, user_id: 
     archive.activate(row, variant)
     row.pinned = True
     await s.flush()
+    await similarity.sync_signatures(s, {track.id})
     if changed or was_source != archive.MANUAL_SOURCE:
         audit.record(
             s, "track", track.id, category="lyrics", kind="lyrics.updated",

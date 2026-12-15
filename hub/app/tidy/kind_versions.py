@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.library import access, track_joins, trash, versions
 from app.library.files import mains
 from app.library.layout import lock_library
-from app.library.recording_checks import confirmed_duplicate, duplicate_evidence
+from app.library.recording_checks import duplicate_confirmed
 from app.library.versions import manually_separated
 from app.models.accounts import User
 from app.models.library import Song, SongTrack, Track, TrackApart, TrackFile
@@ -143,8 +143,7 @@ async def double_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
     if files is None or await s.get(TrackApart, tuple(sorted(ids))) is not None or await songs_together(s, *ids):
         return None
     if p.kind == "double" and p.state == "open" and p.sure:
-        evidence = await duplicate_evidence(s, *ids)
-        if evidence is None or not confirmed_duplicate(evidence):
+        if not await duplicate_confirmed(s, *ids):
             return None
     return files
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import difflib
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 
@@ -51,7 +53,21 @@ async def _sample(s: AsyncSession, artist_ids: set[int], n: int = 5) -> dict[int
     return out
 
 
-async def find_twins(s: AsyncSession, budget: ai.Budget | None) -> int:
+_CONTRADICTORY_WHY_RE = re.compile(
+    r"разные\s+(?:артист|исполнител|групп|люди|проект)|тёзки|тезки|однофамильц"
+    r"|не\s+один\s+(?:и\s+тот\s+же|человек|исполнитель)|не\s+сход(?:н|ятся)"
+    r"|мало\s+данных|недостаточно\s+данных|неясно|не\s+уверен|разн(?:ые|ых)\s+профил"
+    r"|одного\s+артиста\s+нельзя|коллективный\s+трек|слабое\s+основание|нужна\s+проверка",
+    re.I,
+)
+
+
+async def find_twins(
+    s: AsyncSession,
+    budget: ai.Budget | None,
+    *,
+    lyric_pairs: list[tuple[int, int, float]] | None = None,
+) -> int:
     """One person under two names, with their albums and tracks (`app/tidy/twins.py`): one case each. A case the
     rule is sure of is the rule's; one it would ask about is the AI's to judge first, from the clues and a few tracks
     and albums of each — sure, it is the AI's sure answer (done by itself where «Доверие» lets it); else a person is
@@ -60,7 +76,7 @@ async def find_twins(s: AsyncSession, budget: ai.Budget | None) -> int:
     busy = await with_open_proposal(s, "twins")
     music = await music_counts(s)
     cases = []
-    for case in await twins.find(s, await acoustic.main_file_pairs(), music):
+    for case in await twins.find(s, await acoustic.main_file_pairs(), music, lyric_pairs=lyric_pairs):
         into, other = case["into"], case["other"]
         if ("artist", into) in busy:
             continue
@@ -80,21 +96,24 @@ async def find_twins(s: AsyncSession, budget: ai.Budget | None) -> int:
     declined: set[int] = set()
     doubtful = [k for k, (c, _) in enumerate(cases) if not c["sure"]]
     if budget is not None and doubtful:
-        sample = await _sample(s, {i for k in doubtful for i in (cases[k][0]["into"], cases[k][0]["other"])})
-        questions = [{"id": k, "a": who[c["other"]].name, "a_tracks": sample[c["other"]]["tracks"],
-                      "a_albums": sample[c["other"]]["albums"], "b": who[c["into"]].name,
-                      "b_tracks": sample[c["into"]]["tracks"], "b_albums": sample[c["into"]]["albums"],
-                      "clues": [x["text"] for x in c["clues"]]}
-                     for k in doubtful for c in [cases[k][0]]]
-        judged = {item["id"]: item for item in await ai.ask(s, budget, "twin", questions)}
-        split = await apart_in_a_catalog(s, ((cases[k][0]["into"], cases[k][0]["other"]) for k in judged))
-        for k, item in judged.items():
-            if item.get("sure") and (cases[k][0]["into"], cases[k][0]["other"]) in split:
-                item["sure"] = False
-                item["why"] = f"{item.get('why') or 'Похоже, один человек'}. Но в каталоге это два разных профиля"
-        # asked and left out: the AI thinks they are two, or cannot tell (a call that failed is not asked: it stays)
-        unanswered = {q["id"] for q in await ai.unasked(s, "twin", questions)}
-        declined = {k for k in doubtful if k not in judged and k not in unanswered}
+        # Gate catalog-conflicting pairs BEFORE spending LLM tokens.
+        pre_split = await apart_in_a_catalog(s, ((cases[k][0]["into"], cases[k][0]["other"]) for k in doubtful))
+        ask_indices = [k for k in doubtful if (cases[k][0]["into"], cases[k][0]["other"]) not in pre_split]
+        if ask_indices:
+            sample = await _sample(s, {i for k in ask_indices for i in (cases[k][0]["into"], cases[k][0]["other"])})
+            questions = [{"id": k, "a": who[c["other"]].name, "a_tracks": sample[c["other"]]["tracks"],
+                          "a_albums": sample[c["other"]]["albums"], "b": who[c["into"]].name,
+                          "b_tracks": sample[c["into"]]["tracks"], "b_albums": sample[c["into"]]["albums"],
+                          "clues": [x["text"] for x in c["clues"]]}
+                         for k in ask_indices for c in [cases[k][0]]]
+            for item in await ai.ask(s, budget, "twin", questions):
+                why_text = str(item.get("why") or "")
+                if _CONTRADICTORY_WHY_RE.search(why_text):
+                    continue
+                judged[item["id"]] = item
+            # asked and left out: the AI thinks they are two, or cannot tell (a call that failed is not asked: it stays)
+            unanswered = {q["id"] for q in await ai.unasked(s, "twin", questions)}
+            declined = {k for k in ask_indices if k not in judged and k not in unanswered}
 
     n = 0
     for k, (case, open_case) in enumerate(cases):
@@ -232,50 +251,86 @@ async def find_artists(s: AsyncSession, budget: ai.Budget | None) -> int:
         n += await offer(into, other, "rule", sure, why)
     if budget is None:
         return n
-    # names that look alike: within the names that begin alike, those nearly the same
-    keys = {i: artists_.fold(a.name) for i, a in who.items()}
-    blocks: dict[str, list[int]] = defaultdict(list)
-    for i, k in keys.items():
-        if len(k) >= 3:
-            blocks[k[:2]].append(i)
-    pairs: list[tuple[int, int]] = []
-    seen_pairs: set[tuple[int, int]] = set()
-    for ids in blocks.values():
-        for x, a in enumerate(ids):
-            for b in ids[x + 1:]:
-                ka, kb = keys[a], keys[b]
-                pair = (min(a, b), max(a, b))
-                if ka == kb or pair in joined or pair in seen_pairs or off(a, b):
-                    continue
-                ratio = difflib.SequenceMatcher(None, ka, kb).ratio()
-                cross = has_cyrillic(who[a].name) != has_cyrillic(who[b].name)
-                if (ka.replace(" ", "") == kb.replace(" ", "") or ratio >= 0.86
-                        or (cross and min(len(ka), len(kb)) >= 7 and len(ka.split()) == len(kb.split()) and ratio >= 0.75)):
-                    seen_pairs.add(pair)
-                    pairs.append(into_of(a, b))
-    # cross-script artists sharing a local track with the exact same title and duration (e.g. translated band name)
-    by_track: dict[str, list[tuple[int, int | None]]] = defaultdict(list)
-    for artist_id, title, duration_s in (await s.execute(
-        select(TrackArtist.artist_id, Track.title, Track.duration_s)
+    # names that look alike: within the names that begin alike, those nearly the same (offloaded to thread)
+    def _similar_name_pairs() -> tuple[dict[int, str], list[tuple[int, int]], set[tuple[int, int]]]:
+        kmap = {i: artists_.fold(a.name) for i, a in who.items()}
+        blks: dict[str, list[int]] = defaultdict(list)
+        for i, k in kmap.items():
+            if len(k) >= 3:
+                blks[k[:2]].append(i)
+        out_pairs: list[tuple[int, int]] = []
+        seen_p: set[tuple[int, int]] = set()
+        for ids in blks.values():
+            for x, a in enumerate(ids):
+                for b in ids[x + 1:]:
+                    ka, kb = kmap[a], kmap[b]
+                    pair = (min(a, b), max(a, b))
+                    if ka == kb or pair in joined or pair in seen_p or off(a, b):
+                        continue
+                    ratio = difflib.SequenceMatcher(None, ka, kb).ratio()
+                    cross = has_cyrillic(who[a].name) != has_cyrillic(who[b].name)
+                    if (ka.replace(" ", "") == kb.replace(" ", "") or ratio >= 0.86
+                            or (cross and min(len(ka), len(kb)) >= 7 and len(ka.split()) == len(kb.split()) and ratio >= 0.75)):
+                        seen_p.add(pair)
+                        out_pairs.append(into_of(a, b))
+        return kmap, out_pairs, seen_p
+
+    if len(who) > 200:
+        keys, pairs, seen_pairs = await asyncio.to_thread(_similar_name_pairs)
+    else:
+        keys, pairs, seen_pairs = _similar_name_pairs()
+    # cross-script artists sharing TWO DIFFERENT local tracks with the same title/duration or ISRC
+    # (never co-credited artists on the same collaboration track!)
+    by_track: dict[str, list[tuple[int, int, int | None]]] = defaultdict(list)
+    by_isrc: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    track_credits: dict[int, set[int]] = defaultdict(set)
+    for idx, (tid, artist_id, title, duration_s, isrc) in enumerate((await s.execute(
+        select(Track.id, TrackArtist.artist_id, Track.title, Track.duration_s, Track.isrc)
         .join(Track, Track.id == TrackArtist.track_id)
         .where(TrackArtist.artist_id.in_(list(who)))
-    )).all():
+    )).all()):
+        if idx and idx % 2000 == 0:
+            await asyncio.sleep(0)
+        tid_i, aid_i = int(tid), int(artist_id)
+        track_credits[tid_i].add(aid_i)
         tkey = identity_names.title(title)
         if len(tkey) >= 4:
-            by_track[tkey].append((artist_id, duration_s))
+            by_track[tkey].append((tid_i, aid_i, duration_s))
+        if isrc:
+            by_isrc[isrc.upper()].append((tid_i, aid_i))
+    co_credited: set[tuple[int, int]] = set()
+    for aids in track_credits.values():
+        if len(aids) >= 2:
+            alist = sorted(aids)
+            for x, a in enumerate(alist):
+                for b in alist[x + 1 :]:
+                    co_credited.add((a, b))
+    corroborated: set[tuple[int, int]] = set()
+    for entries_isrc in by_isrc.values():
+        distinct_artists = {aid for _, aid in entries_isrc}
+        if 2 <= len(distinct_artists) <= 4:
+            for x, (ta, a) in enumerate(entries_isrc):
+                for tb, b in entries_isrc[x + 1 :]:
+                    if ta == tb or a == b:
+                        continue
+                    pair = (min(a, b), max(a, b))
+                    if pair not in co_credited:
+                        corroborated.add(pair)
     for entries in by_track.values():
         if len(entries) < 2 or len(entries) > 8:
             continue
-        for x, (a, da) in enumerate(entries):
-            for b, db in entries[x + 1:]:
+        for x, (ta, a, da) in enumerate(entries):
+            for tb, b, db in entries[x + 1:]:
                 pair = (min(a, b), max(a, b))
-                if a == b or pair in joined or pair in seen_pairs or off(a, b):
-                    continue
-                if has_cyrillic(who[a].name) == has_cyrillic(who[b].name):
+                if ta == tb or a == b or pair in co_credited or pair in joined or off(a, b):
                     continue
                 if da is not None and db is not None and abs(da - db) <= ROUNDING_S:
-                    seen_pairs.add(pair)
-                    pairs.append(into_of(a, b))
+                    corroborated.add(pair)
+                    if has_cyrillic(who[a].name) != has_cyrillic(who[b].name) and pair not in seen_pairs:
+                        seen_pairs.add(pair)
+                        pairs.append(into_of(a, b))
+    if not pairs:
+        return n
     sample: dict[int, list[str]] = defaultdict(list)
     wanted = {i for p in pairs for i in p}
     if wanted:
@@ -286,15 +341,22 @@ async def find_artists(s: AsyncSession, budget: ai.Budget | None) -> int:
     questions = [{"id": k, "a": who[a].name, "a_tracks": sample.get(a, []), "b": who[b].name, "b_tracks": sample.get(b, [])}
                  for k, (a, b) in enumerate(pairs)]
     answers = await ai.ask(s, budget, "artist", questions)
-    split = await apart_in_a_catalog(s, (pairs[item["id"]] for item in answers))
+    split = await apart_in_a_catalog(s, (pairs[item["id"]] for item in answers if item.get("sure")))
     for item in answers:
         if not item.get("sure"):  # «мало данных», «разные группы»: no question for a person
             continue
+        why = str(item.get("why") or "Похоже, один исполнитель")
+        if _CONTRADICTORY_WHY_RE.search(why):
+            continue
         into, other = pairs[item["id"]]
-        sure, why = True, str(item.get("why") or "Похоже, один исполнитель")
-        if (into, other) in split:  # the AI's word against the catalog's: a person decides
-            sure, why = False, f"{why}. Но в каталоге это два разных профиля"
-        n += await offer(into, other, "ai", sure, why)
+        if (into, other) in split:
+            n += await offer(into, other, "ai", False, f"{why}. Но в каталоге это два разных профиля")
+            continue
+        norm_pair = (min(into, other), max(into, other))
+        ka, kb = keys.get(into, ""), keys.get(other, "")
+        # Require objective corroboration (shared track/duration, shared ISRC, or spacing-only match) for AI `sure=True`.
+        has_proof = norm_pair in corroborated or (bool(ka) and ka.replace(" ", "") == kb.replace(" ", ""))
+        n += await offer(into, other, "ai", has_proof, why)
     return n
 
 
@@ -322,4 +384,122 @@ async def find_profiles(s: AsyncSession) -> int:
             show={"what": "Исполнитель", "name": name, "artist_id": artist_id, "line": tracks_word(music.get(artist_id, 0)),
                   "ref": ref},
             by="rule", sure=True, why=f"Пустая страница в {where}: ни одного своего релиза — отвязать")
+    return n
+
+
+async def find_for_track(s: AsyncSession, track_id: int) -> int:
+    """O(1) real-time deterministic artist & empty-profile check scoped to `track_id`'s credited artists."""
+    aids = list(await s.scalars(select(TrackArtist.artist_id).where(TrackArtist.track_id == track_id)))
+    if not aids:
+        return 0
+    artists_rows = list(await s.scalars(
+        select(Artist).where(Artist.id.in_(aids), Artist.merged_into_id.is_(None))
+    ))
+    if not artists_rows:
+        return 0
+    aid_set = {a.id for a in artists_rows}
+    busy = await with_open_proposal(s, "artists") | await with_open_proposal(s, "twins")
+    n = 0
+
+    # 1. Empty catalog profiles on these artists.
+    empty_rows = (await s.execute(
+        select(ArtistRef.ref, Artist.id, Artist.name)
+        .join(Artist, Artist.id == ArtistRef.artist_id)
+        .join(ArtistProfileCheck, ArtistProfileCheck.ref == ArtistRef.ref)
+        .where(ArtistRef.artist_id.in_(aid_set), ArtistProfileCheck.releases == 0, Artist.merged_into_id.is_(None))
+    )).all()
+    if empty_rows:
+        counts = dict((await s.execute(
+            select(TrackArtist.artist_id, func.count(TrackArtist.track_id))
+            .where(TrackArtist.artist_id.in_(aid_set)).group_by(TrackArtist.artist_id)
+        )).all())
+        for ref, artist_id, name in empty_rows:
+            if ("artist", artist_id) in busy:
+                continue
+            where = _CATALOG.get(ref.partition(":")[0], "каталоге")
+            n += await kinds.offer(
+                s, kind="profile", subject_type="artist", subject_id=artist_id, was={"tied": ref}, to={"untie": ref},
+                show={"what": "Исполнитель", "name": name, "artist_id": artist_id,
+                      "line": tracks_word(counts.get(artist_id, 0)), "ref": ref},
+                by="rule", sure=True, why=f"Пустая страница в {where}: ни одного своего релиза — отвязать",
+            )
+            busy.add(("artist", artist_id))
+
+    # 2. Exact folded-name peers via `ix_artists_folded` / `ix_artist_names_folded` (O(1) index lookup).
+    folded_vals = {a.folded for a in artists_rows if a.folded}
+    if not folded_vals:
+        return n
+    peer_ids = set(await s.scalars(
+        select(Artist.id).where(Artist.merged_into_id.is_(None), Artist.folded.in_(folded_vals))
+    ))
+    peer_ids.update(await s.scalars(
+        select(ArtistName.artist_id)
+        .join(Artist, Artist.id == ArtistName.artist_id)
+        .where(Artist.merged_into_id.is_(None), ArtistName.folded.in_(folded_vals))
+    ))
+    if len(peer_ids) < 2:
+        return n
+    peer_music = dict((await s.execute(
+        select(TrackArtist.artist_id, func.count(TrackArtist.track_id))
+        .where(TrackArtist.artist_id.in_(peer_ids)).group_by(TrackArtist.artist_id)
+    )).all())
+    for aid in await s.scalars(select(AlbumArtist.artist_id).where(AlbumArtist.artist_id.in_(peer_ids)).distinct()):
+        peer_music.setdefault(aid, 0)
+    who = {
+        a.id: a for a in await s.scalars(
+            select(Artist).where(Artist.id.in_(list(peer_music)), Artist.merged_into_id.is_(None))
+        )
+    }
+    if len(who) < 2:
+        return n
+    apart_set = {
+        (int(lo), int(hi)) for lo, hi in (await s.execute(
+            select(ArtistApart.low_id, ArtistApart.high_id)
+            .where(ArtistApart.low_id.in_(who) & ArtistApart.high_id.in_(who))
+        )).all()
+    }
+    apart_set |= {
+        (int(lo), int(hi)) for lo, hi in (await s.execute(
+            select(ArtistLink.low_id, ArtistLink.high_id)
+            .where(ArtistLink.low_id.in_(who) & ArtistLink.high_id.in_(who))
+        )).all()
+    }
+    by_fold: dict[str, set[int]] = defaultdict(set)
+    for a in who.values():
+        if f := artists_.fold(a.name):
+            by_fold[f].add(a.id)
+    for aid, name in (await s.execute(select(ArtistName.artist_id, ArtistName.name).where(ArtistName.artist_id.in_(who)))).all():
+        if f := artists_.fold(name):
+            by_fold[f].add(aid)
+
+    cand_pairs: list[tuple[int, int]] = []
+    for ids in by_fold.values():
+        if len(ids) < 2 or not (ids & aid_set):
+            continue
+        ordered = sorted(ids, key=lambda i: (_frayed(who[i].name), -peer_music.get(i, 0), not has_cyrillic(who[i].name), i))
+        into = ordered[0]
+        for other in ordered[1:]:
+            pair = (min(into, other), max(into, other))
+            if pair not in apart_set and ("artist", other) not in busy and ("artist", into) not in busy:
+                cand_pairs.append((into, other))
+    if not cand_pairs:
+        return n
+    split = await apart_in_a_catalog(s, cand_pairs)
+    for into, other in cand_pairs:
+        if ("artist", other) in busy or ("artist", into) in busy:
+            continue
+        busy.add(("artist", other))
+        o, i = who[other], who[into]
+        if artists_.key(o.name) != artists_.key(i.name):
+            sure, why = True, f"«{o.name}» и «{i.name}» читаются одинаково"
+        elif (into, other) in split:
+            sure, why = False, ONE_NAME_APART
+        else:
+            sure, why = True, ONE_NAME
+        n += await kinds.offer(
+            s, kind="artist", subject_type="artist", subject_id=other, was={"apart": True}, to={"into": into},
+            show={"what": "Исполнитель", "line": tracks_word(peer_music.get(other, 0)), "artist_id": other,
+                  "into_name": i.name, "into_line": tracks_word(peer_music.get(into, 0)), "name": o.name},
+            by="rule", sure=sure, why=why,
+        )
     return n

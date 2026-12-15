@@ -33,8 +33,9 @@ from app.library.layout import library_abs
 from app.lyrics import archive, parse, translate
 from app.mixes import embedder
 from app.models.base import utcnow
-from app.models.library import Track, TrackAudioAnalysis, TrackFile
-from app.models.lyrics import Lyrics
+from app.models.library import SongTrack, Track, TrackAudioAnalysis, TrackFile
+from app.models.lyrics import Lyrics, LyricsVariant
+from app.models.tidy import TidyProposal
 from app.tidy import audio_status, kind_common, kinds, profanity, vocal_match
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
 
@@ -51,6 +52,8 @@ OFFSET_MAX_APPLY_MS = 30_000
 TIMING_DRIFT_IQR_MS = 1200
 TRUNCATED_MIN_DROPPED_LINES = 4
 TRUNCATED_MIN_DROPPED_RATIO = 0.25
+TRUNCATED_DURATION_TOL_S = 8.0
+SINGLE_MUTE_MIN_CONFIDENCE = 0.85
 REFRESH = timedelta(days=180)
 _WORD_RE = re.compile(r"[\w']+", re.UNICODE)
 _INTENTIONAL_CUT_RE = re.compile(
@@ -64,6 +67,24 @@ _INTENTIONAL_CUT_RE = re.compile(
 def is_intentional_cut(title: str, version: str | None = None, label: str | None = None) -> bool:
     """True when the track's title, version tag, or song-version label already marks it as a cut/short/edit."""
     return any(bool(part and _INTENTIONAL_CUT_RE.search(part)) for part in (title, version, label))
+
+
+def matches_catalog_duration(track: Track) -> bool:
+    """True when the track's actual file duration agrees with its catalog duration within `±8 s` (full-length)."""
+    cat = track.catalog if isinstance(track.catalog, dict) else {}
+    cat_dur = cat.get("duration_s")
+    if isinstance(cat_dur, (int, float)) and cat_dur > 0 and track.duration_s and track.duration_s > 0:
+        return abs(float(track.duration_s) - float(cat_dur)) <= TRUNCATED_DURATION_TOL_S
+    return False
+
+
+def _filter_censor_hits(hits: list[embedder.VocalCensorHit]) -> list[embedder.VocalCensorHit]:
+    """Filter noisy single low-confidence mute dips while keeping all bleeps, multi-hit cuts, and crisp single mutes."""
+    if not hits:
+        return []
+    if len(hits) >= 2 or any(h.kind == "bleep" for h in hits):
+        return list(hits)
+    return [h for h in hits if float(h.confidence) >= SINGLE_MUTE_MIN_CONFIDENCE]
 
 
 def _trim_where(start_n: int, end_n: int) -> str:
@@ -142,6 +163,7 @@ class VocalRequest:
     lhash: str | None
     lang_hint: str | None
     watch: list[str]
+    expected_duration_ms: int | None = None
 
 
 async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) -> VocalRequest:
@@ -158,6 +180,9 @@ async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) 
     langs = translate.languages("\n".join(lines)) if lines else []
     lang_hint = langs[0] if len(langs) == 1 else None
     watch = _extract_watch_words(lines)
+    cat = track.catalog if isinstance(track.catalog, dict) else {}
+    cat_dur = cat.get("duration_s")
+    expected_ms = round(float(cat_dur) * 1000) if isinstance(cat_dur, (int, float)) and cat_dur > 0 else None
     return VocalRequest(
         track_id=track.id,
         file_id=file.id,
@@ -171,6 +196,7 @@ async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) 
         lhash=lhash,
         lang_hint=lang_hint,
         watch=watch,
+        expected_duration_ms=expected_ms,
     )
 
 
@@ -232,9 +258,10 @@ async def apply_vocal_result(
     now = utcnow()
     raw_transcript = words_to_lines(res.words)
     transcript_lines = [ln for ln in raw_transcript if not vocal_match.is_hallucination_line(str(ln.get("text") or ""))]
+    filtered_hits = _filter_censor_hits(res.censor_hits)
     censor_dicts: list[dict[str, object]] = [
         {"at_ms": h.at_ms, "end_ms": h.end_ms, "word": h.word, "kind": h.kind, "confidence": float(h.confidence)}
-        for h in res.censor_hits
+        for h in filtered_hits
     ]
     stmt = insert(TrackAudioAnalysis).values(
         file_uid=file.uid,
@@ -323,8 +350,9 @@ async def apply_vocal_result(
                 can_upgrade = bool(res.aligned_lines) and (res.forced_aligned or mratio >= SYNCED_UPGRADE_MIN_MATCH)
                 pct = round(mratio * 100)
 
-                # 3.0 Cut/shortened version -> trim lyrics to the sung slice and build word-level karaoke.
-                if res.trimmed and res.aligned_lines:
+                # 3.0 Cut/shortened version -> trim lyrics ONLY when file is genuinely shorter than catalog duration.
+                full_length = matches_catalog_duration(track)
+                if res.trimmed and res.aligned_lines and not full_length:
                     where = _trim_where(res.trimmed_start_lines, res.trimmed_end_lines)
                     diff_key = "lyrics_source" if lyr.kind == "word" else "lyrics_kind"
                     diff_was = lyr.source if lyr.kind == "word" else lyr.kind
@@ -344,6 +372,9 @@ async def apply_vocal_result(
                             "trimmed_end_lines": res.trimmed_end_lines,
                         },
                     )
+                # Never overwrite full-length lyrics with trimmed alignment lines if embedder returned `res.trimmed=True`.
+                elif res.trimmed and full_length:
+                    pass
                 # 3a. Plain text (no timings) -> word-level karaoke (`aligned`).
                 elif lyr.kind == "plain" and res.aligned_lines:
                     await _activate_aligned(
@@ -403,13 +434,13 @@ async def apply_vocal_result(
         # 3c. Lyrics clearly disagree with the vocal track -> two-stage check (Stage 1 math; grey zone handled by LLM in Tidy).
         elif not is_manual:
             whisper_texts = [str(x.get("text") or "") for x in transcript_lines]
-            bucket, sim_score = vocal_match.classify_match(req.lines, whisper_texts)
+            bucket, sim_score = vocal_match.classify_match(req.lines, whisper_texts, vocal_ratio=float(res.vocal_ratio))
             if (
                 bucket == "wrong"
                 and float(res.vocal_ratio) >= 0.08
                 and transcript_lines
             ):
-                busy_wrong = await with_open_proposal(s, "wrong_lyrics", {track.id})
+                busy_wrong = await with_open_proposal(s, kind="wrong_lyrics", track_ids={track.id})
                 if ("track", track.id) not in busy_wrong:
                     plain_w = parse.plain_of(transcript_lines, None)
                     w_variant = await archive.keep(
@@ -437,14 +468,14 @@ async def apply_vocal_result(
 
     # 4. Audio censorship detected on isolated vocal stem -> offer `censored_audio` in Tidy.
     if censor_dicts:
-        busy_cens = await with_open_proposal(s, "censored_audio", {track.id})
+        busy_cens = await with_open_proposal(s, kind="censored_audio", track_ids={track.id})
         if ("track", track.id) not in busy_cens:
             albums = await albums_of(s, [track])
             places = ", ".join(
                 f"{_clock(h.at_ms)} («{h.word}», {'бип' if h.kind == 'bleep' else 'тишина'})"
-                for h in res.censor_hits[:4]
+                for h in filtered_hits[:4]
             )
-            await kinds.offer(
+            created_cens = await kinds.offer(
                 s,
                 kind="censored_audio",
                 subject_type="track",
@@ -461,18 +492,21 @@ async def apply_vocal_result(
                 sure=False,
                 why=f"В вокальной дорожке обнаружена цензура: {places}",
             )
+            if created_cens:
+                relay.send("uncensor_wake")
 
     # 5. Significant cut on a track NOT labeled as a cut/edit/short version -> offer `truncated_audio` in Tidy.
     dropped_lines = max(0, res.total_lines - res.kept_lines)
     if (
         res.trimmed
+        and not matches_catalog_duration(track)
         and res.total_lines >= 6
         and dropped_lines >= TRUNCATED_MIN_DROPPED_LINES
         and (dropped_lines / res.total_lines) >= TRUNCATED_MIN_DROPPED_RATIO
     ):
         song_label = await versions.label_of(s, track.id)
         if not is_intentional_cut(track.title, track.version, song_label):
-            busy_trunc = await with_open_proposal(s, "truncated_audio", {track.id})
+            busy_trunc = await with_open_proposal(s, kind="truncated_audio", track_ids={track.id})
             if ("track", track.id) not in busy_trunc:
                 albums = await albums_of(s, [track])
                 phrase = _trim_phrase(res.trimmed_start_lines, res.trimmed_end_lines)
@@ -507,6 +541,62 @@ async def apply_vocal_result(
     return row
 
 
+async def repair_falsely_trimmed_karaoke(s: AsyncSession) -> tuple[int, int]:
+    """Safely restore full parent lyrics on full-length tracks whose karaoke was falsely truncated by chorus jumps,
+    and drop stale `truncated_audio` proposals on tracks whose duration matches the catalog (`±8 s`).
+
+    Returns `(repaired_lyrics_count, dropped_truncated_proposals)`.
+    """
+    repaired = 0
+    rows = (await s.execute(
+        select(Lyrics, LyricsVariant, Track)
+        .join(LyricsVariant, LyricsVariant.id == Lyrics.variant_id)
+        .join(Track, Track.id == Lyrics.track_id)
+        .where(
+            LyricsVariant.details["trimmed"].as_boolean().is_(True),
+            LyricsVariant.parent_id.is_not(None),
+            Lyrics.pinned.is_(False),
+        )
+    )).all()
+    candidates = [(lyr, variant, track) for lyr, variant, track in rows if matches_catalog_duration(track)]
+    if candidates:
+        cand_tids = list({track.id for _, _, track in candidates})
+        parent_ids = list({variant.parent_id for _, variant, _ in candidates if variant.parent_id is not None})
+        labels: dict[int, str | None] = {}
+        for start in range(0, len(cand_tids), 500):
+            labels.update((await s.execute(select(SongTrack.track_id, SongTrack.label).where(SongTrack.track_id.in_(cand_tids[start : start + 500])))).all())
+        parents: dict[int, LyricsVariant] = {}
+        for start in range(0, len(parent_ids), 500):
+            for pv in await s.scalars(select(LyricsVariant).where(LyricsVariant.id.in_(parent_ids[start : start + 500]))):
+                parents[pv.id] = pv
+        for lyr, variant, track in candidates:
+            if is_intentional_cut(track.title, track.version, labels.get(track.id)):
+                continue
+            parent = parents.get(variant.parent_id) if variant.parent_id is not None else None
+            if parent is None or parent.track_id != track.id:
+                continue
+            archive.activate(lyr, parent)
+            audit.record(
+                s, "track", track.id, category="lyrics", kind="lyrics.repaired",
+                diff={"variant_id": [variant.id, parent.id]}, meta={"repaired_from_trimmed": True, "duration_s": track.duration_s},
+                reason="Восстановлен полный текст караоке (ошибочная обрезка на полноразмерном треке)",
+                actor_kind="rule", actor_label="Правило · Наведение порядка", ref_type="lyrics_variant", ref_id=parent.id,
+            )
+            repaired += 1
+    dropped = 0
+    trunc_rows = (await s.execute(
+        select(TidyProposal, Track).join(Track, Track.id == TidyProposal.subject_id)
+        .where(TidyProposal.kind == "truncated_audio", TidyProposal.state == "open")
+    )).all()
+    for prop, track in trunc_rows:
+        if matches_catalog_duration(track):
+            await s.delete(prop)
+            dropped += 1
+    if repaired or dropped:
+        await s.flush()
+    return repaired, dropped
+
+
 async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
                              *, client: embedder.EmbedderClient) -> TrackAudioAnalysis:
     """Run `/vocal/analyze` for `file`, persist `TrackAudioAnalysis`, and apply safe automatic improvements."""
@@ -517,6 +607,7 @@ async def analyze_track_file(s: AsyncSession, track: Track, file: TrackFile,
         line_starts_ms=req.line_starts,
         language=req.lang_hint,
         watch_words=req.watch,
+        expected_duration_ms=req.expected_duration_ms,
     )
     return await apply_vocal_result(s, track, file, req, res)
 
@@ -599,6 +690,7 @@ async def process_batch(limit: int = 16) -> int:
                 line_starts_ms=req.line_starts,
                 language=req.lang_hint,
                 watch_words=req.watch,
+                expected_duration_ms=req.expected_duration_ms,
             )
         )
 

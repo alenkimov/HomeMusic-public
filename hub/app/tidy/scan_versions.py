@@ -3,6 +3,7 @@ a name's tail says."""
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import defaultdict
 from itertools import combinations
@@ -19,7 +20,7 @@ from app.library.versions import manually_separated
 from app.models.artists import TrackArtist
 from app.models.library import Album, SongTrack, Track, TrackApart, TrackFile
 from app.models.tidy import TidyProposal
-from app.tidy import ai, kind_lyrics, kind_versions, kinds, rules, scan_cross_versions, twins
+from app.tidy import ai, ai_queue, kind_lyrics, kind_versions, kinds, rules, scan_cross_versions, twins
 from app.tidy.scan_subjects import (
     albums_of,
     first_artist,
@@ -48,7 +49,14 @@ def _label_key(label: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", label.casefold()))
 
 
-async def find_versions(s: AsyncSession, budget: ai.Budget | None, track_id: int | None = None) -> int:
+async def find_versions(
+    s: AsyncSession,
+    budget: ai.Budget | None,
+    track_id: int | None = None,
+    *,
+    lyric_pairs: list[tuple[int, int, float]] | None = None,
+    defer_ai: bool = False,
+) -> int:
     """Tracks of one artist whose names are one song's: what the name says is the version (by rule); a name that
     is the other's with words a rule does not know (the AI, where it may ask)."""
 
@@ -60,11 +68,11 @@ async def find_versions(s: AsyncSession, budget: ai.Budget | None, track_id: int
             TrackArtist.artist_id.in_(primary), TrackArtist.position == 0,
         ))).all())
     if not first:
-        return 0
+        return await scan_cross_versions.find(s, budget, track_id=track_id, lyric_pairs=lyric_pairs, defer_ai=defer_ai)
     scope = set(first) if track_id is not None else None
     busy = await with_open_proposal(s, "versions", scope)
     pending = await kind_lyrics.lyrics_waiting(s, scope, comparison_only=True)
-    song = await _songs(s, set(first))
+    song = await _songs(s, set(first) if track_id is not None else None)
     different = {
         frozenset((track, other)) for track, other in (await s.execute(select(
             TidyProposal.subject_id, TidyProposal.to_json["of"].as_integer(),
@@ -72,37 +80,94 @@ async def find_versions(s: AsyncSession, budget: ai.Budget | None, track_id: int
                 TidyProposal.undo_json["different_song"].as_boolean().is_(True)))).all()
     }
     different.update(await manually_separated(s, scope))
-    with_file = set(await s.scalars(select(TrackFile.track_id).where(TrackFile.main, TrackFile.track_id.in_(first))))
-    tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(list(first))))).scalars()}
-    albums = await albums_of(s, tracks.values())
+    first_list = list(first)
+    with_file: set[int] = set()
+    # Lightweight scan tuples: tid -> (title, artist, song_key)
+    meta: dict[int, tuple[str, str, str]] = {}
+    full_tracks: dict[int, Track] = {}
+    if track_id is None:
+        with_file = set(await s.scalars(select(TrackFile.track_id).where(TrackFile.main)))
+        last_id = 0
+        while True:
+            chunk = (await s.execute(
+                select(Track.id, Track.title, Track.artist, Track.song_key)
+                .where(Track.id > last_id).order_by(Track.id).limit(3000)
+            )).all()
+            if not chunk:
+                break
+            last_id = int(chunk[-1][0])
+            for tid, title, artist, sk in chunk:
+                if tid in first:
+                    meta[int(tid)] = (title, artist, sk or "")
+            await asyncio.sleep(0)
+    else:
+        for start in range(0, len(first_list), 500):
+            chunk = first_list[start : start + 500]
+            with_file.update(await s.scalars(select(TrackFile.track_id).where(TrackFile.main, TrackFile.track_id.in_(chunk))))
+            for t in await s.scalars(select(Track).where(Track.id.in_(chunk))):
+                full_tracks[t.id] = t
+                meta[t.id] = (t.title, t.artist, t.song_key or "")
 
     def answered(a: int, b: int) -> bool:
         return _same_song(song, a, b) or frozenset((a, b)) in different
 
-    def original(cands: list[Track]) -> Track:  # the one to join the others to: a song's already, with a file
-        return min(cands, key=lambda t: (t.id not in song, t.id not in with_file, t.id))
+    def original_id(cands: list[int]) -> int:  # the one to join the others to: a song's already, with a file
+        return min(cands, key=lambda tid: (tid not in song, tid not in with_file, tid))
 
-    by_song: dict[tuple[int, str], list[Track]] = defaultdict(list)
-    for t in tracks.values():
-        if t.id in pending:
+    by_song: dict[tuple[int, str], list[int]] = defaultdict(list)
+    ver_of_tid: dict[int, rules.Version | None] = {}
+    key_of_tid: dict[int, str] = {}
+    for idx, (tid, (title, _artist, sk)) in enumerate(meta.items()):
+        if idx and idx % 500 == 0:
+            await asyncio.sleep(0)
+        if tid in pending:
             continue
-        if key := rules.song_key(t.title):
-            by_song[(first[t.id], key)].append(t)
-    n = 0
-    for group in by_song.values():
+        key = sk or rules.song_key(title)
+        key_of_tid[tid] = key
+        if key:
+            by_song[(first[tid], key)].append(tid)
+
+    # Identify colliding same-artist groups and pre-load full Track ORM objects ONLY for those groups.
+    active_groups: list[list[int]] = []
+    need_full: set[int] = set()
+    for g_idx, group in enumerate(by_song.values()):
+        if g_idx and g_idx % 500 == 0:
+            await asyncio.sleep(0)
         if len(group) < 2:
             continue
-        if track_id is not None and all(t.id != track_id for t in group):
+        if track_id is not None and all(tid != track_id for tid in group):
             continue
-        plain = [t for t in group if rules.version_of(t.title) is None]
-        of = original(plain) if plain else scan_cross_versions.choose_anchor(group, song, with_file)
-        of_v = rules.version_of(of.title)
-        for t in group:
-            if t.id == of.id:
+        active_groups.append(group)
+        need_full.update(group)
+
+    missing_full = list(need_full - set(full_tracks))
+    for start in range(0, len(missing_full), 500):
+        for t in await s.scalars(select(Track).where(Track.id.in_(missing_full[start : start + 500]))):
+            full_tracks[t.id] = t
+    albums = await albums_of(s, full_tracks.values()) if full_tracks else {}
+
+    def _ver(tid: int) -> rules.Version | None:
+        if tid not in ver_of_tid:
+            ver_of_tid[tid] = rules.version_of(meta[tid][0])
+        return ver_of_tid[tid]
+
+    n = 0
+    for g_idx, group in enumerate(active_groups):
+        if g_idx and g_idx % 200 == 0:
+            await asyncio.sleep(0)
+        plain = [tid for tid in group if _ver(tid) is None]
+        if plain:
+            of = full_tracks[original_id(plain)]
+        else:
+            of = scan_cross_versions.choose_anchor([full_tracks[tid] for tid in group if tid in full_tracks], song, with_file)
+        of_v = _ver(of.id)
+        for tid in group:
+            if tid == of.id or tid not in full_tracks:
                 continue
-            v = rules.version_of(t.title)
-            if v is None or answered(of.id, t.id) or ("track", t.id) in busy:
+            v = _ver(tid)
+            if v is None or answered(of.id, tid) or ("track", tid) in busy:
                 continue
+            t = full_tracks[tid]
             same_label = of_v is not None and _label_key(of_v.label) == _label_key(v.label)
             why = (
                 f"Обе записи с меткой «{v.label}» — возможно, дубль или перезалив"
@@ -113,33 +178,72 @@ async def find_versions(s: AsyncSession, budget: ai.Budget | None, track_id: int
                                    to={"of": of.id, "label": v.label}, show=_version_show(t, of, v.label, albums),
                                    by="rule", sure=not same_label, why=why)
     if budget is not None:
-        # a name that goes on after the other's: «Trampoline slowed», «Song sped up version» — or «Song Part 2»
-        by_artist: dict[int, list[tuple[str, Track]]] = defaultdict(list)
-        for t in tracks.values():
-            if t.id not in pending:
-                by_artist[first[t.id]].append((rules.song_key(t.title), t))
-        pairs: list[tuple[Track, Track]] = []
-        for items in by_artist.values():
+        # O(N log N) sorted prefix scan: «Trampoline slowed», «Song sped up version» — or «Song Part 2»
+        by_artist: dict[int, list[tuple[str, int]]] = defaultdict(list)
+        for idx, (tid, key) in enumerate(key_of_tid.items()):
+            if idx and idx % 1000 == 0:
+                await asyncio.sleep(0)
+            if key:
+                by_artist[first[tid]].append((key, tid))
+        pair_ids: list[tuple[int, int]] = []
+        for a_idx, items in enumerate(by_artist.values()):
+            if a_idx and a_idx % 200 == 0:
+                await asyncio.sleep(0)
             if len(items) < 2:
                 continue
-            focused = [(key, t) for key, t in items if t.id == track_id]
-            for key, base in items:
-                if not key or rules.version_of(base.title) is not None:
-                    continue
-                for other_key, t in items if track_id is None or base.id == track_id else focused:
-                    if (t.id != base.id and other_key.startswith(key + " ") and len(other_key) - len(key) <= 30
-                            and rules.version_of(t.title) is None and not answered(base.id, t.id) and ("track", t.id) not in busy):
-                        pairs.append((base, t))
-        questions = [{"id": i, "artist": t.artist, "title": base.title, "other": t.title} for i, (base, t) in enumerate(pairs)]
-        for item in await ai.ask(s, budget, "version", questions):
-            base, t = pairs[item["id"]]
-            label = " ".join(str(item.get("label") or "").split())[:64]
-            if not label:
-                continue
-            n += await kinds.offer(s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
-                                   to={"of": base.id, "label": label}, show=_version_show(t, base, label, albums),
-                                   by="ai", sure=bool(item.get("sure")), why=str(item.get("why") or f"Версия: {label}"))
-    n += await scan_cross_versions.find(s, budget, track_id=track_id)
+            items.sort(key=lambda x: x[0])
+            m = len(items)
+            for i in range(m):
+                key, base_id = items[i]
+                prefix = key + " "
+                plen = len(key)
+                if track_id is not None and base_id != track_id:
+                    # Only care if `track_id` appears as a prefixed `other_key` after `i`
+                    pass
+                j = i + 1
+                while j < m:
+                    other_key, tid = items[j]
+                    if other_key == key:
+                        j += 1
+                        continue
+                    if not other_key.startswith(prefix):
+                        break
+                    if (
+                        tid != base_id
+                        and (track_id is None or base_id == track_id or tid == track_id)
+                        and len(other_key) - plen <= 30
+                        and ("track", tid) not in busy
+                        and not answered(base_id, tid)
+                        and _ver(base_id) is None
+                        and _ver(tid) is None
+                    ):
+                        pair_ids.append((base_id, tid))
+                    j += 1
+        if pair_ids:
+            need_ai = {tid for a, b in pair_ids for tid in (a, b) if tid not in full_tracks}
+            if need_ai:
+                ai_list = list(need_ai)
+                for start in range(0, len(ai_list), 500):
+                    for t in await s.scalars(select(Track).where(Track.id.in_(ai_list[start : start + 500]))):
+                        full_tracks[t.id] = t
+                albums.update(await albums_of(s, [full_tracks[i] for i in need_ai if i in full_tracks]))
+            pairs = [(full_tracks[b], full_tracks[t]) for b, t in pair_ids if b in full_tracks and t in full_tracks]
+            questions = [{"id": i, "artist": t.artist, "title": base.title, "other": t.title} for i, (base, t) in enumerate(pairs)]
+            if defer_ai and questions:
+                await ai_queue.enqueue(s, "version", [
+                    ("track", t.id, q, {"of": base.id})
+                    for (base, t), q in zip(pairs, questions, strict=True)
+                ])
+            else:
+                for item in await ai.ask(s, budget, "version", questions):
+                    base, t = pairs[item["id"]]
+                    label = " ".join(str(item.get("label") or "").split())[:64]
+                    if not label:
+                        continue
+                    n += await kinds.offer(s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
+                                           to={"of": base.id, "label": label}, show=_version_show(t, base, label, albums),
+                                           by="ai", sure=bool(item.get("sure")), why=str(item.get("why") or f"Версия: {label}"))
+    n += await scan_cross_versions.find(s, budget, track_id=track_id, lyric_pairs=lyric_pairs, defer_ai=defer_ai)
     return n
 
 
@@ -184,7 +288,9 @@ async def find_doubles(s: AsyncSession, track_id: int | None = None, *, related_
 
     found = 0
     order = sorted(pairs, key=lambda pair: (sound.get(pair, 0), pair in coded, pair), reverse=True)
-    for a, b in order:
+    for o_idx, (a, b) in enumerate(order):
+        if o_idx and o_idx % 200 == 0:
+            await asyncio.sleep(0)
         if (a not in files or b not in files or a not in facts or b not in facts
                 or a in busy or b in busy):
             continue
@@ -196,21 +302,25 @@ async def find_doubles(s: AsyncSession, track_id: int | None = None, *, related_
         if likeness is None:
             likeness = await recording_checks.file_likeness(s, files[a], files[b])
         evidence = compare(facts[a], facts[b], sound=likeness)
-        kind = recording_checks.review_pair(evidence, related=_same_song(songs, a, b))
+        kind = recording_checks.review_pair(
+            evidence, related=_same_song(songs, a, b), left_title=facts[a].title, right_title=facts[b].title,
+        )
         if kind is None:
             continue
         sure = kind == "double"
         keep, gone = sorted((a, b), key=lambda i: twins.better(files[i], tracks[i]), reverse=True)
         t, k = tracks[gone], tracks[keep]
+        misfiled_version = "version" in evidence.conflicts and likeness is not None and likeness >= SAME_AUDIO
         show = track_show(t, albums, title=facts[gone].title, file=_file_word(files[gone]),
                            keep_title=facts[keep].title, keep_file=_file_word(files[keep]),
                            album=albums[t.album_id].title if t.album_id in albums else None,
                            keep_album=albums[k.album_id].title if k.album_id in albums else None,
-                           likeness=round(evidence.sound * 100) if evidence.sound is not None else None)
+                           likeness=round(evidence.sound * 100) if evidence.sound is not None else None,
+                           **({"needs_preview_check": True} if misfiled_version else {}))
         why = "Один код записи (ISRC)" if evidence.same_code else "Звучат одинаково"
         if "isrc" in evidence.conflicts:
             why = "Звук совпадает, но ISRC разные. Нужно проверить, каким записям принадлежат файлы"
-        elif "version" in evidence.conflicts and likeness is not None and likeness >= SAME_AUDIO:
+        elif misfiled_version:
             why = "Названия указывают на разные версии, но файлы звучат одинаково. Проверьте записи"
         elif likeness is not None and likeness < SAME_AUDIO and not evidence.same_code:
             why = f"Сходство файлов — {round(likeness * 100)} %"
@@ -229,7 +339,13 @@ def _file_word(f: TrackFile) -> str:
     return " · ".join(x for x in (codec, f"{f.bitrate_kbps} kbps" if f.bitrate_kbps else "") if x)
 
 
-async def find_version_tails(s: AsyncSession, budget: ai.Budget | None, track_id: int | None = None) -> int:
+async def find_version_tails(
+    s: AsyncSession,
+    budget: ai.Budget | None,
+    track_id: int | None = None,
+    *,
+    defer_ai: bool = False,
+) -> int:
     """A name that ends in a tail with no word of a version in it («Valak Mountain (Night)», «Sweet Dreams (Are Made
     Of This)», «(из фильма …)»): the AI says whether it is the version of the recording — shown grey after the name
     then, as a tail with such a word is by rule (`version_tail`). A tail that is the name's or a note is left."""
@@ -242,7 +358,13 @@ async def find_version_tails(s: AsyncSession, budget: ai.Budget | None, track_id
     tracks = {t.id: (t, said) for t in await named_freely(s, track_id)
               if t.version is None and t.id not in pending and ("track", t.id) not in busy
               and (said := version_tail.asked(t.title))}
-    questions = [{"id": i, "title": t.title, "artist": t.artist, "tail": said} for i, (t, said) in tracks.items()]
+    items_list = list(tracks.items())
+    questions = [{"id": i, "title": t.title, "artist": t.artist, "tail": said} for i, (t, said) in items_list]
+    if defer_ai and questions:
+        await ai_queue.enqueue(s, "vtail", [
+            ("track", tid, q, {"tail": said}) for (tid, (_, said)), q in zip(items_list, questions, strict=True)
+        ])
+        return 0
     albums = await albums_of(s, (t for t, _ in tracks.values()))
     n = 0
     for item in await ai.ask(s, budget, "vtail", questions):

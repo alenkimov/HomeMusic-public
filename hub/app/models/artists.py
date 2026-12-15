@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -13,6 +14,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    column,
     event,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -41,12 +43,15 @@ class Artist(Base):
     __table_args__ = (
         Index("ix_artists_folded", "folded"),
         Index("ix_artists_folded_trgm", "folded", postgresql_using="gin", postgresql_ops={"folded": "gin_trgm_ops"}),
+        Index("ix_artists_editions_dirty", "id", postgresql_where=column("editions_dirty").is_(True)),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(300))
     folded: Mapped[str] = mapped_column(Text, default="", server_default="")
     discography_refresh_after: Mapped[datetime | None] = mapped_column(DateTime)
+    editions_dirty: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    editions_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("artists.id", deferrable=True), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

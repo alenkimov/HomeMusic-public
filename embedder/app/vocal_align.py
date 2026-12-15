@@ -190,6 +190,35 @@ def _active_vocal_ms(vocal_mono: np.ndarray, sr: int, start_ms: int, end_ms: int
     return int(np.sum(rms[f0:f1] >= ref_rms)) * 100
 
 
+def _has_repeated_chorus_jump(
+    unmatched_lines: list[int],
+    anchored_lines: list[int],
+    line_norms: list[list[str]],
+    anchored: list[tuple[int, int, int, int]],
+) -> bool:
+    """True when `unmatched_lines` repeat lines already anchored (e.g. a chorus) AND `SequenceMatcher` jumped
+    across a large unanchored time gap (> 18 s) to align an earlier chorus with a later chorus's timestamps."""
+    if not unmatched_lines or not anchored_lines or len(anchored) < 2:
+        return False
+    # Check whether there is a suspiciously large time jump between consecutive anchored lines relative to words.
+    big_jump = False
+    for idx in range(len(anchored) - 1):
+        li_a, _, end_a, _ = anchored[idx]
+        li_b, start_b, _, _ = anchored[idx + 1]
+        gap_ms = start_b - end_a
+        between_words = sum(len(line_norms[k]) for k in range(li_a + 1, li_b) if line_norms[k])
+        if gap_ms >= 18_000 and gap_ms > max(18_000, between_words * 900):
+            big_jump = True
+            break
+    if not big_jump:
+        return False
+    anchored_set = {tuple(line_norms[li]) for li in anchored_lines if len(line_norms[li]) >= 3}
+    if not anchored_set:
+        return False
+    repeated = sum(1 for li in unmatched_lines if tuple(line_norms[li]) in anchored_set)
+    return repeated >= 2 and repeated / len(unmatched_lines) >= 0.25
+
+
 def detect_trimmed_slice(
     lyrics_lines: list[str],
     whisper_words: list[WordStamp],
@@ -197,19 +226,32 @@ def detect_trimmed_slice(
     vocal_mono: np.ndarray | None = None,
     sr: int = WHISPER_SR,
     audio_duration_ms: int | None = None,
+    expected_duration_ms: int | None = None,
 ) -> TrimSpan:
     """Detect when audio is a cut/shortened version singing only a contiguous slice of `lyrics_lines`.
 
     Trims leading and/or trailing lines only when:
-    1. The song matches (`whisper_match_ratio >= 0.35`) with reliable multi-word anchors.
-    2. There is physically insufficient active vocal time on the isolated vocal stem (or total audio time) before
-       the first anchored line / after the last anchored line to have sung the missing lines.
-    3. At least 3 lines or 15% of the lyrics are missing (avoids trimming tiny intro/outro ad-libs).
+    1. When `expected_duration_ms` (catalog duration) is given, the file is actually shorter (`> 8 s` shorter).
+    2. The song matches (`whisper_match_ratio >= 0.35`) with reliable multi-word anchors.
+    3. There is physically insufficient active vocal time on the isolated vocal stem (or total audio time) before
+       the first anchored line / after the last anchored line to have sung the missing lines, AND the unmatched
+       leading/trailing lines do not simply repeat a chorus aligned elsewhere by `SequenceMatcher`.
+    4. At least 3 lines or 15% of the lyrics are missing (avoids trimming tiny intro/outro ad-libs).
     """
     line_norms: list[list[str]] = [[_norm_word(tok) for _, tok in _display_tokens(ln)] for ln in lyrics_lines]
     non_empty = [li for li, toks in enumerate(line_norms) if toks]
     full = TrimSpan(0, len(lyrics_lines), len(non_empty), len(non_empty), 0, 0)
     if len(non_empty) < 6 or not whisper_words or whisper_match_ratio(lyrics_lines, whisper_words) < 0.35:
+        return full
+
+    if audio_duration_ms is not None:
+        audio_end_ms = audio_duration_ms
+    elif vocal_mono is not None and len(vocal_mono) > 0:
+        audio_end_ms = round(len(vocal_mono) * 1000 / sr)
+    else:
+        audio_end_ms = max(w.end_ms for w in whisper_words)
+
+    if expected_duration_ms is not None and expected_duration_ms > 0 and audio_end_ms >= expected_duration_ms - 8000:
         return full
 
     flat_lines: list[int] = []
@@ -242,19 +284,13 @@ def detect_trimmed_slice(
     if len(anchored) < 3 and not (len(anchored) >= 2 and sum(a[3] for a in anchored) >= 8):
         return full
 
-    if audio_duration_ms is not None:
-        audio_end_ms = audio_duration_ms
-    elif vocal_mono is not None and len(vocal_mono) > 0:
-        audio_end_ms = round(len(vocal_mono) * 1000 / sr)
-    else:
-        audio_end_ms = max(w.end_ms for w in whisper_words)
-
     first_li, first_ms, _, _ = anchored[0]
     last_li, _, last_ms, _ = anchored[-1]
     span_words = sum(len(line_norms[li]) for li in non_empty if first_li <= li <= last_li)
     raw_pace = (last_ms - first_ms) / max(1, span_words) if last_ms > first_ms else 380.0
     pace_ms = max(260.0, min(550.0, raw_pace))
 
+    anchored_line_ids = [li for li, _, _, _ in anchored]
     lead_lines = [li for li in non_empty if li < first_li]
     lead_words = sum(len(line_norms[li]) for li in lead_lines)
     trim_start = False
@@ -263,8 +299,10 @@ def detect_trimmed_slice(
         early_w = sum(1 for w in whisper_words if w.end_ms <= first_ms - 500)
         avail_total_ms = max(0, first_ms)
         avail_vocal_ms = _active_vocal_ms(vocal_mono, sr, 0, first_ms) if vocal_mono is not None else avail_total_ms
-        if early_w <= max(3, int(lead_words * 0.15)) and (
-            avail_vocal_ms < expected_ms * 0.50 or avail_total_ms < expected_ms * 0.60
+        if (
+            early_w <= max(3, int(lead_words * 0.15))
+            and (avail_vocal_ms < expected_ms * 0.50 or avail_total_ms < expected_ms * 0.60)
+            and not _has_repeated_chorus_jump(lead_lines, anchored_line_ids, line_norms, anchored)
         ):
             trim_start = True
 
@@ -278,8 +316,12 @@ def detect_trimmed_slice(
         avail_vocal_ms = (
             _active_vocal_ms(vocal_mono, sr, last_ms, audio_end_ms) if vocal_mono is not None else avail_total_ms
         )
-        if late_w <= max(4, int(trail_words * 0.18)) and (
-            avail_vocal_ms < expected_ms * 0.50 or avail_total_ms < expected_ms * 0.60
+        # Chorus-jump guard: global SequenceMatcher often maps an earlier chorus to the final chorus timestamps,
+        # leaving the repeated tail unmatched at the end of a full-length song.
+        if (
+            late_w <= max(4, int(trail_words * 0.18))
+            and (avail_vocal_ms < expected_ms * 0.50 or avail_total_ms < expected_ms * 0.60)
+            and not _has_repeated_chorus_jump(trail_lines, anchored_line_ids, line_norms, anchored)
         ):
             trim_end = True
 
@@ -310,6 +352,7 @@ def align_lyrics(
     watch_words: set[str] | None = None,
     forced_spans: list[tuple[int, int]] | None = None,
     trim: TrimSpan | None = None,
+    expected_duration_ms: int | None = None,
 ) -> AlignmentOut:
     """Align known `lyrics_lines` onto `whisper_words` (upgrading timestamps with phoneme-level `forced_spans` from
     `MMS_FA` when available), returning match ratio, median timing offset, word-level lines, and censor-cut hits."""
@@ -318,7 +361,9 @@ def align_lyrics(
                             aligned_lines=[], censor_hits=[])
 
     if trim is None and forced_spans is None:
-        trim = detect_trimmed_slice(lyrics_lines, whisper_words, vocal_mono=vocal_mono, sr=sr)
+        trim = detect_trimmed_slice(
+            lyrics_lines, whisper_words, vocal_mono=vocal_mono, sr=sr, expected_duration_ms=expected_duration_ms,
+        )
         if trim.trimmed:
             lyrics_lines = lyrics_lines[trim.start_idx : trim.end_idx]
             if existing_line_starts_ms is not None:

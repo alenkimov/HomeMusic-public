@@ -21,14 +21,15 @@ from app import audit
 from app.catalog.registry import lock_editions
 from app.imports import review as import_review
 from app.library import artists
+from app.library import files as library_files
 from app.library.layout import lock_library
 from app.library.versions import manually_separated
 from app.models.accounts import User
-from app.models.artists import Artist, ArtistApart, ArtistLink
+from app.models.artists import Artist, ArtistApart, ArtistLink, ArtistRef
 from app.models.base import utcnow
 from app.models.catalog import CatalogRelease
 from app.models.imports import Import, ImportItem
-from app.models.library import Album, Track, TrackApart, TrackFile
+from app.models.library import Album, SongTrack, Track, TrackApart, TrackFile
 from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
 from app.tidy import edition_ties, rules
@@ -58,9 +59,19 @@ from app.tidy.kind_files import (
     wrong_lyrics_revert,
 )
 from app.tidy.kind_imports import import_apply, import_now, import_revert
-from app.tidy.kind_lyrics import RECORDING_KINDS, lyrics_apply, lyrics_now, lyrics_revert, recording_peer
+from app.tidy.kind_lyrics import (
+    RECORDING_KINDS,
+    lyrics_apply,
+    lyrics_now,
+    lyrics_revert,
+    lyrics_states,
+    lyrics_waiting,
+    recording_peer,
+    waiting_for_fingerprint,
+)
 from app.tidy.kind_names import name_apply, name_now, name_revert
 from app.tidy.kind_versions import (
+    compared_files,
     double_apply,
     double_now,
     double_revert,
@@ -139,8 +150,206 @@ async def holds(s: AsyncSession, p: TidyProposal) -> bool:
     return await KINDS[p.kind].now(s, p) == p.was_json
 
 
+async def holds_batch(s: AsyncSession, proposals: list[TidyProposal]) -> dict[int, bool]:
+    """Batch evaluation of `holds()` for a list of open proposals, replacing N+1 queries with bulk loads."""
+    if not proposals:
+        return {}
+    if len(proposals) <= 3:
+        return {p.id: await holds(s, p) for p in proposals}
+
+    out: dict[int, bool] = {}
+
+    # 1. File-based proposals (`wrong_file`, `censored_audio`, `truncated_audio`) -> 1 query on main TrackFile.
+    file_props = [p for p in proposals if p.kind in ("wrong_file", "censored_audio", "truncated_audio")]
+    if file_props:
+        tids = list({p.subject_id for p in file_props})
+        main_uids: dict[int, str] = {}
+        for start in range(0, len(tids), 500):
+            main_uids.update((await s.execute(
+                select(TrackFile.track_id, TrackFile.uid)
+                .where(TrackFile.main.is_(True), TrackFile.track_id.in_(tids[start : start + 500]))
+            )).all())
+        for p in file_props:
+            want_uid = str((p.was_json or {}).get("file_uid") or "")
+            out[p.id] = bool(want_uid) and main_uids.get(p.subject_id) == want_uid and p.was_json == {"file_uid": want_uid}
+
+    # 2. `wrong_lyrics` -> 1 bulk query on `Lyrics`.
+    wl_props = [p for p in proposals if p.kind == "wrong_lyrics"]
+    if wl_props:
+        tids = list({p.subject_id for p in wl_props})
+        lyr_map: dict[int, Lyrics] = {}
+        for start in range(0, len(tids), 500):
+            for row in await s.scalars(select(Lyrics).where(Lyrics.track_id.in_(tids[start : start + 500]))):
+                lyr_map[row.track_id] = row
+        for p in wl_props:
+            row = lyr_map.get(p.subject_id)
+            now_val = None if (row is None or row.kind == "none") else {"hash": text_hash(row), "variant_id": row.variant_id}
+            out[p.id] = now_val == p.was_json
+
+    # 3. Name proposals (`title`, `cyrillic`) -> bulk load by subject_type.
+    name_props = [p for p in proposals if p.kind in ("title", "cyrillic")]
+    if name_props:
+        tr_ids = list({p.subject_id for p in name_props if p.subject_type == "track"})
+        al_ids = list({p.subject_id for p in name_props if p.subject_type == "album"})
+        ar_ids = list({p.subject_id for p in name_props if p.subject_type == "artist"})
+        tr_names: dict[int, str] = {}
+        al_names: dict[int, str] = {}
+        ar_names: dict[int, str] = {}
+        for start in range(0, len(tr_ids), 500):
+            tr_names.update((await s.execute(select(Track.id, Track.title).where(Track.id.in_(tr_ids[start : start + 500])))).all())
+        for start in range(0, len(al_ids), 500):
+            al_names.update((await s.execute(select(Album.id, Album.title).where(Album.id.in_(al_ids[start : start + 500])))).all())
+        for start in range(0, len(ar_ids), 500):
+            ar_names.update((await s.execute(
+                select(Artist.id, Artist.name).where(Artist.merged_into_id.is_(None), Artist.id.in_(ar_ids[start : start + 500]))
+            )).all())
+        for p in name_props:
+            lookup = tr_names if p.subject_type == "track" else al_names if p.subject_type == "album" else ar_names
+            val = lookup.get(p.subject_id)
+            out[p.id] = ({"name": val} if val is not None else None) == p.was_json
+
+    # 4. Artist & twin proposals (`artist`, `twin`) -> bulk load Artist + ArtistApart + ArtistLink.
+    art_props = [p for p in proposals if p.kind in ("artist", "twin")]
+    if art_props:
+        aids = list({i for p in art_props for i in (p.subject_id, int(p.to_json["into"]))})
+        active_artists: set[int] = set()
+        for start in range(0, len(aids), 500):
+            active_artists.update(await s.scalars(
+                select(Artist.id).where(Artist.merged_into_id.is_(None), Artist.id.in_(aids[start : start + 500]))
+            ))
+        apart_pairs: set[tuple[int, int]] = set()
+        link_pairs: set[tuple[int, int]] = set()
+        for start in range(0, len(aids), 500):
+            chunk = aids[start : start + 500]
+            apart_pairs.update((int(lo), int(hi)) for lo, hi in (await s.execute(
+                select(ArtistApart.low_id, ArtistApart.high_id).where(ArtistApart.low_id.in_(chunk) | ArtistApart.high_id.in_(chunk))
+            )).all())
+            link_pairs.update((int(lo), int(hi)) for lo, hi in (await s.execute(
+                select(ArtistLink.low_id, ArtistLink.high_id).where(ArtistLink.low_id.in_(chunk) | ArtistLink.high_id.in_(chunk))
+            )).all())
+        for p in art_props:
+            a_id, b_id = p.subject_id, int(p.to_json["into"])
+            pair = (a_id, b_id) if a_id < b_id else (b_id, a_id)
+            if a_id not in active_artists or b_id not in active_artists or pair in apart_pairs or pair in link_pairs:
+                now_val = None
+            else:
+                now_val = {"apart": True}
+            out[p.id] = now_val == p.was_json
+
+    # 5. Version proposals (`version`) -> bulk load Track + SongTrack + manually_separated.
+    ver_props = [p for p in proposals if p.kind == "version"]
+    if ver_props:
+        tids_set = {i for p in ver_props for i in (p.subject_id, int(p.to_json["of"]))}
+        tids = list(tids_set)
+        tr_map: dict[int, Track] = {}
+        st_map: dict[int, int] = {}
+        for start in range(0, len(tids), 500):
+            chunk = tids[start : start + 500]
+            for t in await s.scalars(select(Track).where(Track.id.in_(chunk))):
+                tr_map[t.id] = t
+            st_map.update((await s.execute(select(SongTrack.track_id, SongTrack.song_id).where(SongTrack.track_id.in_(chunk)))).all())
+        separated = await manually_separated(s, tids_set)
+        for p in ver_props:
+            tr = tr_map.get(p.subject_id)
+            base = tr_map.get(int(p.to_json["of"]))
+            if tr is None or base is None:
+                out[p.id] = p.was_json is None
+                continue
+            show = p.show_json or {}
+            names_ok = all(show[k] == actual for k, actual in version_names(tr, base).items() if k in show)
+            if not names_ok or frozenset((tr.id, base.id)) in separated:
+                out[p.id] = p.was_json is None
+                continue
+            together = base.id in st_map and st_map.get(base.id) == st_map.get(tr.id)
+            out[p.id] = {"together": together} == p.was_json
+
+    # 6. `import_match` -> 1 bulk query over `import_review.pending()`.
+    imp_props = [p for p in proposals if p.kind == "import_match"]
+    if imp_props:
+        item_ids = list({int((p.was_json or {}).get("item") or 0) for p in imp_props})
+        pend_map: dict[int, int | None] = {}
+        for start in range(0, len(item_ids), 500):
+            for it, _src, _uid in (await s.execute(
+                import_review.pending().where(ImportItem.id.in_(item_ids[start : start + 500]))
+            )).all():
+                pend_map[it.id] = it.track_id
+        for p in imp_props:
+            item_id = int((p.was_json or {}).get("item") or 0)
+            ok = item_id in pend_map and pend_map[item_id] == p.subject_id
+            out[p.id] = ({"item": item_id, "probable": True} if ok else None) == p.was_json
+
+    # 7. `listen` and non-sure `double` -> bulk main files, TrackApart, SongTrack.
+    dbl_props = [p for p in proposals if p.kind == "listen" or (p.kind == "double" and not (p.state == "open" and p.sure))]
+    if dbl_props:
+        d_tids = list({i for p in dbl_props for i in (p.subject_id, int(p.to_json["keep"]))})
+        d_files = await library_files.mains(s, d_tids)
+        d_apart: set[tuple[int, int]] = set()
+        d_songs: dict[int, int] = {}
+        for start in range(0, len(d_tids), 500):
+            chunk = d_tids[start : start + 500]
+            d_apart.update((int(lo), int(hi)) for lo, hi in (await s.execute(
+                select(TrackApart.low_id, TrackApart.high_id).where(TrackApart.low_id.in_(chunk) | TrackApart.high_id.in_(chunk))
+            )).all())
+            d_songs.update((await s.execute(select(SongTrack.track_id, SongTrack.song_id).where(SongTrack.track_id.in_(chunk)))).all())
+        for p in dbl_props:
+            a_id, b_id = p.subject_id, int(p.to_json["keep"])
+            pair = (a_id, b_id) if a_id < b_id else (b_id, a_id)
+            files_now = compared_files(d_files, a_id, b_id)
+            together = a_id in d_songs and d_songs.get(a_id) == d_songs.get(b_id)
+            now_val = None if (files_now is None or pair in d_apart or together) else files_now
+            out[p.id] = now_val == p.was_json
+
+    # 8. `lyrics` and `uncensor` -> bulk Track, Lyrics, waiting, fingerprint, and `lyrics_states`.
+    lyr_props = [p for p in proposals if p.kind in ("lyrics", "uncensor")]
+    if lyr_props:
+        l_tids = {p.subject_id for p in lyr_props}
+        l_waiting = await lyrics_waiting(s, l_tids)
+        l_fp_wait = set(await s.scalars(select(TrackFile.track_id).where(TrackFile.track_id.in_(l_tids), waiting_for_fingerprint())))
+        active_tids = l_tids - l_waiting - l_fp_wait
+        l_tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(active_tids)))} if active_tids else {}
+        l_rows = {
+            r.track_id: r for r in await s.scalars(select(Lyrics).where(Lyrics.track_id.in_(active_tids), Lyrics.kind != "none"))
+        } if active_tids else {}
+        valid_tids = set(l_tracks) & set(l_rows)
+        l_files = await library_files.mains(s, valid_tids) if valid_tids else {}
+        l_states = await lyrics_states(
+            s, {i: l_tracks[i] for i in valid_tids}, {i: l_rows[i] for i in valid_tids}, l_files,
+        ) if valid_tids else {}
+        for p in lyr_props:
+            out[p.id] = l_states.get(p.subject_id) == p.was_json
+
+    # 9. `profile` and `vtail`.
+    prof_props = [p for p in proposals if p.kind == "profile"]
+    if prof_props:
+        refs = [str(p.was_json["tied"]) for p in prof_props if "tied" in (p.was_json or {})]
+        ref_owners = dict((await s.execute(select(ArtistRef.ref, ArtistRef.artist_id).where(ArtistRef.ref.in_(refs)))).all()) if refs else {}
+        for p in prof_props:
+            ref = (p.was_json or {}).get("tied")
+            now_val = {"tied": ref} if (ref is not None and ref_owners.get(ref) == p.subject_id) else None
+            out[p.id] = now_val == p.was_json
+
+    vtail_props = [p for p in proposals if p.kind == "vtail"]
+    if vtail_props:
+        vt_ids = list({p.subject_id for p in vtail_props})
+        vt_map = dict((await s.execute(select(Track.id, Track.version).where(Track.id.in_(vt_ids)))).all())
+        for p in vtail_props:
+            now_val = {"version": vt_map[p.subject_id]} if p.subject_id in vt_map else None
+            out[p.id] = now_val == p.was_json
+
+    # 10. `album_edition` -> batched per artist (`edition_ties.now_batch`).
+    ed_props = [p for p in proposals if p.kind == "album_edition"]
+    if ed_props:
+        out.update(await edition_ties.now_batch(s, ed_props))
+
+    # 11. Any remaining proposals (e.g. sure open `double`).
+    for p in proposals:
+        if p.id not in out:
+            out[p.id] = await holds(s, p)
+    return out
+
+
 async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[str] = frozenset(), *,
-                 duplicate: bool = False, automatic: bool = False) -> After:
+                 duplicate: bool = False, automatic: bool = False, pre_confirmed: bool = False) -> After:
     """Do what the proposal says — of a case of several steps, all but the `skip`ped ones (`twins.apply`).
     `Changed`: the subject is not what it was made of (the proposal is gone then)."""
     if duplicate and p.kind != "version":
@@ -172,7 +381,7 @@ async def accept(s: AsyncSession, user: User, p: TidyProposal, skip: frozenset[s
         batch_id=audit.new_batch_id(),
     ):
         if p.kind == "album_edition" and automatic:
-            if not await edition_ties.still_confirmed(s, p):
+            if not pre_confirmed and not await edition_ties.still_confirmed(s, p):
                 raise NeedsReview("Нужна повторная проверка связи релиза с альбомом")
             undo = await edition_ties.apply(s, user, p, after, skip, automatic=True)
         elif not await holds(s, p):
@@ -414,8 +623,12 @@ async def drop_stale(s: AsyncSession, *, section: str | None = None, track_ids: 
         query = query.where(TidyProposal.subject_type == "track",
                             TidyProposal.kind.in_(("title", "cyrillic", *RECORDING_KINDS, "lyrics", "uncensor")),
                             or_(TidyProposal.subject_id.in_(track_ids), recording_peer().in_(track_ids)))
-    for p in await s.scalars(query.order_by(TidyProposal.id).with_for_update(skip_locked=True)):
-        if not await holds(s, p):
+    rows = list(await s.scalars(query.order_by(TidyProposal.id).with_for_update(skip_locked=True)))
+    if not rows:
+        return 0
+    valid = await holds_batch(s, rows)
+    for p in rows:
+        if not valid.get(p.id, False):
             await s.delete(p)
             n += 1
     await s.flush()

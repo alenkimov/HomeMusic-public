@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -15,7 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, utcnow
@@ -92,4 +93,21 @@ class LyricsTranslation(Base):
     lines_json: Mapped[list[Any] | None] = mapped_column(JSONB)  # line for line with the text it was made of
     edited_json: Mapped[list[Any] | None] = mapped_column(JSONB)  # the lines a listener corrected by hand
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TrackLyricSignature(Base):
+    """Incremental 64-int MinHash + LSH band index for O(1) lyric twin and cross-title cover discovery."""
+
+    __tablename__ = "track_lyric_signatures"
+    __table_args__ = (
+        Index("ix_track_lyric_signatures_bands", "bands", postgresql_using="gin"),
+    )
+
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
+    source_hash: Mapped[str] = mapped_column(String(32))
+    word_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    shingle_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    minhash: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), default=list, server_default="{}")
+    bands: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

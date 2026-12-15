@@ -26,7 +26,6 @@ from app.models.catalog import CatalogCorrection
 from app.models.library import TrackCatalogRef
 from app.providers.base import TrackQuery
 from app.services import svc
-from app.tidy import ai
 
 log = logging.getLogger(__name__)
 Position = tuple[int, int]
@@ -129,20 +128,12 @@ async def _pick(s: AsyncSession, album: CatalogAlbum, pos: Position, hints: list
     specific = {label for kind, label in claims if label != kind}
     if len(kinds) != 1 or len(specific) != 1 or len({e.source for e, _ in hints} | {t.source for t in tagged}) < 2:
         return None
-
-    if not ai.available():
-        return None
+    # Deterministic fast-path: all aligned sources agree on one version kind and there is a single unique specific
+    # label (e.g. generic "Remix" vs specific "Pharrell Remix") — pick the matching reference hint with zero LLM cost.
     label = next(iter(specific))
-    question = {"id": 1, "album": album.title, "artist": album.artist, "position": list(pos),
-                "options": [{"id": i, "source": e.source, "url": e.url, "title": t.title} for i, (e, t) in enumerate(hints)],
-                "catalog_names": [t.title for t in tagged]}
-    results = await ai.ask(s, await ai.Budget.of_month(s), "catalog_version", [question])
-    for result in results:
-        choice = result.get("choice")
-        if result.get("sure") is True and type(choice) is int and 0 <= choice < len(hints):
-            evidence, track = hints[choice]
-            if (claim := _claim(track.title)) and claim[1] == label:
-                return evidence, track, "ai"
+    matching_hints = [(e, t) for e, t in hints if (claim := _claim(t.title)) and claim[1] == label]
+    if matching_hints:
+        return (*matching_hints[0], "rule")
     return None
 
 

@@ -11,7 +11,6 @@ nothing is doubted of needs no other source. Until then the text waits for data 
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -39,15 +38,16 @@ async def read(job: Job) -> None:
     async with session_scope() as s:
         if (await autopilot.trust(s)).levels["lyrics"] == "off":
             return
-    for track_id in now:
-        try:
-            async with session_scope() as s:
-                budget = await ai.Budget.of_month(s) if ai.available() else None
-                await kinds.drop_stale(s, section="lyrics", track_ids={track_id})
-                await scan_lyrics.find_lyrics(s, budget, {track_id})
-                await scan_lyrics.find_uncensored(s, budget, {track_id})
-            await autopilot.apply(None, areas={"lyrics"}, track_ids={track_id})
-        except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:  # a source away: the next look-through queues it again
-            log.info("tidy: the lyrics sources of %s not read: %r", track_id, e)
-        await asyncio.sleep(PAUSE_S)
+    batch_ids = set(now)
+    if not batch_ids:
+        return
+    try:
+        async with session_scope() as s:
+            budget = await ai.Budget.of_month(s) if ai.available() else None
+            await kinds.drop_stale(s, section="lyrics", track_ids=batch_ids)
+            await scan_lyrics.find_lyrics(s, budget, batch_ids, pause_s=PAUSE_S)
+            await scan_lyrics.find_uncensored(s, budget, batch_ids, pause_s=PAUSE_S)
+        await autopilot.apply(None, areas={"lyrics"}, track_ids=batch_ids)
+    except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:  # a source away: the next look-through queues it again
+        log.info("tidy: the lyrics sources batch (%s tracks) not read: %r", len(batch_ids), e)
     bus.broadcast("tidy", {"kind": "checked"})

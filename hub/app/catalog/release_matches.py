@@ -341,9 +341,14 @@ async def _copy_names(s: AsyncSession, group: list[CatalogAlbum]) -> None:
                 await track_names.add_title(s, track, item.title, "catalog")
 
 
-async def save_pairs(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlbum]]) -> None:
+async def save_pairs(
+    s: AsyncSession,
+    pairs: list[tuple[CatalogAlbum, CatalogAlbum]],
+    *,
+    people: artists.Reader | None = None,
+) -> bool:
     if not pairs:
-        return
+        return False
     async with registry.write_lock:
         saved = await groups_for(s, (a.ref for pair in pairs for a in pair))
         verified = {frozenset((a.ref, b.ref)) for a, b in pairs}
@@ -356,13 +361,16 @@ async def save_pairs(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlb
             # in another language and has no cover at hand; a release proved alike to two editions bridges nothing
             # — the editions rule each other out
             if refs_a & refs_b or any(frozenset((x.ref, y.ref)) not in verified
-                                      and not compatible(x, y, linked_profiles=True) for x in left for y in right):
+                                      and not compatible(x, y, linked_profiles=True, people=people)
+                                      for x in left for y in right):
                 continue
             group = sorted([*left, *right], key=_order)
             changed.pop(left[0].ref, None)
             changed.pop(right[0].ref, None)
             changed[group[0].ref] = group
             saved.update((item.ref, group) for item in group)
+        if not changed:
+            return False
         for ref, group in changed.items():
             decorated = {a.ref for a in group if a.corrections or any(t.corrections for t in a.tracks or [])}
             if decorated:
@@ -381,6 +389,7 @@ async def save_pairs(s: AsyncSession, pairs: list[tuple[CatalogAlbum, CatalogAlb
             await _copy_names(s, group)
             await registry.remember(s, combined(group), [a.ref for a in group], create=False)
         await s.commit()
+        return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -559,7 +568,7 @@ async def discover(
         alternatives[a.ref, b.source].append(b.ref)
         alternatives[b.ref, a.source].append(a.ref)
     await save_pairs(s, [(a, b) for a, b in matches
-                    if len(alternatives[a.ref, b.source]) == len(alternatives[b.ref, a.source]) == 1])
+                     if len(alternatives[a.ref, b.source]) == len(alternatives[b.ref, a.source]) == 1], people=people)
     return await groups_for(s, (a.ref for a in albums))
 
 

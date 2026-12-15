@@ -31,6 +31,21 @@ _YEAR = re.compile(r"^(?:19|20)\d\d$")
 _GROUP = re.compile(r"\s*[\(\[\{【]([^\(\)\[\]\{\}【】]*)[\)\]\}】]")
 _TAIL = re.compile(r"\s+(?:[-–—|/]|::)\s+([^-–—|/]+)$")
 _NUMBER = re.compile(r"^(\d{1,2})\s*[.\-–]\s+(?=\S)")
+_ARTIST_SEP = re.compile(r"\s+[-–—]\s+")
+_GENERIC_STUBS = frozenset({
+    "ep", "lp", "best of", "the best", "the best of", "greatest hits", "hits", "collection", "anthology",
+    "singles", "complete", "live", "unplugged", "demo", "demos", "remixes", "acoustic", "instrumental",
+    "soundtrack", "ost", "deluxe", "bonus", "bonus tracks", "rarities", "b sides", "bsides", "essential",
+    "essentials", "platinum", "gold", "ultimate", "classics", "favorites", "favourites", "selected",
+    "сборник", "лучшее", "лучшие песни", "лучшие хиты", "избранное", "хиты", "альбом", "сингл", "синглы", "концерт",
+})
+_GENERIC_VOL_RE = re.compile(r"^(?:vol(?:ume)?|part|pt|disc|cd|часть|диск)\s*\d+$", re.I)
+
+
+def _is_generic_stub(text: str) -> bool:
+    """True when stripping `"Artist - "` would leave only a generic release stub like `"EP"` or `"Best Of"`."""
+    cleaned = _clean(_prep(text))
+    return not cleaned or cleaned in _GENERIC_STUBS or bool(_GENERIC_VOL_RE.match(cleaned))
 
 
 def _words(text: str) -> list[str]:
@@ -66,16 +81,24 @@ def clean_title(title: str | None, artist: str | None = None, track_no: int | No
         name, why = " ".join(cut.split()), [*why, "приписка видео"]
     while (m := _TAIL.search(name)) and is_note(m.group(1)):
         name, why = name[: m.start()].rstrip(), [*why, "приписка видео"]
-    if artist:
-        for who in dict.fromkeys([artist, *split_artists(artist)]):
-            m = re.match(rf"^\s*{re.escape(who)}\s+[-–—]\s+(?=\S)", name, re.I)
-            if m is None:  # spelt otherwise: «LSP - Деньги» of «ЛСП» reads the same in Latin letters
-                head, sep, _rest = name.partition(" - ")
-                if sep and _key(head) and _key(head) == _key(who):
-                    m = re.match(rf"^{re.escape(head)}\s+-\s+", name)
-            if m is not None:
-                name, why = name[m.end():], [*why, "имя исполнителя в названии"]
-                break
+    if artist and (m_sep := _ARTIST_SEP.search(name)):
+        head = name[: m_sep.start()].strip()
+        rest = name[m_sep.end() :]
+        if head and rest and not _is_generic_stub(rest):
+            head_cf = head.casefold()
+            head_key: str | None = None
+            for who in dict.fromkeys([artist, *split_artists(artist)]):
+                who_s = who.strip()
+                if not who_s:
+                    continue
+                if head_cf == who_s.casefold():
+                    name, why = rest, [*why, "имя исполнителя в названии"]
+                    break
+                if head_key is None:
+                    head_key = _key(head)
+                if head_key and head_key == _key(who_s):
+                    name, why = rest, [*why, "имя исполнителя в названии"]
+                    break
     if track_no and (m := _NUMBER.match(name)) and int(m.group(1)) == track_no:
         name, why = name[m.end():], [*why, "номер трека в названии"]
     # what a cut leaves dangling: a separator between spaces at an edge («Song -», «| Song»); a dash that is a
@@ -203,6 +226,9 @@ def _credit_block(lines: list[str], order: range) -> set[int]:
         if not text or _STRONG.search(text):
             continue
         if not _CREDIT.match(text):
+            break
+        val = re.split(r"[:：]", text, maxsplit=1)[1].strip()
+        if len(val.split()) > 6 or val.endswith(("?", "!")):
             break
         out.add(i)
     return out

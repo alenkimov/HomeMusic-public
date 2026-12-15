@@ -49,11 +49,21 @@ WORDS: frozenset[str] = frozenset((_EN + _RU).split())
 
 _FOLDED = frozenset(w.replace("ё", "е") for w in WORDS)
 
+# Morphological stemmer fallback for Russian/English profanity inflections not enumerated verbatim above.
+_STEM_RE = re.compile(
+    r"^(?:"
+    r"fuck\w*|moth[ea]rfuck\w*|shit\w*|bullshit\w*|bitch\w*|nigg\w*|asshol\w*|cunt\w*|slut\w*|whor\w*"
+    r"|пизд\w*|хуй\w*|хуе\w*|наху\w*|поху\w*|ниху\w*|охуе\w*|ахуе\w*"
+    r"|еба\w*|ебл\w*|ебу\w*|еби\w*|заеб\w*|выеб\w*|наеб\w*|отъеб\w*|уеб\w*|долбоеб\w*|долбаеб\w*"
+    r"|бляд\w*|блят\w*|сучк\w*|сучар\w*|муда\w*|мудил\w*|пидор\w*|гандон\w*|гондон\w*|шлюх\w*"
+    r")$"
+)
+
 
 def known(word: str) -> bool:
-    """One of the words censorship hides («nigga's» too)."""
+    """One of the words censorship hides («nigga's» and Russian/English inflections too)."""
     w = re.sub(r"['’]s$", "", word.casefold()).replace("ё", "е")
-    return w in _FOLDED
+    return w in _FOLDED or bool(_STEM_RE.match(w))
 
 
 def all_words() -> frozenset[str]:

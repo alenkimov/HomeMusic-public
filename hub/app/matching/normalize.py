@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 from unidecode import unidecode
 
@@ -94,6 +95,7 @@ _LAT_SQUASH = (("shch", "sch"), ("shh", "sch"), ("yo", "e"), ("dzh", "j"), ("kh"
                ("j", "y"))
 
 
+@lru_cache(maxsize=65536)
 def to_latin(s: str) -> str:
     """Common Latin form of a (cleaned) string: ru->lat table, unidecode for the rest, spelling variants folded."""
     t = unidecode(s.casefold().translate(_RU_LAT)).casefold()
@@ -132,6 +134,7 @@ _GUEST_SPLIT_RE = re.compile(r"\s*[,;&+]\s*|\s+(?:x|×|and|и|vs\.?)\s+", re.IGN
 _DASH_SPLIT_RE = re.compile(r"\s+-\s+")
 
 
+@lru_cache(maxsize=16384)
 def version_kind(version: str | None) -> str | None:
     """Canonical kind of a version tag ("remix", "live", "slowed"...). Remaster/OST/album version -> None (benign)."""
     if not version:
@@ -312,12 +315,14 @@ def _dedupe(names: list[str], exclude: str) -> tuple[str, ...]:
 # ---------------------------------------------------------------- public API
 
 
+@lru_cache(maxsize=65536)
 def normalize_title(s: str | None) -> Norm:
     main, guests, versions, truncated = _parse_title(s or "")
     text = _clean(main)
     return Norm(text, to_latin(text), _dedupe(guests, ""), _version_text(versions), truncated)
 
 
+@lru_cache(maxsize=65536)
 def normalize_artist(s: str | None) -> Norm:
     raw, truncated = _strip_truncation(_prep(s or ""))
     guests: list[str] = []

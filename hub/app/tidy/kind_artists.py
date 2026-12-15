@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import artist_pages
@@ -68,6 +69,7 @@ async def profile_apply(s: AsyncSession, user: User, p: TidyProposal, after: Aft
     row = await s.get(ArtistRef, p.was_json["tied"])
     was = {"artist_id": row.artist_id, "tied_at": row.tied_at.isoformat(), "page": row.page_json}
     await s.delete(row)
+    await s.execute(update(Artist).where(Artist.id == p.subject_id).values(editions_dirty=True))
     await s.flush()
     await artist_pages.drop(p.subject_id)
     return was
@@ -81,6 +83,7 @@ async def profile_revert(s: AsyncSession, user: User, p: TidyProposal, after: Af
         raise Changed("Исполнителя уже нет")
     s.add(ArtistRef(ref=ref, artist_id=p.subject_id, page_json=undo.get("page"),
                     tied_at=datetime.fromisoformat(undo["tied_at"]) if undo.get("tied_at") else utcnow()))
+    await s.execute(update(Artist).where(Artist.id == p.subject_id).values(editions_dirty=True))
     await s.flush()
     await artist_pages.drop(p.subject_id)
 

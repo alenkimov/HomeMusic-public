@@ -14,10 +14,13 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    column,
+    event,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.matching.normalize import normalize_title
 from app.models.base import Base, utcnow
 
 
@@ -44,10 +47,42 @@ class CatalogRelease(Base):
 
 class CatalogReleaseRef(Base):
     __tablename__ = "catalog_release_refs"
+    __table_args__ = (
+        Index("ix_catalog_release_refs_has_tracks", "release_id", postgresql_where=column("has_tracks").is_(True)),
+        Index("ix_catalog_release_refs_solo_key", "title_key", "release_day", postgresql_where=column("is_solo").is_(True)),
+    )
 
     ref: Mapped[str] = mapped_column(String(128), primary_key=True)
     release_id: Mapped[int] = mapped_column(ForeignKey("catalog_releases.id", ondelete="CASCADE"), index=True)
     album_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    title_key: Mapped[str | None] = mapped_column(String(256))
+    release_day: Mapped[str | None] = mapped_column(String(10))
+    is_solo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    has_tracks: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+def release_ref_meta(raw: dict[str, object] | None) -> tuple[str | None, str | None, bool, bool]:
+    """Derive indexed solo/tracklist fields from `CatalogReleaseRef.album_json`."""
+    if not isinstance(raw, dict):
+        return None, None, False, False
+    title = str(raw.get("title") or "").strip()
+    tkey = normalize_title(title).text[:256] if title else None
+    day = str(raw.get("release_date") or "")[:10]
+    valid_day = day if len(day) == 10 and not day.endswith("-01-01") else None
+    artists_raw = raw.get("artists")
+    artist_count = len(artists_raw) if isinstance(artists_raw, list) else 0
+    is_solo = bool(tkey and valid_day and artist_count <= 1)
+    tracks_raw = raw.get("tracks")
+    nb_raw = raw.get("nb_tracks")
+    nb = nb_raw if isinstance(nb_raw, int) else None
+    has_tracks = isinstance(tracks_raw, list) and bool(tracks_raw) and (nb is None or len(tracks_raw) == nb)
+    return tkey or None, valid_day, is_solo, has_tracks
+
+
+@event.listens_for(CatalogReleaseRef, "before_insert")
+@event.listens_for(CatalogReleaseRef, "before_update")
+def _sync_catalog_release_ref_meta(_mapper: object, _connection: object, target: CatalogReleaseRef) -> None:
+    target.title_key, target.release_day, target.is_solo, target.has_tracks = release_ref_meta(target.album_json)
 
 
 class CatalogReleaseTrackLink(Base):

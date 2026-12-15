@@ -15,34 +15,82 @@ All cross-artist version proposals are emitted with `sure=False` so a human alwa
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
+import re
+import time
 from collections import defaultdict
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.library.versions import manually_separated
 from app.lyrics import similarity
-from app.matching.normalize import version_kind
+from app.matching.normalize import has_cyrillic, normalize_artist, version_kind
 from app.mixes import embedder
 from app.models.library import Album, SongTrack, Track, TrackFile
+from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
-from app.tidy import ai, kind_lyrics, kinds, rules
-from app.tidy.scan_subjects import albums_of, first_artist, track_show, with_open_proposal
+from app.tidy import ai, ai_queue, kind_lyrics, kinds, rules
+from app.tidy.scan_subjects import albums_of, track_artists, track_show, with_open_proposal
 
 log = logging.getLogger(__name__)
 
 DERIVATIVE_KINDS = frozenset({
     "remix", "slowed", "sped up", "cover", "8d", "bass boosted", "karaoke", "instrumental",
 })
+_AI_DERIVATIVE_KINDS = frozenset({"remix", "slowed", "sped up", "cover", "8d", "bass boosted"})
+_STYLE_REMIX_WORDS = frozenset({
+    "remix", "mix", "edit", "version", "flip", "bootleg", "rework", "vip", "dub", "club", "radio",
+    "extended", "original", "official", "classic", "sad", "slowed", "sped", "up", "super", "ultra",
+    "acoustic", "piano", "vocal", "instrumental", "acapella", "live", "demo", "drill", "hoodtrap",
+    "breakcore", "jersey", "phonk", "hardstyle", "nightcore", "bass", "boosted", "8d", "dfm", "cover",
+    "reverb", "the", "a", "an", "and", "of", "in", "by", "feat", "ft", "x",
+})
+_REMIXER_PREFIX_RE = re.compile(r"^(.+?)\s+(?:remix|rework|flip|bootleg|edit|mix)\b", re.I)
 SAME_TITLE_MIN_WORDS = 12
 SAME_TITLE_MIN_SHINGLES = 8
 SAME_TITLE_CONTAINMENT = 0.55
 SAME_TITLE_JACCARD = 0.45
+SURE_LYRIC_MIN_WORDS = 25
+SURE_LYRIC_MIN_SHINGLES = 15
+SURE_LYRIC_CONTAINMENT = 0.85
+SURE_LYRIC_JACCARD = 0.70
+SURE_DERIV_CONTAINMENT = 0.78
+SURE_DERIV_JACCARD = 0.65
+_EMBEDDER_COOLDOWN_S = 60.0
+_embedder_down_until: float = 0.0
 CROSS_TITLE_CONTAINMENT = 0.78
 CROSS_TITLE_JACCARD = 0.55
 MUQ_COS_MIN = 0.80
+MUQ_COS_PLAIN_MIN = 0.90  # tighter threshold when neither track carries a derivative tag
+MUQ_VETO_MAX = 0.72  # audio below this proves different songs -> never escalate to text-only LLM
+
+_TRIBUTE_ARTIST_RE = re.compile(
+    r"\b(?:karaoke|instrumental|tribute|cover|nightcore|sped\s*up|slowed|8-?bit|lullaby|piano\s+version"
+    r"|backing\s+track|minus|remix(?:es)?|bootleg)\b|караоке|минус(?:овка)?|кавер",
+    re.I,
+)
+
+# Generic single-word titles that collide constantly across unrelated songs -> never send to text-only AI.
+_GENERIC_AI_TITLES = frozenset({
+    "stay", "home", "alone", "memories", "mine", "love", "time", "run", "away", "dreams", "dream", "night",
+    "light", "fire", "rain", "fall", "fade", "lost", "gone", "back", "high", "low", "free", "real", "numb",
+    "hurt", "pain", "cold", "dark", "blue", "red", "gold", "angel", "ghost", "devil", "demon", "intro",
+    "outro", "interlude", "untitled", "forever", "never", "always", "again", "sorry", "goodbye", "hello",
+    "believe", "breathe", "broken", "change", "closer", "crazy", "cry", "dance", "escape", "eyes", "feel",
+    "fly", "forget", "heart", "heaven", "hell", "hero", "hold on", "hope", "inside", "kiss", "life", "live",
+    "lonely", "magic", "mirror", "missing", "money", "moon", "more", "music", "nothing", "now", "ocean",
+    "one", "only", "open", "over", "paradise", "peace", "perfect", "play", "please", "poison", "power",
+    "promise", "quiet", "ready", "remember", "ride", "rise", "river", "rock", "rose", "runaway", "sad",
+    "safe", "save me", "scream", "secret", "shadow", "shadows", "shine", "silence", "silent", "sky", "sleep",
+    "smile", "smoke", "snow", "soul", "sound", "space", "star", "stars", "still", "stop", "storm", "story",
+    "summer", "sun", "sunrise", "sunset", "sweet", "tears", "today", "together", "tomorrow", "tonight",
+    "touch", "trouble", "true", "trust", "truth", "waiting", "wake up", "walk", "war", "water", "waves",
+    "way", "why", "wild", "wind", "wings", "winter", "wish", "without you", "world", "you", "young",
+    "dom", "noch", "son", "bol", "lyubov", "vremya", "dozhd", "svet", "ogon", "zima", "leto", "vesna", "osen",
+})
 
 
 def is_derivative(title: str | None) -> bool:
@@ -53,24 +101,137 @@ def is_derivative(title: str | None) -> bool:
     return version_kind(v.label) in DERIVATIVE_KINDS
 
 
+def _is_tribute_artist(artist: str | None) -> bool:
+    return bool(artist and _TRIBUTE_ARTIST_RE.search(artist))
+
+
+def _named_as_remixer(track: Track, peers: list[Track]) -> bool:
+    """True when `track`'s artist name appears inside a derivative version tag of `track` itself or another peer
+    (e.g. `Dazegxd` in `... (Dazegxd Remix)` or `Astrophysics` in `... (Astrophysics Cover)`)."""
+    artist_lat = normalize_artist(track.artist).latin
+    if len(artist_lat) < 3:
+        return False
+    for peer in peers:
+        v = rules.version_of(peer.title)
+        if v is None or version_kind(v.label) not in DERIVATIVE_KINDS:
+            continue
+        label_lat = normalize_artist(v.label).latin
+        if artist_lat in label_lat and peer.id == track.id:
+            return True
+    return False
+
+
 def _spotify_plays(track: Track) -> int:
     raw = (track.catalog or {}).get("spotify_plays")
     return raw if isinstance(raw, int) and raw > 0 else 0
 
 
-def choose_anchor(cands: list[Track], songs: dict[int, int], with_file: set[int]) -> Track:
-    """Pick the best canonical anchor track in a version group (original/demo before remix, popular/filed first)."""
-    return min(
-        cands,
-        key=lambda t: (
-            is_derivative(t.title),
-            -_spotify_plays(t),
-            t.id not in with_file,
-            rules.version_of(t.title) is not None,
-            t.id not in songs,
-            t.id,
-        ),
+def _has_third_party_remixer(track: Track, base: Track) -> bool:
+    """True when `track` is an official remix of `track.artist`'s own song by a third party
+    (e.g. `The Weeknd - After Hours (The Blaze Remix)` vs unrelated `Plum Shed - AFTER HOURS`)."""
+    v = rules.version_of(track.title)
+    if v is None:
+        return False
+    m = _REMIXER_PREFIX_RE.match(v.label.strip())
+    if not m:
+        return False
+    prefix_words = [w for w in re.findall(r"[a-zа-яё0-9]+", m.group(1).casefold()) if w not in _STYLE_REMIX_WORDS]
+    if not prefix_words:
+        return False
+    remixer_lat = normalize_artist(m.group(1)).latin
+    t_art_lat = normalize_artist(track.artist).latin
+    b_art_lat = normalize_artist(base.artist).latin
+    if len(b_art_lat) >= 3 and (b_art_lat in normalize_artist(track.title).latin or b_art_lat in t_art_lat):
+        return False
+    if len(remixer_lat) >= 3 and len(t_art_lat) >= 3 and (remixer_lat in t_art_lat or t_art_lat in remixer_lat):
+        return False
+    return True
+
+
+def eligible_for_text_ai(base: Track, track: Track, key: str) -> bool:
+    """Strict gate before sending a lyric-less, vector-less cross-artist pair to text-only LLM."""
+    if not key or len(key) < 4 or key in _GENERIC_AI_TITLES:
+        return False
+    # Never pair Cyrillic title ("Море") with Latin title ("More") via transliterated song_key without lyrics/audio.
+    if has_cyrillic(base.title) != has_cyrillic(track.title):
+        return False
+    v = rules.version_of(track.title)
+    if v is None:
+        return False
+    vkind = version_kind(v.label)
+    if vkind not in _AI_DERIVATIVE_KINDS and not (_is_tribute_artist(track.artist) and vkind in DERIVATIVE_KINDS):
+        return False
+    if _has_third_party_remixer(track, base):
+        return False
+    if _is_tribute_artist(track.artist):
+        return True
+    b_art = normalize_artist(base.artist).latin
+    if len(b_art) >= 3 and (b_art in normalize_artist(track.title).latin or b_art in normalize_artist(track.artist).latin):
+        return True
+    # Single-word titles collide heavily across unrelated artists unless explicitly linked to `base.artist` or tribute uploader.
+    return len(key.split()) >= 2
+
+
+def is_sure_lyric_cross_version(
+    base: Track,
+    track: Track,
+    key: str,
+    *,
+    cont: float,
+    jac: float,
+    tok_count: int,
+    shingle_count: int,
+    both_curated_lyrics: bool,
+) -> bool:
+    """True when a cross-artist same-title cover/remix is objectively verified by full curated lyrics on both tracks
+    and has an unambiguous non-versioned original anchor (safe for reversible `SongTrack` autopilot)."""
+    if not both_curated_lyrics or len(key) < 4:
+        return False
+    if tok_count < SURE_LYRIC_MIN_WORDS or shingle_count < SURE_LYRIC_MIN_SHINGLES:
+        return False
+    if _is_tribute_artist(base.artist) or is_derivative(base.title) or rules.version_of(base.title) is not None:
+        return False
+    # Require explicit anchor proof so famous originals without `year`/`spotify_plays` never get labeled "Кавер".
+    bp, tp = _spotify_plays(base), _spotify_plays(track)
+    by = base.year if (base.year and 1900 <= base.year <= 2100) else None
+    ty = track.year if (track.year and 1900 <= track.year <= 2100) else None
+    clear_anchor = (
+        _is_tribute_artist(track.artist)
+        or is_derivative(track.title)
+        or (bp >= 50_000 and bp >= 3 * max(tp, 1))
+        or (by is not None and ty is not None and by <= ty - 2)
     )
+    if not clear_anchor:
+        return False
+    if cont >= SURE_LYRIC_CONTAINMENT and jac >= SURE_LYRIC_JACCARD:
+        return True
+    if (
+        cont >= SURE_DERIV_CONTAINMENT
+        and jac >= SURE_DERIV_JACCARD
+        and (_is_tribute_artist(track.artist) or is_derivative(track.title))
+    ):
+        return True
+    return False
+
+
+def _anchor_key(t: Track, peers: list[Track], songs: dict[int, int], with_file: set[int]) -> tuple[object, ...]:
+    year = t.year if (t.year and 1900 <= t.year <= 2100) else 9999
+    return (
+        _is_tribute_artist(t.artist),
+        is_derivative(t.title),
+        _named_as_remixer(t, peers),
+        -_spotify_plays(t),
+        year,
+        rules.version_of(t.title) is not None,
+        t.id not in with_file,
+        t.id not in songs,
+        t.id,
+    )
+
+
+def choose_anchor(cands: list[Track], songs: dict[int, int], with_file: set[int]) -> Track:
+    """Pick the best canonical anchor track in a version group (original before tribute/karaoke/remix, popular/earlier first)."""
+    return min(cands, key=lambda t: _anchor_key(t, cands, songs, with_file))
 
 
 def _cross_label(track: Track) -> str:
@@ -96,85 +257,168 @@ def _version_show(t: Track, of: Track, label: str, albums: dict[int, Album]) -> 
 
 
 async def _fetch_vectors(nd_ids: set[str]) -> dict[str, list[float]]:
+    global _embedder_down_until
     if not nd_ids or not embedder.configured():
+        return {}
+    now = time.monotonic()
+    if now < _embedder_down_until:
         return {}
     keys = [embedder.song_key(nd) for nd in sorted(nd_ids)]
     try:
         async with embedder.EmbedderClient() as client:
             return await client.vectors(keys)
     except embedder.EmbedderDown as exc:
+        _embedder_down_until = now + _EMBEDDER_COOLDOWN_S
         log.debug("cross_versions: embedder unavailable for vector check (%s)", exc)
         return {}
 
 
-async def find(s: AsyncSession, budget: ai.Budget | None, track_id: int | None = None) -> int:
-    """Find cross-artist version candidates (covers, fan remixes, bootlegs) and offer them for review."""
-    first = await first_artist(s)
-    if len(first) < 2:
-        return 0
-    all_ids = set(first)
-    tracks = {t.id: t for t in (await s.execute(select(Track).where(Track.id.in_(all_ids)))).scalars()}
-    if track_id is not None and track_id not in tracks:
-        return 0
+async def find(
+    s: AsyncSession,
+    budget: ai.Budget | None,
+    track_id: int | None = None,
+    *,
+    lyric_pairs: list[tuple[int, int, float]] | None = None,
+    defer_ai: bool = False,
+) -> int:
+    """Find cross-artist version candidates (covers, fan remixes, bootlegs) and offer them for review.
 
-    focus_key = rules.song_key(tracks[track_id].title) if track_id is not None else None
-    busy = await with_open_proposal(s, "versions", None)
-    pending = await kind_lyrics.lyrics_waiting(s, None, comparison_only=True)
-    songs = dict((await s.execute(select(SongTrack.track_id, SongTrack.song_id).where(SongTrack.track_id.in_(all_ids)))).all())
-    different = {
-        frozenset((track, other)) for track, other in (await s.execute(select(
-            TidyProposal.subject_id, TidyProposal.to_json["of"].as_integer(),
-        ).where(TidyProposal.kind == "version", TidyProposal.state == "rejected",
-                TidyProposal.undo_json["different_song"].as_boolean().is_(True)))).all()
-    }
-    different.update(await manually_separated(s, None))
+    Uses the BTREE index `tracks.song_key` to touch only colliding title groups (O(1) on single-track events),
+    checks full `TrackArtist` credit sets so collaborations are not treated as cross-artist covers, applies a hard
+    MuQ audio veto (`cos < MUQ_VETO_MAX`) before text LLM escalation, and uses incremental MinHash-LSH for
+    cross-title lyric covers.
+    """
+    tracks: dict[int, Track] = {}
+    if track_id is not None:
+        seed = await s.get(Track, track_id)
+        if seed is None:
+            return 0
+        focus_key = seed.song_key or rules.song_key(seed.title)
+        if focus_key:
+            for t in await s.scalars(select(Track).where(Track.song_key == focus_key)):
+                tracks[t.id] = t
+        tracks.setdefault(seed.id, seed)
+    else:
+        shared_keys = (
+            select(Track.song_key)
+            .where(Track.song_key != "")
+            .group_by(Track.song_key)
+            .having(func.count(Track.id) >= 2)
+            .subquery()
+        )
+        last_id = 0
+        while True:
+            chunk = list(await s.scalars(
+                select(Track)
+                .join(shared_keys, Track.song_key == shared_keys.c.song_key)
+                .where(Track.id > last_id)
+                .order_by(Track.id)
+                .limit(2000)
+            ))
+            if not chunk:
+                break
+            last_id = chunk[-1].id
+            for t in chunk:
+                tracks[t.id] = t
 
-    file_rows = (await s.execute(
-        select(TrackFile.track_id, TrackFile.nd_song_id).where(TrackFile.main.is_(True), TrackFile.track_id.in_(all_ids))
-    )).all()
-    with_file = {tid for tid, _ in file_rows}
-    nd_by_track = {tid: nd for tid, nd in file_rows if nd}
+    scope_ids = set(tracks) if track_id is not None else None
+    all_ids = set(tracks)
+    credits = await track_artists(s, all_ids) if all_ids else {}
+    busy = await with_open_proposal(s, "versions", scope_ids)
+    pending = await kind_lyrics.lyrics_waiting(s, scope_ids, comparison_only=True)
+    songs: dict[int, int] = {}
+    id_list = list(all_ids)
+    for start in range(0, len(id_list), 500):
+        chunk = id_list[start : start + 500]
+        songs.update((await s.execute(select(SongTrack.track_id, SongTrack.song_id).where(SongTrack.track_id.in_(chunk)))).all())
+
+    diff_q = select(
+        TidyProposal.subject_id, TidyProposal.to_json["of"].as_integer(),
+    ).where(
+        TidyProposal.kind == "version", TidyProposal.state == "rejected",
+        TidyProposal.undo_json["different_song"].as_boolean().is_(True),
+    )
+    if scope_ids is not None:
+        diff_q = diff_q.where(
+            TidyProposal.subject_id.in_(scope_ids) | TidyProposal.to_json["of"].as_integer().in_(scope_ids)
+        )
+    different = {frozenset((int(tr), int(oth))) for tr, oth in (await s.execute(diff_q)).all()}
+    different.update(await manually_separated(s, scope_ids))
+
+    with_file: set[int] = set()
+    nd_by_track: dict[int, str] = {}
+    for start in range(0, len(id_list), 500):
+        chunk = id_list[start : start + 500]
+        for tid, nd in (await s.execute(
+            select(TrackFile.track_id, TrackFile.nd_song_id)
+            .where(TrackFile.main.is_(True), TrackFile.track_id.in_(chunk))
+        )).all():
+            with_file.add(tid)
+            if nd:
+                nd_by_track[tid] = nd
 
     def answered(a: int, b: int) -> bool:
         return (a in songs and songs.get(a) == songs.get(b)) or frozenset((a, b)) in different
 
-    # Group tracks by base song_key across ALL artists; keep groups with >= 2 distinct primary artists.
+    def share_artist(a: int, b: int) -> bool:
+        ca, cb = credits.get(a), credits.get(b)
+        if not ca or not cb:
+            return True  # tracks without artist credits are skipped from cross-artist matching
+        return not ca.isdisjoint(cb)
+
+    # Group tracks by base song_key across artists; keep groups with disjoint-artist pairs.
     by_key: dict[str, list[Track]] = defaultdict(list)
-    for t in tracks.values():
-        if t.id in pending:
+    for idx, t in enumerate(tracks.values()):
+        if idx and idx % 1000 == 0:
+            await asyncio.sleep(0)
+        if t.id in pending or not credits.get(t.id):
             continue
-        key = rules.song_key(t.title)
+        key = t.song_key or rules.song_key(t.title)
         if not key:
-            continue
-        if focus_key is not None and key != focus_key:
             continue
         by_key[key].append(t)
 
-    cand_pairs: list[tuple[Track, Track]] = []
-    for grp in by_key.values():
-        if len({first[t.id] for t in grp}) < 2:
+    cand_pairs: list[tuple[Track, Track, str]] = []
+    for k_idx, (key, grp) in enumerate(by_key.items()):
+        if k_idx and k_idx % 500 == 0:
+            await asyncio.sleep(0)
+        if len(grp) < 2:
             continue
         base = choose_anchor(grp, songs, with_file)
         for t in grp:
-            if t.id == base.id or first[t.id] == first[base.id]:
+            if t.id == base.id or share_artist(t.id, base.id):
                 continue
             if track_id is not None and track_id not in (base.id, t.id):
                 continue
             if answered(base.id, t.id) or ("track", t.id) in busy:
                 continue
-            cand_pairs.append((base, t))
+            cand_pairs.append((base, t, key))
 
-    involved_ids = {t.id for pair in cand_pairs for t in pair}
+    involved_ids = {t.id for base, t, _ in cand_pairs for t in (base, t)}
     albums = await albums_of(s, [tracks[i] for i in involved_ids]) if involved_ids else {}
     texts = await similarity.track_texts(s, involved_ids) if involved_ids else {}
+    curated_lyrics_ids: set[int] = set()
+    if involved_ids:
+        inv_list = list(involved_ids)
+        for start in range(0, len(inv_list), 500):
+            curated_lyrics_ids.update(await s.scalars(
+                select(Lyrics.track_id).where(
+                    Lyrics.track_id.in_(inv_list[start : start + 500]),
+                    Lyrics.kind != "none",
+                    Lyrics.source != "whisper",
+                    Lyrics.search_text.is_not(None),
+                )
+            ))
 
     offered = 0
     claimed: set[int] = set()
-    unresolved_muq: list[tuple[Track, Track]] = []
-    unresolved_ai: list[tuple[Track, Track]] = []
+    unresolved_muq: list[tuple[Track, Track, str]] = []
+    unresolved_ai: list[tuple[Track, Track, str]] = []
 
     # 1. Lyrics / Whisper vocal transcript similarity for same-title cross-artist pairs.
-    for base, t in cand_pairs:
+    for p_idx, (base, t, key) in enumerate(cand_pairs):
+        if p_idx and p_idx % 100 == 0:
+            await asyncio.sleep(0)
         if t.id in claimed:
             continue
         ta, tb = texts.get(base.id), texts.get(t.id)
@@ -187,32 +431,43 @@ async def find(s: AsyncSession, budget: ai.Budget | None, track_id: int | None =
                     if cont >= SAME_TITLE_CONTAINMENT or jac >= SAME_TITLE_JACCARD:
                         label = _cross_label(t)
                         pct = round(max(cont, jac) * 100)
+                        sure = is_sure_lyric_cross_version(
+                            base,
+                            t,
+                            key,
+                            cont=cont,
+                            jac=jac,
+                            tok_count=min(len(toks_a), len(toks_b)),
+                            shingle_count=min(len(sh_a), len(sh_b)),
+                            both_curated_lyrics=(base.id in curated_lyrics_ids and t.id in curated_lyrics_ids),
+                        )
                         offered += await kinds.offer(
                             s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
                             to={"of": base.id, "label": label}, show=_version_show(t, base, label, albums),
-                            by="rule", sure=False, why=f"Совпадает текст песни ({pct}%) и название",
+                            by="rule", sure=sure, why=f"Совпадает текст песни ({pct}%) и название",
                         )
                         claimed.add(t.id)
                         continue
                     if min(len(toks_a), len(toks_b)) >= 20 and cont < 0.25:
                         continue  # full lyrics clearly disagree: two unrelated songs sharing a title
         if base.id in nd_by_track and t.id in nd_by_track:
-            unresolved_muq.append((base, t))
+            unresolved_muq.append((base, t, key))
         else:
-            unresolved_ai.append((base, t))
+            unresolved_ai.append((base, t, key))
 
-    # 2. MuQ-MuLan audio vector similarity for same-title pairs with downloaded files (e.g. instrumentals/remixes).
+    # 2. MuQ-MuLan audio vector similarity for same-title pairs with downloaded files (with hard veto < MUQ_VETO_MAX).
     if unresolved_muq:
-        nd_needed = {nd_by_track[t.id] for pair in unresolved_muq for t in pair}
+        nd_needed = {nd_by_track[tr.id] for base, t, _ in unresolved_muq for tr in (base, t)}
         vecs = await _fetch_vectors(nd_needed)
-        for base, t in unresolved_muq:
+        for base, t, key in unresolved_muq:
             if t.id in claimed:
                 continue
             va = vecs.get(embedder.song_key(nd_by_track[base.id]))
             vb = vecs.get(embedder.song_key(nd_by_track[t.id]))
             if va and vb:
                 cos = _cosine(va, vb)
-                if cos >= MUQ_COS_MIN:
+                min_cos = MUQ_COS_MIN if is_derivative(t.title) else MUQ_COS_PLAIN_MIN
+                if cos >= min_cos:
                     label = _cross_label(t)
                     offered += await kinds.offer(
                         s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
@@ -222,11 +477,17 @@ async def find(s: AsyncSession, budget: ai.Budget | None, track_id: int | None =
                     )
                     claimed.add(t.id)
                     continue
-            unresolved_ai.append((base, t))
+                if cos < MUQ_VETO_MAX:
+                    continue  # audio proves different songs -> hard veto, never send to text LLM
+            unresolved_ai.append((base, t, key))
 
-    # 3. AI check for grey/unmatched cross-artist pairs where `t` carries an explicit derivative tag.
+    # 3. AI check for grey/unmatched cross-artist pairs passing strict text-AI eligibility gates.
     if budget is not None:
-        ai_pairs = [(base, t) for base, t in unresolved_ai if t.id not in claimed and is_derivative(t.title)]
+        ai_pairs = [
+            (base, t)
+            for base, t, key in unresolved_ai
+            if t.id not in claimed and eligible_for_text_ai(base, t, key)
+        ]
         if ai_pairs:
             questions: list[dict[str, object]] = []
             for idx, (base, t) in enumerate(ai_pairs):
@@ -246,45 +507,63 @@ async def find(s: AsyncSession, budget: ai.Budget | None, track_id: int | None =
                 if op := _spotify_plays(t):
                     q["other_plays"] = op
                 questions.append(q)
-            for item in await ai.ask(s, budget, "cross_version", questions):
-                base, t = ai_pairs[item["id"]]
-                if t.id in claimed:
-                    continue
-                label = " ".join(str(item.get("label") or _cross_label(t)).split())[:64]
-                if not label:
-                    continue
-                offered += await kinds.offer(
-                    s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
-                    to={"of": base.id, "label": label}, show=_version_show(t, base, label, albums),
-                    by="ai", sure=False, why=str(item.get("why") or f"Версия другого исполнителя: {label}"),
-                )
-                claimed.add(t.id)
+            if defer_ai:
+                await ai_queue.enqueue(s, "cross_version", [
+                    ("track", t.id, q, {"of": base.id, "default_label": _cross_label(t)})
+                    for (base, t), q in zip(ai_pairs, questions, strict=True)
+                ])
+            else:
+                for item in await ai.ask(s, budget, "cross_version", questions):
+                    base, t = ai_pairs[item["id"]]
+                    if t.id in claimed:
+                        continue
+                    label = " ".join(str(item.get("label") or _cross_label(t)).split())[:64]
+                    if not label:
+                        continue
+                    offered += await kinds.offer(
+                        s, kind="version", subject_type="track", subject_id=t.id, was={"together": False},
+                        to={"of": base.id, "label": label}, show=_version_show(t, base, label, albums),
+                        by="ai", sure=False, why=str(item.get("why") or f"Версия другого исполнителя: {label}"),
+                    )
+                    claimed.add(t.id)
 
-    # 4. Full-library scan: catch cross-artist covers/remixes with strong lyric match even when titles differ.
-    if track_id is None:
+    # 4. Cross-title lyric twin pairs (incremental MinHash-LSH both in real-time and full scan!).
+    if lyric_pairs is None:
         lyric_pairs = await similarity.find_lyric_twin_pairs(
-            s, min_containment=CROSS_TITLE_CONTAINMENT, min_jaccard=CROSS_TITLE_JACCARD,
+            s, min_containment=CROSS_TITLE_CONTAINMENT, min_jaccard=CROSS_TITLE_JACCARD, track_id=track_id,
         )
-        # Process pairs anchored by the strongest original first (e.g. popular/non-derivative before remix-to-cover).
-        def _pair_rank(pair: tuple[int, int, float]) -> tuple[bool, int, bool, bool, bool, int]:
+    if lyric_pairs:
+        extra_track_ids = {tid for a, b, _ in lyric_pairs for tid in (a, b) if tid not in tracks}
+        if extra_track_ids:
+            e_list = list(extra_track_ids)
+            for start in range(0, len(e_list), 500):
+                for t in await s.scalars(select(Track).where(Track.id.in_(e_list[start : start + 500]))):
+                    tracks[t.id] = t
+            credits.update(await track_artists(s, extra_track_ids))
+            for start in range(0, len(e_list), 500):
+                chunk = e_list[start : start + 500]
+                songs.update((await s.execute(select(SongTrack.track_id, SongTrack.song_id).where(SongTrack.track_id.in_(chunk)))).all())
+                with_file.update(await s.scalars(select(TrackFile.track_id).where(TrackFile.main.is_(True), TrackFile.track_id.in_(chunk))))
+            if scope_ids is not None:
+                busy.update(await with_open_proposal(s, "versions", extra_track_ids))
+                pending.update(await kind_lyrics.lyrics_waiting(s, extra_track_ids, comparison_only=True))
+                different.update(await manually_separated(s, extra_track_ids))
+
+        def _pair_rank(pair: tuple[int, int, float]) -> tuple[object, ...]:
             a, b, _ = pair
             if a not in tracks or b not in tracks:
-                return (True, 0, True, True, True, max(a, b))
-            anchor = choose_anchor([tracks[a], tracks[b]], songs, with_file)
-            return (
-                is_derivative(anchor.title),
-                -_spotify_plays(anchor),
-                anchor.id not in with_file,
-                rules.version_of(anchor.title) is not None,
-                anchor.id not in songs,
-                anchor.id,
-            )
+                return (True, True, True, True, 0, 9999, True, True, max(a, b))
+            grp = [tracks[a], tracks[b]]
+            anchor = choose_anchor(grp, songs, with_file)
+            return _anchor_key(anchor, grp, songs, with_file)
 
-        extra_ids = {tid for a, b, _ in lyric_pairs for tid in (a, b) if tid in tracks and tid not in albums}
-        if extra_ids:
-            albums.update(await albums_of(s, [tracks[i] for i in extra_ids]))
-        for a, b, cont in sorted(lyric_pairs, key=_pair_rank):
-            if a not in tracks or b not in tracks or first.get(a) == first.get(b):
+        need_albums = {tid for a, b, _ in lyric_pairs for tid in (a, b) if tid in tracks and tracks[tid].album_id and tracks[tid].album_id not in albums}
+        if need_albums:
+            albums.update(await albums_of(s, [tracks[i] for i in need_albums]))
+        for lp_idx, (a, b, cont) in enumerate(sorted(lyric_pairs, key=_pair_rank)):
+            if lp_idx and lp_idx % 100 == 0:
+                await asyncio.sleep(0)
+            if a not in tracks or b not in tracks or share_artist(a, b):
                 continue
             if a in pending or b in pending or answered(a, b):
                 continue

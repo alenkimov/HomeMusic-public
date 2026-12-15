@@ -599,6 +599,7 @@ async def analyze_vocal_now(track_id: int, user: User = Depends(current_user)):
                 line_starts_ms=req.line_starts,
                 language=req.lang_hint,
                 watch_words=req.watch,
+                expected_duration_ms=req.expected_duration_ms,
             )
     except embedder.EmbedderDown as exc:
         raise HTTPException(503, f"Аудио-сервис сейчас недоступен: {exc}") from exc

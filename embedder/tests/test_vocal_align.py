@@ -152,3 +152,49 @@ def test_detect_trimmed_slice_respects_active_vocal_energy():
     assert span_cut.trimmed is True
     assert span_cut.trimmed_start_lines == 4
     assert span_cut.trimmed_end_lines == 0
+
+
+def test_detect_trimmed_slice_blocks_when_duration_matches_expected():
+    lines = [f"unique verse lyric line {i} singing through the night" for i in range(10)]
+    whisper = [
+        WordStamp(tok, 40_000 + (li - 4) * 4000 + wi * 300, 40_000 + (li - 4) * 4000 + wi * 300 + 240)
+        for li in range(4, 10)
+        for wi, tok in enumerate(lines[li].split())
+    ]
+    # Audio is 70s and expected catalog duration is 72s (within +-8s) -> NOT a trimmed slice!
+    vocal_silent_intro = _synth_vocal(70, [(40, 65)])
+    span = detect_trimmed_slice(lines, whisper, vocal_mono=vocal_silent_intro, expected_duration_ms=72_000)
+    assert span.trimmed is False
+    aligned = align_lyrics(lines, whisper, vocal_mono=vocal_silent_intro, expected_duration_ms=72_000)
+    assert aligned.trimmed is False
+    assert len(aligned.aligned_lines) == len(lines)
+
+
+def test_detect_trimmed_slice_blocks_repeated_chorus_jump():
+    # Repeated chorus song where Whisper skips verse 1 and matches chorus 2 -> must NOT trim!
+    chorus = [
+        "Hold on to the fire burning bright",
+        "Dancing in the midnight neon light",
+        "Never gonna let this feeling go",
+        "Singing every word we used to know",
+    ]
+    verse = [
+        "Walking down the quiet empty street",
+        "Listening to the rhythm of my feet",
+        "Shadows stretch across the silver floor",
+        "Waiting for a knock upon the door",
+    ]
+    lines = chorus + verse + chorus + verse
+    # Whisper misses the first 4 lines, matches chorus at 10s, then jumps 25s to later chorus at 45s.
+    whisper = []
+    for li in range(8, 12):
+        for wi, tok in enumerate(lines[li].split()):
+            t0 = 10_000 + (li - 8) * 1500 + wi * 200
+            whisper.append(WordStamp(tok, t0, t0 + 180))
+    for li in range(12, 16):
+        for wi, tok in enumerate(lines[li].split()):
+            t0 = 45_000 + (li - 12) * 1500 + wi * 200
+            whisper.append(WordStamp(tok, t0, t0 + 180))
+    vocal = _synth_vocal(80, [(10, 60)])
+    span = detect_trimmed_slice(lines, whisper, vocal_mono=vocal)
+    assert span.trimmed is False

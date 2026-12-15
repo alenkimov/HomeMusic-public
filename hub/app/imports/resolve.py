@@ -21,9 +21,11 @@ from app.catalog.models import CatalogTrack
 from app.catalog.track_records import remember_track, remembered_track
 from app.config import get_settings
 from app.db import session_scope
+from app.library.credits import split_artists
 from app.library.owned import find_owned
 from app.library.tracks import by_ref
-from app.matching.score import score
+from app.matching.normalize import isrc_conflicts, normalize_artist, normalize_title, same_version
+from app.matching.score import artist_sim, score
 from app.matching.select import classify_scores
 from app.models.base import utcnow
 from app.models.imports import SourceMap
@@ -84,10 +86,66 @@ def track_query(raw: dict[str, Any]) -> TrackQuery:
                       isrc=raw.get("isrc") or (raw.get("catalog") or {}).get("isrc"), explicit=raw.get("explicit"))
 
 
+OBVIOUS_ARTIST_SIM = 0.95
+OBVIOUS_DURATION_S = 3
+_GENERIC_ARTISTS = frozenset({"various artists", "various", "va", "unknown", "unknown artist"})
+
+
+def is_obvious_match(
+    q: TrackQuery,
+    *,
+    title: str,
+    artist: str,
+    version: str | None = None,
+    duration_s: int | None = None,
+    isrc: str | None = None,
+    credited: tuple[str, ...] = (),
+    incoming_artists: tuple[str, ...] = (),
+) -> bool:
+    """True when an import row matches a single track on normalized title, compatible version, artist >=0.95
+    (across primary or co-credited artists, ignoring generic `Various Artists`), duration <=3 s, and no ISRC conflict."""
+    left, right = normalize_title(q.title), normalize_title(title)
+    if left.truncated or right.truncated or not left.text:
+        return False
+    if left.text != right.text and not (left.latin and left.latin == right.latin):
+        return False
+    if not same_version(left.version, right.version or version):
+        return False
+    if isrc_conflicts(q.isrc, isrc):
+        return False
+    if q.duration_s is not None and duration_s is not None and abs(q.duration_s - duration_s) > OBVIOUS_DURATION_S:
+        return False
+    inc_raw = tuple(dict.fromkeys([q.artist, *split_artists(q.artist), *incoming_artists]))
+    inc_norms = [
+        normalize_artist(nm) for nm in inc_raw
+        if nm and nm.strip().casefold() not in _GENERIC_ARTISTS
+    ]
+    lib_raw = tuple(dict.fromkeys([artist, *split_artists(artist), *credited]))
+    lib_norms = [
+        normalize_artist(nm) for nm in lib_raw
+        if nm and nm.strip().casefold() not in _GENERIC_ARTISTS
+    ]
+    if not inc_norms or not lib_norms:
+        return False
+    best_art = max((artist_sim(ia, la) for ia in inc_norms for la in lib_norms), default=0.0)
+    if q.duration_s is None or duration_s is None:
+        return best_art >= 0.98 and left.text == right.text
+    return best_art >= OBVIOUS_ARTIST_SIM
+
+
 async def catalog_track(raw: dict[str, Any]) -> Resolution:
     q = track_query(raw)
     best = await lookup.match_track(q, credited=raw.get("artists"))
     if best is not None and best.verdict == "auto":
+        return Resolution("exact", best.track.ref, round(best.score, 3), catalog=best.track)
+    if best is not None and best.verdict == "confirm" and is_obvious_match(
+        q,
+        title=best.track.title,
+        artist=best.track.artist,
+        duration_s=best.track.duration_s,
+        isrc=best.track.isrc,
+        credited=tuple(best.track.artists or ()),
+    ):
         return Resolution("exact", best.track.ref, round(best.score, 3), catalog=best.track)
     return Resolution("not_found", None, round(best.score, 3) if best else None)
 

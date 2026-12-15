@@ -3,6 +3,7 @@ by the AI)."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections import defaultdict
@@ -17,10 +18,10 @@ from app.library import artists as artists_
 from app.matching.normalize import has_cyrillic
 from app.models.artists import AlbumArtist, Artist, ArtistName, ArtistRef, TrackArtist
 from app.models.catalog import CatalogCache, CatalogRelease, CatalogReleaseRef
-from app.models.library import Track, TrackCatalogRef
+from app.models.library import Album, Track, TrackCatalogRef
 from app.models.lyrics import Lyrics
 from app.models.tidy import TidyProposal
-from app.tidy import ai, kind_names, kinds, rules
+from app.tidy import ai, ai_queue, kind_names, kinds, rules
 from app.tidy.scan_subjects import (
     album_show,
     albums_of,
@@ -38,15 +39,55 @@ async def find_titles(s: AsyncSession, track_id: int | None = None) -> int:
     """The notes of videos and sites in names, the artist and the number written into them (by rule). A name a
     listener wrote by hand is theirs: it is not offered to be put right."""
     busy = await with_open_proposal(s, "names", {track_id} if track_id is not None else None)
-    tracks = await named_freely(s, track_id)
-    albums = await albums_of(s, tracks if track_id is not None else None)
     n = 0
-    for t in tracks:
-        if ("track", t.id) in busy or not (c := rules.clean_title(t.title, t.artist, t.track_no)):
-            continue
-        n += await kinds.offer(s, kind="title", subject_type="track", subject_id=t.id, was={"name": t.title},
-                               to={"name": c.title}, show=track_show(t, albums), by="rule", sure=True, why=c.why)
-    for a in albums.values() if track_id is None else ():
+    if track_id is not None:
+        tracks = await named_freely(s, track_id)
+        albums = await albums_of(s, tracks)
+        for t in tracks:
+            if ("track", t.id) in busy or not (c := rules.clean_title(t.title, t.artist, t.track_no)):
+                continue
+            n += await kinds.offer(s, kind="title", subject_type="track", subject_id=t.id, was={"name": t.title},
+                                   to={"name": c.title}, show=track_show(t, albums), by="rule", sure=True, why=c.why)
+        return n
+
+    ours = set((await s.execute(select(TidyProposal.subject_id, TidyProposal.to_json["name"].astext).where(
+        TidyProposal.subject_type == "track", TidyProposal.state == "accepted", TidyProposal.kind.in_(("title", "cyrillic")),
+    ))).all())
+    matched_tracks: list[tuple[int, rules.Cleaned]] = []
+    last_id = 0
+    while True:
+        chunk = (await s.execute(
+            select(Track.id, Track.title, Track.artist, Track.track_no, Track.renamed_at)
+            .where(Track.id > last_id).order_by(Track.id).limit(3000)
+        )).all()
+        if not chunk:
+            break
+        last_id = int(chunk[-1][0])
+        for idx, (tid, title, artist, track_no, renamed_at) in enumerate(chunk):
+            if idx and idx % 500 == 0:
+                await asyncio.sleep(0)
+            if renamed_at is not None and (tid, title) not in ours:
+                continue
+            if ("track", tid) in busy:
+                continue
+            if c := rules.clean_title(title, artist, track_no):
+                matched_tracks.append((int(tid), c))
+        await asyncio.sleep(0)
+
+    if matched_tracks:
+        hit_ids = [tid for tid, _ in matched_tracks]
+        track_map = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(hit_ids)))}
+        hit_albums = await albums_of(s, track_map.values())
+        for tid, c in matched_tracks:
+            if (t := track_map.get(tid)) is None:
+                continue
+            n += await kinds.offer(s, kind="title", subject_type="track", subject_id=t.id, was={"name": t.title},
+                                   to={"name": c.title}, show=track_show(t, hit_albums), by="rule", sure=True, why=c.why)
+
+    albums = await albums_of(s)
+    for idx, a in enumerate(albums.values()):
+        if idx and idx % 500 == 0:
+            await asyncio.sleep(0)
         if ("album", a.id) in busy or not (c := rules.clean_title(a.title, a.album_artist)):
             continue
         n += await kinds.offer(s, kind="title", subject_type="album", subject_id=a.id, was={"name": a.title},
@@ -65,9 +106,19 @@ SAME_READING = 70
 _NOT_RUSSIAN = re.compile(r"[A-Za-z]|[Ѐ-ӿ](?<![А-Яа-яЁёІіЇїЄєҐґЎў])")
 
 
+_CONTRADICTORY_CYR_WHY_RE = re.compile(
+    r"не\s+нужн|не\s+требует|не\s+является\s+русск|не\s+перевод|оставить\s+латиниц"
+    r"|официальн\w*\s+латиниц|немецк\w*\s+групп|английск\w*\s+слов",
+    re.I,
+)
+
+
 def _cyrillic_answer(item: dict[str, Any], was: str) -> str | None:
     """The AI's Cyrillic for a name, if it is that name written so: the two read alike in Latin letters
     (`SAME_READING`). The AI has answered a track with its artist's name, sure of it — a rule holds it to the task."""
+    why = str(item.get("why") or "")
+    if why and _CONTRADICTORY_CYR_WHY_RE.search(why):
+        return None
     name = " ".join(str(item.get("name") or "").split())
     if not name or not has_cyrillic(name) or name == was:
         return None
@@ -80,42 +131,98 @@ def _cyrillic_answer(item: dict[str, Any], was: str) -> str | None:
     return name
 
 
-async def _catalog_names(s: AsyncSession, artist_ids: Iterable[int]) -> dict[int, list[str]]:
-    """How the catalogs tied to each artist write their name (the profiles' pages kept, `ArtistRef.page_json`)."""
+# Russian transliteration morphology fallback for uncataloged tracks without Cyrillic titles/lyrics/ISRCs
+# (catches e.g. "Mikhail Krug / Vladimirskiy central", "Egor Kreed / Grustnaya pesnya" while rejecting foreign names).
+_RU_TRANSLIT_RE = re.compile(
+    r"(?:skiy|sky|skaya|skoye|skoe|nyaya|naya|nyy|vskiy|ovich|evich|ovna|evna|tsya|shch|zh|kh"
+    r"|\b(?:mikhail|sergey|sergei|dmitry|dmitri|aleksey|alexey|egor|yegor|maksim|nikolay|andrey|viktor|pavel|vladimir"
+    r"|pesnya|grustnaya|lyubov|serdtse|gorod|zhizn|vremya|noch|solntse|zvezda|zemlya|doroga|privet|prosti|krug|kino)\b)",
+    re.I,
+)
 
+
+def _has_translit_signal(name: str, sample_titles: list[str]) -> bool:
+    hay = " ".join([name, *sample_titles])
+    return bool(_RU_TRANSLIT_RE.search(hay))
+
+
+async def _catalog_names(s: AsyncSession, artist_ids: Iterable[int]) -> dict[int, list[tuple[str, str]]]:
+    """How the catalogs tied to each artist write their name: `artist_id -> [(source, name)]`."""
     ids = list(artist_ids)
-    out: dict[int, list[str]] = defaultdict(list)
+    out: dict[int, list[tuple[str, str]]] = defaultdict(list)
     if not ids:
         return out
-    for artist_id, name in (await s.execute(select(ArtistRef.artist_id, ArtistRef.page_json["artist"]["name"].astext)
-                                            .where(ArtistRef.artist_id.in_(ids), ArtistRef.page_json.is_not(None)))).all():
-        if name and name.strip():
-            out[artist_id].append(name.strip())
+    for start in range(0, len(ids), 500):
+        chunk = ids[start : start + 500]
+        for artist_id, ref, name in (await s.execute(
+            select(ArtistRef.artist_id, ArtistRef.ref, ArtistRef.page_json["artist"]["name"].astext)
+            .where(ArtistRef.artist_id.in_(chunk), ArtistRef.page_json.is_not(None))
+        )).all():
+            if name and name.strip():
+                out[artist_id].append((ref.partition(":")[0], name.strip()))
     return out
 
 
-async def _catalog_titles(s: AsyncSession, tracks: dict[int, Track]) -> dict[int, list[str]]:
+def _official_latin(said: list[tuple[str, str]], artist_name: str) -> bool:
+    """True when Yandex Music (a Russian catalog) explicitly spells this artist in Latin, or >=2 catalogs do with 0 Cyrillic."""
+    if not said:
+        return False
+    fold_target = artists_.fold(artist_name)
+    ym_names = [n for src, n in said if src == "ym"]
+    if ym_names and all(not has_cyrillic(n) and artists_.fold(n) == fold_target for n in ym_names):
+        return True
+    cyr_sources = {src for src, n in said if has_cyrillic(n)}
+    lat_sources = {src for src, n in said if not has_cyrillic(n) and artists_.fold(n) == fold_target}
+    return not cyr_sources and len(lat_sources) >= 2 and "ym" in lat_sources
+
+
+async def _catalog_titles(s: AsyncSession, track_ids: Iterable[int], album_ids: set[int]) -> dict[int, list[str]]:
     """How the catalogs write the recordings these tracks are (`TrackCatalogRef`): their records kept from a
     lookup, and the track in the record of its album — no request made. Yandex and Deezer write a Russian name in
     Cyrillic where Spotify, asked from abroad, gives it in Latin letters."""
-
+    tids = list(track_ids)
     out: dict[int, list[str]] = defaultdict(list)
-    of_ref = {ref: tid for tid, ref in (await s.execute(select(TrackCatalogRef.track_id, TrackCatalogRef.ref)
-                                                       .where(TrackCatalogRef.track_id.in_(tracks)))).all()}
+    if not tids:
+        return out
+    of_ref: dict[str, int] = {}
+    for start in range(0, len(tids), 1000):
+        for tid, ref in (await s.execute(
+            select(TrackCatalogRef.track_id, TrackCatalogRef.ref).where(TrackCatalogRef.track_id.in_(tids[start : start + 1000]))
+        )).all():
+            of_ref[ref] = int(tid)
     if not of_ref:
         return out
     keys = {f"{source}:track:{ident}": ref for ref in of_ref if (source := ref.partition(":")[0]) and (ident := ref.partition(":")[2])}
-    for key, payload in (await s.execute(select(CatalogCache.key, CatalogCache.payload_json)
-                                         .where(CatalogCache.key.in_(keys)))).all():
-        if title := ((payload or {}).get("v") or {}).get("title"):
-            out[of_ref[keys[key]]].append(str(title))
-    albums = {t.album_id for t in tracks.values() if t.album_id is not None}
-    for (snapshot,) in (await s.execute(select(CatalogReleaseRef.album_json).join(
-            CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id).where(
-            CatalogRelease.album_id.in_(albums), CatalogReleaseRef.album_json.is_not(None)))).all() if albums else []:
-        for item in snapshot.get("tracks") or []:
-            if (tid := of_ref.get(item.get("ref"))) is not None and item.get("title"):
-                out[tid].append(str(item["title"]))
+    key_list = list(keys)
+    for start in range(0, len(key_list), 1000):
+        for key, title in (await s.execute(
+            select(CatalogCache.key, CatalogCache.payload_json["v"]["title"].astext)
+            .where(CatalogCache.key.in_(key_list[start : start + 1000]), CatalogCache.payload_json.is_not(None))
+        )).all():
+            if title and has_cyrillic(title):
+                out[of_ref[keys[key]]].append(str(title))
+        await asyncio.sleep(0)
+    if album_ids:
+        alb_list = list(album_ids)
+        for start in range(0, len(alb_list), 500):
+            snaps = (await s.execute(
+                select(CatalogReleaseRef.album_json)
+                .join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
+                .where(
+                    CatalogRelease.album_id.in_(alb_list[start : start + 500]),
+                    CatalogReleaseRef.album_json.is_not(None),
+                    CatalogReleaseRef.album_json["tracks"].astext.op("~")("[А-Яа-яЁё]"),
+                )
+            )).all()
+            for idx, (snapshot,) in enumerate(snaps):
+                if idx and idx % 50 == 0:
+                    await asyncio.sleep(0)
+                if not snapshot:
+                    continue
+                for item in snapshot.get("tracks") or []:
+                    if (tid := of_ref.get(item.get("ref"))) is not None and (t_str := item.get("title")) and has_cyrillic(str(t_str)):
+                        out[tid].append(str(t_str))
+            await asyncio.sleep(0)
     return out
 
 
@@ -124,12 +231,20 @@ async def _catalog_album_titles(s: AsyncSession, album_ids: Iterable[int]) -> di
 
     out: dict[int, list[str]] = defaultdict(list)
     ids = list(album_ids)
-    if ids:
-        for album_id, title in (await s.execute(select(CatalogRelease.album_id, CatalogReleaseRef.album_json["title"].astext).join(
-                CatalogReleaseRef, CatalogReleaseRef.release_id == CatalogRelease.id).where(
-                CatalogRelease.album_id.in_(ids), CatalogReleaseRef.album_json.is_not(None)))).all():
+    for start in range(0, len(ids), 1000):
+        chunk = ids[start : start + 1000]
+        for album_id, title in (await s.execute(
+            select(CatalogRelease.album_id, CatalogReleaseRef.album_json["title"].astext)
+            .join(CatalogReleaseRef, CatalogReleaseRef.release_id == CatalogRelease.id)
+            .where(
+                CatalogRelease.album_id.in_(chunk),
+                CatalogReleaseRef.album_json.is_not(None),
+                CatalogReleaseRef.album_json["title"].astext.op("~")("[А-Яа-яЁё]"),
+            )
+        )).all():
             if title:
                 out[album_id].append(title)
+        await asyncio.sleep(0)
     return out
 
 
@@ -147,45 +262,118 @@ async def _lyric_lines(s: AsyncSession, track_ids: Iterable[int], n: int = 3) ->
     return out
 
 
-async def _cyrillic_tracks(s: AsyncSession, budget: ai.Budget | None, russian: set[int], track_id: int | None = None) -> int:
+async def _cyrillic_tracks(
+    s: AsyncSession,
+    budget: ai.Budget | None,
+    russian: set[int],
+    track_id: int | None = None,
+    *,
+    defer_ai: bool = False,
+) -> int:
     """A track's name in Latin letters: in Cyrillic where a catalog writes the recording so (by rule, sure); else
     the AI, for the tracks of Russian music — it need not know the song: Russian words in Latin letters are read as
     such, English ones left as they are («Pomnish» is «Помнишь», «Sport» stays)."""
     busy = await with_open_proposal(s, "names", {track_id} if track_id is not None else None)
-    tracks = {t.id: t for t in await named_freely(s, track_id)
-              if rules.needs_cyrillic(t.title) and ("track", t.id) not in busy}
-    if not tracks:
+    # Lightweight tuple map: tid -> (title, artist, album_id)
+    cand_meta: dict[int, tuple[str, str, int | None]] = {}
+    if track_id is not None:
+        for t in await named_freely(s, track_id):
+            if rules.needs_cyrillic(t.title) and ("track", t.id) not in busy:
+                cand_meta[t.id] = (t.title, t.artist, t.album_id)
+    else:
+        ours = set((await s.execute(select(TidyProposal.subject_id, TidyProposal.to_json["name"].astext).where(
+            TidyProposal.subject_type == "track", TidyProposal.state == "accepted", TidyProposal.kind.in_(("title", "cyrillic")),
+        ))).all())
+        last_id = 0
+        while True:
+            chunk = (await s.execute(
+                select(Track.id, Track.title, Track.artist, Track.album_id, Track.renamed_at)
+                .where(
+                    Track.id > last_id,
+                    Track.title.op("~")("[A-Za-z]{2}"),
+                    Track.title.op("!~")("[А-Яа-яЁё]"),
+                )
+                .order_by(Track.id)
+                .limit(3000)
+            )).all()
+            if not chunk:
+                break
+            last_id = int(chunk[-1][0])
+            for tid, title, artist, album_id, renamed_at in chunk:
+                if renamed_at is not None and (tid, title) not in ours:
+                    continue
+                if ("track", tid) not in busy and rules.needs_cyrillic(title):
+                    cand_meta[int(tid)] = (title, artist, album_id)
+            await asyncio.sleep(0)
+    if not cand_meta:
         return 0
-    albums = await albums_of(s, tracks.values())
+    cand_album_ids = {aid for _, _, aid in cand_meta.values() if aid is not None}
     n = 0
-    for tid, said in (await _catalog_titles(s, tracks)).items():
-        t = tracks[tid]
-        if name := _told_by_catalog(said, t.title):
+    rule_hits: list[tuple[int, str]] = []
+    for tid, said in (await _catalog_titles(s, cand_meta, cand_album_ids)).items():
+        title = cand_meta[tid][0]
+        if name := _told_by_catalog(said, title):
+            rule_hits.append((tid, name))
+            del cand_meta[tid]
+    if rule_hits:
+        hit_ids = [tid for tid, _ in rule_hits]
+        hit_tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(hit_ids)))}
+        hit_albums = await albums_of(s, hit_tracks.values())
+        for tid, name in rule_hits:
+            if (t := hit_tracks.get(tid)) is None:
+                continue
             n += await kinds.offer(s, kind="cyrillic", subject_type="track", subject_id=tid, was={"name": t.title},
-                                   to={"name": name}, show=track_show(t, albums), by="rule", sure=True,
+                                   to={"name": name}, show=track_show(t, hit_albums), by="rule", sure=True,
                                    why=f"Так пишет каталог: «{name}»")
-            del tracks[tid]
-    if budget is None or not tracks:
+    if budget is None or not cand_meta:
         return n
-    artists = dict((await s.execute(select(TrackArtist.track_id, Artist.id).join(Artist)
-                                   .where(TrackArtist.track_id.in_(tracks), TrackArtist.position == 0))).all())
+    cand_id_list = list(cand_meta)
+    artists: dict[int, int] = {}
+    lyrics_ru: set[int] = set()
+    for start in range(0, len(cand_id_list), 1000):
+        chunk = cand_id_list[start : start + 1000]
+        artists.update((await s.execute(select(TrackArtist.track_id, Artist.id).join(Artist)
+                                        .where(TrackArtist.track_id.in_(chunk), TrackArtist.position == 0))).all())
+        lyrics_ru.update(await s.scalars(select(Lyrics.track_id).where(Lyrics.track_id.in_(chunk),
+                                                                       Lyrics.search_text.op("~")("[а-яё]{3}"))))
+        await asyncio.sleep(0)
     primary = set(artists.values())
-    russian = russian | set(await s.scalars(select(Artist.id).where(Artist.id.in_(primary),
-                                                                     Artist.name.op("~")("[а-яёА-ЯЁ]"))))
-    russian.update(await s.scalars(select(TidyProposal.subject_id).where(
-        TidyProposal.kind == "cyrillic", TidyProposal.subject_type == "artist", TidyProposal.subject_id.in_(primary))))
-    lyrics_ru = set(await s.scalars(select(Lyrics.track_id).where(Lyrics.track_id.in_(tracks),
-                                                                  Lyrics.search_text.op("~")("[а-яё]{3}"))))
-    asked = [t for t in tracks.values() if artists.get(t.id) in russian or t.id in lyrics_ru or has_cyrillic(t.artist)]
-    sung = await _lyric_lines(s, (t.id for t in asked))
-    questions = [{"id": t.id, "type": "track", "name": t.title, "artist": t.artist,
-                  **({"lyrics": sung[t.id]} if sung.get(t.id) else {})} for t in asked]
-    for item in await ai.ask(s, budget, "cyrillic", questions):
-        t = tracks[item["id"]]
-        if item.get("sure") and (name := _cyrillic_answer(item, t.title)):
+    if primary:
+        russian = russian | set(await s.scalars(select(Artist.id).where(Artist.id.in_(primary),
+                                                                        Artist.name.op("~")("[а-яёА-ЯЁ]"))))
+        russian.update(await s.scalars(select(TidyProposal.subject_id).where(
+            TidyProposal.kind == "cyrillic", TidyProposal.subject_type == "artist", TidyProposal.subject_id.in_(primary))))
+    asked_ids = [
+        tid for tid, (_title, artist, _aid) in cand_meta.items()
+        if artists.get(tid) in russian or tid in lyrics_ru or has_cyrillic(artist)
+    ]
+    if not asked_ids:
+        return n
+    sung = await _lyric_lines(s, asked_ids)
+    questions = [
+        {"id": tid, "type": "track", "name": cand_meta[tid][0], "artist": cand_meta[tid][1],
+         **({"lyrics": sung[tid]} if sung.get(tid) else {})}
+        for tid in asked_ids
+    ]
+    if defer_ai and questions:
+        await ai_queue.enqueue(s, "cyrillic", [
+            ("track", tid, q, {"was": cand_meta[tid][0]}) for tid, q in zip(asked_ids, questions, strict=True)
+        ])
+        return n
+    answers = await ai.ask(s, budget, "cyrillic", questions)
+    ai_hits = [
+        (int(item["id"]), name, str(item.get("why") or "Русское название латиницей"))
+        for item in answers
+        if item.get("sure") and int(item["id"]) in cand_meta and (name := _cyrillic_answer(item, cand_meta[int(item["id"])][0]))
+    ]
+    if ai_hits:
+        ai_tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_([tid for tid, _, _ in ai_hits])))}
+        ai_albums = await albums_of(s, ai_tracks.values())
+        for tid, name, why in ai_hits:
+            if (t := ai_tracks.get(tid)) is None:
+                continue
             n += await kinds.offer(s, kind="cyrillic", subject_type="track", subject_id=t.id, was={"name": t.title},
-                                   to={"name": name}, show=track_show(t, albums), by="ai", sure=True,
-                                   why=str(item.get("why") or "Русское название латиницей"))
+                                   to={"name": name}, show=track_show(t, ai_albums), by="ai", sure=True, why=why)
     return n
 
 
@@ -229,35 +417,82 @@ async def _names_held(s: AsyncSession, music: dict[int, int]) -> int:
     return n
 
 
-async def find_cyrillic(s: AsyncSession, budget: ai.Budget | None, track_id: int | None = None) -> int:
+async def find_cyrillic(
+    s: AsyncSession,
+    budget: ai.Budget | None,
+    track_id: int | None = None,
+    *,
+    defer_ai: bool = False,
+) -> int:
     """Russian names written in Latin letters: the artists first — whose music is Russian then tells which albums
     and tracks to ask about."""
     if track_id is not None:
-        return await _cyrillic_tracks(s, budget, set(), track_id)
+        return await _cyrillic_tracks(s, budget, set(), track_id, defer_ai=defer_ai)
     busy = await with_open_proposal(s, "names")
     music = await music_counts(s)
     who = {a.id: a for a in (await s.execute(select(Artist).where(Artist.merged_into_id.is_(None), Artist.id.in_(list(music))))).scalars()}
     sample: dict[int, list[str]] = defaultdict(list)
-    for artist_id, title in (await s.execute(select(TrackArtist.artist_id, Track.title).join(Track, Track.id == TrackArtist.track_id)
-                                             .order_by(Track.id))).all():
+    artist_has_ru_track: set[int] = set()
+    artist_has_ru_isrc: set[int] = set()
+    artist_has_foreign_isrc: set[int] = set()
+    for idx, (artist_id, title, isrc) in enumerate((await s.execute(
+        select(TrackArtist.artist_id, Track.title, Track.isrc)
+        .join(Track, Track.id == TrackArtist.track_id)
+        .order_by(Track.id)
+    )).all()):
+        if idx and idx % 1000 == 0:
+            await asyncio.sleep(0)
         if len(sample[artist_id]) < 3:
             sample[artist_id].append(title)
+        if has_cyrillic(title):
+            artist_has_ru_track.add(artist_id)
+        if isrc and len(isrc) >= 2:
+            cc = isrc[:2].upper()
+            if cc in ("RU", "UA", "BY", "KZ"):
+                artist_has_ru_isrc.add(artist_id)
+            else:
+                artist_has_foreign_isrc.add(artist_id)
+    artist_has_ru_lyrics = set(await s.scalars(
+        select(TrackArtist.artist_id)
+        .join(Lyrics, Lyrics.track_id == TrackArtist.track_id)
+        .where(Lyrics.search_text.op("~")("[а-яё]{3}"))
+        .distinct()
+    ))
     n = 0
     russian = {i for i, a in who.items() if has_cyrillic(a.name)}
-    # An artist's name is theirs, in every tag of their music: in Cyrillic when a catalog writes it so (by rule);
-    # what the AI is sure of is asked of a person, never done by itself — «NILETTO», «MIA BOYKA» write themselves in
-    # Latin letters, «Dmitry Malikov» is a transliteration, and the AI tells the two apart no better than a coin (the
-    # catalogs neither: they write a Russian name in Latin letters where they are asked from abroad). What the AI is
-    # not sure of is not asked at all: «неясно, как исполнитель пишет имя сам» is no question for a person
+    cyr_folded = {artists_.fold(who[i].name) for i in russian}
     n += await _names_held(s, music)
     latin = [a for a in who.values() if rules.needs_cyrillic(a.name) and ("artist", a.id) not in busy]
     said = await _catalog_names(s, (a.id for a in latin))
     questions = []
-    for a in latin:
-        if cyr := next((x for x in said.get(a.id, []) if has_cyrillic(x) and _cyrillic_answer({"name": x}, a.name)), None):
+    for idx, a in enumerate(latin):
+        if idx and idx % 200 == 0:
+            await asyncio.sleep(0)
+        entries = said.get(a.id, [])
+        if _official_latin(entries, a.name):
+            # Official Latin stylization on Yandex Music (e.g. FEDUK, NILETTO, SQWOZ BAB): never propose Cyrillic.
+            if a.id in artist_has_ru_track or a.id in artist_has_ru_lyrics or a.id in artist_has_ru_isrc:
+                russian.add(a.id)
+            continue
+        names_list = [nm for _, nm in entries]
+        if cyr := next((x for x in names_list if has_cyrillic(x) and _cyrillic_answer({"name": x}, a.name)), None):
             russian.add(a.id)
             n += await _offer_artist_name(s, a, cyr, music, by="rule", sure=True, why=f"Так пишет каталог: «{cyr}»")
-        else:
+            continue
+        # Gate LLM calls with Russian signals so ~8 000 clearly foreign Latin artists never burn tokens.
+        has_ru_signal = (
+            a.id in artist_has_ru_track
+            or a.id in artist_has_ru_lyrics
+            or a.id in artist_has_ru_isrc
+            or any(src == "ym" for src, _ in entries)
+            or artists_.fold(a.name) in cyr_folded
+            or (
+                a.id not in artist_has_foreign_isrc
+                and not entries
+                and _has_translit_signal(a.name, sample.get(a.id, []))
+            )
+        )
+        if has_ru_signal:
             questions.append({"id": a.id, "type": "artist", "name": a.name, "tracks": sample.get(a.id, [])})
     for item in await ai.ask(s, budget, "cyrillic", questions) if budget is not None else []:
         a = who[item["id"]]
@@ -272,7 +507,12 @@ async def find_cyrillic(s: AsyncSession, budget: ai.Budget | None, track_id: int
     n += await _cyrillic_tracks(s, budget, russian)
     albums = await albums_of(s)
     owner = dict((await s.execute(select(AlbumArtist.album_id, AlbumArtist.artist_id).where(AlbumArtist.position == 0))).all())
-    cands = {a.id: a for a in albums.values() if rules.needs_cyrillic(a.title) and ("album", a.id) not in busy}
+    cands: dict[int, Album] = {}
+    for idx, a in enumerate(albums.values()):
+        if idx and idx % 1000 == 0:
+            await asyncio.sleep(0)
+        if rules.needs_cyrillic(a.title) and ("album", a.id) not in busy:
+            cands[a.id] = a
     for album_id, said in (await _catalog_album_titles(s, cands)).items():
         if name := _told_by_catalog(said, cands[album_id].title):
             n += await kinds.offer(s, kind="cyrillic", subject_type="album", subject_id=album_id,

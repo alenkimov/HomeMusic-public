@@ -34,21 +34,47 @@ def tracks_word(n: int) -> str:
     return count(n, "трек", "трека", "треков")
 
 
-async def with_open_proposal(s: AsyncSession, section: str, track_ids: set[int] | None = None) -> set[tuple[str, int]]:
-    query = select(TidyProposal.subject_type, TidyProposal.subject_id).where(
-        TidyProposal.section == section, TidyProposal.state == "open",
-    )
+async def with_open_proposal(
+    s: AsyncSession,
+    section: str | None = None,
+    track_ids: set[int] | None = None,
+    *,
+    kind: str | None = None,
+) -> set[tuple[str, int]]:
+    query = select(TidyProposal.subject_type, TidyProposal.subject_id).where(TidyProposal.state == "open")
+    if section is not None:
+        query = query.where(TidyProposal.section == section)
+    if kind is not None:
+        query = query.where(TidyProposal.kind == kind)
     if track_ids is not None:
+        if not track_ids:
+            return set()
         query = query.where(TidyProposal.subject_type == "track", TidyProposal.subject_id.in_(track_ids))
     rows = (await s.execute(query)).all()
     return {(t, i) for t, i in rows}
 
 
 async def albums_of(s: AsyncSession, tracks: Iterable[Track] | None = None) -> dict[int, Album]:
-    query = select(Album)
     if tracks is not None:
-        query = query.where(Album.id.in_({t.album_id for t in tracks if t.album_id is not None}))
-    return {a.id: a for a in await s.scalars(query)}
+        ids = {t.album_id for t in tracks if t.album_id is not None}
+        if not ids:
+            return {}
+        out: dict[int, Album] = {}
+        id_list = list(ids)
+        for start in range(0, len(id_list), 500):
+            for a in await s.scalars(select(Album).where(Album.id.in_(id_list[start : start + 500]))):
+                out[a.id] = a
+        return out
+    out: dict[int, Album] = {}
+    last_id = 0
+    while True:
+        chunk = list(await s.scalars(select(Album).where(Album.id > last_id).order_by(Album.id).limit(2500)))
+        if not chunk:
+            break
+        last_id = chunk[-1].id
+        for a in chunk:
+            out[a.id] = a
+    return out
 
 
 async def music_counts(s: AsyncSession) -> dict[int, int]:
@@ -65,15 +91,56 @@ async def named_freely(s: AsyncSession, track_id: int | None = None) -> list[Tra
     gave is not theirs — the next look-through may put it right further (a note gone, then the Cyrillic)."""
     edits = select(TidyProposal.subject_id, TidyProposal.to_json["name"].astext).where(
         TidyProposal.subject_type == "track", TidyProposal.state == "accepted", TidyProposal.kind.in_(("title", "cyrillic")))
-    query = select(Track)
     if track_id is not None:
         edits = edits.where(TidyProposal.subject_id == track_id)
-        query = query.where(Track.id == track_id)
+        ours = set((await s.execute(edits)).all())
+        return [t for t in await s.scalars(select(Track).where(Track.id == track_id))
+                if t.renamed_at is None or (t.id, t.title) in ours]
     ours = set((await s.execute(edits)).all())
-    return [t for t in await s.scalars(query)
-            if t.renamed_at is None or (t.id, t.title) in ours]
+    out: list[Track] = []
+    last_id = 0
+    while True:
+        chunk = list(await s.scalars(select(Track).where(Track.id > last_id).order_by(Track.id).limit(2500)))
+        if not chunk:
+            break
+        last_id = chunk[-1].id
+        for t in chunk:
+            if t.renamed_at is None or (t.id, t.title) in ours:
+                out.append(t)
+    return out
 
 
-async def first_artist(s: AsyncSession) -> dict[int, int]:
+async def first_artist(s: AsyncSession, track_ids: set[int] | None = None) -> dict[int, int]:
     """Track -> whose it is (the first of its artists)."""
+    if track_ids is not None:
+        if not track_ids:
+            return {}
+        out: dict[int, int] = {}
+        id_list = list(track_ids)
+        for start in range(0, len(id_list), 500):
+            chunk = id_list[start : start + 500]
+            out.update((await s.execute(
+                select(TrackArtist.track_id, TrackArtist.artist_id)
+                .where(TrackArtist.position == 0, TrackArtist.track_id.in_(chunk))
+            )).all())
+        return out
     return dict((await s.execute(select(TrackArtist.track_id, TrackArtist.artist_id).where(TrackArtist.position == 0))).all())
+
+
+async def track_artists(s: AsyncSession, track_ids: set[int] | None = None) -> dict[int, set[int]]:
+    """Track -> set of ALL credited artist IDs (all positions, not only position 0)."""
+    out: dict[int, set[int]] = {}
+    if track_ids is not None:
+        if not track_ids:
+            return out
+        id_list = list(track_ids)
+        for start in range(0, len(id_list), 500):
+            chunk = id_list[start : start + 500]
+            for tid, aid in (await s.execute(
+                select(TrackArtist.track_id, TrackArtist.artist_id).where(TrackArtist.track_id.in_(chunk))
+            )).all():
+                out.setdefault(tid, set()).add(aid)
+        return out
+    for tid, aid in (await s.execute(select(TrackArtist.track_id, TrackArtist.artist_id))).all():
+        out.setdefault(tid, set()).add(aid)
+    return out

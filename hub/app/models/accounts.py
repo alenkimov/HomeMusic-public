@@ -105,6 +105,8 @@ class AiUsage(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(String(16))  # mix / tidy
+    task: Mapped[str | None] = mapped_column(String(32), index=True)
+    batch_size: Mapped[int | None] = mapped_column(Integer)
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0)

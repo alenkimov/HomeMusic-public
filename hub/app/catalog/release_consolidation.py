@@ -9,7 +9,7 @@ from collections import defaultdict
 from itertools import combinations
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import release_matches, release_records
@@ -26,7 +26,8 @@ from app.catalog.release_matches import (
 from app.errors import EXTERNAL_ERRORS
 from app.library import artists
 from app.matching import versions
-from app.models.catalog import CatalogRelease, CatalogReleaseRef
+from app.models.artists import Artist, ArtistRef
+from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +58,14 @@ async def _with_tracklists(s: AsyncSession, pairs: list[tuple[CatalogAlbum, Cata
         rows = (await s.execute(select(CatalogReleaseRef).where(CatalogReleaseRef.ref.in_(got)))).scalars().all()
         for row in rows:
             row.album_json = kept_snapshot(got[row.ref], row.album_json)
+        aids = list(await s.scalars(
+            select(ArtistRef.artist_id)
+            .join(ArtistCatalogRelease, ArtistCatalogRelease.profile_ref == ArtistRef.ref)
+            .where(ArtistCatalogRelease.release_ref.in_(got))
+            .distinct()
+        ))
+        if aids:
+            await s.execute(update(Artist).where(Artist.id.in_(aids)).values(editions_dirty=True))
         await s.flush()
 
     def filled(a: CatalogAlbum) -> CatalogAlbum | None:
@@ -132,5 +141,5 @@ async def consolidate(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], 
     matches = await consolidation_pairs(s, releases, fetch_covers=fetch_covers, affected=affected)
     if not matches:
         return False
-    await save_pairs(s, matches)
-    return True
+    people = await artists.reader_of(s, [a for pair in matches for a in pair])
+    return await save_pairs(s, matches, people=people)

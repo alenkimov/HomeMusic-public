@@ -58,17 +58,28 @@ class Alignment:
         return self.whole and self.codes == len(self.pairs)
 
 
-def pair_positions[T](left: Sequence[T], right: Sequence[T], weight: Callable[[T, T], int]) -> tuple[tuple[int, int], ...]:
-    """Pair in order, maximizing the number of matches and then their strength."""
-    n, m = len(left), len(right)
-    weights = [[weight(a, b) for b in right] for a in left]
+def pair_positions_matrix(weights: list[list[int]]) -> tuple[tuple[int, int], ...]:
+    """Pair in order given a precomputed `n x m` weight matrix, maximizing matches and then their strength."""
+    n = len(weights)
+    m = len(weights[0]) if n else 0
+    if not n or not m:
+        return ()
     best = [[0] * (m + 1) for _ in range(n + 1)]
     pair_value = 1 + min(n, m) * max((max(row, default=0) for row in weights), default=0)
     for i in range(n - 1, -1, -1):
+        row = weights[i]
+        best_i = best[i]
+        best_next = best[i + 1]
         for j in range(m - 1, -1, -1):
-            strength = weights[i][j]
-            best[i][j] = max(best[i + 1][j], best[i][j + 1],
-                             best[i + 1][j + 1] + pair_value + strength if strength else 0)
+            strength = row[j]
+            v = best_next[j]
+            if best_i[j + 1] > v:
+                v = best_i[j + 1]
+            if strength:
+                cand = best_next[j + 1] + pair_value + strength
+                if cand > v:
+                    v = cand
+            best_i[j] = v
     pairs: list[tuple[int, int]] = []
     i = j = 0
     while i < n and j < m:
@@ -81,6 +92,12 @@ def pair_positions[T](left: Sequence[T], right: Sequence[T], weight: Callable[[T
         else:
             j += 1
     return tuple(pairs)
+
+
+def pair_positions[T](left: Sequence[T], right: Sequence[T], weight: Callable[[T, T], int]) -> tuple[tuple[int, int], ...]:
+    """Pair in order, maximizing the number of matches and then their strength."""
+    weights = [[weight(a, b) for b in right] for a in left]
+    return pair_positions_matrix(weights)
 
 
 def align(left: Sequence[Item], right: Sequence[Item]) -> Alignment:

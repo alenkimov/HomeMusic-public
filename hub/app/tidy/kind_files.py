@@ -5,10 +5,13 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.library import files as library_files
+from app.library import upgrade
 from app.lyrics import archive
 from app.models.accounts import User
 from app.models.base import utcnow
-from app.models.library import TrackAudioAnalysis, TrackFile
+from app.models.downloads import Upgrade
+from app.models.library import LibraryEvent, TrackAudioAnalysis, TrackFile
 from app.models.lyrics import Lyrics, LyricsVariant
 from app.models.tidy import TidyProposal
 from app.tidy import kind_common
@@ -77,11 +80,33 @@ async def censored_audio_apply(s: AsyncSession, user: User, p: TidyProposal, aft
 async def censored_audio_revert(s: AsyncSession, user: User, p: TidyProposal, after: After) -> None:
     undo = p.undo_json or {}
     file_uid = str(undo.get("file_uid") or "")
+    if undo.get("replaced"):
+        restored = False
+        upg_id = undo.get("upgrade_id")
+        if isinstance(upg_id, int):
+            upg = await s.get(Upgrade, upg_id)
+            if upg is not None and upg.state == "replaced":
+                try:
+                    await upgrade.revert(s, upg, user.id)
+                    restored = True
+                except ValueError as e:
+                    raise Changed(str(e)) from e
+        if not restored:
+            ev_id = undo.get("was_event_id")
+            ev = await s.get(LibraryEvent, ev_id) if isinstance(ev_id, int) else None
+            if ev is None or library_files.kept(ev) is None:
+                raise Changed("Прежнего файла уже нет в корзине — он хранится 30 дней")
+            current = await library_files.main_of(s, p.subject_id)
+            await library_files.restore(s, ev, why="revert", user_id=user.id)
+            if current is not None and current.uid != file_uid:
+                await library_files.trash(s, current, why="revert", user_id=user.id)
+        after.scan = True
     if not file_uid:
         return
     row = await s.get(TrackAudioAnalysis, file_uid)
     if row is not None and isinstance(undo.get("prev_hits"), list):
         row.censor_hits_json = undo["prev_hits"]
+    await s.flush()
 
 
 async def truncated_audio_now(s: AsyncSession, p: TidyProposal) -> dict[str, object] | None:

@@ -21,7 +21,7 @@ from app.db import session_scope
 from app.models.accounts import User
 from app.models.system import AppSetting
 from app.models.tidy import TidyProposal
-from app.tidy import kind_lyrics, kinds, outcome, progress
+from app.tidy import edition_ties, kind_lyrics, kinds, outcome, progress
 from app.tidy.areas import ALBUM_ATTACHMENTS, AREA_OF, AREAS
 
 log = logging.getLogger(__name__)
@@ -94,15 +94,29 @@ async def apply(run_id: int | None, *, areas: set[str], track_ids: set[int] | No
                     if kind == "version":
                         query = query.where(kind_lyrics.recording_peer().not_in(pending))
                 ids = list((await s.execute(query.order_by(TidyProposal.id))).scalars())
+            confirmed_ids: set[int] = set()
+            if kind == "album_edition" and ids:
+                async with session_scope() as s:
+                    rows = list(await s.scalars(select(TidyProposal).where(TidyProposal.id.in_(ids)).order_by(TidyProposal.id)))
+                    checks = await edition_ties.still_confirmed_batch(s, rows)
+                    unconfirmed = [pid for pid, ok in checks.items() if not ok]
+                    if unconfirmed:
+                        await s.execute(
+                            update(TidyProposal)
+                            .where(TidyProposal.id.in_(unconfirmed), TidyProposal.state == "open")
+                            .values(sure=False)
+                        )
+                    confirmed_ids = {pid for pid, ok in checks.items() if ok}
+                    ids = [pid for pid in ids if pid in confirmed_ids]
             await progress.more(len(ids))
             for proposal_id in ids:
-                got = await _accept(proposal_id, actor, run_id)
+                got = await _accept(proposal_id, actor, run_id, pre_confirmed=proposal_id in confirmed_ids)
                 done += got
                 await progress.tick(area=area if got else None)
     return done
 
 
-async def _accept(proposal_id: int, actor_id: int, run_id: int | None) -> int:
+async def _accept(proposal_id: int, actor_id: int, run_id: int | None, *, pre_confirmed: bool = False) -> int:
     async with session_scope() as s:
         p, actor = await s.get(TidyProposal, proposal_id), await s.get(User, actor_id)
         if p is None or p.state != "open" or not p.sure or actor is None or not actor.is_admin:
@@ -112,7 +126,7 @@ async def _accept(proposal_id: int, actor_id: int, run_id: int | None) -> int:
             return 0
         try:
             async with s.begin_nested():
-                after = await kinds.accept(s, actor, p, automatic=True)
+                after = await kinds.accept(s, actor, p, automatic=True, pre_confirmed=pre_confirmed)
         except outcome.NeedsReview as e:
             await s.execute(update(TidyProposal).where(TidyProposal.id == proposal_id, TidyProposal.state == "open")
                             .values(sure=False))
