@@ -25,7 +25,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit, relay, tags
+from app import activity, audit, background_policy, relay, tags
 from app.db import session_scope
 from app.events import bus
 from app.library import versions
@@ -767,22 +767,25 @@ async def loop() -> None:
     """Background loop running GPU vocal intelligence while embedder is available."""
     global _wake_event
     _wake_event = asyncio.Event()
+    background_policy.register_wake(wake)
     await _sleep_or_wake(20)
     down_logged = False
     while True:
+        pol = await background_policy.current()
+        if not background_policy.is_active_now(pol):
+            await audio_status.set_live("idle", note=background_policy.pause_note(pol))
+            await _sleep_or_wake(min(300.0, background_policy.seconds_until_window(pol)))
+            continue
         delay = 600
         try:
-            n = await process_batch(limit=16)
+            n = await process_batch(limit=8)
             down_logged = False
             if n > 0:
-                delay = 1
+                delay = 20 if activity.listening() else 8
         except embedder.EmbedderDown as e:
             msg = str(e)
             if any(k in msg for k in ("yielding", "GPU", "waiting for the card")):
-                await audio_status.set_live(
-                    "paused_gpu",
-                    note="Видеокарта занята — модели выгружены, анализ продолжится автоматически",
-                )
+                await audio_status.set_live("paused_gpu", note="Видеокарта занята — модели выгружены, анализ продолжится автоматически")
             else:
                 await audio_status.set_live("idle", note="Аудио-сервис временно недоступен")
             if not down_logged:

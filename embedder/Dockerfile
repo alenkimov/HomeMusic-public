@@ -17,5 +17,6 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --extra gpu --no-install-project
 COPY . ./
 RUN --mount=type=cache,target=/root/.cache/uv rm -rf /app/.venv && uv sync --frozen --no-dev --extra gpu
+ENV OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 NUMEXPR_NUM_THREADS=4
 EXPOSE 8090
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8090", "--no-access-log"]

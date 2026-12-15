@@ -14,6 +14,7 @@ from datetime import timedelta
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app import activity, background_policy
 from app.db import session_scope
 from app.jobs.download_items import IN_WORK
 from app.jobs.queue import enqueue, notify
@@ -28,9 +29,9 @@ from app.models.system import AppSetting
 log = logging.getLogger(__name__)
 
 SETTING_KEY = "grey_autofill"
-RETRY_AFTER = timedelta(days=14)
-MAX_ACTIVE = 2  # concurrent/queued grey-track downloads at a time
-BATCH_LIMIT = 2
+RETRY_AFTER = timedelta(days=30)
+MAX_ACTIVE = 1  # concurrent/queued grey-track downloads at a time
+BATCH_LIMIT = 1
 PRIORITY = -15  # below user downloads, imports, and tidy
 
 
@@ -136,14 +137,15 @@ async def queue_batch(limit: int = BATCH_LIMIT) -> int:
 
 
 async def loop() -> None:
-    """Gentle background loop trying a few grey tracks every few minutes."""
+    """Gentle background loop trying a grey track with wide spacing and schedule awareness."""
     await asyncio.sleep(90)
     while True:
-        delay = 300
+        if await background_policy.sleep_until_allowed() is None:
+            continue
+        delay = 900 if activity.listening() else 600
         try:
-            if await queue_batch():
-                delay = 180
+            await queue_batch()
         except (OSError, RuntimeError, ValueError, SQLAlchemyError):
             log.exception("grey_tracks loop failed")
-            delay = 600
+            delay = 900
         await asyncio.sleep(delay)

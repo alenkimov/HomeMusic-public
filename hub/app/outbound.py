@@ -51,10 +51,11 @@ from app.security import decrypt
 
 log = logging.getLogger(__name__)
 
-FLUSH_S = 3.0
-KEEP_DAYS = 14
-REFRESH_S = 30.0
+FLUSH_S = 15.0
+KEEP_DAYS = 7
+REFRESH_S = 120.0
 MAX_BUFFER = 20_000
+SWEEP_BATCH = 10_000
 
 # a service: the hosts it is reached at (exact, or «*.» — the host and every name under it). The first that fits.
 SERVICES: dict[str, tuple[str, ...]] = {
@@ -393,10 +394,23 @@ async def flush() -> int:
 
 
 async def sweep() -> int:
-    async with session_scope() as s:
-        r = await s.execute(text("DELETE FROM outbound_requests WHERE started_at < :old"),
-                            {"old": utcnow() - timedelta(days=KEEP_DAYS)})
-    return r.rowcount or 0
+    cutoff = utcnow() - timedelta(days=KEEP_DAYS)
+    total = 0
+    for _ in range(50):
+        async with session_scope() as s:
+            r = await s.execute(
+                text(
+                    "DELETE FROM outbound_requests WHERE id IN "
+                    "(SELECT id FROM outbound_requests WHERE started_at < :old ORDER BY started_at LIMIT :lim)"
+                ),
+                {"old": cutoff, "lim": SWEEP_BATCH},
+            )
+            deleted = r.rowcount or 0
+        total += deleted
+        if deleted < SWEEP_BATCH:
+            break
+        await asyncio.sleep(0.05)
+    return total
 
 
 async def _loop(sweeping: bool) -> None:

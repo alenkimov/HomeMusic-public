@@ -89,14 +89,17 @@ def _watch_pool(eng: AsyncEngine) -> None:
     def _out(_dbapi, record, _proxy):
         global _reported_at
         now = time.monotonic()
-        _holders[id(record)] = (now, _holder())
-        if pool.checkedout() < POOL_REPORT_AT or now - _reported_at < POOL_REPORT_EVERY_S:
+        checked = pool.checkedout()
+        # Only capture expensive Python stack frames when the pool is actually approaching pressure.
+        where = _holder() if checked >= POOL_REPORT_AT - 3 else None
+        _holders[id(record)] = (now, where or "[low-load]")
+        if checked < POOL_REPORT_AT or now - _reported_at < POOL_REPORT_EVERY_S:
             return
         _reported_at = now
         held = sorted(_holders.values())
         limit = pool.size() + max(0, getattr(pool, "_max_overflow", 0))
-        log.warning("database pool running low: %s of %s connections held\n%s", pool.checkedout(), limit,
-                    "\n".join(f"  {now - since:7.1f}s {where}" for since, where in held))
+        log.warning("database pool running low: %s of %s connections held\n%s", checked, limit,
+                    "\n".join(f"  {now - since:7.1f}s {w}" for since, w in held))
 
     @event.listens_for(pool, "checkin")
     def _in(_dbapi, record):

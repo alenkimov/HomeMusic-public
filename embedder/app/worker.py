@@ -23,6 +23,9 @@ log = logging.getLogger("embedder.worker")
 class Engine:
     """One model at a time. `state`: idle (not loaded) | loading | ready | error."""
 
+    UTIL_CHECK_INTERVAL_S = 20.0
+    UTIL_SETTLE_S = 1.5
+
     def __init__(
         self,
         settings: Settings,
@@ -39,6 +42,7 @@ class Engine:
         self.state = "idle"
         self.error: str | None = None
         self.last_used = time.monotonic()
+        self._last_util_check = 0.0
         self._lock = asyncio.Lock()
         # serializes model calls: the worker's batches and /text share one model
         self.busy = asyncio.Lock()
@@ -86,8 +90,17 @@ class Engine:
     async def run(self, fn: Callable, *args):
         """A model call in a thread, one at a time."""
         if self.model is not None and self.model.device == "cuda" and self.settings.device == "auto":
+            now = time.monotonic()
+            # Always guard against another app's VRAM pressure, but only sample nvidia-smi GPU utilization
+            # periodically after a short settle gap so we do not trigger `GpuBusy` on our own trailing batch.
+            check_util = (now - self._last_util_check) >= self.UTIL_CHECK_INTERVAL_S
+            if check_util:
+                since_own = now - self.last_used
+                if 0.0 <= since_own < self.UTIL_SETTLE_S:
+                    await asyncio.sleep(self.UTIL_SETTLE_S - since_own)
+                self._last_util_check = time.monotonic()
             try:
-                await asyncio.to_thread(ensure_gpu_idle, self.settings)
+                await asyncio.to_thread(ensure_gpu_idle, self.settings, check_util=check_util)
             except GpuBusy:
                 log.info("yielding GPU to another application, unloading %s", self.name)
                 await self.unload()

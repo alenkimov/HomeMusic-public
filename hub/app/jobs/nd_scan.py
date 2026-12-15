@@ -31,6 +31,7 @@ from app.jobs.download_meta import (
 )
 from app.jobs.queue import PermanentError, enqueue, handler, notify
 from app.jobs.scan_schedule import enqueue_scan
+from app.library import cards as library_cards
 from app.library import catalog_tracks, files
 from app.library import songs as library_songs
 from app.library.layout import library_abs, lock_library, same_file
@@ -59,6 +60,7 @@ async def handle_scan(job: Job) -> None:
     log.info("navidrome scan done, linked %s tracks", linked)
 
     library_songs.forget()  # Navidrome has new songs: lists are drawn from a fresh look at it
+    library_cards.wake()
     async with session_scope() as s:
         await enqueue_stale(s)  # playlists whose tracks have got a file: their mirrors follow
     async with session_scope() as s:

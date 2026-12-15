@@ -14,6 +14,7 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import background_policy
 from app.api.schemas.common import OkOut
 from app.api.schemas.health import HealthOut, HealthProvidersOut, HitmozHealthOut
 from app.auth import COOKIE, admin_user, current_user
@@ -154,3 +155,48 @@ async def client_player(body: ClientPlayerIn, request: Request, user: User = Dep
     log.info("player on %s: %s | %s", user.nd_username, json.dumps(body.note, ensure_ascii=False)[:2000],
              (request.headers.get("user-agent") or "")[:120], extra={"user_id": user.id})
     return OkOut()
+
+
+class BackgroundPolicyOut(Schema):
+    mode: background_policy.PolicyMode
+    start_hour: int
+    end_hour: int
+    active_now: bool
+    timezone: str
+    note: str | None = None
+
+
+class BackgroundPolicyIn(Schema):
+    mode: background_policy.PolicyMode
+    start_hour: int = Field(default=1, ge=0, le=23)
+    end_hour: int = Field(default=8, ge=0, le=23)
+
+
+def _bg_policy_out(pol: background_policy.BackgroundPolicy) -> BackgroundPolicyOut:
+    active = background_policy.is_active_now(pol)
+    return BackgroundPolicyOut(
+        mode=pol.mode,
+        start_hour=pol.start_hour,
+        end_hour=pol.end_hour,
+        active_now=active,
+        timezone=background_policy.timezone_name(),
+        note=None if active else background_policy.pause_note(pol),
+    )
+
+
+@router.get("/api/system/background-policy", response_model=BackgroundPolicyOut)
+async def get_background_policy(
+    user: User = Depends(admin_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> BackgroundPolicyOut:
+    return _bg_policy_out(await background_policy.read(s))
+
+
+@router.put("/api/system/background-policy", response_model=BackgroundPolicyOut)
+async def put_background_policy(
+    body: BackgroundPolicyIn,
+    user: User = Depends(admin_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> BackgroundPolicyOut:
+    pol = await background_policy.save(s, mode=body.mode, start_hour=body.start_hour, end_hour=body.end_hour)
+    return _bg_policy_out(pol)

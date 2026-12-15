@@ -14,6 +14,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import activity, background_policy
 from app.db import session_scope
 from app.events import bus
 from app.library import acoustic, verify
@@ -25,8 +26,8 @@ from app.tidy import kinds
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
 
 log = logging.getLogger(__name__)
-BATCH_LIMIT = 80
-CONCURRENCY = 8
+BATCH_LIMIT = 20
+CONCURRENCY = 2
 
 
 async def scan(s: AsyncSession, *, limit: int = BATCH_LIMIT) -> int:
@@ -151,6 +152,8 @@ async def loop() -> None:
     """Dedicated background worker loop checking unchecked library files against catalog previews."""
     await asyncio.sleep(120)
     while True:
+        if await background_policy.sleep_until_allowed() is None:
+            continue
         delay = 600
         try:
             if not acoustic.available():
@@ -170,9 +173,10 @@ async def loop() -> None:
             if before_unchecked:
                 async with session_scope() as s:
                     offered = await scan(s, limit=BATCH_LIMIT)
+                pace = 300 if activity.listening() else 120
                 if offered:
                     bus.broadcast("tidy", {"kind": "checked"})
-                    delay = 20
+                    delay = pace
                 else:
                     async with session_scope() as s:
                         still_same = int(await s.scalar(
@@ -185,7 +189,7 @@ async def loop() -> None:
                             )
                             .limit(1)
                         ) or 0)
-                    delay = 20 if (still_same and still_same != before_unchecked) else 600
+                    delay = pace if (still_same and still_same != before_unchecked) else 600
         except (OSError, RuntimeError, ValueError, SQLAlchemyError):
             log.exception("wrong_audio background loop failed")
             delay = 300

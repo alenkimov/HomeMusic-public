@@ -327,6 +327,7 @@ class NavidromeHistory:
     (`/auth/login`, rate-limited by Navidrome: tokens are kept per user for a day)."""
 
     _tokens: dict[str, tuple[str, str, float]] = {}  # username -> (JWT, Navidrome user id, when)
+    _login_lock: asyncio.Lock | None = None
     TOKEN_TTL_S = 86400  # Navidrome's tokens live 48 h
 
     def __init__(self, username: str, password: str, client: httpx.AsyncClient | None = None):
@@ -344,16 +345,33 @@ class NavidromeHistory:
 
     async def _login(self, fresh: bool = False) -> tuple[str, str]:
         cached = NavidromeHistory._tokens.get(self.username)
-        if fresh or cached is None or time.monotonic() - cached[2] > self.TOKEN_TTL_S:
-            r = await self._client.post(f"{self.base_url}/auth/login",
-                                        json={"username": self.username, "password": self._password})
-            if r.status_code == 401:
-                raise AuthError(40, "login failed")
+        if not fresh and cached is not None and time.monotonic() - cached[2] <= self.TOKEN_TTL_S:
+            return cached[0], cached[1]
+        if NavidromeHistory._login_lock is None:
+            NavidromeHistory._login_lock = asyncio.Lock()
+        async with NavidromeHistory._login_lock:
+            cached = NavidromeHistory._tokens.get(self.username)
+            if not fresh and cached is not None and time.monotonic() - cached[2] <= self.TOKEN_TTL_S:
+                return cached[0], cached[1]
+            r = None
+            for attempt in range(3):
+                r = await self._client.post(f"{self.base_url}/auth/login",
+                                            json={"username": self._user_payload_name(), "password": self._password})
+                if r.status_code == 401:
+                    raise AuthError(40, "login failed")
+                if r.status_code == 429 and attempt < 2:
+                    await asyncio.sleep(5.0 * (attempt + 1))
+                    continue
+                break
+            assert r is not None
             r.raise_for_status()
             body = r.json()
             cached = (body["token"], str(body["id"]), time.monotonic())
             NavidromeHistory._tokens[self.username] = cached
-        return cached[0], cached[1]
+            return cached[0], cached[1]
+
+    def _user_payload_name(self) -> str:
+        return self.username
 
     async def scrobbles_after(self, last_id: int, page: int = 200) -> list[dict]:
         """The user's scrobbles with an id above `last_id`, oldest first (read newest first, page by page)."""

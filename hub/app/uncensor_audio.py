@@ -27,7 +27,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit, listen, relay, vocal
+from app import activity, audit, background_policy, listen, relay, vocal
 from app.config import get_settings
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
@@ -680,15 +680,20 @@ async def loop() -> None:
     """Gentle background loop hunting for uncensored replacements for `censored_audio` tracks."""
     global _wake_event
     _wake_event = asyncio.Event()
+    background_policy.register_wake(wake)
     await _sleep_or_wake(30)
     down_logged = False
     while True:
+        pol = await background_policy.current()
+        if not background_policy.is_active_now(pol):
+            await _sleep_or_wake(min(300.0, background_policy.seconds_until_window(pol)))
+            continue
         delay = 600
         try:
-            n = await process_batch()
+            n = await process_batch(limit=1)
             down_logged = False
             if n > 0:
-                delay = 15
+                delay = 180 if activity.listening() else 60
         except embedder.EmbedderDown as e:
             if not down_logged:
                 log.info("uncensor: embedder unavailable (%s); will retry later", e)

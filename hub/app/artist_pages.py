@@ -34,7 +34,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import activity, relay
+from app import activity, background_policy, relay
 from app.catalog.artist_page import assemble_artist
 from app.catalog.asking import SourceTimer
 from app.catalog.models import CatalogNotFound, numeric_id
@@ -50,10 +50,10 @@ log = logging.getLogger(__name__)
 KEY = "artistpage:{}"
 KEEP_S = 60 * 86400  # kept this long at most (`catalog_cache` purges it after)
 FRESH_S = 6 * 3600  # an opening of a page older than this puts it together again, behind it
-REFRESH_S = 3 * 86400  # the warming of the library brings a page up to date this often
+REFRESH_S = 14 * 86400  # the warming of the library brings a page up to date this often
 HOT_GAP_S = 1.0  # between two artists asked for
-BACKGROUND_GAP_S = 15.0  # between two of the library's, nothing being asked
-LISTENING_GAP_S = 30.0  # ... while somebody listens
+BACKGROUND_GAP_S = 60.0  # between two of the library's, nothing being asked
+LISTENING_GAP_S = 120.0  # ... while somebody listens
 BACKOFF_MAX_S = 30 * 60
 CANDIDATES_EVERY_S = 30 * 60  # the library's artists read again this often
 MAX_HOT = 200
@@ -186,6 +186,7 @@ async def loop() -> None:
     backlog: deque[int] = deque()
     read_at = 0.0
     backoff = 0.0
+    background_policy.register_wake(_asked.set)
     try:
         await asyncio.sleep(30)  # the Hub has just started: what it does first comes first
         while True:
@@ -197,6 +198,10 @@ async def loop() -> None:
                         await asyncio.sleep(HOT_GAP_S)
                 except (CatalogNotFound, *EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as e:
                     log.info("artist page %s not put together: %r", ref, e)
+                continue
+            pol = await background_policy.current()
+            if not background_policy.is_active_now(pol):
+                await _idle(min(300.0, background_policy.seconds_until_window(pol)))
                 continue
             if (not backlog or time.monotonic() - read_at > CANDIDATES_EVERY_S) and time.monotonic() - read_at > 60:
                 try:

@@ -82,13 +82,32 @@ $pendingPath = Join-Path $Root '.git\homemusic-update-pending'
 # последний коммит, с которым сервер поднялся и ответил: что пересобирать, считается от него
 $deployedPath = Join-Path $Root '.git\homemusic-deployed'
 $lock = $null
+function Invoke-Docker([string[]]$DockerArgs) {
+    if ($script:UseWslDocker) {
+        $escaped = ($DockerArgs | ForEach-Object { "'" + ($_ -replace "'", "'\''") + "'" }) -join ' '
+        $envPrefix = if ($env:HM_COMMIT) { "HM_COMMIT='$($env:HM_COMMIT)' " } else { '' }
+        & wsl -d Ubuntu -- bash -lc "cd '$($script:WslRoot)' && ${envPrefix}docker $escaped"
+    } else {
+        & docker @DockerArgs
+    }
+}
+
+$script:UseWslDocker = $false
+$script:WslRoot = $null
+
 try {
     # второй запуск, пока идёт первый (сборка долгая), сразу выходит
     try { $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None') }
     catch { Write-Host 'Обновление уже идёт.'; exit 0 }
 
-    & docker info *> $null
-    if ($LASTEXITCODE -ne 0) { Write-Log 'Docker не отвечает (Docker Desktop не запущен?) — пропуск.'; exit 1 }
+    & wsl -d Ubuntu -- docker info *> $null
+    if ($LASTEXITCODE -eq 0) {
+        $script:UseWslDocker = $true
+        $script:WslRoot = (& wsl -d Ubuntu -- wslpath -a $Root).Trim()
+    } else {
+        & docker info *> $null
+        if ($LASTEXITCODE -ne 0) { Write-Log 'Docker не отвечает (ни WSL2 Docker Engine, ни Docker Desktop) — пропуск.'; exit 1 }
+    }
 
     Invoke-Native 'git fetch' { git fetch --quiet origin $Branch } | Out-Null
     $here = (git rev-parse --abbrev-ref HEAD).Trim()
@@ -117,7 +136,7 @@ try {
 
     # загрузки идут: Хаб перезапустится посреди них — подождать, но не дольше часа
     $active = 0
-    $count = & docker exec homemusic_hub python -c "from app.db import get_database_url;from sqlalchemy import create_engine;c=create_engine(get_database_url()).connect();print(c.exec_driver_sql('SELECT count(*) FROM download_items WHERE status IN '+repr(('queued','searching','downloading','tagging','importing'))).scalar_one())" 2>$null
+    $count = Invoke-Docker @('exec', 'homemusic_hub', 'python', '-c', "from app.db import get_database_url;from sqlalchemy import create_engine;c=create_engine(get_database_url()).connect();print(c.exec_driver_sql('SELECT count(*) FROM download_items WHERE status IN '+repr(('queued','searching','downloading','tagging','importing'))).scalar_one())") 2>$null
     if ($LASTEXITCODE -eq 0) { [int]::TryParse("$count".Trim(), [ref]$active) | Out-Null }
     if ($active -gt 0 -and -not $Force) {
         if (-not (Test-Path $pendingPath)) { Set-Content $pendingPath (Get-Date).ToString('o') }
@@ -149,12 +168,12 @@ try {
         Write-Log ('Сборка: ' + ($build -join ', '))
         # the commit built goes into the image: «Меню» → «О сервере» says it
         $env:HM_COMMIT = (git rev-parse --short HEAD).Trim()
-        Invoke-Native 'docker compose build' { docker compose build @build } | Out-Null
+        Invoke-Native 'docker compose build' { Invoke-Docker (@('compose', 'build') + $build) } | Out-Null
     }
     # up -d применяет и новые образы, и правки docker-compose.yml/.env; чужие контейнеры не трогает
-    Invoke-Native 'docker compose up' { docker compose up -d } | Out-Null
+    Invoke-Native 'docker compose up' { Invoke-Docker @('compose', 'up', '-d') } | Out-Null
     # -Force перезапускает Хаб и в том случае, когда образ вышел тем же (up -d такой контейнер не трогает)
-    if ($Force) { Invoke-Native 'docker compose up --force-recreate' { docker compose up -d --force-recreate hub hub-worker } | Out-Null }
+    if ($Force) { Invoke-Native 'docker compose up --force-recreate' { Invoke-Docker @('compose', 'up', '-d', '--force-recreate', 'hub', 'hub-worker') } | Out-Null }
 
     $ok = $false
     for ($i = 0; $i -lt 36; $i++) {
@@ -165,7 +184,7 @@ try {
         throw "Хаб не ответил за 3 минуты: docker logs --tail 100 homemusic_hub. Вернуть прежнюю версию: git reset --hard $head; docker compose up -d --build"
     }
     Set-Content $deployedPath (git rev-parse HEAD).Trim() -ErrorAction Stop
-    & docker image prune -f *> $null  # прежние образы, оставшиеся без имени после сборки
+    Invoke-Docker @('image', 'prune', '-f') *> $null  # прежние образы, оставшиеся без имени после сборки
     if (Test-Path $pendingPath) { Remove-Item $pendingPath }
     Write-Log ('Готово: работает {0}.' -f (git rev-parse --short HEAD).Trim())
     exit 0

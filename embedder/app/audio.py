@@ -72,8 +72,8 @@ async def decode(path: Path, *, sr: int, clip_s: float) -> np.ndarray:
     total = await duration(path)
     start = max(0.0, (total - clip_s) / 2) if total else 0.0
     code, out, err = await _run(
-        "ffmpeg", "-nostdin", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{clip_s:.3f}", "-i", str(path),
-        "-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-",
+        "ffmpeg", "-threads", "1", "-nostdin", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{clip_s:.3f}",
+        "-i", str(path), "-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-",
     )
     if code != 0:
         raise AudioError(f"decode failed: {err.decode(errors='replace').strip()[-300:]}")

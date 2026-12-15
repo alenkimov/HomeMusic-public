@@ -24,8 +24,8 @@ class Settings:
     # cuda | cpu | auto: the GPU when it has min_free_gpu_mb free at load time, else the model waits for the card
     # (an error in /healthz, the worker retries every retry_s); CPU only when set — ~6 GB of RAM, 50× slower
     device: str = field(default_factory=lambda: _env("EMBEDDER_DEVICE", "auto"))
-    # threads for the model on CPU: half of the PC's 12, the rest stays for the Hub and the owner's jobs
-    cpu_threads: int = field(default_factory=lambda: int(_env("EMBEDDER_CPU_THREADS", "6")))
+    # threads for the model on CPU / faster-whisper / numpy BLAS: capped so background stays cool on desktop CPUs
+    cpu_threads: int = field(default_factory=lambda: int(_env("EMBEDDER_CPU_THREADS", "4")))
     # the model takes ~4 GB of the card by nvidia-smi with clip_batch 4 (3.4 GB reserved by torch)
     min_free_gpu_mb: int = field(default_factory=lambda: int(_env("EMBEDDER_MIN_FREE_GPU_MB", "5000")))
     # yield the GPU to games / 3D apps when other processes use more VRAM or GPU utilization than this
@@ -39,7 +39,7 @@ class Settings:
     clip_batch: int = field(default_factory=lambda: int(_env("EMBEDDER_CLIP_BATCH", "4")))
     # fragment of a song that is embedded: this many seconds from its middle (a preview is taken whole)
     clip_s: float = field(default_factory=lambda: float(_env("EMBEDDER_CLIP_S", "30")))
-    downloads: int = field(default_factory=lambda: int(_env("EMBEDDER_DOWNLOADS", "8")))
+    downloads: int = field(default_factory=lambda: int(_env("EMBEDDER_DOWNLOADS", "4")))
     max_download_mb: int = field(default_factory=lambda: int(_env("EMBEDDER_MAX_DOWNLOAD_MB", "60")))
     download_timeout_s: float = field(default_factory=lambda: float(_env("EMBEDDER_DOWNLOAD_TIMEOUT_S", "60")))
     # a transient failure (network, 5xx, GPU out of memory) is retried this many times, after retry_s × attempt

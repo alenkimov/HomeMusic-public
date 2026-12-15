@@ -8,6 +8,7 @@ Auto groups («Язык», «Жанр», «Контекст», «Настрое�
 
 from __future__ import annotations
 
+import asyncio
 import json
 import unicodedata
 from typing import Any
@@ -246,7 +247,9 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
 
     want: dict[int, set[int]] = {}
     unknowns: dict[str, tuple[str, int]] = {}
-    for track_id, genres, kind, pinned, text, source in rows:
+    for idx, (track_id, genres, kind, pinned, text, source) in enumerate(rows):
+        if idx and idx % 50 == 0:
+            await asyncio.sleep(0)
         want_ids: set[int] = set()
         raw_values = [
             name

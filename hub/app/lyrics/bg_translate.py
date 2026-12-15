@@ -23,7 +23,7 @@ from sqlalchemy import and_, exists, func, not_, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import relay
+from app import activity, background_policy, relay
 from app.ai import llm as ai_llm
 from app.config import get_settings
 from app.db import session_scope
@@ -542,6 +542,7 @@ async def loop() -> None:
     """Background loop slowly translating and upgrading library lyrics whenever the GPU is free."""
     global _wake_event
     _wake_event = asyncio.Event()
+    background_policy.register_wake(wake)
     await _sleep_or_wake(30)
     while True:
         delay = 60
@@ -558,6 +559,14 @@ async def loop() -> None:
             if not enabled:
                 await set_live("paused_user")
                 await _sleep_or_wake(60)
+                continue
+
+            pol = await background_policy.current()
+            if not background_policy.is_active_now(pol):
+                if ai_llm.is_local(base_url):
+                    await _unload_if_ours(base_url, model, reason="outside background schedule window")
+                await set_live("idle", note=background_policy.pause_note(pol))
+                await _sleep_or_wake(min(300.0, background_policy.seconds_until_window(pol)))
                 continue
 
             pause_state, note = await check_gpu_ready(base_url, model)
@@ -581,7 +590,10 @@ async def loop() -> None:
                     global _bg_loaded
                     _bg_loaded = True
                 ok = await translate_one(track_id, target, is_upgrade=is_upgrade)
-                delay = 1 if ok else 5
+                if ok:
+                    delay = 20 if activity.listening() else 8
+                else:
+                    delay = 15
             except translate.TranslateError as e:
                 log.info("bg_translate: track %s failed (%s), cooling down", track_id, e)
                 _failed_until[(track_id, target)] = utcnow() + timedelta(hours=6)

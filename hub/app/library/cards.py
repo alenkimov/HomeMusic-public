@@ -15,9 +15,11 @@ background too (`keep_fresh`)."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
+import time
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from urllib.parse import quote
@@ -27,7 +29,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists
+from app import playlists, relay
 from app.catalog.models import CATALOGS
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
@@ -365,6 +367,35 @@ def unchanged(if_none_match: str | None, tag: str) -> bool:
 # Navidrome's songs as the cards were last compared with them (`songs.loaded_at`): read anew — after a scan the Hub
 # made, or once they are ten minutes old — they are compared again
 _compared_at = -1.0
+_wake_event: asyncio.Event | None = None
+IDLE_POLL_S = 30.0
+MISSING_CHECK_EVERY_S = 600.0
+
+
+def wake() -> None:
+    """Wake `keep_fresh` immediately (e.g. after `nd_scan` or card invalidation)."""
+    if _wake_event is not None:
+        _wake_event.set()
+
+
+def request_wake() -> None:
+    wake()
+    relay.send("cards_wake")
+
+
+@relay.on("cards_wake")
+def _on_cards_wake(_msg: dict[str, object]) -> None:
+    wake()
+
+
+def _compute_stale_ids(rows: list[tuple[int, str | None, str | None]], index: dict[str, dict]) -> list[int]:
+    """Compute stale track_ids in a worker thread so 20k+ MD5/JSON hashes never stall the asyncio event loop."""
+    drawn: dict[int, str | None] = {}
+    now: dict[int, set[str | None]] = {}
+    for track_id, digest, song in rows:
+        drawn[track_id] = digest
+        now.setdefault(track_id, set()).add(_digest(index.get(song)) if song else None)
+    return [i for i, digest in drawn.items() if digest not in now[i]]
 
 
 async def _compare_songs() -> int:
@@ -377,26 +408,38 @@ async def _compare_songs() -> int:
         return 0
     _compared_at = library_songs.loaded_at()
     async with session_scope() as s:
-        rows = (await s.execute(select(TrackCard.track_id, TrackCard.nd_digest, TrackFile.nd_song_id)
-                                .outerjoin(TrackFile, TrackFile.track_id == TrackCard.track_id))).all()
-        drawn: dict[int, str | None] = {}
-        now: dict[int, set[str | None]] = {}
-        for track_id, digest, song in rows:
-            drawn[track_id] = digest
-            now.setdefault(track_id, set()).add(_digest(index.get(song)) if song else None)
-        stale = [i for i, digest in drawn.items() if digest not in now[i]]
+        rows = [
+            (int(tid), digest, song)
+            for tid, digest, song in (
+                await s.execute(
+                    select(TrackCard.track_id, TrackCard.nd_digest, TrackFile.nd_song_id)
+                    .outerjoin(TrackFile, TrackFile.track_id == TrackCard.track_id)
+                )
+            ).all()
+        ]
+        stale = await asyncio.to_thread(_compute_stale_ids, rows, index)
         for k in range(0, len(stale), 5000):
             await s.execute(update(TrackCard).where(TrackCard.track_id.in_(stale[k:k + 5000]))
                             .values(dirty=True, gen=TrackCard.gen + 1))
     return len(stale)
 
 
-async def refresh_some(limit: int = BATCH) -> int:
-    """Draw some of the cards that are stale, run out or missing; returns how many."""
+async def refresh_some(limit: int = BATCH, *, check_missing: bool = True) -> int:
+    """Draw some of the cards that are stale, run out or missing; returns how many.
+
+    Uses two separate index-backed predicates (`ix_track_cards_dirty`, `ix_track_cards_valid_until`) instead of an
+    `OR` predicate so PostgreSQL never falls back to a full 128 MB Seq Scan on `track_cards`.
+    """
     async with session_scope() as s:
-        due = list((await s.execute(select(TrackCard.track_id).where(
-            or_(TrackCard.dirty.is_(True), TrackCard.valid_until < utcnow())).limit(limit))).scalars())
+        due = list((await s.execute(
+            select(TrackCard.track_id).where(TrackCard.dirty).limit(limit)
+        )).scalars())
         if len(due) < limit:
+            expired_q = select(TrackCard.track_id).where(TrackCard.valid_until < utcnow())
+            if due:
+                expired_q = expired_q.where(TrackCard.track_id.not_in(due))
+            due += list((await s.execute(expired_q.limit(limit - len(due)))).scalars())
+        if check_missing and len(due) < limit:
             due += list((await s.execute(select(Track.id).where(
                 ~select(TrackCard.track_id).where(TrackCard.track_id == Track.id).exists())
                 .limit(limit - len(due)))).scalars())
@@ -407,17 +450,29 @@ async def refresh_some(limit: int = BATCH) -> int:
 
 async def keep_fresh() -> None:
     """The Hub's loop: stale and missing cards drawn as they come, Navidrome's songs compared after its scans."""
+    global _wake_event
+    _wake_event = asyncio.Event()
+    last_missing_check = 0.0
 
     while True:
         try:
             if n := await _compare_songs():
                 log.info("cards: %d to be drawn from songs Navidrome has changed", n)
-            busy = await refresh_some()
+            now_mono = time.monotonic()
+            check_missing = (now_mono - last_missing_check) >= MISSING_CHECK_EVERY_S
+            busy = await refresh_some(check_missing=check_missing)
+            if check_missing:
+                last_missing_check = now_mono
         except (*EXTERNAL_ERRORS, SQLAlchemyError) as e:  # Navidrome or the database away: tried again in a while
             log.warning("cards: could not be kept fresh: %r", e)
             await asyncio.sleep(30)
             continue
-        await asyncio.sleep(0.2 if busy else 2)
+        if busy:
+            await asyncio.sleep(0.2)
+            continue
+        _wake_event.clear()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(_wake_event.wait(), timeout=IDLE_POLL_S)
 
 
 async def tracks_out(s: AsyncSession, user: User, rows: list[Track], *, import_state: bool = False) -> list[NdSongOut]:

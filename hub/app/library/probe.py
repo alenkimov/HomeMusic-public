@@ -56,13 +56,26 @@ def ffmpeg_bin() -> str:
     return os.environ.get("FFMPEG_BIN") or "ffmpeg"
 
 
+_BG_PROC_LIMIT = 2
+_bg_proc_gate: asyncio.Semaphore | None = None
+
+
+def _bg_gate() -> asyncio.Semaphore:
+    global _bg_proc_gate
+    if _bg_proc_gate is None:
+        _bg_proc_gate = asyncio.Semaphore(_BG_PROC_LIMIT)
+    return _bg_proc_gate
+
+
 def yielding(*args: str) -> list[str]:
     """The command as background work runs it (a transfer's downloads, `app.net.in_background`): below everything
-    else in the CPU and the disk (`nice`, `ionice`), so that the Hub and what the listener does stay quick while
-    files are analysed four at a time. Work the user waits for runs as it is."""
+    else in the CPU and the disk (`nice`, `ionice`), with single-threaded ffmpeg decode/filters so background work
+    never causes an all-core CPU spike. Work the user waits for runs as it is."""
     if not in_background():
         return list(args)
     out = list(args)
+    if out and os.path.basename(out[0]).startswith("ffmpeg") and "-threads" not in out:
+        out = [out[0], "-threads", "1", "-filter_threads", "1", *out[1:]]
     if ionice := shutil.which("ionice"):
         out = [ionice, "-c2", "-n7", *out]
     if nice := shutil.which("nice"):
@@ -71,6 +84,13 @@ def yielding(*args: str) -> list[str]:
 
 
 async def _run(*args: str, timeout: float) -> tuple[int, bytes, bytes]:
+    if in_background():
+        async with _bg_gate():
+            return await _exec(*args, limit_s=timeout)
+    return await _exec(*args, limit_s=timeout)
+
+
+async def _exec(*args: str, limit_s: float) -> tuple[int, bytes, bytes]:
     try:
         proc = await asyncio.create_subprocess_exec(
             *yielding(*args),
@@ -81,7 +101,7 @@ async def _run(*args: str, timeout: float) -> tuple[int, bytes, bytes]:
     except FileNotFoundError as e:
         raise ProbeError(f"{args[0]} not found") from e
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout)
+        out, err = await asyncio.wait_for(proc.communicate(), limit_s)
     except (TimeoutError, asyncio.CancelledError):
         proc.kill()
         await proc.wait()

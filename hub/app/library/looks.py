@@ -160,9 +160,16 @@ async def kept_photos(s: AsyncSession, artist_ids: Iterable[int | None]) -> dict
     people = list(await s.scalars(select(Artist).where(Artist.id.in_(ids))))
     chosen = {look.artist_id: look for look in await s.scalars(select(ArtistLook).where(ArtistLook.artist_id.in_(ids)))}
     cards: dict[int, dict[str, CatalogArtist]] = {i: {} for i in ids}
-    for r in await s.scalars(select(ArtistRef).where(ArtistRef.artist_id.in_(ids)).order_by(ArtistRef.tied_at, ArtistRef.ref)):
-        if (c := kept_card((r.page_json or {}).get("artist"))) is not None:
-            cards[r.artist_id][r.ref] = c
+    ref_rows = (
+        await s.execute(
+            select(ArtistRef.artist_id, ArtistRef.ref, ArtistRef.page_json["artist"])
+            .where(ArtistRef.artist_id.in_(ids))
+            .order_by(ArtistRef.tied_at, ArtistRef.ref)
+        )
+    ).all()
+    for artist_id, ref, artist_json in ref_rows:
+        if (c := kept_card(artist_json)) is not None:
+            cards[artist_id][ref] = c
     out = {}
     for a in people:
         if found := await _photo(s, a, chosen.get(a.id), chosen_only=False, cached_profiles=cards[a.id]):

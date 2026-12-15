@@ -1,4 +1,5 @@
 import { AccentPicker } from '../components/Accent';
+import { BackgroundPolicyCard } from '../components/BackgroundPolicyCard';
 import { openTelegramSetup } from '../lib/telegram';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useSession } from '../lib/session';
@@ -120,6 +121,7 @@ export function MorePage() {
           </Group>
         ) : <>
           <AccentPicker id={me.id} />
+          {me.is_admin && <BackgroundPolicyCard />}
           <Group title="Подключения">
             <Item icon="link" to="/integrations" title="Сторонние сервисы" />
             {me.is_admin && <Item icon="lyrics" to="/lyrics-sources" title="Тексты и перевод" />}

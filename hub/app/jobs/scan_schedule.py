@@ -13,7 +13,7 @@ from app.models.base import utcnow
 from app.models.system import Job
 from app.net import in_background
 
-BACKGROUND_SCAN_DELAY_S = 30
+BACKGROUND_SCAN_DELAY_S = 300
 
 
 BACKGROUND_SCAN_PRIORITY = -5

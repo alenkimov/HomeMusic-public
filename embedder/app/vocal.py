@@ -70,7 +70,8 @@ WHISPER_BATCH_CUDA = 16
 MAX_VOCAL_SECONDS = 600.0  # cap at 10 minutes per track
 WHISPER_MODEL = "turbo"  # faster-whisper large-v3-turbo (CTranslate2)
 VOCAL_RATIO_INSTRUMENTAL = 0.04
-UTIL_CHECK_INTERVAL_S = 15.0
+UTIL_CHECK_INTERVAL_S = 25.0
+UTIL_SETTLE_S = 1.8
 
 _HALLUCINATION_RE = re.compile(
     r"(?:субтитр\w*\s+(?:с?делал|создавал|подготовил|добавил)\w*|редактор\s+субтитр\w*|dimatorzok"
@@ -92,7 +93,7 @@ class VocalResult:
 async def decode_stereo(path: Path, *, sr: int = DEMUCS_SR, max_s: float = MAX_VOCAL_SECONDS) -> np.ndarray:
     """Decode up to `max_s` seconds as `(2, samples)` float32 stereo for BS-RoFormer."""
     code, out, err = await _run(
-        "ffmpeg", "-nostdin", "-v", "error", "-t", f"{max_s:.2f}", "-i", str(path),
+        "ffmpeg", "-threads", "1", "-nostdin", "-v", "error", "-t", f"{max_s:.2f}", "-i", str(path),
         "-vn", "-ac", "2", "-ar", str(sr), "-f", "f32le", "-",
     )
     if code != 0:
@@ -203,6 +204,7 @@ class VocalEngine:
             WHISPER_MODEL,
             device=device,
             compute_type=compute_type,
+            cpu_threads=self.s.cpu_threads,
             download_root=str(self.s.models_dir / "hf"),
         )
         asr = fw.BatchedInferencePipeline(model=whisper_model)
@@ -298,8 +300,8 @@ class VocalEngine:
             if do_util_check and self._last_used > 0:
                 # Periodic short settle pause so nvidia-smi measures host/game GPU compute cleanly without our own tail.
                 since_last = now - self._last_used
-                if since_last < 1.0:
-                    await asyncio.sleep(1.0 - since_last)
+                if since_last < UTIL_SETTLE_S:
+                    await asyncio.sleep(UTIL_SETTLE_S - since_last)
             try:
                 own_mb = own_gpu_mb() + self._ct2_vram_mb if self.is_loaded else own_gpu_mb()
                 await asyncio.to_thread(
@@ -346,7 +348,10 @@ class VocalEngine:
                         self._ct2_calibrated = True
                 return ratio, vocal_16k, words, lang, forced_spans, trim
 
-            ratio, vocal_16k, words, lang, forced_spans, trim = await asyncio.to_thread(run_gpu)
+            try:
+                ratio, vocal_16k, words, lang, forced_spans, trim = await asyncio.to_thread(run_gpu)
+            finally:
+                self._last_used = time.monotonic()
             self._last_used = time.monotonic()
 
         active_lines = (

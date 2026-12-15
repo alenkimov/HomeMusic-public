@@ -6,6 +6,8 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 
+from sqlalchemy import delete, select
+
 from app.accounts import purge_email_codes
 from app.backup import service as backup
 from app.catalog.cache import cache_purge_expired
@@ -16,6 +18,8 @@ from app.jobs.queue import notify
 from app.library import acoustic, catalog_tracks, trash, upgrade
 from app.library.editor import purge_trash
 from app.library.uploads import purge_stale
+from app.models.base import utcnow
+from app.models.system import Job
 from app.providers.base import TrackQuery
 from app.services import svc
 from app.tidy import scan as tidy
@@ -37,6 +41,26 @@ async def smoke_test_providers() -> dict[str, str]:
     bad = {k: v for k, v in out.items() if not v.startswith("ok")}
     (log.warning if bad else log.info)("provider smoke test: %s", out)
     return out
+
+
+JOBS_KEEP_DAYS = 7
+JOBS_PURGE_BATCH = 10_000
+
+
+async def purge_old_jobs(days: int = JOBS_KEEP_DAYS) -> int:
+    """Remove completed jobs older than `days` in bounded batches so the `jobs` table stays compact."""
+    cutoff = utcnow() - timedelta(days=days)
+    total = 0
+    for _ in range(50):
+        async with session_scope() as s:
+            sub = select(Job.id).where(Job.status == "done", Job.updated_at < cutoff).limit(JOBS_PURGE_BATCH)
+            r = await s.execute(delete(Job).where(Job.id.in_(sub)))
+            deleted = int(getattr(r, "rowcount", 0) or 0)
+        total += deleted
+        if deleted < JOBS_PURGE_BATCH:
+            break
+        await asyncio.sleep(0.05)
+    return total
 
 
 async def run_daily() -> None:
@@ -66,7 +90,11 @@ async def run_daily() -> None:
         m = await asyncio.to_thread(purge_stale)
         c = await cache_purge_expired()
         e = await purge_email_codes()
-        log.info("housekeeping: trash dirs %s, stale uploads %s, cache rows %s, email codes %s removed", n, m, c, e)
+        j = await purge_old_jobs()
+        log.info(
+            "housekeeping: trash dirs %s, stale uploads %s, cache rows %s, email codes %s, old jobs %s removed",
+            n, m, c, e, j,
+        )
     except Exception:
         log.exception("housekeeping failed")
     await smoke_test_providers()
