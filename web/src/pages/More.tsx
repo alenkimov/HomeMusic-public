@@ -11,8 +11,9 @@ import { qk } from '../lib/queryKeys';
 import { useKeptLists } from '../lib/offline';
 import { BrandIcon } from '../components/BrandIcon';
 import { Icon, type IconName } from '../components/Icon';
-import { IconButton, PageHeader, Badge, cx } from '../components/ui';
+import { IconButton, PageHeader, Badge, Segmented, cx } from '../components/ui';
 import { setDockLyricEnabled, useDockLyricEnabled } from '../components/SeekLine';
+import { setForYouStyle, useForYouStyle, type ForYouStyle } from '../components/ForYouTiles';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
@@ -35,6 +36,7 @@ window.addEventListener('beforeinstallprompt', (e) => {
 export function MorePage() {
   const { me, logout } = useSession();
   const dockLyric = useDockLyricEnabled();
+  const forYouStyle = useForYouStyle();
   const section = useRoute().query.get('section');
   const adminOpen = me.is_admin && section === 'admin';
   const settings = section === 'settings';
@@ -123,7 +125,25 @@ export function MorePage() {
           </Group>
         ) : <>
           <AccentPicker id={me.id} />
-          <Group title="Плеер">
+          <Group title="Интерфейс">
+            <li className="flex flex-wrap items-center gap-3 px-2 py-2.5 text-[15px]">
+              <span className="grid size-6 shrink-0 place-items-center text-muted">
+                <Icon name="sparkle" size={17} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">Оформление «Для вас»</span>
+                <span className="block text-xs text-muted">Плитки со значками или графические обложки</span>
+              </span>
+              <Segmented<ForYouStyle>
+                label="Оформление раздела «Для вас»"
+                value={forYouStyle}
+                onChange={setForYouStyle}
+                options={[
+                  { value: 'cards', label: 'Плитки' },
+                  { value: 'sleeves', label: 'Обложки' },
+                ]}
+              />
+            </li>
             <li>
               <button
                 type="button"
