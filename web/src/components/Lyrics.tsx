@@ -362,7 +362,8 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
       )}
     </div>
   );
-  const far = (i: number) => (look.blur && !holding && !lineMenu && at >= 0 && i !== at ? { filter: `blur(${Math.min(3, Math.abs(i - at)) * 1.1}px)` } : undefined);
+  const blurStep = (i: number) =>
+    look.blur && !holding && !lineMenu && !shownPreview && at >= 0 && i !== at ? Math.min(3, Math.abs(i - at)) : undefined;
 
   return (
     <div className="flex h-full flex-col">
@@ -420,15 +421,15 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
                     <button
                       type="button"
                       data-line={i}
+                      data-lyric-blur={blurStep(i)}
                       {...lineMenuProps(i)}
                       onClick={() => {
                         held.current = 0;
                         setHolding(false);
                         seek(Math.max(0, (ln.t + offset) / 1000));
                       }}
-                      style={far(i)}
                       className={cx(
-                        'block min-w-0 rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,opacity,transform] duration-300 hover:bg-fg/5',
+                        'block min-w-0 rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform] duration-300 hover:bg-fg/5',
                         opp ? 'ml-auto w-[92%] origin-right text-right' : 'w-full origin-left text-left',
                         isActive ? 'scale-100 text-fg' : 'scale-[0.97] text-fg/40 hover:text-fg/70',
                       )}
@@ -447,8 +448,8 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
                       {ln.bg && ln.bg.length > 0 && !(replace && tl?.[i]) && (
                         <BackgroundVocals items={ln.bg} ms={now - offset} active={isActive} opposite={opp} />
                       )}
-                      {latin?.[i] && <span className="mt-0.5 block text-sm font-medium leading-snug tracking-wide text-fg/55">{latin[i]}</span>}
-                      {!replace && tl?.[i] && <span className="mt-0.5 block text-base font-semibold leading-snug text-fg/60">{tl[i]}</span>}
+                      {latin?.[i] && <span className="hm-lyric-sub mt-0.5 block text-sm font-medium leading-snug tracking-wide text-fg/55">{latin[i]}</span>}
+                      {!replace && tl?.[i] && <span className="hm-lyric-sub mt-0.5 block text-base font-semibold leading-snug text-fg/60">{tl[i]}</span>}
                     </button>
                     {fixes.has(i) && !shownPreview && <TidyMarkButton proposals={[fixes.get(i)!.p]} size="md" className="mr-2" />}
                     {pause && i === at && <InterludeDots left={pause.left} total={pause.total} opposite={lines[i + 1]?.opposite} />}

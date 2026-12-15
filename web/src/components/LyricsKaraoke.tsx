@@ -125,7 +125,7 @@ export function KaraokeWords({ line, ms }: { line: LyricsLine; ms: number }) {
 /** Background/harmony vocals attached to a line: smaller, softer, with independent live karaoke sweep. */
 export function BackgroundVocals({ items, ms, active, opposite }: { items: readonly LyricsBg[]; ms: number; active: boolean; opposite?: boolean }) {
   return (
-    <span className={cx('mt-1 block space-y-0.5 text-[0.65em] font-semibold leading-snug', opposite && 'text-right')}>
+    <span className={cx('hm-lyric-bg mt-1 block space-y-0.5 text-[0.65em] font-semibold leading-snug', opposite && 'text-right')}>
       {items.map((bg, idx) => {
         const bgEnd = bg.end ?? bg.t + Math.max(1500, bg.text.length * 90);
         const bgLive = active || (ms >= bg.t - 150 && ms <= bgEnd + 250);

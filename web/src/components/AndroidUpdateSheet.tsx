@@ -117,11 +117,8 @@ function AndroidUpdateSheetInner({ nativeApp }: { nativeApp: HomeMusicAndroidBri
       if (e.key === 'Escape') later();
     };
     window.addEventListener('keydown', onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prev;
     };
   }, [open, later]);
 

@@ -35,7 +35,45 @@ function firstGrapheme(raw: string): string {
   return cp === undefined ? '' : String.fromCodePoint(cp);
 }
 
-/** Optional emoji picker + custom input with live uniqueness check against other own tags. */
+/** Square emoji slot meant to sit right beside a tag's name input (Notion/Telegram style).
+ * Accepts any custom emoji from the OS/phone keyboard and clears via Backspace or the corner ×. */
+export function TagEmojiInput({ value, onChange, onClick }: {
+  value: string;
+  onChange: (next: string) => void;
+  onClick?: () => void;
+}) {
+  return (
+    <div className="relative h-11 w-11 shrink-0">
+      {!value && (
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted">
+          <Icon name="smile" size={20} />
+        </span>
+      )}
+      <input
+        className="input h-full w-full !px-0 text-center text-xl leading-none"
+        value={value}
+        onClick={onClick}
+        onChange={(e) => onChange(firstGrapheme(e.target.value))}
+        title={value ? 'Свой смайлик — можно ввести любой с клавиатуры' : 'Смайлик (необязательно) — выберите ниже или введите с клавиатуры'}
+        aria-label="Смайлик тега"
+        maxLength={16}
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange('')}
+          aria-label="Убрать смайлик"
+          title="Убрать смайлик"
+          className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-raised text-muted shadow ring-1 ring-line transition hover:text-fg"
+        >
+          <Icon name="x" size={11} stroke={2.6} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Curated emoji grid with live uniqueness check against other own tags (tap selected again to clear). */
 export function TagEmojiPicker({ value, onChange, usedBy }: {
   value: string;
   onChange: (next: string) => void;
@@ -46,28 +84,6 @@ export function TagEmojiPicker({ value, onChange, usedBy }: {
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2">
-        <input
-          className="input w-24 text-center text-lg"
-          value={value}
-          onChange={(e) => onChange(firstGrapheme(e.target.value))}
-          placeholder="🏖️"
-          aria-label="Смайлик тега"
-          maxLength={16}
-        />
-        {value ? (
-          <button
-            type="button"
-            onClick={() => onChange('')}
-            className="flex h-10 items-center gap-1.5 rounded-xl bg-fg/10 px-3 text-xs text-muted hover:bg-fg/15 hover:text-fg"
-          >
-            <Icon name="x" size={13} />
-            Убрать
-          </button>
-        ) : (
-          <span className="text-xs text-dim">Необязательно — в таблице и меню покажется вместо названия</span>
-        )}
-      </div>
       {conflict && (
         <p className="text-xs text-danger">Смайлик {value} уже используется у тега «{conflict}»</p>
       )}
@@ -165,11 +181,12 @@ export function EditTagSheet({ tag, others, onClose, onDone }: {
         }}
       >
         <Field label="Название">
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} autoFocus />
+          <div className="flex items-center gap-2">
+            <TagEmojiInput value={emoji} onChange={setEmoji} />
+            <input className="input flex-1" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} autoFocus />
+          </div>
         </Field>
-        <Field label="Смайлик">
-          <TagEmojiPicker value={emoji} onChange={setEmoji} usedBy={usedBy} />
-        </Field>
+        <TagEmojiPicker value={emoji} onChange={setEmoji} usedBy={usedBy} />
       </form>
       {others.length > 0 && (
         <div className="mt-4 border-t border-line pt-4">

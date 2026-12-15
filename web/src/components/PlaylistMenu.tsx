@@ -131,11 +131,8 @@ export function CoverView({ src, title, playlistId, own, onClose, onChange }: { 
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', key);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', key);
-      document.body.style.overflow = prev;
     };
   }, [onClose]);
   const run = async (fn: () => Promise<unknown>, done: string) => {

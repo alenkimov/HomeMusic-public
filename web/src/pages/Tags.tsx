@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
 import { GenreSourceFilter } from '../components/GenreSources';
-import { EditTagSheet, TagEmojiPicker, usedEmojiMap } from '../components/TagEditor';
+import { EditTagSheet, TagEmojiInput, TagEmojiPicker, usedEmojiMap } from '../components/TagEditor';
 import { Button, ErrorState, IconButton, Loading, PageHeader } from '../components/ui';
 import { tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
@@ -111,15 +111,7 @@ export function TagsPage() {
                       void create();
                     }}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setPickEmoji((v) => !v)}
-                      title={emoji ? `Смайлик: ${emoji} (нажмите, чтобы изменить)` : 'Добавить смайлик'}
-                      aria-label="Выбрать смайлик для нового тега"
-                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fg/10 text-lg transition hover:bg-fg/15"
-                    >
-                      {emoji || <Icon name="smile" size={18} className="text-muted" />}
-                    </button>
+                    <TagEmojiInput value={emoji} onChange={setEmoji} onClick={() => setPickEmoji((v) => !v)} />
                     <input className="input flex-1" value={name} onChange={(e) => setName(e.target.value)} placeholder="Новый тег: chill, для дороги…" aria-label="Название нового тега" maxLength={64} />
                     <Button type="submit" icon="plus" disabled={!name.trim() || !!emojiConflict} busy={busy}>
                       Создать

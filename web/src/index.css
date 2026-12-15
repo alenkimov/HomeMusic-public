@@ -62,6 +62,12 @@ html[data-mobile-search='1'] {
   :where([class*='overflow-x-auto']) {
     overscroll-behavior-x: contain;
   }
+  :where([class*='overflow-auto'], [class*='overflow-y-auto'], [class*='overflow-scroll'], [class*='overflow-y-scroll']) {
+    overscroll-behavior-y: contain;
+  }
+  :where([aria-modal='true'], [role='menu'], [data-scroll-lock]) {
+    overscroll-behavior: contain;
+  }
   button,
   [role='button'],
   a,
@@ -112,6 +118,9 @@ html[data-mobile-search='1'] {
   }
   html::-webkit-scrollbar {
     display: none;
+  }
+  :where([class*='overflow-auto'], [class*='overflow-y-auto'], [class*='overflow-scroll'], [class*='overflow-y-scroll']):not(.no-scrollbar) {
+    scrollbar-gutter: stable;
   }
   :where([class*='overflow-auto'], [class*='overflow-y-auto'], [class*='overflow-x-auto'], [class*='overflow-scroll'], [class*='overflow-y-scroll']) {
     transition: --hm-pill 300ms ease 500ms;
@@ -201,6 +210,7 @@ html[data-mobile-search='1'] {
   }
   .no-scrollbar {
     scrollbar-width: none;
+    scrollbar-gutter: auto;
   }
   .no-scrollbar::-webkit-scrollbar {
     display: none;
@@ -385,6 +395,54 @@ html[data-mobile-search='1'] {
   }
 }
 
+/* Blurred neighboring lyric lines (`components/Lyrics.tsx`): rendered with `text-shadow` instead of CSS `filter: blur()`.
+ * On iOS WebKit, `filter: blur()` allocates an offscreen GPU filter texture per line and bleeds 1px magenta/purple
+ * edge artifacts when combined with `mask-image` and `transform: scale()` inside a scrolling container. A `text-shadow`
+ * blur radius of `2r` matches Gaussian `filter: blur(r)` (sigma = r) with zero offscreen filter layers. */
+[data-lyric-blur] {
+  color: transparent;
+  text-shadow: 0 0 var(--hm-lyric-blur) color-mix(in srgb, var(--color-fg) 42%, transparent);
+}
+[data-lyric-blur='1'] {
+  --hm-lyric-blur: 2.2px;
+  --hm-lyric-sub-blur: 1.9px;
+}
+[data-lyric-blur='2'] {
+  --hm-lyric-blur: 4.4px;
+  --hm-lyric-sub-blur: 3.7px;
+}
+[data-lyric-blur='3'] {
+  --hm-lyric-blur: 6.6px;
+  --hm-lyric-sub-blur: 5.6px;
+}
+[data-lyric-blur] * {
+  color: transparent;
+  text-decoration-color: transparent;
+}
+[data-lyric-blur] .hm-lyric-sub {
+  text-shadow: 0 0 var(--hm-lyric-sub-blur) color-mix(in srgb, var(--color-fg) 52%, transparent);
+}
+[data-lyric-blur] .hm-lyric-bg {
+  text-shadow: 0 0 var(--hm-lyric-sub-blur) color-mix(in srgb, var(--color-fg) 34%, transparent);
+}
+[data-lyric-blur] .bg-clip-text {
+  text-shadow: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-lyric-blur]:hover {
+    color: revert-layer;
+    text-shadow: none;
+  }
+  [data-lyric-blur]:hover * {
+    color: revert-layer;
+    text-decoration-color: revert-layer;
+  }
+  [data-lyric-blur]:hover .hm-lyric-sub,
+  [data-lyric-blur]:hover .hm-lyric-bg {
+    text-shadow: none;
+  }
+}
+
 /* What only a screen reader says is laid at the top left of what holds it, not where it would stand in the line: there,
  * in a row that scrolls sideways (the sources under an artist's name), it was out of the row's clip — its holder is
  * further up — and made the whole page wider than the screen. */
@@ -461,7 +519,6 @@ html[data-mobile-search='1'] {
     .hm-sidebar nav a { justify-content:center; padding: 0; min-height: 48px; }
     .hm-sidebar nav span, .hm-sidebar > :not(nav) { display:none; }
     .hm-sidebar { overflow-y:auto; }
-    .hm-page { padding-right: 4px; }
   }
   @media (width < 900px) {
     :root { --tabbar-h: 116px; }
