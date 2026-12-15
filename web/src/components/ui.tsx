@@ -7,7 +7,6 @@ import { goBack } from '../lib/router';
 import { downloadStatusLabel, percent } from '../lib/format';
 import { useBackDismiss } from '../lib/backDismiss';
 import { useSheetSwipeDismiss } from '../lib/topPull';
-import type { OwnedStatus } from '../api/types';
 import { Icon, type IconName } from './Icon';
 import { ServiceText } from './ServiceBadge';
 
@@ -259,18 +258,6 @@ export function Badge({ children, tone = 'accent', solid = false, size = 'sm', i
       {children}
     </span>
   );
-}
-
-export function OwnedBadge({ status, count, total }: { status: OwnedStatus; count?: number; total?: number | null }) {
-  if (status === 'full')
-    return (
-      <Badge icon="check">в библиотеке</Badge>
-    );
-  if (status === 'partial')
-    return (
-      <Badge tone="warn">частично{count != null && total ? ` ${count}/${total}` : ''}</Badge>
-    );
-  return null; // «нет» under every release was noise; only owned / partly owned are marked
 }
 
 const CHIP: Record<string, string> = {

@@ -44,7 +44,7 @@ import { playCatalogAlbum } from '../lib/quickPlay';
 import { ArtistCard } from './Artist';
 import { Chip } from './Chip';
 import { useTrackTable } from './TrackTable';
-import { Checkbox, Cover, IconButton, OwnedBadge, PlayingBars, Spinner, cx, playButtonClass } from './ui';
+import { Checkbox, Cover, IconButton, PlayingBars, Spinner, cx, playButtonClass } from './ui';
 
 export { listenTrack, playAll } from '../lib/playList';
 
@@ -639,12 +639,7 @@ export function ReleaseCard({ album, showArtist = false, onDownload, busy, showS
           </button>
         </>
       }
-      extra={
-        <>
-          {showSources && <AlbumSourceMarks album={album} className="mt-1" />}
-          <div className="mt-1.5"><OwnedBadge status={album.owned_status} count={album.owned_count} total={album.nb_tracks} /></div>
-        </>
-      }
+      extra={showSources ? <AlbumSourceMarks album={album} className="mt-1" /> : undefined}
     />
   );
 }

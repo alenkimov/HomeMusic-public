@@ -16,7 +16,7 @@ import { TrackTable } from '../components/TrackTable';
 import { ListBar } from '../components/ListBar';
 import { useMenuDestination } from '../components/MenuDestination';
 import { BrandIcon } from '../components/BrandIcon';
-import { Cover, ErrorState, HeroSkeleton, IconButton, OwnedBadge, PageHeader } from '../components/ui';
+import { Cover, ErrorState, HeroSkeleton, IconButton, PageHeader } from '../components/ui';
 import { startDownload } from '../lib/actions';
 import { openAlbumArtwork } from '../lib/coverPicker';
 import { useHubEvent } from '../lib/events';
@@ -172,12 +172,6 @@ export function AlbumPage({ refId }: { refId: string }) {
         tracks={playableTracks}
         listId={listId}
       /></div>
-
-      {!allHere && owned.length > 0 && (
-        <div className="px-4 pb-3 lg:px-6">
-          <OwnedBadge status={album.owned_status} count={album.owned_count} total={tracks.length || album.nb_tracks} />
-        </div>
-      )}
 
       <section aria-label="Треки" className="pt-2">
         <TrackTable tracks={mainTracks} numbered kind="album">
