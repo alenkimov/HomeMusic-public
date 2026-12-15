@@ -14,7 +14,7 @@ from app.catalog.models import CatalogAlbum, CatalogTrack, RecordType, Source
 from app.jobs.source_search import _annotate_known_censored
 from app.library.recording_checks import code_peers, recording_codes
 from app.models.catalog import CatalogCleanIsrc, CatalogRelease, CatalogReleaseRef
-from app.models.library import Track, TrackIsrc
+from app.models.library import Album, Track, TrackCatalogRef, TrackIsrc
 from app.providers.base import Candidate
 
 
@@ -203,5 +203,92 @@ async def test_fold_clean_editions_records_censored_isrcs_and_hides_duplicate(hu
         annotated = await _annotate_known_censored(cands)
         assert annotated[0].explicit is False
         assert annotated[1].explicit is None
+    finally:
+        await db.dispose()
+
+
+@pytest.mark.asyncio
+async def test_soundtrack_and_ost_subtitles_merge_via_date_bucket_without_regex(hub_env, monkeypatch):
+    """Releases on the same exact date with different soundtrack/language subtitles enter the same date bucket in
+    `release_consolidation` and merge by cover + durations without needing language-specific title regexes."""
+    am = _make_album(
+        "am", "1745065079", "Музыка Сфер (Музыка к фильму «Майор Гром: Игра»)",
+        [("Музыка Сфер (Музыка к фильму «Майор Гром: Игра»)", 141, None, "RUAGW2400313")],
+        release_date=date(2024, 5, 17), record_type="single",
+    )
+    sp = _make_album(
+        "sp", "6jEL6LFm", "Музыка Сфер (Музыка к фильму «Майор Гром: Игра»)",
+        [("Музыка Сфер - Музыка к фильму «Майор Гром: Игра»", 141, None, None)],
+        release_date=date(2024, 5, 17), record_type="single",
+    )
+    ym = _make_album(
+        "ym", "31213324", "Музыка Сфер (OST «Майор Гром: Игра»)",
+        [("Музыка Сфер (OST «Майор Гром: Игра»)", 141, None, None)],
+        release_date=date(2024, 5, 17), record_type="single",
+    )
+    netflix = _make_album(
+        "am", "999999", "Enemy (From the Series Arcane League of Legends)",
+        [("Enemy (From the Series Arcane League of Legends)", 173, None, None)],
+        release_date=date(2021, 10, 28), record_type="single",
+    )
+    plain = _make_album(
+        "ym", "888888", "Enemy",
+        [("Enemy", 173, None, None)],
+        release_date=date(2021, 10, 28), record_type="single",
+    )
+    assert (await rm.same_release(am, ym, _same_cover)).one
+    assert (await rm.same_release(sp, ym, _same_cover)).one
+    assert (await rm.same_release(netflix, plain, _same_cover)).one
+
+    monkeypatch.setattr(rm, "kept_cover", _same_cover)
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            pairs = await release_consolidation.consolidation_pairs(s, {1: [am], 2: [ym]})
+            assert [(a.ref, b.ref) for a, b in pairs] == [(am.ref, ym.ref)]
+            pairs2 = await release_consolidation.consolidation_pairs(s, {3: [netflix], 4: [plain]})
+            assert [(a.ref, b.ref) for a, b in pairs2] == [(netflix.ref, plain.ref)]
+    finally:
+        await db.dispose()
+
+
+@pytest.mark.asyncio
+async def test_combined_edition_reconciles_library_tracks_by_db_identity(hub_env):
+    """Library tracks are reconciled against catalog tracklists via confirmed DB refs/ISRCs (independent of local
+    `track_no`), while genuinely extra local tracks not in the catalog are still appended."""
+    cat = _make_album(
+        "dz", "1145644851", "Любовь и Ракеты, Ч.1",
+        [
+            ("Надежда", 174, True, "RUAGW2646285"),
+            ("КОД ГИАС", 124, True, "RUAGW2643215"),
+            ("Мурманск", 126, True, "RUAGW2646292"),
+        ],
+        explicit=True, release_date=date(2026, 11, 12),
+    )
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            alb = Album(uid="test-album-1", title="Любовь и Ракеты, Ч.1", album_artist="GONE.Fludd", year=2026, release_type="album")
+            s.add(alb)
+            await s.flush()
+            t1 = Track(album_id=alb.id, track_no=1, title="Надежда", artist="GONE.Fludd", duration_s=175,
+                       fingerprint="gonefludd|nadezhda")
+            t3 = Track(album_id=alb.id, track_no=3, title="Мурманск", artist="GONE.Fludd", duration_s=127,
+                       fingerprint="gonefludd|murmansk")
+            # Out of order (track_no=None) and matched by confirmed TrackCatalogRef even without ISRC
+            t2 = Track(album_id=alb.id, track_no=None, title="КОД ГИАС", artist="GONE.Fludd", duration_s=124,
+                       fingerprint="gonefludd|kodgias")
+            # Genuinely extra local track not in catalog
+            extra = Track(album_id=alb.id, track_no=None, title="Секретный Бонус", artist="GONE.Fludd", duration_s=99,
+                          fingerprint="gonefludd|sekretnyybonus")
+            s.add_all([t1, t3, t2, extra])
+            await s.flush()
+            s.add(TrackCatalogRef(ref="dz:1145644851-2", track_id=t2.id))
+            rel = CatalogRelease(album_id=alb.id, album_json=cat.model_dump(mode="json"))
+            s.add(rel)
+            await s.flush()
+            combined = await registry.combined_edition(s, [rel])
+            assert combined.tracks is not None
+            assert [t.title for t in combined.tracks] == ["Надежда", "КОД ГИАС", "Мурманск", "Секретный Бонус"]
     finally:
         await db.dispose()

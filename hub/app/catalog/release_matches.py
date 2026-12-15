@@ -23,13 +23,12 @@ from app.catalog.merged_records import combined_track, readable
 from app.catalog.models import CatalogAlbum, CatalogNotFound, CatalogTrack, SearchResults
 from app.covers import allowed, fetch_cover, kept_path
 from app.errors import EXTERNAL_ERRORS
-from app.identity import names
 from app.identity.recordings import ROUNDING_S
 from app.identity.tracklists import TOLERANCE
 from app.library import album_names, artists, track_names
 from app.library.tracks import bind_refs, tracks_by_refs
 from app.matching import versions
-from app.matching.normalize import explicit_marker, normalize_title
+from app.matching.normalize import explicit_marker, normalize_title, same_version
 from app.models.catalog import CatalogReleaseMatch, CatalogReleaseRef
 from app.models.library import Album
 
@@ -97,6 +96,12 @@ def _dates_told(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None)
     return _catalog_dates(a, b) or _same_content(a, b, people)
 
 
+def _release_version(title: str) -> str | None:
+    """Real recording version of a release title (`remix`, `live`, `acoustic`, `radio edit`, named version),
+    ignoring benign catalog notes like `(OST «...»)` or `(From the Film ...)`."""
+    return versions.track_version(versions.release_title(title))[1]
+
+
 def _veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None) -> Verdict | None:
     """What rules out that the two are one release, the first of it: what they say of themselves, then their
     tracklists where both are given whole."""
@@ -120,7 +125,7 @@ def _veto(a: CatalogAlbum, b: CatalogAlbum, people: artists.Reader | None = None
     if exp_a is not None and exp_b is not None and exp_a != exp_b:
         return no("explicit", "Один с цензурой, другой без")
     if (versions.edition_marks(a.title) != versions.edition_marks(b.title)
-            or names.version(versions.release_title(a.title)) != names.version(versions.release_title(b.title))):
+            or not same_version(_release_version(a.title), _release_version(b.title))):
         return no("edition", "Разные издания")
     if a.tracks and b.tracks and len(a.tracks) == track_count(a) and len(b.tracks) == track_count(b):
         return _tracklist_veto(a, b, people)
@@ -438,7 +443,8 @@ class _AlbumKey:
     has_time: bool
     explicit: bool | None
     folded_title: str
-    edition: tuple[frozenset[str], str]
+    edition_marks: frozenset[str]
+    release_version: str | None
     credited: frozenset[str]
     saved_peers: frozenset[str]
     has_full_tracks: bool
@@ -460,7 +466,8 @@ def _album_key(a: CatalogAlbum, saved: dict[str, list[CatalogAlbum]], people: ar
         has_time=bool(a.year or a.release_date),
         explicit=effective_explicit(a.source, a.explicit, a.title),
         folded_title=artists.fold(a.title),
-        edition=(versions.edition_marks(a.title), names.version(versions.release_title(a.title))),
+        edition_marks=versions.edition_marks(a.title),
+        release_version=_release_version(a.title),
         credited=frozenset(people.credited(a)),
         saved_peers=frozenset(p.ref for p in saved.get(a.ref, ())),
         has_full_tracks=bool(a.tracks and len(a.tracks) == n_tracks),
@@ -496,7 +503,7 @@ def _pick_candidate_pairs(
     for a, b in comparisons:
         if a.source == b.source or b.ref in a.saved_peers:
             continue
-        if a.edition != b.edition:
+        if a.edition_marks != b.edition_marks or not same_version(a.release_version, b.release_version):
             continue
         if a.n_tracks and b.n_tracks and a.n_tracks != b.n_tracks:
             continue

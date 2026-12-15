@@ -11,13 +11,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import corrections, release_links
-from app.catalog.identity import edition_pairs
+from app.catalog.identity import edition_pairs, edition_weight
 from app.catalog.models import CatalogAlbum, CatalogTrack, numeric_id
 from app.catalog.release_links import edition_snapshot
-from app.library.artists import reader_of
+from app.library.artists import Reader, reader_of
 from app.library.artwork import album_cover_url
+from app.matching.normalize import clean_isrc
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
-from app.models.library import Album, Track
+from app.models.library import Album, Track, TrackCatalogRef, TrackIsrc
 
 write_lock = asyncio.Lock()
 
@@ -136,6 +137,102 @@ async def with_copy_codes(s: AsyncSession, albums: dict[int, CatalogAlbum]) -> d
     return out
 
 
+async def _extra_library_tracks(
+    s: AsyncSession,
+    album_id: int,
+    included: list[CatalogRelease],
+    catalog_tracks: list[CatalogTrack],
+    people: Reader,
+) -> list[CatalogTrack]:
+    """Owned tracks of `album_id` that are NOT already represented in `catalog_tracks`.
+
+    Matches local library tracks against the catalog tracklist by their confirmed DB identity (`Track.ref`,
+    `TrackCatalogRef`, `Track.isrc`, non-censored `TrackIsrc`) across all saved copies of `included` releases,
+    falling back to recording identity for untagged local files — independent of local `track_no` ordering.
+    """
+    local_rows = list(await s.scalars(
+        select(Track).where(Track.album_id == album_id).order_by(Track.disc_no, Track.track_no, Track.id)
+    ))
+    if not local_rows:
+        return []
+    if not catalog_tracks:
+        return [library_track(t) for t in local_rows]
+
+    # Collect all known catalog track refs and ISRCs across the combined catalog tracks and all copy snapshots.
+    ref_to_slot: dict[str, int] = {}
+    isrc_to_slot: dict[str, int] = {}
+    for idx, ct in enumerate(catalog_tracks):
+        ref_to_slot[ct.ref] = idx
+        if ct.spotify_id:
+            ref_to_slot.setdefault(f"sp:{ct.spotify_id}", idx)
+        if ct.isrc and (code := clean_isrc(ct.isrc)):
+            isrc_to_slot.setdefault(code, idx)
+
+    release_ids = [r.id for r in included]
+    copy_refs: set[str] = set()
+    copy_isrcs: set[str] = set()
+    if release_ids:
+        for snapshot in await s.scalars(select(CatalogReleaseRef.album_json).where(
+            CatalogReleaseRef.release_id.in_(release_ids),
+            CatalogReleaseRef.album_json.is_not(None),
+            ~CatalogReleaseRef.ref.startswith("lib:"),
+        )):
+            for raw_tr in (snapshot or {}).get("tracks") or ():
+                if ref := raw_tr.get("ref"):
+                    copy_refs.add(ref)
+                if sp_id := raw_tr.get("spotify_id"):
+                    copy_refs.add(f"sp:{sp_id}")
+                if raw_isrc := raw_tr.get("isrc"):
+                    if code := clean_isrc(raw_isrc):
+                        copy_isrcs.add(code)
+
+    local_ids = [t.id for t in local_rows]
+    cat_refs_by_track: dict[int, set[str]] = defaultdict(set)
+    for tid, ref in await s.execute(select(TrackCatalogRef.track_id, TrackCatalogRef.ref).where(
+        TrackCatalogRef.track_id.in_(local_ids)
+    )):
+        cat_refs_by_track[tid].add(ref)
+    isrcs_by_track: dict[int, set[str]] = defaultdict(set)
+    for tid, raw in await s.execute(select(TrackIsrc.track_id, TrackIsrc.isrc).where(
+        TrackIsrc.track_id.in_(local_ids), TrackIsrc.censored.is_(False)
+    )):
+        if code := clean_isrc(raw):
+            isrcs_by_track[tid].add(code)
+
+    matched_slots: set[int] = set()
+    unresolved: list[CatalogTrack] = []
+    for t in local_rows:
+        t_refs = set(cat_refs_by_track.get(t.id, ()))
+        if t.ref:
+            t_refs.add(t.ref)
+        t_isrcs = set(isrcs_by_track.get(t.id, ()))
+        if t.isrc and (code := clean_isrc(t.isrc)):
+            t_isrcs.add(code)
+        slot = next((ref_to_slot[r] for r in t_refs if r in ref_to_slot), None)
+        if slot is None:
+            slot = next((isrc_to_slot[c] for c in t_isrcs if c in isrc_to_slot), None)
+        if slot is not None:
+            matched_slots.add(slot)
+            continue
+        if (t_refs & copy_refs) or (t_isrcs & copy_isrcs):
+            continue
+        unresolved.append(library_track(t))
+
+    extras: list[CatalogTrack] = []
+    for lib_tr in unresolved:
+        best_i = max(
+            (i for i in range(len(catalog_tracks)) if i not in matched_slots
+             and edition_weight(catalog_tracks[i], lib_tr, people) > 0),
+            key=lambda i: edition_weight(catalog_tracks[i], lib_tr, people),
+            default=None,
+        )
+        if best_i is not None:
+            matched_slots.add(best_i)
+        else:
+            extras.append(lib_tr)
+    return extras
+
+
 async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, include_attached: bool = True) -> CatalogAlbum:
     attached = await release_links.links(s, [row.id for row in rows[1:]])
     included = [row for row in rows if not row.is_clean_edition and (include_attached or row.id not in attached)]
@@ -143,10 +240,8 @@ async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, inclu
         included = [rows[0]]
     albums = await corrections.albums(s, [edition_snapshot(row) for row in included])
     head, *rest = [album for row, album in zip(included, albums, strict=True) if row.id not in attached]
-    library = await library_album(s, rows[0].album_id) if rows[0].album_id is not None else None
+    library = await library_album(s, rows[0].album_id, with_tracks=False) if rows[0].album_id is not None else None
     records = [record for record in [head, *rest] if record.source != "nd"]
-    if library:
-        records.append(library)
 
     people = await reader_of(s, [*records, *albums])
     tracks: list[CatalogTrack] = []
@@ -155,6 +250,8 @@ async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, inclu
         used = {j for _, j in edition_pairs(tracks, incoming, people)}
         seen = {track.ref for track in tracks}
         tracks.extend(track for j, track in enumerate(incoming) if j not in used and track.ref not in seen)
+    if rows[0].album_id is not None:
+        tracks.extend(await _extra_library_tracks(s, rows[0].album_id, included, tracks, people))
     positions: Counter[int] = Counter()
     ordered = []
     for track in tracks:
@@ -184,7 +281,7 @@ async def combined_edition(s: AsyncSession, rows: list[CatalogRelease], *, inclu
         "title": library.title if library else head.title,
         "cover_url": (library.cover_url if library else None) or head.cover_url,
         "alternate_titles": list(dict.fromkeys([*head.alternate_titles, *(a.title for a in rest)])),
-        "tracks": ordered if any(record.tracks is not None for record in records) else None,
+        "tracks": ordered if (library is not None or any(record.tracks is not None for record in records)) else None,
         "nb_tracks": len(ordered) if ordered else head.nb_tracks,
     })
 

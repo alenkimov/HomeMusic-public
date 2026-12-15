@@ -84,16 +84,29 @@ async def _with_tracklists(s: AsyncSession, pairs: list[tuple[CatalogAlbum, Cata
 
 async def consolidation_pairs(s: AsyncSession, releases: dict[int, list[CatalogAlbum]], *, fetch_covers: bool = False,
                               affected: set[int] | None = None) -> list[tuple[CatalogAlbum, CatalogAlbum]]:
-    buckets: dict[tuple[str, int], list[tuple[int, CatalogAlbum]]] = defaultdict(list)
+    title_buckets: dict[tuple[str, int], list[tuple[int, CatalogAlbum]]] = defaultdict(list)
+    date_buckets: dict[tuple[str, int], list[tuple[int, CatalogAlbum]]] = defaultdict(list)
     for ident, copies in releases.items():
         for album in copies:
             # a copy whose catalog gave no tracklist with its artist's page (Yandex) is in its bucket too, by the
             # number of tracks it says it has: its tracklist is asked for when it has a pair to be compared with
             if (count := track_count(album)):
-                key = artists.fold(versions.release_title(album.title)), count
-                buckets[key].append((ident, album))
-    pairs = [(a, b) for bucket in buckets.values() if affected is None or any(i in affected for i, _ in bucket)
-             for (left, a), (right, b) in combinations(bucket, 2) if left != right and same_kind(a, b)]
+                title_buckets[(artists.fold(versions.release_title(album.title)), count)].append((ident, album))
+                if album.release_date and not (album.release_date.month == 1 and album.release_date.day == 1):
+                    date_buckets[(album.release_date.isoformat(), count)].append((ident, album))
+    seen_pairs: set[tuple[str, str]] = set()
+    pairs: list[tuple[CatalogAlbum, CatalogAlbum]] = []
+    for bucket in (*title_buckets.values(), *date_buckets.values()):
+        if affected is not None and not any(i in affected for i, _ in bucket):
+            continue
+        for (left, a), (right, b) in combinations(bucket, 2):
+            if left == right or not same_kind(a, b):
+                continue
+            key = (a.ref, b.ref) if a.ref < b.ref else (b.ref, a.ref)
+            if key in seen_pairs:
+                continue
+            seen_pairs.add(key)
+            pairs.append((a, b))
     if not pairs:
         return []
     pairs = await _with_tracklists(s, pairs)
