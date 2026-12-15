@@ -703,9 +703,10 @@ export function useKeptList(key: string | null | undefined): ListState {
   return { kept: true, total: l.refs.length, done, failed: bad, busy: l.refs.some((r) => busy.has(r) || waiting.includes(r)) };
 }
 
-export function useKept(ref: string | null | undefined): boolean {
+export function useKept(ref: string | null | undefined, libraryId?: number | null): boolean {
   useVersion();
-  return !!ref && !!keptOf(ref);
+  if (!ref) return false;
+  return tracks.has(keptKey({ ref, library_track_id: libraryId })) || !!keptOf(ref);
 }
 
 export function useKeptLists(): { lists: KeptList[]; bytes: number; tracks: number; sizeOf: (l: KeptList) => number; stateOf: (l: KeptList) => ListState } {

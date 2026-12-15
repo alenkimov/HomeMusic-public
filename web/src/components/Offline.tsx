@@ -107,8 +107,8 @@ export function DownloadedPlaylist({ path, count }: { path: string; count?: numb
 }
 
 /** A small mark at a track kept on the device. */
-export function KeptMark({ refId, className }: { refId: string; className?: string }) {
-  const kept = useKept(refId);
+export function KeptMark({ refId, libraryId, className }: { refId: string; libraryId?: number | null; className?: string }) {
+  const kept = useKept(refId, libraryId);
   if (!kept) return null;
   return (
     <span title="На устройстве: играет без сети" aria-label="На устройстве" className={cx('flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent', className)}>
@@ -120,7 +120,7 @@ export function KeptMark({ refId, className }: { refId: string; className?: stri
 /** A track cannot play now: there is no network and it is not on the device (kept, or heard lately). */
 export function useUnreachable(refId: string, libraryId?: number | null): boolean {
   const online = useHubReachable();
-  const kept = useKept(refId);
+  const kept = useKept(refId, libraryId);
   const heard = useHeard(refId, libraryId);
   return !online && !kept && !heard;
 }

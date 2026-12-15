@@ -326,7 +326,7 @@ export function TrackRow({
         {correctionMark}
       </span>
       <span className={cx('flex items-center gap-1.5 text-sm', needsFile ? 'text-dim' : 'text-muted')}>
-        <KeptMark refId={track.ref} />
+        <KeptMark refId={track.ref} libraryId={track.library_track_id} />
         <span className={releaseFeed ? 'line-clamp-2 min-w-0 wrap-anywhere' : 'truncate'}>{sub}</span>
         {sourceMarks}
       </span>
@@ -437,7 +437,7 @@ export function TrackRow({
               {correctionMark}
             </span>
             <span className="flex items-center gap-1.5 text-[13px] text-muted">
-              <KeptMark refId={track.ref} />
+              <KeptMark refId={track.ref} libraryId={track.library_track_id} />
               <span className="truncate">{artistLinks()}</span>
               {sourceMarks}
               {!table && spotify}

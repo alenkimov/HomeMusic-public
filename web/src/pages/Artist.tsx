@@ -78,7 +78,7 @@ const kindOf = (a: AlbumOut): Kind => (a.record_type === 'single' || a.record_ty
 /** The user's liked tracks this artist is on (credited anywhere, not only first). */
 function useLikedBy(artistId: number | null | undefined): number {
   const liked = useHubQuery({
-    queryKey: qk.library.liked(artistId ?? undefined),
+    queryKey: artistId != null ? qk.library.likedSummary(artistId) : qk.library.liked(undefined),
     queryFn: (s) => api.artistLiked(artistId!, s, true),
     enabled: artistId != null,
   });

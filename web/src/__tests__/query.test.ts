@@ -37,6 +37,8 @@ describe('queryClient cache & invalidation', () => {
   it('invalidates targeted domains without touching unrelated queries', () => {
     queryClient.setQueryData(qk.library.liked(), { songs: [] });
     queryClient.setQueryData(qk.library.liked(42), { songs: [] });
+    queryClient.setQueryData(qk.library.likedSummary(42), { count: 2, songs: [] });
+    expect(queryClient.getQueryData(qk.library.liked(42))).not.toEqual(queryClient.getQueryData(qk.library.likedSummary(42)));
     queryClient.setQueryData(qk.library.selections(), []);
     queryClient.setQueryData(qk.forYou.list(), []);
     queryClient.setQueryData(qk.system.telegram(), { configured: true, ready: false });
@@ -58,6 +60,7 @@ describe('queryClient cache & invalidation', () => {
     invalidateFavorite({ ref: 'dz:1', star: true });
     expect(queryClient.getQueryState(qk.library.liked())?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(qk.library.liked(42))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(qk.library.likedSummary(42))?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(qk.system.backup())?.isInvalidated).toBe(false);
   });
 
