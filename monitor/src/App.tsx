@@ -734,6 +734,43 @@ function SettingsPanel({
         </button>
       </div>
 
+      {/* Discord Rich Presence switch */}
+      <div className="space-y-2 rounded-xl bg-raised/70 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[13px] font-semibold">Показывать трек в Discord</div>
+            <div className="text-[11px] text-muted">Статус «Слушает HomeMusic» через локальный IPC</div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draft.discord_rpc_enabled}
+            onClick={() => setDraft({ ...draft, discord_rpc_enabled: !draft.discord_rpc_enabled })}
+            className={`relative h-6 w-11 shrink-0 rounded-full transition-colors duration-150 ${
+              draft.discord_rpc_enabled ? 'bg-accent' : 'bg-line'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-5 w-5 rounded-full bg-fg transition-all duration-150 ${
+                draft.discord_rpc_enabled ? 'left-5.5' : 'left-0.5'
+              }`}
+            />
+          </button>
+        </div>
+        {draft.discord_rpc_enabled && (
+          <label className="block space-y-1 pt-1">
+            <span className="text-[11px] text-muted">Discord Application ID</span>
+            <input
+              type="text"
+              value={draft.discord_client_id}
+              onChange={(e) => setDraft({ ...draft, discord_client_id: e.target.value.replace(/\D/g, '') })}
+              placeholder="1346936221862133801"
+              className="w-full rounded-lg border border-line bg-bg/60 px-2.5 py-1.5 font-mono text-xs text-fg outline-none focus:border-accent"
+            />
+          </label>
+        )}
+      </div>
+
       <label className="block space-y-1">
         <span className="text-xs font-medium text-muted">Предупреждать о диске, если свободно меньше (ГБ)</span>
         <input

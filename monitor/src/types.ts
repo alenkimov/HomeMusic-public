@@ -42,6 +42,17 @@ export interface BackgroundPolicyInfo {
   note: string | null;
 }
 
+export interface NowPlayingInfo {
+  playing: boolean;
+  title: string;
+  artist: string;
+  album: string | null;
+  position_s: number;
+  duration_s: number | null;
+  started_at_ms: number | null;
+  ends_at_ms: number | null;
+}
+
 export interface HubSummary {
   ok: boolean;
   navidrome: boolean;
@@ -49,6 +60,7 @@ export interface HubSummary {
   review_downloads: number | null;
   background_policy: BackgroundPolicyInfo | null;
   web_build: string | null;
+  now_playing: NowPlayingInfo | null;
 }
 
 export interface MonitorSnapshot {
@@ -80,4 +92,6 @@ export interface MonitorSettings {
   navidrome_url: string;
   project_dir: string;
   music_root: string;
+  discord_rpc_enabled: boolean;
+  discord_client_id: string;
 }

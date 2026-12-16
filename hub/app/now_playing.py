@@ -93,6 +93,42 @@ def clear_memory_state() -> None:
     _token_to_user.clear()
 
 
+def latest_live_for_tray(preferred_user_ids: set[int] | None = None) -> dict[str, object] | None:
+    """Return the active live track (preferring server owner/admin users) for local tray monitor & Discord RPC."""
+    now_mono = monotonic()
+    now_ms = int(datetime.now(UTC).timestamp() * 1000)
+    candidates: list[tuple[bool, float, LiveTrack]] = []
+    for uid, item in list(_live.items()):
+        age = now_mono - item.updated_mono
+        if age > LIVE_TTL_S:
+            _live.pop(uid, None)
+            continue
+        if not item.playing:
+            continue
+        is_pref = bool(preferred_user_ids and uid in preferred_user_ids)
+        candidates.append((is_pref, item.updated_mono, item))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    item = candidates[0][2]
+    age = max(0.0, now_mono - item.updated_mono)
+    pos = item.position_s + age
+    if item.duration_s is not None and item.duration_s > 0:
+        pos = min(pos, item.duration_s)
+    started_at_ms = max(0, now_ms - int(pos * 1000))
+    ends_at_ms = started_at_ms + int(item.duration_s * 1000) if (item.duration_s and item.duration_s > 0) else None
+    return {
+        "playing": True,
+        "title": item.title,
+        "artist": item.artist,
+        "album": item.album,
+        "position_s": round(pos, 1),
+        "duration_s": round(item.duration_s, 1) if item.duration_s else None,
+        "started_at_ms": started_at_ms,
+        "ends_at_ms": ends_at_ms,
+    }
+
+
 def _settings_key(user_id: int) -> str:
     return f"{SETTINGS_PREFIX}{user_id}"
 

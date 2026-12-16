@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1346936221862133801";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MonitorSettings {
     pub wsl_distro: String,
@@ -10,6 +12,14 @@ pub struct MonitorSettings {
     pub navidrome_url: String,
     pub project_dir: String,
     pub music_root: String,
+    #[serde(default)]
+    pub discord_rpc_enabled: bool,
+    #[serde(default = "default_discord_client_id")]
+    pub discord_client_id: String,
+}
+
+fn default_discord_client_id() -> String {
+    DEFAULT_DISCORD_CLIENT_ID.to_string()
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -19,6 +29,8 @@ struct PersistedSettings {
     hub_url: Option<String>,
     navidrome_url: Option<String>,
     project_dir: Option<String>,
+    discord_rpc_enabled: Option<bool>,
+    discord_client_id: Option<String>,
 }
 
 fn settings_file() -> Option<PathBuf> {
@@ -98,6 +110,11 @@ pub fn load_settings() -> MonitorSettings {
             .unwrap_or_else(|| "http://localhost:4533".to_string()),
         project_dir: project_dir.to_string_lossy().to_string(),
         music_root,
+        discord_rpc_enabled: persisted.discord_rpc_enabled.unwrap_or(false),
+        discord_client_id: persisted
+            .discord_client_id
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(default_discord_client_id),
     }
 }
 
@@ -112,6 +129,8 @@ pub fn save_settings(next: &MonitorSettings) -> Result<(), String> {
         hub_url: Some(next.hub_url.clone()),
         navidrome_url: Some(next.navidrome_url.clone()),
         project_dir: Some(next.project_dir.clone()),
+        discord_rpc_enabled: Some(next.discord_rpc_enabled),
+        discord_client_id: Some(next.discord_client_id.clone()),
     };
     let raw = serde_json::to_string_pretty(&persisted).map_err(|e| e.to_string())?;
     fs::write(path, raw).map_err(|e| e.to_string())

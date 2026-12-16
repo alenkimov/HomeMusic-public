@@ -60,6 +60,18 @@ pub struct BackgroundPolicyInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NowPlayingInfo {
+    pub playing: bool,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub position_s: f64,
+    pub duration_s: Option<f64>,
+    pub started_at_ms: Option<u64>,
+    pub ends_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HubSummary {
     pub ok: bool,
     pub navidrome: bool,
@@ -67,6 +79,7 @@ pub struct HubSummary {
     pub review_downloads: Option<u64>,
     pub background_policy: Option<BackgroundPolicyInfo>,
     pub web_build: Option<String>,
+    pub now_playing: Option<NowPlayingInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,6 +152,8 @@ struct RawTraySummary {
     review_downloads: u64,
     background_policy: BackgroundPolicyInfo,
     web_build: Option<String>,
+    #[serde(default)]
+    now_playing: Option<NowPlayingInfo>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -389,6 +404,7 @@ impl Collector {
                         review_downloads: Some(s.review_downloads),
                         background_policy: Some(s.background_policy),
                         web_build: s.web_build,
+                        now_playing: s.now_playing,
                     });
                 }
             }
@@ -409,6 +425,7 @@ impl Collector {
                         review_downloads: None,
                         background_policy: None,
                         web_build: h.web_build,
+                        now_playing: None,
                     });
                 }
             }

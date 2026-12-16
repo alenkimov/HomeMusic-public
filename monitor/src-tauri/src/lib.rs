@@ -1,10 +1,12 @@
 mod actions;
 mod collector;
 mod config;
+mod discord_rpc;
 mod tray_icon;
 
 use collector::{parse_status_str, Collector, MonitorSnapshot};
 use config::MonitorSettings;
+use discord_rpc::DiscordRpc;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -257,6 +259,7 @@ fn spawn_polling_loop(app: AppHandle, state: Arc<AppState>) {
         let mut collector = Collector::new();
         let mut last_status: Option<TrayStatus> = None;
         let mut alerts = AlertTracker::default();
+        let mut rpc = DiscordRpc::default();
 
         loop {
             let settings = state.settings.lock().unwrap().clone();
@@ -283,6 +286,8 @@ fn spawn_polling_loop(app: AppHandle, state: Arc<AppState>) {
             }
 
             alerts.check(&app, &state, &snap, settings.disk_warn_gb);
+            let np = snap.hub.as_ref().and_then(|h| h.now_playing.as_ref());
+            rpc.sync(&settings, np);
 
             if !snap.wsl_running {
                 collector.drop_helper();

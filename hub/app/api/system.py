@@ -13,9 +13,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import background_policy
+from app import background_policy, now_playing
 from app.api.schemas.common import OkOut
 from app.api.schemas.health import HealthOut, HealthProvidersOut, HitmozHealthOut
 from app.auth import COOKIE, admin_user, current_user
@@ -223,6 +224,17 @@ def _is_direct_local_request(request: Request) -> bool:
     return ip.is_loopback or ip.is_private
 
 
+class TrayNowPlayingOut(Schema):
+    playing: bool = False
+    title: str
+    artist: str = ""
+    album: str | None = None
+    position_s: float = 0.0
+    duration_s: float | None = None
+    started_at_ms: int | None = None
+    ends_at_ms: int | None = None
+
+
 class TraySummaryOut(Schema):
     ok: bool = True
     navidrome: bool
@@ -230,6 +242,7 @@ class TraySummaryOut(Schema):
     review_downloads: int
     background_policy: BackgroundPolicyOut
     web_build: str | None = None
+    now_playing: TrayNowPlayingOut | None = None
 
 
 @router.get("/api/system/tray-summary", response_model=TraySummaryOut, include_in_schema=False)
@@ -243,10 +256,12 @@ async def tray_summary(
     try:
         pol = await background_policy.read(s)
         by_status = await download_status_counts(s, _ACTIVE_DL_STATUSES + _REVIEW_DL_STATUSES)
+        admin_ids = set((await s.scalars(select(User.id).where(User.is_admin))).all())
         nav_ok = await nav_task
     finally:
         if not nav_task.done():
             nav_task.cancel()
+    live = now_playing.latest_live_for_tray(admin_ids)
     return TraySummaryOut(
         ok=True,
         navidrome=nav_ok,
@@ -254,4 +269,5 @@ async def tray_summary(
         review_downloads=sum(by_status.get(st, 0) for st in _REVIEW_DL_STATUSES),
         background_policy=_bg_policy_out(pol),
         web_build=web_build(get_settings().static_dir),
+        now_playing=TrayNowPlayingOut(**live) if live else None,
     )
