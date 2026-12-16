@@ -369,9 +369,9 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     <div className="flex h-full flex-col">
       {data.kind === 'none' ? (
         <Blank
-          icon={isInstrumental && !data.pinned ? 'domra' : 'lyrics'}
-          title={data.pinned ? 'Текст скрыт' : isInstrumental ? 'Инструментальный трек' : 'Текста пока нет'}
-          text={data.pinned ? 'Вы отметили, что у этого трека нет текста' : isInstrumental ? 'Похоже, в этой композиции нет слов' : 'Не нашёлся ни в одном источнике'}
+          icon={isInstrumental && !data.pinned ? null : 'lyrics'}
+          title={data.pinned ? 'Текст скрыт' : isInstrumental ? 'Похоже, в этой композиции нет слов' : 'Текста пока нет'}
+          text={data.pinned ? 'Вы отметили, что у этого трека нет текста' : isInstrumental ? undefined : 'Не нашёлся ни в одном источнике'}
         >
           <div className="flex flex-col items-center gap-2 pt-1">
             {data.pinned ? (
@@ -581,15 +581,17 @@ export function FixedLine({ text, fix, preview }: { text: string; fix: Fix; prev
   );
 }
 
-function Blank({ icon = 'lyrics', title, text, children }: { icon?: IconName; title?: string; text: string; children?: ReactNode }) {
+function Blank({ icon = 'lyrics', title, text, children }: { icon?: IconName | null; title?: string; text?: string; children?: ReactNode }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-fg/10 text-fg/75 backdrop-blur-sm">
-        <Icon name={icon} size={24} />
-      </span>
-      <div className="max-w-xs space-y-1">
+      {icon && (
+        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-fg/10 text-fg/75 backdrop-blur-sm">
+          <Icon name={icon} size={24} />
+        </span>
+      )}
+      <div className="max-w-sm space-y-1 text-balance">
         {title && <p className="text-lg font-semibold leading-snug text-fg/90">{title}</p>}
-        <p className="text-sm leading-relaxed text-fg/55">{text}</p>
+        {text && <p className="text-sm leading-relaxed text-fg/55">{text}</p>}
       </div>
       {children}
     </div>
