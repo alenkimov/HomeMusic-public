@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import any_, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.downloads import DownloadItem
@@ -93,7 +93,7 @@ class Ids:
             for ref, nd in (await self.s.execute(
                 select(Track.ref, TrackFile.nd_song_id)
                 .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
-                .where(TrackFile.nd_song_id.in_(songs), Track.ref.is_not(None))
+                .where(TrackFile.nd_song_id == any_(literal(list(songs))), Track.ref.is_not(None))
                 .order_by(Track.id.desc())
             )).all():
                 if nd and ref and not self._refs[nd]:
@@ -102,28 +102,30 @@ class Ids:
             for ref, nd in (await self.s.execute(
                 select(Track.ref, TrackFile.nd_song_id)
                 .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
-                .where(Track.ref.in_(refs), TrackFile.nd_song_id.is_not(None))
+                .where(Track.ref == any_(literal(list(refs))), TrackFile.nd_song_id.is_not(None))
                 .order_by(Track.id.desc())
             )).all():
                 if ref and nd and not self._songs[ref]:
                     self._songs[ref] = nd
         for model, column in ((DownloadItem, DownloadItem.query_json["meta"]["track_ref"].as_string()),
                               (ImportItem, ImportItem.ref)):
-            if refs:
+            rem_refs = [r for r in refs if not self._songs[r]]
+            if rem_refs:
                 rows = (await self.s.execute(
                     select(column, TrackFile.nd_song_id)
                     .join(TrackFile, (TrackFile.track_id == model.track_id) & TrackFile.main)
-                    .where(column.in_(refs), TrackFile.nd_song_id.is_not(None))
+                    .where(column == any_(literal(rem_refs)), TrackFile.nd_song_id.is_not(None))
                     .order_by(model.id.desc())
                 )).all()
                 for ref, nd in rows:
                     if ref in refs and not self._songs[ref]:
                         self._songs[ref] = nd
-            if songs:
+            rem_songs = [nd for nd in songs if not self._refs[nd]]
+            if rem_songs:
                 rows = (await self.s.execute(
                     select(column, TrackFile.nd_song_id)
                     .join(TrackFile, (TrackFile.track_id == model.track_id) & TrackFile.main)
-                    .where(TrackFile.nd_song_id.in_(songs), column.is_not(None))
+                    .where(TrackFile.nd_song_id == any_(literal(rem_songs)), column.is_not(None))
                     .order_by(model.id.desc())
                 )).all()
                 for ref, nd in rows:

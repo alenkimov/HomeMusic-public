@@ -16,7 +16,7 @@ FROM denoland/deno:bin-2.9.8 AS deno
 
 # --- Hub -------------------------------------------------------------------------------------
 FROM python:3.12-slim-trixie
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 \
     UV_PROJECT_ENVIRONMENT=/opt/venv UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
     PATH=/opt/venv/bin:$PATH
 # libchromaprint-tools: `fpcalc`, the picture of a file's sound (app/library/acoustic.py)

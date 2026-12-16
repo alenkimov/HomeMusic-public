@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import re
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import reduce
 
 from rapidfuzz import fuzz
-from sqlalchemy import delete, func, select
+from sqlalchemy import any_, case, delete, exists, func, literal, literal_column, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.base import utcnow
 from app.models.library import Track, TrackAudioAnalysis, TrackFile
-from app.models.lyrics import Lyrics, TrackLyricSignature
+from app.models.lyrics import LYRICS_SEARCH_TSV, Lyrics, TrackLyricSignature
+
+_SIMPLE_CFG = literal_column("'simple'::regconfig")
+_FUZZY_SQL_LIMIT = 200
+_FUZZY_TRGM_LIMIT = 100
 
 _WORD_RE = re.compile(r"[\w']+", re.UNICODE)
 MIN_WORDS_SIM = 15
@@ -124,28 +130,13 @@ def text_similarity(a_shingles: set[str], b_shingles: set[str]) -> tuple[float, 
     return round(inter / union, 4), round(inter / min(len(a_shingles), len(b_shingles)), 4)
 
 
-async def similar_tracks(
-    s: AsyncSession,
-    track_id: int,
+def _score_similar_candidates(
+    src_sh: set[str],
+    rows: list[tuple[int, str | None, str, str, str | None]],
     *,
-    limit: int = 10,
-    min_containment: float = 0.35,
+    min_containment: float,
+    limit: int,
 ) -> list[SimilarLyricTrack]:
-    """Find library tracks whose lyrics closely match `track_id` (covers, remixes, translations/versions)."""
-    src = await s.get(Lyrics, track_id)
-    if src is None or src.kind == "none" or not src.search_text:
-        return []
-    src_tokens = word_tokens(src.search_text)
-    if len(src_tokens) < MIN_WORDS_SIM:
-        return []
-    src_sh = shingles(src.search_text)
-
-    rows = (await s.execute(
-        select(Lyrics.track_id, Lyrics.search_text, Track.artist, Track.title, Track.album)
-        .join(Track, Track.id == Lyrics.track_id)
-        .where(Lyrics.track_id != track_id, Lyrics.kind != "none", Lyrics.search_text.is_not(None))
-    )).all()
-
     hits: list[SimilarLyricTrack] = []
     for tid, stext, artist, title, album in rows:
         if not stext or len(stext) < 40:
@@ -163,6 +154,84 @@ async def similar_tracks(
         ))
     hits.sort(key=lambda h: (h.containment, h.jaccard), reverse=True)
     return hits[:limit]
+
+
+async def similar_tracks(
+    s: AsyncSession,
+    track_id: int,
+    *,
+    limit: int = 10,
+    min_containment: float = 0.35,
+) -> list[SimilarLyricTrack]:
+    """Find library tracks whose lyrics closely match `track_id` (covers, remixes, translations/versions).
+
+    Uses the GIN LSH band index on `track_lyric_signatures` for signed tracks and scans only the small set
+    of unsigned/short (<25 words) tracks, falling back to a full off-loop scan if the source itself is short.
+    """
+    src = await s.get(Lyrics, track_id)
+    if src is None or src.kind == "none" or not src.search_text:
+        return []
+    src_tokens = word_tokens(src.search_text)
+    if len(src_tokens) < MIN_WORDS_SIM:
+        return []
+    src_sh = shingles(src.search_text)
+
+    src_bands: list[str] | None = None
+    if len(src_tokens) >= MIN_WORDS_TWINS and len(src_sh) >= MIN_SHINGLES_TWINS:
+        sig_row = await s.get(TrackLyricSignature, track_id)
+        if sig_row is not None and sig_row.source_hash == text_digest(src.search_text) and sig_row.bands:
+            src_bands = list(sig_row.bands)
+        elif (computed := compute_signature(src.search_text)) is not None:
+            src_bands = computed.bands
+
+    if src_bands:
+        lsh_ids = list(await s.scalars(
+            select(TrackLyricSignature.track_id)
+            .where(
+                TrackLyricSignature.track_id != track_id,
+                TrackLyricSignature.bands.overlap(src_bands),
+            )
+            .limit(600)
+        ))
+        cand_map: dict[int, tuple[int, str | None, str, str, str | None]] = {}
+        if lsh_ids:
+            for row in (await s.execute(
+                select(Lyrics.track_id, Lyrics.search_text, Track.artist, Track.title, Track.album)
+                .join(Track, Track.id == Lyrics.track_id)
+                .where(
+                    Lyrics.track_id == any_(literal(lsh_ids)),
+                    Lyrics.kind != "none",
+                    Lyrics.search_text.is_not(None),
+                )
+            )).all():
+                cand_map[int(row[0])] = (int(row[0]), row[1], row[2], row[3], row[4])
+        unsigned_rows = (await s.execute(
+            select(Lyrics.track_id, Lyrics.search_text, Track.artist, Track.title, Track.album)
+            .join(Track, Track.id == Lyrics.track_id)
+            .where(
+                Lyrics.track_id != track_id,
+                Lyrics.kind != "none",
+                Lyrics.search_text.is_not(None),
+                func.length(Lyrics.search_text) >= 40,
+                ~exists(select(TrackLyricSignature.track_id).where(TrackLyricSignature.track_id == Lyrics.track_id)),
+            )
+        )).all()
+        for row in unsigned_rows:
+            tid = int(row[0])
+            if tid not in cand_map:
+                cand_map[tid] = (tid, row[1], row[2], row[3], row[4])
+        rows = list(cand_map.values())
+    else:
+        raw_rows = (await s.execute(
+            select(Lyrics.track_id, Lyrics.search_text, Track.artist, Track.title, Track.album)
+            .join(Track, Track.id == Lyrics.track_id)
+            .where(Lyrics.track_id != track_id, Lyrics.kind != "none", Lyrics.search_text.is_not(None))
+        )).all()
+        rows = [(int(r[0]), r[1], r[2], r[3], r[4]) for r in raw_rows]
+
+    if len(rows) > 50:
+        return await asyncio.to_thread(_score_similar_candidates, src_sh, rows, min_containment=min_containment, limit=limit)
+    return _score_similar_candidates(src_sh, rows, min_containment=min_containment, limit=limit)
 
 
 def _transcript_text(lines: list[dict[str, object]] | None) -> str:
@@ -449,19 +518,14 @@ async def find_lyric_twin_pairs(
     return await asyncio.to_thread(_verify_pairs, top_cands, texts, min_containment, min_jaccard, max_pairs)
 
 
-async def fuzzy_search(s: AsyncSession, query: str, *, limit: int = 20) -> list[FuzzyLyricHit]:
-    """Search library lyrics by approximate memory / partial words / misremembered lines."""
-    q_tokens = [t for t in word_tokens(query) if len(t) >= 2]
-    if not q_tokens:
-        return []
-    q_clean = " ".join(q_tokens)
-
-    rows = (await s.execute(
-        select(Lyrics.track_id, Lyrics.search_text, Lyrics.plain, Track.artist, Track.title, Track.album)
-        .join(Track, Track.id == Lyrics.track_id)
-        .where(Lyrics.kind != "none", Lyrics.search_text.is_not(None))
-    )).all()
-
+def _score_fuzzy_candidates(
+    q_tokens: list[str],
+    q_clean: str,
+    rows: list[tuple[int, str | None, str | None, str, str, str | None]],
+    *,
+    limit: int,
+    allow_typo_fallback: bool = False,
+) -> list[FuzzyLyricHit]:
     q_set = set(q_tokens)
     q_bigrams = {f"{q_tokens[i]} {q_tokens[i + 1]}" for i in range(len(q_tokens) - 1)}
     scored: list[FuzzyLyricHit] = []
@@ -471,10 +535,20 @@ async def fuzzy_search(s: AsyncSession, query: str, *, limit: int = 20) -> list[
         t_words = set(word_tokens(stext))
         overlap = len(q_set & t_words)
         if overlap == 0:
-            continue
-        word_frac = overlap / len(q_set)
-        if len(q_set) >= 3 and word_frac < 0.45:
-            continue
+            if not allow_typo_fallback or not t_words:
+                continue
+            fuzzy_hits = 0.0
+            for qt in q_set:
+                best_tok = max((fuzz.ratio(qt, tw) / 100.0 for tw in t_words), default=0.0)
+                if best_tok >= 0.75:
+                    fuzzy_hits += best_tok
+            if fuzzy_hits == 0.0:
+                continue
+            word_frac = fuzzy_hits / len(q_set)
+        else:
+            word_frac = overlap / len(q_set)
+            if len(q_set) >= 3 and word_frac < 0.45:
+                continue
         # Score lines individually to pick the best snippet and reward contiguous phrase matches.
         raw_lines = [ln.strip() for ln in (plain or stext).splitlines() if ln.strip()]
         best_line = ""
@@ -499,3 +573,140 @@ async def fuzzy_search(s: AsyncSession, query: str, *, limit: int = 20) -> list[
             ))
     scored.sort(key=lambda h: h.score, reverse=True)
     return scored[:limit]
+
+
+async def fuzzy_search(s: AsyncSession, query: str, *, limit: int = 20) -> list[FuzzyLyricHit]:
+    """Search library lyrics by approximate memory / partial words / misremembered lines.
+
+    Uses tiered GIN `tsvector` (`simple`, `ё -> е`) queries — exact phrase first, then all-token AND, then
+    partial-token overlap — to select up to 200 candidates in SQL without recomputing `to_tsvector()` in `ORDER BY`,
+    with a `pg_trgm` fallback for short 1–2 word typo queries, then runs `rapidfuzz` line scoring off-loop.
+    """
+    q_tokens = [t for t in word_tokens(query) if len(t) >= 2]
+    if not q_tokens:
+        return []
+    q_clean = " ".join(q_tokens)
+    unique_tokens = list(dict.fromkeys(q_tokens))[:20]
+    token_queries = [func.plainto_tsquery(_SIMPLE_CFG, tok) for tok in unique_tokens]
+    min_overlap = math.ceil(len(unique_tokens) * 0.45) if len(unique_tokens) >= 3 else 1
+
+    rows: list[tuple[int, str | None, str | None, str, str, str | None]] = []
+    seen_ids: list[int] = []
+
+    async def _fetch(tsq, *, max_rows: int) -> None:
+        if max_rows <= 0:
+            return
+        stmt = (
+            select(Lyrics.track_id, Lyrics.search_text, Lyrics.plain, Track.artist, Track.title, Track.album)
+            .join(Track, Track.id == Lyrics.track_id)
+            .where(
+                Lyrics.kind != "none",
+                Lyrics.search_text.is_not(None),
+                LYRICS_SEARCH_TSV.op("@@")(tsq),
+            )
+        )
+        if seen_ids:
+            stmt = stmt.where(~(Lyrics.track_id == any_(literal(seen_ids))))
+        stmt = stmt.limit(max_rows)
+        for r in (await s.execute(stmt)).all():
+            tid = int(r[0])
+            seen_ids.append(tid)
+            rows.append((tid, r[1], r[2], r[3], r[4], r[5]))
+
+    # Tier 1: exact contiguous phrase matches first (never dropped by LIMIT 200 on common words).
+    if len(q_tokens) >= 2:
+        await _fetch(func.phraseto_tsquery(_SIMPLE_CFG, q_clean), max_rows=_FUZZY_SQL_LIMIT)
+
+    # Tier 2: all unique tokens present (plainto_tsquery produces `t1 & t2 & ... & tn` directly via GIN).
+    if len(rows) < _FUZZY_SQL_LIMIT:
+        await _fetch(func.plainto_tsquery(_SIMPLE_CFG, " ".join(unique_tokens)), max_rows=_FUZZY_SQL_LIMIT - len(rows))
+
+    # Tier 3: partial-token matches (handles typos/misremembered words in multi-word queries).
+    if len(rows) < _FUZZY_SQL_LIMIT and len(token_queries) >= 2:
+        rem = _FUZZY_SQL_LIMIT - len(rows)
+        if len(token_queries) == 2:
+            await _fetch(token_queries[0].op("||")(token_queries[1]), max_rows=rem)
+        elif len(token_queries) == 3:
+            pairs = [
+                token_queries[i].op("&&")(token_queries[j])
+                for i in range(3)
+                for j in range(i + 1, 3)
+            ]
+            await _fetch(reduce(lambda a, b: a.op("||")(b), pairs), max_rows=rem)
+        else:
+            if len(token_queries) <= 5 and min_overlap == 2:
+                pairs = [
+                    token_queries[i].op("&&")(token_queries[j])
+                    for i in range(len(token_queries))
+                    for j in range(i + 1, len(token_queries))
+                ]
+                tsq = reduce(lambda a, b: a.op("||")(b), pairs)
+            else:
+                tsq = reduce(lambda a, b: a.op("||")(b), token_queries)
+            cand_sub = (
+                select(
+                    Lyrics.track_id.label("track_id"),
+                    Lyrics.search_text.label("search_text"),
+                    Lyrics.plain.label("plain"),
+                    Track.artist.label("artist"),
+                    Track.title.label("title"),
+                    Track.album.label("album"),
+                    LYRICS_SEARCH_TSV.label("tsv"),
+                )
+                .join(Track, Track.id == Lyrics.track_id)
+                .where(
+                    Lyrics.kind != "none",
+                    Lyrics.search_text.is_not(None),
+                    LYRICS_SEARCH_TSV.op("@@")(tsq),
+                )
+            )
+            if seen_ids:
+                cand_sub = cand_sub.where(~(Lyrics.track_id == any_(literal(seen_ids))))
+            sub = cand_sub.subquery()
+            matched_expr = sum((case((sub.c.tsv.op("@@")(tq), 1), else_=0) for tq in token_queries), literal(0))
+            stmt = (
+                select(sub.c.track_id, sub.c.search_text, sub.c.plain, sub.c.artist, sub.c.title, sub.c.album)
+                .where(matched_expr >= min_overlap)
+                .order_by(matched_expr.desc(), sub.c.track_id)
+                .limit(rem)
+            )
+            for r in (await s.execute(stmt)).all():
+                tid = int(r[0])
+                seen_ids.append(tid)
+                rows.append((tid, r[1], r[2], r[3], r[4], r[5]))
+
+    hits = (
+        await asyncio.to_thread(_score_fuzzy_candidates, q_tokens, q_clean, rows, limit=limit)
+        if rows
+        else []
+    )
+
+    # Tier 4: short 1-2 word typo fallback via existing `pg_trgm` GIN index only when token matching yields 0 hits.
+    if len(unique_tokens) <= 2 and not hits and len(q_clean) >= 3:
+        trgm_stmt = (
+            select(Lyrics.track_id, Lyrics.search_text, Lyrics.plain, Track.artist, Track.title, Track.album)
+            .join(Track, Track.id == Lyrics.track_id)
+            .where(
+                Lyrics.kind != "none",
+                Lyrics.search_text.is_not(None),
+                literal(q_clean).op("<%")(Lyrics.search_text),
+            )
+        )
+        if seen_ids:
+            trgm_stmt = trgm_stmt.where(~(Lyrics.track_id == any_(literal(seen_ids))))
+        trgm_stmt = trgm_stmt.order_by(
+            func.word_similarity(q_clean, Lyrics.search_text).desc(),
+            Lyrics.track_id,
+        ).limit(_FUZZY_TRGM_LIMIT)
+        trgm_raw = (await s.execute(trgm_stmt)).all()
+        if trgm_raw:
+            trgm_rows = [(int(r[0]), r[1], r[2], r[3], r[4], r[5]) for r in trgm_raw]
+            extra = await asyncio.to_thread(
+                _score_fuzzy_candidates, q_tokens, q_clean, trgm_rows, limit=limit, allow_typo_fallback=True,
+            )
+            if extra:
+                by_tid = {h.track_id: h for h in hits}
+                for h in extra:
+                    by_tid.setdefault(h.track_id, h)
+                hits = sorted(by_tid.values(), key=lambda h: h.score, reverse=True)[:limit]
+    return hits

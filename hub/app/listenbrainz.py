@@ -113,8 +113,9 @@ async def sync_user(user_id: int) -> int:
             return 0
         checkpoint = await s.get(ListenBrainzSync, row.id)
         since = checkpoint.sent_until if checkpoint else None
-        lib, everything = await stats.listened(s, user_id)
-        plays = [p for p in everything if p.counted and (since is None or p.ts > since)]
+        lib = await stats.library(s)
+        everything = await stats.plays(s, user_id, lib, since=since)
+        plays = [p for p in everything if p.counted]
     if not plays:
         return 0
     listens = [x for x in (listen_of(p, lib) for p in plays) if x]

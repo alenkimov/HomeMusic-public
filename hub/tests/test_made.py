@@ -63,3 +63,34 @@ async def test_the_maker_cancelled_the_others_are_not_left_waiting():
         await first
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(second, 1)
+
+
+async def test_refresh_releases_old_value_before_making_new_one():
+    """Dropping the stale cached object before awaiting `make()` prevents a 2x RAM peak during refresh."""
+    import gc
+    import weakref
+
+    class Payload:
+        pass
+
+    made: Made[Payload] = Made()
+    ref_box: list[weakref.ref[Payload]] = []
+
+    async def make_first() -> Payload:
+        obj = Payload()
+        ref_box.append(weakref.ref(obj))
+        return obj
+
+    await made.get(1, "v1", make_first)
+    gc.collect()
+    assert ref_box[0]() is not None  # held by cache
+
+    alive_during_make: list[bool] = []
+
+    async def make_second() -> Payload:
+        gc.collect()
+        alive_during_make.append(ref_box[0]() is not None)
+        return Payload()
+
+    await made.get(1, "v2", make_second)
+    assert alive_during_make == [False]

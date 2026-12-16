@@ -43,6 +43,7 @@ MIN_VOCAL_RATIO_WRONG = 0.12
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 _JP_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 _WORD_RE = re.compile(r"[\w']+", re.UNICODE)
+_ALNUM_WORD_RE = re.compile(r"\w+", re.UNICODE)
 
 
 @lru_cache(maxsize=1)
@@ -153,12 +154,12 @@ def _ngrams(text: str, n: int) -> set[str]:
     return {text[i : i + n] for i in range(len(text) - n + 1)}
 
 
-def is_whisper_usable(whisper_lines: list[str]) -> bool:
+def is_whisper_usable(whisper_lines: list[str], *, cleaned: list[str] | None = None) -> bool:
     """True when the cleaned Whisper transcript has enough real, non-repetitive content to judge stored lyrics."""
     if is_looping_hallucination(whisper_lines):
         return False
-    cleaned = strip_whisper_hallucinations(whisper_lines)
-    if is_looping_hallucination(cleaned):
+    cleaned = cleaned if cleaned is not None else strip_whisper_hallucinations(whisper_lines)
+    if cleaned != whisper_lines and is_looping_hallucination(cleaned):
         return False
     raw = " ".join(cleaned).casefold().replace("ё", "е")
     if _cjk_ratio(raw) >= 0.25:
@@ -168,20 +169,25 @@ def is_whisper_usable(whisper_lines: list[str]) -> bool:
     return len(toks) >= MIN_WHISPER_TOKENS and len(set(toks)) >= MIN_WHISPER_UNIQUE
 
 
-def vocal_lyrics_similarity(lyrics_lines: list[str], whisper_lines: list[str]) -> tuple[float, bool]:
+def vocal_lyrics_similarity(
+    lyrics_lines: list[str],
+    whisper_lines: list[str],
+    *,
+    cleaned_w: list[str] | None = None,
+) -> tuple[float, bool]:
     """Return `(containment_score, cross_script_cjk)` between stored lyrics and Whisper transcript.
 
     When one side is Japanese script and the other is Latin Romaji, romanizes the Japanese side via `pykakasi`
     so matching Romaji lyrics are scored directly without wasting LLM calls.
     """
-    cleaned_w = strip_whisper_hallucinations(whisper_lines)
+    cleaned_w = cleaned_w if cleaned_w is not None else strip_whisper_hallucinations(whisper_lines)
     l_raw = " ".join(lyrics_lines).casefold().replace("ё", "е")
     w_raw = " ".join(cleaned_w).casefold().replace("ё", "е")
     l_cjk, w_cjk = _cjk_ratio(l_raw), _cjk_ratio(w_raw)
     cross_script_cjk = (l_cjk >= 0.25) != (w_cjk >= 0.25)
     if l_cjk >= 0.25 and w_cjk >= 0.25:
-        l_clean = "".join(re.findall(r"\w+", l_raw))
-        w_clean = "".join(re.findall(r"\w+", w_raw))
+        l_clean = "".join(_ALNUM_WORD_RE.findall(l_raw))
+        w_clean = "".join(_ALNUM_WORD_RE.findall(w_raw))
         g_l, g_w = _ngrams(l_clean, 2), _ngrams(w_clean, 2)
     else:
         if cross_script_cjk:
@@ -203,14 +209,15 @@ def classify_match(
     whisper_lines: list[str],
     *,
     vocal_ratio: float | None = None,
+    cleaned_w: list[str] | None = None,
 ) -> tuple[MatchBucket, float]:
     """Classify a `(lyrics, whisper)` pair into `same`, `grey`, `wrong`, or `unusable` plus its similarity score."""
-    if not lyrics_lines or not is_whisper_usable(whisper_lines):
+    if not lyrics_lines or (vocal_ratio is not None and vocal_ratio < 0.08):
         return "unusable", 0.0
-    if vocal_ratio is not None and vocal_ratio < 0.08:
+    cleaned_w = cleaned_w if cleaned_w is not None else strip_whisper_hallucinations(whisper_lines)
+    if not is_whisper_usable(whisper_lines, cleaned=cleaned_w):
         return "unusable", 0.0
-    cleaned_w = strip_whisper_hallucinations(whisper_lines)
-    score, cross_script = vocal_lyrics_similarity(lyrics_lines, whisper_lines)
+    score, cross_script = vocal_lyrics_similarity(lyrics_lines, whisper_lines, cleaned_w=cleaned_w)
     if score >= SIMILARITY_SAME:
         return "same", score
     if score < SIMILARITY_WRONG and not cross_script:
@@ -273,9 +280,9 @@ async def reconcile_wrong_lyrics(s: AsyncSession, budget: ai.Budget | None) -> t
             continue
         l_lines = kind_common.text_lines(lyr)
         raw_w_lines = _transcript_texts(analysis.transcript_json)
-        w_lines = strip_whisper_hallucinations(raw_w_lines)
         vr = float(analysis.vocal_ratio) if analysis.vocal_ratio is not None else None
-        bucket, score = classify_match(l_lines, raw_w_lines, vocal_ratio=vr)
+        w_lines = strip_whisper_hallucinations(raw_w_lines) if l_lines and (vr is None or vr >= 0.08) else []
+        bucket, score = classify_match(l_lines, raw_w_lines, vocal_ratio=vr, cleaned_w=w_lines)
         if bucket in ("same", "unusable"):
             await s.delete(prop)
             dropped += 1

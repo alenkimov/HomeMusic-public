@@ -6,6 +6,7 @@ No scoring window is applied when folding state; consumers decide how old a cont
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import uuid
@@ -16,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import any_, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,6 +67,29 @@ def aliases(obj: Any) -> set[str]:
 
 
 @dataclass(slots=True)
+class FavoriteEventRow:
+    """Lightweight read-only view of a favorite `PlayEvent` without SQLAlchemy ORM weakref instrumentation."""
+
+    id: int
+    user_id: int
+    event_id: str
+    ts: datetime
+    kind: str
+    ref: str | None = None
+    nd_song_id: str | None = None
+    track_id: int | None = None
+    target_type: str = "track"
+    nd_album_id: str | None = None
+    nd_artist_id: str | None = None
+    target_data: dict[str, object] | None = None
+    reverts_event_id: str | None = None
+    client: str = "pwa"
+    context: str | None = None
+    received_at: datetime | None = None
+    mirror_pending: bool = False
+
+
+@dataclass(slots=True)
 class SubjectView:
     """In-memory subject metadata derived from the library without SQLAlchemy ORM instrumentation."""
 
@@ -78,6 +102,7 @@ class SubjectView:
 
 
 Subject = FavoriteSubject | SubjectView
+EventLike = PlayEvent | FavoriteEventRow
 
 
 class AliasIndex:
@@ -86,21 +111,51 @@ class AliasIndex:
     def __init__(self, events: Iterable[Any] = (), subjects: Iterable[Subject] = ()):
         self.parent: dict[tuple[str, str], tuple[str, str]] = {}
         for subject in subjects:
-            self.join(subject.target_type, set(subject.aliases or []))
+            if subject.aliases:
+                self.join(subject.target_type, subject.aliases)
         for ev in events:
             self.join(ev.target_type or "track", aliases(ev))
 
     def root(self, key: tuple[str, str]) -> tuple[str, str]:
-        p = self.parent.setdefault(key, key)
-        if p != key:
-            self.parent[key] = self.root(p)
-        return self.parent[key]
+        parent = self.parent
+        p = parent.get(key)
+        if p is None:
+            parent[key] = key
+            return key
+        if p == key:
+            return key
+        cur = key
+        while parent[cur] != cur:
+            cur = parent[cur]
+        while key != cur:
+            nxt = parent[key]
+            parent[key] = cur
+            key = nxt
+        return cur
 
-    def join(self, typ: str, keys: set[str]):
+    def join(self, typ: str, keys: Iterable[str]):
+        if not isinstance(keys, (list, tuple, set, frozenset)):
+            keys = list(keys)
+        n = len(keys)
+        if n == 0:
+            return
+        if n == 1:
+            self.root((typ, next(iter(keys))))
+            return
+        if n == 2:
+            it = iter(keys)
+            r1 = self.root((typ, next(it)))
+            r2 = self.root((typ, next(it)))
+            if r1 < r2:
+                self.parent[r2] = r1
+            elif r2 < r1:
+                self.parent[r1] = r2
+            return
         roots = sorted({self.root((typ, k)) for k in keys})
         if roots:
+            first = roots[0]
             for r in roots[1:]:
-                self.parent[r] = roots[0]
+                self.parent[r] = first
 
     def key(self, obj: Any) -> tuple[str, str]:
         return self.root((obj.target_type or "track", min(aliases(obj))))
@@ -112,7 +167,7 @@ class State:
     key: str
     liked: bool
     since: datetime | None
-    event: PlayEvent  # latest effective independent decision
+    event: EventLike  # latest effective independent decision
     received_at: datetime  # latest arrival including causal compensation
     ref: str | None = None
     nd_id: str | None = None
@@ -198,15 +253,15 @@ def _decision_inputs(events, subjects, now):
     return rows, index, active, roots, ordered, redundant
 
 
-def effective_decisions(events: Iterable[PlayEvent], subjects: Iterable[Subject] = (),
-                        now: datetime | None = None) -> list[PlayEvent]:
+def effective_decisions(events: Iterable[EventLike], subjects: Iterable[Subject] = (),
+                        now: datetime | None = None) -> list[EventLike]:
     """Effective independent rows only; causal nodes and legacy redundant retries are not actions."""
     _rows, _index, active, _roots, ordered, redundant = _decision_inputs(events, list(subjects), now)
     return [e for e in ordered if not e.reverts_event_id and
             (e.user_id, e.event_id) in active and (e.user_id, e.event_id) not in redundant]
 
 
-def fold(events: Iterable[PlayEvent], subjects: Iterable[Subject] = (),
+def fold(events: Iterable[EventLike], subjects: Iterable[Subject] = (),
          now: datetime | None = None) -> dict[tuple[str, str], State]:
     """Pure fold. Rollbacks remove their exact decision, even if delivered before it.
 
@@ -217,8 +272,16 @@ def fold(events: Iterable[PlayEvent], subjects: Iterable[Subject] = (),
 
 
 def fold_with_aliases(
-    events: Iterable[PlayEvent], subjects: Sequence[Subject], now: datetime | None,
+    events: Iterable[EventLike], subjects: Sequence[Subject], now: datetime | None,
 ) -> tuple[dict[tuple[str, str], State], AliasIndex]:
+    out, index, _effective = fold_and_decisions(events, subjects, now)
+    return out, index
+
+
+def fold_and_decisions(
+    events: Iterable[EventLike], subjects: Sequence[Subject], now: datetime | None,
+) -> tuple[dict[tuple[str, str], State], AliasIndex, list[EventLike]]:
+    """Compute folded favorite state, the shared `AliasIndex`, and effective independent decisions in one pass."""
     rows, index, active, roots, ordered, redundant = _decision_inputs(events, subjects, now)
     def identity(e):
         return e.user_id, e.event_id
@@ -230,14 +293,16 @@ def fold_with_aliases(
         k = index.key(e)
         arrivals[k] = max(arrivals.get(k, e.received_at), e.received_at)
     out: dict[tuple[str, str], State] = {}
+    effective: list[EventLike] = []
     for e in ordered:
         if e.reverts_event_id or identity(e) not in active or identity(e) in redundant:
             continue
+        effective.append(e)
         k = index.key(e)
         prev = out.get(k)
         liked = e.kind == "like"
         since = e.ts if liked else None
-        out[k] = State(*k, liked, since, e, arrivals[k],
+        out[k] = State(k[0], k[1], liked, since, e, arrivals[k],
                        e.ref or (prev.ref if prev else None),
                        getattr(e, ND_FIELDS[k[0]]) or (prev.nd_id if prev else None),
                        {**(prev.data or {} if prev else {}), **(e.target_data or {})})
@@ -245,7 +310,7 @@ def fold_with_aliases(
     for e in reversed(ordered):
         k = index.key(e)
         if k not in out and not e.reverts_event_id and identity(e) not in redundant:
-            out[k] = State(*k, False, None, e, arrivals[k], e.ref, getattr(e, ND_FIELDS[k[0]]), e.target_data)
+            out[k] = State(k[0], k[1], False, None, e, arrivals[k], e.ref, getattr(e, ND_FIELDS[k[0]]), e.target_data)
     for subject in subjects:
         k = index.root((subject.target_type, min(subject.aliases))) if subject.aliases else None
         if k in out:
@@ -258,7 +323,7 @@ def fold_with_aliases(
         names.setdefault(index.root(node), []).append(node[1])
     for key, st in out.items():
         st.aliases = sorted(names.get(key, ()))
-    return out, index
+    return out, index, effective
 
 
 async def snapshot(s: AsyncSession, user_id: int, now: datetime | None = None, *, only: str | None = None):
@@ -267,21 +332,45 @@ async def snapshot(s: AsyncSession, user_id: int, now: datetime | None = None, *
     now = now or utcnow()
     events = await favorite_events(s, user_id, now, only)
     # a track's names are the library's: the albums' and the artists' (all of their records) are not read for it
-    return fold(events, await (_track_subjects(s, events) if only == "track" else subjects_of(s, events)), now)
+    subjects = await (_track_subjects(s, events) if only == "track" else subjects_of(s, events))
+    if len(events) > 200:
+        return await asyncio.to_thread(fold, events, subjects, now)
+    return fold(events, subjects, now)
 
 
-async def favorite_events(s: AsyncSession, user_id: int, now: datetime, only: str | None = None) -> list[PlayEvent]:
-    q = select(PlayEvent).where(PlayEvent.user_id == user_id, PlayEvent.kind.in_(("like", "unlike")))
-    q = q.where(PlayEvent.ts <= now)
+async def favorite_events(s: AsyncSession, user_id: int, now: datetime, only: str | None = None) -> list[FavoriteEventRow]:
+    q = (
+        select(
+            PlayEvent.id,
+            PlayEvent.user_id,
+            PlayEvent.event_id,
+            PlayEvent.ts,
+            PlayEvent.kind,
+            PlayEvent.ref,
+            PlayEvent.nd_song_id,
+            PlayEvent.track_id,
+            PlayEvent.target_type,
+            PlayEvent.nd_album_id,
+            PlayEvent.nd_artist_id,
+            PlayEvent.target_data,
+            PlayEvent.reverts_event_id,
+            PlayEvent.client,
+            PlayEvent.context,
+            PlayEvent.received_at,
+            PlayEvent.mirror_pending,
+        )
+        .where(PlayEvent.user_id == user_id, PlayEvent.kind.in_(("like", "unlike")), PlayEvent.ts <= now)
+    )
     if only == "track":  # a track's like may be told without its kind
         q = q.where(or_(PlayEvent.target_type == "track", PlayEvent.target_type.is_(None)))
     elif only is not None:
         q = q.where(PlayEvent.target_type == only)
-    return list((await s.execute(q)).scalars())
+    return [FavoriteEventRow(*row) for row in (await s.execute(q)).all()]
 
 
 async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iterable[str] = (),
-                      songs: Iterable[str] = (), names: Iterable[tuple[str, str]] = ()) -> list[Subject]:
+                      songs: Iterable[str] = (), names: Iterable[tuple[str, str]] = (),
+                      track_ids: Iterable[int] = ()) -> list[Subject]:
     """What ties the names of one thing together, for `AliasIndex`.
 
     An album or an artist: the verified pairs kept in `favorite_subjects` (a catalog ref and a Navidrome id that
@@ -294,7 +383,15 @@ async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iter
     its track (`PlayEvent.track_id`) ties whatever else it called it (a provider's file, say) to that track by
     itself."""
     events = list(events)
-    out: list[Subject] = list((await s.execute(select(FavoriteSubject).where(FavoriteSubject.target_type != "track"))).scalars())
+    out: list[Subject] = [
+        SubjectView(target_type=typ, canonical_key=ckey, ref=ref, nd_id=nd_id,
+                    aliases=list(als or ()), data=dict(data or {}))
+        for typ, ckey, ref, nd_id, als, data in (await s.execute(
+            select(FavoriteSubject.target_type, FavoriteSubject.canonical_key, FavoriteSubject.ref,
+                   FavoriteSubject.nd_id, FavoriteSubject.aliases, FavoriteSubject.data)
+            .where(FavoriteSubject.target_type != "track")
+        )).all()
+    ]
     # after the kept ones: the address of an artist is what their state is told by (`fold`)
     out += [SubjectView(target_type="artist", canonical_key=f"ref:{group[0]}", ref=group[0],
                         aliases=sorted(f"ref:{r}" for r in group), data={})
@@ -303,7 +400,7 @@ async def subjects_of(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iter
                                                         *(name for typ, name in names if typ == "artist")})]
     out += await _album_records(s, out, {*(a for e in events if e.target_type == "album" for a in aliases(e)),
                                          *(name for typ, name in names if typ == "album")})
-    return out + await _track_subjects(s, events, refs=refs, songs=songs)
+    return out + await _track_subjects(s, events, refs=refs, songs=songs, track_ids=track_ids)
 
 
 async def _album_records(s: AsyncSession, kept: Sequence[Subject], seen: set[str]) -> list[SubjectView]:
@@ -326,45 +423,47 @@ async def _album_records(s: AsyncSession, kept: Sequence[Subject], seen: set[str
     ext_refs = {r for r in refs if ":" in r and not r.startswith("lib:")}
     if ext_refs:
         rel_ids.update((await s.execute(
-            select(CatalogReleaseRef.release_id).where(CatalogReleaseRef.ref.in_(ext_refs))
+            select(CatalogReleaseRef.release_id).where(CatalogReleaseRef.ref == any_(literal(list(ext_refs))))
         )).scalars())
     if lib_ids:
         rel_ids.update((await s.execute(
-            select(CatalogRelease.id).where(CatalogRelease.album_id.in_(lib_ids))
+            select(CatalogRelease.id).where(CatalogRelease.album_id == any_(literal(list(lib_ids))))
         )).scalars())
     if not rel_ids:
         return []
-    # Follow merged_into_id and edition_of_id chains so merged releases and editions share one alias group.
-    rows = list((await s.execute(select(CatalogRelease).where(CatalogRelease.id.in_(rel_ids)))).scalars())
-    by_id = {r.id: r for r in rows}
+    # Follow merged_into_id and edition_of_id chains using lightweight Core tuples (skipping large `album_json`).
+    rel_cols = (CatalogRelease.id, CatalogRelease.merged_into_id, CatalogRelease.edition_of_id, CatalogRelease.album_id)
+    rows = (await s.execute(select(*rel_cols).where(CatalogRelease.id == any_(literal(list(rel_ids)))))).all()
+    by_id: dict[int, tuple[int | None, int | None, int | None]] = {
+        int(rid): (merged, ed, alb) for rid, merged, ed, alb in rows
+    }
     frontier = {
-        t for r in rows for t in (r.merged_into_id, r.edition_of_id) if t and t not in by_id
+        t for merged, ed, _alb in by_id.values() for t in (merged, ed) if t and t not in by_id
     }
     while frontier:
-        more = list((await s.execute(select(CatalogRelease).where(CatalogRelease.id.in_(frontier)))).scalars())
-        for r in more:
-            by_id[r.id] = r
+        more = (await s.execute(select(*rel_cols).where(CatalogRelease.id == any_(literal(list(frontier)))))).all()
+        for rid, merged, ed, alb in more:
+            by_id[int(rid)] = (merged, ed, alb)
         frontier = {
-            t for r in more for t in (r.merged_into_id, r.edition_of_id) if t and t not in by_id
+            t for _rid, merged, ed, _alb in more for t in (merged, ed) if t and t not in by_id
         }
-    all_ids = set(by_id)
+    all_ids = list(by_id)
     # Also include releases merged into or attached as editions of any of these roots.
-    related_in = list((await s.execute(
-        select(CatalogRelease).where(
-            or_(CatalogRelease.merged_into_id.in_(all_ids), CatalogRelease.edition_of_id.in_(all_ids))
+    related_in = (await s.execute(
+        select(*rel_cols).where(
+            or_(CatalogRelease.merged_into_id == any_(literal(all_ids)), CatalogRelease.edition_of_id == any_(literal(all_ids)))
         )
-    )).scalars())
-    for r in related_in:
-        by_id[r.id] = r
-        all_ids.add(r.id)
+    )).all()
+    for rid, merged, ed, alb in related_in:
+        by_id[int(rid)] = (merged, ed, alb)
+    all_ids = list(by_id)
 
     def root_of(rid: int) -> int:
         seen_ids: set[int] = set()
         cur = rid
-        while cur not in seen_ids and (row := by_id.get(cur)):
-            nxt = row.merged_into_id if row.merged_into_id in by_id else (
-                row.edition_of_id if row.edition_of_id in by_id else None
-            )
+        while cur not in seen_ids and (row := by_id.get(cur)) is not None:
+            merged, ed, _alb = row
+            nxt = merged if merged in by_id else (ed if ed in by_id else None)
             if nxt is None:
                 break
             seen_ids.add(cur)
@@ -372,14 +471,14 @@ async def _album_records(s: AsyncSession, kept: Sequence[Subject], seen: set[str
         return cur
 
     groups: dict[int, set[str]] = {}
-    for rid, row in by_id.items():
+    for rid, (_merged, _ed, alb) in by_id.items():
         rt = root_of(rid)
         g = groups.setdefault(rt, set())
         g.add(f"ref:{rid}")
-        if row.album_id is not None:
-            g.add(f"ref:lib:{row.album_id}")
+        if alb is not None:
+            g.add(f"ref:lib:{alb}")
     for ref, rid in (await s.execute(
-        select(CatalogReleaseRef.ref, CatalogReleaseRef.release_id).where(CatalogReleaseRef.release_id.in_(all_ids))
+        select(CatalogReleaseRef.ref, CatalogReleaseRef.release_id).where(CatalogReleaseRef.release_id == any_(literal(all_ids)))
     )).all():
         groups.setdefault(root_of(rid), set()).add(f"ref:{ref}")
     return [
@@ -404,11 +503,11 @@ async def _artist_records(s: AsyncSession, kept: Sequence[Subject], seen: set[st
 
 
 async def _track_subjects(s: AsyncSession, events: Iterable[Any] = (), *, refs: Iterable[str] = (),
-                          songs: Iterable[str] = ()) -> list[SubjectView]:
+                          songs: Iterable[str] = (), track_ids: Iterable[int] = ()) -> list[SubjectView]:
     """The names of the tracks these events, `refs` and `songs` speak of (`subjects_of`), read from the library."""
 
     out: list[SubjectView] = []
-    ids: set[int] = set()
+    ids: set[int] = {tid for tid in track_ids if tid}
     refs, songs = {x for x in refs if x}, {x for x in songs if x}
     for e in events:
         if (e.target_type or "track") != "track":
@@ -420,28 +519,27 @@ async def _track_subjects(s: AsyncSession, events: Iterable[Any] = (), *, refs: 
         if nd := getattr(e, "nd_song_id", None):
             songs.add(nd)
 
-    def chunks(values: set) -> Iterable[list]:
-        values = sorted(values)
-        return (values[k:k + 500] for k in range(0, len(values), 500))
-
-    for part in chunks(refs):
-        ids.update((await s.execute(select(Track.id).where(Track.ref.in_(part)))).scalars())
-        ids.update((await s.execute(select(TrackCatalogRef.track_id).where(TrackCatalogRef.ref.in_(part)))).scalars())
-    for part in chunks(songs):
-        ids.update((await s.execute(select(TrackFile.track_id).where(TrackFile.nd_song_id.in_(part)))).scalars())
+    ref_list = list(refs)
+    song_list = list(songs)
+    if ref_list:
+        ids.update((await s.execute(select(Track.id).where(Track.ref == any_(literal(ref_list))))).scalars())
+        ids.update((await s.execute(select(TrackCatalogRef.track_id).where(TrackCatalogRef.ref == any_(literal(ref_list))))).scalars())
+    if song_list:
+        ids.update((await s.execute(select(TrackFile.track_id).where(TrackFile.nd_song_id == any_(literal(song_list))))).scalars())
     tracks: dict[int, tuple] = {}
     files: dict[int, list[str]] = {}
     extra_refs: dict[int, set[str]] = {}
-    for part in chunks(ids):
+    id_list = list(ids)
+    if id_list:
         for row in (await s.execute(select(Track.id, Track.ref, Track.title, Track.artist, Track.duration_s)
-                                    .where(Track.id.in_(part)))).all():
+                                    .where(Track.id == any_(literal(id_list))))).all():
             tracks[row[0]] = row
         for track_id, song in (await s.execute(select(TrackFile.track_id, TrackFile.nd_song_id).where(
-                TrackFile.track_id.in_(part), TrackFile.nd_song_id.is_not(None))
+                TrackFile.track_id == any_(literal(id_list)), TrackFile.nd_song_id.is_not(None))
                 .order_by(TrackFile.main, TrackFile.id))).all():
             files.setdefault(track_id, []).append(song)
         for track_id, cref in (await s.execute(
-            select(TrackCatalogRef.track_id, TrackCatalogRef.ref).where(TrackCatalogRef.track_id.in_(part))
+            select(TrackCatalogRef.track_id, TrackCatalogRef.ref).where(TrackCatalogRef.track_id == any_(literal(id_list)))
         )).all():
             extra_refs.setdefault(track_id, set()).add(cref)
     for track_id, ref, title, artist, duration in tracks.values():
@@ -617,15 +715,18 @@ async def clear_pending(s: AsyncSession, user_id: int, ref: str):
 
 async def imported_targets(s: AsyncSession, user_id: int) -> set[tuple[str, str]]:
     """All known import provenance, including old album/artist imports conservatively matched by catalog ref."""
-    keys = set()
-    imports = list((await s.execute(select(Import).where(Import.user_id == user_id))).scalars())
-    for imp in imports:
-        opts = imp.options_json or {}
+    keys: set[tuple[str, str]] = set()
+    imports = (await s.execute(select(Import.id, Import.options_json).where(Import.user_id == user_id))).all()
+    if not imports:
+        return keys
+    imp_ids = [int(imp_id) for imp_id, _ in imports]
+    for _imp_id, opts_json in imports:
+        opts = opts_json or {}
         for typ, opt in (("track", "liked"), ("album", "liked_album_ids"), ("artist", "liked_artist_ids")):
             keys.update((typ, f"nd:{x}") for x in opts.get(opt, []))
     rows = (await s.execute(select(ImportItem.ref, ImportCollection.kind).join(
         ImportCollection, ImportCollection.id == ImportItem.collection_id).where(
-        ImportItem.import_id.in_([i.id for i in imports]), ImportCollection.selected.is_(True),
+        ImportItem.import_id == any_(literal(imp_ids)), ImportCollection.selected.is_(True),
         ImportCollection.kind.in_(("likes", "albums", "artists")), ImportItem.ref.is_not(None)))).all()
     kinds = {"likes": "track", "albums": "album", "artists": "artist"}
     keys.update((kinds[k], f"ref:{r}") for r, k in rows)

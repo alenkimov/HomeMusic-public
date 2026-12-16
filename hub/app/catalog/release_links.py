@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Sequence, Set
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import corrections
-from app.catalog.identity import recording_evidence
+from app.catalog.identity import compare_recordings, recording
 from app.catalog.models import CatalogAlbum, CatalogTrack
-from app.identity.recordings import ROUNDING_S
+from app.identity.recordings import ROUNDING_S, Recording
 from app.library import tracks
 from app.library.artists import NOBODY_KNOWN, reader_of
 from app.matching import versions
@@ -44,10 +46,26 @@ class AttachmentEvidence:
     missing_spotify_refs: frozenset[str] = frozenset()
 
 
+@lru_cache(maxsize=32768)
+def _name_version_title(title: str) -> tuple[str, str | None]:
+    text, label = versions.track_version(title)
+    return (to_latin(text) or text), label
+
+
 def _name_version(track: CatalogTrack) -> tuple[str, str | None]:
     """The track's script-folded name and the version it says (`versions.track_version`)."""
-    text, label = versions.track_version(track.title)
-    return (to_latin(text) or text), label
+    return _name_version_title(track.title)
+
+
+def _track_refs(track: CatalogTrack) -> tuple[str, ...]:
+    refs: list[str] = []
+    if track.ref:
+        refs.append(track.ref)
+    if track.verified_audio_ref:
+        refs.append(track.verified_audio_ref)
+    if track.spotify_id:
+        refs.append(f"sp:{track.spotify_id}")
+    return tuple(refs)
 
 
 def recording_keys(album: CatalogAlbum) -> set[str]:
@@ -77,9 +95,14 @@ def _credited(album: CatalogAlbum, single: CatalogAlbum, people: Reader) -> bool
     return bool(ours) and (ours in people.credited(single) or any(ours in people.credited(t) for t in single.tracks or []))
 
 
-def recording_weight(a: CatalogTrack, b: CatalogTrack, people: Reader | None = None) -> int:
-    people = people or _nobody()
-    evidence = recording_evidence(a, b, people=people)
+def _weight_with_recs(
+    a: CatalogTrack,
+    rec_a: Recording,
+    b: CatalogTrack,
+    rec_b: Recording,
+    people: Reader,
+) -> int:
+    evidence = compare_recordings(rec_a, rec_b)
     if evidence.same_ref:
         return SAME_REF_WEIGHT
     if evidence.same_code and not ({"explicit", "artist_ref"} & set(evidence.conflicts)):
@@ -94,8 +117,8 @@ def recording_weight(a: CatalogTrack, b: CatalogTrack, people: Reader | None = N
         return SAME_REF_WEIGHT if evidence.same_ref else SAME_ISRC_WEIGHT
     if evidence.same_code or evidence.duration_delta is None:
         return 0
-    if title_a and title_a == title_b and (artists := people.credited(a)):
-        peers = people.credited(b)
+    if title_a and title_a == title_b and (artists := rec_a.people or people.credited(a)):
+        peers = rec_b.people or people.credited(b)
         # one catalog credits the track to its main artist alone, another to everyone on it (Deezer's «WE», Spotify's
         # «WE, Daniel Shake»): the one within the other
         if peers and (artists <= peers or peers <= artists):
@@ -103,32 +126,117 @@ def recording_weight(a: CatalogTrack, b: CatalogTrack, people: Reader | None = N
     return 0
 
 
-def matches(album: CatalogAlbum, single: CatalogAlbum, people: Reader | None = None) -> list[Match]:
+def recording_weight(
+    a: CatalogTrack,
+    b: CatalogTrack,
+    people: Reader | None = None,
+    *,
+    rec_cache: dict[int, Recording] | None = None,
+) -> int:
+    people = people or _nobody()
+    if rec_cache is not None:
+        rec_a = rec_cache.get(id(a))
+        if rec_a is None:
+            rec_a = rec_cache[id(a)] = recording(a, people=people)
+        rec_b = rec_cache.get(id(b))
+        if rec_b is None:
+            rec_b = rec_cache[id(b)] = recording(b, people=people)
+    else:
+        rec_a, rec_b = recording(a, people=people), recording(b, people=people)
+    return _weight_with_recs(a, rec_a, b, rec_b, people)
+
+
+class AlbumIndex:
+    """Pre-indexed non-bonus tracks of an album by `(ref, isrc, stem)` with cached `Recording`s for O(1) lookup."""
+
+    __slots__ = ("album", "by_isrc", "by_orig_stem", "by_ref", "by_stem", "originals", "recs")
+
+    def __init__(self, album: CatalogAlbum, people: Reader) -> None:
+        self.album = album
+        self.originals = [t for t in album.tracks or [] if not t.album_bonus]
+        self.by_ref: dict[str, list[CatalogTrack]] = defaultdict(list)
+        self.by_isrc: dict[str, list[CatalogTrack]] = defaultdict(list)
+        self.by_stem: dict[str, list[CatalogTrack]] = defaultdict(list)
+        self.by_orig_stem: dict[str, list[CatalogTrack]] = defaultdict(list)
+        self.recs: dict[int, Recording] = {}
+        for target in self.originals:
+            self.recs[id(target)] = recording(target, people=people)
+            for ref in _track_refs(target):
+                self.by_ref[ref].append(target)
+            if code := clean_isrc(target.isrc):
+                self.by_isrc[code].append(target)
+            stem, label = _name_version(target)
+            if stem:
+                self.by_stem[stem].append(target)
+                if label is None:
+                    self.by_orig_stem[stem].append(target)
+
+    def candidates(self, track: CatalogTrack, stem: str) -> list[CatalogTrack]:
+        found: dict[int, CatalogTrack] = {}
+        for ref in _track_refs(track):
+            for target in self.by_ref.get(ref, ()):
+                found[id(target)] = target
+        if code := clean_isrc(track.isrc):
+            for target in self.by_isrc.get(code, ()):
+                found[id(target)] = target
+        if stem:
+            for target in self.by_stem.get(stem, ()):
+                found[id(target)] = target
+        return list(found.values())
+
+
+def matches(
+    album: CatalogAlbum,
+    single: CatalogAlbum,
+    people: Reader | None = None,
+    *,
+    index: AlbumIndex | None = None,
+    rec_cache: dict[int, Recording] | None = None,
+) -> list[Match]:
     """The single's tracks on the album, each the album's recording or a version of its song. `people`: the Hub's
     `artists.Reader` of the two (`artists.reader_of`) — without it, names alone tell who is who."""
     people = people or _nobody()
     if album.record_type != "album" or single.record_type not in SHORT_RELEASES or not _credited(album, single, people):
         return []
-    originals = [t for t in album.tracks or [] if not t.album_bonus]
     tracks = single.tracks or []
-    if not originals or not tracks or (single.nb_tracks is not None and len(tracks) != single.nb_tracks):
+    if not tracks or (single.nb_tracks is not None and len(tracks) != single.nb_tracks):
+        return []
+    idx = index if index is not None else AlbumIndex(album, people)
+    if not idx.originals:
         return []
     result = []
     for track in tracks:
-        same = [(weight, target) for target in originals if (weight := recording_weight(target, track, people))]
+        stem, label = _name_version(track)
+        cand_targets = idx.candidates(track, stem)
+        if cand_targets:
+            if rec_cache is not None:
+                rec_track = rec_cache.get(id(track))
+                if rec_track is None:
+                    rec_track = rec_cache[id(track)] = recording(track, people=people)
+            else:
+                rec_track = recording(track, people=people)
+            same = [
+                (weight, target)
+                for target in cand_targets
+                if (weight := _weight_with_recs(target, idx.recs[id(target)], track, rec_track, people))
+            ]
+        else:
+            same = []
         top = max((weight for weight, _ in same), default=0)
         linked = [target for weight, target in same if weight == top]
         if len(linked) == 1:
             result.append(Match(track, linked[0], top))
             continue
-        stem, label = _name_version(track)
         if len(linked) > 1 or not stem or not label:
             return []
-        versions = [target for target in originals if _name_version(target) == (stem, None)
-                    and people.credited(target) & people.credited(track)]
-        if len(versions) != 1:
+        track_people = people.credited(track)
+        versions_hit = [
+            target for target in idx.by_orig_stem.get(stem, ())
+            if (idx.recs[id(target)].people or people.credited(target)) & track_people
+        ]
+        if len(versions_hit) != 1:
             return []
-        result.append(Match(track, versions[0], 1, label))
+        result.append(Match(track, versions_hit[0], 1, label))
     return result
 
 
@@ -138,7 +246,8 @@ async def match_editions(s: AsyncSession, album: CatalogAlbum, rows: list[Catalo
 
     singles = await corrections.albums(s, [edition_snapshot(row) for row in rows])
     people = await reader_of(s, [album, *singles])
-    pairs = [matches(album, single, people) for single in singles]
+    idx = AlbumIndex(album, people)
+    pairs = [matches(album, single, people, index=idx) for single in singles]
     return pairs if all(pairs) else []
 
 
@@ -273,7 +382,8 @@ async def attachment_evidence(s: AsyncSession, album: CatalogAlbum, rows: Sequen
 
     alternatives = await corrections.albums(s, (copy for _, copy in told))
     people = await reader_of(s, [album, *alternatives])
-    alternative_groups = [matches(album, alt, people) for alt in alternatives]
+    idx = AlbumIndex(album, people)
+    alternative_groups = [matches(album, alt, people, index=idx) for alt in alternatives]
     positions = {ident: {pair.album_track.ref for pair in group} for ident, group in zip(ids, groups, strict=True)}
     if any({pair.album_track.ref for pair in group} != positions[ident]
            for (ident, _), group in zip(told, alternative_groups, strict=True)):

@@ -40,6 +40,15 @@ def test_two_pictures_of_one_recording_and_of_two():
     # a version over the same music (other words): alike, not the same
     version = [v ^ (rnd.getrandbits(32) & rnd.getrandbits(32) & rnd.getrandbits(32)) for v in one]
     assert acoustic.ALIKE <= acoustic.likeness(one, version) < SAME_AUDIO
+    # Coarse-to-fine edge cases: max shift (+/-SHIFT), short clips (<192 frames), and mid-track muted gap
+    assert acoustic.likeness(one, other[acoustic.SHIFT:]) > 0.9
+    assert acoustic.likeness(other[acoustic.SHIFT:], one) > 0.9
+    short = one[:120]
+    assert acoustic.likeness(short, [v ^ 1 for v in short]) > 0.95
+    gapped = list(other)
+    for i in range(440, 452):  # 1.5s muted cut directly in the middle anchor region
+        gapped[i] = rnd.getrandbits(32)
+    assert acoustic.likeness(one, gapped) > 0.9
 
 
 async def test_an_upload_the_library_has(env):

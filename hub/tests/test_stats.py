@@ -376,3 +376,82 @@ async def test_counts_matches_listened_across_hub_scrobbles_and_spotify_history(
     # Forgetting Spotify history invalidates the grouped history cache
     assert (await c.delete("/api/stats/import")).status_code == 200
     assert (await c.get("/api/stats/counts")).json() == {"ndK": 2, "ndShort": 1}
+
+
+async def test_sql_stats_overview_auto_track_and_plays_since_parity(c):
+    """SQL-backed `overview`, `auto`, `track`, and incremental `plays(since=...)` match full `listened()` semantics."""
+    from app import stats
+    from app.db import session_scope
+    from app.models.accounts import User
+
+    now = datetime.now(UTC).replace(microsecond=0)
+    await post(
+        c,
+        *listen("ndK", 180_000, now - timedelta(days=2, hours=2), "p1"),
+        *listen("ndK", 90_000, now - timedelta(hours=3), "p2"),
+        *listen("ndX", 10_000, now - timedelta(hours=2), "p3"),  # skip (10s)
+        *listen("ndX", 150_000, now - timedelta(days=120), "p4"),
+        *listen("ndX", 150_000, now - timedelta(days=119), "p5"),
+        *listen("ndX", 150_000, now - timedelta(days=118), "p6"),
+    )
+    history_rows = [
+        {"ts": (now - timedelta(days=10)).isoformat(), "ms_played": 200_000,
+         "master_metadata_track_name": "Группа крови", "master_metadata_album_artist_name": "Кино",
+         "master_metadata_album_album_name": "Группа крови", "spotify_track_uri": "spotify:track:spK"},
+        {"ts": (now - timedelta(days=40)).isoformat(), "ms_played": 60_000,
+         "master_metadata_track_name": "Вне библиотеки", "master_metadata_album_artist_name": "Гость",
+         "master_metadata_album_album_name": "Сингл", "spotify_track_uri": "spotify:track:spUnlinked"},
+    ]
+    r = await c.post("/api/stats/import", files={"files": ("StreamingHistory0.json", json.dumps(history_rows).encode(), "application/json")})
+    assert r.status_code == 200
+
+    async with session_scope() as s:
+        uid = (await s.execute(select(User.id))).scalars().first()
+        assert uid is not None
+        # Non-UTC timezone + both metrics across periods
+        ov_month = await stats.overview(s, uid, period="month", by="plays", timezone="Europe/Moscow", limit=10)
+        assert ov_month.summary.plays == 3 and ov_month.summary.skips == 1 and ov_month.summary.attempts == 4
+        assert ov_month.imported == 2
+        ov_all_time = await stats.overview(s, uid, period="all", by="time", timezone="Europe/Moscow", limit=10)
+        assert ov_all_time.summary.plays == 7 and ov_all_time.summary.attempts == 8
+
+        # `auto` forgotten vs top-month
+        forgotten = await stats.auto(s, uid, "forgotten")
+        assert [(x.nd_song_id, x.plays) for x in forgotten] == [("ndX", 3)]
+        top_month = await stats.auto(s, uid, "top-month")
+        assert [(x.nd_song_id, x.plays) for x in top_month] == [("ndK", 3)]
+
+        # `track` single-song SQL matches `listened`
+        trk = await stats.track(s, uid, "ndK")
+        assert trk.plays == 3 and trk.ms == 470_000 and sum(trk.weeks) == 3
+
+        # Incremental `plays(since=...)` returns strictly newer plays
+        cutoff = (now - timedelta(hours=5)).replace(tzinfo=None)
+        inc = await stats.plays(s, uid, since=cutoff)
+        assert len(inc) == 2 and all(p.ts > cutoff for p in inc)
+
+        # `stats.track` falls back to `ref` when `nd_song_id` on an old PlayEvent is stale/deleted
+        from app.models.library import Track, TrackFile
+        from app.models.plays import PlayEvent
+
+        tr = Track(artist="StaleA", title="StaleT", fingerprint="stale-fp", ref="dz:stale-ref", duration_s=200)
+        s.add(tr)
+        await s.flush()
+        s.add(TrackFile(track_id=tr.id, uid="stale-tf", path="stale/1.mp3", nd_song_id="nd-current-stale", main=True))
+        naive_now = now.replace(tzinfo=None)
+        s.add_all([
+            PlayEvent(
+                user_id=uid, event_id="ev-stale-pb", ts=naive_now - timedelta(minutes=30),
+                kind="finish", client="pwa", ref="dz:stale-ref", nd_song_id="nd-deleted-old",
+                playback_id="pb-stale", device_id="dev-stale", listened_ms=180_000, duration_s=200,
+                received_at=naive_now,
+            ),
+            PlayEvent(
+                user_id=uid, event_id="ev-stale-sc", ts=naive_now - timedelta(minutes=20),
+                kind="finish", client="navidrome", ref="dz:stale-ref", nd_song_id="nd-deleted-old",
+                duration_s=200, received_at=naive_now,
+            ),
+        ])
+        await s.flush()
+        stale_out = await stats.track(s, uid, "nd-current-stale", now=naive_now)
+        assert stale_out.plays == 2 and stale_out.ms == 380_000

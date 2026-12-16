@@ -8,13 +8,13 @@ import numpy as np
 NEG_WEIGHT = 0.5
 
 
-@dataclass
+@dataclass(slots=True)
 class Near:
     key: str
     sim: float
 
 
-@dataclass
+@dataclass(slots=True)
 class Scored:
     key: str
     pos: float | None
@@ -38,31 +38,65 @@ def score(
     """Each candidate: cosine to the weighted center of the positive profile keys (`pos`) and of the negative ones
     (`neg`, weights taken by absolute value), `score = pos − 0.5·neg`, the `top` nearest positive keys and the
     nearest negative one. A candidate that is itself in the profile is not its own neighbour."""
+    if not candidates:
+        return []
+    ckeys = list(candidates.keys())
+    C = np.stack([candidates[k] for k in ckeys])
     pkeys = [k for k, (_, w) in profile.items() if w > 0]
     nkeys = [k for k, (_, w) in profile.items() if w < 0]
     P = np.stack([profile[k][0] for k in pkeys]) if pkeys else np.zeros((0, 1), np.float32)
     N = np.stack([profile[k][0] for k in nkeys]) if nkeys else np.zeros((0, 1), np.float32)
     cp = _center(P, np.array([profile[k][1] for k in pkeys])) if pkeys else None
     cn = _center(N, np.array([-profile[k][1] for k in nkeys])) if nkeys else None
-    out = []
-    for key, v in candidates.items():
-        pos = float(v @ cp) if cp is not None else None
-        neg = float(v @ cn) if cn is not None else None
-        nearest: list[Near] = []
-        if pkeys:
-            sims = P @ v
-            for i in np.argsort(-sims):
-                if pkeys[i] == key:
-                    continue
-                nearest.append(Near(pkeys[i], float(sims[i])))
-                if len(nearest) >= top:
-                    break
-        nearest_neg = None
-        if nkeys:
-            sims = N @ v
-            order = [i for i in np.argsort(-sims) if nkeys[i] != key]
-            if order:
-                nearest_neg = Near(nkeys[order[0]], float(sims[order[0]]))
+    pos_all = (C @ cp).tolist() if cp is not None else None
+    neg_all = (C @ cn).tolist() if cn is not None else None
+
+    top_idx_list: list[list[int]] | None = None
+    top_val_list: list[list[float]] | None = None
+    if pkeys and top > 0:
+        ps = C @ P.T
+        p_idx = {k: i for i, k in enumerate(pkeys)}
+        for r, key in enumerate(ckeys):
+            if (j := p_idx.get(key)) is not None:
+                ps[r, j] = -np.inf
+        k_top = min(top, len(pkeys))
+        if len(pkeys) > k_top:
+            cand_idx = np.argpartition(ps, len(pkeys) - k_top, axis=1)[:, -k_top:]
+            cand_vals = np.take_along_axis(ps, cand_idx, axis=1)
+            sub_order = np.argsort(-cand_vals, axis=1)
+            top_idx_list = np.take_along_axis(cand_idx, sub_order, axis=1).tolist()
+            top_val_list = np.take_along_axis(cand_vals, sub_order, axis=1).tolist()
+        else:
+            order = np.argsort(-ps, axis=1)
+            top_idx_list = order.tolist()
+            top_val_list = np.take_along_axis(ps, order, axis=1).tolist()
+
+    best_neg_idx_list: list[int] | None = None
+    best_neg_val_list: list[float] | None = None
+    if nkeys:
+        ns = C @ N.T
+        n_idx = {k: i for i, k in enumerate(nkeys)}
+        for r, key in enumerate(ckeys):
+            if (j := n_idx.get(key)) is not None:
+                ns[r, j] = -np.inf
+        best_neg_idx = np.argmax(ns, axis=1)
+        best_neg_idx_list = best_neg_idx.tolist()
+        best_neg_val_list = ns[np.arange(len(ckeys)), best_neg_idx].tolist()
+
+    out: list[Scored] = []
+    for r, key in enumerate(ckeys):
+        pos = float(pos_all[r]) if pos_all is not None else None
+        neg = float(neg_all[r]) if neg_all is not None else None
+        nearest: list[Near] = (
+            [Near(pkeys[i], sim) for i, sim in zip(top_idx_list[r], top_val_list[r], strict=True) if sim != -np.inf]
+            if top_idx_list is not None and top_val_list is not None
+            else []
+        )
+        nearest_neg: Near | None = (
+            Near(nkeys[best_neg_idx_list[r]], best_neg_val_list[r])
+            if best_neg_idx_list is not None and best_neg_val_list is not None and best_neg_val_list[r] != -np.inf
+            else None
+        )
         out.append(Scored(key, pos, neg, (pos or 0.0) - NEG_WEIGHT * (neg or 0.0), nearest, nearest_neg))
     return out
 

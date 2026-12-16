@@ -41,15 +41,20 @@ def recording(track: Any, *, credited: Sequence[str] = (), refs: Sequence[str] =
     )
 
 
+def compare_recordings(left: Recording, right: Recording, *, tolerance: float = SAME_RECORDING_S) -> Comparison:
+    """Compare two prebuilt `Recording` descriptors (avoiding repeated `Recording` allocation on hot loops)."""
+    combined = bool(left.codes and right.codes) and (
+        any(contains_multiple_credits(name, list(right.artists)) for name in left.artists)
+        or any(contains_multiple_credits(name, list(left.artists)) for name in right.artists)
+    )
+    return compare(left, right, tolerance=tolerance, combined_credits=combined)
+
+
 def recording_evidence(a: Any, b: Any, *, credited: Sequence[str] = (), tolerance: float = SAME_RECORDING_S,
                        people: Any = None) -> Comparison:
     """`people`: the Hub's `artists.Reader` of the two — who they are credited to decides, not their names."""
-    left, right = recording(a, credited=credited, people=people), recording(b, people=people)
-    combined = bool(left.codes and right.codes) and (
-        any(contains_multiple_credits(name, right.artists) for name in left.artists)
-        or any(contains_multiple_credits(name, left.artists) for name in right.artists)
-    )
-    return compare(left, right, tolerance=tolerance, combined_credits=combined)
+    return compare_recordings(recording(a, credited=credited, people=people), recording(b, people=people),
+                              tolerance=tolerance)
 
 
 def same_recording(a: Any, b: Any) -> bool:

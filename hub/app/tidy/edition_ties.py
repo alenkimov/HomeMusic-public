@@ -16,6 +16,7 @@ from app.catalog import corrections, namesakes, registry, release_links
 from app.catalog.identity import edition_pairs, edition_version, edition_weights_matrix, match_edition_tracks
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.catalog.release_editions import merge_release_editions, part_release_editions
+from app.identity.recordings import Recording
 from app.identity.tracklists import pair_positions_matrix
 from app.library.artists import Reader, reader_of
 from app.matching import versions
@@ -242,7 +243,8 @@ async def _attached_targets(s: AsyncSession, albums: dict[int, CatalogAlbum]) ->
         ident for ident, group in children.items() if any(row.album_json.get("record_type") == "album" for row in group)}
 
 
-def _studio_albums(albums: dict[int, CatalogAlbum], candidates: set[int], people: Reader | None = None) -> dict[int, CatalogAlbum]:
+def _studio_albums(albums: dict[int, CatalogAlbum], candidates: set[int], people: Reader | None = None,
+                   *, rec_cache: dict[int, Recording] | None = None) -> dict[int, CatalogAlbum]:
     tracks = defaultdict(list)
     for ident, album in albums.items():
         if album.release_date:
@@ -261,7 +263,7 @@ def _studio_albums(albums: dict[int, CatalogAlbum], candidates: set[int], people
                     previous = albums[other]
                     earlier = normalize_title(EDITION_SUFFIX.sub("", previous.title)).text
                     if (earlier != name and (album.release_date - previous.release_date).days >= 90
-                            and release_links.recording_weight(prior, track, people)):
+                            and release_links.recording_weight(prior, track, people, rec_cache=rec_cache)):
                         copied.add(track.ref)
                         earlier_titles.add(earlier)
         if len(earlier_titles) < 2 or len(copied) < max(4, len(album.tracks or []) // 2):
@@ -270,8 +272,19 @@ def _studio_albums(albums: dict[int, CatalogAlbum], candidates: set[int], people
 
 
 def _attachment(single: CatalogAlbum, albums: dict[int, CatalogAlbum], grouped: set[int],
-                people: Reader | None = None) -> tuple[int, str] | None:
-    candidates = {ident: pairs for ident, album in albums.items() if (pairs := release_links.matches(album, single, people))}
+                people: Reader | None = None,
+                *,
+                album_indexes: dict[int, release_links.AlbumIndex] | None = None,
+                rec_cache: dict[int, Recording] | None = None) -> tuple[int, str] | None:
+    candidates = {
+        ident: pairs
+        for ident, album in albums.items()
+        if (pairs := release_links.matches(
+            album, single, people,
+            index=album_indexes.get(ident) if album_indexes is not None else None,
+            rec_cache=rec_cache,
+        ))
+    }
     if not candidates:
         return None
     titles = {ident: normalize_title(albums[ident].title).text for ident in candidates}
@@ -320,7 +333,10 @@ def _plan_cpu(
     dict[tuple[str, str], list[CatalogAlbum]],
 ]:
     """Run the CPU-heavy matching core of `plan()` off the asyncio event loop."""
-    targets = _studio_albums(raw_targets, {ident for ident, tkeys in target_keys.items() if tkeys & wanted}, people)
+    rec_cache: dict[int, Recording] = {}
+    targets = _studio_albums(raw_targets, {ident for ident, tkeys in target_keys.items() if tkeys & wanted},
+                             people, rec_cache=rec_cache)
+    album_indexes = {ident: release_links.AlbumIndex(album, people) for ident, album in targets.items()}
     originals: dict[tuple[str, str], list[tuple[int, CatalogAlbum]]] = {}
     expanded_targets: dict[tuple[str, str], list[tuple[int, CatalogAlbum]]] = {}
     editions: dict[tuple[str, str], list[CatalogAlbum]] = {}
@@ -340,7 +356,8 @@ def _plan_cpu(
         if album.record_type in release_links.SHORT_RELEASES and targets:
             sub_targets = {i: target for i, target in targets.items() if target_keys[i] & keys[ident]}
             if sub_targets:
-                attached = _attachment(album, sub_targets, grouped, people)
+                attached = _attachment(album, sub_targets, grouped, people,
+                                       album_indexes=album_indexes, rec_cache=rec_cache)
                 if attached is not None:
                     attached_cands[ident] = attached
         key = edition_key(album)

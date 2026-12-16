@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from datetime import datetime
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import any_, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import auth
@@ -137,6 +137,7 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
             unstarred = await confirmed_unstars(nd, set().union(*candidates.values()))
             confirmed = {key for key, targets in candidates.items() if targets <= unstarred}
     changed = 0
+    cleared_pending_ids: list[int] = []
     for key in sorted(before.keys() | have.keys()):
         state, target = before.get(key), have.get(key)
         if state and state.liked and target is None and not state.event.mirror_pending and key not in confirmed:
@@ -150,7 +151,7 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
                     observed = await _checked_stars(nd, [(typ, nd_id)])
                     if observed.get((typ, nd_id)) is not state.liked:
                         continue
-                state.event.mirror_pending = False
+                cleared_pending_ids.append(state.event.id)
             continue
         if state and now - state.received_at < GRACE:
             continue
@@ -171,6 +172,8 @@ async def reconcile(s: AsyncSession, user: User, body: dict, *, now: datetime | 
                          operation=f"ndsync:{state.event.event_id}:{int(bool(target))}", client="navidrome",
                          context="favorite:reconcile")
             changed += 1
+    if cleared_pending_ids:
+        await s.execute(update(PlayEvent).where(PlayEvent.id == any_(literal(cleared_pending_ids))).values(mirror_pending=False))
     sync = await s.get(NavidromeSync, user.id)
     if sync is None:
         sync = NavidromeSync(user_id=user.id, last_scrobble_id=0)
@@ -207,9 +210,12 @@ async def deliver_pending(s: AsyncSession) -> None:
         finally:
             await nd.aclose()
         delivered = [st for st in ready if st.nd_id in listed]
-        for st in delivered:
-            st.event.mirror_pending = False
         if delivered:
+            await s.execute(
+                update(PlayEvent)
+                .where(PlayEvent.id == any_(literal([st.event.id for st in delivered])))
+                .values(mirror_pending=False)
+            )
             bus.publish(user_id, "library", {"kind": "starred", "song_ids": [st.nd_id for st in delivered]})
     await s.flush()
 

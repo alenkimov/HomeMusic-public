@@ -1,160 +1,34 @@
-"""HomeMusic Hub: FastAPI app (API + PWA static files) with in-process job workers."""
+"""HomeMusic Hub: combined FastAPI app (API + PWA + in-process job workers) for local dev, tests and OpenAPI spec."""
 
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import logging
 from contextlib import asynccontextmanager
-from typing import Any
 
-from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi import FastAPI
 
-from app import checks, db, listen, outbound, playlists_mirror, relay, staging, telegram_chats
-from app import tags as track_tags
+from app import listen
 from app import version as hub_version
+from app.api.app_common import ForGood, HubMark, mount_http, start_common, stop_common
+from app.api.main_worker import JOB_MODULES, start_worker_tasks
 from app.api.routers import ROUTERS
-from app.artist_pages import loop as artist_pages_loop
-from app.audio_features import loop as audio_features_loop
-from app.backup import restore as backup_restore
-from app.backup import service as backup_service
-from app.catalog import discography_pages, namesakes
-from app.checks import probes
-from app.checks.probes import loop as checks_loop
 from app.config import get_settings
-from app.db import session_scope
-from app.etag import ETagMiddleware
-from app.for_you import loop as for_you_loop
-from app.genres import loop as genres_loop
-from app.grey_tracks import loop as grey_tracks_loop
-from app.housekeeping import scheduler_loop
-from app.imports import core as imports_core
-from app.imports import import_create, import_fetch
-from app.imports.import_state import recovery_loop, resume_orphaned
-from app.jobs import artists as artist_jobs
-from app.jobs import download_covers, downloads, nd_scan
-from app.jobs.download_covers import owe_missing_covers
-from app.jobs.downloads import recover_interrupted
-from app.jobs.queue import WorkerPool, recover_stale
-from app.library import artists as artist_names
-from app.library.acoustic import loop as doubles_loop
-from app.library.cards import keep_fresh
-from app.library.tracks import fold_known
-from app.listenbrainz import loop as listenbrainz_loop
-from app.logging_setup import log_file, setup_logging
-from app.lyrics.bg_translate import loop as lyrics_translate_loop
-from app.mixes import core as mixes_core
-from app.mixes import discover, smart, wave
-from app.mixes.core import schedule_loop
-from app.mixes.discover import loop as discoveries_loop
-from app.moods import loop as moods_loop
-from app.outbound import PurposeMiddleware, set_purpose
-from app.playlists_mirror import loop as playlists_loop
-from app.plays import scrobbles_loop
-from app.releases import loop as releases_loop
-from app.services import svc
-from app.tidy import ai_flush, lyric_sources, recordings, scan_wrong_audio, spotify_isrc
-from app.timings import TimingMiddleware
-from app.uncensor_audio import loop as uncensor_loop
-from app.updates import loop as updates_loop
-from app.vocal import loop as vocal_loop
-from app.watchdog import watchdog
+from app.jobs.queue import WorkerPool
+from app.mixes import smart, wave
 
 log = logging.getLogger("app")
 
-# the modules whose jobs the workers do: importing one registers its handlers (`app.jobs.queue.handler`)
-JOB_MODULES = (backup_restore, backup_service, discography_pages, probes, imports_core, import_create, import_fetch,
-               artist_jobs, downloads, download_covers, nd_scan, mixes_core, discover, playlists_mirror, lyric_sources,
-               recordings, spotify_isrc)
+__all__ = ["JOB_MODULES", "ForGood", "HubMark", "app", "create_app"]
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
-    setup_logging(s.log_level, log_file(s.data_dir, s.hub_role))
-    for d in (s.library_dir, s.staging_dir, s.trash_dir, s.backups_dir):
-        d.mkdir(parents=True, exist_ok=True)
-
-    await asyncio.to_thread(staging.move_old)  # the working folder moved off the music folder: what was there comes
-    await asyncio.to_thread(db.run_migrations)
-    db.init_engine()
-
-    watchdog.start()  # a loop held up is said in the log, with where
-
-    relay.start()  # the Hub as two processes (`hub_role`): what passes between them
-
-    await outbound.start(sweeping=s.hub_role != "api")  # the proxies of outside requests, and their journal
-
-    checks.start()  # what the work says of each outside service (`app.checks`), written down every minute
-    worker = s.hub_role != "api"  # the jobs and the scheduled loops; the api only answers
-
-    svc.start()
-
-    await namesakes.load()  # what the catalog's client leaves out of an artist's releases
-
-    if worker:
-        async with session_scope() as names_s:  # every artist the library names is one the Hub knows
-            await artist_names.seed(names_s)
+    worker = s.hub_role != "api"
+    await start_common(s, sweeping=worker)
     pool = WorkerPool(s.cfg.jobs.workers)
-    tasks: list[asyncio.Task] = []
-    if worker and not s.disable_background:
-        n = await recover_stale()
-        if n:
-            log.info("re-queued %s interrupted jobs", n)
-
-        if n := await recover_interrupted():
-            log.info("re-queued %s interrupted downloads", n)
-
-        if n := await resume_orphaned():
-            log.info("resumed %s interrupted transfers", n)
-        pool.start()
-        tasks.append(_loop_task(recovery_loop(), "import-recovery"))
-        tasks.append(_loop_task(scheduler_loop(), "scheduler"))
-        tasks.append(_loop_task(scrobbles_loop(), "scrobbles"))
-
-        tasks.append(_loop_task(keep_fresh(), "track-cards"))
-        tasks.append(_loop_task(schedule_loop(), "mixes"))
-
-        tasks.append(_loop_task(releases_loop(), "releases"))
-
-        tasks.append(_loop_task(playlists_loop(), "playlists"))
-
-        tasks.append(_loop_task(discoveries_loop(), "discoveries"))
-        tasks.append(_loop_task(for_you_loop(), "for_you"))
-
-        tasks.append(_loop_task(listenbrainz_loop(), "listenbrainz"))
-        if s.telegram_bot_token.strip():
-            tasks.append(_loop_task(telegram_chats.poll(), "telegram"))
-        tasks.append(_loop_task(_sync_tags(), "tags"))
-
-        tasks.append(_loop_task(genres_loop(), "genres"))
-        tasks.append(_loop_task(grey_tracks_loop(), "grey-tracks"))
-        tasks.append(_loop_task(moods_loop(), "moods"))
-        tasks.append(_loop_task(audio_features_loop(), "audio-features"))
-        tasks.append(_loop_task(vocal_loop(), "vocal"))
-        tasks.append(_loop_task(uncensor_loop(), "uncensor-audio"))
-        tasks.append(_loop_task(ai_flush.loop(), "tidy-ai-flush"))
-        tasks.append(_loop_task(scan_wrong_audio.loop(), "wrong-audio"))
-        tasks.append(_loop_task(lyrics_translate_loop(), "lyrics-translate"))
-
-        tasks.append(_loop_task(artist_pages_loop(), "artist-pages"))
-
-        async def fold_stubs() -> None:  # once: tracks without a file whose song the library has as another track
-            if n := await fold_known():
-                log.info("folded %s tracks without a file into the library's tracks of their songs", n)
-
-            if n := await owe_missing_covers():
-                log.info("%s albums without a picture asked for the catalog's again", n)
-
-        tasks.append(asyncio.create_task(fold_stubs(), name="fold-stubs"))
-
-        tasks.append(_loop_task(doubles_loop(), "doubles"))
-
-        tasks.append(_loop_task(updates_loop(), "updates"))
-
-        tasks.append(_loop_task(checks_loop(), "service-checks"))
+    tasks: list[asyncio.Task] = await start_worker_tasks(pool) if worker else []
     log.info("hub %s (%s) started (%s)", hub_version.version(), hub_version.build()["commit"] or "?", s.hub_role)
     try:
         yield
@@ -166,99 +40,20 @@ async def lifespan(app: FastAPI):
         await listen.reset()
         await wave.reset()
         await smart.reset()
-        await svc.stop()
-        await checks.stop()
-        await outbound.stop()
-        await relay.stop()
-        await db.dispose()
-        await watchdog.close()
-
-
-def _loop_task(coro, name: str) -> asyncio.Task:
-    """A scheduled loop, its outside requests journaled as made for it (`app.outbound`)."""
-    ctx = contextvars.copy_context()
-    ctx.run(set_purpose, f"loop {name}")
-    return asyncio.create_task(coro, name=name, context=ctx)
-
-
-async def _sync_tags() -> None:
-    """The tags the Hub tells by itself, for the tracks that came while it was down (and all of them the first time)."""
-
-    try:
-        async with db.session_scope() as s:
-            await track_tags.sync(s)
-    except Exception:
-        log.exception("tags: the sync at start failed")
-
-
-class ForGood(StaticFiles):
-    """The app's files under `/assets`: each build's names carry a hash of what is in them, so a file of a name is
-    that file for good — kept by the browser for a year, never asked about again (a phone opened the app from its
-    copies at once; asking each time «has it changed?» cost a trip to the Hub on every opening)."""
-
-    async def get_response(self, path: str, scope: Any) -> Any:
-        response = await super().get_response(path, scope)
-        if response.status_code == 200:
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        return response
-
-
-class HubMark:
-    """Every answer of the Hub says it is the Hub's (`X-HomeMusic-Hub`). The page tells by it a 502/503/504 of the
-    Hub's own (a catalog or Navidrome behind it did not answer) from one the gateway on the VPS gives for a Hub it
-    cannot reach — and only the latter means the Hub is out of reach (`web/src/lib/reach.ts`). A plain ASGI
-    wrapper: the event stream and the audio pass through it as they are."""
-
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.app(scope, receive, send)
-
-        async def marked(message):
-            if message["type"] == "http.response.start":
-                message["headers"] = [*message.get("headers", []), (b"x-homemusic-hub", b"1")]
-            await send(message)
-
-        await self.app(scope, receive, marked)
+        await stop_common()
 
 
 def create_app() -> FastAPI:
-    # no page that lists the Hub's commands: it is reached from the internet, and nobody but a guesser reads it
-    app = FastAPI(title="HomeMusic Hub", version=hub_version.version(), lifespan=lifespan, docs_url=None, openapi_url=None,
-                  redoc_url=None)
-    for r in ROUTERS:
-        app.include_router(r)
-
-    app.add_middleware(ETagMiddleware)  # a list read again unchanged does not cross the network again
-
-    app.add_middleware(PurposeMiddleware)  # what a page asked the Hub for is what its outside requests were for
-    app.add_middleware(HubMark)
-
-    app.add_middleware(TimingMiddleware)  # how long each kind of question takes the Hub (`app/timings.py`)
-
-    @app.exception_handler(Exception)
-    async def unhandled(request: Request, exc: Exception):
-        log.exception("unhandled error on %s %s", request.method, request.url.path)
-        return JSONResponse({"detail": "Внутренняя ошибка сервера"}, status_code=500)
-
-    static = get_settings().static_dir
-    if (static / "index.html").is_file():
-        if (static / "assets").is_dir():
-            app.mount("/assets", ForGood(directory=static / "assets"), name="assets")
-
-        @app.get("/{path:path}", include_in_schema=False)
-        async def spa(path: str):
-            if path.startswith("api/"):
-                return JSONResponse({"detail": "Не найдено"}, status_code=404)
-            f = (static / path).resolve()
-            if path and f.is_file() and static.resolve() in f.parents:
-                headers = {"Cache-Control": "no-cache"} if f.name in ("sw.js", "manifest.webmanifest") else None
-                return FileResponse(f, headers=headers)
-            return FileResponse(static / "index.html", headers={"Cache-Control": "no-cache"})
-
-    return app
+    application = FastAPI(
+        title="HomeMusic Hub",
+        version=hub_version.version(),
+        lifespan=lifespan,
+        docs_url=None,
+        openapi_url=None,
+        redoc_url=None,
+    )
+    mount_http(application, ROUTERS, with_spa=True)
+    return application
 
 
 app = create_app()

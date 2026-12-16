@@ -20,6 +20,7 @@ name: `app/library/version_tail.py`, and the same in the web, `web/src/lib/versi
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from app.matching.normalize import normalize_title, version_kind
 
@@ -91,6 +92,7 @@ TAIL_WORDS_PATTERN = (
 TAIL_WORDS = re.compile(rf"(?<![\w])(?:{TAIL_WORDS_PATTERN})(?![\w])", re.IGNORECASE)
 
 
+@lru_cache(maxsize=32768)
 def track_version(title: str) -> tuple[str, str | None]:
     """A track's name as compared, and the version it says, if it says another recording or a cut of it (`None`:
     the recording the name alone is)."""
@@ -114,11 +116,13 @@ def _canon_edition(mark: str) -> str:
     return low
 
 
+@lru_cache(maxsize=32768)
 def edition_marks(title: str) -> frozenset[str]:
     """The words that tell an edition of a release apart («deluxe», «remaster»…), normalized to compare."""
     return frozenset(_canon_edition(m) for m in EDITIONS.findall(release_title(title)))
 
 
+@lru_cache(maxsize=32768)
 def release_title(title: str) -> str:
     """A release's name without what only one catalog writes of it: a label («(Single Version)», «(Original)»), a
     tail that says again what the name says («Live At SoFi Stadium (Live)»), its guests («(feat. X)»)."""
@@ -131,12 +135,14 @@ def release_title(title: str) -> str:
         title = cut
 
 
+@lru_cache(maxsize=32768)
 def expanded(title: str) -> bool:
     """An edition of an album with more tracks than it: Deluxe, Expanded, Anniversary, Special, Complete."""
     base = _REMASTER_TAIL.sub("", title)
     return bool(_EXPANDED.search(base))
 
 
+@lru_cache(maxsize=32768)
 def without_expanded(title: str) -> str:
     """The album's name under its Deluxe's («Juno (Deluxe)» → «Juno»)."""
     base = _REMASTER_TAIL.sub("", title)
@@ -144,6 +150,7 @@ def without_expanded(title: str) -> str:
     return _REMASTER_TAIL.sub("", cut)
 
 
+@lru_cache(maxsize=32768)
 def speed(title: str) -> tuple[str, str | None]:
     """A single's name and its speed, if its name says it («Song Sped Up» → «song», «sped up»)."""
 

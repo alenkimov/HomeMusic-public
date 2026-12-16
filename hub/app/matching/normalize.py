@@ -51,6 +51,15 @@ _PREP_TABLE = str.maketrans(
     }
 )
 _CYR_RE = re.compile(r"[Ѐ-ӿ]")
+_PUNCT_DROP_RE = re.compile(r"['./\\]")
+_NON_WORD_SPACE_RE = re.compile(r"[\W_]+")
+_NON_ALNUM_LAT_RE = re.compile(r"[^a-z0-9]+")
+_COMMA_SEMI_RE = re.compile(r"[,;]")
+_ARTIST_COMMA_SEMI_RE = re.compile(r"\s*[,;](?!\s*the\s)\s*", re.IGNORECASE)
+_ARTIST_X_RE = re.compile(r"\s+[x×]\s+", re.IGNORECASE)
+_ARTIST_AMP_RE = re.compile(r"^(.+?)\s*[&+]\s*(.+)$")
+_ARTIST_AND_RE = re.compile(r"^(.+?)\s+(?:and|и)\s+(.+)$", re.IGNORECASE)
+_TRAILING_18_RE = re.compile(r"(?<![\w+])18\+$")
 
 
 def has_cyrillic(s: str | None) -> bool:
@@ -76,8 +85,8 @@ def _clean(s: str) -> str:
     if "&" in s:
         s = s.replace("&", " и " if has_cyrillic(s) else " and ")
     s = s.replace("$", "s")
-    s = re.sub(r"['./\\]", "", s)
-    s = re.sub(r"[\W_]+", " ", s)
+    s = _PUNCT_DROP_RE.sub("", s)
+    s = _NON_WORD_SPACE_RE.sub(" ", s)
     return " ".join(s.split())
 
 
@@ -99,7 +108,7 @@ _LAT_SQUASH = (("shch", "sch"), ("shh", "sch"), ("yo", "e"), ("dzh", "j"), ("kh"
 def to_latin(s: str) -> str:
     """Common Latin form of a (cleaned) string: ru->lat table, unidecode for the rest, spelling variants folded."""
     t = unidecode(s.casefold().translate(_RU_LAT)).casefold()
-    t = re.sub(r"[^a-z0-9]+", " ", t)
+    t = _NON_ALNUM_LAT_RE.sub(" ", t)
     for a, b in _LAT_SQUASH:
         t = t.replace(a, b)
     return " ".join(t.split())
@@ -176,7 +185,7 @@ def _is_pure_marker(c: str) -> bool:
     if not (_EXPLICIT_RE.search(c) or _CLEAN_RE.search(c)):
         return False
     rest = _MARKER_FILLER_RE.sub(" ", _CLEAN_RE.sub(" ", _EXPLICIT_RE.sub(" ", c)))
-    return not re.sub(r"[\W_]+", "", rest)
+    return not _NON_WORD_SPACE_RE.sub("", rest)
 
 
 # ---------------------------------------------------------------- bracket parsing
@@ -244,7 +253,7 @@ def _parse_title(raw: str) -> tuple[str, list[str], list[str], bool]:
         out.append(s[pos:start])
         pos = end
         group = _flatten(inner)
-        names = re.split(r"[,;]", group, maxsplit=1)
+        names = _COMMA_SEMI_RE.split(group, maxsplit=1)
         if len(names) == 2 and _VERSION_RE.search(names[0]) and (feat := _BRACKET_FEAT_RE.match(names[1])):
             guests += _split_guests(feat.group(1))
             group = names[0]
@@ -298,18 +307,18 @@ def _split_artist(s: str) -> tuple[str, list[str]]:
     if (m := _ARTIST_FEAT_RE.search(s)) and m.start() > 0:
         guests += _split_guests(s[m.end() :])
         s = s[: m.start()].strip()
-    parts = re.split(r"\s*[,;](?!\s*the\s)\s*", s, flags=re.IGNORECASE)
+    parts = _ARTIST_COMMA_SEMI_RE.split(s)
     if len(parts) > 1 and parts[0]:
         s = parts[0]
         guests = [g for p in parts[1:] for g in _split_guests(p)] + guests
-    if (m := re.search(r"\s+[x×]\s+", s, re.IGNORECASE)) and m.start() > 0 and s[m.end() :].strip():
+    if (m := _ARTIST_X_RE.search(s)) and m.start() > 0 and s[m.end() :].strip():
         guests = _split_guests(s[m.end() :]) + guests
         s = s[: m.start()]
-    if m := re.match(r"^(.+?)\s*[&+]\s*(.+)$", s):
+    if m := _ARTIST_AMP_RE.match(s):
         left, right = m.group(1).strip(), m.group(2).strip()
         if not (_one_word(left) and _one_word(right)) and not right.casefold().startswith("the "):
             s, guests = left, _split_guests(right) + guests
-    if m := re.match(r"^(.+?)\s+(?:and|и)\s+(.+)$", s, re.IGNORECASE):
+    if m := _ARTIST_AND_RE.match(s):
         left, right = m.group(1).strip(), m.group(2).strip()
         if len(left.split()) >= 2 and len(right.split()) >= 2 and not right.casefold().startswith("the "):
             s, guests = left, _split_guests(right) + guests
@@ -354,6 +363,7 @@ def normalize_artist(s: str | None) -> Norm:
     return Norm(text, to_latin(text), _dedupe(more + guests, text), None, truncated)
 
 
+@lru_cache(maxsize=32768)
 def split_version(title: str) -> tuple[str, str | None]:
     """Split a raw title into (title without version/explicit markers, lowercase version or None).
 
@@ -383,6 +393,7 @@ def split_version(title: str) -> tuple[str, str | None]:
     return " - ".join(parts).strip(), _version_text(versions + suffix)
 
 
+@lru_cache(maxsize=32768)
 def explicit_marker(s: str | None) -> bool | None:
     """True for Explicit/18+, False for Clean/Radio Edit, None if unmarked.
 
@@ -393,20 +404,21 @@ def explicit_marker(s: str | None) -> bool | None:
     if not s:
         return None
     hay = " | ".join([inner for _, _, inner in _top_groups(s)] + _DASH_SPLIT_RE.split(s)[1:])
-    if _EXPLICIT_RE.search(hay) or re.search(r"(?<![\w+])18\+$", s) or (_is_pure_marker(s) and _EXPLICIT_RE.search(s)):
+    if _EXPLICIT_RE.search(hay) or _TRAILING_18_RE.search(s) or (_is_pure_marker(s) and _EXPLICIT_RE.search(s)):
         return True
     if _CLEAN_RE.search(hay):
         return False
     return None
 
 
+@lru_cache(maxsize=32768)
 def clean_edition_marker(s: str | None) -> bool | None:
     """Like `explicit_marker`, but ignores Radio Edit/Version (which are track cuts, not clean editions)."""
     s = _prep(s)
     if not s:
         return None
     hay = " | ".join([inner for _, _, inner in _top_groups(s)] + _DASH_SPLIT_RE.split(s)[1:])
-    if _EXPLICIT_RE.search(hay) or re.search(r"(?<![\w+])18\+$", s) or (_is_pure_marker(s) and _EXPLICIT_RE.search(s)):
+    if _EXPLICIT_RE.search(hay) or _TRAILING_18_RE.search(s) or (_is_pure_marker(s) and _EXPLICIT_RE.search(s)):
         return True
     if _CLEAN_EDITION_RE.search(hay):
         return False
@@ -466,6 +478,7 @@ def is_russian_query(q: TrackQuery) -> bool:
 ISRC_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$")
 
 
+@lru_cache(maxsize=32768)
 def clean_isrc(value: str | None) -> str | None:
     """A recording's code as the catalog asks for it (no hyphens, capitals); None: not such a code."""
     isrc = (value or "").replace("-", "").strip().upper()

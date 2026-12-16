@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import delete, or_, select, text, update
+from sqlalchemy import any_, delete, literal, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -251,12 +251,16 @@ async def record_events(s: AsyncSession, user_id: int, raw: Iterable[Any], now: 
         await attach_tracks(s, user_id)
     if causal_batch and out.accepted:
         after_favorites = await snapshot(s, user_id, now)
+        requeue_ids: list[int] = []
         for key, state in after_favorites.items():
             previous = before_favorites.get(key)
             if previous is None or previous.liked != state.liked:
                 state.event.mirror_pending = True
+                requeue_ids.append(state.event.id)
                 if state.target_type == "track" and state.ref and not state.liked:
                     await clear_pending(s, user_id, state.ref)
+        if requeue_ids:
+            await s.execute(update(PlayEvent).where(PlayEvent.id == any_(literal(requeue_ids))).values(mirror_pending=True))
         for key, previous in before_favorites.items():
             if key not in after_favorites and previous.liked and previous.target_type == "track" and previous.ref:
                 await clear_pending(s, user_id, previous.ref)

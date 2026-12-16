@@ -8,13 +8,20 @@ import random
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from app.favorites import AliasIndex, State, effective_decisions, fold
+from app.favorites import State, fold_and_decisions
+from app.favorites import aliases as event_aliases
 from app.mixes.embedder import GeometryProfile
 from app.mixes.taste import Profile, TasteTrack, artist_key, skip_weight
 from app.mixes.taste_snapshot import Subject, TasteEvent, TasteSnapshot, calendar_cutoff, utc
+
+
+@lru_cache(maxsize=32)
+def _zone(name: str) -> ZoneInfo:
+    return ZoneInfo(name)
 
 MIN_WEIGHT = .01
 EXPERIMENTS = ("P1", "P2", "P3", "P4", "P5")
@@ -38,16 +45,25 @@ def visible_events(snapshot: TasteSnapshot, now: datetime, mode: str) -> tuple[T
         raise ValueError("mode must be occurred-at or available-at")
     if snapshot.user_id in snapshot.excluded_user_ids:
         return ()
-    result = {}
+    uid = snapshot.user_id
+    avail = mode == "available-at"
+    result: dict[str, TasteEvent] = {}
     for event in snapshot.events:
-        e = replace(event, ts=utc(event.ts), received_at=utc(event.received_at or event.ts))
-        if e.user_id != snapshot.user_id or e.ts > now or e.client.lower().endswith("-debug"):
+        if event.user_id != uid or event.client in ("import", "qa") or event.client.lower().endswith("-debug"):
             continue
-        if mode == "available-at" and e.received_at > now:
+        if (event.target_data or {}).get("provenance") == "import":
             continue
-        # Explicit provenance only: never guess test traffic from an app version/date.
-        if (e.target_data or {}).get("provenance") == "import" or e.client in ("import", "qa"):
+        ts = event.ts if event.ts.tzinfo is None else utc(event.ts)
+        if ts > now:
             continue
+        raw_rec = event.received_at
+        rec = ts if raw_rec is None else (raw_rec if raw_rec.tzinfo is None else utc(raw_rec))
+        if avail and rec > now:
+            continue
+        if ts is event.ts and rec is raw_rec:
+            e = event
+        else:
+            e = replace(event, ts=ts, received_at=rec)
         result.setdefault(e.event_id, e)
     return tuple(sorted(result.values(), key=lambda e: (e.ts, e.received_at, e.id, e.event_id)))
 
@@ -101,7 +117,8 @@ class ActiveClock:
         return cls(days, units, tuple(prefix), timezone)
 
     def age(self, at: datetime) -> float:
-        day = utc(at).replace(tzinfo=UTC).astimezone(ZoneInfo(self.timezone)).date()
+        at_utc = at if at.tzinfo is None else utc(at)
+        day = at_utc.replace(tzinfo=UTC).astimezone(_zone(self.timezone)).date()
         # Units are exact fifths; avoid a 30.00000000001 boundary excluding a valid seed.
         return max(0.0, round(self.prefix[-1] - self.prefix[bisect.bisect_right(self.days, day)], 10))
 
@@ -171,10 +188,9 @@ def _heard(e: TasteEvent, duration: float | None) -> bool:
     return e.kind == "skip" and (e.position_s or 0) >= 30
 
 
-def _real_actions(events, subjects, index):
+def _real_actions(events, effective_likes, index):
     # Reuse B's causal resolution; activity must never implement a second rollback engine.
-
-    decisions = list(effective_decisions(events, subjects))
+    decisions = list(effective_likes)
     decisions.extend(e for e in events if e.kind in ("dislike", "undislike") and not e.reverts_event_id)
     states = {}
     for e in sorted(decisions, key=lambda x: (x.ts, x.received_at, x.id, x.event_id)):
@@ -212,7 +228,7 @@ def calculate_baseline(snapshot: TasteSnapshot, *, now: datetime, timezone: str,
 
 def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace=None):
     now = utc(now)
-    zone = ZoneInfo(timezone)  # No fallback to the host timezone.
+    zone = _zone(timezone)  # No fallback to the host timezone.
     cutoff = calendar_cutoff(now) if version == "v2" else now - timedelta(days=365)
     events = tuple(e for e in visible_events(snapshot, now, mode) if _event_subject(e))
     subjects = list(snapshot.subjects)
@@ -226,8 +242,10 @@ def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace
     # decisions: the ledger helper intentionally consumes only like/unlike rows.
     pairs = {(e.ref, e.nd_song_id) for e in events if e.target_type == "track" and e.ref and e.nd_song_id}
     subjects.extend(Subject("track", (f"ref:{ref}", f"nd:{nd}"), ref, nd) for ref, nd in sorted(pairs))
-    index = AliasIndex(events, subjects)
-    state = fold(events, subjects, now)
+    state, index, effective_likes = fold_and_decisions(events, subjects, now)
+    for e in events:
+        if e.kind not in ("like", "unlike"):
+            index.join(e.target_type or "track", event_aliases(e))
     p = V2Profile(snapshot.user_id, now, timezone=timezone, favorite_states=state, limitations=snapshot.limitations)
     if snapshot.user_id in snapshot.excluded_user_ids:
         p.clock = ActiveClock.from_counts({}, timezone)
@@ -251,12 +269,26 @@ def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace
                 if value is not None:
                     data.setdefault(key, value)
 
+    track_by_root: dict[tuple[str, str], TasteTrack] = {}
+
     def get_track(ref=None, nd=None):
-        aliases = {k for k in (f"ref:{ref}" if ref else None, f"nd:{nd}" if nd else None) if k}
-        if not aliases:
+        if ref and nd:
+            a1, a2 = f"ref:{ref}", f"nd:{nd}"
+            first_alias = a1 if a1 < a2 else a2
+        elif ref:
+            first_alias = f"ref:{ref}"
+        elif nd:
+            first_alias = f"nd:{nd}"
+        else:
             return None
-        root = index.root(("track", min(aliases)))
-        all_aliases = aliases_by_key.get(root, aliases)
+        root = index.root(("track", first_alias))
+        cached = track_by_root.get(root)
+        if cached is not None:
+            return cached
+        all_aliases = aliases_by_key.get(root)
+        indexed = all_aliases is not None
+        if all_aliases is None:
+            all_aliases = {k for k in (f"ref:{ref}" if ref else None, f"nd:{nd}" if nd else None) if k}
         nds = sorted(a[3:] for a in all_aliases if a.startswith("nd:"))
         refs = sorted(a[4:] for a in all_aliases if a.startswith("ref:"))
         pref_ref, pref_nd = preferred.get(root, (None, None))
@@ -272,8 +304,8 @@ def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace
             p.tracks[key] = t
         for alias in all_aliases:
             p.by_id[alias[4:] if alias.startswith("ref:") else alias] = key
-        if t.fp:
-            p.by_id[t.fp] = key
+        if indexed:
+            track_by_root[root] = t
         return t
 
     heard_by_day, actions_by_day = defaultdict(set), defaultdict(set)
@@ -283,7 +315,7 @@ def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace
         t = get_track(e.ref, e.nd_song_id)
         if t and _heard(e, e.duration_s or t.duration_s):
             heard_by_day[e.ts.replace(tzinfo=UTC).astimezone(zone).date()].add(t.key)
-    for e in _real_actions(events, subjects, index):
+    for e in _real_actions(events, effective_likes, index):
         if e.ts >= cutoff:
             actions_by_day[e.ts.replace(tzinfo=UTC).astimezone(zone).date()].add(index.key(e))
     counts = {d: len(heard_by_day[d]) + len(actions_by_day[d]) for d in heard_by_day.keys() | actions_by_day.keys()}
@@ -459,8 +491,8 @@ def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace
             p.artist_names[a] = t.artist
             artist_pos[a] += max(t.score, 0)
             artist_neg[a] += max(-t.score, 0)
-        if t.fp:
-            p.by_id[t.fp] = t.key
+        if fp := t.fp:
+            p.by_id[fp] = t.key
     p.artists = {a: saturation(artist_pos[a]) - .5 * saturation(artist_neg[a]) if version == "v2"
                  else artist_pos[a] - artist_neg[a] for a in artist_pos.keys() | artist_neg.keys()}
     for st in state.values():

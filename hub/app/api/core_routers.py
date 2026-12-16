@@ -1,0 +1,67 @@
+"""Core Hub HTTP routers excluding `app.api.telegram` (so the split API process does not import `aiogram`)."""
+
+from fastapi import APIRouter
+
+from app.api import (
+    admin,
+    android,
+    artists,
+    auth,
+    backup,
+    catalog,
+    checks,
+    diag,
+    discoveries,
+    downloads,
+    events,
+    file_picker,
+    for_you,
+    history,
+    imports,
+    insights,
+    integrations,
+    library,
+    library_covers,
+    library_files,
+    library_marks,
+    library_tracks,
+    links,
+    listen,
+    listenbrainz,
+    lyrics,
+    medialib,
+    mixes,
+    outbound,
+    playback_devices,
+    playback_modes,
+    playback_queue,
+    playlists,
+    plays,
+    quality,
+    releases,
+    search,
+    smart_shuffle,
+    stars,
+    stats,
+    subsonic,
+    system,
+    tags,
+    tidy,
+    uploads,
+    version,
+    wave,
+)
+
+# Position of `telegram.router` inside `app.api.routers.ROUTERS` (keeps OpenAPI path order identical).
+TELEGRAM_ROUTER_INDEX = 29
+
+CORE_ROUTERS: tuple[APIRouter, ...] = (
+    auth.router, search.router, catalog.router, downloads.router, listen.router, library_marks.router, library.router,
+    library_tracks.router, library_covers.router, library_files.router, history.router, stars.router, medialib.router,
+    file_picker.router, uploads.router, playlists.router, plays.router, playback_queue.router, playback_modes.router,
+    playback_devices.router, mixes.router, wave.router, smart_shuffle.router, imports.router, events.router,
+    system.router, admin.router, artists.router, insights.router, lyrics.router, links.router, tags.router,
+    stats.router, releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router,
+    subsonic.router, integrations.router, tidy.router, backup.router, outbound.router, version.router, checks.router,
+    diag.router, android.router, android.well_known_router, integrations.callback_router,
+)

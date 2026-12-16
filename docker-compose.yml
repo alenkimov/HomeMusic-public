@@ -89,6 +89,7 @@ services:
     image: homemusic-hub:local
     container_name: homemusic_hub
     restart: unless-stopped
+    command: ["uvicorn", "app.api.main_api:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,6 +104,7 @@ services:
     environment: &hub-env
       # the api answers the apps; the jobs and the scheduled loops are hub-worker's (hub/app/relay.py)
       HUB_ROLE: api
+      MALLOC_ARENA_MAX: "2"
       MUSIC_ROOT: /music
       # the Hub's working files on the Linux disk of the hub-data volume, not on the Windows music folder (9P is many
       # times slower): downloads under way, its copies of what is listened to, light copies (hub/app/staging.py)
@@ -133,6 +135,7 @@ services:
     image: homemusic-hub:local
     container_name: homemusic_hub_worker
     restart: unless-stopped
+    command: ["uvicorn", "app.api.main_worker:app", "--host", "0.0.0.0", "--port", "8080", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]
     depends_on:
       postgres:
         condition: service_healthy

@@ -15,6 +15,10 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    and_,
+    column,
+    func,
+    literal_column,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -33,6 +37,15 @@ class Lyrics(Base):
     __tablename__ = "lyrics"
     __table_args__ = (
         Index("ix_lyrics_search_text_trgm", "search_text", postgresql_using="gin", postgresql_ops={"search_text": "gin_trgm_ops"}),
+        Index(
+            "ix_lyrics_search_text_tsv",
+            func.to_tsvector(
+                literal_column("'simple'::regconfig"),
+                func.replace(func.lower(column("search_text")), literal_column("'ё'"), literal_column("'е'")),
+            ),
+            postgresql_using="gin",
+            postgresql_where=and_(column("kind") != "none", column("search_text").is_not(None)),
+        ),
     )
 
     track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), primary_key=True)
@@ -46,6 +59,12 @@ class Lyrics(Base):
     offset_ms: Mapped[int] = mapped_column(Integer, default=0)  # the user's shift of the timings
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)  # chosen by hand: the search leaves it alone
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+LYRICS_SEARCH_TSV = func.to_tsvector(
+    literal_column("'simple'::regconfig"),
+    func.replace(func.lower(Lyrics.search_text), literal_column("'ё'"), literal_column("'е'")),
+)
 
 
 class LyricsVariant(Base):

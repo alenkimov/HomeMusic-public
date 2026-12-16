@@ -21,8 +21,11 @@ class Made[T]:
         hit = self._made.get(key)
         if hit is not None and hit[0] == version and (self.keep_s is None or time.monotonic() - hit[1] < self.keep_s):
             return hit[2]
+        hit = None  # release frame reference to the old value before awaiting make()
         if (making := self._making.get((key, version))) is not None:
             return await asyncio.shield(making)
+        # Drop the stale entry before awaiting make() so large cached payloads do not peak at 2x RAM.
+        self._made.pop(key, None)
         done: asyncio.Future[T] = asyncio.get_running_loop().create_future()
         self._making[(key, version)] = done
         try:

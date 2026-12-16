@@ -88,8 +88,10 @@ async def build_profile(s: AsyncSession, user: User, now: datetime | None = None
     """v1 scoring with permanent, deduplicated favorite state. `starred` is an optional successful snapshot."""
     now = now or utcnow()
     if model == "v2":
-        return calculate_profile(await taste_snapshot.load_snapshot(s, user.id, now=now), now=now,
-                                 timezone=timezone or get_settings().timezone)
+        snap = await taste_snapshot.load_snapshot(s, user.id, now=now)
+        return await asyncio.to_thread(
+            calculate_profile, snap, now=now, timezone=timezone or get_settings().timezone,
+        )
     if model != "v1":
         raise ValueError("online taste model must be v1 or v2")
     p = Profile(user_id=user.id, now=now)

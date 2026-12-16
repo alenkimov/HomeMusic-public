@@ -180,6 +180,16 @@ async def test_lyrics_similarity_and_fuzzy_search(hub_env):
             hits = await similarity.fuzzy_search(s, "поезд уходит горизонт дождь")
             assert hits and hits[0].track_id in {t1.id, t2.id}
             assert "поезд" in hits[0].snippet.casefold()
+
+            # Verify LSH-backed similar_tracks AFTER signatures are synced, plus `ё -> е` and 1-word typo fallback
+            sim_after_lsh = await similarity.similar_tracks(s, t1.id)
+            assert len(sim_after_lsh) == 1 and sim_after_lsh[0].track_id == t2.id
+            hits_yo = await similarity.fuzzy_search(s, "солнце взойдёт новый день")
+            assert hits_yo and hits_yo[0].track_id in {t1.id, t2.id}
+            hits_typo = await similarity.fuzzy_search(s, "акустическя")
+            assert hits_typo and hits_typo[0].track_id == t2.id
+            assert await similarity.fuzzy_search(s, "я") == []
+            assert await similarity.fuzzy_search(s, "zzzzqqqqxxxx") == []
     finally:
         await db.dispose()
 

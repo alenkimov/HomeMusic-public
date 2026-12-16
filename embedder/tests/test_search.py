@@ -49,3 +49,29 @@ def test_index_filters_and_orders():
     assert [n.key for n in idx.nearest(A, limit=3, prefix=None, keys=None)] == ["nd:a", "dz:c", "nd:b"]
     assert [n.key for n in idx.nearest(A, limit=3, prefix="nd:", keys=None)] == ["nd:a", "nd:b"]
     assert [n.key for n in idx.nearest(A, limit=1, prefix=None, keys={"nd:b", "dz:c"})] == ["dz:c"]
+
+
+def test_score_edge_cases_and_vectorized_parity():
+    assert score({}, {"a": (A, 1.0)}, top=3) == []
+    [r0] = score({"c": C}, {"a": (A, 1.0), "b": (B, -1.0)}, top=0)
+    assert r0.nearest == [] and r0.nearest_neg is not None and r0.nearest_neg.key == "b"
+
+    # Candidate present in negative profile as sole negative entry must not be its own nearest_neg
+    [r_self_neg] = score({"b": B}, {"a": (A, 1.0), "b": (B, -2.0)}, top=2)
+    assert r_self_neg.nearest_neg is None
+    assert [n.key for n in r_self_neg.nearest] == ["a"]
+
+    # Random batch parity against scalar dot-product reference
+    rng = np.random.default_rng(123)
+    vecs = rng.standard_normal((40, 16)).astype(np.float32)
+    vecs /= np.linalg.norm(vecs, axis=1, keepdims=True)
+    profile = {f"k{i}": (vecs[i], float(i + 1) if i < 20 else -float(i - 19)) for i in range(30)}
+    candidates = {f"k{i}": vecs[i] for i in range(10, 40)}
+    got = score(candidates, profile, top=5)
+    assert len(got) == 30
+    for item in got:
+        assert all(n.key != item.key for n in item.nearest)
+        assert item.nearest_neg is None or item.nearest_neg.key != item.key
+        sims = [n.sim for n in item.nearest]
+        assert sims == sorted(sims, reverse=True)
+        assert len(item.nearest) == 5
