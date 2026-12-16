@@ -35,6 +35,7 @@ import { startNowPlayingReporter } from './lib/nowPlayingReporter';
 import { joinJam, watchJam } from './lib/jam';
 import { watchPlaybackDevices } from './lib/playbackDevices';
 import { restoreWave } from './lib/wave';
+import './lib/autoplay';
 import { resetInPlaylists, setInPlaylistsAccount } from './lib/inPlaylists';
 import { resetPlaybackModes, setPlaybackModesAccount } from './lib/playbackModes';
 import { resetReleases } from './lib/releases';

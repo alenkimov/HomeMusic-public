@@ -19,7 +19,7 @@ from .audio import AudioError, decode, library_path
 from .config import Settings
 from .db import Store
 from .features import extract_features
-from .geometry import MAX_DIM, Geometry, facet_cosines, facets, fit_axes, project
+from .geometry import MAX_DIM, Geometry, facet_cosines, facets, fit_axes, nearest, project
 from .geometry import similarity as similarity_v2
 from .models import Model, gpu_status, load_model
 from .search import Index, _center, score
@@ -280,6 +280,20 @@ class ScoredV2(BaseModel):
 class SimilarityOutV2(SpaceOutV2):
     results: list[ScoredV2]
     missing: list[str]
+    diagnostics: DiagnosticsV2
+
+
+class NearestInV2(BaseModel):
+    space_id: str = Field(min_length=1, max_length=100)
+    facets: list[FacetV2] = Field(max_length=5)
+    negatives: list[KeyV2] = Field(default_factory=list, max_length=MAX_ITEMS)
+    limit: int = Field(default=60, ge=1, le=500)
+    prefix: str | None = Field(default="nd:", max_length=32)
+    exclude: list[KeyV2] = Field(default_factory=list, max_length=MAX_ITEMS)
+
+
+class NearestOutV2(SpaceOutV2):
+    results: list[ScoredV2]
     diagnostics: DiagnosticsV2
 
 
@@ -644,6 +658,30 @@ def create_app(settings: Settings | None = None, factory: Callable[[Settings], M
         negs = {k: space.vectors[k] for k in body.negatives if k in space.vectors}
         results = await asyncio.to_thread(lambda: list(similarity_v2(cands, [f.center for f in body.facets], negs)))
         return SimilarityOutV2(**metadata_v2(space, wanted), results=results)
+
+    @app.post("/v2/nearest", response_model=NearestOutV2, dependencies=[Depends(auth)])
+    async def nearest_v2(body: NearestInV2, st=Depends(state)):
+        space = await space_v2(st, body.space_id)
+        if any(len(f.center) != space.dim or np.linalg.norm(f.center) < 1e-12 for f in body.facets):
+            raise HTTPException(422, "facet center must be nonzero and match space dimension")
+        negs = {k: space.vectors[k] for k in body.negatives if k in space.vectors}
+        exclude = set(body.exclude)
+        results = await asyncio.to_thread(
+            nearest,
+            space.vectors,
+            [f.center for f in body.facets],
+            negs,
+            limit=body.limit,
+            prefix=body.prefix,
+            exclude=exclude,
+        )
+        return NearestOutV2(
+            model=space.model,
+            space_id=space.space_id,
+            dim=space.dim,
+            results=results,
+            diagnostics=diagnostics_v2(space, list(dict.fromkeys(body.negatives))),
+        )
 
     @app.post("/v2/shadow", response_model=ShadowOutV2, dependencies=[Depends(auth)])
     async def shadow_v2(body: ShadowInV2, st=Depends(state)):

@@ -6,6 +6,7 @@ import {
   manualPlayable,
   playableNow,
   rt,
+  setAutoplayMode,
   setRepeatMode,
   setState,
   shuffled,
@@ -174,8 +175,64 @@ export function markOwn(ref: string) {
 
 export function cycleRepeat() {
   const r = getListenState().repeat;
-  setRepeatMode(r === 'off' ? 'all' : r === 'all' ? 'one' : 'off');
+  const next = r === 'off' ? 'all' : r === 'all' ? 'one' : 'off';
+  setRepeatMode(next);
+  if (next !== 'off') clearUpcomingAutoplay();
   rt.prefetchNext();
+}
+
+export function toggleAutoplay(next?: boolean) {
+  const target = next ?? !getListenState().autoplay;
+  setAutoplayMode(target);
+  if (!target) clearUpcomingAutoplay();
+}
+
+/** Drop unplayed autoplay tracks from the tail of the queue (leaving the current track untouched). */
+export function clearUpcomingAutoplay() {
+  const s = getListenState();
+  if (!s.track) return;
+  const head = s.queue.slice(0, s.index + 1);
+  const tail = s.queue.slice(s.index + 1).filter((t) => !t.autoplay);
+  if (head.length + tail.length === s.queue.length) return;
+  setState({ queue: [...head, ...tail] });
+  if (s.phase !== 'error' && s.phase !== 'ended') rt.prefetchNext();
+}
+
+/** Append continuous autoplay tracks to the tail of a finite queue and advance if playback already reached the end. */
+export function appendAutoplay(list: readonly ListenTrack[]) {
+  const s = getListenState();
+  if (!s.track || !list.length) return;
+  const seen = new Set(s.queue.map((t) => t.ref));
+  const fresh = list.filter((t) => !seen.has(t.ref));
+  if (!fresh.length) return;
+  const ended = s.phase === 'ended';
+  setState({ queue: [...s.queue, ...fresh] });
+  const cur = getListenState();
+  if (ended && !rt.pendingPlayback && hasNext(cur)) {
+    because('autoplay-refill');
+    rt.advance(true);
+  } else if (cur.phase !== 'error') {
+    rt.prefetchNext();
+  }
+}
+
+/** Replace only the unplayed autoplay tail while keeping any remaining original list tracks intact. */
+export function replaceAutoplay(list: readonly ListenTrack[]) {
+  const s = getListenState();
+  if (!s.track) return;
+  const ended = s.phase === 'ended';
+  const before = s.queue.slice(0, s.index + 1);
+  const keepOwn = s.queue.slice(s.index + 1).filter((t) => !t.autoplay);
+  const seen = new Set([...before, ...keepOwn].map((t) => t.ref));
+  const fresh = list.filter((t) => !seen.has(t.ref));
+  setState({ queue: [...before, ...keepOwn, ...fresh] });
+  const cur = getListenState();
+  if (ended && !rt.pendingPlayback && hasNext(cur)) {
+    because('autoplay-refill');
+    rt.advance(true);
+  } else if (cur.phase !== 'error') {
+    rt.prefetchNext();
+  }
 }
 
 /** Takes a track that is not the current one out of the queue. */

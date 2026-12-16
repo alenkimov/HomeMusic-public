@@ -69,18 +69,18 @@ async def learn(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
     await wave_pool.gather(sid, rt, radios, lambda: False, wait_s=wait_s)
 
 
-async def record(s: AsyncSession, sid: str, user_id: int, raw: list[Any]):
-    """The session's events into the listening history (`play_events`, context `wave:<id>`); one the client stored
+async def record(s: AsyncSession, sid: str, user_id: int, raw: list[Any], *, prefix: str = "wave"):
+    """The session's events into the listening history (`play_events`, context `<prefix>:<id>`); one the client stored
     already through `/api/plays/events` (the same `event_id`) gets that context. Returns the stored events too."""
 
-    context = f"wave:{sid}"
+    context = f"{prefix}:{sid}"
     events = [{**x, "context": context} if isinstance(x, dict) else x for x in raw]
     out = await record_events(s, user_id, events)
     ids = [x["event_id"] for x in events if isinstance(x, dict) and isinstance(x.get("event_id"), str)]
     rows: list[PlayEvent] = []
     if ids:
         await s.execute(update(PlayEvent).where(PlayEvent.user_id == user_id, PlayEvent.event_id.in_(ids),
-                        or_(PlayEvent.context.is_(None), ~PlayEvent.context.like("wave:%"), PlayEvent.context == context))
+                        or_(PlayEvent.context.is_(None), ~PlayEvent.context.like(f"{prefix}:%"), PlayEvent.context == context))
                         .values(context=context))
         rows = list((await s.execute(select(PlayEvent).where(PlayEvent.user_id == user_id,
                                                              PlayEvent.event_id.in_(ids), PlayEvent.context == context)

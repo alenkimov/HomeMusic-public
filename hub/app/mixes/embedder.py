@@ -85,6 +85,11 @@ class GeometrySimilarity(GeometrySpace):
         return {r.key: r.score for r in self.results}
 
 
+class GeometryNearest(GeometrySpace):
+    results: list[GeometryScore]
+    diagnostics: GeometryDiagnostics
+
+
 class ShadowSound(GeometrySpace):
     v1: dict[str, FiniteFloat]
     v2: dict[str, FiniteFloat]
@@ -390,6 +395,37 @@ class EmbedderClient:
         return GeometrySimilarity(model=profile.model, space_id=profile.space_id, dim=profile.dim,
                                   results=results, missing=list(dict.fromkeys(missing)),
                                   diagnostics=diagnostics)
+
+    async def nearest_v2(
+        self,
+        profile: GeometryProfile,
+        *,
+        limit: int = 60,
+        prefix: str | None = "nd:",
+        exclude: list[str] | None = None,
+    ) -> GeometryNearest:
+        """Top-`limit` vectors in the centered space closest to `profile`'s facets."""
+        if not profile.facets:
+            return GeometryNearest(
+                model=profile.model,
+                space_id=profile.space_id,
+                dim=profile.dim,
+                results=[],
+                diagnostics=profile.diagnostics,
+            )
+        return await self._geometry(
+            "/v2/nearest",
+            {
+                "space_id": profile.space_id,
+                "facets": [f.model_dump() for f in profile.facets],
+                "negatives": profile.negatives,
+                "limit": limit,
+                "prefix": prefix,
+                "exclude": list(dict.fromkeys(exclude or []))[:MAX_ITEMS],
+            },
+            GeometryNearest,
+            space=profile,
+        )
 
     async def vectors_v2(self, keys: list[str], space: GeometrySpace) -> CenteredVectors:
         vectors, missing = {}, []

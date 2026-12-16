@@ -29,9 +29,41 @@ async def test_v2_profile_similarity_vectors_share_space_and_leave_v1_raw(settin
         assert not c.app.state.engine.model  # Geometry never loads the GPU model.
         store_vectors(c.app.state.store, {"new": [10, 1, 1]})
         for path, body in [("/v2/vectors", {"keys": ["a"]}),
-                           ("/v2/similarity", {"candidates": ["a"], "facets": profile["facets"]})]:
+                           ("/v2/similarity", {"candidates": ["a"], "facets": profile["facets"]}),
+                           ("/v2/nearest", {"facets": profile["facets"], "limit": 5, "prefix": None})]:
             stale = await c.post(path, json={"space_id": space_id, **body})
             assert stale.status_code == 409 and stale.json()["detail"]["code"] == "stale_space"
+
+
+async def test_v2_nearest_filters_prefix_exclude_and_applies_negative_penalty(settings):
+    async with running(settings) as c:
+        store_vectors(c.app.state.store, {
+            "nd:seed": [10, 1, 0],
+            "nd:close": [10, 0.98, 0.2],
+            "nd:far": [10, -1, 0],
+            "nd:bad": [10, 0, 1],
+            "dz:external": [10, 1, 0.01],
+        })
+        prof = (await c.post("/v2/profile", json={
+            "positives": [{"key": "nd:seed", "weight": 1}],
+            "negatives": ["nd:bad"],
+        })).json()
+        res = await c.post("/v2/nearest", json={
+            "space_id": prof["space_id"],
+            "facets": prof["facets"],
+            "negatives": prof["negatives"],
+            "limit": 10,
+            "prefix": "nd:",
+            "exclude": ["nd:seed"],
+        })
+        assert res.status_code == 200, res.text
+        data = res.json()
+        keys = [r["key"] for r in data["results"]]
+        assert "nd:seed" not in keys
+        assert "dz:external" not in keys
+        assert keys[0] == "nd:close"
+        scores = {r["key"]: r["score"] for r in data["results"]}
+        assert scores["nd:close"] > scores["nd:bad"]
 
 
 async def test_zero_residual_invalid_dimensions_and_empty_profile_are_finite(settings):

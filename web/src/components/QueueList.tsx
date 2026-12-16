@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { tracksWord } from '../lib/format';
 import { getListenState, moveInQueue, moveManualQueue, playManualQueueAt, playQueueAt, removeFromQueue, useListen } from '../lib/listen';
+import { toggleAutoplay } from '../lib/listenQueue';
 import { isUpload, type ListenTrack } from '../lib/listenTrack';
 import { removeManualQueue } from '../lib/manualQueue';
 import { useHubReachable } from '../lib/reach';
@@ -12,7 +13,7 @@ import { VirtualRows, scrollContainer } from './VirtualRows';
 import { IconButton, cx } from './ui';
 
 type QueueRow =
-  | { key: string; section: 'heading'; label: string; shuffle?: boolean }
+  | { key: string; section: 'heading'; label: string; shuffle?: boolean; autoplay?: boolean }
   | { key: string; section: 'manual'; track: ListenTrack; manualKey: string }
   | { key: string; section: 'current' | 'automatic'; track: ListenTrack; index: number };
 
@@ -25,6 +26,8 @@ export const QueueList = memo(function QueueList({ queue, index, onWave, shuffle
   queue: readonly ListenTrack[]; index: number; onWave: boolean; shuffle: boolean;
 }) {
   const manual = useListen((s) => s.manualQueue);
+  const autoplay = useListen((s) => s.autoplay);
+  const repeat = useListen((s) => s.repeat);
   const canMoveManual = useHubReachable() && manual.every((entry) => entry.id != null);
   const ids = useRef(new WeakMap<ListenTrack, number>());
   const lastId = useRef(0);
@@ -47,14 +50,27 @@ export const QueueList = memo(function QueueList({ queue, index, onWave, shuffle
       out.push({ key: 'manual-heading', section: 'heading', label: `Ручная очередь · ${tracksWord(manual.length)}` });
       for (const { key, track } of manual) out.push({ key: `manual:${key}`, section: 'manual', track, manualKey: key });
     }
-    const following = queue.length - index - 1;
-    if (onWave || following > 0) {
-      const label = onWave ? 'Далее · подбирается на ходу' : `${shuffle ? 'Вперемешку' : 'Далее'} · ${tracksWord(following)}`;
+    const following = queue.slice(index + 1);
+    const ownFollowing = following.filter((t) => !t.autoplay);
+    const autoFollowing = following.filter((t) => !!t.autoplay);
+    if (onWave || ownFollowing.length > 0) {
+      const label = onWave ? 'Далее · подбирается на ходу' : `${shuffle ? 'Вперемешку' : 'Далее'} · ${tracksWord(ownFollowing.length)}`;
       out.push({ key: 'automatic-heading', section: 'heading', label, shuffle: shuffle && !onWave });
     }
-    for (let at = index + 1; at < queue.length; at++) out.push(inList(queue[at], at));
+    let autoHeadingAdded = false;
+    for (let at = index + 1; at < queue.length; at++) {
+      const t = queue[at];
+      if (!onWave && t.autoplay && !autoHeadingAdded) {
+        autoHeadingAdded = true;
+        out.push({ key: 'autoplay-heading', section: 'heading', label: `Автовоспроизведение · ${t.autoplay.label}`, autoplay: true });
+      }
+      out.push(inList(t, at));
+    }
+    if (!onWave && autoFollowing.length === 0 && autoplay && repeat === 'off' && queue.length > 0) {
+      out.push({ key: 'autoplay-hint', section: 'heading', label: 'После списка включатся похожие треки', autoplay: true });
+    }
     return out;
-  }, [index, manual, onWave, queue, shuffle]);
+  }, [autoplay, index, manual, onWave, queue, repeat, shuffle]);
 
   const preview = useMemo(() => {
     if (!drag || drag.from === drag.to) return rows;
@@ -142,7 +158,9 @@ export const QueueList = memo(function QueueList({ queue, index, onWave, shuffle
   const render = (row: QueueRow, at: number) => {
     if (row.section === 'heading') return (
       <div className="flex h-full items-center gap-1.5 pb-1 pt-3 text-xs text-muted">
-        {row.shuffle && <Icon name="shuffle" size={13} />}{row.label}
+        {row.shuffle && <Icon name="shuffle" size={13} />}
+        {row.autoplay && <Icon name="wave" size={13} className="text-accent" />}
+        {row.label}
       </div>
     );
     const { track } = row;
@@ -156,7 +174,7 @@ export const QueueList = memo(function QueueList({ queue, index, onWave, shuffle
         <button type="button" onClick={play} className="flex min-w-0 flex-1 items-center gap-3 py-1.5 text-left" aria-label={`Слушать «${track.title}»`}>
           <TrackCell track={{ title: track.title, cover: track.cover_small_url || track.cover_url, identity: track }} playing={current}
             sub={<span className="flex items-center gap-1">
-              {track.rec && <span title="Рекомендация" className="shrink-0 text-accent"><Icon name="sparkle" size={12} /></span>}
+              {(track.rec || track.autoplay) && <span title={track.autoplay ? 'Автовоспроизведение' : 'Рекомендация'} className="shrink-0 text-accent"><Icon name={track.autoplay ? 'wave' : 'sparkle'} size={12} /></span>}
               <span className="truncate">{track.artist}</span>
             </span>} />
         </button>
@@ -172,5 +190,25 @@ export const QueueList = memo(function QueueList({ queue, index, onWave, shuffle
     );
   };
 
-  return <VirtualRows items={preview} rowKey={rowKey} render={render} rowHeight={rowHeight} nested overscan={1} className={cx(drag && 'select-none')} />;
+  return (
+    <div>
+      {!onWave && (
+        <label className="mb-2 flex cursor-pointer items-center justify-between gap-3 rounded-lg bg-fg/[0.04] px-3 py-2 text-xs text-muted hover:bg-fg/[0.07]">
+          <span className="flex min-w-0 items-center gap-2">
+            <Icon name="wave" size={14} className={autoplay ? 'shrink-0 text-accent' : 'shrink-0 text-muted'} />
+            <span className="truncate font-medium text-fg">Автовоспроизведение похожих</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="Автовоспроизведение похожих треков"
+            checked={autoplay}
+            onChange={(e) => toggleAutoplay(e.currentTarget.checked)}
+            className="hm-switch shrink-0"
+          />
+        </label>
+      )}
+      <VirtualRows items={preview} rowKey={rowKey} render={render} rowHeight={rowHeight} nested overscan={1} className={cx(drag && 'select-none')} />
+    </div>
+  );
 });

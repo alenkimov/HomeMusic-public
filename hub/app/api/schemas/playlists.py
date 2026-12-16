@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
+from app.api.schemas.wave import WaveTrackOut
 from app.schema import Schema
 
 
@@ -60,3 +61,24 @@ class PlaylistCreateIn(Schema):
 
 class PlaylistRemoveIn(Schema):
     track_ids: list[int] = Field(min_length=1, max_length=500)  # the Hub's tracks to take out
+
+
+class PlaylistRecsOut(Schema):
+    tracks: list[WaveTrackOut] = []
+    has_more: bool = False
+
+
+class PlaylistRecAddIn(Schema):
+    ref: str = Field(min_length=1, max_length=64)
+
+
+class PlaylistRecAddOut(Schema):
+    ok: bool = True
+    track_id: int
+    added: bool
+
+
+class PlaylistRecHideIn(Schema):
+    ref: str = Field(min_length=1, max_length=64)
+    artist: str = Field(default="", max_length=256)
+    title: str = Field(default="", max_length=256)

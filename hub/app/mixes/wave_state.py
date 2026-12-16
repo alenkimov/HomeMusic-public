@@ -54,6 +54,9 @@ SKIP_ARTIST_PENALTY = 0.6  # per early skip of the artist in this session
 SOUND_WEIGHT = 1.0  # × (closeness to the session's likes − to its skips)
 
 
+CONTEXT_SOUND_WEIGHT = 2.0  # × multi-facet closeness to the finished list in continuous autoplay
+
+
 QUEUED_BONUS = 0.3  # a track the client has queued already is not swapped for a hair better one
 
 
@@ -164,6 +167,10 @@ class State:
     downloads: list[str] = field(default_factory=list)  # refs downloaded for the session
     gens: dict[str, Any] = field(default_factory=dict)  # generator -> {tracks, seconds, error?, off?}
     seed_artist: str | None = None  # artist key of a wave by an artist: it plays more often (`SEED_ARTIST_GAP`)
+    download_finished: bool = True  # False for continuous autoplay: stream only, never auto-download to disk
+    event_prefix: str = "wave"  # "wave" or "continuous"
+    context_keys: list[str] = field(default_factory=list)  # embedder keys of the finished list (autoplay)
+    context_psim: dict[str, float] = field(default_factory=dict)  # candidate key -> closeness to finished list
 
     def dump(self) -> dict[str, Any]:
         return {"version": self.version, "taste_model": self.taste_model, "seen": sorted(self.seen),
@@ -173,7 +180,9 @@ class State:
                 "heard": sorted(self.heard), "skips": self.skips,
                 "pos": self.pos, "neg": self.neg, "radios": self.radios, "seeds_used": self.seeds_used,
                 "started": self.started, "started_familiar": self.started_familiar, "downloads": self.downloads,
-                "gens": self.gens, "seed_artist": self.seed_artist}
+                "gens": self.gens, "seed_artist": self.seed_artist,
+                "download_finished": self.download_finished, "event_prefix": self.event_prefix,
+                "context_keys": self.context_keys, "context_psim": self.context_psim}
 
     @classmethod
     def load(cls, d: dict[str, Any]) -> State:
@@ -185,7 +194,11 @@ class State:
                  radios=list(d.get("radios") or []), seeds_used=list(d.get("seeds_used") or []),
                  started=int(d.get("started") or 0), started_familiar=int(d.get("started_familiar") or 0),
                  downloads=list(d.get("downloads") or []), gens=dict(d.get("gens") or {}),
-                 heard=set(d.get("heard") or []), seed_artist=d.get("seed_artist"))
+                 heard=set(d.get("heard") or []), seed_artist=d.get("seed_artist"),
+                 download_finished=bool(d.get("download_finished", True)),
+                 event_prefix=str(d.get("event_prefix") or "wave"),
+                 context_keys=list(d.get("context_keys") or []),
+                 context_psim={str(k): float(v) for k, v in (d.get("context_psim") or {}).items()})
         st.pool = {c.track.ref: c for c in map(cand_of, d.get("pool") or [])}
         st.out = {c.track.ref: c for c in map(cand_of, d.get("out") or [])}
         st.offered = set(d["offered"]) if "offered" in d else {
@@ -235,7 +248,8 @@ async def _runtime(sid: str, user: User) -> Runtime:
             row = await s.get(WaveSession, sid)
             if row is None or row.user_id != user.id or row.updated_at < utcnow() - IDLE:
                 raise WaveError(404, "Волна закончилась: запустите новую")
-            rt = Runtime(user_id=user.id, mode=row.mode, state=State.load(row.state_json or {}))
+            loaded = State.load(row.state_json or {})
+            rt = Runtime(user_id=user.id, mode=row.mode, state=loaded, download_finished=loaded.download_finished)
             if "seen" not in (row.state_json or {}):
                 # Legacy state has no event ledger. Preserve its already-saved learning
                 # rather than applying the old journal again when an offline client retries.

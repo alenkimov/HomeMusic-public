@@ -657,13 +657,13 @@ export type TasteOnboardingOut = Schemas['TasteOnboardingOut'];
 
 // «Моя волна» (hub/API.md «Моя волна»)
 
-/** What a wave starts from («Волна по треку»): one of them. */
-export type WaveSeedIn = Schemas['WaveSeedIn'];
+/** What a wave starts from («Волна по треку», артист, или завершившийся список): one of them. */
+export type WaveSeedIn = Schemas['WaveSeedIn'] & { tracks?: string[] | null; exclude?: string[] | null; playlist_id?: number | null; title?: string | null };
 
-export type WaveStartIn = Schemas['WaveStartIn'];
+export type WaveStartIn = Omit<Schemas['WaveStartIn'], 'seed'> & { seed?: WaveSeedIn | null; autoplay?: boolean };
 
 export type WaveOrigin = 'home_card' | 'catalog_card' | 'track_menu' | 'artist_menu' | 'player' | 'artist_page' | 'radio'
-  | 'search_file' | 'restart';
+  | 'search_file' | 'restart' | 'autoplay';
 
 export type WaveNextIn = Schemas['WaveNextIn'];
 

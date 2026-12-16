@@ -48,6 +48,8 @@ export interface ListenState {
    * for the list that plays now; `shuffle` is on too */
   smart: boolean;
   repeat: RepeatMode;
+  /** Play similar tracks automatically when any finite list ends (`lib/autoplay.ts`). */
+  autoplay: boolean;
 }
 
 export type ManualClaim = { key: string; server?: { id: number; token: string }; started: boolean };
@@ -117,12 +119,15 @@ const savedVolume = (() => {
 })();
 
 export const MODES_KEY = 'hm-listen-modes';
-const savedRepeat = ((): RepeatMode => {
+const savedModes = ((): { repeat: RepeatMode; autoplay: boolean } => {
   try {
-    const m = JSON.parse(localStorage.getItem(MODES_KEY) ?? 'null') as { repeat?: unknown } | null;
-    return m?.repeat === 'all' || m?.repeat === 'one' ? m.repeat : 'off';
+    const m = JSON.parse(localStorage.getItem(MODES_KEY) ?? 'null') as { repeat?: unknown; autoplay?: unknown } | null;
+    return {
+      repeat: m?.repeat === 'all' || m?.repeat === 'one' ? m.repeat : 'off',
+      autoplay: typeof m?.autoplay === 'boolean' ? m.autoplay : true,
+    };
   } catch {
-    return 'off';
+    return { repeat: 'off', autoplay: true };
   }
 })();
 
@@ -153,7 +158,8 @@ let state: ListenState = {
   downloads: new Map(),
   shuffle: false,
   smart: false,
-  repeat: savedRepeat,
+  repeat: savedModes.repeat,
+  autoplay: savedModes.autoplay,
 };
 
 export type LocalAudioSource = {
@@ -384,13 +390,22 @@ export function shuffled<T>(list: readonly T[]): T[] {
   return out;
 }
 
+function persistModes(repeat: RepeatMode, autoplay: boolean) {
+  try {
+    localStorage.setItem(MODES_KEY, JSON.stringify({ repeat, autoplay }));
+  } catch {
+    /* playback modes are just not remembered */
+  }
+}
+
 export function setRepeatMode(repeat: RepeatMode) {
   setState({ repeat });
-  try {
-    localStorage.setItem(MODES_KEY, JSON.stringify({ repeat }));
-  } catch {
-    /* repeat is just not remembered */
-  }
+  persistModes(repeat, state.autoplay);
+}
+
+export function setAutoplayMode(autoplay: boolean) {
+  setState({ autoplay });
+  persistModes(state.repeat, autoplay);
 }
 
 export type { LaunchOrigin };

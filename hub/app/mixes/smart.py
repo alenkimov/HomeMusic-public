@@ -42,9 +42,9 @@ from app.matching.normalize import fingerprint
 from app.mixes import (
     build,
     candidates,
+    context_seed,
     embedder,
     smart_order,
-    sources,
     wave,
     wave_events,
     wave_picking,
@@ -64,7 +64,6 @@ from app.models.library import Track, TrackFile
 from app.models.mixes import SmartHidden, SmartItem, SmartSession
 from app.models.plays import PlayEvent
 from app.plays import record_events
-from app.services import svc
 
 log = logging.getLogger(__name__)
 
@@ -261,24 +260,8 @@ async def offered_in(user_id: int, context: str, now: datetime) -> set[str]:
 
 def generators(p, seeds: list[TasteTrack]) -> dict[str, build.Gen]:
     """The sources of the pool: the radios and similar tracks of the playlist's songs, the Deezer radio of its two
-    main artists, and the user's own forgotten ♥ (the sound term then keeps those that fit)."""
-    all_gens = build.generators(p, seeds)
-    out = {k: all_gens[k] for k in ("ytm_radio", "lastfm_similar", "yandex_similar", "stash")}
-    names: dict[str, int] = {}
-    for t in seeds:
-        names[t.artist] = names.get(t.artist, 0) + 1
-    top = [a for a, _ in sorted(names.items(), key=lambda x: -x[1]) if a][:2]
-
-    async def radio() -> list[CatalogTrack]:
-        if svc.deezer is None:
-            raise build.Off("Deezer")
-        refs = [r for r in [await build.artist_by_name(a) for a in top] if r]
-        lists = await asyncio.gather(*(wave_sources.artist_radio(r) for r in refs))
-        return sources.interleave(list(lists))
-
-    if top:
-        out["deezer_radio"] = radio
-    return out
+    main artists, and the user's own forgotten ♥ (the sound term keeps those that fit)."""
+    return context_seed.context_generators(p, seeds, include_stash=True)
 
 
 def _seed_tracks(rt: SmartRuntime, ids: list[str], infos: dict[str, OwnInfo]) -> list[TasteTrack]:
@@ -297,7 +280,7 @@ def _seed_tracks(rt: SmartRuntime, ids: list[str], infos: dict[str, OwnInfo]) ->
 
 
 async def _sound(rt: SmartRuntime) -> None:
-    """`psim` of the pool and of what is handed out: the closeness by sound to the center of the context's songs.
+    """`psim` of the pool and of what is handed out: multi-facet closeness by sound to the context's songs.
     Previews of the best candidates without a vector are queued for the embedder (they count next time)."""
     st = rt.state
     if not embedder.configured() or not rt.center:
@@ -307,23 +290,23 @@ async def _sound(rt: SmartRuntime) -> None:
     keys = [c.key for c in cands if c.key not in rt.psim and rt.asked.get(f"p:{c.key}", -1e9) < now - wave_state.ASK_AGAIN_S]
     if not keys:
         return
-    try:
-        async with embedder.EmbedderClient() as e:
-            sim = await e.similarity(keys, rt.center)
-            rt.psim.update(sim.scores)
-            for k in keys:
-                rt.asked[f"p:{k}"] = now
-            by_key = {c.key: c for c in cands}
-            todo = sorted((by_key[k] for k in sim.missing if k in by_key and by_key[k].track.source == "dz"
-                           and f"e:{k}" not in rt.asked), key=lambda c: -c.score)[:wave_state.EMBED_NEW]
-            urls = await asyncio.gather(*(build._preview(c.track) for c in todo))
-            items = [{"key": c.key, "url": u} for c, u in zip(todo, urls, strict=True) if u]
-            for c in todo:
-                rt.asked[f"e:{c.key}"] = now
-            if items:
+    scores, missing, _ = await context_seed.context_similarity(list(rt.center), keys, negative_keys=st.neg)
+    rt.psim.update(scores)
+    for k in keys:
+        rt.asked[f"p:{k}"] = now
+    by_key = {c.key: c for c in cands}
+    todo = sorted((by_key[k] for k in missing if k in by_key and by_key[k].track.source == "dz"
+                   and f"e:{k}" not in rt.asked), key=lambda c: -c.score)[:wave_state.EMBED_NEW]
+    urls = await asyncio.gather(*(build._preview(c.track) for c in todo))
+    items = [{"key": c.key, "url": u} for c, u in zip(todo, urls, strict=True) if u]
+    for c in todo:
+        rt.asked[f"e:{c.key}"] = now
+    if items:
+        try:
+            async with embedder.EmbedderClient() as e:
                 await e.embed(items)
-    except embedder.EmbedderDown as e:
-        log.info("smart: no sound term: %s", e)
+        except embedder.EmbedderDown as e:
+            log.info("smart: no sound term: %s", e)
 
 
 def _neutral(rt: SmartRuntime) -> float:
@@ -529,8 +512,18 @@ async def start(user: User, context: str, songs: list[str], current: str | None,
                            taste_model=cfg.taste_model, origin=origin, client=client, state_json={}))
     _rt[sid] = rt
     async with rt.lock:
-        await wave_pool.gather(sid, rt, list(generators(profile, seeds).items()),
-                           lambda: len(rt.state.pool) >= 4 * wave_state.BATCH)
+        gens = dict(generators(profile, seeds))
+        if keys and embedder.configured() and "library_audio_nn" not in gens:
+            seed_list = list(keys)
+            excl = set(keys)
+
+            async def _lib_nn() -> list[CatalogTrack]:
+                tracks, _ = await context_seed.library_audio_nn(seed_list, exclude_keys=excl)
+                return tracks
+
+            gens["library_audio_nn"] = _lib_nn
+        await wave_pool.gather(sid, rt, list(gens.items()),
+                               lambda: len(rt.state.pool) >= 4 * wave_state.BATCH)
         slots = smart_order.slots_ahead(len(own), 0, AHEAD)
         handed = await _hand_out(rt, slots)
         pending = bool(rt.tasks)

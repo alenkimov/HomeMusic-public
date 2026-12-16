@@ -91,7 +91,7 @@ def hub_env(db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
 def _clear_caches() -> None:
     from app import accounts, config, security
     from app.library.navidrome import NavidromeAdmin, NavidromeHistory
-    from app.mixes import sources, wave_state
+    from app.mixes import playlist_recs, sources, wave_state
     from app.providers import ytdlp_media
 
     config.get_settings.cache_clear()
@@ -115,4 +115,5 @@ def _clear_caches() -> None:
     ytdlp_media._media_hosts.clear()
     sources._lastfm_limiter = None
     wave_state._rt.clear()
+    playlist_recs.reset_cache()
 
