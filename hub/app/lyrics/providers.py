@@ -35,6 +35,7 @@ TITLES = {
     "lrcred": "lrc.red",
     "lyricsplus": "LyricsPlus",
     "karalyr": "Karalyr",
+    "fkcensor": "FkCensorData",
     "yandex": "Яндекс Музыка",
     "spotify": "Spotify",
     "lrclib": "LRCLIB",
@@ -46,7 +47,7 @@ TITLES = {
     "ovh": "lyrics.ovh",
 }
 ORDER = [
-    "spicylyrics", "lrcred", "lyricsplus", "karalyr", "yandex", "spotify",
+    "spicylyrics", "lrcred", "lyricsplus", "karalyr", "fkcensor", "yandex", "spotify",
     "lrclib", "kugou", "netease", "qqmusic", "musixmatch", "genius", "ovh",
 ]
 
@@ -258,6 +259,23 @@ async def from_netease(q: Query) -> Found | None:
     return _found("netease", plain=text)
 
 
+# --- FkCensorData -------------------------------------------------------------------------------------
+
+
+async def from_fkcensor(q: Query) -> Found | None:
+    if not q.yandex_id:
+        return None
+    from app.providers.fkcensor import fetch_fkcensor_lyrics
+
+    raw = await fetch_fkcensor_lyrics(q.yandex_id)
+    if not raw:
+        return None
+    lines = parse.parse_lrc(raw)
+    if lines:
+        return _found("fkcensor", lines=lines)
+    return _found("fkcensor", plain=raw)
+
+
 # --- lyrics.ovh ---------------------------------------------------------------------------------------
 
 
@@ -280,6 +298,7 @@ PROVIDERS: dict[str, Callable[[Query], Awaitable[Found | None]]] = {
     "lrcred": from_lrcred,
     "lyricsplus": from_lyricsplus,
     "karalyr": sources_extra.from_karalyr,
+    "fkcensor": from_fkcensor,
     "yandex": sources_extra.from_yandex,
     "spotify": sources_extra.from_spotify,
     "lrclib": from_lrclib,

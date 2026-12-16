@@ -25,7 +25,10 @@ class SourcesCfg(BaseModel):
     # Tried only by downloads, after regular sources fail; never part of page prefetch.
     download_fallback: list[str] = ["soundcloud"]
     # re-uploads by small channels: an explicit Russian track takes one when no copy above is known to be uncensored
-    reuploads: list[str] = ["yt_reupload", "soundcloud"]
+    reuploads: list[str] = ["fkcensor", "yt_reupload", "soundcloud"]
+    # FkCensorData external community index of uncensored audio & LRC lyrics (cached on disk in DATA_DIR/fkcensor/)
+    fkcensor_enabled: bool = True
+    fkcensor_url: str = "https://raw.githubusercontent.com/fcensor-data/FkCensorData/refs/heads/main/list_v2.json"
     # a source's files uploaded on or after the date are not taken by listening and downloads (the Files tab shows them)
     uploaded_before: dict[str, date] = {"soundcloud": date(2026, 5, 1)}
 

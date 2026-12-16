@@ -24,6 +24,7 @@ const SERVICES: Record<string, { name: string; aliases?: string[]; initials?: st
   lrcred: { name: 'lrc.red', initials: 'LRC' },
   lyricsplus: { name: 'LyricsPlus', initials: 'L+' },
   karalyr: { name: 'Karalyr', initials: 'KR' },
+  fkcensor: { name: 'FkCensorData', initials: 'FC' },
   kugou: { name: 'Kugou' },
   netease: { name: 'NetEase' },
   qqmusic: { name: 'QQ Music' },

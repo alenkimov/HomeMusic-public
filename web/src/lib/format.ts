@@ -101,6 +101,8 @@ export function yearOf(a: { year?: number | null; release_date?: string | null }
 
 export function providerLabel(p?: string | null): string {
   switch (p) {
+    case 'fkcensor':
+      return 'FkCensorData';
     case 'hitmoz':
       return 'hitmoz';
     case 'hitmos_fm':

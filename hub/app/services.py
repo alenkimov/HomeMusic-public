@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.errors import EXTERNAL_ERRORS
 from app.matching.normalize import is_russian_query
 from app.providers.base import Provider, TrackQuery
+from app.providers.fkcensor import FkCensorProvider
 from app.providers.hitmos_fm import HitmosFmProvider
 from app.providers.hitmoz import HitmozProvider
 from app.providers.reuploads import SoundcloudProvider, YtReuploadProvider
@@ -50,6 +51,7 @@ class Services:
         hitmoz = HitmozProvider(cfg.hitmoz)
         youtube = YoutubeAccess(cfg.ytdlp)
         self.providers = {
+            "fkcensor": FkCensorProvider(),
             "hitmoz": hitmoz,
             "hitmos_fm": HitmosFmProvider(cfg.hitmos_fm),
             "ytdlp": YtdlpProvider(cfg.ytdlp, access=youtube),
@@ -138,6 +140,10 @@ class Services:
         names = sources.ru if is_russian_query(q) else sources.default
         if sources.yandex_first and "yandex" not in names:
             names = ["yandex", *names]
+        # FkCensorData is an O(1) in-memory map keyed by Yandex track ID of known-censored tracks:
+        # check it first so both streaming and downloads get the uncensored original with zero extra HTTP cost.
+        if sources.fkcensor_enabled and q.yandex_id and "fkcensor" not in names:
+            names = ["fkcensor", *names]
         if for_download:
             names = [*names, *sources.download_fallback]
         return [self.providers[n] for n in dict.fromkeys(names) if n in self.providers]

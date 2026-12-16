@@ -38,6 +38,7 @@ from app.library import acoustic, probe, quality, upgrade
 from app.library.files import main_of
 from app.library.importer import TrackAlreadyFiled
 from app.library.layout import library_abs
+from app.lyrics import service as lyrics_service
 from app.mixes import embedder
 from app.models.accounts import User
 from app.models.base import utcnow
@@ -132,6 +133,8 @@ async def _search_candidates(
     track: Track,
     current_file: TrackFile,
     already_refs: set[str],
+    *,
+    yandex_id: str | None = None,
 ) -> list[Candidate]:
     """Search reupload and alternative providers for uncensored candidates, deduplicated and duration-filtered."""
     query = TrackQuery(
@@ -139,6 +142,7 @@ async def _search_candidates(
         title=track.title,
         duration_s=track.duration_s,
         explicit=True,
+        yandex_id=yandex_id,
     )
     reup_names = {p.name for p in svc.reupload_providers()}
     ordered_providers = [
@@ -314,6 +318,7 @@ async def check_track_proposal(
             return 0, False
         actor_id = (await s.execute(select(User.id).where(User.is_admin).order_by(User.id).limit(1))).scalar_one_or_none()
         req = await vocal.prepare_vocal_request(s, track, current_file)
+        _, ym_id = await lyrics_service._external_ids(s, track)
         already_refs = set((await s.execute(
             select(CandidateCheck.ref).where(CandidateCheck.track_id == track.id)
         )).scalars())
@@ -331,7 +336,7 @@ async def check_track_proposal(
     if not current_path.is_file():
         return 0, False
 
-    candidates = await _search_candidates(snapshot_track, snapshot_file, already_refs)
+    candidates = await _search_candidates(snapshot_track, snapshot_file, already_refs, yandex_id=ym_id)
     if not candidates:
         return 0, False
 
