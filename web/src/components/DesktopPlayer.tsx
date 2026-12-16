@@ -152,10 +152,9 @@ export function DesktopPlayer() {
               size={16}
               label={!allowShuffle ? 'Перемешивание недоступно для этого списка' : smart ? 'Умное перемешивание включено' : shuffle ? 'Перемешивание включено' : 'Перемешать'}
               aria-pressed={shuffle && allowShuffle}
-              data-active={shuffle && allowShuffle ? '1' : undefined}
               disabled={!track || !allowShuffle}
               onClick={cycleShuffle}
-              className={cx('relative !h-8 !w-8', shuffle && allowShuffle ? '!text-accent' : 'text-muted hover:text-fg')}
+              className={cx('!h-8 !w-8', shuffle && allowShuffle ? '!text-accent' : 'text-muted hover:text-fg')}
             />
             <StepButton direction="prev" label={canPrev ? 'Предыдущий трек' : 'Сначала'} disabled={!track} pending={pending?.dir === 'prev'} />
             <button
@@ -172,10 +171,9 @@ export function DesktopPlayer() {
               icon={repeat === 'one' ? 'repeat1' : 'repeat'}
               size={16}
               label={repeat === 'off' ? 'Повтор выключен' : repeat === 'all' ? 'Повтор очереди' : 'Повтор трека'}
-              data-active={repeat !== 'off' ? '1' : undefined}
               disabled={!track || (onWave && repeat !== 'one')}
               onClick={cycleRepeat}
-              className={cx('relative !h-8 !w-8', repeat !== 'off' ? '!text-accent' : 'text-muted hover:text-fg')}
+              className={cx('!h-8 !w-8', repeat !== 'off' ? '!text-accent' : 'text-muted hover:text-fg')}
             />
           </div>
           <DockSeek />
