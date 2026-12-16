@@ -118,8 +118,12 @@ async def album(album_id: str, user: User = Depends(current_user), s: AsyncSessi
         out.library_album_id = local.id
         _, ids = await releases.addresses(s, (), [local.id])
         out.release_id = ids.get(local.id)
-        if out.release_id is None and (release := await releases.library_album(s, local.id)):
-            out.release_id = (await releases.opened(s, release, (), local.id)).id
+        if out.release_id is None:
+            local_ext = await releases.library_external_refs(s, local.id)
+            matched = await releases.find_external_release(s, local.id, local_ext)
+            if matched is not None:
+                out.release_id = (await releases.remember_library(s, local)).id
+                await s.commit()
         out.cover_url = album_cover_url(local) or out.cover_url
         out.title, out.artist = local.title, local.album_artist
     return out

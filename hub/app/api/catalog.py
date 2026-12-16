@@ -368,7 +368,10 @@ async def _album_response(s: AsyncSession, ref: str, user_id: int,
             except (CatalogNotFound, *EXTERNAL_ERRORS, TypeError, ValueError, KeyError) as error:
                 log.info("Spotify album plays %s unavailable: %r", spotify, error)
     out = (await annotate_albums(s, [a], user_id))[0]
-    local_id = registered.album_id if registered and registered.album_id is not None else out.library_album_id
+    local_id = (
+        registered.album_id if registered and registered.album_id is not None
+        else out.library_album_id or (numeric_id(ref[4:]) if ref.startswith("lib:") else None)
+    )
     row = await registry.opened(s, a, refs, local_id)
     out.release_id = row.id
     out.found_in = release_records.album_sources(group)

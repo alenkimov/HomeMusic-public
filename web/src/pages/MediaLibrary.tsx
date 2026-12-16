@@ -725,10 +725,16 @@ export function NdAlbumPage({ id }: { id: string }) {
   });
   const tracks = useMemo(() => withAlbumCover(res.data?.tracks, res.data?.cover_url), [res.data]);
   const releaseId = res.data?.release_id;
+  const libraryAlbumId = res.data?.library_album_id;
   useEffect(() => {
     if (releaseId) linkAlbumAlias(id, releaseId);
   }, [id, releaseId]);
-  useCanonicalPath(`/lib/album/${enc(id)}`, releaseId ? `/album/${releaseId}` : undefined);
+  const canonicalPath = releaseId
+    ? `/album/${releaseId}`
+    : libraryAlbumId != null
+      ? `/album/${enc(`lib:${libraryAlbumId}`)}`
+      : undefined;
+  useCanonicalPath(`/lib/album/${enc(id)}`, canonicalPath);
   if (res.loading) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><HeroSkeleton /></>);
   if (!res.data) return (<><PageHeader hero title="Альбом" back="/lib/albums" /><ErrorState text={res.error ?? 'Альбом не найден'} onRetry={() => res.reload()} /></>);
   const a = res.data;

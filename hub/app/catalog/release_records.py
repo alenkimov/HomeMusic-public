@@ -133,6 +133,17 @@ async def release_record(
         raise HTTPException(404, "Альбом не найден")
     if row:
         row = await registry.primary(s, row)
+    aid = row.album_id if row and row.album_id is not None else local_id
+    external = await registry.refs(s, row.id) if row else ([ref] if local_id is None else [])
+    if aid is not None and not any(not r.startswith("lib:") for r in external):
+        local_ext = await registry.library_external_refs(s, aid)
+        matched = await registry.find_external_release(s, aid, local_ext)
+        if matched is not None:
+            row = await registry.primary(s, matched)
+            external = list(dict.fromkeys([*(await registry.refs(s, row.id)), *local_ext]))
+        elif local_ext:
+            external = list(dict.fromkeys([*local_ext, *external]))
+    if row:
         members = await registry.editions(s, row)
         if len(members) > 1:
             refs = await registry.edition_refs(s, [member.id for member in members])
@@ -147,7 +158,6 @@ async def release_record(
         ).order_by(CatalogReleaseRef.ref)))
         if stored:
             saved = CatalogAlbum.model_validate(max(stored, key=lambda a: len(a.get("tracks") or [])))
-    external = await registry.refs(s, row.id) if row else ([ref] if local_id is None else [])
     matches = await release_matches.groups_for(s, external)
     group = next((matches[r] for r in external if r in matches), [])
     known = saved or (release_matches.combined(group) if group else None)

@@ -79,21 +79,125 @@ async def edition_refs(s: AsyncSession, ids: Iterable[int]) -> dict[int, list[st
     return out
 
 
+async def library_external_refs(s: AsyncSession, album_id: int) -> list[str]:
+    """External catalog album refs (`sp:`, `am:`, `dz:`, `ym:`) known on tracks or the album itself."""
+    counts: Counter[str] = Counter()
+    for raw in await s.scalars(select(Track.catalog["album_ref"].as_string()).where(Track.album_id == album_id)):
+        if raw and ":" in raw and raw.partition(":")[0] in CATALOGS:
+            counts[raw] += 1
+    album = await s.get(Album, album_id)
+    if album is not None and album.deezer_album_id:
+        counts[f"dz:{album.deezer_album_id}"] += 1
+    return [ref for ref, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+async def find_external_release(
+    s: AsyncSession,
+    album_id: int,
+    local_ext: Iterable[str] = (),
+) -> CatalogRelease | None:
+    """Find an existing external `CatalogRelease` root for a local library `Album`.
+
+    Checks direct catalog refs (`Track.catalog['album_ref']` / `deezer_album_id`) first,
+    then falls back to an indexed `(title_key, artist)` lookup in `CatalogReleaseRef`
+    verified for track/release-type compatibility (handles Spotify re-editions whose old
+    album ref 404s while the canonical release is already stored under another ref).
+    """
+    ext_list = [r for r in dict.fromkeys(local_ext) if ":" in r and r.partition(":")[0] in CATALOGS]
+    if ext_list:
+        by_ref, _ = await addresses(s, ext_list)
+        for ref in ext_list:
+            rid = by_ref.get(ref)
+            if rid is None:
+                continue
+            cand = await by_address(s, str(rid))
+            if cand is not None:
+                cand = await primary(s, cand)
+                if cand.album_id in (None, album_id):
+                    return cand
+
+    album = await s.get(Album, album_id)
+    if album is None or not album.title:
+        return None
+    title_key = normalize_title(album.title).text
+    artist_key = normalize_artist(album.album_artist)
+    if not title_key or not artist_key:
+        return None
+
+    cand_rows = list(await s.scalars(
+        select(CatalogRelease)
+        .join(CatalogReleaseRef, CatalogReleaseRef.release_id == CatalogRelease.id)
+        .where(
+            CatalogReleaseRef.title_key == title_key,
+            CatalogReleaseRef.is_solo.is_(True),
+            ~CatalogReleaseRef.ref.startswith("lib:"),
+            CatalogRelease.merged_into_id.is_(None),
+            CatalogRelease.edition_of_id.is_(None),
+        )
+        .distinct()
+        .order_by(CatalogRelease.id)
+        .limit(30)
+    ))
+    if not cand_rows:
+        return None
+
+    local_tracks = list(await s.scalars(select(Track).where(Track.album_id == album_id)))
+    local_isrcs = {c for t in local_tracks if (c := clean_isrc(t.isrc))}
+    local_refs = {t.ref for t in local_tracks if t.ref}
+    local_titles = {normalize_title(t.title).text for t in local_tracks if t.title}
+    max_track_no = max((t.track_no or 0 for t in local_tracks), default=0)
+    expects_multi = len(local_tracks) > 1 or max_track_no > 1
+
+    best: tuple[tuple[int, int, int, int, int], CatalogRelease] | None = None
+    for cand in cand_rows:
+        if cand.album_id not in (None, album_id):
+            continue
+        aj = cand.album_json
+        if not isinstance(aj, dict):
+            continue
+        if normalize_artist(str(aj.get("artist") or "")) != artist_key:
+            continue
+        raw_tracks = aj.get("tracks")
+        tracks_list = raw_tracks if isinstance(raw_tracks, list) else []
+        raw_nb = aj.get("nb_tracks")
+        nb_tracks: int = raw_nb if isinstance(raw_nb, int) else len(tracks_list)
+        # Never bind a multi-track album (or a track numbered #8) to a 1-track single of the same name.
+        if expects_multi and nb_tracks == 1:
+            continue
+        track_hits = 0
+        for raw_t in tracks_list:
+            if not isinstance(raw_t, dict):
+                continue
+            t_isrc = clean_isrc(str(raw_t.get("isrc") or ""))
+            t_ref = str(raw_t.get("ref") or "")
+            t_title = normalize_title(str(raw_t.get("title") or "")).text
+            if (t_isrc and t_isrc in local_isrcs) or (t_ref and t_ref in local_refs) or (t_title and t_title in local_titles):
+                track_hits += 1
+        cand_year = aj.get("year") if isinstance(aj.get("year"), int) else None
+        year_match = 1 if (album.year and cand_year and abs(album.year - cand_year) <= 1) else 0
+        has_tracks = 1 if tracks_list else 0
+        score = (
+            1 if cand.album_id == album_id else 0,
+            track_hits,
+            has_tracks,
+            year_match,
+            min(nb_tracks, 100),
+        )
+        if best is None or score > best[0]:
+            best = (score, cand)
+    return best[1] if best is not None else None
+
+
 async def remember_library(s: AsyncSession, album: Album) -> CatalogRelease:
     await lock_editions(s)
-    external = set(await s.scalars(select(Track.catalog["album_ref"].as_string()).where(Track.album_id == album.id)))
-    if album.deezer_album_id:
-        external.add(f"dz:{album.deezer_album_id}")
-    external = {ref for ref in external if ref and ref.partition(":")[0] in CATALOGS}
+    external = set(await library_external_refs(s, album.id))
     rows = list(await s.scalars(select(CatalogRelease).where(
         CatalogRelease.album_id == album.id, CatalogRelease.merged_into_id.is_(None),
         CatalogRelease.edition_of_id.is_(None),
     ).order_by(CatalogRelease.id)))
-    if external:
-        rows.extend(await s.scalars(select(CatalogRelease).join(CatalogReleaseRef).where(
-            CatalogReleaseRef.ref.in_(external), CatalogRelease.album_id.is_(None),
-            CatalogRelease.merged_into_id.is_(None), CatalogRelease.edition_of_id.is_(None),
-        ).distinct().order_by(CatalogRelease.id)))
+    matched = await find_external_release(s, album.id, external)
+    if matched is not None and all(r.id != matched.id for r in rows):
+        rows.append(matched)
     if not rows:
         snapshot = await library_album(s, album.id)
         assert snapshot is not None
@@ -101,6 +205,12 @@ async def remember_library(s: AsyncSession, album: Album) -> CatalogRelease:
         s.add(row)
         await s.flush()
         rows = [row]
+    # Prefer an external catalog release over a lib:-only stub as the root.
+    ext_ids = set(await s.scalars(select(CatalogReleaseRef.release_id).where(
+        CatalogReleaseRef.release_id.in_([r.id for r in rows]),
+        ~CatalogReleaseRef.ref.startswith("lib:"),
+    ).distinct()))
+    rows.sort(key=lambda r: (r.id not in ext_ids, r.id))
     root = rows[0]
     if any(row.album_json is None for row in rows):
         snapshot = await library_album(s, album.id)
@@ -111,7 +221,15 @@ async def remember_library(s: AsyncSession, album: Album) -> CatalogRelease:
     root.album_id = album.id
     if len(rows) > 1:
         for row in rows[1:]:
-            await join_editions(s, row, root)
+            if row.id in ext_ids:
+                await join_editions(s, row, root)
+            else:
+                await s.execute(update(CatalogRelease).where(CatalogRelease.merged_into_id == row.id)
+                                .values(merged_into_id=root.id))
+                await s.execute(update(CatalogReleaseRef).where(CatalogReleaseRef.release_id == row.id)
+                                .values(release_id=root.id))
+                row.merged_into_id = root.id
+                row.album_id = None
     await s.execute(insert(CatalogReleaseRef).on_conflict_do_nothing(), [
         {"ref": ref, "release_id": root.id} for ref in sorted(external | {f"lib:{album.id}"})
     ])
@@ -425,10 +543,20 @@ async def remember(
         local = await s.scalar(select(CatalogRelease).where(
             CatalogRelease.album_id == album_id, CatalogRelease.merged_into_id.is_(None),
             CatalogRelease.edition_of_id.is_(None),
-            ~select(CatalogReleaseRef.ref).where(CatalogReleaseRef.release_id == CatalogRelease.id).exists(),
+            ~select(CatalogReleaseRef.ref).where(
+                CatalogReleaseRef.release_id == CatalogRelease.id,
+                ~CatalogReleaseRef.ref.startswith("lib:"),
+            ).exists(),
         ).order_by(CatalogRelease.id).limit(1))
         if local and local not in rows:
-            rows = sorted([*rows, local], key=lambda r: r.id)
+            rows = [*rows, local]
+    if len(rows) > 1:
+        ext_release_ids = set(await s.scalars(select(CatalogReleaseRef.release_id).where(
+            CatalogReleaseRef.release_id.in_([r.id for r in rows]),
+            ~CatalogReleaseRef.ref.startswith("lib:"),
+        ).distinct()))
+        if ext_release_ids:
+            rows = sorted(rows, key=lambda r: (r.id not in ext_release_ids, r.id))
     if not rows and not create:
         return None
     protected = []
