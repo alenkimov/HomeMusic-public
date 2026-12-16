@@ -476,6 +476,68 @@ export interface BatchEvent {
   queued: number;
 }
 
+export interface RemotePlaybackState {
+  playing: boolean;
+  title?: string | null;
+  artist?: string | null;
+  cover_url?: string | null;
+  ref?: string | null;
+  position_s: number;
+  duration_s: number;
+  volume: number;
+  updated_at_ms: number;
+}
+
+export type RemoteAction = 'toggle' | 'play' | 'pause' | 'next' | 'prev' | 'seek' | 'volume' | 'transfer_here';
+
+export interface JamTrack {
+  ref: string;
+  title: string;
+  artist: string;
+  album?: string | null;
+  cover_url?: string | null;
+  cover_small_url?: string | null;
+  duration_s?: number | null;
+  nd_song_id?: string | null;
+  library_track_id?: number | null;
+}
+
+export interface JamAnchor {
+  track: JamTrack | null;
+  queue: JamTrack[];
+  index: number;
+  playing: boolean;
+  position_ms: number;
+  server_time_ms: number;
+}
+
+export interface JamParticipant {
+  user_id: number;
+  username: string;
+  device_id: string;
+  is_host: boolean;
+}
+
+export interface JamRoom {
+  code: string;
+  host_user_id: number;
+  host_device_id: string;
+  host_name: string;
+  anchor: JamAnchor;
+  participants: JamParticipant[];
+  server_time_ms: number;
+}
+
+export interface JamSummary {
+  code: string;
+  host_name: string;
+  participant_count: number;
+  track_title?: string | null;
+  track_artist?: string | null;
+  cover_url?: string | null;
+  playing: boolean;
+}
+
 export interface HubEventMap {
   download: DownloadItemOut;
   library: LibraryEvent;
@@ -490,6 +552,10 @@ export interface HubEventMap {
   genres: Record<string, never>;
   playback_queue: Record<string, never>;
   playback_devices: Record<string, never>;
+  playback_state: { device: string; playback: RemotePlaybackState };
+  playback_command: { source: string; target: string; action: RemoteAction; value?: number | null };
+  jam_sync: { room: JamRoom };
+  jam_update: { room: JamRoom | null; code?: string };
   shuffle_mode: { list_key: string; mode: ShuffleMode };
   ping: Record<string, never>;
   /** «Наведение порядка» looked through the library, or somebody answered it: its counts are new */

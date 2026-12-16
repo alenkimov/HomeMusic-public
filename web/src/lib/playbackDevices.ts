@@ -2,31 +2,51 @@ import { useSyncExternalStore } from 'react';
 import { request } from '../api/client';
 import { hubEvents } from './events';
 import {
-  finishOutgoingPlayback, getListenState, listenAudio, snapshotForTransfer,
-  startTransferredPlayback, stopListening, subscribeListening,
+  finishOutgoingPlayback, getListenState, listenAudio, next, prev, seek, setVolume,
+  snapshotForTransfer, startTransferredPlayback, stopListening, subscribeListening, toggle,
 } from './listen';
+import { pause, resume } from './listenControls';
 import { refreshManualQueue } from './manualQueue';
 import { newEventId } from './plays';
 import { toast, toastError } from './ui';
 import { restorePlayerWave } from './wave';
 import { onHubBack } from './reach';
-import type { Answer, Schemas } from '../api/types';
+import type { Answer, RemoteAction, RemotePlaybackState, Schemas } from '../api/types';
 
-type Device = Schemas['Presence'];
+export type OnlineDevice = Schemas['Presence'] & {
+  playback?: RemotePlaybackState | null;
+};
 
 type Transfer = Schemas['TransferOut'];
 
 type Arrival = Transfer & { snapshot: NonNullable<Transfer['snapshot']>; receivedAt: number };
 
 const base = '/api/playback/devices';
-const agent = navigator.userAgent;
-const mobile = /Android|iPhone|iPad|Mobile/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
+const agent = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+const mobile = /Android|iPhone|iPad|Mobile/.test(agent) || (/Macintosh/.test(agent) && (typeof navigator !== 'undefined' ? navigator.maxTouchPoints > 1 : false));
 const platform = /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) || (mobile && /Macintosh/.test(agent)) ? 'iPad'
   : /Android/.test(agent) ? 'Android' : /Windows/.test(agent) ? 'Windows' : /Macintosh/.test(agent) ? 'Mac' : 'Linux';
 const browser = /Edg/.test(agent) ? 'Edge' : /Firefox|FxiOS/.test(agent) ? 'Firefox' : /Chrome|CriOS/.test(agent) ? 'Chrome'
   : /Safari/.test(agent) ? 'Safari' : 'Браузер';
 const device = { id: newEventId(), mobile, name: `${browser} · ${platform}` };
-const initial = { devices: [] as Device[], incoming: null as Arrival | null, sending: false, receiving: false, connected: false };
+
+export function localDeviceId(): string {
+  return device.id;
+}
+
+export function localDeviceName(): string {
+  return device.name;
+}
+
+const initial = {
+  devices: [] as OnlineDevice[],
+  incoming: null as Arrival | null,
+  sending: false,
+  receiving: false,
+  connected: false,
+  /** Device ID currently remote-controlled via Connect (without moving audio here). */
+  remoteTarget: null as string | null,
+};
 let data = initial;
 const subscribers = new Set<() => void>();
 let session: ReturnType<typeof connect> | null = null;
@@ -63,6 +83,41 @@ export function answerPlaybackTransfer(accept: boolean) {
   session?.answer(accept);
 }
 
+export function selectRemoteDevice(targetId: string | null) {
+  if (targetId && !data.devices.some((d) => d.id === targetId)) {
+    update({ remoteTarget: null });
+    return;
+  }
+  update({ remoteTarget: targetId });
+}
+
+export async function sendRemoteCommand(action: RemoteAction, value?: number, explicitTarget?: string) {
+  const target = explicitTarget ?? data.remoteTarget;
+  if (!target) return;
+  try {
+    await request<void>('POST', `${base}/command`, {
+      json: { source: device.id, target, action, value: value ?? null },
+    });
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+function buildLocalPlaybackState(): RemotePlaybackState {
+  const s = getListenState();
+  return {
+    playing: s.phase === 'playing',
+    title: s.track?.title ?? null,
+    artist: s.track?.artist ?? null,
+    cover_url: s.track?.cover_small_url ?? s.track?.cover_url ?? null,
+    ref: s.track?.ref ?? null,
+    position_s: Math.max(0, Number.isFinite(s.position) ? s.position : 0),
+    duration_s: Math.max(0, Number.isFinite(s.duration) ? s.duration : 0),
+    volume: s.volume,
+    updated_at_ms: Date.now(),
+  };
+}
+
 function connect() {
   const controller = new AbortController();
   const { signal } = controller;
@@ -70,8 +125,11 @@ function connect() {
   let refreshAgain = false;
   let outgoing: { id: string; isCurrent: () => boolean; sent: boolean; until: number } | null = null;
   let receiving: { id: string; cancel: () => void } | null = null;
-  // Ignore an offered snapshot already acted on until the next authoritative presence response.
   let answered: string | null = null;
+  let lastStatePush = 0;
+  let lastStateSig = '';
+  let statePushTimer: number | undefined;
+
   const answer = (id: string, status: 'completed' | 'cancelled') =>
     request<void>('POST', `${base}/transfers/${id}`, { signal, json: { device: device.id, status } });
 
@@ -83,12 +141,39 @@ function connect() {
     if (offer.sent) void answer(offer.id, 'cancelled').catch((e) => console.debug('playback offer cancel failed', e));
   };
 
+  function pushLocalState(force = false) {
+    if (signal.aborted || !data.devices.length) return;
+    const pb = buildLocalPlaybackState();
+    const sig = `${pb.playing}|${pb.ref ?? ''}|${Math.round(pb.volume * 20)}`;
+    const now = performance.now();
+    const elapsed = now - lastStatePush;
+    if (!force && sig === lastStateSig && elapsed < 3500) return;
+    if (!force && elapsed < 600) {
+      if (statePushTimer === undefined) {
+        statePushTimer = window.setTimeout(() => {
+          statePushTimer = undefined;
+          pushLocalState(true);
+        }, 650);
+      }
+      return;
+    }
+    lastStatePush = now;
+    lastStateSig = sig;
+    void request<void>('POST', `${base}/state`, {
+      signal,
+      json: { device: device.id, playback: pb },
+    }).catch(() => { /* best effort */ });
+  }
+
   async function refresh() {
     if (signal.aborted) return;
     if (refreshing) { refreshAgain = true; return; }
     refreshing = true;
     try {
-      const result = await request<Answer<'/api/playback/devices/presence', 'post'>>('POST', `${base}/presence`, { signal, json: device });
+      const result = await request<Answer<'/api/playback/devices/presence', 'post'>>('POST', `${base}/presence`, {
+        signal,
+        json: { ...device, playback: buildLocalPlaybackState() },
+      });
       if (signal.aborted) return;
       const sent = result.transfers.find((row) => row.id === outgoing?.id);
       if (outgoing && (sent?.status === 'completed' || sent?.status === 'cancelled' || performance.now() >= outgoing.until)) {
@@ -106,8 +191,15 @@ function connect() {
         const own = result.transfers.find((row) => row.id === receiving?.id);
         if (!own || own.status === 'cancelled') receiving.cancel();
       }
-      update({ devices: result.devices, sending: !!outgoing, connected: true,
-        incoming: incoming?.snapshot ? { ...incoming, snapshot: incoming.snapshot, receivedAt: performance.now() } : null });
+      const nextDevices = result.devices as OnlineDevice[];
+      const remoteStillOnline = data.remoteTarget && nextDevices.some((d) => d.id === data.remoteTarget);
+      update({
+        devices: nextDevices,
+        sending: !!outgoing,
+        connected: true,
+        remoteTarget: remoteStillOnline ? data.remoteTarget : null,
+        incoming: incoming?.snapshot ? { ...incoming, snapshot: incoming.snapshot, receivedAt: performance.now() } : null,
+      });
     } catch {
       if (!signal.aborted) update({ connected: false });
     } finally {
@@ -121,8 +213,52 @@ function connect() {
 
   const offEvents = hubEvents.on('playback_devices', () => void refresh());
   const offReconnect = hubEvents.on('reconnect', () => void refresh());
+
+  // Live state updates from other devices
+  const offState = hubEvents.on('playback_state', ({ device: senderId, playback }) => {
+    if (senderId === device.id) return;
+    const idx = data.devices.findIndex((d) => d.id === senderId);
+    if (idx < 0) return;
+    const nextDevices = [...data.devices];
+    nextDevices[idx] = { ...nextDevices[idx], playback };
+    update({ devices: nextDevices });
+  });
+
+  // Incoming Connect remote-control commands targeted at THIS device
+  const offCommand = hubEvents.on('playback_command', ({ source, target, action, value }) => {
+    if (target !== device.id) return;
+    switch (action) {
+      case 'toggle':
+        toggle();
+        break;
+      case 'play':
+        resume();
+        break;
+      case 'pause':
+        pause();
+        break;
+      case 'next':
+        next('remote-next');
+        break;
+      case 'prev':
+        prev();
+        break;
+      case 'seek':
+        if (typeof value === 'number' && Number.isFinite(value)) seek(value);
+        break;
+      case 'volume':
+        if (typeof value === 'number' && Number.isFinite(value)) setVolume(value);
+        break;
+      case 'transfer_here':
+        void apiSendTransfer(source);
+        break;
+    }
+    pushLocalState(true);
+  });
+
   const offListen = subscribeListening(() => {
     if (outgoing && !outgoing.isCurrent()) releaseOutgoing();
+    pushLocalState(false);
   });
   const wake = () => { if (!document.hidden) void refresh(); };
   document.addEventListener('visibilitychange', wake);
@@ -130,32 +266,34 @@ function connect() {
   const heartbeat = window.setInterval(refresh, 12000);
   void refresh();
 
-  return {
-    async send(target: string) {
-      if (outgoing) return;
-      const current = snapshotForTransfer();
-      if (!current) {
-        toast('Дождитесь начала воспроизведения', 'info');
+  async function apiSendTransfer(target: string) {
+    if (outgoing) return;
+    const current = snapshotForTransfer();
+    if (!current) {
+      toast('Дождитесь начала воспроизведения', 'info');
+      return;
+    }
+    const offer = { id: newEventId(), isCurrent: current.isCurrent, sent: false, until: performance.now() + 90000 };
+    outgoing = offer;
+    update({ sending: true });
+    try {
+      await request<void>('POST', `${base}/transfers`, {
+        signal, json: { id: offer.id, source: device.id, target, snapshot: current.snapshot },
+      });
+      offer.sent = true;
+      if (outgoing !== offer) {
+        await answer(offer.id, 'cancelled').catch((e) => console.debug('playback offer cancel failed', e));
         return;
       }
-      const offer = { id: newEventId(), isCurrent: current.isCurrent, sent: false, until: performance.now() + 90000 };
-      outgoing = offer;
-      update({ sending: true });
-      try {
-        await request<void>('POST', `${base}/transfers`, {
-          signal, json: { id: offer.id, source: device.id, target, snapshot: current.snapshot },
-        });
-        offer.sent = true;
-        if (outgoing !== offer) {
-          await answer(offer.id, 'cancelled').catch((e) => console.debug('playback offer cancel failed', e));
-          return;
-        }
-        toast('Подтвердите передачу на другом устройстве', 'info');
-      } catch (e) {
-        if (outgoing === offer) releaseOutgoing();
-        if (!signal.aborted) toastError(e);
-      }
-    },
+      toast('Подтвердите передачу на другом устройстве', 'info');
+    } catch (e) {
+      if (outgoing === offer) releaseOutgoing();
+      if (!signal.aborted) toastError(e);
+    }
+  }
+
+  return {
+    send: apiSendTransfer,
 
     answer(accept: boolean) {
       const incoming = data.incoming;
@@ -225,8 +363,11 @@ function connect() {
     close() {
       controller.abort();
       receiving?.cancel();
+      window.clearTimeout(statePushTimer);
       offEvents();
       offReconnect();
+      offState();
+      offCommand();
       offListen();
       window.clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', wake);

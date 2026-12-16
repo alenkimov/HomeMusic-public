@@ -10,6 +10,7 @@ import { next, prev, hasNext, toggle, useListen } from '../lib/listen';
 import { isUpload } from '../lib/listenTrack';
 import { Link, navigate } from '../lib/router';
 import { Icon } from './Icon';
+import { ConnectStatusBar } from './PlaybackDevices';
 import { tracksWord } from '../lib/format';
 import { Cover, cx, iconButtonClass } from './ui';
 
@@ -111,6 +112,7 @@ export function MiniPlayer() {
   return (
     <div ref={box} className={bar} role="region" aria-label="Прослушивание">
       <div {...swipe} {...(isUpload(track) ? {} : menuPressProps((at) => openTrackMenu({ track: menuTrackOf(track, info), inPlayer: true, at })))} className="touch-none anim-up relative overflow-hidden rounded-xl bg-raised  select-none [-webkit-touch-callout:none]">
+        <ConnectStatusBar compact />
         <div className="flex items-center gap-1 py-1.5 pl-2 pr-1">
           <Link to="/player" overlay className="flex min-w-0 flex-1 items-center gap-3" title="Открыть плеер">
             {head}

@@ -11,7 +11,7 @@ import { useSeek } from '../lib/seek';
 import { Link } from '../lib/router';
 import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { PlayLine } from './FileInfo';
-import { PlaybackDevicesButton } from './PlaybackDevices';
+import { ConnectStatusBar, PlaybackDevicesButton } from './PlaybackDevices';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
 import { Icon } from './Icon';
 import { SaveButton } from './PlaylistsButton';
@@ -86,6 +86,7 @@ export function DesktopPlayer() {
   const volumeIcon = volume === 0 ? 'volumeOff' : volume < 0.5 ? 'volumeLow' : 'volume';
   return (
     <div data-empty={!track || undefined} className="hm-dock pb-safe fixed inset-x-0 bottom-0 z-40 bg-black" role="region" aria-label="Плеер">
+      <ConnectStatusBar />
       <div className="grid h-(--tabbar-h) items-center gap-4 px-4">
         <div className="hm-dock-track flex min-w-0 items-center" onContextMenu={menuTrack ? trackMenuAt(menuTrack, undefined, true) : undefined}>
           {track ? (

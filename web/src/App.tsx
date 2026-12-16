@@ -32,6 +32,7 @@ import { initNativeAndroidBridge, isAndroidBrowser, isNativeAndroid, pushNativeL
 import { useAndroidUpdateState } from './lib/androidUpdate';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
 import { startNowPlayingReporter } from './lib/nowPlayingReporter';
+import { joinJam, watchJam } from './lib/jam';
 import { watchPlaybackDevices } from './lib/playbackDevices';
 import { restoreWave } from './lib/wave';
 import { resetInPlaylists, setInPlaylistsAccount } from './lib/inPlaylists';
@@ -495,6 +496,14 @@ export function App() {
   // the kept lists, as subscriptions: brought up to date when the app opens for the account
   useEffect(() => { if (uid != null) void initOffline().then(() => syncKept()); }, [uid]);
   useEffect(() => uid != null ? watchPlaybackDevices() : undefined, [uid]);
+  useEffect(() => uid != null ? watchJam() : undefined, [uid]);
+  useEffect(() => {
+    if (uid == null) return;
+    const m = route.path.match(/^\/jam\/([A-Za-z0-9]{4,8})$/);
+    if (m) {
+      void joinJam(m[1]).then(() => navigate('/', { replace: true }));
+    }
+  }, [uid, route.path]);
   useVersionLabelsSync(uid);
   useTidyMarksSync(uid);
   useEffect(() => {

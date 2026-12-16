@@ -6,7 +6,7 @@ import { noteReached, onHubBack, suspect } from './reach';
 type EventName = keyof HubEventMap;
 type Handler<K extends EventName> = (data: HubEventMap[K]) => void;
 
-const NAMED: EventName[] = ['download', 'library', 'recording', 'cards', 'batch', 'import', 'library_marks', 'search_history', 'genres', 'playback_queue', 'playback_devices', 'shuffle_mode', 'tidy', 'tidy_progress', 'audio_intel', 'artist', 'ping'];
+const NAMED: EventName[] = ['download', 'library', 'recording', 'cards', 'batch', 'import', 'library_marks', 'search_history', 'genres', 'playback_queue', 'playback_devices', 'playback_state', 'playback_command', 'jam_sync', 'jam_update', 'shuffle_mode', 'tidy', 'tidy_progress', 'audio_intel', 'artist', 'ping'];
 
 class HubEvents {
   private es: EventSource | null = null;

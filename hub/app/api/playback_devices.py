@@ -51,10 +51,40 @@ class PlaybackSnapshot(Schema):
         return self
 
 
+class RemotePlaybackState(Schema):
+    """Lightweight snapshot of what a device is currently playing, for Connect remote control."""
+
+    playing: bool = False
+    title: str | None = Field(default=None, max_length=300)
+    artist: str | None = Field(default=None, max_length=300)
+    cover_url: str | None = Field(default=None, max_length=2048)
+    ref: str | None = Field(default=None, max_length=256)
+    position_s: float = Field(default=0.0, ge=0, le=86400)
+    duration_s: float = Field(default=0.0, ge=0, le=86400)
+    volume: float = Field(default=1.0, ge=0, le=1)
+    updated_at_ms: int = Field(default=0, ge=0)
+
+
 class Presence(Schema):
     id: DeviceId
     name: str = Field(min_length=1, max_length=96)
     mobile: bool
+    playback: RemotePlaybackState | None = None
+
+
+class DeviceStateIn(Schema):
+    device: DeviceId
+    playback: RemotePlaybackState
+
+
+RemoteAction = Literal["toggle", "play", "pause", "next", "prev", "seek", "volume", "transfer_here"]
+
+
+class RemoteCommandIn(Schema):
+    source: DeviceId
+    target: DeviceId
+    action: RemoteAction
+    value: float | None = None
 
 
 class Offer(Schema):
@@ -120,6 +150,9 @@ async def presence(body: Presence, response: Response, user: User = Depends(curr
     first = key not in _devices
     if first and sum(uid == user.id for uid, _ in _devices) >= 24:
         raise HTTPException(429, "Слишком много открытых плееров")
+    prev_entry = _devices.get(key)
+    if body.playback is None and prev_entry is not None and prev_entry[0].playback is not None:
+        body = body.model_copy(update={"playback": prev_entry[0].playback})
     _devices[key] = (body, now)
     if first:
         _notice(user.id)
@@ -171,3 +204,40 @@ async def answer_transfer(transfer_id: DeviceId, body: Answer, user: User = Depe
         raise HTTPException(409, "Передача уже завершена")
     transfer.status = body.status
     _notice(user.id)
+
+
+@router.post("/state", status_code=204)
+async def push_state(body: DeviceStateIn, user: User = Depends(current_user)):
+    """Broadcast live playback state from a playing device to other devices of the same user."""
+    now = monotonic()
+    _prune(now)
+    key = (user.id, body.device)
+    entry = _devices.get(key)
+    if entry is None:
+        return
+    updated = entry[0].model_copy(update={"playback": body.playback})
+    _devices[key] = (updated, now)
+    bus.publish(
+        user.id,
+        "playback_state",
+        {"device": body.device, "playback": body.playback.model_dump(mode="json")},
+    )
+
+
+@router.post("/command", status_code=204)
+async def send_command(body: RemoteCommandIn, user: User = Depends(current_user)):
+    """Send a remote-control command (Connect) to another online device of the same user."""
+    now = monotonic()
+    _prune(now)
+    if body.source == body.target or (user.id, body.target) not in _devices:
+        raise HTTPException(409, "Устройство недоступно")
+    bus.publish(
+        user.id,
+        "playback_command",
+        {
+            "source": body.source,
+            "target": body.target,
+            "action": body.action,
+            "value": body.value,
+        },
+    )
