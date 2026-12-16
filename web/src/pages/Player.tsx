@@ -282,7 +282,7 @@ export function PlayerPage() {
           lyrics && <div data-pull-ignore className="min-h-56 px-3 pt-2 h-[min(58dvh,max(14rem,100dvh-26rem))]">{text}</div>
         )}
         <div className="hm-now min-w-0">
-      <div className={cx('px-6 pt-2', lyrics && !wide && !desktop && 'hidden')}>
+      <div className={cx(desktop ? 'px-4 pt-2' : 'px-6 pt-2', lyrics && !wide && !desktop && 'hidden')}>
         {/* the line of the text aimed at while seeking lies over the foot of the cover */}
         <div {...trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
           <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
@@ -290,6 +290,7 @@ export function PlayerPage() {
         </div>
       </div>
 
+      {!desktop && (
       <div className="flex items-center gap-2 px-6 pt-6">
         <div className="min-w-0 flex-1">
           <div {...trackCtx} data-menu-title className="min-w-0"><PlayingTitle track={track} info={info} mark className="block truncate text-xl font-bold" /></div>
@@ -303,6 +304,7 @@ export function PlayerPage() {
         {downloadButton}
         {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} size={26} />}
       </div>
+      )}
 
       {!desktop && <>
       <MobileTimeline />
