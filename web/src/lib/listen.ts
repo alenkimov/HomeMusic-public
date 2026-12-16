@@ -80,6 +80,7 @@ import type { ListenTrack } from './listenTrack';
 import { keptInfo } from './offline';
 import { OFFLINE_WAVE } from './offlineWave';
 import { listeningAccount, newEventId, newLaunch, routeContext, routeListId } from './plays';
+import { initEqualizerSync } from './equalizer';
 import { subscribePlaybackSettings } from './playbackSettings';
 import { artistRefFromListId, clampShuffleMode, getListShuffle, listPolicy } from './playbackModes';
 import { hubReachable, recheckHub } from './reach';
@@ -809,4 +810,5 @@ subscribePlaybackSettings(() => {
   applyVolume();
 });
 
+initEqualizerSync();
 initListenLifecycle();

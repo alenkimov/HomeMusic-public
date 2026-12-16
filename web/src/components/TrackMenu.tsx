@@ -3,6 +3,7 @@ import { useEffect, useState, type MouseEvent } from 'react';
 import { api } from '../api/client';
 import type { ListenOut } from '../api/types';
 import { deleteFile } from '../lib/deleteFile';
+import { activeEqLabel, openEqualizer, useEqualizer } from '../lib/equalizer';
 import { editTrackArtwork } from '../lib/coverPicker';
 import { openFindFile } from '../lib/findFile';
 import { useHubQuery } from '../lib/query';
@@ -125,6 +126,7 @@ export function TrackMenuHost() {
  * for this track is not drawn, except «Скачано» — it says the state. */
 function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMenuState & { onPlaylists: () => void; onAlbum: (id: number) => void }) {
   const canMap = !!useSession().me.artist_map; // «Карта похожих» is there
+  const eq = useEqualizer();
   const trackWave = trackSeed(track);
   const artistWave = artistSeed(track);
   const key = track.key ?? tagKey(track);
@@ -256,6 +258,13 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
       : track.downloading ? { icon: 'download', label: 'Скачивается', disabled: true, onSelect: () => {} }
       : track.onDownload && { icon: 'download', label: 'Скачать', shortcut: 'D', onSelect: track.onDownload },
     !track.unknown && keepable && { icon: 'share', label: 'Поделиться', shortcut: 'S', onSelect: () => openShare(track) },
+    inPlayer && {
+      icon: 'sliders',
+      label: 'Эквалайзер',
+      active: eq.enabled,
+      detail: eq.enabled ? <MenuDetailBadge text={activeEqLabel(eq)} /> : undefined,
+      onSelect: openEqualizer,
+    },
   ];
 
   const cover = track.cover ?? track.listen?.cover_small_url ?? track.listen?.cover_url;

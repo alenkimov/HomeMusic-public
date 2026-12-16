@@ -15,6 +15,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { IconButton, PageHeader, Badge, Segmented, cx } from '../components/ui';
 import { setDockLyricEnabled, useDockLyricEnabled } from '../components/SeekLine';
 import { setForYouStyle, useForYouStyle, type ForYouStyle } from '../components/ForYouTiles';
+import { activeEqLabel, openEqualizer, useEqualizer } from '../lib/equalizer';
 import {
   CROSSFADE_STEPS,
   updatePlaybackSettings,
@@ -45,6 +46,7 @@ export function MorePage() {
   const dockLyric = useDockLyricEnabled();
   const forYouStyle = useForYouStyle();
   const playback = usePlaybackSettings();
+  const eq = useEqualizer();
   const section = useRoute().query.get('section');
   const adminOpen = me.is_admin && section === 'admin';
   const settings = section === 'settings';
@@ -232,6 +234,12 @@ export function MorePage() {
                 }))}
               />
             </li>
+            <Item
+              icon="sliders"
+              title="Эквалайзер"
+              value={activeEqLabel(eq)}
+              onClick={openEqualizer}
+            />
           </Group>
           {me.is_admin && <BackgroundPolicyCard />}
           <Group title="Подключения">

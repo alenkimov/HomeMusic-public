@@ -10,6 +10,7 @@ import { closePlaylistsSheet, usePlaylistsSheet } from '../lib/playlistsSheet';
 import { TrackMenuHost } from './TrackMenu';
 import { closeAndroidUpdate } from '../lib/androidUpdate';
 import { closeCoverPicker, useCoverPicker } from '../lib/coverPicker';
+import { closeEqualizer, useEqualizerOpen } from '../lib/equalizer';
 import { closeFindFile, useFindFile } from '../lib/findFile';
 import { closePlaylistMenu, usePlaylistMenu } from '../lib/playlistMenu';
 import { closeTrackMenu } from '../lib/trackMenu';
@@ -29,10 +30,12 @@ const LazyTagsSheet = lazy(() => import('./Tags').then((m) => ({ default: m.Tags
 const LazyTelegramSetup = lazy(() => import('./TelegramSetup').then((m) => ({ default: m.TelegramSetup })));
 const LazyBulkPlaylists = lazy(() => import('./PlaylistsButton').then((m) => ({ default: m.BulkPlaylists })));
 const LazyPlaylistMenu = lazy(() => import('./PlaylistMenu').then((m) => ({ default: m.PlaylistMenu })));
+const LazyEqualizerSheet = lazy(() => import('./EqualizerSheet').then((m) => ({ default: m.EqualizerSheet })));
 
 export function closeAccountOverlays() {
   closeAndroidUpdate();
   closeCoverPicker();
+  closeEqualizer();
   closeFindFile();
   closePlaylistMenu();
   closeTrackMenu();
@@ -76,6 +79,10 @@ function ShareSheetHost() {
   return useShare().length > 0 ? <Suspense fallback={null}><LazyShareSheet /></Suspense> : null;
 }
 
+function EqualizerSheetHost() {
+  return useEqualizerOpen() ? <Suspense fallback={null}><LazyEqualizerSheet /></Suspense> : null;
+}
+
 export function Overlays() {
   const dialog = useDialog();
   useBackDismiss(!!dialog, () => dialog?.resolve(false));  // «назад» is «Отмена»
@@ -92,6 +99,7 @@ export function Overlays() {
       <VersionsHost />
       <TelegramSetupHost />
       <ShareSheetHost />
+      <EqualizerSheetHost />
       <PlaylistsSheet />
 
       {dialog && (
