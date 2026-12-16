@@ -63,24 +63,31 @@ export function OtherVersions({ trackId, songId }: { trackId?: number | null; so
   if (!versions?.length) return null;
 
   return (
-    <section aria-label="Другие версии" className="mx-4 mt-3 rounded-2xl bg-surface px-4 pb-2 pt-3">
+    <section aria-label="Другие версии" className="mx-4 mt-3 rounded-2xl bg-surface px-4 pb-1.5 pt-3">
       <h2 className="pb-1 text-base font-bold">Другие версии</h2>
-      <ul className="-mx-2">
+      <ul>
         {versions.map((v) => {
           // Play the linked recording directly when it has a file indexed by Navidrome.
           const ref = v.nd_song_id ? `nd:${v.nd_song_id}` : v.ref ?? (v.has_file ? `lib:${v.track_id}` : null);
           return (
-            <li key={v.track_id} {...trackMenuProps(versionMenuTrack(v, ref), undefined, true)} className="flex items-center">
+            <li
+              key={v.track_id}
+              {...trackMenuProps(versionMenuTrack(v, ref), undefined, true)}
+              className={cx(
+                '-mx-2.5 flex min-h-14 select-none items-center gap-3 rounded-xl px-2.5 transition-colors duration-150 [-webkit-touch-callout:none]',
+                ref && 'hover:bg-fg/[0.06] active:bg-fg/[0.11]',
+              )}
+            >
               <button
                 type="button"
                 aria-label={`Слушать: ${[v.title, v.label, v.artist].filter(Boolean).join(' · ')}`}
                 disabled={!ref}
                 onClick={() => ref && playVersion(v, ref)}
-                className="flex min-h-14 min-w-0 flex-1 items-center rounded-lg px-2 py-1.5 text-left enabled:cursor-pointer enabled:hover:bg-fg/5 focus-visible:bg-fg/10"
+                className="flex min-w-0 flex-1 items-center py-1.5 text-left enabled:cursor-pointer focus-visible:underline"
               >
                 <TrackCell track={{ title: v.title, artist: v.artist, cover: v.cover_url, label: v.label ?? null }} />
               </button>
-              <LikeButton trackId={v.track_id} songId={v.nd_song_id} refId={v.ref} title={v.title} />
+              <LikeButton trackId={v.track_id} songId={v.nd_song_id} refId={v.ref} title={v.title} className="-mr-1 shrink-0" />
             </li>
           );
         })}
