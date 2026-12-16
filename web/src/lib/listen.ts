@@ -443,7 +443,7 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   const a = rt.audio ??= makeAudio();
   // a recommendation of the smart shuffle reports under its session, the playlist's own songs under their list
   setPlayed({
-    ref: track.ref, context: track.queued ? 'queue' : track.rec ? `smart:${track.rec.session}` : rt.listContext,
+    ref: track.ref, context: track.queued ? 'queue' : track.rec ? `smart:${track.rec.session}` : track.autoplay ? `continuous:${track.autoplay.session}` : rt.listContext,
     page: rt.listPage, launch: rt.listLaunch, started: false, playbackId: newEventId(), listenedMs: 0, anchor: null,
     account: listeningAccount(), manual: rt.activeManual,
   });

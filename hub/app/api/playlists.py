@@ -8,7 +8,7 @@ import logging
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from PIL import Image, ImageOps
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,16 +23,23 @@ from app.api.schemas.playlists import (
     PlaylistOfSongsOut,
     PlaylistOut,
     PlaylistOwnerOut,
+    PlaylistRecAddIn,
+    PlaylistRecAddOut,
+    PlaylistRecHideIn,
+    PlaylistRecsOut,
     PlaylistRemoveIn,
     PlaylistRenameIn,
     PlaylistSongsIn,
 )
+from app.api.wave import track_outs
 from app.auth import current_user
 from app.db import get_session
 from app.errors import EXTERNAL_ERRORS
 from app.events import bus
 from app.jobs.queue import notify
 from app.library import cards
+from app.matching.normalize import fingerprint
+from app.mixes import playlist_recs
 from app.models.accounts import User
 from app.models.playlists import Playlist, PlaylistCover
 from app.net import make_client
@@ -229,6 +236,54 @@ async def add(playlist_id: str, body: PlaylistAddIn, user: User = Depends(curren
     added = await playlists.add(s, p, ids)
     await _changed(s, p)
     return AddedOut(added=len(added))
+
+
+@router.get("/{playlist_id}/recommendations", response_model=PlaylistRecsOut)
+async def recommendations(
+    playlist_id: str,
+    limit: int = Query(playlist_recs.DEFAULT_LIMIT, ge=1, le=30),
+    refresh: bool = Query(False),
+    exclude: list[str] | None = Query(default=None),
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> PlaylistRecsOut:
+    """Recommended tracks based on what is already in this user playlist (empty playlist → empty list)."""
+    p = await _own(s, user, playlist_id, change=True)
+    batch = await playlist_recs.recommend(s, user, p.id, limit=limit, refresh=refresh, exclude=exclude)
+    return PlaylistRecsOut(tracks=await track_outs(s, batch.tracks, user.id), has_more=batch.has_more)
+
+
+@router.post("/{playlist_id}/recommendations/add", response_model=PlaylistRecAddOut)
+async def add_recommendation(
+    playlist_id: str,
+    body: PlaylistRecAddIn,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> PlaylistRecAddOut:
+    """Add a recommended track (library or catalog-only) straight to the playlist."""
+    p = await _own(s, user, playlist_id, change=True)
+    track = await playlist_recs.resolve_track(s, user, p.id, body.ref)
+    if track is None:
+        raise HTTPException(404, "Трек не найден")
+    added = await playlists.add(s, p, [track.id])
+    await _changed(s, p)
+    fp = fingerprint(track.artist, track.title) if track.artist and track.title else ""
+    playlist_recs.mark_taken(user.id, p.id, body.ref, fp)
+    return PlaylistRecAddOut(track_id=track.id, added=bool(added))
+
+
+@router.post("/{playlist_id}/recommendations/hide", response_model=OkOut)
+async def hide_recommendation(
+    playlist_id: str,
+    body: PlaylistRecHideIn,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(get_session, scope="function"),
+) -> OkOut:
+    """Hide a recommendation so it is not suggested for this playlist again."""
+    p = await _own(s, user, playlist_id, change=True)
+    await playlist_recs.hide_track(s, user.id, p.id, ref=body.ref, artist=body.artist, title=body.title)
+    await s.commit()
+    return OkOut()
 
 
 @router.get("/{playlist_id}", response_model=PlaylistPageOut)

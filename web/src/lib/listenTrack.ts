@@ -11,6 +11,8 @@ export interface ListenTrack {
   /** a recommendation of the smart shuffle (`lib/smartShuffle.ts`): ✨ in the player and the queue; `label` — «Рекомендация
    * на основе …», `session` — the Hub's session (its events carry the context `smart:<session>`) */
   rec?: { label: string; session: string; liked?: boolean } | null;
+  /** Similar track appended automatically after a finite list ends (`lib/autoplay.ts`). */
+  autoplay?: { session: string; label: string } | null;
   /** The current track came from the manual queue. Pending manual entries are kept separately. */
   queued?: boolean;
   /** an owned track: its file as the list knows it — which one (`FileOut.uid`: a kept copy of another file is not

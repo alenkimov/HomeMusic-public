@@ -182,6 +182,30 @@ def similarity(vectors: dict[str, np.ndarray], centers: list[list[float]], negat
             yield {"key": key, "pos": float(pos[i]), "neg": float(neg[i]), "score": float(pos[i] - .5 * neg[i])}
 
 
+def nearest(
+    vectors: dict[str, np.ndarray],
+    centers: list[list[float]],
+    negatives: dict[str, np.ndarray],
+    *,
+    limit: int,
+    prefix: str | None = None,
+    exclude: set[str] | None = None,
+) -> list[dict[str, object]]:
+    """Top-`limit` vectors in `vectors` closest to any facet center minus local negative penalty."""
+    if limit <= 0 or not centers:
+        return []
+    blocked = exclude or set()
+    pool = {
+        k: v for k, v in vectors.items()
+        if (not prefix or k.startswith(prefix)) and k not in blocked
+    }
+    if not pool:
+        return []
+    scored = list(similarity(pool, centers, negatives))
+    scored.sort(key=lambda r: (-float(r["score"]), str(r["key"])))
+    return scored[:limit]
+
+
 def fit_axes(vectors: dict[str, np.ndarray]) -> Axes:
     """PCA of the two leading axes. Keys are sorted, so the result does not depend on the request order."""
     dim = len(next(iter(vectors.values()))) if vectors else 0

@@ -18,7 +18,7 @@ from app.favorites import fold
 from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import enqueue, notify
 from app.library.owned import ACTIVE_STATUSES, find_owned
-from app.mixes import build, candidates, embedder, wave_pool, wave_sources
+from app.mixes import build, candidates, context_seed, embedder, wave_pool, wave_sources
 from app.mixes.taste import EARLY_SKIP_S, Profile, skip_weight
 from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile, saturation
@@ -29,6 +29,7 @@ from app.mixes.wave_state import (
     ARTIST_GAP,
     ASK_AGAIN_S,
     BATCH,
+    CONTEXT_SOUND_WEIGHT,
     EMBED_NEW,
     HISTORY_MAX,
     KEEP,
@@ -169,11 +170,21 @@ async def _learn_v2(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
     await wave_pool.gather(sid, rt, radios, lambda: False, wait_s=wait_s)
 
 
+def _context_neutral(st: State) -> float:
+    if not st.context_psim:
+        return 0.0
+    vals = sorted(st.context_psim.values())
+    return vals[len(vals) // 2]
+
+
 def value(c: candidates.Cand, st: State, vectors: dict[str, list[float]], pos: list[float] | None,
-          neg: list[float] | None, queued: bool = False) -> float:
+          neg: list[float] | None, queued: bool = False, context_neutral: float | None = None) -> float:
     """The mix's score, minus the session's early skips of the artist, plus closeness by sound to what the session
-    liked minus to what it skipped."""
+    liked minus to what it skipped, plus multi-facet closeness to a finished list in continuous autoplay."""
     v = c.score - SKIP_ARTIST_PENALTY * st.skips.get(c.artist, 0) + (QUEUED_BONUS if queued else 0.0)
+    if st.context_psim:
+        neutral = _context_neutral(st) if context_neutral is None else context_neutral
+        v += CONTEXT_SOUND_WEIGHT * st.context_psim.get(c.key, neutral)
     vec = vectors.get(c.key)
     if vec is not None:
         if st.taste_model == "v2":
@@ -196,7 +207,8 @@ def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: i
     pool = [c for c in [*(st.out[ref] for ref in st.out if ref in queued), *st.pool.values()]
             if c is not first and fp_of(c) not in st.heard and not _disliked(c, p)
             and (c.track.ref in queued or st.offered.isdisjoint(_recording_keys(c)))]
-    vals = {id(c): value(c, st, vectors, pos, neg, c.track.ref in queued) for c in pool}
+    ctx_neutral = _context_neutral(st) if st.context_psim else None
+    vals = {id(c): value(c, st, vectors, pos, neg, c.track.ref in queued, ctx_neutral) for c in pool}
     if values is not None:
         values.update((c.track.ref, vals[id(c)]) for c in pool)
     ranked = sorted(pool, key=lambda c: -vals[id(c)])
@@ -260,6 +272,17 @@ async def _vectors(rt: Runtime, queued: set[str] | None = None) -> dict[str, lis
     st = rt.state
     pending = st.out.values() if queued is None else (c for ref, c in st.out.items() if ref in queued)
     candidates = [*pending, *st.pool.values()]
+    if st.context_keys and embedder.configured():
+        now_m = time.monotonic()
+        need_ctx = [
+            c.key for c in candidates
+            if c.key not in st.context_psim and rt.asked.get(f"ctx:{c.key}", -1e9) < now_m - ASK_AGAIN_S
+        ]
+        if need_ctx:
+            ctx_scores, _, _ = await context_seed.context_similarity(st.context_keys, need_ctx, negative_keys=st.neg)
+            st.context_psim.update(ctx_scores)
+            for k in need_ctx:
+                rt.asked[f"ctx:{k}"] = now_m
     if st.taste_model == "v2":
         p = rt.profile
         assert isinstance(p, V2Profile)

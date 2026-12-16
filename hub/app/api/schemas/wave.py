@@ -13,25 +13,33 @@ from app.schema import Schema
 
 
 class WaveSeedIn(Schema):
-    """What a wave starts from: a catalog track, a known search file, a library song or an artist."""
+    """What a wave starts from: a catalog track, a known search file, a library song, an artist, or a finished list."""
 
     ref: str | None = Field(default=None, max_length=64)  # "dz:…", "nd:<song>" or "file:<provider>:<id>"
     nd_song_id: str | None = Field(default=None, max_length=64)
     artist_ref: str | None = Field(default=None, max_length=64)  # "dz:…"
     nd_artist_id: str | None = Field(default=None, max_length=64)  # a Navidrome artist (the app's «Радиостанции»)
+    tracks: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=30)
+    exclude: list[Annotated[str, Field(max_length=64)]] | None = Field(default=None, max_length=200)
+    playlist_id: int | None = None
+    title: str | None = Field(default=None, max_length=200)
 
     by_artist: bool = False  # resolve the artist of the supplied track
 
     @model_validator(mode="after")
     def _names_one(self) -> WaveSeedIn:
-        if not (self.ref or self.nd_song_id or self.artist_ref or self.nd_artist_id):
-            raise ValueError("ref, nd_song_id, artist_ref or nd_artist_id is required")
+        if not (
+            self.ref or self.nd_song_id or self.artist_ref or self.nd_artist_id
+            or self.tracks or self.playlist_id is not None
+        ):
+            raise ValueError("ref, nd_song_id, artist_ref, nd_artist_id, tracks or playlist_id is required")
         return self
 
 
 class WaveStartIn(Schema):
     seed: WaveSeedIn | None = None  # none: the user's own wave, from the taste profile
     mode: MixMode | None = None  # the familiar share, as a mix's; none — the user's mix mode
+    autoplay: bool = False  # continuous playback after a finite list ends: never auto-downloads finished tracks
     # analytics only: where it was started (`home_card`, `track_menu`... `restart`), the client
     # ("pwa", "pwa-app", "app/<version>"), the session the app makes again after a 404
     origin: str | None = Field(default=None, max_length=32, pattern=ORIGIN_PATTERN)
@@ -64,7 +72,7 @@ class WaveTrackOut(TrackOut):
 
 
 class WaveSeedOut(Schema):
-    """What a wave started from: a track (`ref`, `title`) or an artist (`artist_ref` / `nd_artist_id`)."""
+    """What a wave started from: a track (`ref`, `title`), an artist (`artist_ref` / `nd_artist_id`), or a finished list."""
 
     ref: str | None = None
     nd_song_id: str | None = None

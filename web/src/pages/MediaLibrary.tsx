@@ -51,6 +51,7 @@ import { likedListId, ndAlbumListId, ndArtistListId, playlistListId, selectionLi
 import { titleWithVersion } from '../lib/versionLabels';
 import { linkAlbumAlias, toggleLike, useLiked } from '../lib/stars';
 import { seedKey, startWave, useWave } from '../lib/wave';
+import { PlaylistRecs } from '../components/PlaylistRecs';
 import { VirtualRows } from '../components/VirtualRows';
 
 /** The Navidrome library as a player shows it. Songs are `NdSongOut` (owned catalog-like tracks), so `TrackRow` plays them. */
@@ -515,6 +516,7 @@ export function PlaylistPage({ id }: { id: string }) {
           {saving && <SaveSelection scope={`playlist:${id}`} filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
           {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={shown ? shown.length : all.length} />}
           <SongList tracks={all} found={shown} sort={sort} onSort={setSort} extra={(t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => remove(t) }]} />
+          {p.editable !== false && !shown && !search.alone && <PlaylistRecs key={id} playlistId={id} trackCount={all.length} />}
         </>
       ) : (
         <Empty icon="playlist" title="Плейлист пуст" text="Добавляйте треки через ⋯ → «Добавить в плейлист»." />

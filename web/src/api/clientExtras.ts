@@ -1,6 +1,19 @@
 import type { LyricsBgTranslateStatus, LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators, LyricsVariant } from '../lib/lyrics';
-import type { Answer, ImportActivityOut, ImportIn, ImportOut, ImportSource, ImportStartIn, OkOut, TrackAudience, TrackAudienceRequest } from './types';
+import type { Answer, ImportActivityOut, ImportIn, ImportOut, ImportSource, ImportStartIn, OkOut, TrackAudience, TrackAudienceRequest, WaveTrackOut } from './types';
 import { cachedGet, request, withQuery } from './http';
+
+const enc = encodeURIComponent;
+
+export interface PlaylistRecsOut {
+  tracks: WaveTrackOut[];
+  has_more: boolean;
+}
+
+export interface PlaylistRecAddOut {
+  ok: boolean;
+  track_id: number;
+  added: boolean;
+}
 
 /** Links, lyrics, external-import, Now Playing status, and Cast endpoints split out of `client.ts`. */
 export interface NowPlayingSettingsOut {
@@ -104,4 +117,17 @@ export const clientExtras = {
   nowPlayingReport: (body: NowPlayingReportIn) => request<OkOut>('POST', '/api/now-playing/report', { json: body }),
   // Chromecast signed stream/cover URLs
   castMedia: (body: CastMediaIn) => request<CastMediaOut>('POST', '/api/cast/media', { json: body }),
+  // Playlist bottom recommendations («На основе этого плейлиста»)
+  playlistRecs: (id: string, opts?: { limit?: number; refresh?: boolean; exclude?: string[] }, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (opts?.limit != null) params.set('limit', String(opts.limit));
+    if (opts?.refresh) params.set('refresh', 'true');
+    for (const ref of opts?.exclude ?? []) params.append('exclude', ref);
+    const qs = params.toString();
+    return request<PlaylistRecsOut>('GET', `/api/playlists/${enc(id)}/recommendations${qs ? `?${qs}` : ''}`, { signal });
+  },
+  playlistRecAdd: (id: string, ref: string) =>
+    request<PlaylistRecAddOut>('POST', `/api/playlists/${enc(id)}/recommendations/add`, { json: { ref } }),
+  playlistRecHide: (id: string, body: { ref: string; artist?: string; title?: string }) =>
+    request<OkOut>('POST', `/api/playlists/${enc(id)}/recommendations/hide`, { json: body }),
 };

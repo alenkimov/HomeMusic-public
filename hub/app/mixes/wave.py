@@ -38,7 +38,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import auth, listen
+from app import auth, listen, playlists
 from app.catalog import artist_page, lookup, track_records
 from app.catalog.models import CatalogNotFound, CatalogTrack, numeric_id, split_ref
 from app.catalog.registry import library_track as registered_track
@@ -47,7 +47,8 @@ from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.library.tracks import by_ref
 from app.listen import ahead
-from app.mixes import build, candidates, taste_select, wave_pool, wave_sources
+from app.matching.normalize import fingerprint
+from app.mixes import build, candidates, context_seed, embedder, smart_order, taste_select, wave_pool, wave_sources
 from app.mixes.core import settings_of
 from app.mixes.resolve import library_track
 from app.mixes.taste import TasteTrack, artist_key
@@ -91,7 +92,11 @@ log = logging.getLogger(__name__)
 def title_of(seed: dict[str, Any] | None) -> str:
     if not seed:
         return "Моя волна"
-    return f"Волна по треку «{seed.get('title')}»" if seed.get("ref") else f"Волна: {seed.get('artist')}"
+    if seed.get("ref"):
+        return f"Волна по треку «{seed.get('title')}»"
+    if seed.get("artist") or seed.get("artist_ref") or seed.get("nd_artist_id"):
+        return f"Волна: {seed.get('artist')}"
+    return str(seed.get("title") or "Похожие треки")
 
 
 @dataclass
@@ -272,8 +277,147 @@ async def clear_old(s: AsyncSession, now: datetime | None = None) -> int:
     return len(rows)
 
 
-async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, origin: str | None = None,
-                client: str | None = None, restart_of: str | None = None,
+@dataclass
+class _ContextSeed:
+    title: str
+    playlist_id: int | None
+    tracks: list[CatalogTrack]
+    context_keys: list[str]
+    exclude_refs: set[str]
+    exclude_fps: set[str]
+    exclude_nds: set[str]
+
+
+async def _resolve_seed_ref(ref: str) -> tuple[CatalogTrack | None, str | None]:
+    """Resolve a single ref/nd/lib identifier to `(CatalogTrack, embedder_key)` for multi-seed autoplay."""
+    if ref.startswith("nd:"):
+        nd_id = ref[3:]
+        async with session_scope() as s:
+            t = (await s.execute(
+                select(Track)
+                .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main)
+                .where(TrackFile.nd_song_id == nd_id)
+                .limit(1)
+            )).scalar_one_or_none()
+        return (library_track(t), embedder.song_key(nd_id)) if t is not None else (None, embedder.song_key(nd_id))
+    if ref.startswith("lib:") and ref[4:].isdigit():
+        async with session_scope() as s:
+            t = await s.get(Track, int(ref[4:]))
+            if t is None:
+                return None, None
+            nd_id = (await s.execute(
+                select(TrackFile.nd_song_id).where(TrackFile.track_id == t.id, TrackFile.main).limit(1)
+            )).scalar_one_or_none()
+        ct = registered_track(t)
+        key = embedder.song_key(nd_id) if nd_id else (ct.ref if ct.source in ("dz", "sp", "ym") else None)
+        return ct, key
+    if ref.startswith(("dz:", "sp:", "ym:")):
+        ct = await track_records.catalog_track(ref)
+        return ct, ref
+    if ref.startswith("file:"):
+        c = await listen.file_candidate(ref)
+        if c is None or not c.artist.strip() or not c.title.strip():
+            return None, None
+        return CatalogTrack(
+            ref=ref, source="file", id=c.provider_id, title=c.title, artist=c.artist,
+            artists=[c.artist], album_title=c.album, duration_s=c.duration_s,
+            explicit=c.explicit, cover_url=c.cover_url, cover_small_url=c.cover_url,
+        ), None
+    return None, None
+
+
+async def _context_seed(seed: dict[str, object], user: User | None) -> _ContextSeed:
+    """Resolve a finished playlist or multi-track queue into diverse seeds, embedder keys, and exclusions."""
+    playlist_id = seed.get("playlist_id")
+    raw_tracks_obj = seed.get("tracks")
+    raw_tracks = [str(r) for r in raw_tracks_obj if r] if isinstance(raw_tracks_obj, list) else []
+    raw_exclude_obj = seed.get("exclude")
+    raw_exclude = [str(r) for r in raw_exclude_obj if r] if isinstance(raw_exclude_obj, list) else []
+    title = str(seed.get("title") or "").strip()
+
+    all_tracks: list[CatalogTrack] = []
+    context_keys: list[str] = []
+    exclude_refs: set[str] = set(raw_exclude) | set(raw_tracks)
+    exclude_fps: set[str] = set()
+    exclude_nds: set[str] = {r[3:] for r in exclude_refs if r.startswith("nd:")}
+
+    if isinstance(playlist_id, int) and user is not None:
+        async with session_scope() as s:
+            p = await playlists.own(s, user.id, playlist_id)
+            if p is not None:
+                title = title or f"Похожие на «{p.name}»"
+                rows = await playlists.items(s, p.id)
+                tids = [t.id for _, t in rows]
+                nd_by_tid: dict[int, str] = {}
+                for k in range(0, len(tids), 500):
+                    for tid, nd in (await s.execute(
+                        select(TrackFile.track_id, TrackFile.nd_song_id)
+                        .where(TrackFile.main, TrackFile.track_id.in_(tids[k:k + 500]), TrackFile.nd_song_id.is_not(None))
+                    )).all():
+                        if nd:
+                            nd_by_tid[tid] = nd
+                for _, t in rows:
+                    nd = nd_by_tid.get(t.id)
+                    if t.ref:
+                        exclude_refs.add(t.ref)
+                    exclude_refs.add(f"lib:{t.id}")
+                    if nd:
+                        exclude_nds.add(nd)
+                        context_keys.append(embedder.song_key(nd))
+                    elif t.ref and t.ref.startswith(("dz:", "sp:", "ym:")):
+                        context_keys.append(t.ref)
+                    if t.artist and t.title:
+                        exclude_fps.add(fingerprint(t.artist, t.title))
+                        all_tracks.append(library_track(t) if nd or (t.ref and t.ref.startswith(("dz:", "sp:", "ym:")))
+                                          else registered_track(t))
+
+    if raw_tracks:
+        resolved = await asyncio.gather(*(_resolve_seed_ref(r) for r in list(dict.fromkeys(raw_tracks))[:24]))
+        for ct, key in resolved:
+            if key:
+                context_keys.append(key)
+            if ct is not None:
+                exclude_refs.add(ct.ref)
+                if ct.artist and ct.title:
+                    exclude_fps.add(fingerprint(ct.artist, ct.title))
+                    all_tracks.append(ct)
+
+    # Also collect fingerprints for any excluded library tracks not already seen above.
+    extra_lib_ids = [int(r[4:]) for r in exclude_refs if r.startswith("lib:") and r[4:].isdigit()]
+    if extra_lib_ids:
+        async with session_scope() as s:
+            for t in (await s.scalars(select(Track).where(Track.id.in_(extra_lib_ids[:200])))).all():
+                if t.artist and t.title:
+                    exclude_fps.add(fingerprint(t.artist, t.title))
+                if t.ref:
+                    exclude_refs.add(t.ref)
+            for nd in (await s.scalars(
+                select(TrackFile.nd_song_id)
+                .where(TrackFile.main, TrackFile.track_id.in_(extra_lib_ids[:200]), TrackFile.nd_song_id.is_not(None))
+            )).all():
+                if nd:
+                    exclude_nds.add(nd)
+
+    unique_tracks = list({t.ref: t for t in all_tracks if t.artist and t.title}.values())
+    if not unique_tracks:
+        raise WaveError(404, "Нет треков для подбора похожих")
+
+    own_songs = [smart_order.OwnSong(t.ref, artist_key(t.artist)) for t in unique_tracks]
+    chosen_refs = set(smart_order.choose_seeds(own_songs, random.Random(), newest_last=True, n=8))
+    picked_tracks = [t for t in unique_tracks if t.ref in chosen_refs] or unique_tracks[:8]
+    return _ContextSeed(
+        title=title or "Похожие треки",
+        playlist_id=playlist_id if isinstance(playlist_id, int) else None,
+        tracks=picked_tracks,
+        context_keys=list(dict.fromkeys(context_keys))[:200],
+        exclude_refs=exclude_refs,
+        exclude_fps=exclude_fps,
+        exclude_nds=exclude_nds,
+    )
+
+
+async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, autoplay: bool = False,
+                origin: str | None = None, client: str | None = None, restart_of: str | None = None,
                 request: dict[str, Any] | None = None) -> Batch:
     """A new session. `origin`, `client`, `restart_of` and `request` (the start's body as it came) are kept for the
     analytics only."""
@@ -282,13 +426,19 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
     async with session_scope() as s:
         await clear_old(s)
         mode = mode or (await settings_of(s, user.id)).mode
-    seed_track, seed_artist = await _seed(seed, user) if seed else (None, None)
+    ctx_seed: _ContextSeed | None = None
+    seed_track: CatalogTrack | None = None
+    seed_artist: dict[str, Any] | None = None
+    if seed and (seed.get("tracks") or seed.get("playlist_id") is not None):
+        ctx_seed = await _context_seed(seed, user)
+    elif seed:
+        seed_track, seed_artist = await _seed(seed, user)
     async with session_scope() as s:
         profile = await build_profile(s, user, model=cfg.taste_model)
     if isinstance(profile, V2Profile):
         await prepare(profile)
     seeds: list[TasteTrack] = []
-    if seed_track is None and seed_artist is None:
+    if seed_track is None and seed_artist is None and ctx_seed is None:
         if isinstance(profile, V2Profile):
             seeds = await select_seeds(profile, cfg.seeds)
         else:
@@ -296,20 +446,45 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
         if profile.empty or not seeds:
             raise WaveError(409, "Волне не от чего оттолкнуться: послушайте что-нибудь или выберите исполнителей")
     sid = uuid.uuid4().hex[:16]
-    rt = Runtime(user_id=user.id, mode=mode, state=State(taste_model=cfg.taste_model), profile=profile)
+    state = State(
+        taste_model=cfg.taste_model,
+        download_finished=not autoplay,
+        event_prefix="continuous" if autoplay else "wave",
+        context_keys=ctx_seed.context_keys if ctx_seed else [],
+    )
+    rt = Runtime(
+        user_id=user.id, mode=mode, state=state, profile=profile,
+        download_finished=not autoplay,
+    )
     rt.state.seeds_used = [t.key for t in seeds]
     rt.state.seed_artist = artist_key(seed_artist["name"]) if seed_artist else None
-    seed_json = ({"ref": seed_track.ref, "artist": seed_track.artist, "title": seed_track.title} if seed_track
-                 else {k: v for k, v in (("artist_ref", seed_artist.get("ref")), ("artist", seed_artist["name"]),
-                                         ("nd_artist_id", seed_artist.get("nd_artist_id"))) if v}
-                 if seed_artist else None)
+    if ctx_seed is not None:
+        rt.state.heard.update(ctx_seed.exclude_fps)
+        rt.state.offered.update(f"name:{fp}" for fp in ctx_seed.exclude_fps)
+        rt.state.offered.update(f"nd:{nd}" for nd in ctx_seed.exclude_nds)
+        excl_refs, excl_nds, excl_fps = ctx_seed.exclude_refs, ctx_seed.exclude_nds, ctx_seed.exclude_fps
+        rt.blocked = lambda c: (
+            c.track.ref in excl_refs
+            or (c.nd_song_id is not None and c.nd_song_id in excl_nds)
+            or (c.library_track_id is not None and f"lib:{c.library_track_id}" in excl_refs)
+            or fp_of(c) in excl_fps
+        )
+    if ctx_seed is not None:
+        seed_json: dict[str, object] | None = {"title": ctx_seed.title}
+    elif seed_track is not None:
+        seed_json = {"ref": seed_track.ref, "artist": seed_track.artist, "title": seed_track.title}
+    elif seed_artist is not None:
+        seed_json = {k: v for k, v in (("artist_ref", seed_artist.get("ref")), ("artist", seed_artist["name"]),
+                                       ("nd_artist_id", seed_artist.get("nd_artist_id"))) if v}
+    else:
+        seed_json = None
     async with session_scope() as s:
         s.add(WaveSession(id=sid, user_id=user.id, mode=mode, seed_json=seed_json, state_json={}, origin=origin,
                           client=client, restart_of=restart_of, taste_model=cfg.taste_model, request_json=request))
     _rt[sid] = rt
     async with rt.lock:
         first = None
-        if seed_track is not None:
+        if seed_track is not None and not autoplay:
             first = candidates.Cand(track=seed_track, gens={"seed": 0})
             await build.link_library({seed_track.ref: first})
             if _disliked(first, profile):
@@ -319,8 +494,20 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, or
                 first.score = build.score(first, weights(), profile)
         if first is not None:
             rt.state.heard.add(fp_of(first))  # the radios' copies of the seed stay out
-        await wave_pool.gather(sid, rt, list(wave_sources.generators(profile, seed_track, seed_artist, seeds).items()),
-                      lambda: len(rt.state.pool) >= 4 * BATCH)
+        elif seed_track is not None and autoplay:
+            rt.state.heard.add(fingerprint(seed_track.artist, seed_track.title))
+        if ctx_seed is not None:
+            exclude_keys = set(ctx_seed.context_keys) | {f"nd:{nd}" for nd in ctx_seed.exclude_nds}
+            gens = context_seed.context_generators(
+                profile,
+                [wave_sources.taste_of(t) for t in ctx_seed.tracks],
+                seed_keys=ctx_seed.context_keys,
+                exclude_keys=exclude_keys,
+                include_stash=False,
+            )
+        else:
+            gens = wave_sources.generators(profile, seed_track, seed_artist, seeds)
+        await wave_pool.gather(sid, rt, list(gens.items()), lambda: len(rt.state.pool) >= 4 * BATCH)
         tracks = await _hand_out(sid, rt, set(), first)
         pending = bool(rt.tasks)
     return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending)
@@ -331,11 +518,12 @@ async def next_batch(user: User, sid: str, played: list[Any], queued: list[str])
     if not rt.state.pool and rt.tasks:  # nothing to pick from yet: the sources still answer (outside the lock)
         await asyncio.wait(set(rt.tasks), timeout=get_settings().wave_wait_s)
     async with rt.lock:
+        prefix = rt.state.event_prefix
         async with session_scope() as s:
-            recorded, events = await record(s, sid, user.id, played)
+            recorded, events = await record(s, sid, user.id, played, prefix=prefix)
             if rt.state.taste_model == "v2":
                 events = list((await s.execute(select(PlayEvent).where(PlayEvent.user_id == user.id,
-                    PlayEvent.context == f"wave:{sid}", PlayEvent.ts <= utcnow())
+                    PlayEvent.context == f"{prefix}:{sid}", PlayEvent.ts <= utcnow())
                     .order_by(PlayEvent.ts, PlayEvent.id))).scalars())
             row = await s.get(WaveSession, sid)
             seed_json = row.seed_json if row else None
