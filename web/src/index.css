@@ -506,7 +506,7 @@ html[data-mobile-search='1'] {
 }
 .hm-split .hm-stage-col { max-width: 100%; }
 .hm-stage .hm-now { width: 100%; }
-.hm-stage .hm-art { max-width: var(--art-size); border-radius: 1rem; box-shadow: 0 20px 50px rgb(0 0 0 / 0.45); }
+.hm-stage .hm-art { max-width: var(--art-size); border-radius: 1rem; }
 .hm-stage .hm-details { display: flex; flex-direction: column; gap: 0.75rem; width: 100%; }
 .hm-stage .hm-details > * { margin-inline: 0 !important; margin-top: 0 !important; width: 100% !important; }
 .hm-panel { grid-area: panel; height: 100%; min-height: 0; padding-bottom: 0.75rem; }
