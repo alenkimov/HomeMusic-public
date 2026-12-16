@@ -281,8 +281,9 @@ export function PlayerPage() {
         ) : (
           lyrics && <div data-pull-ignore className="min-h-56 px-3 pt-2 h-[min(58dvh,max(14rem,100dvh-26rem))]">{text}</div>
         )}
+        <div className={cx(desktop ? 'hm-stage-col no-scrollbar' : 'contents')}>
         <div className="hm-now min-w-0">
-      <div className={cx(desktop ? 'px-4 pt-2' : 'px-6 pt-2', lyrics && !wide && !desktop && 'hidden')}>
+      <div className={cx(desktop ? 'pt-0' : 'px-6 pt-2', lyrics && !wide && !desktop && 'hidden')}>
         {/* the line of the text aimed at while seeking lies over the foot of the cover */}
         <div {...trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
           <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
@@ -374,6 +375,7 @@ export function PlayerPage() {
       {!desktop && details}
         </div>
         {desktop && <section className="hm-details min-w-0" aria-label="О треке">{details}</section>}
+        </div>
       </div>
 
       <Sheet open={queueOpen && !wide && !desktop} onClose={() => setQueueOpen(false)} title="Очередь" footer={<QueueModes onWave={onWave} />}>

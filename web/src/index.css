@@ -461,52 +461,67 @@ html[data-mobile-search='1'] {
 
 .hm-stage {
   --stage-height: calc(100dvh - var(--tabbar-h));
-  --stage-body: max(14rem, var(--stage-height) - 4.5rem);
-  --art-size: clamp(14rem, min(46dvh, 26rem), 26rem);
+  --stage-body: max(18rem, var(--stage-height) - 4.5rem);
+  --art-size: clamp(16rem, min(46dvh, 26rem), 26rem);
   min-height: var(--stage-height);
   max-width: 100%;
   padding-bottom: 1.5rem;
 }
 .hm-stage-body {
   display: grid;
-  grid-template-areas: "now" "details";
+  grid-template-areas: "col";
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-items: start;
-  align-content: center;
-  width: min(100%, 34rem);
+  align-items: center;
+  justify-items: center;
+  width: min(92vw, 28rem);
   margin-inline: auto;
-  padding-inline: clamp(1rem, 3vw, 2rem);
   min-height: var(--stage-body);
 }
 .hm-split .hm-stage-body {
-  width: min(100%, 84rem);
-  grid-template-areas: "now panel" "details panel";
-  grid-template-columns: minmax(18rem, 26rem) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  align-content: start;
-  column-gap: clamp(1.5rem, 3vw, 3rem);
+  width: min(92vw, 76rem);
+  grid-template-areas: "col panel";
+  grid-template-columns: clamp(18rem, 29vw, 23.5rem) minmax(0, 1fr);
+  column-gap: clamp(2.5rem, 5vw, 4.5rem);
+  align-items: center;
+  justify-items: stretch;
   height: var(--stage-body);
-  --art-size: clamp(11rem, min(38dvh, 22rem), 22rem);
+  --art-size: min(100%, 40dvh);
 }
-.hm-stage .hm-now { grid-area: now; width: min(100%, var(--art-size) + 2rem); margin-inline: auto; }
-.hm-stage .hm-art { max-width: var(--art-size); }
-.hm-details { grid-area: details; width: min(100%, var(--art-size) + 2rem); margin-inline: auto; }
-.hm-split .hm-details { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+.hm-stage-col {
+  grid-area: col;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 26rem;
+  margin-inline: auto;
+}
+.hm-split .hm-stage-col {
+  max-width: 100%;
+  max-height: var(--stage-body);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-block: 0.5rem;
+}
+.hm-stage .hm-now { width: 100%; }
+.hm-stage .hm-art { max-width: var(--art-size); border-radius: 1rem; box-shadow: 0 20px 50px rgb(0 0 0 / 0.45); }
+.hm-stage .hm-details { display: flex; flex-direction: column; gap: 0.75rem; width: 100%; }
+.hm-stage .hm-details > * { margin-inline: 0 !important; margin-top: 0 !important; width: 100% !important; }
 .hm-panel { grid-area: panel; height: var(--stage-body); }
 :root:has([data-player-panel="lyrics"]) .hm-dock [data-panel="lyrics"],
 :root:has([data-player-panel="queue"]) .hm-dock [data-panel="queue"] { color: var(--color-accent); }
 @media (width < 740px), (width < 1080px) and (height < 570px) {
   .hm-stage .hm-stage-body {
-    grid-template-areas: "now" "details" "panel";
+    grid-template-areas: "col" "panel";
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
     height: auto;
-    padding-inline: 0;
-    --art-size: clamp(9rem, 40dvh, 20rem);
+    width: min(100%, 28rem);
+    padding-inline: 1rem;
+    row-gap: 1.5rem;
+    --art-size: clamp(10rem, 40dvh, 20rem);
   }
-  .hm-stage .hm-details { max-height: none; overflow: visible; }
-  .hm-stage .hm-panel { padding-inline: 1rem; }
+  .hm-split .hm-stage-col { max-height: none; overflow: visible; padding-block: 0; }
 }
 .hm-sidebar nav { background: transparent; }
 @media (hover: hover) and (pointer: fine) {

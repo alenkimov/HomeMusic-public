@@ -191,7 +191,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     const line = el.getBoundingClientRect();
     const first = placed.current !== lines;
     placed.current = lines;
-    box.current.scrollTo({ top: box.current.scrollTop + line.top - frame.top - (frame.height - line.height) / 2,
+    box.current.scrollTo({ top: box.current.scrollTop + line.top - frame.top - (frame.height - line.height) * 0.42,
       behavior: scrubAt === null && !first ? 'smooth' : 'auto' });
   }, [at, lines, scrubAt, lineMenu]);
 
@@ -318,7 +318,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     return <div className="grid h-full place-items-center text-center text-sm text-muted">Текст пока недоступен</div>;
 
   const footer = (
-    <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-1 gap-y-1 pt-2 text-xs text-muted">
+    <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-1 gap-y-1 pt-2 text-xs text-muted lg:justify-start lg:pl-3">
       {/* where the text is from: a click looks for another variant */}
       {data.kind !== 'none' && (
         <button type="button" onClick={() => setPicking('list')} title="Другой вариант текста" className="rounded-full px-3 py-1.5 hover:bg-fg/10 hover:text-fg">
@@ -408,7 +408,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
           ref={box}
           onWheel={hold}
           onTouchMove={hold}
-          className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-1 py-[20%] [mask-image:linear-gradient(transparent,black_18%,black_82%,transparent)]"
+          className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-1 py-[24%] [mask-image:linear-gradient(transparent,black_16%,black_84%,transparent)]"
         >
           {timed ? (
             <>
@@ -429,7 +429,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
                         seek(Math.max(0, (ln.t + offset) / 1000));
                       }}
                       className={cx(
-                        'block min-w-0 rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform] duration-300 hover:bg-fg/5',
+                        'block min-w-0 rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform] duration-300 hover:bg-fg/5 lg:py-2 lg:text-[clamp(1.625rem,2.1vw,2.125rem)] lg:leading-[1.32]',
                         opp ? 'ml-auto w-[92%] origin-right text-right' : 'w-full origin-left text-left',
                         isActive ? 'scale-100 text-fg' : 'scale-[0.97] text-fg/40 hover:text-fg/70',
                       )}
@@ -458,7 +458,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
               })}
             </>
           ) : (
-            <div className="px-3 text-lg leading-relaxed text-fg/85">
+            <div className="px-3 text-lg leading-relaxed text-fg/85 lg:text-[clamp(1.125rem,1.4vw,1.375rem)] lg:leading-[1.6]">
               {plainLines.map((line, i) => {
                 const hasFix = fixes.has(i);
                 const trans = tl?.[i];
