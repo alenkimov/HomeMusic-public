@@ -1,8 +1,7 @@
-import { Volume } from './Volume';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api, isAbort, withQuery } from '../api/client';
-import type { AnalyzedCandidateOut, Candidate, FileAnalyzeOut, FileComparisonOut, PickOut, ProviderSearchOut, SourceStatus } from '../api/types';
+import type { AnalyzedCandidateOut, Candidate, FileAnalyzeOut, PickOut, ProviderSearchOut, SourceStatus } from '../api/types';
 import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
 import { closeFindFile, filePickerTarget, mergeStableCandidates, openFindFile, useFindFile, type FileSought } from '../lib/findFile';
@@ -17,6 +16,7 @@ import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { fileRef } from './candidate';
 import { CandidateAiBadges } from './CandidateAiBadges';
 import { FileInfo, fileWords } from './FileInfo';
+import { FindFileDeck, type Interval, type PreviewState } from './FindFileDeck';
 import { Icon } from './Icon';
 import { AudioServiceList, ServiceBadge } from './ServiceBadge';
 import { SourceStatuses } from './SourceStatuses';
@@ -25,8 +25,6 @@ import { Button, Cover, ErrorState, IconButton, ProgressBar, Sheet, Spinner, cx 
 
 const CURRENT = 'current';
 type Group = 'sources' | 'reuploads';
-const clock = (seconds: number) => fmtDuration(Math.floor(seconds)) || '0:00';
-type Interval = [number, number];
 
 interface FileRow {
   ref: string;
@@ -86,25 +84,18 @@ function preparedRow(pick: PickOut): FileRow {
   return { ...pick, source: pick.provider };
 }
 
-interface Preview {
-  ref: string;
-  url: string;
-  at: number;
-  excerpt?: Interval;
-}
-
 function usePreview() {
   const [volume, setVolume] = useState(0.7);
   const audio = useRef<HTMLAudioElement | null>(null);
-  const active = useRef<Preview | null>(null);
-  const [on, setOn] = useState<Preview | null>(null);
+  const active = useRef<PreviewState | null>(null);
+  const [on, setOn] = useState<PreviewState | null>(null);
   const reset = useCallback(() => {
     active.current = null;
     const previous = audio.current;
     audio.current = null;
     if (previous) {
       previous.pause();
-      previous.onloadedmetadata = previous.ontimeupdate = previous.onended = previous.onerror = null;
+      previous.onloadedmetadata = previous.ondurationchange = previous.ontimeupdate = previous.onended = previous.onerror = null;
       previous.removeAttribute('src');
       previous.load();
     }
@@ -115,21 +106,57 @@ function usePreview() {
     setOn(null);
   }, [reset]);
 
-  const play = (ref: string, url: string, seconds?: number, excerpt?: Interval) => {
+  const seek = useCallback((seconds: number) => {
+    const element = audio.current;
+    const cur = active.current;
+    if (!element || !cur || cur.excerpt) return;
+    const total = Number.isFinite(element.duration) && element.duration > 0 ? element.duration : cur.duration;
+    const clamped = Math.max(0, total ? Math.min(seconds, total) : seconds);
+    element.currentTime = clamped;
+    const updated: PreviewState = { ...cur, at: clamped, duration: total ?? null };
+    active.current = updated;
+    setOn(updated);
+  }, []);
+
+  const play = (ref: string, url: string, seconds?: number, excerpt?: Interval, fallbackDuration?: number | null) => {
+    if (active.current?.url === url && !excerpt && !active.current.excerpt) {
+      if (seconds == null) return stop();
+      seek(seconds);
+      return;
+    }
     if (active.current?.url === url && seconds == null) return stop();
     reset();
     pause();
-    const next = { ref, url, at: excerpt?.[0] ?? seconds ?? 0, excerpt };
+    const next: PreviewState = {
+      ref,
+      url,
+      at: excerpt?.[0] ?? seconds ?? 0,
+      duration: fallbackDuration ?? null,
+      excerpt,
+    };
     const element = new Audio(url);
     element.volume = volume;
     audio.current = element;
     active.current = next;
     setOn(next);
+    const syncDuration = () => {
+      if (audio.current !== element) return;
+      if (Number.isFinite(element.duration) && element.duration > 0) {
+        next.duration = element.duration;
+        setOn((prev) => (prev?.url === url ? { ...prev, duration: element.duration } : prev));
+      }
+    };
     element.onloadedmetadata = () => {
+      syncDuration();
       if (seconds != null && !excerpt) element.currentTime = Math.min(seconds, element.duration || seconds);
     };
+    element.ondurationchange = syncDuration;
     element.ontimeupdate = () => {
-      setOn({ ...next, at: (excerpt?.[0] ?? 0) + element.currentTime });
+      if (audio.current !== element) return;
+      const at = (excerpt?.[0] ?? 0) + element.currentTime;
+      const updated: PreviewState = { ...next, at };
+      active.current = updated;
+      setOn(updated);
     };
     element.onended = stop;
     const fail = () => {
@@ -144,60 +171,7 @@ function usePreview() {
     setVolume(v);
     if (audio.current) audio.current.volume = v;
   };
-  return { on, play, stop, volume, change };
-}
-
-/** The same loudness bars as the quality view. The buttons over the red bars play server-cut excerpts. */
-function WaveLane({ label, main, bars, length, marks, preview, onSeek, onExcerpt }: {
-  label: string;
-  main: boolean;
-  bars: number[];
-  length: number;
-  marks: Interval[];
-  preview: Preview | null;
-  onSeek: (at: number) => void;
-  onExcerpt: (mark: Interval) => void;
-}) {
-  const n = Math.min(112, bars.length);
-  const spans = marks.flatMap(([start, end]): Interval[] => {
-    const from = Math.max(0, start), to = Math.min(length, end);
-    return to > from ? [[from, to]] : [];
-  });
-  return (
-    <div className="grid grid-cols-[1.15rem_minmax(0,1fr)_2.5rem] items-center gap-2">
-      <span role="img" aria-label={label} className={main ? 'text-warn' : 'text-muted'}>
-        <Icon name={main ? 'star' : 'search'} size={17} filled={main} />
-      </span>
-      <div className="relative min-w-0">
-        <button type="button" className="flex h-11 w-full items-center gap-px" aria-label={'Перемотать · ' + label}
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const at = e.detail ? Math.min(.999, Math.max(0, (e.clientX - rect.left) / rect.width)) * length : 0;
-            onSeek(at);
-          }}>
-          {n ? Array.from({ length: n }, (_, i) => {
-            const start = i / n * length, end = (i + 1) / n * length;
-            const red = spans.some(([from, to]) => start < to && end > from);
-            const sourceStart = Math.floor(i * bars.length / n);
-            const sourceEnd = Math.floor((i + 1) * bars.length / n);
-            const height = Math.max(6, ...bars.slice(sourceStart, sourceEnd));
-            return <span key={i} className={cx('min-w-0 flex-1 rounded-sm', red ? 'bg-danger' : preview && start <= preview.at ? 'bg-accent' : 'bg-fg/30')}
-              style={{ height: height + '%' }} />;
-          }) : <span className="h-1 w-full rounded bg-fg/10" />}
-        </button>
-        {spans.map(([from, to]) => {
-          const active = preview?.excerpt?.[0] === from && preview.excerpt[1] === to;
-          const range = clock(from) + '–' + clock(to);
-          return <button type="button" key={from + ':' + to}
-            className={cx('absolute inset-y-0 min-w-3 -translate-x-1/2 rounded border border-transparent hover:border-danger/70 focus-visible:border-danger', active && 'border-danger bg-danger/15')}
-            style={{ left: (from + to) / 2 / length * 100 + '%', width: (to - from) / length * 100 + '%' }}
-            aria-label={(active ? 'Остановить отрывок ' : 'Слушать отрывок ') + range + ' · ' + label}
-            title={range} aria-pressed={active} onClick={() => onExcerpt([from, to])} />;
-        })}
-      </div>
-      <span className="text-right text-xs tabular-nums text-dim">{clock(length)}</span>
-    </div>
-  );
+  return { on, play, seek, stop, volume, change };
 }
 
 function FilePicker({ track }: { track: FileSought & { library_track_id: number } }) {
@@ -401,7 +375,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
       // An earlier download can still be used later, but cannot take over the comparison or playback.
       if (!file || latestAction.current !== intent) return;
       if (main && file.ref !== main.ref) setComparisonRef(file.ref);
-      if (play) player.play(file.ref, audioUrl(file.ref));
+      if (play) player.play(file.ref, audioUrl(file.ref), undefined, undefined, file.duration_s);
     } catch (error) {
       if (!play || latestAction.current === intent) toastError(error);
     }
@@ -420,7 +394,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
       return;
     }
     if (main && main.ref !== row.ref) setComparisonRef(row.ref);
-    player.play(row.ref, audioUrl(row.ref));
+    player.play(row.ref, audioUrl(row.ref), undefined, undefined, row.duration_s);
   }
 
   function choose(row: FileRow) {
@@ -482,17 +456,6 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
       saveLock.current = false;
       setSaving(false);
     }
-  }
-
-  function renderWave(file: FileRow, index: 'mine' | 'other', data: FileComparisonOut, mainLane: boolean) {
-    const label = mainLane ? 'Основной файл' : 'Файл для сравнения';
-    return (
-      <WaveLane label={label} main={mainLane} bars={data.peaks[index]} length={data.length[index]}
-        marks={data.gaps.map((gap) => index === 'mine' ? [gap.at, gap.to] : [gap.other_at, gap.other_to])}
-        preview={player.on?.ref === file.ref ? player.on : null}
-        onSeek={(at) => { latestAction.current++; player.play(file.ref, audioUrl(file.ref), at); }}
-        onExcerpt={(part) => { latestAction.current++; player.play(file.ref, audioUrl(file.ref, part), undefined, part); }} />
-    );
   }
 
   const title = (mine.data ? current != null : track.has_file) ? 'Найти другой файл' : 'Выбрать файл';
@@ -634,31 +597,38 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
           {mine.data && !main && Object.keys(prepared).length > 0 && (
             <p className="px-4 pb-3 text-xs text-muted">Выберите основной файл, чтобы сравнить его с другим.</p>
           )}
-          {main && other && pairKey && (
-            <section aria-label="Сравнение по звуку" className="space-y-1 border-t border-line bg-bg/35 px-4 py-3">
-              <div className="flex items-baseline justify-between gap-2">
-                <h3 className="text-sm font-medium">Сравнение по звуку</h3>
-                {player.on?.excerpt && <span className="text-xs tabular-nums text-muted">{clock(player.on.at)}</span>}
-              </div>
-              <Volume value={player.volume} change={player.change} />
-              {result ? (
-                <>
-                  <p className="text-xs text-muted">
-                    {{ same: 'Та же запись', alike: 'Похожая запись', other: 'Другая запись', unknown: 'Не удалось определить сходство' }[result.verdict]}
-                  </p>
-                  {renderWave(main, reversed ? 'other' : 'mine', result, true)}
-                  {renderWave(other, reversed ? 'mine' : 'other', result, false)}
-                </>
-              ) : comparison.error && !comparison.loading ? (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-danger" role="alert">
-                  {comparison.error}<Button small onClick={() => comparison.reload()}>Повторить</Button>
-                </div>
-              ) : (
-                <div role="status" aria-label="Сравниваем файлы" className="py-2"><Spinner size={16} /></div>
-              )}
-            </section>
-          )}
         </div>
+
+        <FindFileDeck
+          desktop={desktop}
+          main={main}
+          other={other}
+          reversed={reversed}
+          comparing={Boolean(main && other && pairKey)}
+          result={result}
+          comparisonError={comparison.error}
+          comparisonLoading={comparison.loading}
+          onRetryComparison={() => comparison.reload()}
+          preview={player.on}
+          previewRow={player.on ? rows.get(player.on.ref) : undefined}
+          volume={player.volume}
+          onVolume={player.change}
+          onStop={player.stop}
+          onPlayAt={(ref, at) => {
+            latestAction.current++;
+            const targetRow = rows.get(ref);
+            player.play(ref, audioUrl(ref), at, undefined, targetRow?.duration_s);
+          }}
+          onExcerpt={(ref, part) => {
+            latestAction.current++;
+            const targetRow = rows.get(ref);
+            player.play(ref, audioUrl(ref, part), undefined, part, targetRow?.duration_s);
+          }}
+          onSeekActive={(at) => {
+            latestAction.current++;
+            player.seek(at);
+          }}
+        />
 
         <footer className="flex shrink-0 justify-end gap-2 border-t border-line px-4 py-2">
           <Button variant="ghost" disabled={saving} onClick={close}>Отмена</Button>
