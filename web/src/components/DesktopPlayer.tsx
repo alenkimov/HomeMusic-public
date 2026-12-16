@@ -215,7 +215,7 @@ export function DesktopPlayer() {
             />
             <input
               type="range"
-              className="hm-dock-volume hm-range w-24 min-w-0"
+              className="hm-dock-volume hm-range w-[clamp(4rem,7.5vw,6rem)] min-w-0"
               aria-label="Громкость"
               aria-valuetext={`${Math.round(volume * 100)}%`}
               min={0}

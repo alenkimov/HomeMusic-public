@@ -451,8 +451,9 @@ html[data-mobile-search='1'] {
   left: 0;
 }
 
-/* The desktop dock survives both resizing and opening the immersive stage. */
-.hm-dock > .grid { grid-template-columns: minmax(180px, 1fr) minmax(280px, 45rem) minmax(210px, 1fr); }
+/* The desktop dock survives both resizing and opening the immersive stage.
+ * Proportional Spotify curve: 40% center capped at 45rem (720px), equal 1fr wings so track title stays wide at half-screen. */
+.hm-dock > .grid { grid-template-columns: minmax(210px, 1fr) minmax(240px, min(40%, 45rem)) minmax(205px, 1fr); }
 .hm-dock .hm-range { height: 16px; }
 .hm-dock .hm-range::-webkit-slider-runnable-track {
   height: 4px;
@@ -555,17 +556,15 @@ html[data-mobile-search='1'] {
     .hm-sidebar nav span, .hm-sidebar > :not(nav) { display:none; }
     .hm-sidebar { overflow-y:auto; }
   }
-  @media (width < 900px) {
-    :root { --tabbar-h: 108px; }
-    .hm-dock > .grid { grid-template-columns: minmax(0,1fr) auto; gap: 2px 12px; padding: 6px 12px; }
-    .hm-dock-controls { grid-row:2; grid-column:1 / -1; flex-direction:row; gap:12px; }
-    .hm-dock-tools { grid-row:1; grid-column:2; }
-    .hm-dock-volume { width: 76px; }
-    .hm-dock-track > a:first-child > * { max-width:44px; max-height:44px; }
+  @media (width < 1000px) {
+    .hm-dock > .grid { gap: 10px; padding-inline: 12px; }
+    .hm-dock-tools button,
+    .hm-dock-tools a { width: 1.75rem !important; }
+    .hm-dock-track > a:first-child > * { max-width: 48px; max-height: 48px; }
   }
-  /* Installed desktop windows can be smaller than the player. Keep one usable layout
-     with an anchored rail and let the document pan to the far edge of the dock. */
-  @media (width < 640px) {
+  /* Installed desktop windows can still be dragged smaller by the OS: keep a Spotify-like 760×520 floor so the dock
+     and page never crush or collapse to zero height. */
+  @media (width < 760px) {
     html:has(.hm-dock) {
       overflow-x: auto;
       scrollbar-gutter: auto;
@@ -574,11 +573,20 @@ html[data-mobile-search='1'] {
     }
     html::-webkit-scrollbar { display: block; }
     html::-webkit-scrollbar-thumb { background-color: var(--color-dim); }
-    body:has(.hm-dock) { min-width: 640px; }
+    body:has(.hm-dock) { min-width: 760px; }
     .hm-sidebar {
       background: var(--color-bg);
       box-shadow: 0 0 0 8px var(--color-bg);
     }
+    .hm-dock {
+      position: sticky;
+      inset: auto auto 0;
+      margin-top: calc(-1 * var(--tabbar-h));
+    }
+  }
+  @media (height < 520px) {
+    html:has(.hm-dock) { overflow-y: auto; }
+    body:has(.hm-dock) { min-height: 520px; }
     .hm-dock {
       position: sticky;
       inset: auto auto 0;
