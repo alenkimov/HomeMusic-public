@@ -684,7 +684,7 @@ export type DislikeOut = Schemas['DislikeOut'];
 
 // --- «Микс дня» and the taste ----------------------------------------------------------
 
-export type MixMode = 'normal' | 'favorites' | 'discover';
+export type MixMode = 'normal' | 'favorites' | 'discover' | 'popular';
 
 export type MixOut = Schemas['MixOut'];
 

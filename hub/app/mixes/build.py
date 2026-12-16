@@ -54,8 +54,8 @@ from app.services import svc
 
 log = logging.getLogger(__name__)
 
-MODES = {"normal": 0.4, "favorites": 0.8, "discover": 0.1}  # share of familiar songs
-MODE_TITLES = {"normal": "Обычный", "favorites": "Любимое", "discover": "Незнакомое"}
+MODES = {"normal": 0.4, "favorites": 0.8, "discover": 0.1, "popular": 0.3}  # share of familiar songs
+MODE_TITLES = {"normal": "Обычный", "favorites": "Любимое", "discover": "Незнакомое", "popular": "Популярное"}
 GENERATOR_TITLES = {
     "favorites": "Любимое", "stash": "Тайник", "ytm_radio": "Похожее: радио YouTube Music",
     "lastfm_similar": "Похожее: Last.fm", "deezer_radio": "Похожее: радио Deezer",
@@ -530,19 +530,22 @@ async def _none() -> None:
 # --- assembling -----------------------------------------------------------------------------------------------
 
 
-def _take(pool: list[Cand], n: int, per_artist: dict[str, int], cap: int) -> list[Cand]:
+def _take(pool: list[Cand], n: int, per_artist: dict[str, int], cap: int,
+          score_fn: Callable[[Cand], float] | None = None) -> list[Cand]:
     """Best first; an artist's next song is worth less, never more than `cap` of an artist. `pool` is sorted by
-    score, best first."""
+    `score_fn` (default `c.score`), best first."""
+    base = score_fn or (lambda c: c.score)
     out: list[Cand] = []
     while len(out) < n:
         best, best_v = None, -math.inf
         for c in pool:
-            if c.score <= best_v:
+            s = base(c)
+            if s <= best_v:
                 break  # the penalty only lowers: nothing further on can win
             k = per_artist.get(c.artist, 0)
             if k >= cap:
                 continue
-            v = c.score - ARTIST_PENALTY * k
+            v = s - ARTIST_PENALTY * k
             if v > best_v:
                 best, best_v = c, v
         if best is None:
@@ -555,17 +558,18 @@ def _take(pool: list[Cand], n: int, per_artist: dict[str, int], cap: int) -> lis
 
 def select_songs(cands: list[Cand], mode: str, size: int, reserve: int, cap: int) -> tuple[list[Cand], list[Cand]]:
     """The mix's songs by the mode's shares (a pool that runs short is made up by the other) and the reserve."""
-    fam = sorted((c for c in cands if c.familiar), key=lambda c: -c.score)
-    new = sorted((c for c in cands if not c.familiar), key=lambda c: -c.score)
+    score_fn = (lambda c: c.score + 0.6 * popularity(c.track.rank)) if mode == "popular" else (lambda c: c.score)
+    fam = sorted((c for c in cands if c.familiar), key=lambda c: -score_fn(c))
+    new = sorted((c for c in cands if not c.familiar), key=lambda c: -score_fn(c))
     n_fam = round(size * MODES.get(mode, MODES["normal"]))
     per: dict[str, int] = {}
-    a_fam = _take(fam, n_fam, per, cap)
-    a_new = _take(new, size - len(a_fam), per, cap)
-    a_fam += _take(fam, size - len(a_fam) - len(a_new), per, cap)
-    r_fam = _take(fam, round(reserve * MODES.get(mode, MODES["normal"])), per, cap)
-    r_new = _take(new, reserve - len(r_fam), per, cap)
-    r_fam += _take(fam, reserve - len(r_fam) - len(r_new), per, cap)
-    return a_fam + a_new, sorted(r_fam + r_new, key=lambda c: -c.score)
+    a_fam = _take(fam, n_fam, per, cap, score_fn)
+    a_new = _take(new, size - len(a_fam), per, cap, score_fn)
+    a_fam += _take(fam, size - len(a_fam) - len(a_new), per, cap, score_fn)
+    r_fam = _take(fam, round(reserve * MODES.get(mode, MODES["normal"])), per, cap, score_fn)
+    r_new = _take(new, reserve - len(r_fam), per, cap, score_fn)
+    r_fam += _take(fam, reserve - len(r_fam) - len(r_new), per, cap, score_fn)
+    return a_fam + a_new, sorted(r_fam + r_new, key=lambda c: -score_fn(c))
 
 
 def _cos(a: list[float] | None, b: list[float] | None) -> float:

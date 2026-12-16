@@ -11967,7 +11967,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "normal" | "favorites" | "discover";
+            mode: "normal" | "favorites" | "discover" | "popular";
             /** Mode Title */
             mode_title: string;
             /**
@@ -12002,7 +12002,7 @@ export interface components {
         /** MixSettingsIn */
         MixSettingsIn: {
             /** Mode */
-            mode?: ("normal" | "favorites" | "discover") | null;
+            mode?: ("normal" | "favorites" | "discover" | "popular") | null;
             /** Mix Hour */
             mix_hour?: number | null;
         };
@@ -12012,7 +12012,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "normal" | "favorites" | "discover";
+            mode: "normal" | "favorites" | "discover" | "popular";
             /** Mix Hour */
             mix_hour: number;
             /** Timezone */
@@ -16251,6 +16251,8 @@ export interface components {
             played?: unknown[];
             /** Queued */
             queued?: string[];
+            /** Mode */
+            mode?: ("normal" | "favorites" | "discover" | "popular") | null;
         };
         /** WaveOut */
         WaveOut: {
@@ -16262,7 +16264,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "normal" | "favorites" | "discover";
+            mode: "normal" | "favorites" | "discover" | "popular";
             seed: components["schemas"]["WaveSeedOut"] | null;
             /**
              * Tracks
@@ -16326,7 +16328,7 @@ export interface components {
         WaveStartIn: {
             seed?: components["schemas"]["WaveSeedIn"] | null;
             /** Mode */
-            mode?: ("normal" | "favorites" | "discover") | null;
+            mode?: ("normal" | "favorites" | "discover" | "popular") | null;
             /** Origin */
             origin?: string | null;
             /** Client */

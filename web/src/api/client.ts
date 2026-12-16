@@ -587,6 +587,7 @@ export const api = {
   forYouList: (kind: string, q: { mix?: number; issue?: number }, signal?: AbortSignal) =>
     request<ForYouOut>('GET', withQuery(`/api/for-you/${encodeURIComponent(kind)}`, q), { signal }),
   mixToday: (signal?: AbortSignal) => request<MixTodayOut>('GET', '/api/mixes/today', { signal }),
+  mixSettingsGet: (signal?: AbortSignal) => request<MixSettingsOut>('GET', '/api/mixes/settings', { signal }),
   mixSettings: (body: MixSettingsIn) => request<MixSettingsOut>('PUT', '/api/mixes/settings', { json: body }),
   rebuildMix: () => request<Answer<'/api/mixes/rebuild', 'post'>>('POST', '/api/mixes/rebuild', { json: {} }),
   tasteOnboarding: (q?: string, signal?: AbortSignal) =>

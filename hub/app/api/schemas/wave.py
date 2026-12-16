@@ -52,6 +52,8 @@ class WaveNextIn(Schema):
     played: list[Any] = Field(default_factory=list, max_length=500)
     # refs (as `tracks[].ref`) of the wave's tracks the client still has ahead, not started: the answer replaces them
     queued: list[str] = Field(default_factory=list, max_length=50)
+    # optional live mode switch: updates the active wave session immediately before picking the next batch
+    mode: MixMode | None = None
 
 
 class WaveReserveIn(Schema):

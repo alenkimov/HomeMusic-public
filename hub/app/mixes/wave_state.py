@@ -15,7 +15,7 @@ from app.catalog.models import CatalogTrack
 from app.db import session_scope
 from app.matching.normalize import fingerprint
 from app.mixes import candidates
-from app.mixes.taste import Profile
+from app.mixes.taste import Profile, artist_keys_of
 from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
@@ -36,10 +36,34 @@ BATCH = 5
 HISTORY_MAX = 50
 
 
-ARTIST_GAP = 8  # an artist at most once in this many tracks
+WAVE_MODES = {"normal": 0.22, "favorites": 0.65, "discover": 0.0, "popular": 0.25}  # target familiar share in Wave
 
 
-SEED_ARTIST_GAP = 3  # ... the artist a wave started from: at most once in this many
+ARTIST_GAP = 8  # an unfamiliar artist at most once in this many tracks
+
+
+FAMILIAR_ARTIST_GAP = 12  # a familiar artist at most once in this many tracks
+
+
+SEED_ARTIST_GAP = 4  # ... the artist a wave started from: at most once in this many
+
+
+LIKED_GAP = 5  # already-liked / favorites-only tracks at most once in this many (outside `favorites` mode)
+
+
+SKIP_GAP_STEP = 10  # extra artist cooldown after 1 early skip / dislike
+
+
+SKIP_MUTE_GAP = 40  # artist cooldown after 2+ early skips / dislikes in the same session
+
+
+POPULAR_BOOST = 0.8  # extra popularity weight in `popular` mode
+
+
+DISCOVER_LONG_TAIL = 0.15  # mild long-tail preference in `discover` mode
+
+
+LIKED_DAMPING = 0.25  # slight damping on already-liked songs in `normal`/`popular` so unheard songs of familiar artists surface
 
 
 POOL_LOW = 25  # fewer candidates left: the pool is refilled in the background
@@ -142,6 +166,15 @@ class Played:
     kind: str = "start"  # start/skip/finish (how it ended), like on top
     position_s: float | None = None
     track: dict[str, Any] | None = None  # the catalog track (the radio of a liked one, the download)
+
+
+def played_artist_keys(p: Played) -> tuple[str, ...]:
+    """Normalized keys of every artist credited on a played track (main + feat. guests)."""
+    t = p.track or {}
+    keys = artist_keys_of(t.get("artist"), t.get("artists"), t.get("title"))
+    if p.artist and p.artist not in keys:
+        return (p.artist, *keys)
+    return keys or ((p.artist,) if p.artist else ())
 
 
 @dataclass

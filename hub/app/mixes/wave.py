@@ -507,13 +507,22 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
             )
         else:
             gens = wave_sources.generators(profile, seed_track, seed_artist, seeds)
-        await wave_pool.gather(sid, rt, list(gens.items()), lambda: len(rt.state.pool) >= 4 * BATCH)
+
+        def _ready() -> bool:
+            if len(rt.state.pool) < 4 * BATCH:
+                return False
+            if seed_track is not None or seed_artist is not None or ctx_seed is not None:
+                return True
+            return sum(not c.familiar for c in rt.state.pool.values()) >= 2 * BATCH
+
+        await wave_pool.gather(sid, rt, list(gens.items()), _ready)
         tracks = await _hand_out(sid, rt, set(), first)
         pending = bool(rt.tasks)
     return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending)
 
 
-async def next_batch(user: User, sid: str, played: list[Any], queued: list[str]) -> Batch:
+async def next_batch(user: User, sid: str, played: list[Any], queued: list[str],
+                     *, mode: str | None = None) -> Batch:
     rt = await _runtime(sid, user)
     if not rt.state.pool and rt.tasks:  # nothing to pick from yet: the sources still answer (outside the lock)
         await asyncio.wait(set(rt.tasks), timeout=get_settings().wave_wait_s)
@@ -527,6 +536,10 @@ async def next_batch(user: User, sid: str, played: list[Any], queued: list[str])
                     .order_by(PlayEvent.ts, PlayEvent.id))).scalars())
             row = await s.get(WaveSession, sid)
             seed_json = row.seed_json if row else None
+            if mode is not None and mode != rt.mode:
+                rt.mode = mode
+                if row is not None:
+                    row.mode = mode
             if row is not None:
                 row.next_calls = (row.next_calls or 0) + 1
         await _profile(rt, user)  # Must follow the event transaction, including external state changes.

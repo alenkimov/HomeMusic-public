@@ -14,13 +14,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import zip_longest
 from typing import Any
 
 from app.catalog.models import CatalogTrack
-from app.matching.normalize import fingerprint, normalize_artist
+from app.matching.normalize import fingerprint, normalize_artist, normalize_title
 from app.mixes.embedder import song_key
 
 log = logging.getLogger(__name__)
@@ -60,6 +61,26 @@ def skip_weight(position_s: float, duration_s: float | None) -> float:
 def artist_key(name: str | None) -> str:
     n = normalize_artist(name or "")
     return n.latin or n.text
+
+
+def artist_keys_of(artist: str | None, artists: Sequence[str] | None = None,
+                   title: str | None = None) -> tuple[str, ...]:
+    """Normalized keys of every artist credited on a track (main, additional artists, and feat. guests)."""
+    seen: dict[str, None] = {}
+    for raw in [*(artists or ()), artist or ""]:
+        if not raw:
+            continue
+        n = normalize_artist(raw)
+        if k := (n.latin or n.text):
+            seen.setdefault(k, None)
+        for guest in n.featured:
+            if gk := artist_key(guest):
+                seen.setdefault(gk, None)
+    if title:
+        for guest in normalize_title(title).featured:
+            if gk := artist_key(guest):
+                seen.setdefault(gk, None)
+    return tuple(seen)
 
 
 @dataclass
