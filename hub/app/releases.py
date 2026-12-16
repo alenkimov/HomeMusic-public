@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +36,7 @@ from app.mixes import build
 from app.models.accounts import User
 from app.models.artists import ArtistRef
 from app.models.base import utcnow
+from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.plays import PlayEvent
 from app.models.releases import ArtistRelease, ArtistReleaseCheck
 from app.schema import Schema
@@ -170,6 +172,105 @@ async def followed(s: AsyncSession, user_id: int) -> dict[str, str]:
     return {ref: f.name for ref, f in (await _records(s, await follows(s, user_id))).items()}
 
 
+_CATALOG_SOURCES = frozenset({"sp", "am", "dz", "ym"})
+
+
+def _known_album(row: ArtistRelease, saved_json: object) -> CatalogAlbum | None:
+    """Reconstruct a CatalogAlbum for a previously recorded ArtistRelease so cross-run matching can compare against it."""
+    album: CatalogAlbum | None = None
+    if saved_json is not None:
+        try:
+            album = CatalogAlbum.model_validate(saved_json)
+        except ValidationError as err:
+            log.debug("releases: ignoring invalid saved album json for %s: %r", row.album_ref, err)
+            album = None
+    if album is None:
+        src, id_ = split_ref(row.album_ref)
+        if src not in _CATALOG_SOURCES or not id_:
+            return None
+        try:
+            album = CatalogAlbum.model_validate({
+                "ref": row.album_ref, "source": src, "id": id_, "title": row.title, "artist": row.artist,
+                "artist_ref": row.artist_ref, "record_type": row.record_type, "release_date": row.release_date,
+                "cover_url": row.cover_url, "nb_tracks": row.nb_tracks,
+            })
+        except ValidationError as err:
+            log.debug("releases: ignoring invalid release row %s: %r", row.album_ref, err)
+            return None
+    if not album.tracks and row.tracks_json:
+        try:
+            tracks = [CatalogTrack.model_validate(t) for t in row.tracks_json]
+            if tracks:
+                album = album.model_copy(update={"tracks": tracks, "nb_tracks": album.nb_tracks or len(tracks)})
+        except ValidationError as err:
+            log.debug("releases: ignoring invalid saved tracks json for %s: %r", row.album_ref, err)
+    return album
+
+
+async def _artist_buckets(s: AsyncSession, artist_refs: set[str]) -> dict[str, str]:
+    """Map every artist profile ref to a shared bucket key (`artist:<id>` when linked, else the ref itself)."""
+    if not artist_refs:
+        return {}
+    rows = (await s.execute(select(ArtistRef.ref, ArtistRef.artist_id).where(ArtistRef.ref.in_(artist_refs)))).all()
+    mapped = {ref: f"artist:{artist_id}" for ref, artist_id in rows}
+    return {ref: mapped.get(ref, ref) for ref in artist_refs}
+
+
+async def _discover_against_known(
+    s: AsyncSession,
+    pending: dict[str, tuple[str, CatalogAlbum]],
+    known_releases: list[ArtistRelease],
+    known_addrs: dict[str, int],
+) -> dict[str, list[CatalogAlbum]]:
+    """Run release_matches.discover per artist bucket comparing new candidates against each other AND known releases."""
+    if not pending:
+        return {}
+    all_artist_refs = {artist_ref for artist_ref, _ in pending.values()} | {r.artist_ref for r in known_releases}
+    buckets = await _artist_buckets(s, all_artist_refs)
+    pending_by_bucket: dict[str, list[CatalogAlbum]] = defaultdict(list)
+    for artist_ref, album in pending.values():
+        pending_by_bucket[buckets.get(artist_ref, artist_ref)].append(album)
+
+    relevant_known = [r for r in known_releases if buckets.get(r.artist_ref, r.artist_ref) in pending_by_bucket]
+    known_ref_set = {r.album_ref for r in relevant_known}
+    ref_jsons: dict[str, object] = {}
+    if known_ref_set:
+        for ref, blob in (await s.execute(
+            select(CatalogReleaseRef.ref, CatalogReleaseRef.album_json).where(
+                CatalogReleaseRef.ref.in_(known_ref_set), CatalogReleaseRef.album_json.is_not(None),
+            )
+        )).all():
+            if blob is not None:
+                ref_jsons[ref] = blob
+    missing_ids = {known_addrs[r.album_ref] for r in relevant_known if r.album_ref not in ref_jsons and r.album_ref in known_addrs}
+    rel_jsons: dict[int, object] = {}
+    if missing_ids:
+        for rid, blob in (await s.execute(
+            select(CatalogRelease.id, CatalogRelease.album_json).where(
+                CatalogRelease.id.in_(missing_ids), CatalogRelease.album_json.is_not(None),
+            )
+        )).all():
+            if blob is not None:
+                rel_jsons[rid] = blob
+
+    known_by_bucket: dict[str, list[CatalogAlbum]] = defaultdict(list)
+    for row in relevant_known:
+        blob = ref_jsons.get(row.album_ref) or rel_jsons.get(known_addrs.get(row.album_ref, -1))
+        if (album := _known_album(row, blob)) is not None:
+            known_by_bucket[buckets.get(row.artist_ref, row.artist_ref)].append(album)
+
+    groups: dict[str, list[CatalogAlbum]] = {}
+    for bucket, new_albums in pending_by_bucket.items():
+        combined_albums = [*new_albums, *known_by_bucket.get(bucket, ())]
+        if len(combined_albums) < 2:
+            continue
+        found_groups = await release_matches.discover(
+            s, combined_albums, lambda a: svc.album(a.ref), affected={a.ref for a in new_albums},
+        )
+        groups.update(found_groups)
+    return groups
+
+
 async def refresh(user_id: int, *, only_new: bool = False) -> int:
     """Look up the releases of the followed artists that are due (`only_new`: only the ones never looked up — an
     artist followed a minute ago). Returns how many releases were added."""
@@ -231,15 +332,26 @@ async def refresh(user_id: int, *, only_new: bool = False) -> int:
             for ref, artist_id in to_tie.items():
                 await profiles.tie_profile(s, artist_id, ref)
         async with session_scope() as s:
-            groups = await release_matches.discover(s, (a for _, a in candidates.values()), lambda a: svc.album(a.ref))
-        known = {r.album_ref for r in known_releases}
+            known_addrs, _ = await registry.addresses(s, [r.album_ref for r in known_releases])
+            cand_addrs, _ = await registry.addresses(s, list(candidates))
+            known_refs = {r.album_ref for r in known_releases}
+            known_ids = set(known_addrs.values())
+            pending = {
+                album_ref: pair for album_ref, pair in candidates.items()
+                if album_ref not in known_refs and cand_addrs.get(album_ref) not in known_ids
+            }
+            groups = await _discover_against_known(s, pending, known_releases, known_addrs)
+            post_refs = set(pending) | {a.ref for g in groups.values() for a in g}
+            post_addrs, _ = await registry.addresses(s, post_refs) if post_refs else ({}, {})
         fresh: list[tuple[str, CatalogAlbum]] = []
-        for album_ref in lookup.preferred_refs(candidates):
-            ref, album = candidates[album_ref]
+        for album_ref in lookup.preferred_refs(pending):
+            ref, album = pending[album_ref]
             related = {a.ref for a in groups.get(album_ref, [album])}
-            if not (known & related):
+            rel_ids = {cid for r in related if (cid := post_addrs.get(r)) is not None}
+            if not (known_refs & related) and not (known_ids & rel_ids):
                 fresh.append((ref, album))
-                known.update(related)
+                known_refs.update(related)
+                known_ids.update(rel_ids)
         tracks = await _tracks([a.ref for _, a in fresh])
         added = len(fresh)
         async with session_scope() as s:
@@ -277,11 +389,14 @@ async def unseen(s: AsyncSession, user_id: int, artists: dict[str, str] | None =
     artists = await followed(s, user_id) if artists is None else artists
     if not artists:
         return 0
-    refs = list(await s.scalars(select(ArtistRelease.album_ref).where(
-        ArtistRelease.user_id == user_id, ArtistRelease.seen_at.is_(None),
-        ArtistRelease.artist_ref.in_(artists))))
-    ids, _ = await registry.addresses(s, refs)
-    return len({ids.get(ref, ref) for ref in refs})
+    rows = (await s.execute(select(ArtistRelease.album_ref, ArtistRelease.seen_at).where(
+        ArtistRelease.user_id == user_id, ArtistRelease.artist_ref.in_(artists)))).all()
+    if not rows:
+        return 0
+    ids, _ = await registry.addresses(s, [ref for ref, _ in rows])
+    seen_keys = {ids.get(ref, ref) for ref, seen_at in rows if seen_at is not None}
+    unseen_keys = {ids.get(ref, ref) for ref, seen_at in rows if seen_at is None}
+    return len(unseen_keys - seen_keys)
 
 
 async def fill_tracks(user_id: int, limit: int = FILL_AT_ONCE, *, repair_credits: bool = False) -> int:
@@ -368,11 +483,18 @@ async def feed(s: AsyncSession, user_id: int) -> ReleasesOut:
         addresses, _ = await registry.addresses(s, (r.album_ref for r in rows))
     by_release: dict[int | str, ArtistRelease] = {}
     unseen_ids: dict[int | str, list[int]] = defaultdict(list)
+    seen_keys: set[int | str] = set()
     for row in rows:
         key = addresses.get(row.album_ref, row.album_ref)
-        by_release.setdefault(key, row)
+        prev = by_release.get(key)
+        if prev is None or (prev.tracks_json is None and row.tracks_json is not None):
+            by_release[key] = row
         if row.seen_at is None:
             unseen_ids[key].append(row.id)
+        else:
+            seen_keys.add(key)
+    for key in seen_keys:
+        unseen_ids.pop(key, None)
     rows = list(by_release.values())
     looked = {c.artist_ref: c for c in (await s.execute(
         select(ArtistReleaseCheck).where(ArtistReleaseCheck.user_id == user_id))).scalars()} if artists else {}

@@ -141,3 +141,81 @@ async def test_saved_release_gets_complete_track_credits(env, monkeypatch):
         row = await s.scalar(select(ArtistRelease).where(ArtistRelease.album_ref == "dz:71"))
         assert row.seen_at == stamp
         assert row.tracks_json[0]["artists"] == full.artists
+
+
+async def test_late_catalog_arrival_does_not_duplicate_or_re_mark_unseen(env, monkeypatch):
+    from sqlalchemy import select
+
+    from app import releases
+    from app.catalog import profiles, release_matches
+    from app.catalog.models import CatalogAlbum, CatalogTrack
+    from app.db import session_scope
+    from app.library import artists
+    from app.models.releases import ArtistRelease
+    from app.services import svc
+
+    c = env["client"]
+    day = date.today() - timedelta(days=2)
+    sp_track = CatalogTrack(
+        ref="sp:t1", id="t1", source="sp", title="замри", artist="семьсот семь",
+        artist_ref="sp:art1", album_ref="sp:alb1", duration_s=104, track_no=1,
+    )
+    dz_track = CatalogTrack(
+        ref="dz:t2", id="t2", source="dz", title="замри", artist="семьсот семь",
+        artist_ref="dz:art1", album_ref="dz:alb2", duration_s=104, track_no=1,
+    )
+    sp_album = CatalogAlbum(
+        ref="sp:alb1", source="sp", id="alb1", title="замри", artist="семьсот семь",
+        artist_ref="sp:art1", record_type="single", release_date=day, nb_tracks=1,
+        cover_url="https://example.test/cover.jpg", tracks=[sp_track],
+    )
+    dz_album = CatalogAlbum(
+        ref="dz:alb2", source="dz", id="alb2", title="замри", artist="семьсот семь",
+        artist_ref="dz:art1", record_type="single", release_date=day, nb_tracks=1,
+        cover_url="https://example.test/cover.jpg", tracks=[dz_track],
+    )
+
+    async with session_scope() as s:
+        who = await artists.who(s, "семьсот семь", "sp:art1")
+        assert who is not None
+        await profiles.tie_profile(s, who.id, "dz:art1")
+
+    shelves: dict[str, list[CatalogAlbum]] = {"sp:art1": [sp_album.model_copy(update={"tracks": None})], "dz:art1": []}
+
+    async def albums_of(ref, name):
+        return shelves.get(ref, [])
+
+    async def tracks_of(album_ref):
+        return [sp_track] if album_ref == "sp:alb1" else [dz_track]
+
+    async def fake_album(album_ref, credited=False):
+        return sp_album if album_ref == "sp:alb1" else dz_album
+
+    async def no_cover(_album):
+        return None
+
+    monkeypatch.setattr(releases, "albums_of", albums_of)
+    monkeypatch.setattr(releases, "picture_of", no_cover)
+    monkeypatch.setattr(releases, "tracks_of", tracks_of)
+    monkeypatch.setattr(svc, "album", fake_album)
+    monkeypatch.setattr(release_matches, "cover_of", no_cover)
+    monkeypatch.setattr(releases, "CHECK_EVERY", timedelta(0))
+
+    await like(c, target_type="artist", ref="sp:art1", target_data={"name": "семьсот семь"})
+    r = await feed(c)
+    assert len(r["items"]) == 1 and r["unseen"] == 1
+    assert (await c.post("/api/releases/seen")).status_code == 200
+    assert (await c.get("/api/releases/count")).json()["unseen"] == 0
+
+    # Days later Deezer publishes the same single: must attach to the existing release without duplicating or resurfacing.
+    shelves["dz:art1"] = [dz_album.model_copy(update={"tracks": None})]
+    assert await releases.refresh(1) == 0
+
+    r = await feed(c)
+    assert len(r["items"]) == 1
+    assert r["items"][0]["new"] is False
+    assert r["unseen"] == 0
+    assert (await c.get("/api/releases/count")).json()["unseen"] == 0
+    async with session_scope() as s:
+        rows = list((await s.scalars(select(ArtistRelease).where(ArtistRelease.user_id == 1))).all())
+        assert [row.album_ref for row in rows] == ["sp:alb1"]
