@@ -251,7 +251,7 @@ export function PlayerPage() {
     <div data-player-panel={side ?? undefined} className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', side && 'hm-split lg:max-w-6xl')}>
       {/* the page's own light: the look chosen on this device («Меню» → «Фон плеера») */}
       <PlayerLight cover={cover} />
-      <div className="flex min-h-14 items-center gap-1 px-2">
+      <div className="flex h-14 shrink-0 items-center gap-1 px-2">
         <IconButton icon="down" label="Свернуть" onClick={() => closePlayer('/home')} />
         {desktop && canFull && (
           <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted hover:text-fg'} />

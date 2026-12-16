@@ -551,8 +551,8 @@ export function App() {
       <RouteBackground.Provider value={background}>
         <div inert={mobilePlayer}>
           <div className={cx(panel && 'pl-[calc(var(--side-w)+8px)] pr-2 pt-(--page-top)')}>
-            <div className={cx('min-h-dvh overflow-x-clip', panel && 'hm-page')}>
-              <main ref={page} className={cx('mx-auto', width, playerPage ? 'pb-(--tabbar-h)' : 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
+            <div className={cx(playerPage ? 'h-dvh overflow-hidden' : 'min-h-dvh overflow-x-clip', panel && 'hm-page')}>
+              <main ref={page} className={cx('mx-auto', width, playerPage ? 'h-full pb-(--tabbar-h)' : 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
                 <Suspense fallback={<div role="status" aria-label="Загрузка страницы" className="mx-5 mt-5 h-8 w-40 rounded-md bg-surface" />}>
                   {resolved?.node}
                 </Suspense>
