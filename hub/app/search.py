@@ -39,12 +39,14 @@ from app.library.layout import library_abs
 from app.library.owned import annotate_albums, annotate_tracks
 from app.library.tracks import track_out, tracks_by_refs
 from app.listen import state
-from app.matching.normalize import has_cyrillic, isrc_conflicts, normalize_title
+from app.matching.normalize import Norm, has_cyrillic, isrc_conflicts, normalize_artist, normalize_title
+from app.matching.score import artist_sim, title_sim
+from app.matching.score import score as score_candidate
 from app.matching.search_keys import fuzzy_word_edits, swap_keyboard_layout
 from app.matching.select import rank_candidates
 from app.models.accounts import User
 from app.models.library import Album, Track
-from app.providers.base import ProviderUnavailable, TrackQuery
+from app.providers.base import Candidate, ProviderError, TrackQuery
 from app.releases import followed
 from app.search_schemas import (
     CatalogPlaylistOut,
@@ -70,7 +72,10 @@ COVER_MAX_BYTES = 20 * 1024 * 1024
 _COVER_PREFIX = "cover-search:"
 
 SearchScope = Literal["catalog", "sources", "reuploads"]
-_SERVICE_ERRORS = (ServiceError, DeezerError, ProviderUnavailable, httpx.HTTPError, TimeoutError, OSError, LookupError, ValueError, RuntimeError)
+_SERVICE_ERRORS = (ServiceError, DeezerError, ProviderError, httpx.HTTPError, TimeoutError, OSError, LookupError, ValueError, RuntimeError)
+PROVIDER_MIN_TITLE_RATIO = 0.55
+PROVIDER_FALLBACK_TITLE_RATIO = 0.65
+PROVIDER_FALLBACK_ARTIST_RATIO = 0.50
 
 
 class SearchError(Exception):
@@ -475,6 +480,53 @@ async def file_search(q: str, names: list[str], emit: EmitProgress | None = None
     return out
 
 
+def _title_match(qt: Norm, cand_title: str) -> float:
+    """Title similarity against `cand_title` and, for `Artist - Title` uploads, its title half."""
+    best = title_sim(qt, normalize_title(cand_title))
+    for sep in (" - ", " — ", " – "):
+        if sep in cand_title:
+            _, _, tail = cand_title.partition(sep)
+            if tail.strip():
+                best = max(best, title_sim(qt, normalize_title(tail)))
+    return best
+
+
+def _artist_mentioned(qa: Norm, cand: Candidate) -> bool:
+    if artist_sim(qa, normalize_artist(cand.artist)) >= PROVIDER_FALLBACK_ARTIST_RATIO:
+        return True
+    orig = cand.extra.get("original_title") if isinstance(cand.extra, dict) else None
+    for text in (cand.title, orig if isinstance(orig, str) else ""):
+        if not text:
+            continue
+        norm = normalize_artist(text)
+        if (len(qa.text) >= 2 and qa.text in norm.text) or (len(qa.latin) >= 2 and qa.latin in norm.latin):
+            return True
+    return False
+
+
+def _filter_provider_candidates(tq: TrackQuery, raw: list[Candidate]) -> list[Candidate]:
+    """Keep only candidates matching the requested track when `tq.title` is given."""
+    if not raw or not tq.title:
+        return raw
+    cfg = get_settings().cfg.matching
+    qt = normalize_title(tq.title)
+    ranked = [c for c in rank_candidates(tq, raw, cfg) if _title_match(qt, c.title) >= PROVIDER_MIN_TITLE_RATIO]
+    if ranked:
+        return ranked
+    # Fallback when artist spelling differs across platforms (or channel name != artist):
+    # require both strong title match and artist evidence, never dump unrelated songs.
+    qa = normalize_artist(tq.artist)
+    fallback: list[tuple[float, int, Candidate]] = []
+    for idx, c in enumerate(raw):
+        t_sim = _title_match(qt, c.title)
+        if t_sim < PROVIDER_FALLBACK_TITLE_RATIO or not _artist_mentioned(qa, c):
+            continue
+        bd = score_candidate(tq.artist, tq.title, c.artist, c.title)
+        fallback.append((max(bd.total, t_sim * 0.5), -idx, c.model_copy(update={"score": bd.total}, deep=True)))
+    fallback.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [c for _, _, c in fallback]
+
+
 async def provider_results(
     q: str, names: list[str], *, limit: int = 15, timeout_s: float | None = None, emit: EmitProgress | None = None,
 ) -> ProviderSearchOut:
@@ -482,7 +534,7 @@ async def provider_results(
     tq = TrackQuery(artist=artist.strip() if title else q.strip(), title=title.strip() if title else "")
     out = ProviderSearchOut()
 
-    async def one(name: str):
+    async def one(name: str) -> list[Candidate]:
         p = svc.providers.get(name)
         if p is None:
             return []
@@ -494,32 +546,36 @@ async def provider_results(
             if emit:
                 emit("source", {"service": name, "state": "error"})
             return []
+        kept = _filter_provider_candidates(tq, raw) if title else raw
         if emit:
-            emit("source", {"service": name, "state": "ready" if raw else "empty"})
-        if title:
-            ranked = rank_candidates(tq, raw, get_settings().cfg.matching)
-            return ranked or raw
-        return raw
+            emit("source", {"service": name, "state": "ready" if kept else "empty"})
+        return kept
 
     if emit is None:
-        for lst in await asyncio.gather(*(one(n) for n in names)):
-            out.candidates.extend(lst)
+        batches = await asyncio.gather(*(one(n) for n in names))
+        combined = [(idx, c) for idx, lst in enumerate(batches) for c in lst]
+        if title:
+            combined.sort(key=lambda pair: (-int(pair[1].score / 0.05 + 1e-9), pair[0]))
+        out.candidates = [c for _, c in combined]
         return out
 
     emit("sources", [{"service": name, "state": "searching"} for name in names])
+    arrived: list[Candidate] = []
     async with asyncio.TaskGroup() as group:
         ordered = [group.create_task(one(name)) for name in names]
         pending = set(ordered)
-        completed = {}
         while pending:
             done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            available = {task: task.result() for task in done}
-            completed.update(available)
-            if pending and any(available.values()):
-                await state.remember_files([c for batch in available.values() for c in batch])
-                emit("partial", ProviderSearchOut(candidates=[c for task in ordered for c in completed.get(task, [])],
-                                                  errors=out.errors))
-    out.candidates = [c for task in ordered for c in task.result()]
+            added: list[Candidate] = []
+            for task in ordered:
+                if task in done:
+                    added.extend(task.result())
+            if added:
+                arrived.extend(added)
+                if pending:
+                    await state.remember_files(added)
+                    emit("partial", ProviderSearchOut(candidates=list(arrived), errors=list(out.errors)))
+    out.candidates = arrived
     return out
 
 

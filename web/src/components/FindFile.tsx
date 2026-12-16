@@ -2,16 +2,16 @@ import { Volume } from './Volume';
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, api, isAbort, withQuery } from '../api/client';
-import type { AnalyzedCandidateOut, Candidate, FileAnalyzeOut, FileComparisonOut, PickOut, SourceStatus } from '../api/types';
+import type { AnalyzedCandidateOut, Candidate, FileAnalyzeOut, FileComparisonOut, PickOut, ProviderSearchOut, SourceStatus } from '../api/types';
 import { useBackDismiss } from '../lib/backDismiss';
 import { useDesktop } from '../lib/desktop';
-import { closeFindFile, filePickerTarget, openFindFile, useFindFile, type FileSought } from '../lib/findFile';
+import { closeFindFile, filePickerTarget, mergeStableCandidates, openFindFile, useFindFile, type FileSought } from '../lib/findFile';
 import { fmtDuration } from '../lib/format';
 import { fileTaken, pause, useListen } from '../lib/listen';
 import { isUpload } from '../lib/listenTrack';
 import { fileReplaced } from '../lib/heard';
 import { useHubQuery } from '../lib/query';
-import { invalidateTrackEdited } from '../lib/queryClient';
+import { invalidateTrackEdited, queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { fileRef } from './candidate';
@@ -211,23 +211,32 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   });
   const sought = track.doubt ?? track;
   const query = [(sought.artist.split(',')[0] || sought.artist).trim(), sought.title].filter(Boolean).join(' - ');
-  // the services asked, each as it answers (shown on top, always in sight), and the files found so far
+  // the services asked, each as it answers (shown on top, always in sight), and the files found so far (append-only
+  // so slower sources never push a candidate the user is downloading down the list)
   const [asked, setAsked] = useState<Record<Group, SourceStatus[]>>({ sources: [], reuploads: [] });
-  const [found, setFound] = useState<Record<Group, Candidate[]>>({ sources: [], reuploads: [] });
+  const [streamed, setStreamed] = useState<Candidate[]>(() => [
+    ...(queryClient.getQueryData<ProviderSearchOut>(qk.search.providers(query, 'sources'))?.candidates ?? []),
+    ...(queryClient.getQueryData<ProviderSearchOut>(qk.search.providers(query, 'reuploads'))?.candidates ?? []),
+  ]);
   const search = (group: Group) => (signal: AbortSignal) => {
     setAsked((was) => ({ ...was, [group]: [] }));
-    setFound((was) => ({ ...was, [group]: [] }));
     return api.searchProvidersLive(query, group, signal,
       (states) => { if (!signal.aborted) setAsked((was) => ({ ...was, [group]: states })); },
-      (partial) => { if (!signal.aborted) setFound((was) => ({ ...was, [group]: partial.candidates })); });
+      (partial) => { if (!signal.aborted) setStreamed((was) => mergeStableCandidates(was, partial.candidates)); })
+      .then((res) => {
+        if (!signal.aborted) setStreamed((was) => mergeStableCandidates(was, res.candidates));
+        return res;
+      });
   };
   const sources = useHubQuery({
     queryKey: qk.search.providers(query, 'sources'),
     queryFn: search('sources'),
+    staleTime: 60_000,
   });
   const reuploads = useHubQuery({
     queryKey: qk.search.providers(query, 'reuploads'),
     queryFn: search('reuploads'),
+    staleTime: 60_000,
   });
   const statuses = [...asked.sources, ...asked.reuploads];
   const [prepared, setPrepared] = useState<Record<string, PickOut>>({});
@@ -253,7 +262,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
   for (const ref of extra) {
     if (prepared[ref]) rows.set(ref, preparedRow(prepared[ref]));
   }
-  for (const c of [...(sources.data?.candidates ?? found.sources), ...(reuploads.data?.candidates ?? found.reuploads)]) {
+  for (const c of [...streamed, ...(sources.data?.candidates ?? []), ...(reuploads.data?.candidates ?? [])]) {
     const row = candidateRow(c);
     if (!rows.has(row.ref)) rows.set(row.ref, prepared[row.ref] ? { ...row, ...preparedRow(prepared[row.ref]) } : row);
   }
@@ -504,7 +513,7 @@ function FilePicker({ track }: { track: FileSought & { library_track_id: number 
             <h2 id={headingId} className="text-base font-bold">{title}</h2>
             <p className="truncate text-xs text-muted"><TrackTitle title={track.title} track={track} /> · {track.artist}</p>
           </div>
-          <IconButton icon="refresh" label="Искать заново" onClick={() => { sources.reload(); reuploads.reload(); }} />
+          <IconButton icon="refresh" label="Искать заново" onClick={() => { setStreamed([]); sources.reload(); reuploads.reload(); }} />
           <button ref={closeButton} type="button" aria-label="Закрыть" disabled={saving} onClick={close}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-fg/10"><Icon name="x" size={20} /></button>
         </header>

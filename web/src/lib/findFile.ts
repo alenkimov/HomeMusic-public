@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { HubEventMap, ImportDoubt, TrackOut } from '../api/types';
+import type { Candidate, HubEventMap, ImportDoubt, TrackOut } from '../api/types';
 
 export function needsTrackFile(track: Pick<TrackOut, 'owned' | 'unknown' | 'unavailable'>): boolean {
   return !track.owned && !!(track.unknown || track.unavailable);
@@ -58,3 +58,37 @@ export const useFindFile = (): FileSought | null =>
   );
 export const openFindFile = (track: FileSought) => set(track);
 export const closeFindFile = () => set(null);
+
+const candidateKey = (c: Pick<Candidate, 'provider' | 'provider_id'>) => `file:${c.provider}:${c.provider_id}`;
+
+/** Append-only merge for live provider search: already-shown candidates keep their exact order while late arrivals
+ * append below, so rows never jump under the user's pointer while downloading a candidate. */
+export function mergeStableCandidates(prev: readonly Candidate[], incoming: readonly Candidate[]): Candidate[] {
+  if (!incoming.length) return prev as Candidate[];
+  if (!prev.length) return [...incoming];
+  const byRef = new Map<string, Candidate>();
+  for (const c of incoming) byRef.set(candidateKey(c), c);
+  let changed = false;
+  const seen = new Set<string>();
+  const next: Candidate[] = [];
+  for (const c of prev) {
+    const key = candidateKey(c);
+    seen.add(key);
+    const updated = byRef.get(key);
+    if (updated && updated !== c) {
+      next.push(updated);
+      changed = true;
+    } else {
+      next.push(c);
+    }
+  }
+  for (const c of incoming) {
+    const key = candidateKey(c);
+    if (!seen.has(key)) {
+      seen.add(key);
+      next.push(c);
+      changed = true;
+    }
+  }
+  return changed ? next : (prev as Candidate[]);
+}
