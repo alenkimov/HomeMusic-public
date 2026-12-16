@@ -7,15 +7,15 @@ import { Icon } from './Icon';
 import { TrackCell } from './Track';
 import { Button, IconButton, Sheet, Spinner } from './ui';
 
-export function PlaybackDevicesButton() {
+export function PlaybackDevicesButton({ size = 19, className = '!h-9 !w-9' }: { size?: number; className?: string } = {}) {
   const [open, setOpen] = useState(false);
   const available = useListen((state) => !!state.track && state.context !== OFFLINE_WAVE && !isUpload(state.track)
     && (state.phase === 'playing' || state.phase === 'paused'));
   const { devices, connected, sending } = usePlaybackDevices();
   return (
     <>
-      <IconButton icon="devices" size={19} label="Устройства воспроизведения" disabled={!available || sending}
-        busy={sending} className="!h-9 !w-9 text-muted hover:text-fg" onClick={() => setOpen(true)} />
+      <IconButton icon="devices" size={size} label="Устройства воспроизведения" disabled={!available || sending}
+        busy={sending} className={`${className} text-muted hover:text-fg`} onClick={() => setOpen(true)} />
       <Sheet open={open} onClose={() => setOpen(false)} title="Устройства воспроизведения">
         <div className="space-y-1 px-3 py-3">
           <div className="flex items-center gap-3 rounded-xl px-3 py-3 text-accent">

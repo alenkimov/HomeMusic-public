@@ -1,7 +1,7 @@
 import { NoticeLine } from './Notices';
 import { PlayingArtists, PlayingMarks, PlayingTitle } from './NowPlaying';
 import { askForLyrics, askForQueue } from '../lib/playerQueue';
-import { openTagsSheet, tagKey } from '../lib/tags';
+import { tagKey } from '../lib/tags';
 import { useEffect, useRef, useState, useId, type CSSProperties } from 'react';
 import { fmtDuration } from '../lib/format';
 import { cycleRepeat, cycleShuffle, getListenState, hasNext, hasPrev, next, prev, previewStep, restartsFirst, setVolume, toggle, useListen } from '../lib/listen';
@@ -52,6 +52,7 @@ export function DesktopPlayer() {
   const hasManual = useListen((s) => s.manualQueue.length > 0);
   const canPrev = useListen(hasPrev);
   const volumeControl = useRef<HTMLDivElement>(null);
+  const lastVolume = useRef(0.7);
 
   useEffect(() => {
     const control = volumeControl.current;
@@ -60,70 +61,101 @@ export function DesktopPlayer() {
       if (!event.deltaY || event.ctrlKey) return;
       event.preventDefault();
       const percent = Math.round(getListenState().volume * 100);
-      setVolume((percent - Math.sign(event.deltaY) * 5) / 100);
+      const nextVol = Math.min(1, Math.max(0, (percent - Math.sign(event.deltaY) * 5) / 100));
+      if (nextVol > 0) lastVolume.current = nextVol;
+      setVolume(nextVol);
     };
     control.addEventListener('wheel', adjust, { passive: false });
     return () => control.removeEventListener('wheel', adjust);
   }, []);
+
+  const toggleMute = () => {
+    if (volume > 0) {
+      lastVolume.current = volume;
+      setVolume(0);
+    } else {
+      setVolume(lastVolume.current > 0 ? lastVolume.current : 0.7);
+    }
+  };
 
   const waiting = phase === 'resolving' || phase === 'loading';
   const playing = phase === 'playing' || waiting;
 
   // what the menu of the track gets: the same whether it is opened here or from a row (`components/TrackMenu.tsx`)
   const menuTrack: MenuTrack | null = track && !isUpload(track) ? menuTrackOf(track, info) : null;
-  const trackTags = track ? tagKey({ library_track_id: info?.track_id ?? track.library_track_id }) : null;
+  const volumeIcon = volume === 0 ? 'volumeOff' : volume < 0.5 ? 'volumeLow' : 'volume';
   return (
-    <div data-empty={!track || undefined} className="hm-dock pb-safe fixed inset-x-0 bottom-0 z-40 bg-bg" role="region" aria-label="Плеер">
+    <div data-empty={!track || undefined} className="hm-dock pb-safe fixed inset-x-0 bottom-0 z-40 bg-black" role="region" aria-label="Плеер">
       <div className="grid h-(--tabbar-h) items-center gap-4 px-4">
-        <div className="hm-dock-track flex min-w-0 items-center gap-1" onContextMenu={menuTrack ? trackMenuAt(menuTrack, undefined, true) : undefined}>
+        <div className="hm-dock-track flex min-w-0 items-center" onContextMenu={menuTrack ? trackMenuAt(menuTrack, undefined, true) : undefined}>
           {track ? (
             <>
               <Link to="/player" title="Открыть плеер" className="shrink-0">
-                <Cover src={track.cover_small_url || track.cover_url} size={52} alt="" />
+                <Cover src={track.cover_small_url || track.cover_url} size={56} alt="" />
               </Link>
-              {/* the name leads to the album, each artist to their page; a long line runs under the mouse (`Marquee`) */}
-              <span className="ml-2 min-w-0 flex-1">
-                <Marquee className="text-sm font-medium leading-5">
+              {/* Hug the track title/artist width so Like + Share stay right beside the text like Spotify */}
+              <span className="ml-3 min-w-0">
+                <Marquee className="text-sm font-medium leading-[1.25] text-fg">
                   <PlayingTitle track={track} info={info} mark />
                 </Marquee>
-                <span className="flex items-center gap-1.5 text-xs text-muted">
+                <span className="mt-0.5 flex items-center gap-1.5 text-xs leading-[1.25] text-muted">
                   <PlayingMarks track={track} onWave={onWave} size={13} />
-                  {/* the artists, always: what the player is doing is said by the line under them */}
                   <Marquee>
                     <PlayingArtists track={track} />
                   </Marquee>
                 </span>
-                {/* the file's line: what plays — its source's mark, what it is, its bitrate — or what the player is
-                    doing about it */}
-                <NoticeLine place="dock" className="block text-xs leading-4">
+                <NoticeLine place="dock" className="block text-[11px] leading-[1.2]">
                   {pending ? (
-                    <span className="block truncate text-[11px] leading-4 text-accent" role="status" title={`Загрузка: «${pending.track.title}»`}>
+                    <span className="block truncate text-[11px] leading-[1.2] text-accent" role="status" title={`Загрузка: «${pending.track.title}»`}>
                       <span className="hm-spin mr-1.5 inline-block h-2.5 w-2.5 rounded-full border-[1.5px] border-accent/30 border-t-accent align-[-0.1em]" />
                       Загрузка: «{pending.track.title}»…
                     </span>
                   ) : (
-                    <PlayLine phase={phase} info={info} error={error} file={track.file} className="block truncate text-[11px] leading-4 text-dim" />
+                    <PlayLine phase={phase} info={info} error={error} file={track.file} className="block truncate text-[11px] leading-[1.2] text-dim/80" />
                   )}
                 </NoticeLine>
               </span>
-              <ChoosePlaybackFile compact />
-              {!isUpload(track) && <SaveButton songId={info?.nd_song_id ?? track.nd_song_id} refId={track.ref} listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })} title={track.title} data={{ ...track }} className="ml-1 !w-9" />}
+              <span className="ml-2 flex shrink-0 items-center gap-0.5">
+                <ChoosePlaybackFile compact />
+                {!isUpload(track) && (
+                  <SaveButton
+                    songId={info?.nd_song_id ?? track.nd_song_id}
+                    refId={track.ref}
+                    listKey={tagKey({ library_track_id: info?.track_id ?? track.library_track_id })}
+                    title={track.title}
+                    data={{ ...track }}
+                    size={18}
+                    className="!h-8 !w-8"
+                  />
+                )}
+                {!isUpload(track) && (
+                  <IconButton
+                    icon="share"
+                    size={16}
+                    label="Поделиться"
+                    onPointerEnter={() => prefetchTrackLinks({ ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })}
+                    onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })}
+                    className="!h-8 !w-8 text-muted hover:text-fg"
+                  />
+                )}
+              </span>
             </>
           ) : (
             <NoticeLine place="idle" className="min-w-0 flex-1 text-sm"><span className="block truncate text-muted">Ничего не играет</span></NoticeLine>
           )}
         </div>
 
-        <div className="hm-dock-controls flex min-w-0 flex-col items-center gap-0.5">
-          <div className="flex items-center gap-1">
+        <div className="hm-dock-controls flex w-full min-w-0 flex-col items-center justify-center gap-1">
+          <div className="flex items-center gap-2">
             <IconButton
               icon={smart ? 'shuffleSmart' : 'shuffle'}
-              size={18}
+              size={16}
               label={!allowShuffle ? 'Перемешивание недоступно для этого списка' : smart ? 'Умное перемешивание включено' : shuffle ? 'Перемешивание включено' : 'Перемешать'}
               aria-pressed={shuffle && allowShuffle}
+              data-active={shuffle && allowShuffle ? '1' : undefined}
               disabled={!track || !allowShuffle}
               onClick={cycleShuffle}
-              className={cx('!h-9 !w-9', shuffle && allowShuffle ? '!text-accent' : 'text-muted hover:text-fg')}
+              className={cx('relative !h-8 !w-8', shuffle && allowShuffle ? '!text-accent' : 'text-muted hover:text-fg')}
             />
             <StepButton direction="prev" label={canPrev ? 'Предыдущий трек' : 'Сначала'} disabled={!track} pending={pending?.dir === 'prev'} />
             <button
@@ -131,62 +163,61 @@ export function DesktopPlayer() {
               onClick={toggle}
               disabled={!track}
               aria-label={phase === 'error' ? 'Повторить' : playing ? 'Пауза' : 'Слушать'}
-              className={playButtonClass('solid', 'mx-1 h-9 w-9')}
+              className={playButtonClass('solid', 'mx-1 h-8 w-8 transition-transform duration-150 hover:scale-105 active:scale-95')}
             >
-              {phase === 'error' ? <Icon name="refresh" size={18} stroke={2.4} /> : playing ? <Icon name="pause" size={18} stroke={3} /> : <Icon name="play" size={18} filled />}
+              {phase === 'error' ? <Icon name="refresh" size={16} stroke={2.4} /> : playing ? <Icon name="pause" size={16} stroke={3} /> : <Icon name="play" size={16} filled />}
             </button>
             <StepButton direction="next" label="Следующий трек" disabled={!track || !canNext} pending={pending?.dir === 'next'} />
             <IconButton
               icon={repeat === 'one' ? 'repeat1' : 'repeat'}
-              size={18}
+              size={16}
               label={repeat === 'off' ? 'Повтор выключен' : repeat === 'all' ? 'Повтор очереди' : 'Повтор трека'}
+              data-active={repeat !== 'off' ? '1' : undefined}
               disabled={!track || (onWave && repeat !== 'one')}
               onClick={cycleRepeat}
-              className={cx('!h-9 !w-9', repeat !== 'off' ? '!text-accent' : 'text-muted hover:text-fg')}
+              className={cx('relative !h-8 !w-8', repeat !== 'off' ? '!text-accent' : 'text-muted hover:text-fg')}
             />
           </div>
           <DockSeek />
         </div>
 
-        <div className="hm-dock-tools flex min-w-0 items-center justify-end gap-1">
-          {/* the buttons stand close: a narrower place each, no gap between them */}
-          <div className="hm-dock-actions flex items-center [&_button]:!w-8 [&>a]:!w-8">
-          {track && !isUpload(track) && <TrackMenuButton track={menuTrack!} className="!h-9 !w-9" inPlayer />}
-          {track && !isUpload(track) && (
-            <IconButton
-              icon="share"
-              size={18}
-              label="Поделиться"
-              onPointerEnter={() => prefetchTrackLinks({ ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })}
-              onClick={() => openShare({ title: track.title, artist: track.artist, ref: track.ref, nd_song_id: info?.nd_song_id ?? track.nd_song_id })}
-              className="!h-9 !w-9 text-muted hover:text-fg"
-            />
+        <div className="hm-dock-tools flex min-w-0 items-center justify-end gap-0.5">
+          {track && !isUpload(track) && <TrackMenuButton track={menuTrack!} className="!h-8 !w-8 text-muted hover:text-fg" inPlayer />}
+          {track && (
+            <Link
+              to="/player"
+              onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:lyrics')); } else askForLyrics(); }}
+              data-panel="lyrics"
+              title="Текст песни"
+              aria-label="Текст песни"
+              className={iconButtonClass('relative !h-8 !w-8 text-muted hover:text-fg')}
+            >
+              <Icon name="lyrics" size={16} />
+            </Link>
           )}
-          {/* the tags of the track: its own mark here, not a line of ⋯ (a track the library has not got has none) */}
-          {track && !isUpload(track) && (
-            <IconButton
-              icon="tag"
-              size={18}
-              label={trackTags ? 'Теги' : 'Теги появятся, когда трек будет в библиотеке'}
-              disabled={!trackTags}
-              onClick={() => trackTags && openTagsSheet([trackTags], track.title)}
-              className="!h-9 !w-9 text-muted hover:text-fg"
-            />
+          {(track || hasManual) && (
+            <Link
+              to="/player"
+              onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:queue')); } else askForQueue(); }}
+              data-panel="queue"
+              title="Очередь"
+              aria-label="Очередь"
+              className={iconButtonClass('relative !h-8 !w-8 text-muted hover:text-fg')}
+            >
+              <Icon name="queue" size={17} />
+            </Link>
           )}
-          <PlaybackDevicesButton />
-          {/* the full player, opened with the text of the song */}
-          {track && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:lyrics')); } else askForLyrics(); }} data-panel="lyrics" title="Текст песни" aria-label="Текст песни" className={iconButtonClass('!h-9 !w-9 text-muted hover:text-fg')}>
-            <Icon name="lyrics" size={19} />
-          </Link>}
-          {(track || hasManual) && <Link to="/player" onClick={(e) => { if (location.hash === '#/player') { e.preventDefault(); window.dispatchEvent(new Event('hm:queue')); } else askForQueue(); }} data-panel="queue" title="Очередь" aria-label="Очередь" className={iconButtonClass('!h-9 !w-9 text-muted hover:text-fg')}>
-            <Icon name="queue" size={20} />
-          </Link>}
-          </div>
-          <div ref={volumeControl} className="-mx-1 flex h-11 min-w-0 items-center gap-1 px-2">
-            <Icon name="volume" size={18} className="shrink-0 text-muted" />
+          <div ref={volumeControl} className="flex h-8 min-w-0 items-center gap-1 px-0.5">
+            <IconButton
+              icon={volumeIcon}
+              size={16}
+              label={volume === 0 ? 'Включить звук' : 'Выключить звук'}
+              onClick={toggleMute}
+              className="!h-8 !w-8 shrink-0 text-muted hover:text-fg"
+            />
             <input
               type="range"
-              className="hm-dock-volume hm-range w-28 min-w-0"
+              className="hm-dock-volume hm-range w-24 min-w-0"
               aria-label="Громкость"
               aria-valuetext={`${Math.round(volume * 100)}%`}
               min={0}
@@ -194,9 +225,14 @@ export function DesktopPlayer() {
               step={1}
               value={Math.round(volume * 100)}
               style={{ '--p': `${volume * 100}%` } as CSSProperties}
-              onChange={(e) => setVolume(Number(e.target.value) / 100)}
+              onChange={(e) => {
+                const nextVol = Number(e.target.value) / 100;
+                if (nextVol > 0) lastVolume.current = nextVol;
+                setVolume(nextVol);
+              }}
             />
           </div>
+          <PlaybackDevicesButton size={16} className="!h-8 !w-8" />
         </div>
       </div>
     </div>
@@ -219,8 +255,8 @@ function StepButton({ direction, label, disabled, pending }: {
         onFocus={(e) => setFocus(e.currentTarget.matches(':focus-visible'))} onBlur={() => setFocus(false)}
         onKeyDown={(e) => { if (e.key === 'Escape') { setFocus(false); setHover(false); } }}
         onClick={() => direction === 'prev' ? prev() : void next()}
-        className={iconButtonClass(cx('!h-9 !w-9', pending ? '!text-accent' : 'text-muted hover:text-fg'))}>
-        <Icon name={direction} filled size={20} />
+        className={iconButtonClass(cx('!h-8 !w-8', pending ? '!text-accent' : 'text-muted hover:text-fg'))}>
+        <Icon name={direction} filled size={16} />
       </button>
       {pending && <span aria-hidden className="hm-spin pointer-events-none absolute inset-0.5 rounded-full border-2 border-accent/25 border-t-accent" />}
       {show && <StepPreview direction={direction} id={id} />}
