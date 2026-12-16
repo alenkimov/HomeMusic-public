@@ -499,6 +499,7 @@ async def annotate_albums(
             confirmed_ids = {
                 aid for item in confirmed[a.ref] for t in item.tracks or []
                 if (aid := (local_refs.get(t.ref) or (local_isrcs.get(clean_isrc(t.isrc) or "") if t.isrc else None))) in by_id
+                and not registry.is_single_hijack(by_id[aid][0], by_id[aid][1], a)
             }
             if confirmed_ids:
                 local = by_id[min(confirmed_ids)][0]
@@ -516,7 +517,7 @@ async def annotate_albums(
         cover = None
         o.release_id = release_by_ref.get(a.ref) or next((release_by_ref[item.ref] for item in group
                                                          if item.ref in release_by_ref), None)
-        if local:
+        if local and not registry.is_single_hijack(local, by_id[local.id][1], a):
             o.library_album_id = local.id
             o.release_id = o.release_id or release_by_album.get(local.id)
             o.title = local.title
@@ -529,6 +530,8 @@ async def annotate_albums(
             ])
             if cover := album_cover_url(local):
                 o.cover_url, o.cover_small_url = cover, f"{cover}&size=300"
+        elif local:
+            local = None
         # No phantom counts_key fallback when `local is None`: a card without a bound library album has 0 owned tracks.
         n = by_id[local.id][1] if local else 0
         o.owned_count = n

@@ -79,6 +79,35 @@ async def edition_refs(s: AsyncSession, ids: Iterable[int]) -> dict[int, list[st
     return out
 
 
+def is_single_hijack(local: Album, local_tracks: int, release: CatalogAlbum | dict[str, object] | None) -> bool:
+    """True when a 1-2 track single folder (e.g. 'но ты') does not match a differently-named multi-track
+    album (e.g. 'rawlove', 14 tracks) and should NOT overwrite that album's title/cover or steal its album_id."""
+    if release is None or local_tracks > 2:
+        return False
+    if isinstance(release, CatalogAlbum):
+        rtitle = release.title
+        nb = release.nb_tracks or (len(release.tracks) if release.tracks else 0)
+        track_titles = {normalize_title(t.title).text for t in release.tracks or [] if t.title}
+    else:
+        rtitle = str(release.get("title") or "")
+        raw_trs = release.get("tracks")
+        trs = raw_trs if isinstance(raw_trs, list) else []
+        raw_nb = release.get("nb_tracks")
+        nb = raw_nb if isinstance(raw_nb, int) else len(trs)
+        track_titles = {
+            normalize_title(str(t.get("title") or "")).text
+            for t in trs
+            if isinstance(t, dict) and t.get("title")
+        }
+    if nb < 3 or not rtitle or not local.title:
+        return False
+    rt_k = normalize_title(rtitle).text
+    at_k = normalize_title(local.title).text
+    if not rt_k or not at_k or rt_k == at_k or rt_k in at_k or at_k in rt_k:
+        return False
+    return local.release_type == "single" or at_k in track_titles
+
+
 async def library_external_refs(s: AsyncSession, album_id: int) -> list[str]:
     """External catalog album refs (`sp:`, `am:`, `dz:`, `ym:`) known on tracks or the album itself."""
     counts: Counter[str] = Counter()
@@ -103,6 +132,10 @@ async def find_external_release(
     verified for track/release-type compatibility (handles Spotify re-editions whose old
     album ref 404s while the canonical release is already stored under another ref).
     """
+    album = await s.get(Album, album_id)
+    if album is None or not album.title:
+        return None
+    local_tracks = list(await s.scalars(select(Track).where(Track.album_id == album_id)))
     ext_list = [r for r in dict.fromkeys(local_ext) if ":" in r and r.partition(":")[0] in CATALOGS]
     if ext_list:
         by_ref, _ = await addresses(s, ext_list)
@@ -113,12 +146,9 @@ async def find_external_release(
             cand = await by_address(s, str(rid))
             if cand is not None:
                 cand = await primary(s, cand)
-                if cand.album_id in (None, album_id):
+                if cand.album_id in (None, album_id) and not is_single_hijack(album, len(local_tracks), cand.album_json):
                     return cand
 
-    album = await s.get(Album, album_id)
-    if album is None or not album.title:
-        return None
     title_key = normalize_title(album.title).text
     artist_key = normalize_artist(album.album_artist)
     if not title_key or not artist_key:
@@ -141,7 +171,6 @@ async def find_external_release(
     if not cand_rows:
         return None
 
-    local_tracks = list(await s.scalars(select(Track).where(Track.album_id == album_id)))
     local_isrcs = {c for t in local_tracks if (c := clean_isrc(t.isrc))}
     local_refs = {t.ref for t in local_tracks if t.ref}
     local_titles = {normalize_title(t.title).text for t in local_tracks if t.title}
@@ -625,6 +654,11 @@ async def remember(
         await s.execute(insert(CatalogReleaseRef).on_conflict_do_nothing(), [
             {"ref": ref, "release_id": release.id} for ref in external
         ])
+    if album.tracks and album.ref and not album.ref.startswith("lib:"):
+        ref_row = await s.get(CatalogReleaseRef, album.ref)
+        if ref_row is not None and not ref_row.has_tracks:
+            ref_row.album_json = kept_snapshot(album, ref_row.album_json)
+            ref_row.has_tracks = True
     await s.flush()
     return release
 

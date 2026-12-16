@@ -60,16 +60,31 @@ async def stored(s: AsyncSession, artist: Artist, *, with_tracks: bool = True) -
             break
     albums: dict[str, CatalogAlbum] = {}
     snapshot = CatalogReleaseRef.album_json if with_tracks else CatalogReleaseRef.album_json.op("-")("tracks")
+    parent_col = CatalogRelease.album_json if with_tracks else CatalogRelease.album_json.op("-")("tracks")
     rows = await s.execute(
-        select(ArtistCatalogRelease.profile_ref, CatalogReleaseRef.ref, snapshot)
+        select(
+            ArtistCatalogRelease.profile_ref,
+            CatalogReleaseRef.ref,
+            snapshot,
+            CatalogReleaseRef.has_tracks,
+            parent_col,
+        )
         .join(CatalogReleaseRef, CatalogReleaseRef.ref == ArtistCatalogRelease.release_ref)
+        .join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
         .join(ArtistRef, ArtistRef.ref == ArtistCatalogRelease.profile_ref)
         .where(ArtistRef.artist_id == artist.id, CatalogReleaseRef.album_json.is_not(None))
         .order_by(ArtistRef.tied_at, ArtistRef.ref, CatalogReleaseRef.ref)
     )
-    for profile_ref, ref, snapshot in rows:
+    for profile_ref, ref, snap, has_tracks, parent_snap in rows:
         if ref not in albums and ref not in namesakes.of(profile_ref):
-            albums[ref] = CatalogAlbum.model_validate(snapshot)
+            parsed = CatalogAlbum.model_validate(snap)
+            if (
+                not has_tracks
+                and isinstance(parent_snap, dict)
+                and parent_snap.get("ref") == ref
+            ):
+                parsed = CatalogAlbum.model_validate(kept_snapshot(parsed, parent_snap))
+            albums[ref] = parsed
     return (fallback.model_copy(update={"name": artist.name, "hub_artist_id": artist.id}),
             [row.ref for row in profiles], list(albums.values()))
 

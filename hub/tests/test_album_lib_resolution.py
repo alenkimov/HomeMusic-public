@@ -2,14 +2,71 @@
 
 from __future__ import annotations
 
+from datetime import date
+from typing import Literal
+
 import pytest
 from sqlalchemy import select
 
-from app.catalog import registry, release_records
+from app.catalog import registry, release_matches, release_records
 from app.catalog.models import CatalogAlbum, CatalogTrack
 from app.db import session_scope
 from app.models.catalog import CatalogRelease, CatalogReleaseRef
 from app.models.library import Album, Track
+
+
+@pytest.mark.asyncio
+async def test_multitrack_identical_tracklist_and_date_overrides_different_cover():
+    """Distributor re-uploads with different cover art still merge when 3+ tracks match title, duration, and date."""
+    def make_album(ref: str, source: Literal["sp", "ym"]) -> CatalogAlbum:
+        return CatalogAlbum(
+            ref=ref,
+            id=ref.split(":", 1)[1],
+            source=source,
+            title="Середина грустных лет",
+            artist="ssshhhiiittt!",
+            release_date=date(2018, 8, 4),
+            record_type="ep",
+            nb_tracks=5,
+            cover_url=f"https://example.com/{source}.jpg",
+            tracks=[
+                CatalogTrack(ref=f"{source}:1", id="1", source=source, title="100% Surf", artist="ssshhhiiittt!", track_no=1, duration_s=173),
+                CatalogTrack(ref=f"{source}:2", id="2", source=source, title="Звездные ночи", artist="ssshhhiiittt!", track_no=2, duration_s=266),
+                CatalogTrack(ref=f"{source}:3", id="3", source=source, title="Твои друзья", artist="ssshhhiiittt!", track_no=3, duration_s=158),
+                CatalogTrack(ref=f"{source}:4", id="4", source=source, title="Детство", artist="ssshhhiiittt!", track_no=4, duration_s=230),
+                CatalogTrack(ref=f"{source}:5", id="5", source=source, title="Середина грустных лет", artist="ssshhhiiittt!", track_no=5, duration_s=227),
+            ],
+        )
+
+    async def different_covers(_a: CatalogAlbum) -> bytes:
+        return b"cover-a" if _a.source == "sp" else b"cover-b"
+
+    sp = make_album("sp:542tkZDdkzgqxkxSoVHcFq", "sp")
+    ym = make_album("ym:12640884", "ym")
+    verdict = await release_matches.same_release(sp, ym, different_covers)
+    assert verdict.one is True
+    assert verdict.rule == "tracklist"
+
+
+def test_single_hijack_guard():
+    single_local = Album(uid="u1", title="но ты", album_artist="ssshhhiiittt!", release_type="single")
+    same_album_local = Album(uid="u2", title="rawlove", album_artist="ssshhhiiittt!", release_type="album")
+    full_album = CatalogAlbum(
+        ref="sp:raw",
+        id="raw",
+        source="sp",
+        title="rawlove",
+        artist="ssshhhiiittt!",
+        nb_tracks=14,
+        tracks=[
+            CatalogTrack(ref="sp:t1", id="t1", source="sp", title="но ты", artist="ssshhhiiittt!", track_no=1),
+            CatalogTrack(ref="sp:t2", id="t2", source="sp", title="другая", artist="ssshhhiiittt!", track_no=2),
+            CatalogTrack(ref="sp:t3", id="t3", source="sp", title="третья", artist="ssshhhiiittt!", track_no=3),
+        ],
+    )
+    assert registry.is_single_hijack(single_local, 1, full_album) is True
+    assert registry.is_single_hijack(same_album_local, 1, full_album) is False
+    assert registry.is_single_hijack(single_local, 5, full_album) is False
 
 
 @pytest.mark.asyncio

@@ -385,6 +385,12 @@ async def same_release(
     same_titles = all(_titles_alike(x.title, y.title) for x, y in pairs)
     if not same_titles and not near_day:
         return Verdict(False, "none", "Треки названы иначе, и вышли в разные дни")
+    durs_rounding = all(x.duration_s and y.duration_s and abs(x.duration_s - y.duration_s) <= ROUNDING_S for x, y in pairs)
+    same_rel_title = _titles_alike(versions.release_title(a.title), versions.release_title(b.title))
+    # Multi-track re-uploads with identical title, date, and every track name + duration to 1s
+    # are unmistakably the same release even when a new distributor replaced the cover artwork.
+    if len(pairs) >= 3 and same_titles and durs_rounding and same_rel_title and near_day:
+        return Verdict(True, "tracklist", "Те же названия и длины треков, близкие даты")
     if (a.cover_small_url and a.cover_small_url == b.cover_small_url) or (a.cover_url and a.cover_url == b.cover_url):
         return Verdict(True, "cover", "Та же обложка")
     left_cover, right_cover = await asyncio.gather(cover(a), cover(b))
@@ -398,15 +404,9 @@ async def same_release(
         if same_titles and _same_content(a, b, people):
             return Verdict(True, "recordings", "Те же записи; даты каталогов не в счёт")
         return Verdict(False, "none", "Даты далеко друг от друга, а записи не те же")
-    durs_rounding = all(x.duration_s and y.duration_s and abs(x.duration_s - y.duration_s) <= ROUNDING_S for x, y in pairs)
     if same_titles and durs_rounding:
         return Verdict(True, "tracklist", "Те же названия и длины треков, близкие даты")
-    if (
-        len(pairs) >= 3
-        and same_day
-        and durs_rounding
-        and _titles_alike(versions.release_title(a.title), versions.release_title(b.title))
-    ):
+    if len(pairs) >= 3 and same_day and durs_rounding and same_rel_title:
         return Verdict(True, "tracklist", "Та же дата, название релиза и длины всех треков")
     return Verdict(False, "none", "Ни одно правило не подошло")
 
