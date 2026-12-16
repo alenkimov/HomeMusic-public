@@ -39,13 +39,15 @@ async def of_catalog(s: AsyncSession, c: CatalogTrack, *, user_id: int | None = 
 
     ref = c.ref if c.source != "nd" else None
     variants = []
-    if c.album_ref and ref and exclude_id is None:
+    if c.album_ref and ref:
         group = (await release_matches.groups_for(s, [c.album_ref])).get(c.album_ref)
         if group:
             variants = release_matches.track_versions(group, ref)
     track = await by_ref(s, ref)
+    if track is not None and track.id == exclude_id:
+        track = None
     if track is None and variants:
-        known = await tracks_by_refs(s, [t.ref for t in variants])
+        known = {k: t for k, t in (await tracks_by_refs(s, [t.ref for t in variants])).items() if t.id != exclude_id}
         track = min(known.values(), key=lambda t: (t.path is None, t.id), default=None)
         if track is None:
             c = merged_records.combined_track(variants)

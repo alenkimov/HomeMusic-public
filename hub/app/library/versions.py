@@ -28,7 +28,7 @@ from app.catalog import corrections
 from app.library import song_search
 from app.library.artwork import track_cover_url
 from app.library.files import mains
-from app.matching.normalize import split_version
+from app.matching.normalize import isrc_conflicts, split_version
 from app.models.catalog import CatalogCorrection, CatalogReleaseTrackLink
 from app.models.library import Album, LibraryEvent, Song, SongTrack, Track, TrackApart, TrackCatalogRef, TrackFile
 from app.providers.base import TrackQuery
@@ -272,6 +272,51 @@ async def _out(s: AsyncSession, t: Track, row: SongTrack | None, preferred: bool
     }
 
 
+_CATALOG_DUP_DURATION_S = 5
+
+
+def _dedupe_catalog_order(
+    order: list[int],
+    tracks: dict[int, Track],
+    group: _Group,
+    files: dict[int, TrackFile],
+    keep_id: int,
+) -> list[int]:
+    """Collapse duplicate catalog-linked version tracks representing the same recording (same label, duration, ISRC)."""
+    kept: list[int] = []
+    # label_key -> list of indices in `kept` for catalog-only version tracks
+    by_label: dict[str, list[int]] = {}
+    for tid in order:
+        if tid in group.manual or tid in group.originals:
+            kept.append(tid)
+            continue
+        lbl = (group.labels.get(tid) or "").strip().lower()
+        if not lbl:
+            kept.append(tid)
+            continue
+        cand = tracks[tid]
+        matched_pos: int | None = None
+        for pos in by_label.get(lbl, ()):
+            prev_id = kept[pos]
+            prev = tracks[prev_id]
+            if isrc_conflicts(cand.isrc, prev.isrc):
+                continue
+            if cand.duration_s and prev.duration_s and abs(cand.duration_s - prev.duration_s) > _CATALOG_DUP_DURATION_S:
+                continue
+            matched_pos = pos
+            break
+        if matched_pos is None:
+            by_label.setdefault(lbl, []).append(len(kept))
+            kept.append(tid)
+        else:
+            prev_id = kept[matched_pos]
+            prev_rank = (prev_id != keep_id, prev_id not in files, not bool(tracks[prev_id].isrc), prev_id)
+            cand_rank = (tid != keep_id, tid not in files, not bool(cand.isrc), tid)
+            if cand_rank < prev_rank:
+                kept[matched_pos] = tid
+    return kept
+
+
 async def card(s: AsyncSession, track: Track) -> dict[str, Any]:
     """The song a track is, as the window shows it: every version — the preferred one first, then as they were
     joined — with what each is and what it plays from. A track that is nobody's version is the only one."""
@@ -296,6 +341,7 @@ async def card(s: AsyncSession, track: Track) -> dict[str, Any]:
     order.extend(sorted(group.members - set(order)))
     tracks = {t.id: t for t in await s.scalars(select(Track).where(Track.id.in_(order)))}
     files = await mains(s, order)
+    order = _dedupe_catalog_order(order, tracks, group, files, member)
     out = []
     for tid in order:
         entry = group.manual.get(tid)

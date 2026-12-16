@@ -4,7 +4,7 @@ the Hub's own record of which records are one release — joined and parted by t
 from __future__ import annotations
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog import (
@@ -19,12 +19,14 @@ from app.catalog.models import (
 from app.catalog.release_links import Match, bound_tracks, separated
 from app.catalog.schemas import AlbumOut, ServiceLinkOut
 from app.library import access, catalog_tracks, editor, tracks
+from app.library.files import mains
 from app.library.importer import ImportSpec, find_album, get_or_create_album
 from app.library.layout import lock_library
 from app.library.owned import annotate_albums
+from app.matching.normalize import isrc_conflicts
 from app.models.accounts import User
 from app.models.catalog import CatalogRelease, CatalogReleaseTrackLink
-from app.models.library import Album
+from app.models.library import Album, Track, TrackCatalogRef
 
 
 def edition_links(refs: list[str]) -> list[ServiceLinkOut]:
@@ -246,15 +248,55 @@ def release_spec(release: CatalogAlbum, user: User) -> ImportSpec:
     )
 
 
+_VERSION_DURATION_TOLERANCE_S = 5
+
+
+async def _existing_version_track(s: AsyncSession, original: Track, pair: Match) -> Track | None:
+    """Reuse an already-linked catalog version track of `original` when another platform brings the same recording."""
+    if not pair.label:
+        return None
+    original_refs = {r for r in (original.ref, f"lib:{original.id}", pair.album_track.ref) if r}
+    original_refs.update(await s.scalars(select(TrackCatalogRef.ref).where(TrackCatalogRef.track_id == original.id)))
+    candidates = list(await s.scalars(
+        select(Track)
+        .join(TrackCatalogRef, TrackCatalogRef.track_id == Track.id)
+        .join(CatalogReleaseTrackLink, CatalogReleaseTrackLink.track_ref == TrackCatalogRef.ref)
+        .where(
+            CatalogReleaseTrackLink.relation == "version",
+            CatalogReleaseTrackLink.album_track_ref.in_(original_refs),
+            func.lower(CatalogReleaseTrackLink.label) == pair.label.lower(),
+            Track.id != original.id,
+        )
+        .distinct()
+    ))
+    if not candidates:
+        return None
+    files = await mains(s, [t.id for t in candidates])
+    candidates.sort(key=lambda t: (t.id not in files, not bool(t.isrc), t.id))
+    for cand in candidates:
+        if isrc_conflicts(pair.track.isrc, cand.isrc):
+            continue
+        if pair.track.duration_s and cand.duration_s and abs(pair.track.duration_s - cand.duration_s) > _VERSION_DURATION_TOLERANCE_S:
+            continue
+        if await separated(s, original, cand):
+            continue
+        return cand
+    return None
+
+
 async def store(s: AsyncSession, release_id: int, pairs: list[Match]) -> None:
     bound = await bound_tracks(s, pairs)
     for pair in pairs:
         original, version = bound.get(pair.album_track.ref), bound.get(pair.track.ref)
         if pair.label:
             original = original or await catalog_tracks.of_catalog(s, pair.album_track)
+            if version is None:
+                version = await _existing_version_track(s, original, pair)
             version = version or await catalog_tracks.of_catalog(s, pair.track, exclude_id=original.id)
             if original.id == version.id:
                 raise ValueError("У этих версий в Хабе один трек. Сначала проверьте его записи")
+            if pair.track.isrc and not version.isrc:
+                version.isrc = pair.track.isrc.upper()
             await tracks.bind_refs(s, original, [pair.album_track.ref])
             await tracks.bind_refs(s, version, [pair.track.ref])
         if await separated(s, original, version):
