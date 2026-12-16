@@ -197,6 +197,11 @@ class TrackFile(Base):
     bpm: Mapped[int | None] = mapped_column(Integer)
     musical_key: Mapped[str | None] = mapped_column(String(8))
     features_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    loudness_lufs: Mapped[float | None] = mapped_column(Float)
+    sample_peak: Mapped[float | None] = mapped_column(Float)
+    music_start_ms: Mapped[int | None] = mapped_column(Integer)
+    music_end_ms: Mapped[int | None] = mapped_column(Integer)
+    loudness_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     main: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 

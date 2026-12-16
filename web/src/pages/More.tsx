@@ -15,6 +15,12 @@ import { Icon, type IconName } from '../components/Icon';
 import { IconButton, PageHeader, Badge, Segmented, cx } from '../components/ui';
 import { setDockLyricEnabled, useDockLyricEnabled } from '../components/SeekLine';
 import { setForYouStyle, useForYouStyle, type ForYouStyle } from '../components/ForYouTiles';
+import {
+  CROSSFADE_STEPS,
+  updatePlaybackSettings,
+  usePlaybackSettings,
+  type CrossfadeSec,
+} from '../lib/playbackSettings';
 import { useActiveDownloads } from '../lib/activeDownloads';
 import { Link, useRoute } from '../lib/router';
 import { openAndroidUpdate } from '../lib/androidUpdate';
@@ -38,6 +44,7 @@ export function MorePage() {
   const { me, logout } = useSession();
   const dockLyric = useDockLyricEnabled();
   const forYouStyle = useForYouStyle();
+  const playback = usePlaybackSettings();
   const section = useRoute().query.get('section');
   const adminOpen = me.is_admin && section === 'admin';
   const settings = section === 'settings';
@@ -164,6 +171,66 @@ export function MorePage() {
                   <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', dockLyric ? 'left-[18px]' : 'left-0.5')} />
                 </span>
               </button>
+            </li>
+          </Group>
+          <Group title="Воспроизведение">
+            <li>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={playback.normalizeLoudness}
+                onClick={() => updatePlaybackSettings({ normalizeLoudness: !playback.normalizeLoudness })}
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
+              >
+                <span className="grid size-6 shrink-0 place-items-center text-muted">
+                  <Icon name="volume" size={17} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">Выравнивание громкости</span>
+                  <span className="block text-xs text-muted">Единый уровень −14 LUFS без перегруза по пикам</span>
+                </span>
+                <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', playback.normalizeLoudness ? 'bg-accent' : 'bg-fg/20')}>
+                  <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', playback.normalizeLoudness ? 'left-[18px]' : 'left-0.5')} />
+                </span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={playback.smartTransitions}
+                onClick={() => updatePlaybackSettings({ smartTransitions: !playback.smartTransitions })}
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left text-[15px] transition-colors duration-150 hover:bg-fg/[0.06] active:bg-fg/[0.11]"
+              >
+                <span className="grid size-6 shrink-0 place-items-center text-muted">
+                  <Icon name="sparkle" size={17} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">Умные переходы</span>
+                  <span className="block text-xs text-muted">Пропуск тишины в начале и конце; внутри альбома паузы сохраняются</span>
+                </span>
+                <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', playback.smartTransitions ? 'bg-accent' : 'bg-fg/20')}>
+                  <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', playback.smartTransitions ? 'left-[18px]' : 'left-0.5')} />
+                </span>
+              </button>
+            </li>
+            <li className="flex flex-wrap items-center gap-3 px-2 py-2.5 text-[15px]">
+              <span className="grid size-6 shrink-0 place-items-center text-muted">
+                <Icon name="shuffle" size={17} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">Плавный переход</span>
+                <span className="block text-xs text-muted">Наложение треков между собой (Crossfade)</span>
+              </span>
+              <Segmented
+                label="Длительность плавного перехода"
+                value={String(playback.crossfadeSec)}
+                onChange={(v) => updatePlaybackSettings({ crossfadeSec: Number(v) as CrossfadeSec })}
+                options={CROSSFADE_STEPS.map((sec) => ({
+                  value: String(sec),
+                  label: sec === 0 ? 'Выкл' : `${sec} с`,
+                }))}
+              />
             </li>
           </Group>
           {me.is_admin && <BackgroundPolicyCard />}

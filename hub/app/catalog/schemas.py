@@ -22,6 +22,10 @@ class FileOut(Schema):
     bitrate_kbps: int | None = None
     sounds_like_kbps: int | None = None
     uid: str | None = None  # which file it is: a file put in its place (another one picked, an upgrade) has another
+    loudness_lufs: float | None = None
+    sample_peak: float | None = None
+    music_start_ms: int | None = None
+    music_end_ms: int | None = None
 
 
 class StepCandidateOut(Schema):

@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import audit, tags
 from app.catalog import registry, release_links, release_matches
 from app.config import get_settings
-from app.library import acoustic, album_names, artists, covers_kept, files, importer, tagger, titles, track_names
+from app.library import acoustic, album_names, artists, covers_kept, files, importer, loudness, tagger, titles, track_names
 from app.library.album_names import catalog_uid
 from app.library.artists import key
 from app.library.files import kept, main_of, trash
@@ -429,6 +429,15 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
 
         got = await acoustic.of_file(dest)
         file.chroma = got[0] if got else None
+    try:
+        lm = await loudness.analyze(dest, duration_s=float(spec.duration_s) if spec.duration_s else None)
+        file.loudness_lufs = lm.loudness_lufs
+        file.sample_peak = lm.sample_peak
+        file.music_start_ms = lm.music_start_ms
+        file.music_end_ms = lm.music_end_ms
+        file.loudness_checked_at = utcnow()
+    except Exception:
+        log.debug("importer: loudness analysis skipped for %s", dest.name, exc_info=True)
     s.add(track)
     await s.flush()
     if known is None:

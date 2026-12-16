@@ -1,6 +1,7 @@
 import type { ManualQueueEntry } from './manualQueue';
 import { ApiError, api, errorMessage, isAbort } from '../api/client';
 import type { LaunchOrigin, ShuffleMode } from '../api/types';
+import { applyDeckLoudness, refreshAudioGraph } from './audioGraph';
 import { pinAudioBlob } from './audioBlobs';
 import { castLoadTrack, isCasting } from './chromecast';
 import { ofHiddenArtist } from './dislikes';
@@ -14,6 +15,12 @@ import {
   toggle,
 } from './listenControls';
 import { heardInfo } from './heard';
+import {
+  applyLeadingSilenceSkip,
+  cancelCrossfade,
+  resetTransitionTrackState,
+  tickSmartTransition,
+} from './listenCrossfade';
 import {
   cancelManualOpening,
   confirmManualPlayback,
@@ -73,6 +80,7 @@ import type { ListenTrack } from './listenTrack';
 import { keptInfo } from './offline';
 import { OFFLINE_WAVE } from './offlineWave';
 import { listeningAccount, newEventId, newLaunch, routeContext, routeListId } from './plays';
+import { subscribePlaybackSettings } from './playbackSettings';
 import { artistRefFromListId, clampShuffleMode, getListShuffle, listPolicy } from './playbackModes';
 import { hubReachable, recheckHub } from './reach';
 import { toast } from './ui';
@@ -136,6 +144,7 @@ export {
  * background and remembers them, so most taps start at once. */
 
 let autoAdvanceOnFailure = false;
+let lastPlayedTrack: ListenTrack | null = null;
 
 // --- an end that is none: iOS says a track ended a moment after it began, though it lasts minutes (its audio was
 // not read whole). Such a track is asked of the Hub anew, past the device's copies, once — not left for the next.
@@ -177,6 +186,7 @@ function endedEarly(a: HTMLAudioElement): boolean {
 
 function makeAudio(): HTMLAudioElement {
   const a = new Audio();
+  a.crossOrigin = 'anonymous';
   a.preload = 'auto';
   a.volume = getListenState().volume;
   const sync = () => {
@@ -197,11 +207,30 @@ function makeAudio(): HTMLAudioElement {
     if (rt.pendingSeek > 0) {
       a.currentTime = Number.isFinite(a.duration) ? Math.min(rt.pendingSeek, Math.max(0, a.duration - 0.1)) : rt.pendingSeek;
       rt.pendingSeek = 0;
+    } else {
+      applyLeadingSilenceSkip(a, getListenState().track, lastPlayedTrack, false);
     }
     sync();
     syncMediaPos();
   });
-  a.addEventListener('timeupdate', sync);
+  a.addEventListener('timeupdate', () => {
+    sync();
+    tickSmartTransition(a, {
+      makeAudio,
+      nextAutomaticIndex: () => automaticIndex(true),
+      startNow,
+      advanceNatural: () => {
+        if (a !== rt.audio) return;
+        reportEnd(true);
+        because('ended');
+        if (!advance(true)) {
+          rt.cause = null;
+          setState({ phase: 'ended' });
+          setMediaPlaybackState('paused');
+        }
+      },
+    });
+  });
   a.addEventListener('durationchange', () => { sync(); syncMediaPos(); });
   a.addEventListener('playing', () => { if (a === rt.audio && !a.paused && !fadingToPause()) nowPlaying(); });
   a.addEventListener('seeking', () => { if (a === rt.audio) suspendClock(); });
@@ -345,6 +374,8 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
   const cause = rt.cause ?? 'unknown';
   noteReplaced(track, cause);
   rt.cause = null;
+  cancelCrossfade();
+  resetTransitionTrackState();
   cancelManualOpening();
   cancelPendingPlayback();
   const context = options.list?.context ?? rt.listContext;
@@ -376,9 +407,12 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
 
 /** Commit playback and its metadata together, leaving the previous track's accounting intact until this point. */
 function startNow(queue: readonly ListenTrack[], index: number, { auto = false, position = 0, autoplay = true, claim, list }: StartOptions,
-                  source: MediaSource, prepared?: HTMLAudioElement) {
+                  source: MediaSource, prepared?: HTMLAudioElement, keepPreviousTail = false) {
+  const prevTrack = getListenState().track;
   const track = queue[index];
-  if (claim || track !== getListenState().track) {
+  lastPlayedTrack = prevTrack;
+  resetTransitionTrackState();
+  if (claim || track !== prevTrack) {
     releaseManualPlayback();
     rt.activeManual = claim;
   }
@@ -397,11 +431,13 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
   rt.skippedManualKeys.clear();
   if (prepared && rt.audio) {
     const previous = rt.audio;
-    hardPause(previous);
+    if (!keepPreviousTail) hardPause(previous);
     rt.audio = prepared;
     rt.standby = previous;
-    clearAudio(previous);
-    applyVolume();
+    if (!keepPreviousTail) {
+      clearAudio(previous);
+      applyVolume();
+    }
   }
   const a = rt.audio ??= makeAudio();
   // a recommendation of the smart shuffle reports under its session, the playlist's own songs under their list
@@ -482,6 +518,9 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     setState({ smart: true });
     rt.smartHooks.begin(list.order, track);
   }
+  const initialInfo = source.info ?? said.get(source.ref) ?? source.kept ?? null;
+  applyDeckLoudness(a, initialInfo?.loudness_lufs ?? null, initialInfo?.sample_peak ?? null);
+  if (!keepPreviousTail) applyVolume();
   if (prepared) nowPlaying();
   (deviceInfo ? Promise.resolve(deviceInfo) : api.listen(ref, ctl.signal)).catch((e: unknown) => {
     const kept = isAbort(e) ? null : keptInfo(track.ref) ?? heardInfo(ref);
@@ -497,6 +536,11 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
       resolution.pending = false;
       rememberSaid(ref, info);
       setState({ info });
+      applyDeckLoudness(a, info.loudness_lufs ?? null, info.sample_peak ?? null);
+      if (a === rt.audio) {
+        if (rt.pendingSeek <= 0) applyLeadingSilenceSkip(a, track, lastPlayedTrack, false);
+        applyVolume();
+      }
       if (a.error) {
         mediaFailed(a);
         if (getListenState().phase === 'error' || rt.resolving !== resolution) return;
@@ -759,5 +803,10 @@ rt.advance = advance;
 rt.stopListening = stopListening;
 rt.reportEnd = reportEnd;
 rt.notOnDevice = notOnDevice;
+
+subscribePlaybackSettings(() => {
+  refreshAudioGraph([rt.audio, rt.standby]);
+  applyVolume();
+});
 
 initListenLifecycle();

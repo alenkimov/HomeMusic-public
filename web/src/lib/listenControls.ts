@@ -1,6 +1,7 @@
 import { pinAudioBlob } from './audioBlobs';
 import { castPause, castResume, castSeek, castSetVolume, disconnectCast, isCasting } from './chromecast';
 import { hubEvents } from './events';
+import { cancelCrossfade } from './listenCrossfade';
 import { cancelManualOpening, releaseManualPlayback } from './listenManualQueue';
 import { applyVolume, clearMediaSession, hardPause, pauseAudio, playAudio, updateMediaPosition } from './listenMedia';
 import { persistListening } from './listenPersistence';
@@ -36,6 +37,7 @@ export function resume() {
 
 /** The sound fades out, then the element pauses; the player shows the pause at once. */
 export function pause() {
+  cancelCrossfade();
   cancelManualOpening();
   cancelPendingPlayback();
   if (rt.resolving) rt.resolving.autoplay = false;
@@ -67,6 +69,7 @@ export function seek(seconds: number) {
     return;
   }
   if (!rt.audio) return;
+  cancelCrossfade();
   rt.seekRevision++;
   rt.pendingPosition = null;
   if (rt.audio.readyState === HTMLMediaElement.HAVE_NOTHING) rt.pendingSeek = clamped;
@@ -80,6 +83,7 @@ export function seek(seconds: number) {
 
 /** Stops and hides the player. */
 export function stopListening() {
+  cancelCrossfade();
   rt.listRevision++;
   cancelManualOpening();
   cancelPendingPlayback();

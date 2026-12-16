@@ -65,8 +65,17 @@ _BLOWN_RE = re.compile(r"по звуку около (\d+)")
 def file_out(f: TrackFile) -> FileOut:
     """A file as a list and the player say it."""
     blown = next((m for w in (f.warnings or []) if (m := _BLOWN_RE.search(str(w)))), None)
-    return FileOut(source=f.source, codec=f.codec, bitrate_kbps=f.bitrate_kbps, uid=f.uid,
-                   sounds_like_kbps=int(blown.group(1)) if blown else None)
+    return FileOut(
+        source=f.source,
+        codec=f.codec,
+        bitrate_kbps=f.bitrate_kbps,
+        uid=f.uid,
+        sounds_like_kbps=int(blown.group(1)) if blown else None,
+        loudness_lufs=f.loudness_lufs,
+        sample_peak=f.sample_peak,
+        music_start_ms=f.music_start_ms,
+        music_end_ms=f.music_end_ms,
+    )
 
 
 async def with_files(s: AsyncSession, tracks: list[Any]) -> None:

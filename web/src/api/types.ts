@@ -66,9 +66,16 @@ export type TrackAudience = Schemas['AudienceOut'];
 
 export type TrackAudienceRequest = Schemas['AudienceTrackIn'];
 
+export interface AudioLoudnessFields {
+  loudness_lufs?: number | null;
+  sample_peak?: number | null;
+  music_start_ms?: number | null;
+  music_end_ms?: number | null;
+}
+
 /** The file a track plays from: where it came from (a provider; `upload`), what it is (mp3, flac, opus…), its bitrate,
  * and what it sounds like when that is less than it says. */
-export type FileOut = Schemas['FileOut'];
+export type FileOut = Schemas['FileOut'] & AudioLoudnessFields;
 
 /** A file of a track in the library: the main one plays, the others are kept beside it. */
 export type TrackFileOut = Schemas['TrackFileOut'];
@@ -216,7 +223,7 @@ export type DownloadTrackIn = Schemas['DownloadTrackIn'];
 export type DownloadIn = Schemas['DownloadIn'];
 
 /** GET /api/listen: what plays for a catalog track before it is downloaded. */
-export type ListenOut = Schemas['ListenOut'];
+export type ListenOut = Schemas['ListenOut'] & AudioLoudnessFields;
 
 export type DownloadBatchOut = Schemas['DownloadBatchOut'];
 

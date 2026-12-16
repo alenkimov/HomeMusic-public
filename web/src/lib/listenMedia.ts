@@ -1,3 +1,4 @@
+import { loudnessFallbackMultiplier, resumeAudioGraph } from './audioGraph';
 import { imageUrl } from './img';
 import { getListenState, rt, setState } from './listenState';
 import type { ListenTrack } from './listenTrack';
@@ -31,7 +32,10 @@ export function fadingToPause() {
 let fadeInOnPlaying = false;
 
 export function applyVolume() {
-  if (rt.audio) rt.audio.volume = getListenState().volume * fadeGain;
+  if (rt.audio) {
+    const v = getListenState().volume * fadeGain * loudnessFallbackMultiplier(rt.audio);
+    rt.audio.volume = Math.max(0, Math.min(1, v));
+  }
 }
 
 export function cancelFade() {
@@ -98,6 +102,7 @@ export function pauseAudio(a: HTMLAudioElement) {
  * and a fade-out under way (a pause tapped just before) is dropped: it would pause what plays now. */
 export function playAudio(a: HTMLAudioElement, soft = false) {
   cancelFade();
+  resumeAudioGraph(a);
   // Resuming during fade-out does not fire a new 'playing' event.
   if (soft && !a.paused) setMediaPlaybackState('playing');
   fadeInOnPlaying = soft && !document.hidden;

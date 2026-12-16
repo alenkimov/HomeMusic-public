@@ -20,6 +20,7 @@ from app.api import telegram as telegram_router_mod
 from app.api.app_common import mount_http, start_common, stop_common
 from app.artist_pages import loop as artist_pages_loop
 from app.audio_features import loop as audio_features_loop
+from app.library.loudness import loop as loudness_loop
 from app.backup import restore as backup_restore
 from app.backup import service as backup_service
 from app.catalog import discography_pages
@@ -120,6 +121,7 @@ async def start_worker_tasks(pool: WorkerPool) -> list[asyncio.Task]:
     tasks.append(_loop_task(grey_tracks_loop(), "grey-tracks"))
     tasks.append(_loop_task(moods_loop(), "moods"))
     tasks.append(_loop_task(audio_features_loop(), "audio-features"))
+    tasks.append(_loop_task(loudness_loop(), "loudness-scan"))
     tasks.append(_loop_task(vocal_loop(), "vocal"))
     tasks.append(_loop_task(uncensor_loop(), "uncensor-audio"))
     tasks.append(_loop_task(ai_flush.loop(), "tidy-ai-flush"))

@@ -29,6 +29,10 @@ class ListenOut(Schema):
     page_url: str | None = None
     nd_song_id: str | None = None  # "library": the Navidrome song (♥, the app's player)
     track_id: int | None = None  # the Hub's track, if the Hub knows the song (tags, playlists)
+    loudness_lufs: float | None = None
+    sample_peak: float | None = None
+    music_start_ms: int | None = None
+    music_end_ms: int | None = None
     stream_url: str  # audio with Range support, same session cookie
 
 
