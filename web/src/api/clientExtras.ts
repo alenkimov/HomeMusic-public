@@ -2,7 +2,47 @@ import type { LyricsBgTranslateStatus, LyricsOut, LyricsSettings, LyricsTranslat
 import type { Answer, ImportActivityOut, ImportIn, ImportOut, ImportSource, ImportStartIn, OkOut, TrackAudience, TrackAudienceRequest } from './types';
 import { cachedGet, request, withQuery } from './http';
 
-/** Links, lyrics, and external-import endpoints split out of `client.ts` to keep each file focused. */
+/** Links, lyrics, external-import, Now Playing status, and Cast endpoints split out of `client.ts`. */
+export interface NowPlayingSettingsOut {
+  enabled: boolean;
+  token: string;
+  json_path: string;
+  svg_path: string;
+}
+
+export interface NowPlayingReportIn {
+  playing: boolean;
+  artist?: string | null;
+  title?: string | null;
+  album?: string | null;
+  cover_url?: string | null;
+  track_id?: number | null;
+  ref?: string | null;
+  position_s?: number | null;
+  duration_s?: number | null;
+  source?: string;
+  cleared?: boolean;
+}
+
+export interface CastMediaIn {
+  ref: string;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  cover_url?: string | null;
+  track_id?: number | null;
+}
+
+export interface CastMediaOut {
+  stream_url: string;
+  cover_url: string | null;
+  content_type: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  duration_s: number | null;
+}
+
 export const clientExtras = {
   // a track on music services («Поделиться ссылкой»)
   links: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
@@ -57,4 +97,11 @@ export const clientExtras = {
   importSync: (id: number) => request<ImportOut>('POST', `/api/imports/${id}/sync`),
   importSetPaused: (id: number, paused: boolean) => request<ImportOut>('PUT', `/api/imports/${id}/pause`, { json: { paused } }),
   importDelete: (id: number) => request<OkOut>('DELETE', `/api/imports/${id}`),
+  // Public «Now Playing» status API & SVG banner
+  nowPlayingSettings: (signal?: AbortSignal) => request<NowPlayingSettingsOut>('GET', '/api/now-playing/settings', { signal }),
+  nowPlayingUpdate: (body: { enabled?: boolean; regenerate?: boolean }) =>
+    request<NowPlayingSettingsOut>('POST', '/api/now-playing/settings', { json: body }),
+  nowPlayingReport: (body: NowPlayingReportIn) => request<OkOut>('POST', '/api/now-playing/report', { json: body }),
+  // Chromecast signed stream/cover URLs
+  castMedia: (body: CastMediaIn) => request<CastMediaOut>('POST', '/api/cast/media', { json: body }),
 };

@@ -1,7 +1,8 @@
 import { pinAudioBlob } from './audioBlobs';
+import { castPause, castResume, castSeek, castSetVolume, disconnectCast, isCasting } from './chromecast';
 import { hubEvents } from './events';
 import { cancelManualOpening, releaseManualPlayback } from './listenManualQueue';
-import { applyVolume, clearMediaSession, hardPause, pauseAudio, playAudio } from './listenMedia';
+import { applyVolume, clearMediaSession, hardPause, pauseAudio, playAudio, updateMediaPosition } from './listenMedia';
 import { persistListening } from './listenPersistence';
 import { clearPrefetching } from './listenPrefetch';
 import { cancelPendingPlayback } from './listenStandby';
@@ -17,6 +18,10 @@ export function toggle() {
 
 export function resume() {
   cancelPendingPlayback();
+  if (isCasting()) {
+    castResume();
+    return;
+  }
   const a = rt.audio;
   const s = getListenState();
   if (!a || !s.track) return;
@@ -34,6 +39,10 @@ export function pause() {
   cancelManualOpening();
   cancelPendingPlayback();
   if (rt.resolving) rt.resolving.autoplay = false;
+  if (isCasting()) {
+    castPause();
+    return;
+  }
   const a = rt.audio;
   const s = getListenState();
   if (!a || !s.track || s.phase === 'error' || s.phase === 'ended') return;
@@ -44,17 +53,28 @@ export function setVolume(volume: number) {
   if (!Number.isFinite(volume)) return;
   const value = Math.max(0, Math.min(1, volume));
   setState({ volume: value });
-  applyVolume();
+  if (isCasting()) castSetVolume(value);
+  else applyVolume();
   try { localStorage.setItem(VOLUME_KEY, String(value)); } catch { /* storage is optional */ }
 }
 
 export function seek(seconds: number) {
-  if (!rt.audio || !Number.isFinite(seconds)) return;
+  if (!Number.isFinite(seconds)) return;
+  const clamped = Math.max(0, seconds);
+  if (isCasting()) {
+    castSeek(clamped);
+    persistListening(true);
+    return;
+  }
+  if (!rt.audio) return;
   rt.seekRevision++;
   rt.pendingPosition = null;
-  if (rt.audio.readyState === HTMLMediaElement.HAVE_NOTHING) rt.pendingSeek = Math.max(0, seconds);
-  else { rt.pendingSeek = 0; rt.audio.currentTime = seconds; }
-  setState({ position: seconds });
+  if (rt.audio.readyState === HTMLMediaElement.HAVE_NOTHING) rt.pendingSeek = clamped;
+  else { rt.pendingSeek = 0; rt.audio.currentTime = clamped; }
+  setState({ position: clamped });
+  const s = getListenState();
+  const dur = s.duration || rt.audio.duration || s.track?.duration_s || 0;
+  if (dur > 0) updateMediaPosition(dur, clamped, rt.audio.playbackRate || 1);
   persistListening(true);
 }
 
@@ -72,6 +92,7 @@ export function stopListening() {
   clearPrefetching();
   rt.pendingSeek = 0;
   rt.pendingPosition = null;
+  if (isCasting()) disconnectCast(true);
   if (rt.audio) {
     hardPause(rt.audio);
     clearAudio(rt.audio);

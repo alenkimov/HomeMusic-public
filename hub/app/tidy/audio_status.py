@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from itertools import pairwise
+from statistics import median
 from typing import Literal
 
 from sqlalchemy import func, select
@@ -19,6 +21,28 @@ from app.models.tidy import TidyProposal
 from app.tidy import kinds
 from app.tidy.schemas import AudioIntelStatusOut
 
+ACTIVE_MIN_INTERVAL_S = 1.0
+ACTIVE_MAX_INTERVAL_S = 180.0
+
+
+def compute_active_pace(timestamps: list[datetime], remaining: int) -> tuple[float | None, int | None]:
+    """Estimate processing speed (tracks/hour) and ETA (minutes) strictly from active intervals,
+    discarding idle/game pauses (> 3 min) so paused periods never inflate ETA to weeks."""
+    if len(timestamps) < 2:
+        return None, None
+    ordered = sorted(timestamps)
+    active = [
+        dt
+        for a, b in pairwise(ordered)
+        if ACTIVE_MIN_INTERVAL_S <= (dt := (b - a).total_seconds()) <= ACTIVE_MAX_INTERVAL_S
+    ]
+    if len(active) < 2:
+        return None, None
+    per_track_s = float(median(active))
+    rate = 3600.0 / per_track_s
+    rate_per_hour = round(rate, 1)
+    eta_minutes = max(1, round((remaining / rate) * 60.0)) if remaining > 0 and rate > 0.1 else None
+    return rate_per_hour, eta_minutes
 LIVE_KEY = "audio_intel_live"
 EVENT = "audio_intel"
 LiveState = Literal["working", "paused_gpu", "idle", "done", "off"]
@@ -95,27 +119,16 @@ async def snapshot(s: AsyncSession) -> AudioIntelStatusOut:
     censored_audio_open = int(proposal_counts.get("censored_audio", 0))
     truncated_audio_open = int(proposal_counts.get("truncated_audio", 0))
 
-    # Measure recent processing pace over the last 60 minutes.
-    window_start = now - timedelta(minutes=60)
-    recent_row = (await s.execute(
-        select(
-            func.count(TrackAudioAnalysis.file_uid),
-            func.min(TrackAudioAnalysis.checked_at),
-            func.max(TrackAudioAnalysis.checked_at),
-        ).where(TrackAudioAnalysis.checked_at >= window_start)
-    )).one()
-    recent_cnt = int(recent_row[0] or 0)
-    recent_min: datetime | None = recent_row[1]
-    recent_max: datetime | None = recent_row[2]
-    rate_per_hour: float | None = None
-    eta_minutes: int | None = None
-    if recent_cnt >= 2 and recent_min is not None and recent_max is not None:
-        span_s = max((now - recent_min).total_seconds(), (recent_max - recent_min).total_seconds(), 120.0)
-        rate = recent_cnt * 3600.0 / span_s
-        rate_per_hour = round(rate, 1)
-        remaining = max(0, total_files - vocal_done)
-        if remaining > 0 and rate > 0.1:
-            eta_minutes = max(1, round((remaining / rate) * 60.0))
+    # Measure active processing pace from recent consecutive intervals, discarding idle/game pauses (> 3 min).
+    window_start = now - timedelta(hours=24)
+    recent_ts = list(await s.scalars(
+        select(TrackAudioAnalysis.checked_at)
+        .where(TrackAudioAnalysis.checked_at >= window_start)
+        .order_by(TrackAudioAnalysis.checked_at.desc())
+        .limit(40)
+    ))
+    remaining = max(0, total_files - vocal_done)
+    rate_per_hour, eta_minutes = compute_active_pace(recent_ts, remaining)
 
     live_row = await s.get(AppSetting, LIVE_KEY)
     live = dict(live_row.value_json) if live_row is not None and isinstance(live_row.value_json, dict) else {}

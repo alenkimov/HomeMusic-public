@@ -14,6 +14,7 @@ import { clearAccountMessages, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
 import { DesktopPlayer } from './components/DesktopPlayer';
 import { PlaybackTransferOffer } from './components/PlaybackDevices';
+import { ScrobblerBridge } from './components/ScrobblerBridge';
 import { MiniPlayer, PlayerSpacer } from './components/MiniPlayer';
 import { Sidebar } from './components/Sidebar';
 import { closeAccountOverlays, Overlays } from './components/Overlays';
@@ -30,6 +31,7 @@ import { isUpload } from './lib/listenTrack';
 import { initNativeAndroidBridge, isAndroidBrowser, isNativeAndroid, pushNativeLiked } from './lib/nativeAndroid';
 import { useAndroidUpdateState } from './lib/androidUpdate';
 import { restoreListening, stopListening, watchManualQueue } from './lib/listen';
+import { startNowPlayingReporter } from './lib/nowPlayingReporter';
 import { watchPlaybackDevices } from './lib/playbackDevices';
 import { restoreWave } from './lib/wave';
 import { resetInPlaylists, setInPlaylistsAccount } from './lib/inPlaylists';
@@ -432,8 +434,10 @@ export function App() {
     });
     hubEvents.start();
     const offQuerySync = startQuerySync();
+    const offNowPlaying = startNowPlayingReporter();
     startActiveDownloads();
     return () => {
+      offNowPlaying();
       offQuerySync();
       offGenres();
       offReconnect();
@@ -582,6 +586,7 @@ export function App() {
         </Suspense>
       )}
       <PlaybackTransferOffer />
+      <ScrobblerBridge />
       <AndroidUpdateHost />
       <Overlays />
     </SessionContext.Provider>

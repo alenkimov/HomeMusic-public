@@ -1,5 +1,6 @@
 import { AccentPicker } from '../components/Accent';
 import { BackgroundPolicyCard } from '../components/BackgroundPolicyCard';
+import { NowPlayingCard } from '../components/NowPlayingCard';
 import { openTelegramSetup } from '../lib/telegram';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useSession } from '../lib/session';
@@ -171,6 +172,7 @@ export function MorePage() {
             {me.is_admin && <Item icon="lyrics" to="/lyrics-sources" title="Тексты и перевод" />}
             <Item icon="send" brand="telegram" title="Бот Telegram" value={telegramLabel} onClick={() => openTelegramSetup()} />
           </Group>
+          <NowPlayingCard />
           {me.public_music_url && (
             <Group title="Сервер">
               <Item icon="external" brand="navidrome" href={me.public_music_url} title="Navidrome" />

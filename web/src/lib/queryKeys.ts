@@ -130,6 +130,7 @@ export const qk = {
   system: {
     all: ['system'] as const,
     telegram: () => ['system', 'telegram'] as const,
+    nowPlaying: () => ['system', 'now-playing'] as const,
     telegramChats: () => ['system', 'telegram', 'chats'] as const,
     telegramLink: () => ['system', 'telegram', 'link'] as const,
     links: (key: string) => ['system', 'links', key] as const,

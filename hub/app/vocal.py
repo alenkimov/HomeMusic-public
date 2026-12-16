@@ -20,12 +20,12 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import activity, audit, background_policy, relay, tags
+from app import activity, audit, background_policy, relay, tags, vocal_queue
 from app.db import session_scope
 from app.events import bus
 from app.library import versions
@@ -36,7 +36,7 @@ from app.models.base import utcnow
 from app.models.library import SongTrack, Track, TrackAudioAnalysis, TrackFile
 from app.models.lyrics import Lyrics, LyricsVariant
 from app.models.tidy import TidyProposal
-from app.tidy import audio_status, kind_common, kinds, profanity, vocal_match
+from app.tidy import audio_status, kind_common, kinds, vocal_match
 from app.tidy.scan_subjects import albums_of, track_show, with_open_proposal
 
 log = logging.getLogger(__name__)
@@ -55,7 +55,6 @@ TRUNCATED_MIN_DROPPED_RATIO = 0.25
 TRUNCATED_DURATION_TOL_S = 8.0
 SINGLE_MUTE_MIN_CONFIDENCE = 0.85
 REFRESH = timedelta(days=180)
-_WORD_RE = re.compile(r"[\w']+", re.UNICODE)
 _INTENTIONAL_CUT_RE = re.compile(
     r"\b(?:cut|short(?:\s+ver(?:sion)?)?|tv\s*size|tv\s*ver(?:sion)?|radio\s*edit|single\s*edit"
     r"|edit|snippet|preview|intro|outro|interlude|skit|demo|teaser|excerpt|abridged|sped\s*up|tiktok)\b"
@@ -131,19 +130,6 @@ def words_to_lines(words: list[embedder.VocalWord]) -> list[dict[str, object]]:
     return lines
 
 
-def _extract_watch_words(lines: list[str]) -> list[str]:
-    watched = profanity.all_words()
-    found: list[str] = []
-    seen: set[str] = set()
-    for line in lines:
-        for m in _WORD_RE.finditer(line):
-            norm = m.group(0).casefold().replace("ё", "е")
-            if norm in watched and norm not in seen:
-                seen.add(norm)
-                found.append(norm)
-    return found
-
-
 def _clock(ms: int) -> str:
     sec = max(0, ms // 1000)
     return f"{sec // 60}:{sec % 60:02d}"
@@ -164,6 +150,7 @@ class VocalRequest:
     lang_hint: str | None
     watch: list[str]
     expected_duration_ms: int | None = None
+    censor_windows: list[dict[str, object]] | None = None
 
 
 async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) -> VocalRequest:
@@ -179,7 +166,8 @@ async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) 
     lhash = kind_common.text_hash(lyr) if has_lyrics else None
     langs = translate.languages("\n".join(lines)) if lines else []
     lang_hint = langs[0] if len(langs) == 1 else None
-    watch = _extract_watch_words(lines)
+    watch = vocal_queue.extract_watch_words(lines)
+    censor_windows = vocal_queue.extract_censor_windows(lyr, watch)
     cat = track.catalog if isinstance(track.catalog, dict) else {}
     cat_dur = cat.get("duration_s")
     expected_ms = round(float(cat_dur) * 1000) if isinstance(cat_dur, (int, float)) and cat_dur > 0 else None
@@ -197,6 +185,7 @@ async def prepare_vocal_request(s: AsyncSession, track: Track, file: TrackFile) 
         lang_hint=lang_hint,
         watch=watch,
         expected_duration_ms=expected_ms,
+        censor_windows=censor_windows,
     )
 
 
@@ -653,13 +642,7 @@ async def process_batch(limit: int = 16) -> int:
             .join(TrackFile, (TrackFile.track_id == Track.id) & TrackFile.main.is_(True))
             .outerjoin(Lyrics, Lyrics.track_id == Track.id)
             .where(~already)
-            .order_by(
-                (Lyrics.source == archive.MANUAL_SOURCE).desc().nulls_last(),
-                (Lyrics.kind == "plain").desc().nulls_last(),
-                Track.explicit.is_(True).desc(),
-                or_(Lyrics.track_id.is_(None), Lyrics.kind == "none").desc(),
-                TrackFile.id.desc(),
-            )
+            .order_by(*vocal_queue.queue_order())
             .limit(limit)
         )).all()
     if not rows:
@@ -691,6 +674,7 @@ async def process_batch(limit: int = 16) -> int:
                 language=req.lang_hint,
                 watch_words=req.watch,
                 expected_duration_ms=req.expected_duration_ms,
+                censor_windows=req.censor_windows,
             )
         )
 

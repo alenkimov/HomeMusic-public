@@ -2,6 +2,7 @@ import type { ManualQueueEntry } from './manualQueue';
 import { ApiError, api, errorMessage, isAbort } from '../api/client';
 import type { LaunchOrigin, ShuffleMode } from '../api/types';
 import { pinAudioBlob } from './audioBlobs';
+import { castLoadTrack, isCasting } from './chromecast';
 import { ofHiddenArtist } from './dislikes';
 import {
   initListenLifecycle,
@@ -446,7 +447,10 @@ function startNow(queue: readonly ListenTrack[], index: number, { auto = false, 
     rt.srcSetAt = performance.now();
     if (shouldPlay) playAudio(a); else a.load();
   };
-  if (!prepared && localFile && !localFile.url) {
+  if (isCasting()) {
+    hardPause(a);
+    void castLoadTrack(track, rt.pendingSeek, autoplay);
+  } else if (!prepared && localFile && !localFile.url) {
     const opening = resolution;
     // Bless the <audio> element synchronously inside the tap gesture on iOS before awaiting OPFS.
     if (autoplay && !a.getAttribute('src')) a.load();

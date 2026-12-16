@@ -82,6 +82,36 @@ _HALLUCINATION_RE = re.compile(
 )
 
 
+CENSOR_WINDOW_PAD_MS = 4000
+
+
+def _merge_censor_windows(windows: list[dict[str, object]], total_ms: int) -> list[tuple[int, int]]:
+    """Merge overlapping padded [start - 4s, end + 4s] spans around watched words into disjoint slices."""
+    spans: list[tuple[int, int]] = []
+    for w in windows:
+        raw_t = w.get("t")
+        raw_end = w.get("end")
+        t0 = int(raw_t) if isinstance(raw_t, int | float) else 0
+        t1 = int(raw_end) if isinstance(raw_end, int | float) else (t0 + 300)
+        if t1 <= t0:
+            t1 = t0 + 250
+        lo = max(0, t0 - CENSOR_WINDOW_PAD_MS)
+        hi = min(total_ms, t1 + CENSOR_WINDOW_PAD_MS)
+        if hi > lo:
+            spans.append((lo, hi))
+    if not spans:
+        return []
+    spans.sort()
+    merged: list[tuple[int, int]] = [spans[0]]
+    for lo, hi in spans[1:]:
+        prev_lo, prev_hi = merged[-1]
+        if lo <= prev_hi + 1000:
+            merged[-1] = (prev_lo, max(prev_hi, hi))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
 @dataclass(frozen=True)
 class VocalResult:
     vocal_ratio: float
@@ -277,6 +307,22 @@ class VocalEngine:
             words.append(WordStamp(w=tok, start_ms=cursor, end_ms=max(cursor + 60, w_end)))
             cursor = w_end
 
+    def _ensure_roformer(self):
+        """Load only BS-RoFormer (skipping Whisper + MMS_FA) for fast windowed censorship checks."""
+        if self._roformer is not None and self._device is not None:
+            return self._roformer, self._roformer_chunk, self._device
+        device = pick_device(self.s)
+        if device == "cuda" and self._baseline_other_mb is None:
+            st_before = gpu_status()
+            if st_before is not None:
+                self._baseline_other_mb = max(0, st_before.used_mb - own_gpu_mb())
+        log.info("loading BS-RoFormer (%s) on %s (windowed censor mode)", ROFORMER_MODEL, device)
+        roformer, chunk_size = load_roformer(self.s.models_dir, device)
+        self._roformer = roformer
+        self._roformer_chunk = chunk_size
+        self._device = device
+        return roformer, chunk_size, device
+
     async def analyze(
         self,
         path: Path,
@@ -286,14 +332,18 @@ class VocalEngine:
         language: str | None = None,
         watch_words: list[str] | None = None,
         expected_duration_ms: int | None = None,
+        censor_windows: list[dict[str, object]] | None = None,
     ) -> VocalResult:
-        """Full vocal analysis: BS-RoFormer -> faster-whisper -> trim/MMS_FA alignment -> censor-cut check."""
+        """Full vocal analysis, or fast windowed BS-RoFormer-only censor scan when `censor_windows` is provided."""
         if self.s.model == "fake":
             return await self._fake_analyze(
                 path, lyrics_lines=lyrics_lines, line_starts_ms=line_starts_ms,
                 language=language, watch_words=watch_words, expected_duration_ms=expected_duration_ms,
+                censor_windows=censor_windows,
             )
         stereo = await decode_stereo(path)
+        total_ms = round(stereo.shape[1] * 1000.0 / DEMUCS_SR)
+        merged_windows = _merge_censor_windows(censor_windows or [], total_ms) if censor_windows else []
         async with self.lock:
             now = time.monotonic()
             do_util_check = not self.is_loaded or (now - self._last_util_check >= UTIL_CHECK_INTERVAL_S)
@@ -319,6 +369,59 @@ class VocalEngine:
                     await asyncio.to_thread(self.close)
                 raise
             self._last_used = time.monotonic()
+
+            if merged_windows and censor_windows:
+                def run_windowed() -> tuple[float, np.ndarray]:
+                    roformer, chunk_size, device = self._ensure_roformer()
+                    total_16k = max(1, round(stereo.shape[1] * WHISPER_SR / DEMUCS_SR))
+                    vocal_16k = np.zeros(total_16k, dtype=np.float32)
+                    mix_chunks: list[np.ndarray] = []
+                    voc_chunks: list[np.ndarray] = []
+                    for lo_ms, hi_ms in merged_windows:
+                        s0 = max(0, int(lo_ms * DEMUCS_SR / 1000))
+                        s1 = min(stereo.shape[1], int(hi_ms * DEMUCS_SR / 1000))
+                        if s1 - s0 < DEMUCS_SR // 2:
+                            continue
+                        seg_stereo = stereo[:, s0:s1]
+                        seg_voc_44k = separate_vocals_roformer(seg_stereo, roformer, chunk_size, device)
+                        mix_chunks.append(seg_stereo.mean(axis=0))
+                        voc_chunks.append(seg_voc_44k)
+                        seg_voc_16k = _resample_linear(seg_voc_44k, DEMUCS_SR, WHISPER_SR)
+                        d0 = max(0, round(s0 * WHISPER_SR / DEMUCS_SR))
+                        d1 = min(total_16k, d0 + len(seg_voc_16k))
+                        vocal_16k[d0:d1] = seg_voc_16k[: d1 - d0]
+                    ratio = (
+                        _compute_vocal_ratio(np.concatenate(mix_chunks), np.concatenate(voc_chunks))
+                        if mix_chunks
+                        else 0.0
+                    )
+                    return ratio, vocal_16k
+
+                try:
+                    ratio, vocal_16k = await asyncio.to_thread(run_windowed)
+                finally:
+                    self._last_used = time.monotonic()
+                self._last_used = time.monotonic()
+                hits = await asyncio.to_thread(
+                    detect_censor_hits,
+                    vocal_16k,
+                    WHISPER_SR,
+                    [{"words": censor_windows}],
+                    set(watch_words or []),
+                )
+                return VocalResult(
+                    vocal_ratio=ratio,
+                    language=language,
+                    words=[],
+                    alignment=AlignmentOut(
+                        match_ratio=1.0,
+                        suggested_offset_ms=None,
+                        offset_iqr_ms=None,
+                        aligned_lines=[],
+                        censor_hits=hits,
+                        forced_aligned=False,
+                    ),
+                )
 
             def run_gpu() -> tuple[float, np.ndarray, list[WordStamp], str | None, list[tuple[int, int]] | None, TrimSpan | None]:
                 roformer, chunk_size, asr, mms_bundle, device = self._ensure_loaded()
@@ -387,12 +490,28 @@ class VocalEngine:
         language: str | None,
         watch_words: list[str] | None,
         expected_duration_ms: int | None = None,
+        censor_windows: list[dict[str, object]] | None = None,
     ) -> VocalResult:
         """Deterministic lightweight vocal analysis for unit tests (`EMBEDDER_MODEL=fake`)."""
         stereo = await decode_stereo(path, sr=WHISPER_SR, max_s=10.0)
         mono = stereo.mean(axis=0)
         rms = float(np.sqrt(np.mean(mono.astype(np.float64) ** 2)))
         ratio = round(min(1.0, rms * 2.0), 4)
+        if censor_windows:
+            hits = detect_censor_hits(mono, WHISPER_SR, [{"words": censor_windows}], set(watch_words or []))
+            return VocalResult(
+                vocal_ratio=ratio,
+                language=language or "en",
+                words=[],
+                alignment=AlignmentOut(
+                    match_ratio=1.0,
+                    suggested_offset_ms=None,
+                    offset_iqr_ms=None,
+                    aligned_lines=[],
+                    censor_hits=hits,
+                    forced_aligned=False,
+                ),
+            )
         words: list[WordStamp] = []
         t_ms = 500
         for line in lyrics_lines or ["hello world", "singing test"]:

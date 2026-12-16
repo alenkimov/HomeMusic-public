@@ -275,6 +275,7 @@ class EmbedderClient:
         language: str | None = None,
         watch_words: list[str] | None = None,
         expected_duration_ms: int | None = None,
+        censor_windows: list[dict[str, object]] | None = None,
     ) -> VocalAnalysis:
         """Run GPU vocal separation + Whisper ASR + lyrics alignment + audio censor detection (`/vocal/analyze`)."""
         payload: dict[str, object] = {
@@ -288,6 +289,8 @@ class EmbedderClient:
             payload["language"] = language
         if expected_duration_ms is not None and expected_duration_ms > 0:
             payload["expected_duration_ms"] = expected_duration_ms
+        if censor_windows:
+            payload["censor_windows"] = censor_windows
         try:
             r = await self._client.post(f"{self.base_url}/vocal/analyze", json=payload, timeout=180.0)
             r.raise_for_status()

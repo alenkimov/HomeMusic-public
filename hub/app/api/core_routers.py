@@ -8,6 +8,7 @@ from app.api import (
     artists,
     auth,
     backup,
+    cast,
     catalog,
     checks,
     diag,
@@ -31,6 +32,7 @@ from app.api import (
     lyrics,
     medialib,
     mixes,
+    now_playing,
     outbound,
     playback_devices,
     playback_modes,
@@ -63,5 +65,5 @@ CORE_ROUTERS: tuple[APIRouter, ...] = (
     system.router, admin.router, artists.router, insights.router, lyrics.router, links.router, tags.router,
     stats.router, releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router,
     subsonic.router, integrations.router, tidy.router, backup.router, outbound.router, version.router, checks.router,
-    diag.router, android.router, android.well_known_router, integrations.callback_router,
+    diag.router, android.router, android.well_known_router, integrations.callback_router, now_playing.router, cast.router,
 )

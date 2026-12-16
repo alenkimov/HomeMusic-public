@@ -254,17 +254,30 @@ export function updateMediaSession(
 
   if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
   const ms = navigator.mediaSession;
+  const st = getListenState();
   ms.metadata = new MediaMetadata({
     title: mediaTitle(track),
     artist: track.artist,
     album: track.album ?? '',
     artwork: artworkOf(track),
   });
-  if (track.duration_s && track.duration_s > 0) updateMediaPosition(track.duration_s, 0, 1);
+  const dur = st.duration > 0 ? st.duration : (track.duration_s ?? 0);
+  if (dur > 0) updateMediaPosition(dur, st.position, 1);
+  setMediaPlaybackState(st.phase === 'playing' ? 'playing' : 'paused');
   try {
     ms.setActionHandler('play', handlers.resume);
     ms.setActionHandler('pause', handlers.pause);
     ms.setActionHandler('seekto', (d) => d.seekTime !== undefined && handlers.seek(d.seekTime));
+    ms.setActionHandler('seekbackward', (d) => {
+      const step = d.seekOffset && d.seekOffset > 0 ? d.seekOffset : 10;
+      handlers.seek(Math.max(0, getListenState().position - step));
+    });
+    ms.setActionHandler('seekforward', (d) => {
+      const cur = getListenState();
+      const step = d.seekOffset && d.seekOffset > 0 ? d.seekOffset : 10;
+      const cap = cur.duration > 0 ? cur.duration : cur.position + step;
+      handlers.seek(Math.min(cap, cur.position + step));
+    });
     ms.setActionHandler('nexttrack', handlers.next);
     ms.setActionHandler('previoustrack', handlers.prev);
   } catch {

@@ -23,9 +23,9 @@
 		handle_response @accel {
 			root * /srv
 			rewrite * {rp.header.X-Accel-Redirect}
-			# what the Hub said of the file goes with it (the audio's type, where it is from, the Hub's mark)
+			# what the Hub said of the file goes with it (the audio's type, where it is from, the Hub's mark, Cast CORS)
 			copy_response_headers {
-				include Content-Type Cache-Control X-HomeMusic-Hub X-HomeMusic-Listen-Kind X-HomeMusic-Source X-HomeMusic-Variant X-HomeMusic-Audio-Ref
+				include Content-Type Cache-Control Access-Control-Allow-Origin Access-Control-Allow-Methods Access-Control-Allow-Headers Access-Control-Expose-Headers X-HomeMusic-Hub X-HomeMusic-Listen-Kind X-HomeMusic-Source X-HomeMusic-Variant X-HomeMusic-Audio-Ref
 			}
 			file_server
 		}
