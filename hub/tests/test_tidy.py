@@ -780,6 +780,54 @@ async def test_a_censored_word_a_source_puts_in_a_bare_mask_is_sure_another_word
     assert got == {a: True, b: False}
 
 
+def test_unmask_aligned_never_steals_from_other_chorus_lines():
+    from app.tidy import rules
+
+    lines = [
+        "Yo, Pi'erre, you wanna come out here?",
+        "Old money, new ho (beep)",
+        "Old money, uh, new ho (what?)",
+        "Old money, new ho (what?)",
+    ]
+    # Same chorus in another source: (beep) at line 1 must not steal (what?) from line 3.
+    assert rules.unmask_aligned(lines, list(lines), {1}) == {}
+    # Real uncensoring at the exact aligned line still matches (even across blank lines and [Chorus] headers).
+    uncensored = ["[Chorus]", "", lines[0], "Old money, new ho shit", lines[2], lines[3]]
+    assert rules.unmask_aligned(lines, uncensored, {1}) == {1: rules.Unmasked(("shit",), False)}
+
+
+async def test_bleep_marker_only_restores_profanity_and_never_steals_adlibs(env, monkeypatch):
+    from app.db import session_scope
+    from app.lyrics import service as lyrics_
+    from app.lyrics.providers import Found
+    from app.models.lyrics import Lyrics
+
+    c = env["client"]
+    adlib_tid = await _add(artist="Playboi Carti", title="Old Money")
+    real_tid = await _add(artist="Artist", title="Real Bleep")
+    async with session_scope() as s:
+        s.add(Lyrics(
+            track_id=adlib_tid, kind="plain", source="musixmatch", search_text="x",
+            plain="Old money, new ho (beep)\nOld money, uh, new ho (what?)\nOld money, new ho (what?)",
+        ))
+        s.add(Lyrics(
+            track_id=real_tid, kind="plain", source="musixmatch", search_text="x",
+            plain="Just do that (beep)\nnow",
+        ))
+
+    async def candidates(s, track):
+        if track.id == adlib_tid:
+            return [Found(source="lrclib", plain="Old money, new ho (what?)\nOld money, uh, new ho (what?)\nOld money, new ho (what?)")]
+        return [Found(source="lrclib", plain="Just do that shit\nnow")]
+
+    monkeypatch.setattr(lyrics_, "candidates", candidates)
+    await _scan()
+    proposals = await _open(c, "lyrics")
+    assert [p["subject_id"] for p in proposals] == [real_tid]
+    assert proposals[0]["sure"] is True
+    assert proposals[0]["show"]["pairs"][0]["to"] == "Just do that (shit)"
+
+
 async def test_an_ai_word_that_does_not_fit_the_mask_is_not_offered(env, monkeypatch):
     import json
 

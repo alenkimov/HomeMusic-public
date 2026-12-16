@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from app.library.credits import split_artists
 from app.matching.normalize import _clean, _prep, has_cyrillic, normalize_title, split_version, to_latin, version_kind
@@ -352,6 +353,51 @@ def unmask(line: str, others: list[str]) -> Unmasked | None:
             if words:
                 return Unmasked(tuple(words), strict)
     return None
+
+
+_SECTION_HEADER = re.compile(r"^\[[^\]]+\]$")
+
+
+def _line_align_key(line: str) -> str:
+    return " ".join(_key(_core(t)[1]) or _core(t)[1].casefold() for t in _tokens(line))
+
+
+def _content_lines(lines: list[str]) -> list[tuple[int, str, str]]:
+    out: list[tuple[int, str, str]] = []
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or (_SECTION_HEADER.match(stripped) and not is_marker(stripped)):
+            continue
+        out.append((idx, line, _line_align_key(line)))
+    return out
+
+
+def unmask_aligned(lines: list[str], theirs: list[str], indices: set[int]) -> dict[int, Unmasked]:
+    """Match masked lines in `lines` against `theirs` by sequence position, never stealing words from unrelated
+    chorus lines or overriding positions where `theirs` already agrees with `lines[i]`."""
+    if not indices:
+        return {}
+    mine = _content_lines(lines)
+    other = _content_lines(theirs)
+    if not mine or not other:
+        return {}
+    matched: dict[int, Unmasked] = {}
+    sm = SequenceMatcher(None, [k for _, _, k in mine], [k for _, _, k in other], autojunk=False)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag != "replace":
+            continue
+        if i2 - i1 == j2 - j1:
+            for off in range(i2 - i1):
+                orig_i, line, _ = mine[i1 + off]
+                if orig_i in indices and (got := unmask(line, [other[j1 + off][1]])):
+                    matched[orig_i] = got
+        else:
+            block = [other[q][1] for q in range(j1, j2)]
+            for p in range(i1, i2):
+                orig_i, line, _ = mine[p]
+                if orig_i in indices and (got := unmask(line, block)):
+                    matched[orig_i] = got
+    return matched
 
 
 def put_words(line: str, words: list[str] | tuple[str, ...]) -> str:
