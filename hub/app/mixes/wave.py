@@ -272,7 +272,7 @@ async def clear_old(s: AsyncSession, now: datetime | None = None) -> int:
         row.state_json = {"cleared": True, **{k: old[k] for k in CLEARED_KEYS if k in old}}
         row.cleared_at = now
         if (rt := _rt.pop(row.id, None)) is not None:
-            for t in rt.tasks:
+            for t in (*rt.tasks, *rt.bg_tasks):
                 t.cancel()
     return len(rows)
 
@@ -632,7 +632,7 @@ async def settle(sid: str) -> None:
 async def reset() -> None:
     """Forget the sessions in memory and stop their tasks (shutdown, tests): they load from the database again."""
     for rt in _rt.values():
-        for t in rt.tasks:
+        for t in (*rt.tasks, *rt.bg_tasks):
             t.cancel()
     _rt.clear()
 

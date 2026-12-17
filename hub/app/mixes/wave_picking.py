@@ -362,6 +362,22 @@ async def reserve(s: AsyncSession, user: User, limit: int, exclude: set[str],
     return pick(st, profile, row.mode, {}, n=limit, queued=set(st.out))
 
 
+async def _enqueue_previews(todo: list[candidates.Cand]) -> None:
+    """Fetch Deezer preview URLs and hand them to the embedder in the background without stalling Wave responses."""
+    try:
+        urls = await asyncio.gather(*(build._preview(c.track) for c in todo), return_exceptions=True)
+        items = [{"key": c.key, "url": url} for c, url in zip(todo, urls, strict=True) if isinstance(url, str) and url]
+        if items:
+            async with embedder.EmbedderClient() as client:
+                await client.embed(items)
+    except embedder.EmbedderDown as e:
+        log.debug("wave_picking: embedder unavailable for candidate embed: %r", e)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.debug("wave_picking: background preview embed failed: %r", e)
+
+
 async def _vectors(rt: Runtime, queued: set[str] | None = None) -> dict[str, list[float]]:
     """Vectors of the best candidates and of the session's likes and skips (asked once, missing ones again a minute
     later)."""
@@ -388,16 +404,18 @@ async def _vectors(rt: Runtime, queued: set[str] | None = None) -> dict[str, lis
         for c in candidates:
             c.score = build.score(c, weights(), p)
         if p.geometry:
-            todo = sorted((c for c in candidates if c.sim is None and c.track.source == "dz"),
-                          key=lambda c: -c.score)[:EMBED_NEW]
-            urls = await asyncio.gather(*(build._preview(c.track) for c in todo))
-            items = [{"key": c.key, "url": url} for c, url in zip(todo, urls, strict=True) if url]
-            if items:
-                try:
-                    async with embedder.EmbedderClient() as client:
-                        await client.embed(items)
-                except embedder.EmbedderDown as e:
-                    log.debug("wave_picking: embedder unavailable for candidate embed: %r", e)
+            now = time.monotonic()
+            todo = sorted(
+                (c for c in candidates if c.sim is None and c.track.source == "dz"
+                 and rt.asked.get(c.key, 0) < now - ASK_AGAIN_S),
+                key=lambda c: -c.score,
+            )[:EMBED_NEW]
+            if todo:
+                for c in todo:
+                    rt.asked[c.key] = now
+                t = asyncio.create_task(_enqueue_previews(todo))
+                rt.bg_tasks.add(t)
+                t.add_done_callback(rt.bg_tasks.discard)
         return rt.vectors
     if not embedder.configured() or not (st.pos or st.neg):
         return rt.vectors

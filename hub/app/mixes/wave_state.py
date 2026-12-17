@@ -256,6 +256,7 @@ class Runtime:
     asked: dict[str, float] = field(default_factory=dict)  # key -> when it was asked (monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     tasks: set[asyncio.Task] = field(default_factory=set)
+    bg_tasks: set[asyncio.Task] = field(default_factory=set)  # non-blocking fire-and-forget work (preview embeds)
     refilling: bool = False
     # a session of another kind (the smart shuffle, app.mixes.smart) keeps its state in its own row, and a track
     # played to its end is not downloaded for it

@@ -935,3 +935,36 @@ async def test_live_mode_switch_on_next(env, monkeypatch) -> None:
     # Settings endpoint also accepts `popular`.
     put = await c.put("/api/mixes/settings", json={"mode": "popular"})
     assert put.status_code == 200 and put.json()["mode"] == "popular"
+
+
+async def test_v2_vectors_enqueues_deezer_previews_in_background(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from app.mixes.taste_math import V2Profile
+
+    gate = asyncio.Event()
+
+    async def slow_preview(_track):
+        await gate.wait()
+        return "https://preview.test/1.mp3"
+
+    async def fake_geometry(p, cands, extra):
+        return {}
+
+    monkeypatch.setattr("app.mixes.build._preview", slow_preview)
+    monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", fake_geometry)
+    p = V2Profile(user_id=1, now=NOW)
+    p.geometry = SimpleNamespace(model="m", space_id="s", dim=4)  # type: ignore[assignment]
+    st = state(cand(1, "Арт 1"))
+    st.taste_model = "v2"
+    rt = wave_state.Runtime(user_id=1, mode="normal", state=st, profile=p)
+
+    t0 = time.monotonic()
+    await wave_picking._vectors(rt)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5  # never blocks waiting for slow Deezer preview fetches
+    assert not rt.tasks and len(rt.bg_tasks) == 1  # tracked separately so `pending` stays False
+    for t in list(rt.bg_tasks):
+        t.cancel()
