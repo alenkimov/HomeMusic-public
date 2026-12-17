@@ -63,27 +63,28 @@ export function groupWords(words: readonly LyricsWord[], lineText: string, lineE
   return groups;
 }
 
-function SyllableSpan({ w, text, end, ms, subtle }: { w: LyricsWord; text: string; end: number; ms: number; subtle?: boolean }) {
+function SyllableSpan({ w, text, end, ms, subtle, glow = true }: { w: LyricsWord; text: string; end: number; ms: number; subtle?: boolean; glow?: boolean }) {
   const dur = Math.max(MIN_WORD_MS, end - w.t);
   const raw = (ms - w.t) / dur;
   const p = raw <= 0 ? 0 : raw >= 1 ? 1 : raw;
-  const held = !subtle && dur >= EMPHASIS_MS;
+  const withGlow = !subtle && glow;
+  const held = withGlow && dur >= EMPHASIS_MS;
   const peakAlpha = held ? 0.44 : 0.28;
   const glowRadius = held ? 12 : 8;
 
   if (p <= 0) {
-    return <span className={subtle ? 'text-fg/30' : 'text-fg/35'}>{text}</span>;
+    return <span className={subtle ? 'text-fg/30' : glow ? 'text-fg/35' : 'text-white/45'}>{text}</span>;
   }
   if (p >= 1) {
     const after = Math.max(0, ms - end);
-    const tail = !subtle && after < GLOW_TAIL_MS ? Math.pow(1 - after / GLOW_TAIL_MS, 2) : 0;
+    const tail = withGlow && after < GLOW_TAIL_MS ? Math.pow(1 - after / GLOW_TAIL_MS, 2) : 0;
     const tailGlow = tail > 0.01 ? `drop-shadow(0 0 ${glowRadius}px rgba(255,255,255,${(peakAlpha * tail).toFixed(3)}))` : undefined;
     const restAlpha = REST_GLOW_ALPHA * (1 - tail);
-    const restShadow = !subtle && restAlpha > 0.005 ? `0 0 10px rgba(255, 255, 255, ${restAlpha.toFixed(3)})` : undefined;
+    const restShadow = withGlow && restAlpha > 0.005 ? `0 0 10px rgba(255, 255, 255, ${restAlpha.toFixed(3)})` : undefined;
     return (
       <span
-        className={cx('inline-block', subtle ? 'text-fg/75' : 'text-fg')}
-        style={!subtle ? { textShadow: restShadow, filter: tailGlow } : undefined}
+        className={cx('inline-block', subtle ? 'text-fg/75' : glow ? 'text-fg' : 'text-white')}
+        style={withGlow ? { textShadow: restShadow, filter: tailGlow } : undefined}
       >
         {text}
       </span>
@@ -93,20 +94,24 @@ function SyllableSpan({ w, text, end, ms, subtle }: { w: LyricsWord; text: strin
   const lead = p * (100 + SWEEP_FEATHER);
   const pct = Math.max(0, Math.min(100, lead - SWEEP_FEATHER)).toFixed(1);
   const edge = Math.max(0, Math.min(100, lead)).toFixed(1);
-  const lift = held ? -2 * Math.sin(p * Math.PI) : -1.2 * Math.sin(p * Math.PI);
+  const lift = withGlow ? (held ? -2 * Math.sin(p * Math.PI) : -1.2 * Math.sin(p * Math.PI)) : 0;
   const scale = held ? 1 + 0.03 * Math.sin(p * Math.PI) : 1;
   const rampIn = Math.min(1, p / 0.25);
-  const glow = subtle ? undefined : `drop-shadow(0 0 ${glowRadius}px rgba(255,255,255,${(peakAlpha * rampIn).toFixed(3)}))`;
-  const dimStop = subtle ? 'color-mix(in srgb, var(--color-fg) 30%, transparent)' : 'color-mix(in srgb, var(--color-fg) 35%, transparent)';
-  const litStop = subtle ? 'color-mix(in srgb, var(--color-fg) 80%, transparent)' : 'var(--color-fg)';
+  const wordGlow = withGlow ? `drop-shadow(0 0 ${glowRadius}px rgba(255,255,255,${(peakAlpha * rampIn).toFixed(3)}))` : undefined;
+  const dimStop = subtle
+    ? 'color-mix(in srgb, var(--color-fg) 30%, transparent)'
+    : glow
+      ? 'color-mix(in srgb, var(--color-fg) 35%, transparent)'
+      : 'rgba(255, 255, 255, 0.45)';
+  const litStop = subtle ? 'color-mix(in srgb, var(--color-fg) 80%, transparent)' : glow ? 'var(--color-fg)' : '#ffffff';
 
   return (
     <span
-      className="inline-block bg-clip-text text-transparent will-change-transform"
+      className={cx('inline-block bg-clip-text text-transparent', withGlow && 'will-change-transform')}
       style={{
         backgroundImage: `linear-gradient(90deg, ${litStop} ${pct}%, ${dimStop} ${edge}%)`,
-        transform: `translateY(${lift.toFixed(2)}px) scale(${scale.toFixed(3)})`,
-        filter: glow,
+        transform: withGlow ? `translateY(${lift.toFixed(2)}px) scale(${scale.toFixed(3)})` : undefined,
+        filter: wordGlow,
       }}
     >
       {text}
@@ -115,7 +120,7 @@ function SyllableSpan({ w, text, end, ms, subtle }: { w: LyricsWord; text: strin
 }
 
 /** Word/syllable karaoke line with smooth gradient sweep, gentle lift/glow on held notes, and syllable joining. */
-export function KaraokeWords({ line, ms }: { line: LyricsLine; ms: number }) {
+export function KaraokeWords({ line, ms, glow = true }: { line: LyricsLine; ms: number; glow?: boolean }) {
   const groups = useMemo(() => groupWords(line.words ?? [], line.text, line.end), [line]);
   return (
     <>
@@ -124,7 +129,7 @@ export function KaraokeWords({ line, ms }: { line: LyricsLine; ms: number }) {
           {g.spaceBefore ? ' ' : ''}
           <span className={g.items.length > 1 ? 'inline-block whitespace-nowrap' : undefined}>
             {g.items.map(({ w, text, end }, si) => (
-              <SyllableSpan key={si} w={w} text={text} end={end} ms={ms} />
+              <SyllableSpan key={si} w={w} text={text} end={end} ms={ms} glow={glow} />
             ))}
           </span>
           {g.spaceAfter ? ' ' : ''}

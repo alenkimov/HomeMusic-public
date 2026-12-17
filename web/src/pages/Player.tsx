@@ -820,7 +820,7 @@ function MobileCoverLyric({
       )}
       <div
         className={cx(
-          'line-clamp-2 text-[15px] font-semibold leading-snug [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]',
+          'line-clamp-2 text-[15px] font-semibold leading-snug',
           aiming ? 'text-accent' : 'text-white',
         )}
       >
@@ -840,7 +840,7 @@ function MobileCoverLyric({
           replace && trans ? (
             trans
           ) : line.words?.length ? (
-            <KaraokeWords line={line} ms={atMs} />
+            <KaraokeWords line={line} ms={atMs} glow={false} />
           ) : (
             line.text || '♪'
           )
@@ -851,7 +851,7 @@ function MobileCoverLyric({
       {showTrans && !pause && line && (
         <div
           className={cx(
-            'mt-0.5 line-clamp-2 text-[12.5px] font-medium leading-snug [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]',
+            'mt-0.5 line-clamp-2 text-[12.5px] font-medium leading-snug',
             aiming ? 'text-accent/70' : 'text-white/75',
           )}
         >
