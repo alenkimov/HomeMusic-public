@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
@@ -405,12 +405,7 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
     # MusicBrainz fallback: if streaming catalogs found no albums (e.g. deleted/censored releases), query MB.
     if svc.musicbrainz is not None:
         streaming_albums = [a for name in ("spotify", "applemusic", "yandex") if name in found for a in found[name].albums]
-        q_norm = normalize_title(q).text
-        has_strong_album = any(
-            q_norm and (title_sim(q_norm, normalize_title(a.title).text) >= 0.85)
-            for a in streaming_albums
-        )
-        if not streaming_albums or not has_strong_album:
+        if _needs_musicbrainz_fallback(q, streaming_albums):
             if emit:
                 emit("source", {"service": "musicbrainz", "state": "searching"})
             mb_res = await ask("musicbrainz", lambda: svc.musicbrainz.search(q, kinds=("album", "artist"), limit=ROW_LIMIT))  # type: ignore[union-attr]
@@ -418,6 +413,16 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
                 found["musicbrainz"] = mb_res
 
     return await snapshot(complete=True)
+
+
+def _needs_musicbrainz_fallback(q: str, streaming_albums: Sequence[CatalogAlbum]) -> bool:
+    """Query MusicBrainz when streaming catalogs returned no album strongly matching the query."""
+    if not streaming_albums:
+        return True
+    q_norm = normalize_title(q)
+    if not q_norm.text:
+        return True
+    return not any(title_sim(q_norm, normalize_title(a.title)) >= 0.85 for a in streaming_albums)
 
 
 async def spotify_playlist(s: AsyncSession, id_: str, user_id: int) -> CatalogPlaylistOut:

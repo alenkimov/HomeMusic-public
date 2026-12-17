@@ -33,3 +33,13 @@ def test_damerau_distance_and_fuzzy_word_edits():
     assert fuzzy_word_edits(fold_text("Аелна"), target) == 1
     assert fuzzy_word_edits(fold_text("Бесида"), target) == 1
     assert fuzzy_word_edits(fold_text("СовсемДругое"), target) is None
+
+
+def test_musicbrainz_fallback_uses_normalized_titles():
+    from app.catalog.models import CatalogAlbum
+    from app.search import _needs_musicbrainz_fallback
+
+    alb = CatalogAlbum(ref="ym:1", source="ym", id="1", title="Гламур & Дерьмо", artist="Tony Reznik")
+    assert _needs_musicbrainz_fallback("Гламур & Дерьмо", []) is True
+    assert _needs_musicbrainz_fallback("Гламур & Дерьмо", [alb]) is False
+    assert _needs_musicbrainz_fallback("Другой альбом", [alb]) is True

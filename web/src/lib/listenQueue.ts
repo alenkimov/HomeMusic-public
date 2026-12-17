@@ -14,7 +14,15 @@ import {
   type SmartHooks,
 } from './listenState';
 import type { ListenTrack } from './listenTrack';
-import { artistRefFromListId, getListShuffle, listPolicy, nextShuffleMode, saveListShuffle } from './playbackModes';
+import {
+  artistRefFromListId,
+  getListShuffle,
+  isFilteredListId,
+  listPolicy,
+  nextShuffleMode,
+  saveListShuffle,
+  setTransientShuffle,
+} from './playbackModes';
 
 /** Apply a shuffle mode (`off` / `on` / `smart`) to the currently playing queue. */
 function applyActiveShuffle(mode: ShuffleMode) {
@@ -76,6 +84,7 @@ export function cycleShuffle() {
   const current: ShuffleMode = s.smart ? 'smart' : s.shuffle ? 'on' : 'off';
   const next = nextShuffleMode(current, policy.allowSmart && !!rt.smartHooks?.canStart());
   if (s.listId && policy.persistShuffle) saveListShuffle(s.listId, next);
+  else if (s.listId && isFilteredListId(s.listId)) setTransientShuffle(s.listId, next);
   applyActiveShuffle(next);
 }
 
@@ -91,6 +100,7 @@ export function cycleListShuffle(listId: string | null | undefined, context?: st
     : getListShuffle(listId, context);
   const next = nextShuffleMode(current, policy.allowSmart);
   if (listId && policy.persistShuffle) saveListShuffle(listId, next);
+  else if (listId && isFilteredListId(listId)) setTransientShuffle(listId, next);
   if (playingThis) applyActiveShuffle(next);
 }
 

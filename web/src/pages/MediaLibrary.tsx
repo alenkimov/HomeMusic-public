@@ -32,22 +32,24 @@ import { SaveSelection, TagFilterChips } from '../components/Tags';
 import { ArtistLooksWindow } from '../components/ArtistLooks';
 import { ArtistProjects, ArtistWindow, artistHint, useArtistCard } from '../components/ArtistNames';
 import { Button, Empty, ErrorState, HeroSkeleton, IconButton, PageHeader, SkeletonRows, iconButtonClass, SectionTitle } from '../components/ui';
-import { fmtLength, tracksWord, parseTime } from '../lib/format';
-import { playCount, usePlayCounts } from '../lib/stats';
+import { fmtLength, tracksWord } from '../lib/format';
+import { usePlayCounts } from '../lib/stats';
 import { openAlbumArtwork } from '../lib/coverPicker';
 import { useHubEvent } from '../lib/events';
 import { needsTrackFile, withRecordingAvailability } from '../lib/findFile';
 import { useListSort } from '../lib/listSort';
+import { orderedDisplayedTracks, splitDisplayedRows } from '../lib/listOrder';
 import { useRememberScrollX, useCoalesced } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
 import { filterActive, filterOfQuery, filterWords, passes, selectionsChanged, tagKey, useTags, type TagFilter } from '../lib/tags';
+import { useSavedListSearch } from '../lib/listSearchStore';
 import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { openPlaylistMenu, playlistMenuProps } from '../lib/playlistMenu';
 import { useSmartPage } from '../lib/smartShuffle';
-import { likedListId, ndAlbumListId, ndArtistListId, playlistListId, selectionListId } from '../lib/playbackModes';
+import { filteredListId, likedListId, ndAlbumListId, ndArtistListId, playlistListId, selectionListId } from '../lib/playbackModes';
 import { titleWithVersion } from '../lib/versionLabels';
 import { linkAlbumAlias, toggleLike, useLiked } from '../lib/stars';
 import { seedKey, startWave, useWave } from '../lib/wave';
@@ -66,31 +68,6 @@ function ListActions({ children }: { children?: ReactNode }) {
   return <div className="flex flex-wrap items-center gap-2 px-4 pb-3 lg:px-6">{children}</div>;
 }
 
-/** `found`: the rows a search of the list left (`useListSearch`) — they keep their places in the whole list: the
- * number shown, and what `extra` gets (a playlist removes a track by its place). */
-/** The rows of a list by «Дата добавления» (`sort`: null — the list's own order); each keeps its place in the list.
- * Tracks of one moment (an import) keep the list's order, undated ones go last. */
-function byAdded<T extends { t: TrackOut; i: number }>(list: T[], sort: ListSort, counts?: Record<string, number>): T[] {
-  if (!sort) return list;
-  const playsOf = (id?: string | null) => (id ? (counts ? (counts[id] ?? 0) : playCount(id)) : 0);
-  if (sort === 'most' || sort === 'least') return list.toSorted((a, b) => (playsOf(b.t.nd_song_id) - playsOf(a.t.nd_song_id)) * (sort === 'most' ? 1 : -1) || a.i - b.i);
-  if (sort !== 'new' && sort !== 'old') {
-    const field = sort.replace(/^-/, '').replace(/^album$/, 'album_title') as 'duration' | 'title' | 'artist' | 'album_title';
-    const direction = sort.startsWith('-') ? -1 : 1;
-    const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
-    return list.toSorted(({ t: a }, { t: b }) => direction * (field === 'duration'
-      ? (a.duration_s ?? 0) - (b.duration_s ?? 0)
-      : collator.compare(a[field] ?? '', b[field] ?? '')));
-  }
-  const at = (t: TrackOut) => (t.added_at ? parseTime(t.added_at).getTime() : NaN);
-  return list.toSorted((a, b) => {
-    const x = at(a.t);
-    const y = at(b.t);
-    if (Number.isNaN(x) || Number.isNaN(y)) return Number.isNaN(x) === Number.isNaN(y) ? a.i - b.i : Number.isNaN(x) ? 1 : -1;
-    return (sort === 'new' ? y - x : x - y) || a.i - b.i;
-  });
-}
-
 /** The rows of a list that the search and the tag filter leave (null: neither is on — the whole list). */
 export function useShown(tracks: readonly TrackOut[], found: Found[] | null, filter: TagFilter): Found[] | null {
   const tags = useTags();
@@ -104,37 +81,17 @@ export function useShown(tracks: readonly TrackOut[], found: Found[] | null, fil
   }, [tracks, found, filter, tags.map, tags.byId]);
 }
 
-/** The tracks as the page shows them: what ▶ of the page plays. */
-export const inOrder = <T extends TrackOut>(tracks: readonly T[], sort: ListSort): readonly T[] => (sort ? byAdded(tracks.map((t, i) => ({ t, i })), sort).map((r) => r.t) : tracks);
-
 const songRowKey = (row: { t: TrackOut; i: number }) => `${row.t.ref}:${row.i}`;
 
-export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSort, period }: { period?: { label: string; of: Record<string, number> }; tracks: readonly T[]; extra?: (t: T, i: number) => Parameters<typeof TrackRow>[0]['menuExtra']; found?: Found[] | null; sort: ListSort; onSort: (next: ListSort) => void }) {
+export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSort, period, listId }: { period?: { label: string; of: Record<string, number> }; tracks: readonly T[]; extra?: (t: T, i: number) => Parameters<typeof TrackRow>[0]['menuExtra']; found?: Found[] | null; sort: ListSort; onSort: (next: ListSort) => void; listId?: string | null }) {
   const setSort = onSort;
   const dated = useMemo(() => tracks.some((t) => t.added_at), [tracks]);
   const counts = usePlayCounts();
   const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
-  const ranked = useMemo(() => Boolean(found?.some((f) => f.ranked)), [found]);
-  const { primary, lyrics } = useMemo(() => {
-    if (!found) {
-      return {
-        primary: byAdded(tracks.map((t, i) => ({ t, i, line: undefined as string | undefined })), sort, sortCounts),
-        lyrics: [] as Array<{ t: T; i: number; line: string }>,
-      };
-    }
-    const meta: Array<{ t: T; i: number; line: undefined }> = [];
-    const text: Array<{ t: T; i: number; line: string }> = [];
-    for (const f of found) {
-      const t = tracks[f.index];
-      if (!t) continue;
-      if (f.line !== undefined) text.push({ t, i: f.index, line: f.line });
-      else meta.push({ t, i: f.index, line: undefined });
-    }
-    return {
-      primary: ranked ? meta : byAdded(meta, sort, sortCounts),
-      lyrics: text,
-    };
-  }, [tracks, found, ranked, sort, sortCounts]);
+  const { ranked, primary, lyrics } = useMemo(
+    () => splitDisplayedRows(tracks, found, sort, sortCounts),
+    [tracks, found, sort, sortCounts],
+  );
   const allRows = useMemo(() => (lyrics.length ? [...primary, ...lyrics] : primary), [primary, lyrics]);
   const displayed = useMemo(() => allRows.map(({ t }) => t), [allRows]);
   const queue = useMemo(() => plays(found || sort ? displayed : tracks), [displayed, tracks, found, sort]);
@@ -148,7 +105,7 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
             items={primary}
             rowKey={songRowKey}
             render={({ t, i }, at) => (
-              <TrackRow track={t} queue={queue} rows={displayed} showAlbum showTags showPlays playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined} showAdded={dated} menuExtra={extra?.(t, i)} index={sort || ranked ? at + 1 : i + 1} />
+              <TrackRow track={t} queue={queue} listId={listId} rows={displayed} showAlbum showTags showPlays playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined} showAdded={dated} menuExtra={extra?.(t, i)} index={sort || ranked ? at + 1 : i + 1} />
             )}
           />
         </TrackTable>
@@ -167,7 +124,7 @@ export function SongList<T extends TrackOut>({ tracks, extra, found, sort, onSor
               rowKey={songRowKey}
               render={({ t, i, line }, at) => (
                 <>
-                  <TrackRow track={t} queue={queue} rows={displayed} showAlbum showTags showPlays playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined} showAdded={dated} menuExtra={extra?.(t, i)} index={primary.length + at + 1} />
+                  <TrackRow track={t} queue={queue} listId={listId} rows={displayed} showAlbum showTags showPlays playsOf={period ? (period.of[t.nd_song_id ?? ''] ?? 0) : undefined} showAdded={dated} menuExtra={extra?.(t, i)} index={primary.length + at + 1} />
                   <div className="-mt-1 flex items-center gap-1.5 truncate pb-2 pl-16 pr-4 text-xs text-muted">
                     <Icon name="lyrics" size={13} className="shrink-0 text-accent" />
                     <span className="truncate">{line ? `«${line}»` : 'найдено в тексте'}</span>
@@ -230,10 +187,16 @@ export function LikedPage({ artistId }: { artistId?: number }) {
   const [tagsOpen, setTagsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const shown = useShown(songs, search.found, filter);
+  const counts = usePlayCounts();
+  const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => songs.map(tagKey), [songs]);
-  const playing = plays(inOrder(shown ? shown.map((f) => songs[f.index]) : songs, sort));
+  const playing = useMemo(
+    () => plays(orderedDisplayedTracks(songs, shown, sort, sortCounts)),
+    [songs, shown, sort, sortCounts],
+  );
 
   const listId = likedListId(artistId);
+  const effectiveListId = shown ? filteredListId(listId) : listId;
   const tagsCfg = songs.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : songs.length } : undefined;
   const showInlineTags = desktop && tagsOpen && !!tagsCfg;
 
@@ -246,7 +209,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
         back={back}
         tracks={playing}
         context="liked"
-        listId={listId}
+        listId={effectiveListId}
         offline={!scoped && res.data ? { key: 'liked', to: '/liked', tracks: plays(songs) } : undefined}
         search={songs.length ? search : undefined}
         tags={tagsCfg}
@@ -259,7 +222,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
           facts={[tracksWord(songs.length), length ? fmtLength(length) : null]}
           tracks={playing}
           context="liked"
-          listId={listId}
+          listId={effectiveListId}
           tagsPanel={showInlineTags ? <InlineTagsPanel tags={tagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
         />
       )}
@@ -272,7 +235,7 @@ export function LikedPage({ artistId }: { artistId?: number }) {
       ) : (
         <>
           {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={shown ? shown.length : songs.length} />}
-          <SongList tracks={songs} found={shown} sort={sort} onSort={setSort} />
+          <SongList tracks={songs} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} />
         </>
       )}
     </div>
@@ -331,6 +294,8 @@ export function SelectionPage({ id }: { id: string }) {
   const tracks = useMemo(() => src.data?.tracks ?? [], [src.data]);
   const search = useListSearch(tracks);
   const shown = useShown(tracks, search.found, filter);
+  const counts = usePlayCounts();
+  const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => tracks.map(tagKey), [tracks]);
   const changed = !unsaved && !!saved && JSON.stringify(Object.entries(saved).sort(([a], [b]) => a.localeCompare(b))) !== JSON.stringify(Object.entries(filter).sort(([a], [b]) => a.localeCompare(b)));
   const name = unsaved ? 'Вся библиотека' : (sel.data?.name ?? 'Подборка');
@@ -356,8 +321,11 @@ export function SelectionPage({ id }: { id: string }) {
   if (sel.loading || src.loading) return (<><PageHeader hero title="Подборка" back="/tags" /><HeroSkeleton /></>);
   if (!unsaved && !sel.data) return (<><PageHeader hero title="Подборка" back="/tags" /><ErrorState text={sel.error ?? 'Подборка не найдена'} onRetry={() => sel.reload()} /></>);
   if (!src.data) return (<><PageHeader hero title={name} back="/tags" /><ErrorState text={src.error ?? 'Не удалось получить треки'} onRetry={() => src.reload()} /></>);
+  const displayedFound = shown ?? (filterActive(filter) ? [] : null);
+  const playing = orderedDisplayedTracks(tracks, displayedFound, sort, sortCounts);
   const list = shown ? shown.map((f) => tracks[f.index]) : tracks;
   const listId = selectionListId(id);
+  const effectiveListId = search.found ? (filteredListId(listId) ?? filteredListId('selection')) : listId;
   const selTagsCfg = { songIds, filter, onChange: setFilter, onSave: unsaved ? () => setSaving(true) : undefined, count: list.length };
   const showInlineTags = desktop && tagsOpen;
   return (
@@ -367,9 +335,9 @@ export function SelectionPage({ id }: { id: string }) {
         title={name}
         kind={unsaved ? 'Фильтр по тегам' : 'Подборка'}
         back="/tags"
-        tracks={inOrder(list, sort)}
+        tracks={playing}
         context="selection"
-        listId={listId}
+        listId={effectiveListId}
         pin={!unsaved ? <PinButton target={{ kind: 'playlist', path: `/selection/${enc(id)}`, title: name }} /> : undefined}
         offline={!unsaved && list.length ? { key: `selection:${id}`, to: `/selection/${enc(id)}`, tracks: plays(list) } : undefined}
         search={search}
@@ -380,9 +348,9 @@ export function SelectionPage({ id }: { id: string }) {
       {!search.alone && <PlaylistHero
         playlist={{ title: name, kind: unsaved ? 'Фильтр по тегам' : 'Подборка по тегам', owners: [me.username], mark: { icon: 'filter' } }}
         facts={[unsaved ? null : src.data.title, filterActive(filter) ? filterWords(filter, tags.byId) : 'теги не выбраны', `${tracksWord(list.length)}${list.length ? ` · ${fmtLength(list.reduce((n, t) => n + (t.duration_s ?? 0), 0))}` : ''}`]}
-        tracks={inOrder(list, sort)}
+        tracks={playing}
         context="selection"
-        listId={listId}
+        listId={effectiveListId}
         tagsPanel={showInlineTags ? <InlineTagsPanel tags={selTagsCfg} onClose={() => setTagsOpen(false)} /> : undefined}
       />}
       <ListActions>
@@ -394,7 +362,7 @@ export function SelectionPage({ id }: { id: string }) {
         {!unsaved && <IconButton icon="trash" size={24} label="Удалить подборку" onClick={() => void drop()} className="text-muted hover:text-danger" />}
       </ListActions>
       {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={list.length} />}
-      <SongList tracks={tracks} found={shown ?? (filterActive(filter) ? [] : null)} sort={sort} onSort={setSort} />
+      <SongList tracks={tracks} found={displayedFound} sort={sort} onSort={setSort} listId={effectiveListId} />
     </div>
   );
 }
@@ -440,6 +408,8 @@ export function PlaylistPage({ id }: { id: string }) {
   const [tagsOpen, setTagsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const shown = useShown(all, search.found, filter);
+  const counts = usePlayCounts();
+  const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => all.map(tagKey), [all]);
   const closeCover = useCallback(() => setViewing(false), []);
   // The shared library listener handles playlist changes even while this page is unmounted.
@@ -462,8 +432,9 @@ export function PlaylistPage({ id }: { id: string }) {
   if (res.loading && !p) return (<><PageHeader hero title="Плейлист" back={parent} /><HeroSkeleton /></>);
   if (!p) return (<><PageHeader hero title="Плейлист" back={parent} /><ErrorState text={res.error ?? 'Плейлист не найден'} onRetry={() => res.reload()} /></>);
   const cover = p.cover_url ? `${p.cover_url}&size=600` : p.tracks[0]?.cover_url;
-  const playing = plays(inOrder(shown ? shown.map((f) => all[f.index]) : all, sort));
+  const playing = plays(orderedDisplayedTracks(all, shown, sort, sortCounts));
   const listId = playlistListId(id);
+  const effectiveListId = shown ? filteredListId(listId) : listId;
   const plTagsCfg = !editing && all.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : all.length } : undefined;
   const showInlineTags = desktop && tagsOpen && !!plTagsCfg;
   return (
@@ -474,7 +445,7 @@ export function PlaylistPage({ id }: { id: string }) {
         back={parent}
         tracks={playing}
         context="playlist"
-        listId={listId}
+        listId={effectiveListId}
         menu={p.editable !== false ? <IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={(e) => openPlaylistMenu({ id, name: p.name, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} /> : undefined}
         pin={<PinButton target={{ kind: 'playlist', path: `/playlist/${enc(id)}`, title: p.name, cover: p.cover_url }} />}
         offline={{ key: `playlist:${id}`, to: `/playlist/${id}`, tracks: plays(all) }}
@@ -489,7 +460,8 @@ export function PlaylistPage({ id }: { id: string }) {
         onCover={() => setViewing(true)}
         facts={[tracksWord(all.length), p.duration_s ? fmtLength(p.duration_s) : null]}
         tracks={playing}
-        listId={listId}
+        context="playlist"
+        listId={effectiveListId}
         tagsPanel={showInlineTags ? <InlineTagsPanel tags={plTagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
       /></div>}
       {!editing && all.length > 1 && !search.alone && (
@@ -515,7 +487,7 @@ export function PlaylistPage({ id }: { id: string }) {
         <>
           {saving && <SaveSelection scope={`playlist:${id}`} filter={filter} onClose={() => setSaving(false)} onSaved={(r) => navigate(`/selection/${r.id}`)} />}
           {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={shown ? shown.length : all.length} />}
-          <SongList tracks={all} found={shown} sort={sort} onSort={setSort} extra={(t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => remove(t) }]} />
+          <SongList tracks={all} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} extra={(t) => [{ icon: 'x', label: 'Убрать из плейлиста', shortcut: 'Del', onClick: () => remove(t) }]} />
           {p.editable !== false && !shown && !search.alone && <PlaylistRecs key={id} playlistId={id} trackCount={all.length} />}
         </>
       ) : (
@@ -531,7 +503,7 @@ export function ArtistsPage() {
     queryFn: (s) => api.ndArtists(s),
     keep: 'nd-artists',
   });
-  const [q, setQ] = useState('');
+  const [q, setQ] = useSavedListSearch('/artists');
   const shown = useMemo(() => {
     const needle = q.trim().toLocaleLowerCase('ru');
     return (res.data ?? []).filter((a) => !needle || a.name.toLocaleLowerCase('ru').includes(needle));

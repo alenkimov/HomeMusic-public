@@ -105,6 +105,7 @@ export function TrackRow({
   showTags = false,
   queue,
   rows,
+  listId,
   menuExtra,
   note,
   primaryAction,
@@ -130,6 +131,8 @@ export function TrackRow({
   /** Every row of the list as shown, the grey ones (no file yet) too, where `queue` leaves them out: what a pick
    * (Ctrl+A, Shift+click, a drag of ⋯) and a button dragged over the rows go through. By default `queue`. */
   rows?: readonly TrackOut[];
+  /** Optional playback listId override (e.g. `:filtered` when search/tag filters narrow a playlist). */
+  listId?: string | null;
   /** More actions of the row's ⋯ menu (a playlist's «Убрать из плейлиста»). */
   menuExtra?: MenuExtra[];
   note?: ReactNode;
@@ -186,7 +189,7 @@ export function TrackRow({
     await downloadRef(track.ref);
     setBusy(false);
   };
-  const listenHere = () => listen(listenTrack(track), queue?.map(listenTrack));
+  const listenHere = () => listen(listenTrack(track), queue?.map(listenTrack), undefined, undefined, listId);
   const play = track.owned ? listenHere : undefined;
   const label = useVersionLabel(track);
   const displayTitle = titleWithVersion(track.title, track, label);

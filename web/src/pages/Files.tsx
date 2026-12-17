@@ -19,6 +19,7 @@ import { useHubQuery } from '../lib/query';
 import { invalidateTrackEdited } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { attempt } from '../lib/ui';
+import { filteredListId } from '../lib/playbackModes';
 
 type Sort = 'new' | 'old' | 'title' | 'titleZ' | 'artist' | 'artistZ' | 'album' | 'albumZ' | 'quality' | 'qualityBest';
 const ALL_SORTS: Sort[] = ['new', 'old', 'title', 'titleZ', 'artist', 'artistZ', 'album', 'albumZ', 'quality', 'qualityBest'];
@@ -322,7 +323,7 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
                       {day} <span className="font-normal text-dim">· {tracksWord(days.get(day as string) ?? 0)}</span>
                     </h2>
                   )}
-                  <TrackRow track={t} queue={shown} showAlbum showAdded index={i + 1} />
+                  <TrackRow track={t} queue={shown} listId={search.found ? filteredListId('files') : undefined} showAlbum showAdded index={i + 1} />
                 </li>
               );
             })}

@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
-import type { LyricsOut, LyricsTranslation } from './lyrics';
+import { useTranslatePrefs, type LyricsOut, type LyricsTranslation, type TranslatePrefs } from './lyrics';
+import { translationKey } from './offlineDb';
 
 /** The texts of the tracks that play, kept in memory: the text's own screen (`components/Lyrics.tsx`) and the line
  * shown while the track is sought through (`components/SeekLine.tsx`) read the same one, asked for once — when the
@@ -9,6 +10,8 @@ import type { LyricsOut, LyricsTranslation } from './lyrics';
 const KEEP = 30;
 const texts = new Map<string, LyricsOut>();
 const asked = new Map<string, Promise<LyricsOut | null>>();
+const translations = new Map<string, LyricsTranslation>();
+const askedTranslations = new Map<string, Promise<LyricsTranslation | null>>();
 const subs = new Set<() => void>();
 let version = 0;
 
@@ -83,6 +86,71 @@ export function loadLyrics(ref: string, songId?: string | null): Promise<LyricsO
 export function useRememberedLyrics(ref: string, songId?: string | null): LyricsOut | undefined {
   useSyncExternalStore(subscribe, () => version);
   return texts.get(keyOf(ref, songId));
+}
+
+/** Keep a track's translation in memory so switching between full lyrics and focus mode shows it at once. */
+export function putTranslation(key: string, tr: LyricsTranslation) {
+  translations.delete(key);
+  translations.set(key, tr);
+  for (const old of translations.keys()) {
+    if (translations.size <= KEEP) break;
+    translations.delete(old);
+  }
+  version++;
+  subs.forEach((f) => f());
+}
+
+export const knownTranslation = (trackId: number, key: string): LyricsTranslation | undefined =>
+  translations.get(key) ?? keptTranslation(trackId, key);
+
+export function loadTranslation(
+  trackId: number,
+  lang: string,
+  skip: readonly string[],
+  variantId?: number | null,
+): Promise<LyricsTranslation | null> {
+  const key = translationKey(trackId, lang, skip, variantId);
+  const have = translations.get(key);
+  if (have) return Promise.resolve(have);
+  const kept = keptTranslation(trackId, key);
+  let p = askedTranslations.get(key);
+  if (!p) {
+    p = api
+      .lyricsTranslation(trackId, lang, [...skip], false, variantId)
+      .then(
+        (r) => {
+          putTranslation(key, r);
+          return r as LyricsTranslation | null;
+        },
+        () => null,
+      )
+      .finally(() => askedTranslations.delete(key));
+    askedTranslations.set(key, p);
+  }
+  if (kept !== undefined) return Promise.resolve(kept);
+  return p;
+}
+
+/** The translation of a track's lyrics, once known, following the listener's translation settings. */
+export function useTrackTranslation(lyrics?: LyricsOut | null): {
+  translation: LyricsTranslation | null;
+  prefs: TranslatePrefs;
+} {
+  const prefs = useTranslatePrefs();
+  const trackId = lyrics?.track_id ?? null;
+  const variantId = lyrics?.variant_id;
+  const skipKey = prefs.skip.join(',');
+  const enabled = prefs.on && trackId !== null && !!lyrics && lyrics.kind !== 'none';
+  const key = enabled ? translationKey(trackId, prefs.lang, prefs.skip, variantId) : null;
+  useEffect(() => {
+    if (!enabled || trackId === null) return;
+    void loadTranslation(trackId, prefs.lang, skipKey ? skipKey.split(',') : [], variantId);
+  }, [enabled, trackId, prefs.lang, skipKey, variantId]);
+  useSyncExternalStore(subscribe, () => version);
+  return {
+    translation: enabled && trackId !== null && key ? (knownTranslation(trackId, key) ?? null) : null,
+    prefs,
+  };
 }
 
 /** The text of a track, once it is known (asked for when the track is first seen). */

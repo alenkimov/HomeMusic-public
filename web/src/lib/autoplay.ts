@@ -4,6 +4,7 @@ import { ofHiddenArtist } from './dislikes';
 import { getListenState, listStamp, subscribeListening } from './listen';
 import { appendAutoplay, clearUpcomingAutoplay, replaceAutoplay } from './listenQueue';
 import { isUpload, type ListenTrack } from './listenTrack';
+import { isFilteredListId } from './playbackModes';
 import { onPlayEvent } from './plays';
 import { hubReachable } from './reach';
 
@@ -186,7 +187,7 @@ subscribeListening(() => {
   const st = getListenState();
   const stamp = listStamp();
 
-  if (!st.track || st.context.startsWith('wave:') || st.context.startsWith('continuous:') || isUpload(st.track)) {
+  if (!st.track || st.context.startsWith('wave:') || st.context.startsWith('continuous:') || isUpload(st.track) || isFilteredListId(st.listId)) {
     if (session || startingStamp !== null) reset();
     return;
   }

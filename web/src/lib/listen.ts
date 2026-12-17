@@ -82,7 +82,7 @@ import { OFFLINE_WAVE } from './offlineWave';
 import { listeningAccount, newEventId, newLaunch, routeContext, routeListId } from './plays';
 import { initEqualizerSync } from './equalizer';
 import { subscribePlaybackSettings } from './playbackSettings';
-import { artistRefFromListId, clampShuffleMode, getListShuffle, listPolicy } from './playbackModes';
+import { artistRefFromListId, clampShuffleMode, getListShuffle, isFilteredListId, listPolicy } from './playbackModes';
 import { hubReachable, recheckHub } from './reach';
 import { toast } from './ui';
 
@@ -571,13 +571,31 @@ function notOnDevice() {
   toast('Нет связи с сервером — трека нет на устройстве');
 }
 
+function playableQueue(track: ListenTrack, queue: readonly ListenTrack[] | undefined, context: string) {
+  return queue?.filter((t) => t.ref === track.ref || (!t.unavailable && (hubReachable() || playableNow(t, context))));
+}
+
 /** Tap on a catalog track: starts it (with `queue`, the list it belongs to, playing on after it), or
- * pauses/resumes it if it is the current one. */
+ * pauses/resumes it if it is the current one. When tapping the currently playing track inside a filtered search
+ * view whose matched list differs from the active queue, replaces the queue with the filtered tracks instead of
+ * keeping the unfiltered playlist behind it. */
 export function listen(track: ListenTrack, queue?: readonly ListenTrack[], context?: string, origin?: LaunchOrigin, listId?: string | null) {
   const s = getListenState();
   if (s.pending?.track.ref === track.ref) return cancelPendingPlayback();
-  if (s.track?.ref === track.ref && s.phase !== 'error') return toggle();
-  if (!playableNow(track, context ?? routeContext())) {
+  const resolvedContext = context ?? routeContext();
+  const resolvedListId = listId !== undefined ? listId : routeListId(location.hash.replace(/^#/, '').split('?')[0]);
+  const sameQueue = (() => {
+    if (!isFilteredListId(resolvedListId)) return true;
+    if (s.listId !== resolvedListId) return false;
+    if (!queue) return true;
+    const next = playableQueue(track, queue, resolvedContext) ?? [];
+    const own = s.queue.filter((t) => !t.queued);
+    if (next.length !== own.length) return false;
+    const currentRefs = new Set(own.map((t) => t.ref));
+    return next.every((t) => currentRefs.has(t.ref));
+  })();
+  if (s.track?.ref === track.ref && s.phase !== 'error' && sameQueue) return toggle();
+  if (!playableNow(track, resolvedContext)) {
     cancelManualOpening();
     cancelPendingPlayback();
     rt.listRevision++;
@@ -615,7 +633,7 @@ function startList(
   );
   because(rt.cause ?? 'list-tap');
   if (queue) {
-    queue = queue.filter((t) => t.ref === track.ref || (!t.unavailable && (hubReachable() || playableNow(t, context))));
+    queue = playableQueue(track, queue, context);
   }
   rt.listRevision++;
   const list = queue?.some((t) => t.ref === track.ref) ? queue : [track];

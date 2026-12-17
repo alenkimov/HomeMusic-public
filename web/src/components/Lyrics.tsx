@@ -1,5 +1,5 @@
 import { useSeekAim } from '../lib/seek';
-import { knownLyrics, loadLyrics, putLyrics, useRememberedLyrics, keptTranslation } from '../lib/trackLyrics';
+import { knownLyrics, knownTranslation, loadLyrics, putLyrics, putTranslation, useRememberedLyrics } from '../lib/trackLyrics';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
 import { getListenState, seek, useListen } from '../lib/listen';
@@ -235,16 +235,20 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   useEffect(() => {
     if (!prefs.on || trackId === null || !textKey || textKey.startsWith('none')) return;
     let alive = true;
-    // kept on the device with the track: shown at once, asked of the Hub all the same (it may have been put right)
-    const kept = forced === trackId ? undefined
-      : keptTranslation(trackId, translationKey(trackId, prefs.lang, skipKey ? skipKey.split(',') : [], variantId));
+    const skipList = skipKey ? skipKey.split(',') : [];
+    const cacheKey = translationKey(trackId, prefs.lang, skipList, variantId);
+    // kept in memory or on the device with the track: shown at once, asked of the Hub all the same
+    const kept = forced === trackId ? undefined : knownTranslation(trackId, cacheKey);
     queueMicrotask(() => {
       if (!alive) return;
       if (kept) setTr(kept);
       else setTrSince(performance.now());
     });
-    api.lyricsTranslation(trackId, prefs.lang, skipKey ? skipKey.split(',') : [], forced === trackId, variantId)
-      .then((r) => alive && setTr(r))
+    api.lyricsTranslation(trackId, prefs.lang, skipList, forced === trackId, variantId)
+      .then((r) => {
+        putTranslation(cacheKey, r);
+        if (alive) setTr(r);
+      })
       .catch((e) => alive && !kept && setTrError(errorMessage(e))) // offline: the kept one stays
       .finally(() => alive && setTrSince(null));
     return () => {
@@ -522,6 +526,9 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
           onChanged={(r) => {
             setTrError(null);
             setTr(r);
+            if (data.track_id !== null) {
+              putTranslation(translationKey(data.track_id, prefs.lang, prefs.skip, variantId), r);
+            }
           }}
           onClose={() => setTrOpen(false)}
         />

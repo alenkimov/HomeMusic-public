@@ -595,6 +595,9 @@ html[data-kbd='1'] .hm-stage .hm-art-trigger:focus-visible,
 .hm-stage.hm-art-focus[data-focus-lyric] {
   --focus-art-size: clamp(13rem, min(calc(var(--stage-body) - clamp(6.25rem, 13.5dvh, 9.25rem)), 84vw), 54rem);
 }
+.hm-stage.hm-art-focus[data-focus-lyric="translated"] {
+  --focus-art-size: clamp(12rem, min(calc(var(--stage-body) - clamp(8rem, 16.5dvh, 11.25rem)), 84vw), 52rem);
+}
 .hm-stage.hm-art-focus .hm-stage-body {
   grid-template-areas: "col";
   grid-template-columns: minmax(0, 1fr);
@@ -641,6 +644,9 @@ html[data-kbd='1'] .hm-stage .hm-art-trigger:focus-visible,
   font-size: clamp(1.05rem, 2.15dvh, 1.55rem);
   line-height: 1.25;
   letter-spacing: -0.02em;
+}
+.hm-focus-lyric[data-translated] {
+  height: clamp(3.75rem, 7.5dvh, 5.125rem);
 }
 ::view-transition-group(hm-player-art) {
   animation-duration: 380ms;

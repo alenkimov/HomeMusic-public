@@ -18,6 +18,7 @@ import { attempt, toast } from '../lib/ui';
 import { AlbumRow, catalogLook } from '../components/Album';
 import { AlbumMenu } from '../components/EntityMenus';
 import { Link, artistPath, enc, navigate, useCanonicalPath, useRoute } from '../lib/router';
+import { artistListId, filteredListId } from '../lib/playbackModes';
 import { VirtualRows } from '../components/VirtualRows';
 
 /** «Дискография» (`/artist/<ref>/discography`): everything an artist released, shown one of two ways. «Релизы» —
@@ -204,13 +205,14 @@ export function DiscographyPage({ refId }: { refId: string }) {
       />
     </li>
   );
-  const list = (rows: Row[], queue: TrackOut[]) => {
+  const baseList = artistListId(d.artist.ref, d.artist.hub_artist_id);
+  const list = (rows: Row[], queue: TrackOut[], listId?: string | null) => {
     const displayed = rows.map(named);
     return (
       <TrackTable tracks={displayed} numbered album>
         {displayed.length > 0 && <TrackTableHeader numbered album />}
         <VirtualRows items={displayed} rowKey={(track, i) => `${rows[i].a.ref}:${track.ref}`}
-          render={(track, i) => <TrackRow track={track} showAlbum queue={queue} index={i + 1} />} />
+          render={(track, i) => <TrackRow track={track} showAlbum queue={queue} listId={listId} index={i + 1} />} />
       </TrackTable>
     );
   };
@@ -270,7 +272,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
         foundReleases?.length || foundTracks?.length ? (
           <div className="pb-4">
             {!!foundReleases?.length && <ul className="pb-2">{foundReleases.slice(0, 50).map(release)}</ul>}
-            {list((foundTracks ?? []).slice(0, 300), (foundTracks ?? []).map((x) => x.t))}
+            {list((foundTracks ?? []).slice(0, 300), (foundTracks ?? []).map((x) => x.t), filteredListId(baseList))}
           </div>
         ) : (
           <Empty icon="search" title="Ничего не нашлось" text="Ни релиза, ни трека с таким названием у этого исполнителя нет." />
@@ -280,7 +282,7 @@ export function DiscographyPage({ refId }: { refId: string }) {
           <Empty icon="note" title="Треков нет" text="Каталог не отдал треки этого исполнителя." />
         ) : (
           <div className="pb-4">
-            {list(tracks.slice(0, (shown / STEP) * TRACKS_STEP), tracks.map((x) => x.t))}
+            {list(tracks.slice(0, (shown / STEP) * TRACKS_STEP), tracks.map((x) => x.t), baseList)}
             <div ref={end} className="h-8" />
           </div>
         )

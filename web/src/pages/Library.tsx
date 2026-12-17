@@ -2,7 +2,7 @@ import { CreatePlaylist, LibraryList } from '../components/LibraryList';
 import { useAlbumLinks } from '../lib/favoriteAlbums';
 import { MusicShelf, ShelfAlbum } from '../components/MusicShelf';
 import { Chip } from '../components/Chip';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { api } from '../api/client';
 
@@ -13,6 +13,8 @@ import { Empty, ErrorState, IconButton, PageBar, PageHeader, SectionTitle, Skele
 
 import { plural } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
+import { useSavedListSearch } from '../lib/listSearchStore';
+import { filteredListId } from '../lib/playbackModes';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link, navigate } from '../lib/router';
@@ -79,10 +81,13 @@ export function LibraryPage() {
  * they follow and the tracks of their playlists and «Любимое» (`/api/search/mine`). No releases: a release is not
  * kept as such. The field has the cursor at once: the page is opened to type. */
 export function LibrarySearchPage() {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useSavedListSearch('/library/search');
   const dq = useDebounced(q.trim(), 100);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => input.current?.focus(), []);
+  const initialEmpty = useRef(!q);
+  useEffect(() => {
+    if (initialEmpty.current) input.current?.focus();
+  }, []);
   const res = useHubQuery({
     queryKey: qk.search.mine(dq),
     queryFn: (s) => api.searchMine(dq, s),
@@ -124,7 +129,7 @@ export function LibrarySearchPage() {
                 <TrackTable tracks={tracks} numbered album>
                   <TrackTableHeader numbered album />
                   {tracks.map((t, i) => (
-                    <TrackRow key={`${t.ref}:${i}`} track={t} showAlbum queue={tracks.filter((x) => !x.unknown)} rows={tracks} index={i + 1} />
+                    <TrackRow key={`${t.ref}:${i}`} track={t} showAlbum queue={tracks.filter((x) => !x.unknown)} listId={filteredListId('library-search')} rows={tracks} index={i + 1} />
                   ))}
                 </TrackTable>
               </section>

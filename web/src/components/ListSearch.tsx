@@ -3,6 +3,8 @@ import { api } from '../api/client';
 import type { TrackOut } from '../api/types';
 import { useDesktop } from '../lib/desktop';
 import { isCommittedEnter } from '../lib/keys';
+import { getSavedListSearch, setSavedListSearch } from '../lib/listSearchStore';
+import { useRoute } from '../lib/router';
 import { getTrackIndex, normalizeSearchText, searchTrackIndex } from '../lib/trackSearch';
 import { Icon } from './Icon';
 
@@ -34,6 +36,7 @@ export interface ListSearch {
 function SearchFieldView({
   inputRef,
   open,
+  focusSeq,
   q,
   setQ,
   placeholder,
@@ -42,6 +45,7 @@ function SearchFieldView({
 }: {
   inputRef: RefObject<HTMLInputElement | null>;
   open: boolean;
+  focusSeq: number;
   q: string;
   setQ: (v: string) => void;
   placeholder: string;
@@ -51,12 +55,12 @@ function SearchFieldView({
   const inDock = useContext(SearchDockContext);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || focusSeq === 0) return;
     const el = inputRef.current;
     if (!el) return;
     el.focus({ preventScroll: true });
     if (el.value) el.select();
-  }, [open, inputRef]);
+  }, [open, focusSeq, inputRef]);
 
   return (
     <div
@@ -70,7 +74,6 @@ function SearchFieldView({
       <Icon name="search" size={18} className="shrink-0 text-muted" />
       <input
         ref={inputRef}
-        autoFocus
         type="search"
         enterKeyHint="search"
         value={q}
@@ -110,15 +113,33 @@ function SearchFieldView({
  * own find, which sees only the rows on the page) opens it in the bar itself; Esc closes it and clears it. What is
  * searched, and how, is the page's: a list of tracks looks through its own rows (`useListSearch`), «История» asks the
  * Hub. `field(count)`: the field, with how many were found. */
-export function useSearchField(placeholder: string): { q: string; open: boolean; alone: boolean; show: () => void; close: () => void; field: (count?: number | null) => ReactNode } {
+export function useSearchField(placeholder: string, persistKey?: string): { q: string; open: boolean; alone: boolean; show: () => void; close: () => void; field: (count?: number | null) => ReactNode } {
   const desktop = useDesktop();
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
+  const route = useRoute();
+  const storageKey = persistKey ?? route.path;
+  const [trackedKey, setTrackedKey] = useState(storageKey);
+  const [open, setOpen] = useState(() => Boolean(getSavedListSearch(storageKey)));
+  const [q, setQState] = useState(() => getSavedListSearch(storageKey));
+  const [focusSeq, setFocusSeq] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+
+  if (trackedKey !== storageKey) {
+    setTrackedKey(storageKey);
+    const restored = getSavedListSearch(storageKey);
+    setQState(restored);
+    setOpen(Boolean(restored));
+    setFocusSeq(0);
+  }
+
+  const setQ = (next: string) => {
+    setQState(next);
+    setSavedListSearch(storageKey, next);
+  };
 
   const show = () => {
     if (!desktop) window.scrollTo(0, 0); // what is found starts right under the bar
     setOpen(true);
+    setFocusSeq((n) => n + 1);
     if (input.current) {
       input.current.focus({ preventScroll: true });
       input.current.select();
@@ -140,12 +161,13 @@ export function useSearchField(placeholder: string): { q: string; open: boolean;
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, desktop]);
+  }, [open, desktop, storageKey]);
 
   const field = (count?: number | null) => (
     <SearchFieldView
       inputRef={input}
       open={open}
+      focusSeq={focusSeq}
       q={q}
       setQ={setQ}
       placeholder={placeholder}
@@ -159,8 +181,8 @@ export function useSearchField(placeholder: string): { q: string; open: boolean;
 /** The search inside a list of tracks (a playlist, «Любимое»): instant normalized + fuzzy + translit/layout search
  * over title/artist/album ranked by relevance, plus lyrics matches (`/api/lyrics/search`) appended below so metadata
  * results never jump. */
-export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Название, исполнитель или строчка'): ListSearch {
-  const f = useSearchField(placeholder);
+export function useListSearch(tracks: readonly TrackOut[], placeholder = 'Название, исполнитель или строчка', persistKey?: string): ListSearch {
+  const f = useSearchField(placeholder, persistKey);
   const raw = f.q.trim();
   // Build/fetch the search index lazily only when the user actually opens list search.
   const indexed = useMemo(() => (f.open || raw ? getTrackIndex(tracks) : null), [f.open, raw, tracks]);

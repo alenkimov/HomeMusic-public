@@ -24,11 +24,21 @@ export interface ListPolicy {
 
 const FIXED_ORDER_LISTS = new Set(['for-you:mix', 'for-you:weekly']);
 
+export const FILTERED_SUFFIX = ':filtered';
+export const filteredListId = (id?: string | null): string | null => (id ? `${id}${FILTERED_SUFFIX}` : null);
+export const isFilteredListId = (id?: string | null): boolean => !!id?.endsWith(FILTERED_SUFFIX);
+export const baseListId = (id?: string | null): string | null =>
+  id?.endsWith(FILTERED_SUFFIX) ? id.slice(0, -FILTERED_SUFFIX.length) : (id ?? null);
+
 export function listPolicy(listId?: string | null, context?: string): ListPolicy {
+  const base = baseListId(listId);
   const fixed =
-    (!!listId && FIXED_ORDER_LISTS.has(listId)) ||
+    (!!base && FIXED_ORDER_LISTS.has(base)) ||
     (!!context && (context.startsWith('wave:') || context.startsWith('mix:') || context === 'mix' || context === 'discoveries'));
   if (fixed) return { allowShuffle: false, allowSmart: false, persistShuffle: false };
+  if (isFilteredListId(listId)) {
+    return { allowShuffle: true, allowSmart: false, persistShuffle: false };
+  }
   const allowSmart = listId === 'liked' || !!listId?.startsWith('playlist:');
   const persistShuffle =
     !!listId &&
@@ -68,6 +78,7 @@ export const likedListId = (artistId?: number) => (artistId !== undefined ? `lik
 
 /** Extract the catalog/hub ref from an `artist:<ref>` listId (null for non-catalog or library-only lists). */
 export function artistRefFromListId(listId?: string | null): string | null {
+  if (isFilteredListId(listId)) return null;
   return listId?.startsWith('artist:') ? listId.slice('artist:'.length) : null;
 }
 
@@ -77,6 +88,8 @@ let account: number | null = null;
 let epoch = 0;
 let base: Record<string, ShuffleMode> = {};
 let effective: Record<string, ShuffleMode> = {};
+let transient: Record<string, ShuffleMode> = {};
+let snapshot = { effective, transient };
 let loaded = false;
 let loading: Promise<void> | null = null;
 const inFlight = new Map<string, { mode: ShuffleMode; seq: number }>();
@@ -89,6 +102,7 @@ const subscribe = (cb: () => void) => {
 };
 
 function emit() {
+  snapshot = { effective, transient };
   subs.forEach((f) => f());
 }
 
@@ -129,6 +143,7 @@ export function resetPlaybackModes() {
   account = null;
   base = {};
   effective = {};
+  transient = {};
   loaded = false;
   loading = null;
   inFlight.clear();
@@ -157,14 +172,26 @@ function refreshPlaybackModes(): Promise<void> {
 export function getListShuffle(listId?: string | null, context?: string): ShuffleMode {
   const policy = listPolicy(listId, context);
   if (!policy.allowShuffle || !listId) return 'off';
-  return clampShuffleMode(effective[listId] ?? 'off', policy);
+  if (listId in transient) return clampShuffleMode(transient[listId], policy);
+  const lookup = baseListId(listId) ?? listId;
+  return clampShuffleMode(effective[lookup] ?? 'off', policy);
 }
 
 export function useListShuffle(listId?: string | null, context?: string): ShuffleMode {
-  const map = useSyncExternalStore(subscribe, () => effective, () => effective);
+  const snap = useSyncExternalStore(subscribe, () => snapshot, () => snapshot);
   const policy = listPolicy(listId, context);
   if (!policy.allowShuffle || !listId) return 'off';
-  return clampShuffleMode(map[listId] ?? 'off', policy);
+  if (listId in snap.transient) return clampShuffleMode(snap.transient[listId], policy);
+  const lookup = baseListId(listId) ?? listId;
+  return clampShuffleMode(snap.effective[lookup] ?? 'off', policy);
+}
+
+/** Session-only shuffle toggle for transient filtered views (`:filtered`): keeps the base list's synced mode intact. */
+export function setTransientShuffle(listId: string, mode: ShuffleMode) {
+  const policy = listPolicy(listId);
+  if (!policy.allowShuffle) return;
+  transient = { ...transient, [listId]: clampShuffleMode(mode, policy) };
+  emit();
 }
 
 /** Save a list's shuffle mode: updates immediately, persists in sticky storage, and syncs to the Hub / outbox. */

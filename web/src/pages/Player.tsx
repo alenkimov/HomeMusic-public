@@ -13,7 +13,7 @@ import { PlaybackDevicesButton } from '../components/PlaybackDevices';
 import { Lyrics } from '../components/Lyrics';
 import { InterludeDots, KaraokeWords } from '../components/LyricsKaraoke';
 import { activeLine, breakAt, type LyricsLine } from '../lib/lyrics';
-import { useTrackLyrics } from '../lib/trackLyrics';
+import { useTrackLyrics, useTrackTranslation } from '../lib/trackLyrics';
 import { SaveButton } from '../components/PlaylistsButton';
 import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
 import { AlbumMenu, CreditedArtistMenu, NdAlbumMenu } from '../components/EntityMenus';
@@ -151,6 +151,10 @@ export function PlayerPage() {
   const artRef = useRef<HTMLButtonElement>(null);
   const focusLyrics = useTrackLyrics(artFocus ? track?.ref : null, artFocus ? (info?.nd_song_id ?? track?.nd_song_id) : null);
   const hasFocusLyric = artFocus && !!focusLyrics?.lines?.length;
+  const { translation: focusTranslation, prefs: focusTranslatePrefs } = useTrackTranslation(hasFocusLyric ? focusLyrics : null);
+  const focusTranslatedLines = focusTranslation?.status === 'ready' ? focusTranslation.lines : null;
+  const focusReplace = focusTranslatePrefs.mode === 'replace';
+  const hasFocusSub = hasFocusLyric && !focusReplace && !!focusTranslatedLines?.some((x) => x.trim());
 
   const runArtTransition = useCallback((mutate: () => void, refocusArt = false) => {
     const el = artRef.current;
@@ -323,21 +327,27 @@ export function PlayerPage() {
   return (
     <div
       data-player-panel={side ?? undefined}
-      data-focus-lyric={hasFocusLyric ? '' : undefined}
+      data-focus-lyric={hasFocusLyric ? (hasFocusSub ? 'translated' : '1') : undefined}
       className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', artFocus && 'hm-art-focus', side && 'hm-split lg:max-w-6xl')}
     >
       {/* the page's own light: the look chosen on this device («Меню» → «Фон плеера») */}
       <PlayerLight cover={cover} />
-      <div className="flex h-14 shrink-0 items-center gap-1 px-2">
-        <IconButton icon="down" label="Свернуть" onClick={() => closePlayer('/home')} />
-        {desktop && canFull && (
-          <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted hover:text-fg'} />
-        )}
-        {desktop ? <PlayingFrom context={context} page={page} /> :
-          <NoticeLine place="full" className="min-w-0 flex-1 text-center text-sm">
-            <PlayingFrom context={context} page={page} />
-          </NoticeLine>}
-        {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted hover:text-fg'} />}
+      <div className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-1 px-2">
+        <div className="flex items-center gap-1 justify-self-start">
+          <IconButton icon="down" label="Свернуть" onClick={() => closePlayer('/home')} />
+          {desktop && canFull && (
+            <IconButton icon={full ? 'shrink' : 'expand'} label={full ? 'Выйти из полноэкранного режима' : 'Во весь экран'} aria-pressed={full} onClick={toggleFull} className={full ? '!text-accent' : 'text-muted hover:text-fg'} />
+          )}
+        </div>
+        <div className="min-w-0 max-w-[min(60vw,28rem)] text-center">
+          {desktop ? <PlayingFrom context={context} page={page} /> :
+            <NoticeLine place="full" className="min-w-0 text-center text-sm">
+              <PlayingFrom context={context} page={page} />
+            </NoticeLine>}
+        </div>
+        <div className="flex items-center gap-1 justify-self-end">
+          {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted hover:text-fg'} />}
+        </div>
       </div>
 
       <div
@@ -396,6 +406,9 @@ export function PlayerPage() {
         <FocusKaraokeLine
           lines={focusLyrics!.lines!}
           offsetMs={focusLyrics!.offset_ms ?? 0}
+          translations={focusTranslatedLines}
+          replace={focusReplace}
+          hasSub={hasFocusSub}
           onOpenLyrics={toggleLyrics}
         />
       )}
@@ -499,14 +512,20 @@ function MobileSeekPreview({ refId, songId }: { refId: string; songId?: string |
   return <SeekLine aim={aim} refId={refId} songId={songId} time over className="absolute inset-x-0 bottom-0" />;
 }
 
-/** Single-line live karaoke strip shown directly under the enlarged cover in artwork focus mode. */
+/** Single-line live karaoke strip (with optional translation line underneath) shown under the enlarged cover in artwork focus mode. */
 function FocusKaraokeLine({
   lines,
   offsetMs,
+  translations,
+  replace,
+  hasSub,
   onOpenLyrics,
 }: {
   lines: readonly LyricsLine[];
   offsetMs: number;
+  translations?: readonly string[] | null;
+  replace?: boolean;
+  hasSub?: boolean;
   onOpenLyrics: () => void;
 }) {
   const position = useListen((s) => s.position);
@@ -542,43 +561,58 @@ function FocusKaraokeLine({
   const at = activeLine(lines, atMs);
   const pause = breakAt(lines, at, atMs);
   const line = at >= 0 ? lines[at] : null;
+  const trans = at >= 0 ? (translations?.[at]?.trim() || null) : null;
   const introLeft = at < 0 && lines[0].t > atMs ? lines[0].t - atMs : 0;
   const wait = pause ? pause.left : introLeft;
+
+  const mainLine = aiming ? (
+    pause || !line ? (
+      <span className="block max-w-full truncate px-4 font-medium text-accent/80">
+        ♪ {pause ? 'проигрыш' : 'вступление'}{wait >= 1000 ? `, до текста ${Math.ceil(wait / 1000)} с` : ''}
+      </span>
+    ) : replace && trans ? (
+      <span className="block max-w-full truncate px-4 text-accent">{trans}</span>
+    ) : line.words?.length ? (
+      <span className="block max-w-full truncate px-4 text-accent">
+        <AimedLine line={line} ms={atMs} dim="text-accent/45" bright="text-accent" />
+      </span>
+    ) : (
+      <span className="block max-w-full truncate px-4 text-accent">{line.text || '\u00a0'}</span>
+    )
+  ) : pause ? (
+    <InterludeDots left={pause.left} total={pause.total} />
+  ) : !line ? (
+    introLeft >= 1000 ? (
+      <InterludeDots left={introLeft} total={Math.max(introLeft, lines[0].t)} />
+    ) : (
+      <span className="truncate text-fg/35">&nbsp;</span>
+    )
+  ) : replace && trans ? (
+    <span className="block max-w-full truncate px-4 text-fg/95">{trans}</span>
+  ) : line.words?.length ? (
+    <span className="block max-w-full truncate px-5 py-4 -my-4">
+      <KaraokeWords line={line} ms={atMs} />
+    </span>
+  ) : (
+    <span className="block max-w-full truncate px-4 text-fg/95">{line.text || '\u00a0'}</span>
+  );
+
+  const showSub = Boolean(hasSub && !replace && !pause && line);
 
   return (
     <button
       type="button"
+      data-translated={hasSub ? '' : undefined}
       onClick={onOpenLyrics}
       title="Открыть полный текст песни"
       aria-label="Открыть полный текст песни"
-      className="hm-focus-lyric group flex w-full shrink-0 items-center justify-center overflow-visible rounded-xl px-4 text-center font-bold transition-colors duration-150 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      className="hm-focus-lyric group flex w-full shrink-0 flex-col items-center justify-center overflow-visible rounded-xl px-4 text-center font-bold transition-colors duration-150 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
     >
-      {aiming ? (
-        pause || !line ? (
-          <span className="block max-w-full truncate px-4 py-3 font-medium text-accent/80">
-            ♪ {pause ? 'проигрыш' : 'вступление'}{wait >= 1000 ? `, до текста ${Math.ceil(wait / 1000)} с` : ''}
-          </span>
-        ) : line.words?.length ? (
-          <span className="block max-w-full truncate px-4 py-3 text-accent">
-            <AimedLine line={line} ms={atMs} dim="text-accent/45" bright="text-accent" />
-          </span>
-        ) : (
-          <span className="block max-w-full truncate px-4 py-3 text-accent">{line.text || '\u00a0'}</span>
-        )
-      ) : pause ? (
-        <InterludeDots left={pause.left} total={pause.total} />
-      ) : !line ? (
-        introLeft >= 1000 ? (
-          <InterludeDots left={introLeft} total={Math.max(introLeft, lines[0].t)} />
-        ) : (
-          <span className="truncate text-fg/35">&nbsp;</span>
-        )
-      ) : line.words?.length ? (
-        <span className="block max-w-full truncate px-5 py-4 -my-4">
-          <KaraokeWords line={line} ms={atMs} />
+      {mainLine}
+      {showSub && (
+        <span className={cx('mt-0.5 block max-w-full truncate px-4 text-[0.68em] font-semibold leading-snug tracking-normal', aiming ? 'text-accent/70' : 'text-fg/60')}>
+          {trans || '\u00a0'}
         </span>
-      ) : (
-        <span className="block max-w-full truncate px-4 py-3 text-fg/95">{line.text || '\u00a0'}</span>
       )}
     </button>
   );

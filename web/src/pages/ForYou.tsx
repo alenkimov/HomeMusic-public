@@ -19,12 +19,13 @@ import { qk } from '../lib/queryKeys';
 import { navigate } from '../lib/router';
 import { tastePath } from '../lib/taste';
 import { useSession } from '../lib/session';
-import { AUTO_PLAYLISTS } from '../lib/stats';
-import { forYouListId } from '../lib/playbackModes';
+import { AUTO_PLAYLISTS, usePlayCounts } from '../lib/stats';
+import { filteredListId, forYouListId } from '../lib/playbackModes';
 import { tagKey } from '../lib/tags';
 import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, toast } from '../lib/ui';
-import { SongList, inOrder, useShown } from './MediaLibrary';
+import { orderedDisplayedTracks } from '../lib/listOrder';
+import { SongList, useShown } from './MediaLibrary';
 import { PlaylistHero } from '../components/Playlist';
 
 /** «Для вас»: a list the Hub makes by itself — «Микс дня» (`mix`), «Открытия недели» (`weekly`), a top or «Давно не
@@ -103,6 +104,8 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
   const [tagsOpen, setTagsOpen] = useState(false);
   const [sort, setSort] = useListSort(`for-you:${kind}`);
   const shown = useShown(tracks, search.found, filter);
+  const counts = usePlayCounts();
+  const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
   const songIds = useMemo(() => tracks.map(tagKey), [tracks]);
   const title = d?.title ?? TITLES[kind] ?? 'Для вас';
   const icon = ICONS[kind] ?? 'chart';
@@ -127,7 +130,7 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
 
   const list = shown ? shown.map((f) => tracks[f.index]) : tracks;
   const length = tracks.reduce((sum, t) => sum + (t.duration_s ?? 0), 0);
-  const playing = inOrder(list, sort);
+  const playing = orderedDisplayedTracks(tracks, shown, sort, sortCounts);
   const mixBuilding = !!d.mix?.building || busy === 'rebuild';
   const issueBuilding = !!d.weekly?.building || busy === 'issue';
 
@@ -169,6 +172,7 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
     ) : undefined;
 
   const listId = forYouListId(kind);
+  const effectiveListId = shown ? filteredListId(listId) : listId;
   const path = kind === 'mix' ? (mix ? '/mix/' + mix : '/mix') : kind === 'weekly' ? '/discoveries' : '/auto/' + kind;
   const fyTagsCfg = tracks.length ? { songIds, filter, onChange: setFilter, count: list.length } : undefined;
   const showInlineTags = desktop && tagsOpen && !!fyTagsCfg;
@@ -181,7 +185,7 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
         back="/home"
         tracks={playing}
         context={d.context}
-        listId={listId}
+        listId={effectiveListId}
         search={tracks.length ? search : undefined}
         tags={fyTagsCfg}
         tagsOpen={tagsOpen}
@@ -195,14 +199,14 @@ export function ForYouPage({ kind, mix }: { kind: string; mix?: number }) {
           facts={[tracks.length ? tracksWord(tracks.length) : null, length ? fmtLength(length) : null, d.weekly?.week ? weekTitle(d.weekly.week) : null, d.note]}
           tracks={playing}
           context={d.context}
-          listId={listId}
+          listId={effectiveListId}
           tagsPanel={showInlineTags ? <InlineTagsPanel tags={fyTagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
         /></div>
       )}
       {tracks.length ? (
         <>
           {!showInlineTags && <TagFilterChips filter={filter} onChange={setFilter} count={list.length} />}
-          <SongList tracks={tracks} found={shown} sort={sort} onSort={setSort} period={d.plays ? { label: d.plays_label ?? 'Прослушивания', of: d.plays } : undefined} />
+          <SongList tracks={tracks} found={shown} sort={sort} onSort={setSort} listId={effectiveListId} period={d.plays ? { label: d.plays_label ?? 'Прослушивания', of: d.plays } : undefined} />
         </>
       ) : kind === 'mix' ? (
         mixBuilding ? (
