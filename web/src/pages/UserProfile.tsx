@@ -21,11 +21,11 @@ import {
 import { UserAccessEditor, UserAccessSheet } from '../components/UserAccessPanel';
 import { downloadStatusLabel, fmtDate, fmtUsd, fmtWhen, inputKindLabel, plural, tracksWord } from '../lib/format';
 import { imageUrl } from '../lib/img';
-import { setQuery } from '../lib/insights';
 import { effectiveRole, ROLE_FULL_LABELS, ROLE_LABELS } from '../lib/permissions';
 import { useHubQuery } from '../lib/query';
+import { forgetSnapshots, queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
-import { Link, navigate, useRoute } from '../lib/router';
+import { Link, navigate, ROUTE_EVENT, useRoute } from '../lib/router';
 import { useSession } from '../lib/session';
 import { attempt } from '../lib/ui';
 import { ListeningTab } from './insights/Listening';
@@ -97,10 +97,15 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
   const sub = parseManageSub(route.query.get('sub'));
 
   const setProfileTab = (next: ProfileTab, nextSub?: ManageSub) => {
-    setQuery({
-      tab: next === 'overview' ? null : next,
-      sub: next === 'manage' && nextSub && nextSub !== 'access' ? nextSub : null,
-    });
+    const raw = window.location.hash.replace(/^#/, '') || '/';
+    const qi = raw.indexOf('?');
+    const path = qi >= 0 ? raw.slice(0, qi) : raw;
+    const q = new URLSearchParams();
+    if (next !== 'overview') q.set('tab', next);
+    if (next === 'manage' && nextSub && nextSub !== 'access') q.set('sub', nextSub);
+    const s = q.toString();
+    window.history.replaceState(window.history.state, '', '#' + path + (s ? `?${s}` : ''));
+    window.dispatchEvent(new Event(ROUTE_EVENT));
   };
 
   const tabs = useMemo<UnderlineTabOption<ProfileTab>[]>(() => {
@@ -110,6 +115,7 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
         value: 'compat',
         label: 'Совместимость',
         count: u?.compatibility?.score_pct ?? null,
+        countSuffix: '%',
         accentCount: (u?.compatibility?.score_pct ?? 0) >= 65,
       });
     }
@@ -320,6 +326,11 @@ export function UserProfilePage({ id }: { id: number | 'me' }) {
           onClose={() => setEditing(false)}
           onSaved={(next) => {
             res.setData(next);
+            queryClient.setQueryData(qk.social.profile('me'), next);
+            queryClient.setQueryData(qk.social.profile(next.id), next);
+            forgetSnapshots(['social:users', 'social:map']);
+            void queryClient.invalidateQueries({ queryKey: qk.social.users() });
+            void queryClient.invalidateQueries({ queryKey: qk.social.map() });
             void refreshSession();
           }}
         />

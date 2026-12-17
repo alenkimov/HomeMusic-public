@@ -58,7 +58,7 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
   });
 
   const setTab = (next: UsersTab) => {
-    setUrlQuery({ tab: next === 'all' ? null : next });
+    setUrlQuery({ tab: next === defaultTab ? null : next });
   };
 
   const all = useMemo(() => usersRes.data ?? [], [usersRes.data]);
@@ -87,6 +87,13 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
   );
 
   const normalizedQ = query.trim().toLowerCase();
+
+  const filteredPlayerOnlyUsers = useMemo(() => {
+    if (!normalizedQ) return playerOnlyUsers;
+    return playerOnlyUsers.filter((pu) =>
+      `${pu.username} ${pu.name ?? ''}`.toLowerCase().includes(normalizedQ),
+    );
+  }, [playerOnlyUsers, normalizedQ]);
 
   const filteredUsers = useMemo(() => {
     let list = all;
@@ -189,7 +196,14 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
               <span className="sm:hidden">Карта</span>
             </Button>
             {canInvite && (
-              <Button small variant="primary" icon="plus" onClick={() => setCreatingInvite(true)}>
+              <Button
+                small
+                variant="primary"
+                icon="plus"
+                aria-label="Пригласить"
+                title="Пригласить"
+                onClick={() => setCreatingInvite(true)}
+              >
                 <span className="hidden sm:inline">Пригласить</span>
               </Button>
             )}
@@ -244,7 +258,11 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
           </div>
 
           {me.is_admin && tab !== 'invites' && (
-            <div className="flex items-center gap-1 rounded-xl bg-surface p-1 text-xs" role="group" aria-label="Фильтр по роли">
+            <div
+              className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-surface p-1 text-xs"
+              role="group"
+              aria-label="Фильтр по роли"
+            >
               {(
                 [
                   ['all', 'Все роли'],
@@ -259,7 +277,7 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
                   aria-pressed={roleFilter === val}
                   onClick={() => setRoleFilter(val)}
                   className={cx(
-                    'rounded-lg px-2.5 py-1.5 font-medium transition',
+                    'shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium transition',
                     roleFilter === val ? 'bg-raised text-fg' : 'text-muted hover:text-fg',
                   )}
                 >
@@ -403,7 +421,7 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
               <SkeletonRows n={6} />
             ) : usersRes.error && !all.length ? (
               <ErrorState text={usersRes.error} onRetry={() => usersRes.reload()} />
-            ) : !filteredUsers.length ? (
+            ) : !filteredUsers.length && !(me.is_admin && tab === 'all' && filteredPlayerOnlyUsers.length > 0) ? (
               <Empty
                 icon="user"
                 title={
@@ -419,7 +437,7 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
                     : undefined
                 }
               />
-            ) : splitByStatus ? (
+            ) : filteredUsers.length === 0 ? null : splitByStatus ? (
               <div className="space-y-5">
                 {onlineRows.length > 0 && (
                   <section>
@@ -478,13 +496,16 @@ export function UsersPage({ defaultTab = 'all' }: { defaultTab?: UsersTab }) {
             )}
 
             {/* Admin-only Navidrome accounts that have not signed into Hub yet */}
-            {me.is_admin && playerOnlyUsers.length > 0 && tab === 'all' && !normalizedQ && (
-              <details className="rounded-2xl border border-line/40 bg-surface/40 px-4 py-3 text-sm">
+            {me.is_admin && filteredPlayerOnlyUsers.length > 0 && tab === 'all' && (
+              <details
+                open={Boolean(normalizedQ)}
+                className="rounded-2xl border border-line/40 bg-surface/40 px-4 py-3 text-sm"
+              >
                 <summary className="cursor-pointer select-none font-medium text-muted hover:text-fg">
-                  Только в плеере Navidrome — {playerOnlyUsers.length} (ещё не заходили в Хаб)
+                  Только в плеере Navidrome — {filteredPlayerOnlyUsers.length} (ещё не заходили в Хаб)
                 </summary>
                 <ul className="mt-3 divide-y divide-line/40 border-t border-line/40 pt-1">
-                  {playerOnlyUsers.map((pu) => (
+                  {filteredPlayerOnlyUsers.map((pu) => (
                     <li key={pu.username} className="flex items-center gap-3 py-2.5 text-xs">
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-raised font-bold uppercase text-muted">
                         {pu.username.slice(0, 1)}
@@ -640,16 +661,16 @@ function MemberRow({
             )}
           </div>
 
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 truncate text-xs text-muted">
-            <span className={cx(u.online && 'font-medium text-accent')}>{u.last_seen_label}</span>
+          <div className="mt-0.5 flex items-center gap-x-1.5 overflow-hidden text-xs text-muted">
+            <span className={cx('shrink-0', u.online && 'font-medium text-accent')}>{u.last_seen_label}</span>
             {u.public_playlists_count > 0 && (
-              <span>· {u.public_playlists_count} плейл.</span>
+              <span className="shrink-0">· {u.public_playlists_count} плейл.</span>
             )}
             {u.top_genres.length > 0 && (
-              <span className="hidden truncate sm:inline">· {u.top_genres.slice(0, 2).join(', ')}</span>
+              <span className="hidden min-w-0 truncate sm:inline">· {u.top_genres.slice(0, 2).join(', ')}</span>
             )}
             {viewerIsAdmin && adminInfo && adminInfo.downloads_done > 0 && (
-              <span className="hidden text-dim md:inline">
+              <span className="hidden shrink-0 text-dim md:inline">
                 · {adminInfo.downloads_done} скач.
               </span>
             )}

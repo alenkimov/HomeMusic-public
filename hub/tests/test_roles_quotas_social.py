@@ -146,7 +146,7 @@ def test_taste_compatibility_and_discover():
         liked_tracks={1, 2, 3},
         artist_weights={10: 4.0, 20: 3.5},
         vibe_weights={"genre:rock": 5.0, "mood:dark": 3.0},
-        genre_weights={"Rock": 5.0, "Indie": 2.0},
+        genre_weights={"Rock": 5.0, "rock": 1.5, "Indie": 2.0},
     )
     b = UserTaste(
         user_id=2,

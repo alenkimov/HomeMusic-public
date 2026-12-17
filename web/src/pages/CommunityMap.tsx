@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { api } from '../api/client';
 import type { MapNodeOut } from '../api/types';
 import { Icon } from '../components/Icon';
@@ -64,10 +64,23 @@ export function CommunityMapPage() {
 
   const svgRef = useRef<SVGSVGElement>(null);
   const simNodesRef = useRef<ForceNode[]>([]);
-  const draggedIdRef = useRef<number | null>(null);
-  const dragMovedRef = useRef(false);
+  const dragRef = useRef<{
+    id: number;
+    startClientX: number;
+    startClientY: number;
+    offsetX: number;
+    offsetY: number;
+    moved: boolean;
+  } | null>(null);
   const panRef = useRef<{ startClientX: number; startClientY: number; startVp: ViewportTransform } | null>(null);
+  const pointersRef = useRef<Map<number, { clientX: number; clientY: number }>>(new Map());
+  const pinchRef = useRef<{ startDist: number; startVp: ViewportTransform; startMidSvg: { x: number; y: number } } | null>(null);
+  const vpRef = useRef<ViewportTransform>(INITIAL_VP);
   const rafRef = useRef<number>(0);
+
+  useEffect(() => {
+    vpRef.current = vp;
+  }, [vp]);
 
   const forceEdges = useMemo<ForceEdge[]>(
     () =>
@@ -82,7 +95,7 @@ export function CommunityMapPage() {
   const initialSim = useMemo(() => {
     if (!data) return { nodes: [] as ForceNode[], map: new Map<number, { x: number; y: number; r: number }>() };
     const nodes = createForceNodes(data.nodes, data.me_id);
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 60; i++) {
       if (stepForce(nodes, forceEdges, null, 1 / 60)) break;
     }
     const map = new Map<number, { x: number; y: number; r: number }>();
@@ -105,7 +118,7 @@ export function CommunityMapPage() {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduced) {
       for (let i = 0; i < 40; i++) {
-        if (stepForce(simNodesRef.current, forceEdges, draggedIdRef.current, 1 / 60)) break;
+        if (stepForce(simNodesRef.current, forceEdges, dragRef.current?.id ?? null, 1 / 60)) break;
       }
       flushPositions();
       return;
@@ -115,7 +128,7 @@ export function CommunityMapPage() {
     const tick = (now: number) => {
       const dt = (now - lastTs) / 1000;
       lastTs = now;
-      const settled = stepForce(simNodesRef.current, forceEdges, draggedIdRef.current, dt);
+      const settled = stepForce(simNodesRef.current, forceEdges, dragRef.current?.id ?? null, dt);
       flushPositions();
       if (!settled) {
         rafRef.current = requestAnimationFrame(tick);
@@ -183,42 +196,117 @@ export function CommunityMapPage() {
     [positions],
   );
 
-  // Wheel zoom centered on pointer (`react-force-graph` ergonomics)
-  const onWheel = (e: ReactWheelEvent<SVGSVGElement>) => {
-    if (!svgRef.current) return;
-    e.preventDefault();
-    const pt = svgPointFromClient(svgRef.current, e.clientX, e.clientY);
-    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    setVp((prev) => zoomAroundPoint(prev, prev.scale * factor, pt.x, pt.y));
+  const hasCanvas = Boolean(data && data.nodes.length > 0);
+
+  // Native non-passive wheel listener so zooming never scrolls the outer page or triggers passive warnings
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || !hasCanvas) return;
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const pt = svgPointFromClient(svg, e.clientX, e.clientY);
+      const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+      setVp((prev) => zoomAroundPoint(prev, prev.scale * factor, pt.x, pt.y));
+    };
+    svg.addEventListener('wheel', handleWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', handleWheel);
+  }, [hasCanvas]);
+
+  const startPinchIfTwoPointers = (svg: SVGSVGElement) => {
+    if (pointersRef.current.size !== 2) return false;
+    const [p1, p2] = [...pointersRef.current.values()];
+    const dist = Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
+    if (dist < 1) return false;
+    dragRef.current = null;
+    panRef.current = null;
+    setIsPanning(false);
+    pinchRef.current = {
+      startDist: dist,
+      startVp: vpRef.current,
+      startMidSvg: svgPointFromClient(svg, (p1.clientX + p2.clientX) * 0.5, (p1.clientY + p2.clientY) * 0.5),
+    };
+    return true;
   };
 
-  // Pan background or drag individual user nodes
+  // Pan background, drag individual user nodes, or pinch-zoom with two fingers
   const onBgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0 || draggedIdRef.current != null) return;
-    panRef.current = { startClientX: e.clientX, startClientY: e.clientY, startVp: vp };
-    setIsPanning(true);
+    if (e.button !== 0) return;
+    pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
     e.currentTarget.setPointerCapture(e.pointerId);
+    if (startPinchIfTwoPointers(e.currentTarget)) return;
+    if (dragRef.current != null) return;
+    panRef.current = { startClientX: e.clientX, startClientY: e.clientY, startVp: vpRef.current };
+    setIsPanning(true);
   };
 
   const onNodePointerDown = (e: ReactPointerEvent<SVGGElement>, id: number) => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    draggedIdRef.current = id;
-    dragMovedRef.current = false;
-    svgRef.current?.setPointerCapture(e.pointerId);
+    const svg = svgRef.current;
+    if (!svg) return;
+    pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+    svg.setPointerCapture(e.pointerId);
+    if (startPinchIfTwoPointers(svg)) return;
+
+    const pt = svgPointFromClient(svg, e.clientX, e.clientY);
+    const curVp = vpRef.current;
+    const wx = (pt.x - curVp.x) / curVp.scale;
+    const wy = (pt.y - curVp.y) / curVp.scale;
+    const node = simNodesRef.current.find((n) => n.id === id);
+    dragRef.current = {
+      id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      offsetX: node ? node.x - wx : 0,
+      offsetY: node ? node.y - wy : 0,
+      moved: false,
+    };
     wakeSimulation();
+  };
+
+  const onNodeKeyDown = (e: ReactKeyboardEvent<SVGGElement>, id: number) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      focusNode(id);
+    }
   };
 
   const onSvgPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
     if (!svg) return;
-    if (draggedIdRef.current != null) {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+    }
+    if (pinchRef.current && pointersRef.current.size === 2) {
+      const [p1, p2] = [...pointersRef.current.values()];
+      const dist = Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
+      const midSvg = svgPointFromClient(svg, (p1.clientX + p2.clientX) * 0.5, (p1.clientY + p2.clientY) * 0.5);
+      const ratio = dist / pinchRef.current.startDist;
+      const zoomed = zoomAroundPoint(
+        pinchRef.current.startVp,
+        pinchRef.current.startVp.scale * ratio,
+        pinchRef.current.startMidSvg.x,
+        pinchRef.current.startMidSvg.y,
+      );
+      setVp({
+        scale: zoomed.scale,
+        x: zoomed.x + (midSvg.x - pinchRef.current.startMidSvg.x),
+        y: zoomed.y + (midSvg.y - pinchRef.current.startMidSvg.y),
+      });
+      return;
+    }
+    if (dragRef.current) {
+      const d = dragRef.current;
+      if (!d.moved && Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY) > 5) {
+        d.moved = true;
+      }
+      if (!d.moved) return;
       const pt = svgPointFromClient(svg, e.clientX, e.clientY);
-      const wx = (pt.x - vp.x) / vp.scale;
-      const wy = (pt.y - vp.y) / vp.scale;
-      const node = simNodesRef.current.find((n) => n.id === draggedIdRef.current);
+      const curVp = vpRef.current;
+      const wx = (pt.x - curVp.x) / curVp.scale + d.offsetX;
+      const wy = (pt.y - curVp.y) / curVp.scale + d.offsetY;
+      const node = simNodesRef.current.find((n) => n.id === d.id);
       if (node) {
-        if (Math.hypot(wx - node.x, wy - node.y) > 4) dragMovedRef.current = true;
         node.x = wx;
         node.y = wy;
         node.vx = 0;
@@ -241,10 +329,14 @@ export function CommunityMapPage() {
   };
 
   const onSvgPointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
-    if (draggedIdRef.current != null) {
-      const id = draggedIdRef.current;
-      draggedIdRef.current = null;
-      if (!dragMovedRef.current) {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (dragRef.current) {
+      const { id, moved } = dragRef.current;
+      dragRef.current = null;
+      if (!moved) {
         setSelectedId(id);
       }
       wakeSimulation();
@@ -286,7 +378,6 @@ export function CommunityMapPage() {
               viewBox={`0 0 ${VIEW_SIZE} ${VIEW_SIZE}`}
               className="block h-[440px] w-full touch-none select-none sm:h-[580px]"
               style={{ cursor: isPanning ? 'grabbing' : 'grab' }}
-              onWheel={onWheel}
               onPointerDown={onBgPointerDown}
               onPointerMove={onSvgPointerMove}
               onPointerUp={onSvgPointerUp}
@@ -367,42 +458,17 @@ export function CommunityMapPage() {
                   const isActive = e.source === activeId || e.target === activeId;
                   const dimmed = activeId != null && !isActive;
                   return (
-                    <g key={`${e.source}-${e.target}`}>
-                      <line
-                        x1={pa.x}
-                        y1={pa.y}
-                        x2={pb.x}
-                        y2={pb.y}
-                        stroke={isActive ? 'var(--color-accent)' : 'currentColor'}
-                        className={isActive ? undefined : 'text-fg/20'}
-                        strokeOpacity={isActive ? 0.72 : dimmed ? 0.12 : 0.28}
-                        strokeWidth={isActive ? 1.5 + (e.match_pct / 100) * 2.5 : 1}
-                      />
-                      {isActive && (
-                        <g className="pointer-events-none">
-                          <rect
-                            x={(pa.x + pb.x) / 2 - 17}
-                            y={(pa.y + pb.y) / 2 - 9}
-                            width={34}
-                            height={18}
-                            rx={9}
-                            className="fill-raised"
-                            stroke="var(--color-accent)"
-                            strokeOpacity="0.5"
-                          />
-                          <text
-                            x={(pa.x + pb.x) / 2}
-                            y={(pa.y + pb.y) / 2}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            className="fill-accent font-bold tabular-nums"
-                            style={{ fontSize: 10 }}
-                          >
-                            {e.match_pct}%
-                          </text>
-                        </g>
-                      )}
-                    </g>
+                    <line
+                      key={`${e.source}-${e.target}`}
+                      x1={pa.x}
+                      y1={pa.y}
+                      x2={pb.x}
+                      y2={pb.y}
+                      stroke={isActive ? 'var(--color-accent)' : 'currentColor'}
+                      className={isActive ? undefined : 'text-fg/20'}
+                      strokeOpacity={isActive ? 0.68 : dimmed ? 0.1 : 0.24}
+                      strokeWidth={isActive ? 1.5 + (e.match_pct / 100) * 2.2 : 1}
+                    />
                   );
                 })}
 
@@ -419,11 +485,17 @@ export function CommunityMapPage() {
                   return (
                     <g
                       key={n.id}
-                      className="cursor-pointer transition-opacity duration-200"
-                      style={{ opacity: isLit || !hoverId ? 1 : 0.34 }}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${n.username}${n.match_with_me != null && !isMe ? `, совпадение ${n.match_with_me}%` : ''}`}
+                      className="cursor-pointer outline-none transition-opacity duration-200 focus-visible:opacity-100"
+                      style={{ opacity: isLit || !hoverId ? 1 : 0.32 }}
                       onMouseEnter={() => setHoverId(n.id)}
                       onMouseLeave={() => setHoverId(null)}
+                      onFocus={() => setHoverId(n.id)}
+                      onBlur={() => setHoverId(null)}
                       onPointerDown={(e) => onNodePointerDown(e, n.id)}
+                      onKeyDown={(e) => onNodeKeyDown(e, n.id)}
                     >
                       {/* Soft halo glow for active / self / selected */}
                       {(isMe || isPicked) && (
@@ -495,13 +567,54 @@ export function CommunityMapPage() {
                         y={ny + radius + 14}
                         textAnchor="middle"
                         className={cx('pointer-events-none font-semibold', isMe ? 'fill-accent' : 'fill-fg/95')}
-                        style={{ fontSize: 11.5 }}
+                        style={{
+                          fontSize: 11,
+                          paintOrder: 'stroke',
+                          stroke: 'var(--color-surface)',
+                          strokeWidth: 4,
+                          strokeLinejoin: 'round',
+                        }}
                       >
                         {n.username.length > 15 ? `${n.username.slice(0, 14)}…` : n.username}
                       </text>
                     </g>
                   );
                 })}
+
+                {/* Top overlay layer: hovered edge match % pills (never obscured by avatars) */}
+                {hoverId != null &&
+                  activeEdges.slice(0, 4).map((e) => {
+                    const pa = positions.get(e.source);
+                    const pb = positions.get(e.target);
+                    if (!pa || !pb) return null;
+                    if (Math.hypot(pb.x - pa.x, pb.y - pa.y) < 72) return null;
+                    const mx = (pa.x + pb.x) * 0.5;
+                    const my = (pa.y + pb.y) * 0.5;
+                    return (
+                      <g key={`pill-${e.source}-${e.target}`} className="pointer-events-none">
+                        <rect
+                          x={mx - 17}
+                          y={my - 9}
+                          width={34}
+                          height={18}
+                          rx={9}
+                          className="fill-raised"
+                          stroke="var(--color-accent)"
+                          strokeOpacity="0.6"
+                        />
+                        <text
+                          x={mx}
+                          y={my}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          className="fill-accent font-bold tabular-nums"
+                          style={{ fontSize: 10 }}
+                        >
+                          {e.match_pct}%
+                        </text>
+                      </g>
+                    );
+                  })}
               </g>
             </svg>
 

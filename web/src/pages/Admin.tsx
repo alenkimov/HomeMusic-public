@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { hasPerm } from '../lib/permissions';
 import { navigate } from '../lib/router';
 import { useSession } from '../lib/session';
 
@@ -8,8 +9,9 @@ import { useSession } from '../lib/session';
  */
 export function AdminPage() {
   const { me } = useSession();
+  const canInvite = hasPerm(me, 'invite_users');
   useEffect(() => {
-    navigate(me.is_admin ? '/users' : '/users?tab=invites', { replace: true });
-  }, [me.is_admin]);
+    navigate(me.is_admin ? '/users' : canInvite ? '/users?tab=invites' : '/users', { replace: true });
+  }, [me.is_admin, canInvite]);
   return null;
 }

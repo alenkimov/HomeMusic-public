@@ -5,6 +5,7 @@ export interface UnderlineTabOption<T extends string> {
   value: T;
   label: string;
   count?: number | null;
+  countSuffix?: string;
   dot?: boolean;
   accentCount?: boolean;
 }
@@ -76,6 +77,7 @@ export function UnderlineTabs<T extends string>({
                   )}
                 >
                   {opt.count}
+                  {opt.countSuffix}
                 </span>
               )}
             </button>

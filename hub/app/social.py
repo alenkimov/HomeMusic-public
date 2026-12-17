@@ -314,6 +314,20 @@ class CompatibilityResult:
     their_only_genres: list[str] = field(default_factory=list)
 
 
+def _fold_genres(weights: dict[str, float]) -> dict[str, tuple[str, float]]:
+    """Group genre weights case-insensitively, summing weights and preserving the strongest display name."""
+    grouped: dict[str, tuple[str, float, float]] = {}
+    for name, w in weights.items():
+        key = name.casefold()
+        prev = grouped.get(key)
+        if prev is None:
+            grouped[key] = (name, w, w)
+        else:
+            best_name, best_w, total_w = prev
+            grouped[key] = (name if w > best_w else best_name, max(w, best_w), total_w + w)
+    return {k: (name, total_w) for k, (name, _, total_w) in grouped.items()}
+
+
 def compute_compatibility(
     me: UserTaste | None,
     other: UserTaste | None,
@@ -321,6 +335,8 @@ def compute_compatibility(
 ) -> CompatibilityResult:
     raw, a_sim, v_sim, t_sim = raw_similarity(me, other)
     pct = score_pct_from_raw(raw)
+    me_g_by_key = _fold_genres(me.genre_weights if me else {})
+    other_g_by_key = _fold_genres(other.genre_weights if other else {})
     if me is None or other is None:
         return CompatibilityResult(
             score_pct=None,
@@ -341,11 +357,11 @@ def compute_compatibility(
                 aid for aid, _ in sorted((other.artist_weights if other else {}).items(), key=lambda kv: (-kv[1], kv[0]))[:6]
             ],
             my_only_genres=[
-                g for g, _ in sorted((me.genre_weights if me else {}).items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+                name for name, _ in sorted(me_g_by_key.values(), key=lambda kv: (-kv[1], kv[0]))[:6]
             ],
             shared_genres=[],
             their_only_genres=[
-                g for g, _ in sorted((other.genre_weights if other else {}).items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+                name for name, _ in sorted(other_g_by_key.values(), key=lambda kv: (-kv[1], kv[0]))[:6]
             ],
         )
 
@@ -366,9 +382,6 @@ def compute_compatibility(
     ]
     their_only_artists.sort(key=lambda x: (-x[1], x[0]))
 
-    # Case-insensitive genre grouping preserving display names
-    me_g_by_key = {g.casefold(): (g, w) for g, w in me.genre_weights.items()}
-    other_g_by_key = {g.casefold(): (g, w) for g, w in other.genre_weights.items()}
     shared_g_keys = me_g_by_key.keys() & other_g_by_key.keys()
 
     shared_genres_ranked = [

@@ -6,9 +6,31 @@ import { useHubQuery } from '../lib/query';
 import { forgetSnapshots, queryClient } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
 import { useSession } from '../lib/session';
-import { attempt } from '../lib/ui';
+import { attempt, toast } from '../lib/ui';
 import { QuotaMetersList } from './QuotaMeters';
 import { Button, ErrorState, Segmented, Sheet, SkeletonRows, cx } from './ui';
+
+export type ParsedQuota = { ok: true; value: number | null } | { ok: false };
+
+/** Parse an integer quota input (`quota_tracks`, `quota_upload_files`). Empty string clears override (`null`). */
+export function parseIntQuota(raw: string, max: number): ParsedQuota {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) return { ok: false };
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n < 0 || n > max) return { ok: false };
+  return { ok: true, value: n };
+}
+
+/** Parse a float GB quota input (`quota_download_gb`, `quota_upload_gb`). Preserves decimals like `0.5` or `1.5`. */
+export function parseFloatQuota(raw: string, max: number): ParsedQuota {
+  const trimmed = raw.trim().replace(',', '.');
+  if (!trimmed) return { ok: true, value: null };
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) return { ok: false };
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0 || n > max) return { ok: false };
+  return { ok: true, value: Math.round(n * 100) / 100 };
+}
 
 function syncUserCaches(userId: number, updated: AdminUserDetailOut) {
   queryClient.setQueryData(qk.system.adminUser(userId), updated);
@@ -56,29 +78,39 @@ export function UserAccessEditor({
     setPerms((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   };
 
-  const parseQuota = (raw: string): number | null => {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    const n = Number(trimmed);
-    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
-  };
-
   const saveAccess = async () => {
     if (u.id == null) return;
+    let quotasPayload: {
+      quota_tracks: number | null;
+      quota_download_gb: number | null;
+      quota_upload_gb: number | null;
+      quota_upload_files: number | null;
+    } | null = null;
+
+    if (editQuotas) {
+      const tracks = parseIntQuota(qTracks, 500_000);
+      const dlGb = parseFloatQuota(qDlGb, 5000);
+      const upGb = parseFloatQuota(qUpGb, 1000);
+      const upFiles = parseIntQuota(qUpFiles, 100_000);
+      if (!tracks.ok || !dlGb.ok || !upGb.ok || !upFiles.ok) {
+        toast('Проверьте значения лимитов: допускаются неотрицательные числа в пределах лимита', 'error');
+        return;
+      }
+      quotasPayload = {
+        quota_tracks: tracks.value,
+        quota_download_gb: dlGb.value,
+        quota_upload_gb: upGb.value,
+        quota_upload_files: upFiles.value,
+      };
+    }
+
     setSaving(true);
     const updated = await attempt(
       () =>
         api.adminSetUserAccess(u.id!, {
           role,
           permissions: role === 'moderator' ? perms : null,
-          quotas: editQuotas
-            ? {
-                quota_tracks: parseQuota(qTracks),
-                quota_download_gb: parseQuota(qDlGb),
-                quota_upload_gb: parseQuota(qUpGb),
-                quota_upload_files: parseQuota(qUpFiles),
-              }
-            : null,
+          quotas: quotasPayload,
         }),
       'Права и квоты сохранены',
     );
@@ -86,6 +118,11 @@ export function UserAccessEditor({
     if (updated) {
       setRole(effectiveRole(updated));
       setPerms([...(updated.permissions ?? [])]);
+      const ov = updated.quotas?.overrides;
+      setQTracks(ov?.quota_tracks != null ? String(ov.quota_tracks) : '');
+      setQDlGb(ov?.quota_download_gb != null ? String(ov.quota_download_gb) : '');
+      setQUpGb(ov?.quota_upload_gb != null ? String(ov.quota_upload_gb) : '');
+      setQUpFiles(ov?.quota_upload_files != null ? String(ov.quota_upload_files) : '');
       syncUserCaches(u.id, updated);
       if (isSelf) void refreshSession();
       onUpdated?.(updated);
@@ -185,6 +222,7 @@ export function UserAccessEditor({
                 <input
                   type="number"
                   min={0}
+                  step={1}
                   className="input h-9 text-sm"
                   placeholder="по умолчанию"
                   value={qTracks}
@@ -196,6 +234,7 @@ export function UserAccessEditor({
                 <input
                   type="number"
                   min={0}
+                  step="any"
                   className="input h-9 text-sm"
                   placeholder="по умолчанию"
                   value={qDlGb}
@@ -207,6 +246,7 @@ export function UserAccessEditor({
                 <input
                   type="number"
                   min={0}
+                  step="any"
                   className="input h-9 text-sm"
                   placeholder="по умолчанию"
                   value={qUpGb}
@@ -218,6 +258,7 @@ export function UserAccessEditor({
                 <input
                   type="number"
                   min={0}
+                  step={1}
                   className="input h-9 text-sm"
                   placeholder="по умолчанию"
                   value={qUpFiles}

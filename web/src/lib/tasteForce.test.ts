@@ -74,4 +74,23 @@ describe('tasteForce', () => {
     expect(400 * centered.scale + centered.x).toBeCloseTo(340, 6);
     expect(300 * centered.scale + centered.y).toBeCloseTo(340, 6);
   });
+
+  it('fans out a dense central cluster with enough clearance for avatars and username labels', () => {
+    const raw = Array.from({ length: 8 }, (_, i) => ({
+      id: i + 1,
+      x: Math.cos(i) * 0.02,
+      y: Math.sin(i) * 0.02,
+    }));
+    const nodes = createForceNodes(raw, 1);
+    const edges = raw.slice(1).map((n) => ({ source: 1, target: n.id, matchPct: 60 }));
+    for (let i = 0; i < 60; i++) {
+      if (stepForce(nodes, edges, null, 1 / 60)) break;
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
+        expect(d).toBeGreaterThan(nodes[i].radius + nodes[j].radius + 16);
+      }
+    }
+  });
 });

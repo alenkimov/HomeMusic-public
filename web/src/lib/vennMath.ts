@@ -119,8 +119,10 @@ export function layoutTwoCircleVenn(opts: {
   const cx1 = leftEdge + r1;
   const cx2 = cx1 + dist;
   const intersects = dist < r1 + r2 - 0.5;
-  // Optical center of the overlap lens: midpoint between right edge of circle1 and left edge of circle2
-  const lensCenterX = intersects ? ((cx1 + r1) + (cx2 - r2)) * 0.5 : (cx1 + cx2) * 0.5;
+  // Optical center of the overlap lens: midpoint between inner overlap bounds
+  const lensLeft = Math.max(cx1 - r1, cx2 - r2);
+  const lensRight = Math.min(cx1 + r1, cx2 + r2);
+  const lensCenterX = intersects ? (lensLeft + lensRight) * 0.5 : (cx1 + cx2) * 0.5;
 
   return { cx1, cx2, cy, r1, r2, lensCenterX, intersects };
 }

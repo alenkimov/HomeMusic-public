@@ -72,7 +72,7 @@ export function stepForce(
   for (const n of nodes) byId.set(n.id, n);
 
   // 1. Soft spring tether toward deterministic MDS anchor so taste geography never drifts away
-  const kAnchor = 6.5;
+  const kAnchor = 4.2;
   for (const n of nodes) {
     if (n.id === draggedId) {
       n.vx = 0;
@@ -92,8 +92,8 @@ export function stepForce(
     const dy = b.y - a.y;
     const dist = Math.hypot(dx, dy) || 0.001;
     const anchorDist = Math.hypot(b.ax - a.ax, b.ay - a.ay);
-    const strength = 0.8 + (Math.min(100, Math.max(0, e.matchPct)) / 100) * 2.4;
-    const rest = Math.max(a.radius + b.radius + 26, anchorDist * 0.94);
+    const strength = 0.65 + (Math.min(100, Math.max(0, e.matchPct)) / 100) * 1.9;
+    const rest = Math.max(a.radius + b.radius + 42, anchorDist * 0.96);
     const force = (dist - rest) * strength * step;
     const fx = (dx / dist) * force;
     const fy = (dy / dist) * force;
@@ -107,8 +107,8 @@ export function stepForce(
     }
   }
 
-  // 3. Pairwise collision repulsion so avatars & labels never overlap
-  const minGap = 24;
+  // 3. Pairwise collision repulsion (with extra vertical clearance for username labels below avatars)
+  const minGap = 36;
   for (let i = 0; i < nodes.length; i++) {
     const a = nodes[i];
     for (let j = i + 1; j < nodes.length; j++) {
@@ -116,7 +116,9 @@ export function stepForce(
       let dx = b.x - a.x;
       let dy = b.y - a.y;
       let dist = Math.hypot(dx, dy);
-      const minDist = a.radius + b.radius + minGap;
+      // Extra clearance when two nodes are stacked vertically so username labels stay legible
+      const verticalBias = dist > 0.001 ? Math.abs(dy) / dist : 0;
+      const minDist = a.radius + b.radius + minGap + verticalBias * 14;
       if (dist < minDist) {
         if (dist < 0.001) {
           const ang = (i * 2.39996 + j * 1.1) % (Math.PI * 2);
@@ -124,7 +126,7 @@ export function stepForce(
           dy = Math.sin(ang);
           dist = 1;
         }
-        const push = (minDist - dist) * 14 * step;
+        const push = (minDist - dist) * 18 * step;
         const px = (dx / dist) * push;
         const py = (dy / dist) * push;
         if (a.id !== draggedId) {

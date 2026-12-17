@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import type { CompatibilityOut, NdSongOut, SocialArtistOut } from '../api/types';
+import { plural } from '../lib/format';
 import { imageUrl } from '../lib/img';
 import { listen } from '../lib/listen';
 import { navigate } from '../lib/router';
@@ -229,7 +230,13 @@ export function TasteEuler({
               textAnchor="middle"
               dominantBaseline="central"
               className="pointer-events-none fill-fg font-bold tabular-nums"
-              style={{ fontSize: pct == null ? 16 : 30 }}
+              style={{
+                fontSize: pct == null ? 16 : 30,
+                paintOrder: 'stroke',
+                stroke: 'var(--color-surface)',
+                strokeWidth: 4,
+                strokeLinejoin: 'round',
+              }}
             >
               {pct == null ? '—' : `${pct}%`}
             </text>
@@ -238,10 +245,18 @@ export function TasteEuler({
               y={geom.cy + 18}
               textAnchor="middle"
               dominantBaseline="central"
-              className="pointer-events-none fill-fg/75 font-medium"
-              style={{ fontSize: 10.5 }}
+              className="pointer-events-none fill-fg/80 font-medium"
+              style={{
+                fontSize: 10.5,
+                paintOrder: 'stroke',
+                stroke: 'var(--color-surface)',
+                strokeWidth: 3,
+                strokeLinejoin: 'round',
+              }}
             >
-              {compat.shared_tracks_count > 0 ? `${compat.shared_tracks_count} общих тр.` : 'совпадение'}
+              {compat.shared_tracks_count > 0
+                ? `${compat.shared_tracks_count} ${plural(compat.shared_tracks_count, ['общий трек', 'общих трека', 'общих треков'])}`
+                : 'совпадение'}
             </text>
           </svg>
 
@@ -356,6 +371,16 @@ export function TasteEuler({
         </section>
       ) : (
         <div className="space-y-5">
+          {!topSharedTrack &&
+            sharedGenres.length === 0 &&
+            compat.shared_artists.length === 0 &&
+            compat.shared_tracks.length === 0 &&
+            compat.discover_tracks.length === 0 && (
+              <section className="rounded-2xl border border-line/50 bg-surface/60 p-5 text-sm text-muted">
+                У вас с {theirName} пока нет общих треков и исполнителей — посмотрите вкладки «Только у вас» и «Только у {theirName}» выше, чтобы сравнить коллекции.
+              </section>
+            )}
+
           {/* Spotify Blend "Top Shared Track" spotlight */}
           {topSharedTrack && (
             <section className="flex flex-wrap items-center gap-4 rounded-2xl border border-line/60 bg-surface/80 p-4">
