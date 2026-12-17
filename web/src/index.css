@@ -386,15 +386,19 @@ html[data-mobile-search='1'] {
 @media (hover: hover) and (pointer: fine) {
   /* :root, as the phone's values above: the later rule of the same weight is the one that holds */
   :root {
+    --color-bg: #000000; /* Spotify-style pure black outer window canvas (seamless with bottom player dock) */
     --app-w: 72rem;
     --side-w: clamp(14rem, 18vw, 18rem);
     --tabbar-h: 72px; /* Spotify-proportioned desktop player dock */
     --page-top: 8px;
   }
-  /* A computer's page is a panel a shade lighter than the window, as the side panel's cards are (`App.tsx`); what
-   * lies on it is a shade lighter still. */
+  .hm-sidebar > div {
+    background: #121212;
+  }
+  /* A computer's page is a rounded #121212 panel on the pure black window canvas, matching the sidebar panel;
+   * cards and controls inside it sit one shade lighter. */
   .hm-page {
-    --color-bg: #101012;
+    --color-bg: #121212;
     --color-surface: #18181b;
     --color-raised: #232326;
     --color-hover: #303034;
