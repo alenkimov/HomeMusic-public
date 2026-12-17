@@ -77,7 +77,10 @@ describe('media key routing', () => {
     expect(mediaSession.playbackState).toBe('playing');
     expect(mediaSession.setPositionState).toHaveBeenLastCalledWith({ duration: 337, playbackRate: 1, position: 65 });
 
-    actions.get('seekforward')?.({ action: 'seekforward', seekOffset: 15 });
+    actions.get('seekto')?.({ action: 'seekto', seekTime: 80 });
     expect(seekSpy).toHaveBeenCalledWith(80);
+    // Keep seekbackward/seekforward unset so iOS lock screen shows prev/next track instead of ±10s skip.
+    expect(actions.get('seekbackward')).toBeNull();
+    expect(actions.get('seekforward')).toBeNull();
   });
 });

@@ -273,19 +273,16 @@ export function updateMediaSession(
     ms.setActionHandler('play', handlers.resume);
     ms.setActionHandler('pause', handlers.pause);
     ms.setActionHandler('seekto', (d) => d.seekTime !== undefined && handlers.seek(d.seekTime));
-    ms.setActionHandler('seekbackward', (d) => {
-      const step = d.seekOffset && d.seekOffset > 0 ? d.seekOffset : 10;
-      handlers.seek(Math.max(0, getListenState().position - step));
-    });
-    ms.setActionHandler('seekforward', (d) => {
-      const cur = getListenState();
-      const step = d.seekOffset && d.seekOffset > 0 ? d.seekOffset : 10;
-      const cap = cur.duration > 0 ? cur.duration : cur.position + step;
-      handlers.seek(Math.min(cap, cur.position + step));
-    });
     ms.setActionHandler('nexttrack', handlers.next);
     ms.setActionHandler('previoustrack', handlers.prev);
   } catch {
     /* an action the browser doesn't know */
+  }
+  // Never register seekbackward/seekforward: iOS lock screen replaces prev/next track buttons with ±10s skip.
+  try {
+    ms.setActionHandler('seekbackward', null);
+    ms.setActionHandler('seekforward', null);
+  } catch {
+    /* unsupported action */
   }
 }
