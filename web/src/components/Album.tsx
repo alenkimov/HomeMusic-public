@@ -2,7 +2,7 @@ import { AlbumTitle } from './AlbumTitle';
 import type { ReactNode } from 'react';
 import type { AlbumOut, TrackOut } from '../api/types';
 import { recordTypeLabel, yearOf } from '../lib/format';
-import { Link, albumPath } from '../lib/router';
+import { Link, albumPath, artistPath, enc } from '../lib/router';
 import { menuPressProps, useContextMenu, type MenuAt } from './ContextMenu';
 import { IconButton, Cover, cx } from './ui';
 import { Hero } from './PageHero';
@@ -20,6 +20,7 @@ interface AlbumLook {
   /** the catalog's record type (album / single / ep / compile); none: «Альбом» */
   type?: string | null;
   artist?: string | null;
+  artistTo?: string | null;
   year?: number | null;
 }
 
@@ -31,8 +32,25 @@ function albumLine(a: AlbumLook, showArtist = true): string {
   return [recordTypeLabel(a.type) || 'Альбом', showArtist ? a.artist : null, a.year].filter(Boolean).join(' · ');
 }
 
+function albumLineNode(a: AlbumLook, showArtist = true): ReactNode {
+  if (!showArtist || !a.artist || !a.artistTo) return albumLine(a, showArtist);
+  const kind = recordTypeLabel(a.type) || 'Альбом';
+  return (
+    <>
+      {kind && <>{kind} · </>}
+      <Link to={a.artistTo} title={a.artist} className="transition-colors duration-150 hover:text-fg hover:underline active:opacity-75">
+        {a.artist}
+      </Link>
+      {a.year ? <> · {a.year}</> : null}
+    </>
+  );
+}
+
 export const catalogLook = (a: AlbumOut): AlbumLook => ({
   title: a.title, to: albumPath(a), cover: a.cover_small_url || a.cover_url, type: a.record_type, artist: a.artist,
+  artistTo: a.hub_artist_id || a.artist_ref
+    ? artistPath({ ref: a.artist_ref ?? '', hub_artist_id: a.hub_artist_id })
+    : (a.artist ? `/artist-named/${enc(a.artist)}` : null),
   year: yearOf(a),
 });
 
@@ -55,7 +73,7 @@ export function AlbumCard({ album, showArtist = true, overlay, extra, menu, clas
         ) : (
           <div className="mt-2 text-sm font-medium leading-tight"><AlbumTitle title={album.title} /></div>
         )}
-        <div className="mt-0.5 truncate text-xs text-muted">{albumLine(album, showArtist)}</div>
+        <div className="mt-0.5 truncate text-xs text-muted">{albumLineNode(album, showArtist)}</div>
         {extra}
       </div>
       {menu && m.shown && menu(m.at, m.close)}

@@ -12,7 +12,7 @@ import { withAlbumCover } from '../lib/albumTracks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { useReleases } from '../lib/releases';
-import { Link } from '../lib/router';
+import { Link, artistPath, enc } from '../lib/router';
 
 export function HomePage() {
   const releases = useReleases();
@@ -113,8 +113,17 @@ function NewReleases({ res }: { res: ReturnType<typeof useReleases> }) {
           </div>
         ) : undefined}>
         {res.data?.items.slice(0, 16).map((r) => (
-          <ShelfAlbum key={r.album_ref} to={'/album/' + encodeURIComponent(r.album_ref)}
-            title={r.title} artist={r.artist} cover={r.cover_url} date={r.release_date} fresh={r.new} />
+          <ShelfAlbum
+            key={r.album_ref}
+            to={'/album/' + enc(r.album_ref)}
+            refId={r.album_ref}
+            title={r.title}
+            artist={r.artist}
+            artistTo={r.artist_ref ? artistPath({ ref: r.artist_ref }) : (r.artist ? `/artist-named/${enc(r.artist)}` : null)}
+            cover={r.cover_url}
+            date={r.release_date}
+            fresh={r.new}
+          />
         )) ?? Array.from({ length: 8 }, (_, i) => <div key={i} aria-hidden className="pb-12"><div className="aspect-square rounded-md bg-surface" /></div>)}
       </MusicShelf>
     </section>
