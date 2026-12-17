@@ -29,12 +29,17 @@ function publish() {
   const pending = account === null ? [] : waiting();
   const removed = new Set(pending.flatMap((change) => change.kind === 'queue-remove'
     ? [...change.ids.map(String), ...change.sourceKeys] : []));
-  const entries = remote.map((entry) => ({ ...entry, key: entry.source_key ?? String(entry.id) }));
-  const synced = new Set(entries.map((entry) => entry.key));
-  const added = pending.flatMap((change) => change.kind === 'queue-add'
-    ? change.tracks.map((track, index) => ({ key: queueSourceKey(change.key, index), track })).filter((entry) => !synced.has(entry.key))
-    : []);
-  view = [...entries, ...added].filter((entry) => !removed.has(entry.key));
+  let list: ManualQueueEntry[] = remote.map((entry) => ({ ...entry, key: entry.source_key ?? String(entry.id) }));
+  const synced = new Set(list.map((entry) => entry.key));
+  for (const change of pending) {
+    if (change.kind !== 'queue-add') continue;
+    const batch = change.tracks
+      .map((track, index) => ({ key: queueSourceKey(change.key, index), track }))
+      .filter((entry) => !synced.has(entry.key));
+    if (!batch.length) continue;
+    list = change.front ? [...batch, ...list] : [...list, ...batch];
+  }
+  view = list.filter((entry) => !removed.has(entry.key));
   subscribers.forEach((notify) => notify());
 }
 
@@ -89,17 +94,18 @@ function canWriteDirectly() {
 }
 
 /** Queue the same ordered request online and offline. The local entries use the server's idempotency keys. */
-export async function addToQueue(tracks: readonly ListenTrack[]): Promise<number> {
+export async function addToQueue(tracks: readonly ListenTrack[], options?: { front?: boolean }): Promise<number> {
   const user = account;
   if (!tracks.length || user === null) return 0;
+  const front = Boolean(options?.front);
   let count = 0;
   try {
     for (let i = 0; i < tracks.length && user === account; i += 400) {
       const batch = tracks.slice(i, i + 400);
       const key = newEventId();
-      if (keep({ kind: 'queue-add', key, tracks: batch })) count += batch.length;
+      if (keep({ kind: 'queue-add', key, tracks: batch, ...(front ? { front: true } : {}) })) count += batch.length;
       else if (canWriteDirectly()) {
-        count += (await api.appendManualQueue(batch, user, key)).count;
+        count += (await api.appendManualQueue(batch, user, key, [], front)).count;
         await refreshManualQueue();
       }
       else throw new Error('Не удалось сохранить очередь на устройстве');
@@ -111,6 +117,9 @@ export async function addToQueue(tracks: readonly ListenTrack[]): Promise<number
   }
   return count;
 }
+
+/** Insert tracks at the very front of the manual queue so they play immediately after the current track. */
+export const addToQueueNext = (tracks: readonly ListenTrack[]): Promise<number> => addToQueue(tracks, { front: true });
 
 /** Remove by the stable key, including an entry whose upload may be in flight. */
 export async function removeManualQueue(keys: readonly string[]): Promise<number> {

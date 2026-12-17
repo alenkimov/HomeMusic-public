@@ -13,7 +13,7 @@ import { useLasting } from '../lib/hooks';
 import { downloadRef, listen, touchTrack, useListen, useTrackListenPhase, watchOnScreen } from '../lib/listen';
 import { listenTrack } from '../lib/playList';
 import { type ListenTrack } from '../lib/listenTrack';
-import { addToQueue } from '../lib/manualQueue';
+import { addToQueue, addToQueueNext } from '../lib/manualQueue';
 import { Link, albumPath, artistPath, enc } from '../lib/router';
 import { beginDragAction, dragActionOver, useDragMark } from '../lib/dragAction';
 import { beginDragSelect, dragSelectMoved, dragSelectOver, selectRange, showList, toggleSelected, useSelected, useSelectionCount, type SelTrack } from '../lib/selection';
@@ -33,7 +33,7 @@ import { openShare, prefetchTrackLinks } from '../lib/shareTrack';
 import { useTags } from '../lib/tags';
 import { QueueButton } from './QueueButton';
 import { SwipeRow } from './SwipeRow';
-import { SaveButton, TrackPlaylists } from './PlaylistsButton';
+import { SaveButton } from './PlaylistsButton';
 import { TrackMenuButton, type MenuExtra, type MenuTrack } from './TrackMenu';
 import { openTrackMenu, trackMenuAt } from '../lib/trackMenu';
 import { menuPressProps, useContextMenu } from './ContextMenu';
@@ -226,7 +226,6 @@ export function TrackRow({
     </button>
   );
   const cols = useTrackColumns();
-  const [picking, setPicking] = useState(false);
 
   const likeTarget = { targetType: 'track' as const, trackId: track.library_track_id, songId: track.owned ? track.nd_song_id : null, ref: track.ref, data: { ...track } };
   const liked = useLiked(likeTarget);
@@ -538,7 +537,7 @@ export function TrackRow({
     }} aria-selected={selected} data-track-row={releaseFeed || undefined}>
       <SwipeRow
         right={{ icon: 'queue', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueue([menuTrack.listen as ListenTrack])) toast(`В очереди: «${displayTitle}»`, 'success'); })(); } }}
-        left={{ icon: 'plus', armedIcon: 'check', onAction: () => setPicking(true) }}
+        left={{ icon: 'queueNext', onAction: () => { void (async () => { if (needsFile) return void toast('У трека нет файла: выберите его в меню', 'info'); if (await addToQueueNext([menuTrack.listen as ListenTrack])) toast(`Следующим: «${displayTitle}»`, 'success'); })(); } }}
       >
         <div className={cx('flex min-h-16 items-center transition-colors duration-150', releaseFeed ? 'group/track min-w-0 gap-1 rounded-lg pl-2 py-1 @min-[27rem]/releases:gap-2 @min-[27rem]/releases:pr-2 hover:bg-fg/[0.06] focus-within:bg-fg/[0.06] active:bg-fg/[0.11]' : 'gap-1 pl-4 pr-1 active:bg-fg/[0.08]', selected && 'bg-accent/15', unreachable && 'opacity-40', grey)}>
           {releaseFeed ? (
@@ -568,7 +567,6 @@ export function TrackRow({
           </span>
         </div>
       </SwipeRow>
-      {picking && <TrackPlaylists track={menuTrack} onClose={() => setPicking(false)} />}
     </div>
   );
 }

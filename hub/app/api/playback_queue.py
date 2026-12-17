@@ -21,6 +21,7 @@ class AppendIn(Schema):
     expected_user_id: queue.QueueId
     request_id: str = Field(min_length=1, max_length=48)
     finished: set[Annotated[int, Field(ge=0, lt=400)]] = Field(default_factory=set, max_length=400)
+    front: bool = False
 
 
 class RemoveIn(Schema):
@@ -49,7 +50,7 @@ async def append(body: AppendIn, user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")) -> CountOut:
     if body.expected_user_id != user.id:
         raise HTTPException(409, "Очередь принадлежит другому аккаунту")
-    count = await queue.append(s, user.id, body.tracks, source_key=f"web:{body.request_id}", finished=body.finished)
+    count = await queue.append(s, user.id, body.tracks, source_key=f"web:{body.request_id}", finished=body.finished, front=body.front)
     # A previous upload may have succeeded without its response reaching the device.
     removed = 0
     if body.finished and count < len(body.tracks):

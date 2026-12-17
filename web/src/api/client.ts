@@ -188,8 +188,8 @@ export type TidyDecision = 'accept' | 'duplicate' | 'reject' | 'reopen' | 'rever
 
 export const api = {
   manualQueue: (signal?: AbortSignal) => request<RemoteQueueEntry[]>('GET', '/api/playback/queue', { signal }),
-  appendManualQueue: (tracks: readonly ListenTrack[], expected_user_id: number, request_id: string, finished: number[] = [], signal?: AbortSignal) =>
-    request<Answer<'/api/playback/queue', 'post'>>('POST', '/api/playback/queue', { json: { tracks, expected_user_id, request_id, finished }, signal }),
+  appendManualQueue: (tracks: readonly ListenTrack[], expected_user_id: number, request_id: string, finished: number[] = [], front = false, signal?: AbortSignal) =>
+    request<Answer<'/api/playback/queue', 'post'>>('POST', '/api/playback/queue', { json: { tracks, expected_user_id, request_id, finished, ...(front ? { front: true } : {}) }, signal }),
   removeManualQueue: (ids: number[], source_keys: string[], expected_user_id: number, signal?: AbortSignal) =>
     request<Answer<'/api/playback/queue/remove', 'post'>>('POST', '/api/playback/queue/remove', { json: { ids, source_keys, expected_user_id }, signal }),
   moveManualQueue: (id: number, before_id: number | null) => request<OkOut>('POST', `/api/playback/queue/${id}/move`, { json: { before_id } }),

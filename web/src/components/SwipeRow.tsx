@@ -6,8 +6,8 @@ const THRESHOLD = 84; // past it the action fires on release
 const MAX = 170;
 const EDGE = 24; // a swipe from the very edge of the screen is the browser's «back»
 
-/** A list row on a touch screen that is swiped aside: to the right — `right` (into the queue), to the left — `left`
- * (into a playlist). The plate under the row turns to the accent color once the action would fire; released
+/** A list row on a touch screen that is swiped aside: to the right — `right` (end of queue), to the left — `left`
+ * (front of queue / play next). The plate under the row turns to the accent color once the action would fire; released
  * earlier, the row goes back and nothing happens. Crossing that point buzzes the phone. A vertical move scrolls the page as usual. */
 export function SwipeRow({
   right,

@@ -33,7 +33,7 @@ export type Change =
   | { kind: 'membership'; key: string; tracks: string[]; add: string[]; remove: string[] }
   | { kind: 'tags'; key: string; tracks: string[]; add: number[]; remove: number[] }
   | { kind: 'shuffle-mode'; key: string; mode: ShuffleMode }
-  | { kind: 'queue-add'; key: string; tracks: readonly ListenTrack[] }
+  | { kind: 'queue-add'; key: string; tracks: readonly ListenTrack[]; front?: boolean }
   | { kind: 'queue-remove'; key: string; ids: number[]; sourceKeys: string[] };
 
 export const queueSourceKey = (requestId: string, index: number) => `web:${requestId}:${index}`;
@@ -163,7 +163,7 @@ async function send(c: Change, account: number): Promise<unknown> {
   if (c.kind === 'queue-add') {
     const removed = new Set(waiting().flatMap((change) => change.kind === 'queue-remove' ? change.sourceKeys : []));
     const finished = c.tracks.flatMap((_, index) => removed.has(queueSourceKey(c.key, index)) ? [index] : []);
-    await api.appendManualQueue(c.tracks, account, c.key, finished, signal);
+    await api.appendManualQueue(c.tracks, account, c.key, finished, !!c.front, signal);
     return api.manualQueue(signal);
   }
   if (c.kind === 'queue-remove') {

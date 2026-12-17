@@ -85,7 +85,7 @@ async def _lock_order(s: AsyncSession, user_id: int) -> None:
 
 
 async def append(s: AsyncSession, user_id: int, tracks: list[QueueTrack], *, source_key: str | None = None,
-                 finished: set[int] | None = None) -> int:
+                 finished: set[int] | None = None, front: bool = False) -> int:
     await _lock_order(s, user_id)
     now = utcnow()
     await s.execute(delete(PlaybackQueueItem).where(
@@ -109,7 +109,15 @@ async def append(s: AsyncSession, user_id: int, tracks: list[QueueTrack], *, sou
         return 0
     statement = insert(PlaybackQueueItem).values(rows).on_conflict_do_nothing(
         index_elements=["user_id", "source_key"]).returning(PlaybackQueueItem.id)
-    return len((await s.scalars(statement)).all())
+    inserted_ids = list((await s.scalars(statement)).all())
+    if front and inserted_ids:
+        inserted_order = {entry_id: idx for idx, entry_id in enumerate(inserted_ids)}
+        pending = list(await s.scalars(_ordered(user_id)))
+        head = sorted((row for row in pending if row.id in inserted_order), key=lambda row: inserted_order[row.id])
+        tail = [row for row in pending if row.id not in inserted_order]
+        for position, row in enumerate(head + tail):
+            row.position = position
+    return len(inserted_ids)
 
 
 async def remove(s: AsyncSession, user_id: int, ids: list[int], source_keys: list[str]) -> int:

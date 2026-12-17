@@ -13,7 +13,7 @@ import { openVersions } from '../lib/versions';
 import { setDisliked, useDisliked, type DislikeTarget } from '../lib/dislikes';
 import { next, stopListening, useListen } from '../lib/listen';
 import { type ListenTrack } from '../lib/listenTrack';
-import { addToQueue } from '../lib/manualQueue';
+import { addToQueue, addToQueueNext } from '../lib/manualQueue';
 import { albumPath, artistPath, enc, navigate } from '../lib/router';
 import { hasPerm } from '../lib/permissions';
 import { openReportTrack } from '../lib/reportTrack';
@@ -199,7 +199,8 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
   const entries: MenuEntry[] = [
     keepable && { icon: 'playlist', label: 'Добавить в плейлист', shortcut: 'P', submenu: (close) => <PlaylistsSubmenu track={track} onClose={close} />, onSelect: onPlaylists },
     keepable && { icon: 'heart', label: liked ? 'Убрать из «Любимого»' : 'Добавить в «Любимое»', shortcut: 'L', active: liked, onSelect: () => void toggleLike(like) },
-    queueable && { icon: 'queue', label: 'Добавить в очередь', shortcut: 'Q', onSelect: () => void addToQueue([track.listen as ListenTrack]) },
+    queueable && { icon: 'queueNext', label: 'Включить следующим', onSelect: () => { void addToQueueNext([track.listen as ListenTrack]).then((n) => n && toast(`Следующим: «${track.title}»`, 'success')); } },
+    queueable && { icon: 'queue', label: 'Добавить в очередь', shortcut: 'Q', onSelect: () => { void addToQueue([track.listen as ListenTrack]).then((n) => n && toast(`В очереди: «${track.title}»`, 'success')); } },
     ...(extra ?? []).map((x) => ({ icon: x.icon, label: x.label, shortcut: x.shortcut, onSelect: x.onClick })),
     'sep',
     artistTo && {
