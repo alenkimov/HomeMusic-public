@@ -271,6 +271,68 @@ html[data-mobile-search='1'] {
   animation: hm-fade-up 0.18s ease-out;
 }
 
+@keyframes hm-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hm-lyric-card-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes hm-lyric-menu-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes hm-fs-lyrics-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.hm-lyric-focus-backdrop {
+  animation: hm-fade-in 180ms ease-out both;
+}
+.hm-lyric-focus-card {
+  animation: hm-fade-in 180ms ease-out both;
+}
+.hm-lyric-focus-menu {
+  transform-origin: top center;
+  animation: hm-fade-in 180ms ease-out both;
+}
+.hm-fs-lyrics {
+  animation: hm-fade-in 180ms ease-out both;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hm-lyric-focus-card {
+    animation: hm-lyric-card-pop 280ms ease-out both;
+    animation-timing-function: linear(0, 0.45 16%, 1.05 42%, 0.99 68%, 1);
+  }
+  .hm-lyric-focus-menu {
+    animation: hm-lyric-menu-pop 260ms ease-out 35ms both;
+    animation-timing-function: linear(0, 0.5 18%, 1.04 46%, 0.99 72%, 1);
+  }
+  .hm-fs-lyrics {
+    animation: hm-fs-lyrics-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
 @keyframes hm-shimmer {
   0% {
     background-position: -200px 0;

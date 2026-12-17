@@ -14,7 +14,7 @@ import { useSession } from '../lib/session';
 import { useTrackTags } from '../lib/tags';
 import { dropMark, tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { fixesOf, type Fix } from '../lib/lyricsFixes';
-import { ContextMenu, menuPressProps, type MenuAt, type MenuEntry } from './ContextMenu';
+import { LyricLineFocusMenu, useLyricLinePress, type LyricFocusEntry, type LyricFocusState } from './LyricLineMenu';
 import { TidyMarkButton } from './TidyMark';
 import { Icon, type IconName } from './Icon';
 import { BackgroundVocals, InterludeDots, KaraokeWords } from './LyricsKaraoke';
@@ -54,7 +54,7 @@ function ActiveWords({ line, ms, playing, clock, offset }: {
   return <KaraokeWords line={line} ms={playing && Math.abs(frame - ms) < 120 ? frame : ms} />;
 }
 
-export function Lyrics({ refId, songId }: { refId: string; songId?: string | null }) {
+export function Lyrics({ refId, songId, showControls = true }: { refId: string; songId?: string | null; showControls?: boolean }) {
   const { me } = useSession();
   const canEditLyrics = hasPerm(me, 'edit_lyrics');
   const playingTrack = useListen((s) => s.track);
@@ -79,7 +79,8 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     setLoading(!have);
   }
   const [picking, setPicking] = useState<false | 'list' | 'manual'>(false);
-  const [lineMenu, setLineMenu] = useState<{ index: number; at: MenuAt | null } | null>(null);
+  const [lineMenu, setLineMenu] = useState<LyricFocusState | null>(null);
+  const { pressing, pressProps } = useLyricLinePress(setLineMenu);
   // the translation: asked for when it is on, for this text, in the listener's language (lib/lyrics.ts)
   const prefs = useTranslatePrefs();
   const [tr, setTr] = useState<LyricsTranslation | null>(null);
@@ -276,10 +277,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     else toast('Не удалось скопировать', 'error');
   };
 
-  const lineMenuProps = (index: number) =>
-    menuPressProps((at) => setLineMenu({ index, at: at ?? null }));
-
-  const buildMenuEntries = (index: number): MenuEntry[] => {
+  const buildMenuEntries = (index: number): LyricFocusEntry[] => {
     const orig = (sourceLines[index] ?? '').trim();
     const trans = (tl?.[index] ?? '').trim();
     const hasLineTrans = Boolean(orig && trans && trans !== orig);
@@ -455,7 +453,10 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
           ref={box}
           onWheel={hold}
           onTouchMove={hold}
-          className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-1 py-[24%] [mask-image:linear-gradient(transparent,black_16%,black_84%,transparent)]"
+          className={cx(
+            'no-scrollbar min-h-0 flex-1 overflow-y-auto px-1 [mask-image:linear-gradient(transparent,black_16%,black_84%,transparent)]',
+            showControls ? 'py-[24%]' : 'py-[20%]',
+          )}
         >
           {timed ? (
             <>
@@ -463,22 +464,26 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
               {lines.map((ln, i) => {
                 const opp = Boolean(ln.opposite);
                 const isActive = i === at && !pause;
+                const isPressing = pressing === i;
+                const isFocused = lineMenu?.index === i;
                 return (
                   <div key={i} className={fixes.has(i) ? 'flex items-center gap-1' : undefined}>
                     <button
                       type="button"
                       data-line={i}
                       data-lyric-blur={blurStep(i)}
-                      {...lineMenuProps(i)}
+                      {...pressProps(i)}
                       onClick={() => {
                         held.current = 0;
                         setHolding(false);
                         seek(Math.max(0, (ln.t + offset) / 1000));
                       }}
                       className={cx(
-                        'block min-w-0 rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform] duration-300 hover:bg-fg/5 lg:py-2 lg:text-[clamp(1.625rem,2.1vw,2.125rem)] lg:leading-[1.32]',
+                        'block min-w-0 select-none rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform,background-color] duration-300 hover:bg-fg/5 [-webkit-touch-callout:none] lg:py-2 lg:text-[clamp(1.625rem,2.1vw,2.125rem)] lg:leading-[1.32]',
                         opp ? 'ml-auto w-[92%] origin-right text-right' : 'w-full origin-left text-left',
                         isActive ? (aiming ? 'scale-100 text-accent' : 'scale-100 text-fg') : 'scale-[0.97] text-fg/40 hover:text-fg/70',
+                        isPressing && '!scale-[0.985] bg-fg/[0.09] !text-fg',
+                        isFocused && 'opacity-0',
                       )}
                     >
                       {fixes.has(i) && !(replace && tl?.[i]) ? (
@@ -522,11 +527,18 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
                 ) : (
                   line
                 );
+                const isPressing = pressing === i;
+                const isFocused = lineMenu?.index === i;
                 return (
                   <p
                     key={i}
-                    {...lineMenuProps(i)}
-                    className={cx('min-h-[1.2em] rounded-lg px-2 py-0.5 hover:bg-fg/5', hasFix && 'flex items-center gap-2')}
+                    {...pressProps(i)}
+                    className={cx(
+                      'min-h-[1.2em] select-none rounded-lg px-2 py-0.5 transition-[opacity,transform,background-color] duration-200 hover:bg-fg/5 [-webkit-touch-callout:none]',
+                      hasFix && 'flex items-center gap-2',
+                      isPressing && 'scale-[0.985] bg-fg/[0.09]',
+                      isFocused && 'opacity-0',
+                    )}
                   >
                     <span className={hasFix ? 'min-w-0 flex-1' : 'block'}>
                       {body}
@@ -553,7 +565,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
           </span>
         </div>
       )}
-      {footer}
+      {showControls && footer}
       {trOpen && data.track_id !== null && (
         <TranslateSheet
           trackId={data.track_id}
@@ -590,16 +602,16 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
         />
       )}
       {lineMenu && (
-        <ContextMenu
-          at={lineMenu.at}
-          head={{
-            title: (sourceLines[lineMenu.index] ?? '').trim() || 'Текст песни',
-            sub: (() => {
-              const o = (sourceLines[lineMenu.index] ?? '').trim();
-              const t = (tl?.[lineMenu.index] ?? '').trim();
-              return t && t !== o ? t : undefined;
-            })(),
-          }}
+        <LyricLineFocusMenu
+          rect={lineMenu.rect}
+          line={(sourceLines[lineMenu.index] ?? '').trim()}
+          reading={latin?.[lineMenu.index]?.trim() || undefined}
+          translation={(() => {
+            const o = (sourceLines[lineMenu.index] ?? '').trim();
+            const t = (tl?.[lineMenu.index] ?? '').trim();
+            return t && t !== o ? t : undefined;
+          })()}
+          timeMs={timed && lines[lineMenu.index] ? Math.max(0, lines[lineMenu.index].t + offset) : null}
           entries={buildMenuEntries(lineMenu.index)}
           onClose={() => setLineMenu(null)}
         />
