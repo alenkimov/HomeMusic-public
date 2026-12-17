@@ -1,4 +1,4 @@
-import { useScrubAt } from '../lib/seek';
+import { useSeekAim } from '../lib/seek';
 import { knownLyrics, loadLyrics, putLyrics, useRememberedLyrics, keptTranslation } from '../lib/trackLyrics';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
@@ -15,6 +15,7 @@ import { ContextMenu, menuPressProps, type MenuAt, type MenuEntry } from './Cont
 import { TidyMarkButton } from './TidyMark';
 import { Icon, type IconName } from './Icon';
 import { BackgroundVocals, InterludeDots, KaraokeWords } from './LyricsKaraoke';
+import { AimedLine } from './SeekLine';
 import { LyricsVariants } from './LyricsVariants';
 import { ServiceBadge } from './ServiceBadge';
 import { Button, Checkbox, IconButton, Sheet, Spinner, cx } from './ui';
@@ -62,7 +63,8 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     setShown(r);
     putLyrics(refId, songId, r);
   };
-  const scrubAt = useScrubAt(); // the seek bar's handle is being dragged: the text goes where it is
+  const seekAim = useSeekAim(); // mouse hover or dragging along the seek bar previews the target line in green
+  const aiming = seekAim !== null;
   const [loading, setLoading] = useState(() => !knownLyrics(refId, songId));
   if (lyricsKey !== currentLyricsKey) {
     setLyricsKey(currentLyricsKey);
@@ -171,7 +173,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     setAccepting(false);
   };
   const offset = data?.offset_ms ?? 0;
-  const now = scrubAt !== null ? scrubAt * 1000 : ms;
+  const now = aiming ? seekAim * 1000 : ms;
   const at = timed ? activeLine(lines, now - offset) : -1;
   const pause = timed ? breakAt(lines, at, now - offset) : null;
   const reading = data?.reading ?? null;
@@ -182,7 +184,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
   // another text); from then on it follows the song smoothly
   const placed = useRef<readonly LyricsLine[] | null>(null);
   useLayoutEffect(() => {
-    if (at < 0 || lineMenu || (scrubAt === null && performance.now() < held.current)) return;
+    if (at < 0 || lineMenu || (!aiming && performance.now() < held.current)) return;
     // only the text's own box is scrolled: `scrollIntoView` would move the whole page too, once the last lines cannot
     // be centred inside the box
     const el = box.current?.querySelector<HTMLElement>(`[data-line="${at}"]`);
@@ -192,8 +194,8 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
     const first = placed.current !== lines;
     placed.current = lines;
     box.current.scrollTo({ top: box.current.scrollTop + line.top - frame.top - (frame.height - line.height) * 0.42,
-      behavior: scrubAt === null && !first ? 'smooth' : 'auto' });
-  }, [at, lines, scrubAt, lineMenu]);
+      behavior: !aiming && !first ? 'smooth' : 'auto' });
+  }, [at, lines, aiming, lineMenu]);
 
   const shift = (by: number) => {
     if (!data?.track_id) return;
@@ -431,7 +433,7 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
                       className={cx(
                         'block min-w-0 rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform] duration-300 hover:bg-fg/5 lg:py-2 lg:text-[clamp(1.625rem,2.1vw,2.125rem)] lg:leading-[1.32]',
                         opp ? 'ml-auto w-[92%] origin-right text-right' : 'w-full origin-left text-left',
-                        isActive ? 'scale-100 text-fg' : 'scale-[0.97] text-fg/40 hover:text-fg/70',
+                        isActive ? (aiming ? 'scale-100 text-accent' : 'scale-100 text-fg') : 'scale-[0.97] text-fg/40 hover:text-fg/70',
                       )}
                     >
                       {fixes.has(i) && !(replace && tl?.[i]) ? (
@@ -439,7 +441,11 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
                       ) : replace && tl?.[i] ? (
                         tl[i]
                       ) : isActive && ln.words ? (
-                        <ActiveWords line={ln} ms={now - offset} playing={playing && scrubAt === null} clock={clock} offset={offset} />
+                        aiming ? (
+                          <AimedLine line={ln} ms={now - offset} dim="text-accent/45" bright="text-accent" />
+                        ) : (
+                          <ActiveWords line={ln} ms={now - offset} playing={playing} clock={clock} offset={offset} />
+                        )
                       ) : ruby?.[i]?.length ? (
                         <Ruby pieces={ruby[i]} />
                       ) : (

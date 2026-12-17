@@ -5,11 +5,15 @@ import { openTagsSheet, tagKey, tagLabel, useTrackTags, type Tag } from '../lib/
 import { PlayerLight } from '../components/PlayerLight';
 import { FileRow } from '../components/FileInfo';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
 import { PlaybackDevicesButton } from '../components/PlaybackDevices';
 import { Lyrics } from '../components/Lyrics';
+import { InterludeDots, KaraokeWords } from '../components/LyricsKaraoke';
+import { activeLine, breakAt, type LyricsLine } from '../lib/lyrics';
+import { useTrackLyrics } from '../lib/trackLyrics';
 import { SaveButton } from '../components/PlaylistsButton';
 import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
 import { AlbumMenu, CreditedArtistMenu, NdAlbumMenu } from '../components/EntityMenus';
@@ -29,10 +33,11 @@ import { useLasting } from '../lib/hooks';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { lyricsAsked, queueAsked } from '../lib/playerQueue';
-import { useSeek, useScrubAt } from '../lib/seek';
-import { SeekLine } from '../components/SeekLine';
+import { useSeek, useScrubAt, useSeekAim } from '../lib/seek';
+import { AimedLine, SeekLine } from '../components/SeekLine';
 import { listenTopPull } from '../lib/topPull';
 import { cycleRepeat, cycleShuffle, downloadRef, hasNext, hasPrev, next, prev, toggle, useListen } from '../lib/listen';
+import { getListenState } from '../lib/listenState';
 import { listPolicy } from '../lib/playbackModes';
 import { isUpload, type ListenTrack, artistTo, creditedOf } from '../lib/listenTrack';
 import { filePickerTarget, openFindFile } from '../lib/findFile';
@@ -141,6 +146,56 @@ export function PlayerPage() {
   const lyrics = lyricsOn;
   const wide = useWide();
   const [queueOpen, setQueueOpen] = useState(() => queueAsked() && !lyricsWanted);
+  const [artFocusOn, setArtFocusOn] = useState(false);
+  const artFocus = desktop && artFocusOn;
+  const artRef = useRef<HTMLButtonElement>(null);
+  const focusLyrics = useTrackLyrics(artFocus ? track?.ref : null, artFocus ? (info?.nd_song_id ?? track?.nd_song_id) : null);
+  const hasFocusLyric = artFocus && !!focusLyrics?.lines?.length;
+
+  const runArtTransition = useCallback((mutate: () => void, refocusArt = false) => {
+    const el = artRef.current;
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const startVT = typeof document !== 'undefined'
+      ? (document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } }).startViewTransition?.bind(document)
+      : undefined;
+    if (!startVT || reduce || !el) {
+      mutate();
+      if (refocusArt) artRef.current?.focus();
+      return;
+    }
+    el.style.viewTransitionName = 'hm-player-art';
+    const transition = startVT(() => {
+      flushSync(mutate);
+      if (artRef.current) artRef.current.style.viewTransitionName = 'hm-player-art';
+    });
+    void transition.finished.finally(() => {
+      if (artRef.current) artRef.current.style.viewTransitionName = '';
+      if (el !== artRef.current) el.style.viewTransitionName = '';
+      if (refocusArt) artRef.current?.focus();
+    });
+  }, []);
+
+  const toggleArtFocus = useCallback((refocus = false) => {
+    if (!desktop) return;
+    runArtTransition(() => setArtFocusOn((v) => !v), refocus);
+  }, [desktop, runArtTransition]);
+
+  const exitArtFocus = useCallback((refocus = false) => {
+    if (!artFocusOn) return;
+    runArtTransition(() => setArtFocusOn(false), refocus);
+  }, [artFocusOn, runArtTransition]);
+
+  useEffect(() => {
+    if (!artFocus) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.fullscreenElement) {
+        e.preventDefault();
+        exitArtFocus(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [artFocus, exitArtFocus]);
   // «Во весь экран» (a wide screen): the page takes the whole screen and keeps it awake. What is so is read from the
   // browser: the whole screen is also left by Esc
   const [full, setFull] = useState(() => !!document.fullscreenElement);
@@ -176,6 +231,15 @@ export function PlayerPage() {
     if (panel.getBoundingClientRect().top > window.innerHeight * .6) panel.scrollIntoView({ block: 'start' });
   }, [desktop, queueOpen, textShown]);
   const toggleLyrics = useCallback(() => {
+    if (artFocus) {
+      runArtTransition(() => {
+        setArtFocusOn(false);
+        setQueueOpen(false);
+        setLyrics(true);
+      });
+      try { localStorage.setItem('hm-player-lyrics', '1'); } catch { /* optional */ }
+      return;
+    }
     const on = !textShown; // under the queue the text is not seen: its button then asks for it, and the queue closes
     if (textHidden) setQueueOpen(false);
     setLyrics(on);
@@ -184,17 +248,26 @@ export function PlayerPage() {
     } catch {
       /* the choice lives until the page is closed */
     }
-  }, [textShown, textHidden]);
+  }, [artFocus, runArtTransition, textShown, textHidden]);
 
   useEffect(() => {
-    const queue = () => setQueueOpen((v) => !v);
+    const queue = () => {
+      if (artFocus) {
+        runArtTransition(() => {
+          setArtFocusOn(false);
+          setQueueOpen(true);
+        });
+        return;
+      }
+      setQueueOpen((v) => !v);
+    };
     window.addEventListener('hm:lyrics', toggleLyrics);
     window.addEventListener('hm:queue', queue);
     return () => {
       window.removeEventListener('hm:lyrics', toggleLyrics);
       window.removeEventListener('hm:queue', queue);
     };
-  }, [toggleLyrics]);
+  }, [artFocus, runArtTransition, toggleLyrics]);
 
   const shownWaiting = useLasting(phase === 'resolving' || phase === 'loading'); // a wait one notices
   const cover = track?.cover_small_url || track?.cover_url;
@@ -225,7 +298,7 @@ export function PlayerPage() {
     await downloadRef(track.ref);
     setBusy(false);
   };
-  const side = !wide && !desktop ? null : queueOpen ? 'queue' : lyrics ? 'lyrics' : null;
+  const side = artFocus || (!wide && !desktop) ? null : queueOpen ? 'queue' : lyrics ? 'lyrics' : null;
   const text = <Lyrics refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />;
   const trackCtx = !isUpload(track) ? trackMenuProps(menuTrackOf(track, info), undefined, true) : {};
 
@@ -248,7 +321,11 @@ export function PlayerPage() {
   );
 
   return (
-    <div data-player-panel={side ?? undefined} className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', side && 'hm-split lg:max-w-6xl')}>
+    <div
+      data-player-panel={side ?? undefined}
+      data-focus-lyric={hasFocusLyric ? '' : undefined}
+      className={cx('pt-safe relative isolate mx-auto flex min-h-dvh max-w-2xl flex-col pb-[calc(24px+env(safe-area-inset-bottom))]', desktop && 'hm-stage', artFocus && 'hm-art-focus', side && 'hm-split lg:max-w-6xl')}
+    >
       {/* the page's own light: the look chosen on this device («Меню» → «Фон плеера») */}
       <PlayerLight cover={cover} />
       <div className="flex h-14 shrink-0 items-center gap-1 px-2">
@@ -263,7 +340,10 @@ export function PlayerPage() {
         {!desktop && <IconButton icon="lyrics" label={textShown ? 'Скрыть текст' : 'Показать текст'} aria-pressed={textShown} onClick={toggleLyrics} className={textShown ? '!text-accent' : 'text-muted hover:text-fg'} />}
       </div>
 
-      <div className={cx(desktop && 'hm-stage-body', side && !desktop && 'grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')}>
+      <div
+        className={cx(desktop && 'hm-stage-body', side && !desktop && 'grid grid-cols-[minmax(0,24rem)_minmax(0,1fr)] items-start gap-x-8 px-4')}
+        onClick={artFocus ? (e) => { if (e.target === e.currentTarget) exitArtFocus(false); } : undefined}
+      >
         {side ? (
           <div ref={panelRef} className={desktop ? 'hm-panel min-w-0' : 'sticky top-2 order-2 h-[calc(100dvh-5.5rem)] min-w-0'}>
             {side === 'queue' ? (
@@ -279,17 +359,46 @@ export function PlayerPage() {
             ) : text}
           </div>
         ) : (
-          lyrics && <div data-pull-ignore className="min-h-56 px-3 pt-2 h-[min(58dvh,max(14rem,100dvh-26rem))]">{text}</div>
+          !artFocus && lyrics && <div data-pull-ignore className="min-h-56 px-3 pt-2 h-[min(58dvh,max(14rem,100dvh-26rem))]">{text}</div>
         )}
-        <div className={cx(desktop ? 'hm-stage-col no-scrollbar' : 'contents')}>
-        <div className="hm-now min-w-0">
+        <div
+          className={cx(desktop ? 'hm-stage-col no-scrollbar' : 'contents')}
+          onClick={artFocus ? (e) => { if (e.target === e.currentTarget) exitArtFocus(false); } : undefined}
+        >
+        <div
+          className="hm-now min-w-0"
+          onClick={artFocus ? (e) => { if (e.target === e.currentTarget) exitArtFocus(false); } : undefined}
+        >
       <div className={cx(desktop ? 'pt-0' : 'px-6 pt-2', lyrics && !wide && !desktop && 'hidden')}>
         {/* the line of the text aimed at while seeking lies over the foot of the cover */}
-        <div {...trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
-          <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
-          {!desktop && <MobileSeekPreview refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />}
-        </div>
+        {desktop ? (
+          <button
+            ref={artRef}
+            type="button"
+            {...trackCtx}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => toggleArtFocus(e.detail === 0)}
+            aria-pressed={artFocus}
+            aria-label={artFocus ? 'Вернуть текст и информацию о треке' : 'Увеличить обложку'}
+            title={artFocus ? 'Нажмите, чтобы вернуть текст и информацию' : 'Нажмите, чтобы увеличить обложку'}
+            className="hm-art hm-art-trigger relative mx-auto aspect-square w-full overflow-hidden rounded-lg"
+          >
+            <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full !rounded-none" />
+          </button>
+        ) : (
+          <div {...trackCtx} className="hm-art relative mx-auto aspect-square w-full max-w-[22rem] overflow-hidden rounded-lg">
+            <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="h-full w-full" />
+            <MobileSeekPreview refId={track.ref} songId={info?.nd_song_id ?? track.nd_song_id} />
+          </div>
+        )}
       </div>
+      {hasFocusLyric && (
+        <FocusKaraokeLine
+          lines={focusLyrics!.lines!}
+          offsetMs={focusLyrics!.offset_ms ?? 0}
+          onOpenLyrics={toggleLyrics}
+        />
+      )}
 
       {!desktop && (
       <div className="flex items-center gap-2 px-6 pt-6">
@@ -374,7 +483,7 @@ export function PlayerPage() {
 
       {!desktop && details}
         </div>
-        {desktop && <section className="hm-details min-w-0" aria-label="О треке">{details}</section>}
+        {desktop && !artFocus && <section className="hm-details min-w-0" aria-label="О треке">{details}</section>}
         </div>
       </div>
 
@@ -388,6 +497,91 @@ export function PlayerPage() {
 function MobileSeekPreview({ refId, songId }: { refId: string; songId?: string | null }) {
   const aim = useScrubAt();
   return <SeekLine aim={aim} refId={refId} songId={songId} time over className="absolute inset-x-0 bottom-0" />;
+}
+
+/** Single-line live karaoke strip shown directly under the enlarged cover in artwork focus mode. */
+function FocusKaraokeLine({
+  lines,
+  offsetMs,
+  onOpenLyrics,
+}: {
+  lines: readonly LyricsLine[];
+  offsetMs: number;
+  onOpenLyrics: () => void;
+}) {
+  const position = useListen((s) => s.position);
+  const playing = useListen((s) => s.phase === 'playing');
+  const seekAim = useSeekAim();
+  const [ms, setMs] = useState(() => getListenState().position * 1000);
+  const clock = useRef({ pos: position, at: 0 });
+  const [prevPosition, setPrevPosition] = useState(position);
+
+  if (prevPosition !== position) {
+    setPrevPosition(position);
+    setMs(position * 1000);
+  }
+
+  useEffect(() => {
+    clock.current = { pos: position, at: performance.now() };
+  }, [position]);
+
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const tick = (now: number) => {
+      const { pos, at } = clock.current;
+      setMs(pos * 1000 + (at ? Math.max(0, now - at) : 0));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing]);
+
+  const aiming = seekAim !== null;
+  const atMs = (aiming ? seekAim * 1000 : ms) - offsetMs;
+  const at = activeLine(lines, atMs);
+  const pause = breakAt(lines, at, atMs);
+  const line = at >= 0 ? lines[at] : null;
+  const introLeft = at < 0 && lines[0].t > atMs ? lines[0].t - atMs : 0;
+  const wait = pause ? pause.left : introLeft;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpenLyrics}
+      title="Открыть полный текст песни"
+      aria-label="Открыть полный текст песни"
+      className="hm-focus-lyric group flex w-full shrink-0 items-center justify-center overflow-visible rounded-xl px-4 text-center font-bold transition-colors duration-150 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    >
+      {aiming ? (
+        pause || !line ? (
+          <span className="block max-w-full truncate px-4 py-3 font-medium text-accent/80">
+            ♪ {pause ? 'проигрыш' : 'вступление'}{wait >= 1000 ? `, до текста ${Math.ceil(wait / 1000)} с` : ''}
+          </span>
+        ) : line.words?.length ? (
+          <span className="block max-w-full truncate px-4 py-3 text-accent">
+            <AimedLine line={line} ms={atMs} dim="text-accent/45" bright="text-accent" />
+          </span>
+        ) : (
+          <span className="block max-w-full truncate px-4 py-3 text-accent">{line.text || '\u00a0'}</span>
+        )
+      ) : pause ? (
+        <InterludeDots left={pause.left} total={pause.total} />
+      ) : !line ? (
+        introLeft >= 1000 ? (
+          <InterludeDots left={introLeft} total={Math.max(introLeft, lines[0].t)} />
+        ) : (
+          <span className="truncate text-fg/35">&nbsp;</span>
+        )
+      ) : line.words?.length ? (
+        <span className="block max-w-full truncate px-5 py-4 -my-4">
+          <KaraokeWords line={line} ms={atMs} />
+        </span>
+      ) : (
+        <span className="block max-w-full truncate px-4 py-3 text-fg/95">{line.text || '\u00a0'}</span>
+      )}
+    </button>
+  );
 }
 
 function MobileTimeline() {

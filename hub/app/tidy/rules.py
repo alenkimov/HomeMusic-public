@@ -400,19 +400,38 @@ def unmask_aligned(lines: list[str], theirs: list[str], indices: set[int]) -> di
     return matched
 
 
-def put_words(line: str, words: list[str] | tuple[str, ...]) -> str:
-    """The line with its masks replaced by the words, in order; the punctuation around a mask stays, and a word
-    starts with a capital where the mask did."""
+def mask_replacements(line: str, words: list[str] | tuple[str, ...]) -> list[tuple[int, int, str]]:
+    """Character spans `(start, end, replacement)` for every mask in `line` replaced by `words` in order;
+    preserves surrounding punctuation and matches leading capitalization."""
     left = list(words)
-    out = []
-    for token in re.split(r"(\s+)", line):  # the spaces as they are: a non-breaking one stays one
-        before, word, after = _core(token) if token and not token.isspace() else ("", "", "")
+    out: list[tuple[int, int, str]] = []
+    for match in re.finditer(r"\S+", line):
+        token = match.group(0)
+        before, word, _ = _core(token)
         if word and is_mask(word) and left:
             new = left.pop(0)
             if word[:1] in "([" and is_marker(word):  # «(beep)» → «(what)»: the brackets were the line's
                 new = word[0] + new + word[-1]
             elif word[:1].isupper() and new[:1].islower():
                 new = new[:1].upper() + new[1:]
-            token = before + new + after
-        out.append(token)
+            start = match.start() + len(before)
+            out.append((start, start + len(word), new))
+    return out
+
+
+def put_words(line: str, words: list[str] | tuple[str, ...]) -> str:
+    """The line with its masks replaced by the words, in order; the punctuation around a mask stays, and a word
+    starts with a capital where the mask did."""
+    reps = mask_replacements(line, words)
+    if not reps:
+        return line
+    out: list[str] = []
+    cur = 0
+    for start, end, new in reps:
+        if start > cur:
+            out.append(line[cur:start])
+        out.append(new)
+        cur = end
+    if cur < len(line):
+        out.append(line[cur:])
     return "".join(out)

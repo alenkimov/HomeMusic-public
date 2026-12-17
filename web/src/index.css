@@ -560,14 +560,107 @@ html[data-mobile-search='1'] {
 }
 .hm-split .hm-stage-col { max-width: 100%; }
 .hm-stage .hm-now { width: 100%; }
-.hm-stage .hm-art { max-width: var(--art-size); border-radius: 1rem; }
+.hm-stage .hm-art {
+  max-width: var(--art-size);
+  border-radius: 1rem;
+}
+.hm-stage .hm-art-trigger {
+  cursor: pointer;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hm-stage .hm-art-trigger {
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease;
+  }
+  .hm-stage .hm-art-trigger:hover { transform: scale(1.015); }
+  .hm-stage .hm-art-trigger:active { transform: scale(0.99); }
+}
+.hm-stage .hm-art-trigger:focus,
+html[data-kbd='1'] .hm-stage .hm-art-trigger:focus-visible,
+.hm-stage .hm-art-trigger:focus-visible {
+  outline: none;
+}
 .hm-stage .hm-details { display: flex; flex-direction: column; gap: 0.75rem; width: 100%; }
 .hm-stage .hm-details > * { margin-inline: 0 !important; margin-top: 0 !important; width: 100% !important; }
 .hm-panel { grid-area: panel; height: 100%; min-height: 0; padding-bottom: 0.75rem; }
+
+/* Apple Music-inspired artwork focus mode: giant 1:1 cover optically centered on a static viewport,
+ * with optional single-line live karaoke strip pinned cleanly underneath. */
+.hm-stage.hm-art-focus {
+  --focus-art-size: clamp(14rem, min(calc(var(--stage-body) - clamp(2.5rem, 7dvh, 5rem)), 84vw), 56rem);
+}
+.hm-stage.hm-art-focus[data-focus-lyric] {
+  --focus-art-size: clamp(13rem, min(calc(var(--stage-body) - clamp(6.25rem, 13.5dvh, 9.25rem)), 84vw), 54rem);
+}
+.hm-stage.hm-art-focus .hm-stage-body {
+  grid-template-areas: "col";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: clamp(0.75rem, 2.5dvh, 1.75rem) clamp(1rem, 4vw, 3rem);
+  overflow: visible;
+  align-items: center;
+  justify-items: center;
+}
+.hm-stage.hm-art-focus .hm-stage-col {
+  max-width: 100%;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  overflow: visible;
+  padding-block: 0;
+  align-items: center;
+  justify-content: center;
+}
+.hm-stage.hm-art-focus .hm-now {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(0.875rem, 2.2dvh, 1.625rem);
+  width: 100%;
+  min-height: 0;
+}
+.hm-stage.hm-art-focus .hm-art {
+  width: var(--focus-art-size);
+  max-width: var(--focus-art-size);
+  border-radius: clamp(1.125rem, 2.2%, 1.5rem);
+  box-shadow:
+    0 18px 42px -16px rgb(0 0 0 / 0.5),
+    0 0 0 1px rgb(255 255 255 / 0.08);
+}
+.hm-focus-lyric {
+  height: clamp(2.25rem, 4.5dvh, 3.25rem);
+  max-width: min(88vw, 56rem);
+  font-size: clamp(1.05rem, 2.15dvh, 1.55rem);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+::view-transition-group(hm-player-art) {
+  animation-duration: 380ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+::view-transition-old(hm-player-art),
+::view-transition-new(hm-player-art) {
+  height: 100%;
+  border-radius: inherit;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 240ms;
+  animation-timing-function: ease-out;
+}
 :root:has([data-player-panel="lyrics"]) .hm-dock [data-panel="lyrics"],
 :root:has([data-player-panel="queue"]) .hm-dock [data-panel="queue"] { color: var(--color-accent); }
+:root:has([data-player-panel="lyrics"], [data-focus-lyric]) .hm-dock-seekline { display: none; }
 @media (width < 740px), (width < 1080px) and (height < 570px) {
-  .hm-stage .hm-stage-body {
+  .hm-stage:not(.hm-art-focus) .hm-stage-body {
     grid-template-areas: "col" "panel";
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(14rem, 1fr);
@@ -578,8 +671,8 @@ html[data-mobile-search='1'] {
     overscroll-behavior: contain;
     --art-size: clamp(9rem, 34dvh, 18rem);
   }
-  .hm-stage .hm-stage-col { max-height: none; overflow: visible; padding-block: 0.5rem 0; }
-  .hm-stage .hm-panel { height: auto; min-height: 14rem; }
+  .hm-stage:not(.hm-art-focus) .hm-stage-col { max-height: none; overflow: visible; padding-block: 0.5rem 0; }
+  .hm-stage:not(.hm-art-focus) .hm-panel { height: auto; min-height: 14rem; }
 }
 .hm-sidebar nav { background: transparent; }
 @media (hover: hover) and (pointer: fine) {
@@ -634,4 +727,9 @@ html[data-mobile-search='1'] {
 }
 @media (prefers-reduced-motion: reduce) {
   .hm-stage *, .hm-dock * { transition-duration:0s !important; }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }

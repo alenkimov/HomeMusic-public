@@ -4,6 +4,9 @@ import { cx } from './ui';
 
 const MIN_WORD_MS = 120;
 const EMPHASIS_MS = 1000;
+const GLOW_TAIL_MS = 450;
+const SWEEP_FEATHER = 18;
+const REST_GLOW_ALPHA = 0.14;
 
 export interface SyllableGroup {
   items: { w: LyricsWord; text: string; end: number }[];
@@ -64,27 +67,36 @@ function SyllableSpan({ w, text, end, ms, subtle }: { w: LyricsWord; text: strin
   const dur = Math.max(MIN_WORD_MS, end - w.t);
   const raw = (ms - w.t) / dur;
   const p = raw <= 0 ? 0 : raw >= 1 ? 1 : raw;
+  const held = !subtle && dur >= EMPHASIS_MS;
+  const peakAlpha = held ? 0.44 : 0.28;
+  const glowRadius = held ? 12 : 8;
 
   if (p <= 0) {
     return <span className={subtle ? 'text-fg/30' : 'text-fg/35'}>{text}</span>;
   }
   if (p >= 1) {
+    const after = Math.max(0, ms - end);
+    const tail = !subtle && after < GLOW_TAIL_MS ? Math.pow(1 - after / GLOW_TAIL_MS, 2) : 0;
+    const tailGlow = tail > 0.01 ? `drop-shadow(0 0 ${glowRadius}px rgba(255,255,255,${(peakAlpha * tail).toFixed(3)}))` : undefined;
+    const restAlpha = REST_GLOW_ALPHA * (1 - tail);
+    const restShadow = !subtle && restAlpha > 0.005 ? `0 0 10px rgba(255, 255, 255, ${restAlpha.toFixed(3)})` : undefined;
     return (
       <span
-        className={cx('inline-block transition-[transform,filter] duration-200', subtle ? 'text-fg/75' : 'text-fg')}
-        style={!subtle ? { textShadow: '0 0 10px rgba(255, 255, 255, 0.16)' } : undefined}
+        className={cx('inline-block', subtle ? 'text-fg/75' : 'text-fg')}
+        style={!subtle ? { textShadow: restShadow, filter: tailGlow } : undefined}
       >
         {text}
       </span>
     );
   }
 
-  const pct = (p * 100).toFixed(1);
-  const edge = Math.min(100, p * 100 + 16).toFixed(1);
-  const held = !subtle && dur >= EMPHASIS_MS;
+  const lead = p * (100 + SWEEP_FEATHER);
+  const pct = Math.max(0, Math.min(100, lead - SWEEP_FEATHER)).toFixed(1);
+  const edge = Math.max(0, Math.min(100, lead)).toFixed(1);
   const lift = held ? -2 * Math.sin(p * Math.PI) : -1.2 * Math.sin(p * Math.PI);
   const scale = held ? 1 + 0.03 * Math.sin(p * Math.PI) : 1;
-  const glow = held ? 'drop-shadow(0 0 14px rgba(255,255,255,0.62))' : subtle ? undefined : 'drop-shadow(0 0 8px rgba(255,255,255,0.34))';
+  const rampIn = Math.min(1, p / 0.25);
+  const glow = subtle ? undefined : `drop-shadow(0 0 ${glowRadius}px rgba(255,255,255,${(peakAlpha * rampIn).toFixed(3)}))`;
   const dimStop = subtle ? 'color-mix(in srgb, var(--color-fg) 30%, transparent)' : 'color-mix(in srgb, var(--color-fg) 35%, transparent)';
   const litStop = subtle ? 'color-mix(in srgb, var(--color-fg) 80%, transparent)' : 'var(--color-fg)';
 

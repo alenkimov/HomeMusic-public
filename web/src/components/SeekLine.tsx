@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fmtDuration } from '../lib/format';
 import { activeLine, breakAt, type LyricsLine } from '../lib/lyrics';
 import { useTrackLyrics } from '../lib/trackLyrics';
@@ -57,7 +57,7 @@ export function SeekLine({ aim, refId, songId, time, over, className }: { aim: n
         {pause || !line ? (
           <span className={cx('font-normal', over ? 'text-white/60' : 'text-muted')}>♪ {pause ? 'проигрыш' : 'вступление'}{wait >= 1000 ? `, до текста ${Math.ceil(wait / 1000)} с` : ''}</span>
         ) : line.words?.length ? (
-          <Aimed words={line.words} ms={ms} dim={over ? 'text-white/50' : 'text-fg/40'} />
+          <AimedLine line={line} ms={ms} dim={over ? 'text-white/50' : 'text-fg/40'} />
         ) : (
           line.text || '♪'
         )}
@@ -66,14 +66,22 @@ export function SeekLine({ aim, refId, songId, time, over, className }: { aim: n
   );
 }
 
-/** The words of a line, the one aimed at bright. */
-function Aimed({ words, ms, dim }: { words: readonly { t: number; text: string }[]; ms: number; dim: string }) {
+/** The words of a line, the one aimed at bright, using `groupWords` so syllable/word spacing is always preserved. */
+export function AimedLine({ line, ms, dim, bright }: { line: LyricsLine; ms: number; dim: string; bright?: string }) {
+  const groups = groupWords(line.words ?? [], line.text, line.end);
+  if (!groups.length) return <span className={bright}>{line.text || '♪'}</span>;
   let on = 0;
-  for (let i = 0; i < words.length; i++) if (words[i].t <= ms) on = i;
+  for (let i = 0; i < groups.length; i++) if (groups[i].items[0].w.t <= ms) on = i;
   return (
     <>
-      {words.map((w, i) => (
-        <span key={i} className={i === on ? undefined : dim}>{w.text}</span>
+      {groups.map((g, gi) => (
+        <Fragment key={gi}>
+          {g.spaceBefore ? ' ' : ''}
+          <span className={gi === on ? bright : dim}>
+            {g.items.map((x) => x.text).join('')}
+          </span>
+          {g.spaceAfter ? ' ' : ''}
+        </Fragment>
       ))}
     </>
   );

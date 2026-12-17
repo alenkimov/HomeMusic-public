@@ -303,7 +303,7 @@ function DockSeek() {
   const { shownPos, aim, aimPct, range } = useSeek(position, duration);
   return (
     <>
-      <SeekLine aim={aim} refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} className="absolute bottom-full left-1/2 mb-3 w-[min(90vw,40rem)] -translate-x-1/2" />
+      <SeekLine aim={aim} refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} className="hm-dock-seekline absolute bottom-full left-1/2 mb-3 w-[min(90vw,40rem)] -translate-x-1/2" />
       <div className="flex w-full flex-col items-center">
         <DockLyric refId={track?.ref} songId={info?.nd_song_id ?? track?.nd_song_id} position={position} playing={phase === 'playing'} hidden={aim !== null} />
         <div className="flex w-full items-center gap-2 text-[11px] tabular-nums text-muted">

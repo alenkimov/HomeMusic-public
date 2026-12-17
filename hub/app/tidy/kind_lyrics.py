@@ -97,18 +97,126 @@ async def lyrics_now(s: AsyncSession, p: TidyProposal) -> dict[str, Any] | None:
     return await lyrics_state(s, track, row, (await mains(s, {track.id})).get(track.id))
 
 
+def _join_timed_words(
+    timed_words: list[dict[str, Any]],
+    line_text: str = "",
+) -> tuple[str, list[tuple[int, int, dict[str, Any]]]]:
+    has_ws = any(any(ch.isspace() for ch in str(w.get("text") or "")) for w in timed_words)
+    has_part = any(w.get("part") for w in timed_words)
+    line_has_ws = any(ch.isspace() for ch in line_text) if line_text else True
+    parts: list[str] = []
+    spans: list[tuple[int, int, dict[str, Any]]] = []
+    pos = 0
+    prev_w: dict[str, Any] | None = None
+    prev_t = ""
+    for w in timed_words:
+        t = str(w.get("text") or "")
+        if prev_w is not None:
+            need_sep = (not has_ws and not has_part and line_has_ws) or (
+                has_part and not prev_w.get("part") and not prev_t[-1:].isspace() and not t[:1].isspace()
+            )
+            if need_sep:
+                parts.append(" ")
+                pos += 1
+        start = pos
+        parts.append(t)
+        pos += len(t)
+        spans.append((start, pos, w))
+        prev_w, prev_t = w, t
+    return "".join(parts), spans
+
+
+def _unmask_timed_words(
+    timed_words: list[dict[str, Any]],
+    words: list[str] | tuple[str, ...],
+    line_text: str = "",
+) -> list[dict[str, Any]]:
+    """Replace censored masks across timed karaoke tokens, including multi-token masks like `['*', '*', '*', '* ']`
+    or syllable-split masks like `['ni*', 'gga']`, merging split mask tokens cleanly while preserving timings."""
+    if not timed_words or not words:
+        return timed_words
+    joined, spans = _join_timed_words(timed_words, line_text)
+    reps = rules.mask_replacements(joined, words)
+    if not reps:
+        return timed_words
+
+    out: list[dict[str, Any]] = []
+    i = 0
+    r_idx = 0
+    n = len(spans)
+    while i < n:
+        s_i, e_i, w_i = spans[i]
+        while r_idx < len(reps) and reps[r_idx][1] <= s_i:
+            r_idx += 1
+        if r_idx >= len(reps) or reps[r_idx][0] >= e_i:
+            out.append(w_i)
+            i += 1
+            continue
+        j = i
+        r_end = r_idx
+        while True:
+            g_end = spans[j][1]
+            changed = False
+            while r_end < len(reps) and reps[r_end][0] < g_end:
+                r_end += 1
+                changed = True
+            max_r_end = reps[r_end - 1][1]
+            while j + 1 < n and spans[j + 1][0] < max_r_end:
+                j += 1
+                changed = True
+            if not changed:
+                break
+        chunk_start = spans[i][0]
+        chunk_end = spans[j][1]
+        rebuilt: list[str] = []
+        cur = chunk_start
+        for ms, me, rep in reps[r_idx:r_end]:
+            if ms > cur:
+                rebuilt.append(joined[cur:ms])
+            rebuilt.append(rep)
+            cur = me
+        if cur < chunk_end:
+            rebuilt.append(joined[cur:chunk_end])
+        merged = {**spans[i][2], "text": "".join(rebuilt)}
+        last_w = spans[j][2]
+        if "end" in last_w:
+            merged["end"] = last_w["end"]
+        elif j > i and "end" in merged:
+            del merged["end"]
+        if "part" in last_w:
+            merged["part"] = last_w["part"]
+        elif "part" in merged:
+            del merged["part"]
+        out.append(merged)
+        i = j + 1
+        r_idx = r_end
+    return out
+
+
+def heal_masked_words_from_text(line: dict[str, Any]) -> dict[str, Any]:
+    """If a line's `words` still contain censored masks while its `text` already carries the real words (e.g.
+    provider mismatch between LRC and YRC word tokens), fill `words` directly from `text`."""
+    timed = line.get("words")
+    text = line.get("text") or ""
+    if not timed or not text:
+        return line
+    joined, _ = _join_timed_words(timed, text)
+    if not rules.masks(joined):
+        return line
+    got = rules.unmask(joined, [text])
+    if not got:
+        return line
+    return {**line, "words": _unmask_timed_words(timed, got.words, text)}
+
+
 def _unmasked(line: dict[str, Any], words: list[str]) -> dict[str, Any]:
     """A timed line with its hidden words put in: the line's text, and the timed words each mask is in."""
 
-    out = {**line, "text": rules.put_words(line.get("text", ""), words)}
+    orig_text = line.get("text", "")
+    out = {**line, "text": rules.put_words(orig_text, words)}
     if line.get("words"):
-        left = list(words)
-        timed = []
-        for w in line["words"]:
-            n = len(rules.masks(w.get("text", "")))
-            timed.append({**w, "text": rules.put_words(w.get("text", ""), left[:n])} if n else w)
-            left = left[n:]
-        out["words"] = timed
+        out["words"] = _unmask_timed_words(line["words"], words, orig_text)
+        out = heal_masked_words_from_text(out)
     return out
 
 
