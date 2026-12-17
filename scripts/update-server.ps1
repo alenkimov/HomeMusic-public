@@ -33,7 +33,7 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Log = Join-Path $Root 'update.log'
 $TaskName = 'HomeMusic update'
 $Branch = 'master'
-$HubUrl = 'http://localhost:8080/healthz'
+$HubUrls = @('http://127.0.0.1:4381/healthz', 'http://127.0.0.1:8080/healthz')
 # сколько обновление ждёт конца загрузок: потом обновляется всё равно (прерванные загрузки Хаб продолжает сам)
 $MaxWaitForDownloads = [TimeSpan]::FromHours(1)
 
@@ -177,9 +177,11 @@ try {
     if ($Force) { Invoke-Native 'docker compose up --force-recreate' { Invoke-Docker @('compose', 'up', '-d', '--force-recreate', 'hub', 'hub-worker') } | Out-Null }
 
     $ok = $false
-    for ($i = 0; $i -lt 36; $i++) {
+    for ($i = 0; $i -lt 36 -and -not $ok; $i++) {
         Start-Sleep -Seconds 5
-        try { if ((Invoke-WebRequest -Uri $HubUrl -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { $ok = $true; break } } catch {}
+        foreach ($url in $HubUrls) {
+            try { if ((Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { $ok = $true; break } } catch {}
+        }
     }
     if (-not $ok) {
         throw "Хаб не ответил за 3 минуты: docker logs --tail 100 homemusic_hub. Вернуть прежнюю версию: git reset --hard $head; docker compose up -d --build"
