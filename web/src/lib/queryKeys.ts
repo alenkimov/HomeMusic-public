@@ -31,7 +31,6 @@ export const qk = {
     releases: () => ['library', 'releases'] as const,
     releaseCount: ['library', 'releases', 'count'] as const,
     tags: () => ['library', 'tags'] as const,
-    genreSources: () => ['library', 'genre-sources'] as const,
     trackPlaylists: (key: string) => ['library', 'track-playlists', key] as const,
     selectionScope: (scope: string) => ['library', 'selection-scope', scope] as const,
   },

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { GENRE_SOURCES, useGenreSources, type GenreSource, type Tag, type TrackGenreSources } from '../lib/tags';
 import { Icon } from './Icon';
 import { ServiceIcon, serviceName } from './ServiceBadge';
-import { Sheet, cx } from './ui';
+import { Sheet } from './ui';
 
 const EMPTY: TrackGenreSources = {};
 
@@ -30,28 +30,6 @@ function GenreIcon({ source, size = 14 }: { source: GenreSource; size?: number }
     return <Icon name={icon} size={size} className="shrink-0 text-muted" />;
   }
   return <ServiceIcon service={source} size={size} />;
-}
-
-export function GenreSourceFilter({ byGenre, selected, onChange }: {
-  byGenre: ReadonlyMap<number, ReadonlySet<GenreSource>>;
-  selected: GenreSource | '';
-  onChange: (source: GenreSource | '') => void;
-}) {
-  const available = new Set([...byGenre.values()].flatMap((sources) => [...sources]));
-  const options = GENRE_SOURCES.filter((source) => available.has(source) || source === selected);
-  if (!options.length) return null;
-  return (
-    <div role="group" aria-label="Источник жанра" className="mb-2 flex flex-wrap gap-1.5">
-      {(['', ...options] as const).map((source) => (
-        <button key={source} type="button" aria-pressed={selected === source} onClick={() => onChange(source)}
-          className={cx('inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs',
-            selected === source ? 'border-accent/50 bg-accent/15 text-fg' : 'border-line text-muted hover:text-fg')}>
-          {source && <GenreIcon source={source} />}
-          {source ? sourceName(source) : 'Все'}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 const sourcesOf = (sources: TrackGenreSources, id: number) =>

@@ -1,14 +1,13 @@
 import { useMemo, useState } from 'react';
 import { api } from '../api/client';
 import { Icon } from '../components/Icon';
-import { GenreSourceFilter } from '../components/GenreSources';
 import { EditTagSheet, TagEmojiInput, TagEmojiPicker, usedEmojiMap } from '../components/TagEditor';
 import { Button, ErrorState, IconButton, Loading, PageHeader } from '../components/ui';
 import { tracksWord } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link } from '../lib/router';
-import { UNTAGGED, filterWords, genreSourcesFor, selectionsChanged, setTagsData, tagEmojiKey, useGenreSources, useTags, type GenreSource, type Tag } from '../lib/tags';
+import { UNTAGGED, filterWords, selectionsChanged, setTagsData, tagEmojiKey, useTags, type Tag } from '../lib/tags';
 import { attempt, confirmDialog } from '../lib/ui';
 
 const GROUP_NOTE: Record<string, string> = {
@@ -30,10 +29,6 @@ export function TagsPage() {
   const [pickEmoji, setPickEmoji] = useState(false);
   const [editing, setEditing] = useState<Tag | null>(null);
   const [busy, setBusy] = useState(false);
-  const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
-  const genreSources = useGenreSources();
-  const genreIds = useMemo(() => new Set(tags.groups.find((g) => g.id === 'genre')?.tags.map((t) => t.id) ?? []), [tags.groups]);
-  const origins = useMemo(() => genreSourcesFor(genreSources, undefined, genreIds), [genreSources, genreIds]);
   const own = useMemo(() => tags.groups.find((g) => g.id === 'own')?.tags ?? [], [tags.groups]);
   const usedBy = useMemo(() => usedEmojiMap(own), [own]);
   const emojiConflict = emoji ? usedBy.get(tagEmojiKey(emoji)) : undefined;
@@ -99,9 +94,6 @@ export function TagsPage() {
             <section key={g.id} aria-label={g.title}>
               <h3 className="px-4 pb-0.5 pt-5 text-base font-bold">{g.title}</h3>
               <p className="px-4 pb-1 text-xs text-dim">{GROUP_NOTE[g.id]}</p>
-              {g.id === 'genre' && <div className="px-4 pt-2">
-                <GenreSourceFilter byGenre={origins} selected={genreSource} onChange={setGenreSource} />
-              </div>}
               {g.id === 'own' && (
                 <div className="space-y-2 px-4 py-2">
                   <form
@@ -125,7 +117,7 @@ export function TagsPage() {
                 </div>
               )}
               <ul className="px-2">
-                {g.tags.filter((t) => g.id !== 'genre' || !genreSource || origins.get(t.id)?.has(genreSource)).map((t) => (
+                {g.tags.map((t) => (
                   <li key={t.id} className="flex min-h-11 items-center gap-1 rounded-lg px-2 hover:bg-fg/5">
                     <Link to={`/selection/library?yes=${t.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-1.5" title="Показать треки с этим тегом">
                       {t.emoji ? (

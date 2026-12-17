@@ -25,21 +25,6 @@ export type GenreSource = 'spotify' | 'deezer' | 'applemusic' | 'yandex' | 'hitm
 export type TrackGenreSources = Record<number, GenreSource[]>;
 export const GENRE_SOURCES: readonly GenreSource[] = ['spotify', 'deezer', 'applemusic', 'yandex', 'hitmoz', 'lastfm', 'embedder', 'unknown'];
 
-export function genreSourcesFor(data: GenreSourcesData, songIds?: readonly (string | null | undefined)[], onlyIds?: ReadonlySet<number>) {
-  const byGenre = new Map<number, Set<GenreSource>>();
-  const rows = songIds ? songIds.flatMap((id) => id && data[id] ? [data[id]] : []) : Object.values(data);
-  for (const row of rows) {
-    for (const [id, sources] of Object.entries(row)) {
-      const key = Number(id);
-      if (onlyIds && !onlyIds.has(key)) continue;
-      const existing = byGenre.get(key) ?? new Set<GenreSource>();
-      for (const source of sources) existing.add(source);
-      byGenre.set(key, existing);
-    }
-  }
-  return byGenre;
-}
-
 interface State extends TagsData {
   loaded: boolean;
   byId: Map<number, Tag>;

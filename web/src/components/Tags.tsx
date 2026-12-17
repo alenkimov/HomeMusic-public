@@ -4,11 +4,10 @@ import { selectedTracks, useSelectionCount } from '../lib/selection';
 import { api } from '../api/client';
 import { tracksWord } from '../lib/format';
 import { useHubReachable } from '../lib/reach';
-import { UNTAGGED, assignTrackTags, closeTagsSheet, filterActive, filterWords, genreSourcesFor, selectionsChanged, setTagsData, tagLabel, useGenreSources, useTags, useTagsSheet, type GenreSource, type Tag, type TagFilter, type TagSelection } from '../lib/tags';
+import { UNTAGGED, assignTrackTags, closeTagsSheet, filterActive, filterWords, selectionsChanged, setTagsData, tagLabel, useTags, useTagsSheet, type Tag, type TagFilter, type TagSelection } from '../lib/tags';
 import { attempt, toast } from '../lib/ui';
 import { Chip } from './Chip';
 import { Icon } from './Icon';
-import { GenreSourceFilter } from './GenreSources';
 import { EditTagSheet } from './TagEditor';
 import { Button, Field, Loading, Sheet, cx } from './ui';
 
@@ -254,11 +253,7 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
   }, [songIds, tags.map, tags.byId]);
   const [fresh, setFresh] = useState<number[]>([]); // tags made here just now: shown though no track of the list has them yet
   const [q, setQ] = useState('');
-  const [genreSource, setGenreSource] = useState<GenreSource | ''>('');
   const [whole, setWhole] = useState<string[]>([]); // groups opened by «ещё»
-  const genreSources = useGenreSources();
-  const genreIds = useMemo(() => new Set(tags.groups.find((g) => g.id === 'genre')?.tags.map((t) => t.id) ?? []), [tags.groups]);
-  const origins = useMemo(() => genreSourcesFor(genreSources, songIds, genreIds), [genreSources, songIds, genreIds]);
   if (!tags.loaded) return <Loading />;
   const needle = q.trim().toLocaleLowerCase('ru');
   const count = (t: Tag) => present.counts.get(t.id) ?? 0;
@@ -267,10 +262,9 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
       ...g,
       tags: g.tags
         .filter((t) => (present.counts.has(t.id) || filter[t.id] || fresh.includes(t.id)) && (!needle || t.name.toLocaleLowerCase('ru').includes(needle) || (t.emoji?.includes(q.trim()) ?? false)))
-        .filter((t) => g.id !== 'genre' || !genreSource || origins.get(t.id)?.has(genreSource))
         .sort((a, b) => Number(!!filter[b.id]) - Number(!!filter[a.id]) || count(b) - count(a) || a.name.localeCompare(b.name, 'ru')),
     }))
-    .filter((g) => g.tags.length || (g.id === 'own' && !needle) || (g.id === 'genre' && origins.size));
+    .filter((g) => g.tags.length || (g.id === 'own' && !needle));
   const tap = (key: string) => {
     const next = { ...filter };
     if (!next[key]) next[key] = 'yes';
@@ -311,7 +305,6 @@ export function TagFilterBody({ songIds, filter, onChange, onSave, wrap }: ListT
               {g.title}
               {g.tags.length > 5 && <span className="font-normal"> · {g.tags.length}</span>}
             </div>
-            {g.id === 'genre' && <GenreSourceFilter byGenre={origins} selected={genreSource} onChange={setGenreSource} />}
             <div className={wrap ? 'flex flex-wrap gap-1.5' : 'no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4'}>
               {all.map((t) => chip(String(t.id), tagLabel(t), count(t)))}
               {rest > 0 && (
