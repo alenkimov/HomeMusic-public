@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.insights import launches, names, projection
 from app.mixes import embedder
 from app.mixes.build import FAVORITE_REST_DAYS, GENERATOR_TITLES, RECENT_DAYS, STASH_REST_DAYS
-from app.mixes.taste import Profile, TasteTrack, artist_key
+from app.mixes.taste import EARLY_SKIP_S, Profile, TasteTrack, artist_key, heard_seconds
 from app.mixes.taste_math import (
     Contribution,
     Trace,
@@ -71,16 +71,23 @@ async def facets(p: Profile) -> tuple[list[dict] | None, Any]:
 
 def heard_event(c: Contribution) -> bool:
     """The profile's `heard30` rule (finish, skip ≥ 30 s) over a recorded contribution."""
+    heard = heard_seconds(c.position_s, c.listened_ms)
     if c.kind == "finish":
-        return c.position_s is None or c.position_s >= 30 or bool(c.duration_s and c.position_s >= c.duration_s)
-    return c.kind == "skip" and (c.position_s or 0) >= 30
+        return heard is None or heard >= EARLY_SKIP_S or bool(c.duration_s and heard >= c.duration_s)
+    return c.kind == "skip" and (heard or 0) >= EARLY_SKIP_S
 
 
 def counters(contribs: list[Contribution]) -> dict[str, int]:
     return {"starts": sum(c.kind == "start" for c in contribs),
             "finishes": sum(c.kind == "finish" for c in contribs),
-            "early_skips": sum(c.kind == "skip" and c.position_s is not None and c.position_s < 30 for c in contribs),
-            "late_skips": sum(c.kind == "skip" and (c.position_s is None or c.position_s >= 30) for c in contribs),
+            "early_skips": sum(
+                c.kind == "skip" and (h := heard_seconds(c.position_s, c.listened_ms)) is not None and h < EARLY_SKIP_S
+                for c in contribs
+            ),
+            "late_skips": sum(
+                c.kind == "skip" and ((h := heard_seconds(c.position_s, c.listened_ms)) is None or h >= EARLY_SKIP_S)
+                for c in contribs
+            ),
             "plays": sum(heard_event(c) for c in contribs)}
 
 

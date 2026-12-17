@@ -268,3 +268,37 @@ def test_an_artist_not_listened_to_is_any_credited_one():
     assert p.disliked(**ask, artist="Другой", artist_ref=None, artists=["Другой", "нелюбимый"])
     assert not p.disliked(**ask, artist="Другой", artist_ref="dz:1", artists=["Другой", "Третий"], artist_refs=["dz:1", "dz:2"])
     assert not p.disliked(**ask, artist="Другой", artist_ref=None, artists=None, artist_refs=None)
+
+
+def test_skip_uses_real_listened_time_over_scrubber_position():
+    """Seeking past 30s and skipping after 5s of actual listening is an early skip (-1); listening 45s then rewinding
+    before 30s and skipping is a positive late skip (heard30=True)."""
+    from app.mixes.wave_picking import _session_weights
+    from app.mixes.wave_state import State
+
+    p = profile(
+        event("seek_fwd", "skip", ref="dz:fwd", position_s=45.0, duration_s=180.0, listened_ms=5_000),
+        event("seek_back", "skip", ref="dz:back", position_s=12.0, duration_s=180.0, listened_ms=45_000),
+    )
+    assert p.tracks["dz:fwd"].score == pytest.approx(-1.0)
+    assert not p.tracks["dz:fwd"].heard30
+    assert p.tracks["dz:back"].score > 0
+    assert p.tracks["dz:back"].heard30
+
+    st = State(taste_model="v2")
+    st.signals = {
+        "seek_fwd": {
+            "user_id": 1, "event_id": "seek_fwd", "ts": NOW.isoformat(), "received_at": NOW.isoformat(),
+            "kind": "skip", "ref": "dz:fwd", "position_s": 45.0, "duration_s": 180.0, "listened_ms": 5_000,
+            "key": "dz:fwd", "artist": "artist_fwd", "length": 180,
+        },
+        "seek_back": {
+            "user_id": 1, "event_id": "seek_back", "ts": NOW.isoformat(), "received_at": NOW.isoformat(),
+            "kind": "skip", "ref": "dz:back", "position_s": 12.0, "duration_s": 180.0, "listened_ms": 45_000,
+            "key": "dz:back", "artist": "artist_back", "length": 180,
+        },
+    }
+    _session_weights(st, p)
+    assert st.skips == {"artist_fwd": 1}
+    assert "dz:fwd" in st.neg
+    assert "dz:back" in st.pos and "dz:back" not in st.neg

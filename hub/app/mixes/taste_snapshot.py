@@ -47,6 +47,7 @@ class TasteEvent:
     client: str = "pwa"
     received_at: datetime | None = None
     id: int = 0
+    listened_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,7 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
             PlayEvent.client,
             PlayEvent.received_at,
             PlayEvent.id,
+            PlayEvent.listened_ms,
             PlayEvent.track_id,
         ).where(
             PlayEvent.user_id == user_id,
@@ -142,8 +144,8 @@ async def load_snapshot(session, user_id: int, *, now: datetime) -> TasteSnapsho
     ties: set[tuple[int, str]] = set()
     event_track_ids: dict[int, int] = {}
     for row in raw_events:
-        tid = row[17]
-        ev = TasteEvent(*row[:17])
+        tid = row[18]
+        ev = TasteEvent(*row[:18])
         events.append(ev)
         if tid and ev.target_type == "track":
             event_track_ids[ev.id] = tid

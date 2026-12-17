@@ -30,6 +30,7 @@ from app.mixes.taste import (
     TasteTrack,
     artist_key,
     decay,
+    heard_seconds,
     skip_weight,
 )
 from app.mixes.taste_math import calculate_profile
@@ -117,16 +118,17 @@ async def build_profile(s: AsyncSession, user: User, now: datetime | None = None
         t.last_event = max(t.last_event or e.ts, e.ts)
         if e.kind in ("start", "skip", "finish"):
             t.last_played = max(t.last_played or e.ts, e.ts)
+        heard = heard_seconds(e.position_s, e.listened_ms)
         if e.kind == "finish":
             t.score += W_FINISH * d
-        elif e.kind == "skip" and e.position_s is not None and e.position_s < EARLY_SKIP_S:
+        elif e.kind == "skip" and heard is not None and heard < EARLY_SKIP_S:
             t.score += W_SKIP * d
-        elif e.kind == "skip" and e.position_s is not None:
+        elif e.kind == "skip" and heard is not None:
             if e.duration_s:
-                t.score += skip_weight(e.position_s, e.duration_s) * d
+                t.score += skip_weight(heard, e.duration_s) * d
             else:
-                late_skips.append((t, e.position_s, d))
-        if e.kind == "finish" or (e.kind == "skip" and (e.position_s or 0) >= EARLY_SKIP_S):
+                late_skips.append((t, heard, d))
+        if e.kind == "finish" or (e.kind == "skip" and (heard or 0) >= EARLY_SKIP_S):
             p.artist_listens[t.key] = p.artist_listens.get(t.key, 0) + 1  # per track for now, per artist below
 
     for state in favorites.values():

@@ -40,6 +40,14 @@ def decay(at: datetime | None, now: datetime) -> float:
     return 0.5 ** (max(0.0, (now - at).total_seconds()) / 86400 / HALF_LIFE_DAYS)
 
 
+def heard_seconds(position_s: float | None, listened_ms: int | None = None) -> float | None:
+    """Actual seconds heard for skip/heard decisions: prefers measured `listened_ms`, falling back to scrubber
+    `position_s` for legacy events (or Navidrome scrobbles) that predate `listened_ms`."""
+    if listened_ms is not None:
+        return max(0.0, listened_ms / 1000.0)
+    return position_s
+
+
 def skip_weight(position_s: float, duration_s: float | None) -> float:
     """A skip after the first 30 s: x — the share heard of the track past them, the weight a hyperbola from 0 at
     x = 0 to `W_SKIP_MAX` at x = 1 (x / (1 + c·(1 − x))), so a skip near the end counts almost as a listen."""

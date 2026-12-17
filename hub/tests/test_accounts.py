@@ -490,6 +490,10 @@ async def test_admin_user_list_with_spending_and_songs(env):
                                query_json={"query": {"artist": "Кино", "title": "Группа крови"}}))
         s.add(filed_track(uid="t1", path="a/1.mp3", artist="Кино", title="Группа крови", fingerprint="кино|группа крови",
                     added_by=anna.id))
+        from app.models.plays import PlayEvent
+        anna_play_ts = utcnow() - timedelta(hours=3)
+        s.add(PlayEvent(user_id=anna.id, event_id="ev-anna-1", ts=anna_play_ts, kind="start",
+                        ref="dz:1", client="pwa", received_at=anna_play_ts))
 
     out = (await env["admin"].get("/api/admin/users")).json()
     by = {u["username"]: u for u in out["users"]}
@@ -500,7 +504,9 @@ async def test_admin_user_list_with_spending_and_songs(env):
     assert (m["downloads_done"], m["downloads_failed"], m["downloads_active"], m["tracks_added"]) == (2, 1, 1, 1)
     assert m["invite_note"] == "Анна" and m["name"] == "Анна" and m["in_hub"]
     assert m["starred_songs"] == 0 and m["playlists"] == 1 and m["last_seen_at"]
+    assert m["player_seen_at"].startswith(anna_play_ts.strftime("%Y-%m-%dT%H:%M:%S"))
     assert by["admin"]["starred_songs"] == 2 and by["admin"]["is_admin"]
+    assert by["admin"]["player_seen_at"] is None
     # boris never opened the Hub: Navidrome's data only
     p = by["boris"]
     assert p["id"] is None and not p["in_hub"] and p["name"] == "Борис"

@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from app.favorites import State, fold_and_decisions
 from app.favorites import aliases as event_aliases
 from app.mixes.embedder import GeometryProfile
-from app.mixes.taste import Profile, TasteTrack, artist_key, skip_weight
+from app.mixes.taste import EARLY_SKIP_S, Profile, TasteTrack, artist_key, heard_seconds, skip_weight
 from app.mixes.taste_snapshot import Subject, TasteEvent, TasteSnapshot, calendar_cutoff, utc
 
 
@@ -86,6 +86,7 @@ class Contribution:
     position_s: float | None = None
     duration_s: float | None = None
     note: str | None = None
+    listened_ms: int | None = None
 
 
 @dataclass
@@ -183,9 +184,10 @@ def _event_subject(e: TasteEvent) -> bool:
 
 
 def _heard(e: TasteEvent, duration: float | None) -> bool:
+    heard = heard_seconds(e.position_s, getattr(e, "listened_ms", None))
     if e.kind == "finish":
-        return e.position_s is None or e.position_s >= 30 or bool(duration and e.position_s >= duration)
-    return e.kind == "skip" and (e.position_s or 0) >= 30
+        return heard is None or heard >= EARLY_SKIP_S or bool(duration and heard >= duration)
+    return e.kind == "skip" and (heard or 0) >= EARLY_SKIP_S
 
 
 def _real_actions(events, effective_likes, index):
@@ -347,15 +349,17 @@ def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace
             if t.artist:
                 a = artist_key(t.artist)
                 p.artist_listens[a] = p.artist_listens.get(a, 0) + 1
-        base = 2.0 if e.kind == "finish" else skip_weight(e.position_s or 0, e.duration_s or t.duration_s)
+        heard = heard_seconds(e.position_s, e.listened_ms)
+        base = 2.0 if e.kind == "finish" else skip_weight(heard or 0, e.duration_s or t.duration_s)
         if e.kind == "start":
             base = 0.0
-        early = e.kind == "skip" and e.position_s is not None and e.position_s < 30
+        early = e.kind == "skip" and heard is not None and heard < EARLY_SKIP_S
         if early:
             base = -1.0
-            if experiment == "P1" and (e.position_s or 0) < 3 and self_selected(e.context) and previous_skip and \
+            prev_heard = heard_seconds(previous_skip.position_s, previous_skip.listened_ms) if previous_skip else None
+            if experiment == "P1" and (heard or 0) < 3 and self_selected(e.context) and previous_skip and \
                     self_selected(previous_skip.context) and e.context == previous_skip.context and \
-                    (previous_skip.position_s or 0) < 3 and (e.ts - previous_skip.ts).total_seconds() <= 20:
+                    (prev_heard or 0) < 3 and (e.ts - previous_skip.ts).total_seconds() <= 20:
                 base = 0.0
             elif experiment == "P2" and self_selected(e.context):
                 base = -.5
@@ -369,7 +373,7 @@ def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace
                 if familiar and familiar.score >= 4:
                     base = -.5
             elif experiment == "P4":
-                base = -max(0.0, min(1.0, (30 - e.position_s) / 20))
+                base = -max(0.0, min(1.0, (EARLY_SKIP_S - (heard or 0)) / 20))
         if e.kind == "finish" and experiment == "P5" and recommended(e.context):
             base *= .75
         if e.kind in ("skip", "finish"):
@@ -387,7 +391,7 @@ def _calculate(snapshot, *, now, timezone, mode, experiment, version="v2", trace
                 note = None if w else "w < 0.01"
             trace.add(t.key, Contribution(e.kind, e.ts, e.event_id, "P" if base > 0 else "N" if base < 0 else "0",
                                           base, clock.age(e.ts), w, abs(base) * w, e.context, e.client,
-                                          e.position_s, e.duration_s or t.duration_s, note))
+                                          e.position_s, e.duration_s or t.duration_s, note, e.listened_ms))
 
     for st in state.values():
         if not st.liked or st.target_type != "track":

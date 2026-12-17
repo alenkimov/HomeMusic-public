@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.catalog.models import CatalogTrack
 from app.config import get_settings
 from app.mixes import build, candidates, wave_picking, wave_pool, wave_sources
-from app.mixes.taste import EARLY_SKIP_S
+from app.mixes.taste import EARLY_SKIP_S, heard_seconds
 from app.mixes.wave_picking import _as_played, _learn_v2, _match, _start
 from app.mixes.wave_state import BATCH, PLAY_KINDS, SESSION_RADIO, SIGNALS_MAX, Played, Runtime
 from app.models.plays import PlayEvent
@@ -46,7 +46,8 @@ async def learn(sid: str, rt: Runtime, events: list[PlayEvent]) -> None:
             x = _start(st, x) if e.kind in PLAY_KINDS else _as_played(x)
         if e.kind in ("skip", "finish"):
             x.kind, x.position_s = e.kind, e.position_s
-        if (e.kind == "skip" and (e.position_s or 0) < EARLY_SKIP_S) or e.kind == "dislike":
+        heard = heard_seconds(e.position_s, e.listened_ms)
+        if (e.kind == "skip" and (heard or 0) < EARLY_SKIP_S) or e.kind == "dislike":
             st.skips[x.artist] = st.skips.get(x.artist, 0) + 1
             _signal(st.neg, x.key)
             if x.key in st.pos:

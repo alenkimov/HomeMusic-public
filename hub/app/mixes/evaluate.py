@@ -21,6 +21,7 @@ from psycopg.rows import dict_row
 from sqlalchemy import URL
 
 from app.db import get_database_url
+from app.mixes.taste import EARLY_SKIP_S, heard_seconds
 from app.mixes.taste_math import (
     EXPERIMENTS,
     V2Profile,
@@ -131,7 +132,8 @@ def outcomes(snapshot, *, until, timezone, model, mode):
     for e in visible_events(snapshot, utc(until), mode):
         if e.target_type != "track" or not recommended(e.context):
             continue
-        if e.kind != "finish" and not (e.kind == "skip" and e.position_s is not None and e.position_s < 30):
+        heard = heard_seconds(e.position_s, e.listened_ms)
+        if e.kind != "finish" and not (e.kind == "skip" and heard is not None and heard < EARLY_SKIP_S):
             continue
         # Never train on the outcome being evaluated, nor on future/same-ts outcomes.
         at = e.ts - timedelta(microseconds=1)

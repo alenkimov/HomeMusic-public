@@ -19,6 +19,7 @@ from app.models.accounts import AiUsage, Invite, User
 from app.models.base import utcnow
 from app.models.downloads import DownloadItem, Upload
 from app.models.library import Track, TrackFile
+from app.models.plays import PlayEvent
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +98,17 @@ async def numbers(s: AsyncSession, user_ids: list[int]) -> dict[int, dict[str, A
     rows = await s.execute(select(Invite.used_by, Invite.note).where(Invite.used_by.in_(user_ids)))
     for uid, note in rows:
         out[uid]["invite_note"] = note or None
+    rows = await s.execute(
+        select(PlayEvent.user_id, func.max(PlayEvent.ts))
+        .where(
+            PlayEvent.user_id.in_(user_ids),
+            PlayEvent.superseded_scrobble.is_(False),
+            PlayEvent.kind.in_(("start", "skip", "finish")),
+        )
+        .group_by(PlayEvent.user_id)
+    )
+    for uid, last_play in rows:
+        out[uid]["player_seen_at"] = last_play
     return out
 
 
@@ -104,8 +116,9 @@ def user_row(user: User, stats: dict[str, Any], nd: dict | None, counts: tuple[i
     return dict(
         id=user.id, username=user.nd_username, name=(nd or {}).get("name") or "", is_admin=user.is_admin,
         in_hub=True, created_at=user.created_at, last_seen_at=user.last_seen_at,
-        player_seen_at=nd_time((nd or {}).get("lastAccessAt")), email=user.email,
-        starred_songs=counts[0], playlists=counts[1], **stats,
+        player_seen_at=stats.get("player_seen_at"), email=user.email,
+        starred_songs=counts[0], playlists=counts[1],
+        **{k: v for k, v in stats.items() if k != "player_seen_at"},
     )
 
 

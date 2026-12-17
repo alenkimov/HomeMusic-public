@@ -36,7 +36,7 @@ class AdminUserOut(Schema):
     in_hub: bool = True
     created_at: datetime | None = None
     last_seen_at: datetime | None = None  # last request to the Hub
-    player_seen_at: datetime | None = None  # Navidrome's lastAccessAt (the player, any client)
+    player_seen_at: datetime | None = None  # last playback event (or Navidrome lastAccessAt if never in Hub)
     email: str | None = None  # registered by email
     invite_note: str | None = None
     ai_cost_usd: float = 0

@@ -257,7 +257,7 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
               </div>
             )}
             {hasServices && (
-              <div className={cx('flex shrink-0 items-center gap-0.5', (hasLiked || hasProjects) ? '-mr-1.5' : '-ml-1.5')}>
+              <div className="ml-auto -mr-1.5 flex shrink-0 items-center gap-0.5">
                 <ArtistServiceButtons sources={sourcesList} />
               </div>
             )}

@@ -19,7 +19,7 @@ from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import enqueue, notify
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.mixes import build, candidates, context_seed, embedder, wave_pool, wave_sources
-from app.mixes.taste import EARLY_SKIP_S, Profile, skip_weight
+from app.mixes.taste import EARLY_SKIP_S, Profile, heard_seconds, skip_weight
 from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile, saturation
 from app.mixes.taste_select import geometry_scores
@@ -89,12 +89,14 @@ def _session_weights(st: State, profile: V2Profile) -> None:
             continue
         if e.kind == "finish":
             positives[key] = positives.get(key, 0) + 2
-        elif e.kind == "skip" and e.position_s is not None:
-            if e.position_s < EARLY_SKIP_S:
-                negative.append(key)
-                skips[data["artist"]] = skips.get(data["artist"], 0) + 1
-            else:
-                positives[key] = positives.get(key, 0) + skip_weight(e.position_s, e.duration_s or data.get("length"))
+        elif e.kind == "skip":
+            heard = heard_seconds(e.position_s, e.listened_ms)
+            if heard is not None:
+                if heard < EARLY_SKIP_S:
+                    negative.append(key)
+                    skips[data["artist"]] = skips.get(data["artist"], 0) + 1
+                else:
+                    positives[key] = positives.get(key, 0) + skip_weight(heard, e.duration_s or data.get("length"))
     subjects = [Subject(x.target_type, tuple(x.aliases), x.ref, x.nd_id, x.data or {})
                 for x in profile.favorite_states.values()]
     for state in fold(events, subjects).values():

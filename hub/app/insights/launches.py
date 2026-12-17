@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.listening_summary import listened_threshold_ms
+from app.mixes.taste import heard_seconds
 from app.mixes.taste_math import _heard
 from app.models.mixes import Mix, MixItem, WaveItem, WaveSession
 from app.models.plays import PlayEvent
@@ -189,8 +190,9 @@ def _attempt(events: list[PlayEvent], aliases: Aliases, grouped: bool) -> Attemp
         if e.kind == "finish":
             a.finished = True
         elif e.kind == "skip":
-            if e.position_s is not None and e.position_s < EARLY_SKIP_S:
-                a.early_skip_at = e.position_s
+            heard = heard_seconds(e.position_s, e.listened_ms)
+            if heard is not None and heard < EARLY_SKIP_S:
+                a.early_skip_at = heard
             else:
                 a.late_skip = True
         if not a.measured and a.heard_at is None and _heard(e, e.duration_s or duration):

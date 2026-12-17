@@ -14,6 +14,7 @@ export type OpenPlay = {
   started: boolean;
   playbackId: string;
   listenedMs: number;
+  lastReportedMs?: number;
   anchor: number | null;
   account: number | null;
   ndSongId?: string | null;
@@ -60,16 +61,21 @@ export function accrue(p: OpenPlay) {
   }
 }
 
-export function checkpoint() {
+export function checkpoint(forceLocal = false) {
   const p = played;
   if (!p?.started) return;
   accrue(p);
+  const roundedMs = Math.round(p.listenedMs);
+  const progressed = roundedMs > (p.lastReportedMs ?? -1);
+  if (!progressed && !forceLocal && typeof navigator !== 'undefined' && !!navigator.locks) return;
   const snapshot = {
     ref: p.ref, context: p.context, page: p.page, playback_id: p.playbackId, device_id: deviceId,
-    listened_ms: Math.round(p.listenedMs), nd_song_id: p.ndSongId, track_metadata: metadata(), account: p.account, updated_ms: Date.now(),
+    listened_ms: roundedMs, nd_song_id: p.ndSongId, track_metadata: metadata(), account: p.account, updated_ms: Date.now(),
     launch_id: p.launch.id, launch_origin: p.launch.origin,
   };
   try { localStorage.setItem(OPEN_PLAY_KEY, JSON.stringify(snapshot)); } catch (e) { console.error('Could not persist listening checkpoint', e); }
+  if (!progressed) return;
+  p.lastReportedMs = roundedMs;
   playEvent('progress', { ref: p.ref, nd_song_id: p.ndSongId, track_id: p.trackId }, snapshot);
 }
 
@@ -151,13 +157,14 @@ export function reportStart() {
   p.ndSongId = s.info.nd_song_id;
   p.trackId = s.info.track_id ?? s.track?.library_track_id ?? null;
   p.anchor = performance.now();
+  p.lastReportedMs = 0;
   warmArtists();
   playEvent('start', { ref: p.ref, nd_song_id: p.ndSongId, track_id: p.trackId }, {
     context: p.context, page: p.page, playback_id: p.playbackId, device_id: deviceId, listened_ms: 0, track_metadata: metadata(), account: p.account,
     launch_id: p.launch.id, launch_origin: p.launch.origin,
     ...(p.manual?.server ? { queue_entry_id: p.manual.server.id, queue_claim: p.manual.server.token } : {}),
   });
-  checkpoint();
+  checkpoint(true);
 }
 
 /** The current track is left (`ended`: it played to its end): `finish` or `skip` by where the player was. */
