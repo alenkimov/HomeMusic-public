@@ -121,7 +121,7 @@ async def search_library(s: AsyncSession, q: str, limit: int = 20) -> list[Track
 
 async def _library_results(q: str, user: User) -> SearchOut:
     async with session_scope() as s:
-        owned = await song_search.found(s, q)
+        owned = await song_search.found(s, q, viewer_id=user.id)
         files = await mains(s, [t.id for t, _ in owned])
         owned = await versions.once(s, owned, lambda x: x[0].id)
         many = await versions.counts(s, [t.id for t, _ in owned])

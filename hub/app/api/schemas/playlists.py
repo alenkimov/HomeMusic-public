@@ -26,6 +26,14 @@ class PlaylistOut(Schema):
     kind: str = "user"  # user: somebody's own; mix: «Микс дня», the Hub's
     # who made it, as an album's artists are named: a list, for a playlist made together; none: the Hub's
     owners: list[PlaylistOwnerOut] = []
+    is_public: bool = True
+    saved: bool = False  # another user's public playlist saved into the viewer's library
+    owner_id: int | None = None
+    owner_name: str | None = None
+
+
+class PlaylistVisibilityIn(Schema):
+    is_public: bool
 
 
 class PlaylistRenameIn(Schema):

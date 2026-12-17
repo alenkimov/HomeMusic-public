@@ -12,16 +12,20 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, utcnow
 
 # The words some columns hold, one of a few each: the API says them as they are
 RecentKind = Literal["query", "track", "album", "artist"]  # a line of the search's «Недавнее»
+UserRole = Literal["admin", "moderator", "user"]
 
 
 class User(Base):
@@ -31,11 +35,27 @@ class User(Base):
     nd_username: Mapped[str] = mapped_column(Text)
     nd_password_enc: Mapped[str] = mapped_column(Text)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    role: Mapped[UserRole] = mapped_column(String(16), default="user", server_default="user")
+    permissions: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    # Per-user quota overrides: None = role default, 0 = unlimited
+    quota_tracks: Mapped[int | None] = mapped_column(Integer)
+    quota_download_gb: Mapped[float | None] = mapped_column(Float)
+    quota_upload_gb: Mapped[float | None] = mapped_column(Float)
+    quota_upload_files: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     # the confirmed email the account registered with (lower case): sign-in by it, too
     email: Mapped[str | None] = mapped_column(String(320), unique=True)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime)
     tg_with_lyrics: Mapped[bool] = mapped_column(Boolean, default=False)  # send the track's text with it by default
+    # Social profile
+    bio: Mapped[str | None] = mapped_column(String(240))
+    avatar_image: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    avatar_key: Mapped[str | None] = mapped_column(String(16))
+    banner_image: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    banner_key: Mapped[str | None] = mapped_column(String(16))
+    show_stats: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    show_playlists: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    show_online: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
 
 
 # Match Navidrome's ASCII case folding.

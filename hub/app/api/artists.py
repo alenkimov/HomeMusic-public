@@ -10,7 +10,7 @@ from fastapi.responses import Response
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import current_user
+from app.auth import current_user, require_perm
 from app.catalog.artist_page import artist_profile_url
 from app.catalog.models import CATALOG_SERVICES, CatalogArtist, CatalogNotFound
 from app.db import get_session
@@ -140,7 +140,7 @@ async def find(q: str = Query(min_length=1), user: User = Depends(current_user),
 
 
 @router.post("/{artist_id}/names", response_model=ArtistCardOut)
-async def add_name(artist_id: int, body: NameIn, user: User = Depends(current_user),
+async def add_name(artist_id: int, body: NameIn, user: User = Depends(require_perm("edit_metadata")),
                    s: AsyncSession = Depends(get_session, scope="function")):
     """One more spelling. 409 with the artist who has it already: the two may be joined (`/merge`)."""
     a = await _artist(s, artist_id)
@@ -154,7 +154,7 @@ async def add_name(artist_id: int, body: NameIn, user: User = Depends(current_us
 
 
 @router.delete("/{artist_id}/names/{name_id}", response_model=ArtistCardOut)
-async def drop_name(artist_id: int, name_id: int, user: User = Depends(current_user),
+async def drop_name(artist_id: int, name_id: int, user: User = Depends(require_perm("edit_metadata")),
                     s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
     try:
@@ -165,7 +165,7 @@ async def drop_name(artist_id: int, name_id: int, user: User = Depends(current_u
 
 
 @router.post("/{artist_id}/main", response_model=ArtistCardOut)
-async def set_main(artist_id: int, body: NameIdIn, user: User = Depends(current_user),
+async def set_main(artist_id: int, body: NameIdIn, user: User = Depends(require_perm("edit_metadata")),
                    s: AsyncSession = Depends(get_session, scope="function")):
     """A spelling becomes the name: the library's tracks, albums and files are rewritten in it (a job)."""
     a = await _artist(s, artist_id)
@@ -198,7 +198,7 @@ async def _answer(s: AsyncSession, user: User, a: Artist, other: Artist, how: st
 
 
 @router.post("/{artist_id}/merge", response_model=ArtistCardOut)
-async def merge(artist_id: int, body: ArtistOtherIn, user: User = Depends(current_user),
+async def merge(artist_id: int, body: ArtistOtherIn, user: User = Depends(require_perm("edit_metadata")),
                 s: AsyncSession = Depends(get_session, scope="function")):
     """The other artist is this one: their spellings come here, and the library is rewritten in this name."""
     a = await _artist(s, artist_id)
@@ -211,7 +211,7 @@ async def merge(artist_id: int, body: ArtistOtherIn, user: User = Depends(curren
 
 
 @router.post("/{artist_id}/projects", response_model=ArtistCardOut)
-async def add_project(artist_id: int, body: ArtistOtherIn, user: User = Depends(current_user),
+async def add_project(artist_id: int, body: ArtistOtherIn, user: User = Depends(require_perm("edit_metadata")),
                       s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
     other = await _other(s, body)
@@ -224,7 +224,7 @@ async def add_project(artist_id: int, body: ArtistOtherIn, user: User = Depends(
 
 
 @router.delete("/{artist_id}/projects/{other_id}", response_model=ArtistCardOut)
-async def drop_project(artist_id: int, other_id: int, user: User = Depends(current_user),
+async def drop_project(artist_id: int, other_id: int, user: User = Depends(require_perm("edit_metadata")),
                        s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
     await artists.link(s, user.id, a, await _artist(s, other_id), on=False)
@@ -232,7 +232,7 @@ async def drop_project(artist_id: int, other_id: int, user: User = Depends(curre
 
 
 @router.post("/{artist_id}/apart", response_model=ArtistCardOut)
-async def apart(artist_id: int, body: ArtistOtherIn, user: User = Depends(current_user),
+async def apart(artist_id: int, body: ArtistOtherIn, user: User = Depends(require_perm("edit_metadata")),
                 s: AsyncSession = Depends(get_session, scope="function")):
     """«Это другой»: not offered to be joined with this one again."""
     a = await _artist(s, artist_id)
@@ -271,7 +271,7 @@ async def linked_profiles(artist_id: int, user: User = Depends(current_user),
 
 
 @router.delete("/{artist_id}/profiles/{ref}", response_model=ArtistCardOut)
-async def drop_profile(artist_id: int, ref: str = Path(min_length=3, max_length=64), user: User = Depends(current_user),
+async def drop_profile(artist_id: int, ref: str = Path(min_length=3, max_length=64), user: User = Depends(require_perm("edit_metadata")),
                        s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
     if ref not in await artists.profiles(s, a.id):
@@ -323,7 +323,7 @@ async def get_looks(artist_id: int, user: User = Depends(current_user), s: Async
 
 
 @router.put("/{artist_id}/photo", response_model=ArtistLooksOut)
-async def put_photo(artist_id: int, body: ChoiceIn, user: User = Depends(current_user),
+async def put_photo(artist_id: int, body: ChoiceIn, user: User = Depends(require_perm("edit_artwork")),
                     s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
     try:
@@ -334,7 +334,7 @@ async def put_photo(artist_id: int, body: ChoiceIn, user: User = Depends(current
 
 
 @router.post("/{artist_id}/photo", response_model=ArtistLooksOut)
-async def upload_photo(artist_id: int, file: UploadFile = File(...), user: User = Depends(current_user),
+async def upload_photo(artist_id: int, file: UploadFile = File(...), user: User = Depends(require_perm("edit_artwork")),
                        s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
     try:
@@ -345,7 +345,7 @@ async def upload_photo(artist_id: int, file: UploadFile = File(...), user: User 
 
 
 @router.put("/{artist_id}/banner", response_model=ArtistLooksOut)
-async def put_banner(artist_id: int, body: ChoiceIn, user: User = Depends(current_user),
+async def put_banner(artist_id: int, body: ChoiceIn, user: User = Depends(require_perm("edit_artwork")),
                      s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
     try:
@@ -358,7 +358,7 @@ async def put_banner(artist_id: int, body: ChoiceIn, user: User = Depends(curren
 
 
 @router.post("/{artist_id}/banner", response_model=ArtistLooksOut)
-async def upload_banner(artist_id: int, file: UploadFile = File(...), user: User = Depends(current_user),
+async def upload_banner(artist_id: int, file: UploadFile = File(...), user: User = Depends(require_perm("edit_artwork")),
                         s: AsyncSession = Depends(get_session, scope="function")):
     a = await _artist(s, artist_id)
     try:

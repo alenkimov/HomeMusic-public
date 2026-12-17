@@ -13,6 +13,7 @@ import { closeCoverPicker, useCoverPicker } from '../lib/coverPicker';
 import { closeEqualizer, useEqualizerOpen } from '../lib/equalizer';
 import { closeFindFile, useFindFile } from '../lib/findFile';
 import { closePlaylistMenu, usePlaylistMenu } from '../lib/playlistMenu';
+import { closeReportTrack, useReportTrack } from '../lib/reportTrack';
 import { closeTrackMenu } from '../lib/trackMenu';
 import { closeShare, useShare } from '../lib/shareTrack';
 import { closeTagsSheet, useTagsSheet } from '../lib/tags';
@@ -31,6 +32,7 @@ const LazyTelegramSetup = lazy(() => import('./TelegramSetup').then((m) => ({ de
 const LazyBulkPlaylists = lazy(() => import('./PlaylistsButton').then((m) => ({ default: m.BulkPlaylists })));
 const LazyPlaylistMenu = lazy(() => import('./PlaylistMenu').then((m) => ({ default: m.PlaylistMenu })));
 const LazyEqualizerSheet = lazy(() => import('./EqualizerSheet').then((m) => ({ default: m.EqualizerSheet })));
+const LazyReportModal = lazy(() => import('./ReportModal').then((m) => ({ default: m.ReportModal })));
 
 export function closeAccountOverlays() {
   closeAndroidUpdate();
@@ -38,6 +40,7 @@ export function closeAccountOverlays() {
   closeEqualizer();
   closeFindFile();
   closePlaylistMenu();
+  closeReportTrack();
   closeTrackMenu();
   closePlaylistsSheet();
   closeShare();
@@ -83,6 +86,11 @@ function EqualizerSheetHost() {
   return useEqualizerOpen() ? <Suspense fallback={null}><LazyEqualizerSheet /></Suspense> : null;
 }
 
+function ReportModalHost() {
+  const target = useReportTrack();
+  return target ? <Suspense fallback={null}><LazyReportModal key={`${target.track_id}:${target.defaultReason ?? ''}`} /></Suspense> : null;
+}
+
 export function Overlays() {
   const dialog = useDialog();
   useBackDismiss(!!dialog, () => dialog?.resolve(false));  // «назад» is «Отмена»
@@ -100,6 +108,7 @@ export function Overlays() {
       <TelegramSetupHost />
       <ShareSheetHost />
       <EqualizerSheetHost />
+      <ReportModalHost />
       <PlaylistsSheet />
 
       {dialog && (

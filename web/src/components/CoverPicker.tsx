@@ -6,6 +6,8 @@ import { pictureWords } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { invalidateTrackEdited } from '../lib/queryClient';
 import { qk } from '../lib/queryKeys';
+import { hasPerm } from '../lib/permissions';
+import { useSession } from '../lib/session';
 import { toast } from '../lib/ui';
 import { titleWithVersion, useVersionLabel } from '../lib/versionLabels';
 import { Icon } from './Icon';
@@ -26,13 +28,16 @@ const trackQuery = ({ artist, title }: { artist: string; title: string }) =>
 const specs = (info: CoverInfo) => pictureWords(info).filter(Boolean).join(' · ');
 
 export function CoverPicker() {
+  const { me } = useSession();
+  const canEditArt = hasPerm(me, 'edit_artwork');
   const window = useCoverPicker();
   if (!window) return null;
   const { target, view } = window;
   if (view === 'large' && target.kind === 'album') {
     return <CoverView src={target.src} title={target.title} onClose={closeCoverPicker}
-      onChange={canEditAlbumArtwork(target) ? () => openAlbumArtwork(target, 'edit') : undefined} />;
+      onChange={canEditArt && canEditAlbumArtwork(target) ? () => openAlbumArtwork(target, 'edit') : undefined} />;
   }
+  if (!canEditArt) return null;
   if (target.kind === 'album' && !canEditAlbumArtwork(target)) return null;
   const key = target.kind === 'album' ? `album:${target.albumId ?? target.catalogRef}` : `track:${target.library_track_id ?? target.ref ?? target.nd_song_id}`;
   // the variants of what the library has; a release of a catalog not in it yet, or a song only met, is searched for

@@ -10,9 +10,12 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from PIL import Image, ImageOps
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, playlists
+from app import accounts, playlists, quotas
 from app.api.schemas.common import OkOut
 from app.api.schemas.medialib import PlaylistAddIn, PlaylistPageOut
 from app.api.schemas.playlists import (
@@ -30,6 +33,7 @@ from app.api.schemas.playlists import (
     PlaylistRemoveIn,
     PlaylistRenameIn,
     PlaylistSongsIn,
+    PlaylistVisibilityIn,
 )
 from app.api.wave import track_outs
 from app.auth import current_user
@@ -41,7 +45,7 @@ from app.library import cards
 from app.matching.normalize import fingerprint
 from app.mixes import playlist_recs
 from app.models.accounts import User
-from app.models.playlists import Playlist, PlaylistCover
+from app.models.playlists import Playlist, PlaylistCover, SavedPlaylist
 from app.net import make_client
 from app.playlists_mirror import MIX, drop_mirror, enqueue_mirror
 from app.schema import Schema
@@ -70,10 +74,32 @@ async def _own(s: AsyncSession, user: User, playlist_id: str, *, change: bool = 
     return p
 
 
-async def _outs(s: AsyncSession, rows: list[Playlist]) -> list[PlaylistOut]:
+async def _viewable(s: AsyncSession, user: User, playlist_id: str) -> Playlist:
+    """Own playlist, or another user's public playlist (when the owner exposes playlists)."""
+    p = await s.get(Playlist, _id(playlist_id))
+    if p is None or p.kind not in VIEWED:
+        raise HTTPException(404, "Плейлист не найден")
+    if p.user_id == user.id:
+        return p
+    if p.kind != playlists.USER or not p.is_public:
+        raise HTTPException(404, "Плейлист не найден")
+    owner = await s.get(User, p.user_id)
+    if owner is None or not owner.show_playlists:
+        raise HTTPException(404, "Плейлист не найден")
+    return p
+
+
+async def _outs(
+    s: AsyncSession,
+    rows: list[Playlist],
+    *,
+    viewer_id: int | None = None,
+    saved_ids: set[int] | None = None,
+) -> list[PlaylistOut]:
     numbers = await playlists.counts(s, [p.id for p in rows])
     keys = await playlists.cover_keys(s, [p.id for p in rows])
     names = await accounts.usernames(s, {p.user_id for p in rows}) if rows else {}
+    saved_set = saved_ids or set()
     out = []
     for p in rows:
         total, filed, seconds = numbers.get(p.id, (0, 0, 0))
@@ -85,15 +111,29 @@ async def _outs(s: AsyncSession, rows: list[Playlist]) -> list[PlaylistOut]:
             cover = f"/api/playlists/{p.id}/collage?v={total}"
         else:
             cover = None
-        out.append(PlaylistOut(id=str(p.id), name=p.name, editable=p.kind == playlists.USER, song_count=filed, pending_count=total - filed,
-                               duration_s=seconds, cover_art=p.nd_cover, cover_url=cover, kind=p.kind,
-                               owners=[PlaylistOwnerOut(id=p.user_id, name=names[p.user_id])]
-                               if p.kind == playlists.USER and p.user_id in names else []))
+        is_mine = viewer_id is None or p.user_id == viewer_id
+        owner_name = names.get(p.user_id) if p.kind == playlists.USER else None
+        out.append(PlaylistOut(
+            id=str(p.id),
+            name=p.name,
+            editable=p.kind == playlists.USER and is_mine,
+            song_count=filed,
+            pending_count=total - filed,
+            duration_s=seconds,
+            cover_art=p.nd_cover,
+            cover_url=cover,
+            kind=p.kind,
+            owners=[PlaylistOwnerOut(id=p.user_id, name=owner_name)] if owner_name else [],
+            is_public=bool(p.is_public),
+            saved=p.id in saved_set,
+            owner_id=p.user_id if p.kind == playlists.USER else None,
+            owner_name=owner_name,
+        ))
     return out
 
 
-async def _out(s: AsyncSession, p: Playlist) -> PlaylistOut:
-    return (await _outs(s, [p]))[0]
+async def _out(s: AsyncSession, p: Playlist, *, viewer_id: int | None = None, saved: bool = False) -> PlaylistOut:
+    return (await _outs(s, [p], viewer_id=viewer_id, saved_ids={p.id} if saved else set()))[0]
 
 
 def _say(user_id: int, playlist_id: int) -> None:
@@ -116,8 +156,23 @@ async def _changed(s: AsyncSession, *rows: Playlist) -> None:
 
 @router.get("", response_model=list[PlaylistOut])
 async def list_playlists(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
-    # the playlists one keeps: «Микс дня» makes itself and is listed with the other lists that do
-    return await _outs(s, await playlists.of_user(s, user.id))
+    # Own playlists + saved public playlists of other users.
+    own_rows = await playlists.of_user(s, user.id)
+    saved_rows = list((await s.scalars(
+        select(Playlist)
+        .join(SavedPlaylist, SavedPlaylist.playlist_id == Playlist.id)
+        .join(User, User.id == Playlist.user_id)
+        .where(
+            SavedPlaylist.user_id == user.id,
+            Playlist.kind == playlists.USER,
+            Playlist.user_id != user.id,
+            Playlist.is_public.is_(True),
+            User.show_playlists.is_(True),
+        )
+        .order_by(SavedPlaylist.created_at.desc(), Playlist.id.desc())
+    )).all())
+    saved_ids = {p.id for p in saved_rows}
+    return await _outs(s, [*own_rows, *saved_rows], viewer_id=user.id, saved_ids=saved_ids)
 
 
 class PlaylistPositionsIn(Schema):
@@ -164,6 +219,8 @@ async def members(user: User = Depends(current_user), s: AsyncSession = Depends(
 
 
 async def _set_membership(s: AsyncSession, user: User, track_ids: list[int], add: list[str], remove: list[str]) -> None:
+    if add and track_ids:
+        await quotas.check_collection_quota(s, user, adding=len(track_ids))
     changed = []
     for pid in dict.fromkeys(add):
         p = await _own(s, user, pid, change=True)
@@ -233,6 +290,7 @@ async def add(playlist_id: str, body: PlaylistAddIn, user: User = Depends(curren
     ids = await known_tracks(s, body.track_ids)
     if not ids:
         raise HTTPException(400, "Хаб не знает эти треки")
+    await quotas.check_collection_quota(s, user, adding=len(ids))
     added = await playlists.add(s, p, ids)
     await _changed(s, p)
     return AddedOut(added=len(added))
@@ -262,6 +320,7 @@ async def add_recommendation(
 ) -> PlaylistRecAddOut:
     """Add a recommended track (library or catalog-only) straight to the playlist."""
     p = await _own(s, user, playlist_id, change=True)
+    await quotas.check_collection_quota(s, user, adding=1)
     track = await playlist_recs.resolve_track(s, user, p.id, body.ref)
     if track is None:
         raise HTTPException(404, "Трек не найден")
@@ -291,14 +350,59 @@ async def get_playlist(playlist_id: str, request: Request, user: User = Depends(
                        s: AsyncSession = Depends(get_session, scope="function")):
     """The playlist and its tracks — as the database makes them of their kept cards (`cards.list_json`). Asked
     again unchanged (`If-None-Match`): 304, the list not made at all."""
-    p = await _own(s, user, playlist_id)
-    head = json.dumps((await _out(s, p)).model_dump(mode="json"))
+    p = await _viewable(s, user, playlist_id)
+    is_saved = False
+    if p.user_id != user.id:
+        is_saved = (await s.scalar(
+            select(SavedPlaylist.playlist_id).where(
+                SavedPlaylist.user_id == user.id, SavedPlaylist.playlist_id == p.id
+            )
+        )) is not None
+    head = json.dumps((await _out(s, p, viewer_id=user.id, saved=is_saved)).model_dump(mode="json"))
     tag = await cards.list_tag(s, p.id, user.id, head)
     kept = {"ETag": tag, "Cache-Control": "private, no-cache"}
     if cards.unchanged(request.headers.get("if-none-match"), tag):
         return Response(status_code=304, headers=kept)
     tracks = await cards.list_json(s, p.id, user.id)
     return Response(f'{head[:-1]},"tracks":{tracks}}}', media_type="application/json", headers=kept)
+
+
+@router.put("/{playlist_id}/visibility", response_model=PlaylistOut)
+async def set_visibility(playlist_id: str, body: PlaylistVisibilityIn, user: User = Depends(current_user),
+                         s: AsyncSession = Depends(get_session, scope="function")):
+    """Toggle whether a user playlist is visible on the user's public profile."""
+    p = await _own(s, user, playlist_id, change=True)
+    p.is_public = bool(body.is_public)
+    await s.commit()
+    _say(user.id, p.id)
+    return await _out(s, p, viewer_id=user.id)
+
+
+@router.post("/{playlist_id}/save", response_model=OkOut)
+async def save_playlist(playlist_id: str, user: User = Depends(current_user),
+                        s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+    """Save another user's public playlist into your own sidebar/library (read-only)."""
+    p = await _viewable(s, user, playlist_id)
+    if p.user_id == user.id:
+        raise HTTPException(400, "Это ваш собственный плейлист")
+    await s.execute(
+        pg_insert(SavedPlaylist).values(user_id=user.id, playlist_id=p.id).on_conflict_do_nothing()
+    )
+    await s.commit()
+    _say(user.id, p.id)
+    return OkOut()
+
+
+@router.delete("/{playlist_id}/save", response_model=OkOut)
+async def unsave_playlist(playlist_id: str, user: User = Depends(current_user),
+                          s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+    pid = _id(playlist_id)
+    await s.execute(
+        sa_delete(SavedPlaylist).where(SavedPlaylist.user_id == user.id, SavedPlaylist.playlist_id == pid)
+    )
+    await s.commit()
+    _say(user.id, pid)
+    return OkOut()
 
 
 class PlaylistOrderIn(Schema):
@@ -435,7 +539,7 @@ def _collage_jpeg(raws: list[bytes], size: int) -> bytes:
 @router.get("/{playlist_id}/cover", response_class=Response)
 async def get_cover(playlist_id: str, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
-    p = await _own(s, user, playlist_id)
+    p = await _viewable(s, user, playlist_id)
     row = await s.get(PlaylistCover, p.id)
     if row is None:
         raise HTTPException(404, "У плейлиста нет своей обложки")
@@ -446,7 +550,7 @@ async def get_cover(playlist_id: str, user: User = Depends(current_user),
 async def get_collage(playlist_id: str, size: int = 300, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     """2x2 collage built from catalog track covers for playlists without downloaded files in Navidrome."""
-    p = await _own(s, user, playlist_id)
+    p = await _viewable(s, user, playlist_id)
     px = max(48, min(size, COVER_PX))
     urls = await playlists.collage_cover_urls(s, p.id, limit=4)
     if not urls:

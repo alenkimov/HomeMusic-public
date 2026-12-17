@@ -20,6 +20,7 @@ from app.models.base import utcnow
 from app.models.downloads import DownloadItem, Upload
 from app.models.library import Track, TrackFile
 from app.models.plays import PlayEvent
+from app.permissions import effective_permissions, effective_role
 
 log = logging.getLogger(__name__)
 
@@ -113,8 +114,11 @@ async def numbers(s: AsyncSession, user_ids: list[int]) -> dict[int, dict[str, A
 
 
 def user_row(user: User, stats: dict[str, Any], nd: dict | None, counts: tuple[int | None, int | None]) -> dict:
+    role = effective_role(user)
     return dict(
-        id=user.id, username=user.nd_username, name=(nd or {}).get("name") or "", is_admin=user.is_admin,
+        id=user.id, username=user.nd_username, name=(nd or {}).get("name") or "", is_admin=role == "admin",
+        role=role, permissions=effective_permissions(user),
+        avatar_url=f"/api/users/{user.id}/avatar?v={user.avatar_key}" if user.avatar_key else None,
         in_hub=True, created_at=user.created_at, last_seen_at=user.last_seen_at,
         player_seen_at=stats.get("player_seen_at"), email=user.email,
         starred_songs=counts[0], playlists=counts[1],

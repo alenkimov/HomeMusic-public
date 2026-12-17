@@ -19,7 +19,7 @@ from app.api.medialib import _in_catalog
 from app.api.progress import progress_stream
 from app.api.schemas.catalog import NamesakeIn, NamesakeOut
 from app.api.schemas.library import AlbumEditionIn, AlbumEditionOut, AlbumEditionTrackOut, LibAlbumOut
-from app.auth import admin_user, current_user
+from app.auth import current_user, require_perm
 from app.catalog import (
     artist_page,
     artist_tracks,
@@ -198,7 +198,7 @@ class NamesakesRestoredOut(Schema):
 
 
 @router.post("/namesakes")
-async def namesakes_exclude(body: NamesakeIn, user: User = Depends(current_user),
+async def namesakes_exclude(body: NamesakeIn, user: User = Depends(require_perm("edit_metadata")),
                             s: AsyncSession = Depends(get_session, scope="function")) -> NamesakesExcludedOut:
     """«Это другой TAK»: these releases the catalog files under the artist are not theirs — for everyone here."""
     src, id_ = ref_parts(body.artist_ref)
@@ -216,7 +216,7 @@ async def namesakes_exclude(body: NamesakeIn, user: User = Depends(current_user)
 
 
 @router.post("/namesakes/restore")
-async def namesakes_restore(body: NamesakeIn, user: User = Depends(current_user),
+async def namesakes_restore(body: NamesakeIn, user: User = Depends(require_perm("edit_metadata")),
                             s: AsyncSession = Depends(get_session, scope="function")) -> NamesakesRestoredOut:
     """They are the artist's after all."""
     n = await namesakes.restore(s, body.artist_ref, body.album_refs)
@@ -244,7 +244,7 @@ async def hidden_artists(user: User = Depends(current_user), s: AsyncSession = D
 
 
 @router.post("/hidden-artists", status_code=204)
-async def hide_artist(body: HiddenArtistIn, user: User = Depends(current_user),
+async def hide_artist(body: HiddenArtistIn, user: User = Depends(require_perm("edit_metadata")),
                       s: AsyncSession = Depends(get_session, scope="function")) -> None:
     """«Скрыть из поиска»: for the whole server; «Показать скрытые» still shows it."""
     await profiles.hide(s, user.id, body.ref, body.name, body.picture_url)
@@ -252,7 +252,7 @@ async def hide_artist(body: HiddenArtistIn, user: User = Depends(current_user),
 
 
 @router.delete("/hidden-artists/{ref}", status_code=204)
-async def show_artist(ref: str, user: User = Depends(current_user),
+async def show_artist(ref: str, user: User = Depends(require_perm("edit_metadata")),
                       s: AsyncSession = Depends(get_session, scope="function")) -> None:
     await profiles.show(s, ref)
     await s.commit()
@@ -421,7 +421,7 @@ class ReleaseIdOut(Schema):
 
 
 @router.post("/album/{ref}/editions")
-async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends(admin_user),
+async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends(require_perm("edit_metadata")),
                             s: AsyncSession = Depends(get_session, scope="function")) -> ReleaseIdOut:
     target = await release_editions.registered_edition(s, ref, user.id)
     source = await registry.by_address(s, body.source_ref)
@@ -435,7 +435,7 @@ async def add_album_edition(ref: str, body: AlbumEditionIn, user: User = Depends
 
 @router.put("/album/{ref}/cover", response_model=LibAlbumOut)
 async def put_catalog_cover(ref: str, file: UploadFile = File(...), source: str = Form("upload"),
-                            user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+                            user: User = Depends(require_perm("edit_artwork")), s: AsyncSession = Depends(get_session, scope="function")):
     """Keep the listener's cover in the library's record of this release, even before its files arrive."""
     data = await read_cover_upload(file)
     release, local = await release_editions.editable_release(s, ref)

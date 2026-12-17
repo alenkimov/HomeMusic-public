@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists, plays
+from app import playlists, plays, quotas
 from app.api.schemas.library import StarIn, StarredOut
 from app.auth import current_user, user_navidrome
 from app.db import get_session
@@ -134,6 +134,10 @@ async def star(body: StarIn, user: User = Depends(current_user), s: AsyncSession
     if body.refs and not body.unstar:
         raise HTTPException(400, "Чтобы отметить трек каталога, поставьте его в загрузку с ♥")
     targets += [FavoriteTarget(ref=x) for x in body.refs]
+    if not body.unstar:
+        track_targets = sum(1 for t in targets if t.target_type == "track")
+        if track_targets:
+            await quotas.check_collection_quota(s, user, adding=track_targets)
     nd = user_navidrome(user)
     try:
         duplicate_unlike = False

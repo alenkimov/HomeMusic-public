@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { TidyProposalOut } from '../api/types';
+import { hasPerm } from '../lib/permissions';
 import { navigate } from '../lib/router';
+import { useSession } from '../lib/session';
 import { tidyPath, useTidyMarks, type MarkSubject } from '../lib/tidyMarks';
 import { Icon } from './Icon';
 import { Badge, cx } from './ui';
@@ -88,7 +90,9 @@ export function TidyMarkButton({ proposals, size = 'sm', className }: { proposal
 
 /** The mark of the subject's name, when something waits for an answer about it. */
 export function TidyMark({ on, size, className }: { on: MarkSubject | null | undefined; size?: keyof typeof SIZES; className?: string }) {
+  const { me } = useSession();
   const marks = useTidyMarks(on);
+  if (!hasPerm(me, 'manage_tidy')) return null;
   return marks.length ? <TidyMarkButton proposals={marks} size={size} className={className} /> : null;
 }
 

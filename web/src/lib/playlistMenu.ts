@@ -8,6 +8,7 @@ export interface MenuPlaylist {
   id: string;
   name: string;
   editable?: boolean;
+  is_public?: boolean;
   cover_url?: string | null;
 }
 

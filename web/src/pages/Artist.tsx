@@ -28,6 +28,7 @@ import { MusicShelf } from '../components/MusicShelf';
 import { Link, RouteBackground, artistPath, enc, navigate, useCanonicalPath } from '../lib/router';
 import { imageUrl as menuImage } from '../lib/img';
 import { copyImage, copyText } from '../lib/share';
+import { hasPerm } from '../lib/permissions';
 import { useSession } from '../lib/session';
 import { isLiked, toggleLike, useLiked, useLikesKnown } from '../lib/stars';
 import { confirmDialog, toast } from '../lib/ui';
@@ -108,7 +109,8 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
     if (String(e.id) === refId || e.refs.includes(refId) || (d && (d.artist.hub_artist_id === e.id || (d.profiles ?? []).some((r) => e.refs.includes(r))))) res.reload(true);
   });
   const status = sources.length > 0 && <SourceStatuses sources={sources} label="Статусы источников исполнителя" />;
-  const canMap = !!useSession().me.artist_map; // «Карта похожих» is there
+  const { me } = useSession();
+  const canMap = !!me.artist_map; // «Карта похожих» is there
   const desktop = useDesktop();
   const menu = useContextMenu();
   const [naming, setNaming] = useState<'names' | 'looks' | null>(null); // a window of the artist's ⋯
@@ -336,8 +338,8 @@ export function ArtistPage({ refId, initialPath }: { refId: string; initialPath?
             hasProfiles && { icon: 'external', label: 'Профили и проекты', onSelect: () => setProfiles(true) },
             'sep',
             menuGroup('edit', 'Карточка исполнителя', [
-              names.card && { icon: 'user', label: 'Соцсети, проекты и псевдонимы', shortcut: 'F2', dot: !!artistHint(names.card), onSelect: () => setNaming('names') },
-              names.card && { icon: 'image', priority: 'cover', label: 'Фото и обложка', onSelect: () => setNaming('looks') },
+              hasPerm(me, 'edit_metadata') && names.card && { icon: 'user', label: 'Соцсети, проекты и псевдонимы', shortcut: 'F2', dot: !!artistHint(names.card), onSelect: () => setNaming('names') },
+              hasPerm(me, 'edit_artwork') && names.card && { icon: 'image', priority: 'cover', label: 'Фото и обложка', onSelect: () => setNaming('looks') },
               names.card && { icon: 'history', label: 'История исполнителя', onSelect: () => navigate(`/history/artist/${names.card!.id}`) },
               'sep',
               { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(shownName) },

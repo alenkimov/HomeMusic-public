@@ -54,12 +54,18 @@ async def _query_rows(
     *,
     among: list[int] | None,
     cap: int | None = None,
+    viewer_id: int | None = None,
 ) -> list[_MatchedRow]:
     base = select(Track.id, Track.artist, Track.title, Track.album, Track.album_id, Track.catalog["title"].as_string())
     matched: list[_MatchedRow] = []
     if among is None:
         has_file = exists(select(1).where(TrackFile.track_id == Track.id))
-        stmt = base.where(has_file, *conds)
+        visible = (
+            or_(Track.personal_only.is_(False), Track.created_by == viewer_id)
+            if viewer_id is not None
+            else Track.personal_only.is_(False)
+        )
+        stmt = base.where(has_file, visible, *conds)
         if cap is not None:
             stmt = stmt.limit(cap)
         matched = list((await s.execute(stmt)).tuples().all())
@@ -183,7 +189,14 @@ def _score_row(
 MappingLike = dict[int, list[str]]
 
 
-async def found(s: AsyncSession, q: str, limit: int = 20, *, among: Iterable[int] | None = None) -> list[tuple[Track, list[str]]]:
+async def found(
+    s: AsyncSession,
+    q: str,
+    limit: int = 20,
+    *,
+    among: Iterable[int] | None = None,
+    viewer_id: int | None = None,
+) -> list[tuple[Track, list[str]]]:
     """The library's songs a query finds — tracks that have a file — by a track's name and its other names, its
     artists in every spelling, its album; Cyrillic and Latin read as one, with typo and layout-swap fallbacks."""
     folded_query = fold(q)
@@ -207,14 +220,14 @@ async def found(s: AsyncSession, q: str, limit: int = 20, *, among: Iterable[int
                 hits_by_id[row[0]] = scored
 
     # 1. Exact / substring pass (uses GIN pg_trgm indexes)
-    exact_rows = await _query_rows(s, [_word_matches(w) for w in words], among=among_ids)
+    exact_rows = await _query_rows(s, [_word_matches(w) for w in words], among=among_ids, viewer_id=viewer_id)
     await collect(exact_rows, words, folded_query, allow_fuzzy=False, penalty=0)
 
     # 2. Fuzzy typo pass via pg_trgm `<%` (only when exact pass did not fill `limit` and query has a 4+ char word)
     if len(hits_by_id) < limit and any(len(w) >= 4 for w in words):
         await s.execute(select(func.set_config("pg_trgm.word_similarity_threshold", "0.32", True)))
         fuzzy_rows = await _query_rows(
-            s, [_fuzzy_word_matches(w) for w in words], among=among_ids, cap=_FUZZY_CANDIDATE_CAP
+            s, [_fuzzy_word_matches(w) for w in words], among=among_ids, cap=_FUZZY_CANDIDATE_CAP, viewer_id=viewer_id
         )
         fuzzy_new = [r for r in fuzzy_rows if r[0] not in hits_by_id]
         await collect(fuzzy_new, words, folded_query, allow_fuzzy=True, penalty=0)
@@ -224,7 +237,7 @@ async def found(s: AsyncSession, q: str, limit: int = 20, *, among: Iterable[int
         swapped_folded = fold(swapped)
         swapped_words = swapped_folded.split()
         if swapped_words and swapped_words != words:
-            swap_rows = await _query_rows(s, [_word_matches(w) for w in swapped_words], among=among_ids)
+            swap_rows = await _query_rows(s, [_word_matches(w) for w in swapped_words], among=among_ids, viewer_id=viewer_id)
             await collect(swap_rows, swapped_words, swapped_folded, allow_fuzzy=False, penalty=600)
 
     if not hits_by_id:

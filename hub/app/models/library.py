@@ -128,6 +128,9 @@ class Track(Base):
     version: Mapped[str | None] = mapped_column(String(200))
     song_key: Mapped[str] = mapped_column(String(256), default="", server_default="")
     search_folded: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # Unrecognized file uploaded by a regular user: immediately playable by its uploader, hidden from global
+    # discovery/search until a moderator approves it into the shared library.
+    personal_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # its files: given with a new track they are saved with it. Never read through here (a query names them)
     files: Mapped[list[TrackFile]] = relationship(lazy="raise", passive_deletes=True, cascade="save-update, merge")
 
@@ -204,6 +207,7 @@ class TrackFile(Base):
     loudness_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     main: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class TrackAudioAnalysis(Base):

@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import admin_user, current_user
+from app.auth import admin_user, current_user, ensure_perm, has_perm, require_perm
 from app.db import get_session
 from app.events import bus
 from app.jobs.queue import notify
@@ -35,6 +35,7 @@ from app.tidy.schemas import (
     AlbumEvidenceOut,
     AudioIntelStatusOut,
     Tab,
+    TidyAiOut,
     TidyAreaOut,
     TidyOverviewOut,
     TidyProposalOut,
@@ -52,28 +53,40 @@ async def _proposal(s: AsyncSession, proposal_id: int, user: User) -> TidyPropos
     p = await s.get(TidyProposal, proposal_id)
     if p is None or (p.user_id is not None and p.user_id != user.id):
         raise HTTPException(404, "Предложение не найдено")
+    if p.user_id is None:
+        ensure_perm(user, "manage_tidy", detail="Разбирать общие предложения могут только модераторы и администратор")
     return p
 
 
 @router.get("", response_model=TidyOverviewOut)
 async def overview(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+    if not has_perm(user, "manage_tidy"):
+        return TidyOverviewOut(
+            running=False,
+            can_scan=False,
+            ai=TidyAiOut(state="off", spent_usd=0.0, limit_usd=0.0),
+            sections=[],
+            total=0,
+            done_week=0,
+            done_areas=[],
+        )
     return await page.overview(s, user)
 
 
 @router.get("/audio-status", response_model=AudioIntelStatusOut)
-async def audio_intel_status(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def audio_intel_status(user: User = Depends(require_perm("manage_tidy")), s: AsyncSession = Depends(get_session, scope="function")):
     """Live background progress of GPU vocal/Whisper analysis, moods, and BPM/Key extraction."""
     return await audio_status.snapshot(s)
 
 
 @router.get("/waiting", response_model=list[WaitingOut])
-async def waiting(q: str | None = Query(None, min_length=2, max_length=160), user: User = Depends(current_user),
+async def waiting(q: str | None = Query(None, min_length=2, max_length=160), user: User = Depends(require_perm("manage_tidy")),
                   s: AsyncSession = Depends(get_session, scope="function")):
     return await page.waiting(s, q)
 
 
 @router.get("/album-evidence", response_model=list[AlbumEvidenceOut])
-async def album_evidence(q: str = Query(min_length=2, max_length=160), user: User = Depends(current_user),
+async def album_evidence(q: str = Query(min_length=2, max_length=160), user: User = Depends(require_perm("manage_tidy")),
                          s: AsyncSession = Depends(get_session, scope="function")):
     return await page.album_evidence(s, q)
 
@@ -82,6 +95,8 @@ async def album_evidence(q: str = Query(min_length=2, max_length=160), user: Use
 async def proposals(tab: Tab | None = None, fix: str | None = None, offset: int = Query(0, ge=0), limit: int = Query(32, ge=1, le=100),
                     focus: int | None = None, user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
+    if tab != "imports" and not has_perm(user, "manage_tidy"):
+        raise HTTPException(403, "Доступно только модераторам и администратору")
     return await page.proposals(s, user, tab=tab, fix=fix, offset=offset, limit=limit, focus=focus)
 
 
@@ -89,13 +104,15 @@ async def proposals(tab: Tab | None = None, fix: str | None = None, offset: int 
 async def marks(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     """Everything that waits for an answer, of every section: the pages mark what it is about (a track's row, an
     album's or an artist's name, the lines of a text) and lead from the mark to it."""
+    if not has_perm(user, "manage_tidy"):
+        return []
     return await page.marks(s, user)
 
 
 @router.get("/journal", response_model=list[TidyProposalOut])
 async def journal(tab: Tab | None = None, before: int | None = None, limit: int = Query(50, ge=1, le=200),
                   applied: bool = False,
-                  user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+                  user: User = Depends(require_perm("manage_tidy")), s: AsyncSession = Depends(get_session, scope="function")):
     """What was decided — accepted, rejected, taken back — the latest decided first; `before`: the page after that
     proposal."""
     return await page.journal(s, user, tab=tab, before=before, limit=limit, applied=applied)
@@ -179,7 +196,7 @@ async def revert(proposal_id: int, user: User = Depends(current_user), s: AsyncS
 
 
 @router.post("/accept-sure", response_model=AcceptSureOut)
-async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
+async def accept_sure(body: AcceptSureIn, user: User = Depends(require_perm("manage_tidy")),
                       s: AsyncSession = Depends(get_session, scope="function")):
     """Accept every sure proposal of the tab (of its fix, if one is told); one that cannot be done (changed since, somebody else's file) is
     left, and the others go on."""
@@ -187,7 +204,7 @@ async def accept_sure(body: AcceptSureIn, user: User = Depends(current_user),
 
 
 @router.get("/trust", response_model=TidyTrustOut)
-async def get_trust(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def get_trust(user: User = Depends(require_perm("manage_tidy")), s: AsyncSession = Depends(get_session, scope="function")):
     """«Доверие»: what is done by itself, asked about, or not looked for — by area."""
 
     level = await autopilot.trust(s)
@@ -209,7 +226,7 @@ async def put_trust(body: TidyTrustIn, user: User = Depends(admin_user),
 
 
 @router.get("/runs", response_model=list[TidyRunOut])
-async def runs(limit: int = Query(20, ge=1, le=100), user: User = Depends(current_user),
+async def runs(limit: int = Query(20, ge=1, le=100), user: User = Depends(require_perm("manage_tidy")),
                s: AsyncSession = Depends(get_session, scope="function")):
     """The latest look-throughs, and what each did by itself (still standing) by kind."""
     return await page.runs(s, limit)

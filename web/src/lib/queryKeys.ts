@@ -109,6 +109,14 @@ export const qk = {
     cards: (key: string) => ['tidy', 'cards', key] as const,
     albumMerge: () => ['tidy', 'album-merge'] as const,
     albumMergeCards: (key: string) => ['tidy', 'album-merge-cards', key] as const,
+    reports: (status = 'open') => ['tidy', 'reports', status] as const,
+    uploads: () => ['tidy', 'uploads'] as const,
+  },
+  social: {
+    all: ['social'] as const,
+    users: () => ['social', 'users'] as const,
+    profile: (id: number | 'me') => ['social', 'profile', id] as const,
+    map: () => ['social', 'map'] as const,
   },
   stats: {
     all: ['stats'] as const,

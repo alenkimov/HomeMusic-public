@@ -1,5 +1,26 @@
 import type { LyricsBgTranslateStatus, LyricsOut, LyricsSettings, LyricsTranslation, LyricsTranslators, LyricsVariant } from '../lib/lyrics';
-import type { Answer, ImportActivityOut, ImportIn, ImportOut, ImportSource, ImportStartIn, OkOut, TrackAudience, TrackAudienceRequest, WaveTrackOut } from './types';
+import type {
+  AdminUserDetailOut,
+  Answer,
+  CommunityMapOut,
+  ImportActivityOut,
+  ImportIn,
+  ImportOut,
+  ImportSource,
+  ImportStartIn,
+  OkOut,
+  PendingUploadOut,
+  PlaylistOut,
+  ProfileUpdateIn,
+  ReportOut,
+  ReportReason,
+  TrackAudience,
+  TrackAudienceRequest,
+  UserAccessIn,
+  UserCardOut,
+  UserProfileOut,
+  WaveTrackOut,
+} from './types';
 import { cachedGet, request, withQuery } from './http';
 
 const enc = encodeURIComponent;
@@ -130,4 +151,52 @@ export const clientExtras = {
     request<PlaylistRecAddOut>('POST', `/api/playlists/${enc(id)}/recommendations/add`, { json: { ref } }),
   playlistRecHide: (id: string, body: { ref: string; artist?: string; title?: string }) =>
     request<OkOut>('POST', `/api/playlists/${enc(id)}/recommendations/hide`, { json: body }),
+  // Admin roles, permissions & quotas
+  adminSetUserAccess: (userId: number, body: UserAccessIn) =>
+    request<AdminUserDetailOut>('PUT', `/api/admin/users/${userId}/access`, { json: body }),
+  // Listener track reports & sandbox upload review
+  createReport: (body: { track_id: number; reason: ReportReason; comment?: string | null }) =>
+    request<OkOut>('POST', '/api/reports', { json: body }),
+  reports: (status: 'open' | 'resolved' | 'dismissed' | 'all' = 'open', signal?: AbortSignal) =>
+    request<ReportOut[]>('GET', withQuery('/api/reports', { status }), { signal }),
+  resolveReport: (id: number, note?: string | null) =>
+    request<OkOut>('POST', `/api/reports/${id}/resolve`, { json: { note: note ?? null } }),
+  dismissReport: (id: number, note?: string | null) =>
+    request<OkOut>('POST', `/api/reports/${id}/dismiss`, { json: { note: note ?? null } }),
+  tidyUploads: (signal?: AbortSignal) =>
+    request<PendingUploadOut[]>('GET', '/api/tidy/uploads', { signal }),
+  approveUpload: (trackId: number) =>
+    request<OkOut>('POST', `/api/tidy/uploads/${trackId}/approve`),
+  keepUploadPersonal: (trackId: number) =>
+    request<OkOut>('POST', `/api/tidy/uploads/${trackId}/keep-personal`),
+  rejectUpload: (trackId: number) =>
+    request<OkOut>('DELETE', `/api/tidy/uploads/${trackId}`),
+  // Public playlists visibility & save
+  playlistSetVisibility: (id: string, is_public: boolean) =>
+    request<PlaylistOut>('PUT', `/api/playlists/${enc(id)}/visibility`, { json: { is_public } }),
+  playlistSave: (id: string) =>
+    request<OkOut>('POST', `/api/playlists/${enc(id)}/save`),
+  playlistUnsave: (id: string) =>
+    request<OkOut>('DELETE', `/api/playlists/${enc(id)}/save`),
+  // Social profiles, compatibility & community map
+  users: (signal?: AbortSignal) =>
+    request<UserCardOut[]>('GET', '/api/users', { signal }),
+  userProfile: (id: number | 'me', signal?: AbortSignal) =>
+    request<UserProfileOut>('GET', `/api/users/${id}`, { signal }),
+  updateProfile: (body: ProfileUpdateIn) =>
+    request<UserProfileOut>('PUT', '/api/profile', { json: body }),
+  uploadAvatar: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<UserProfileOut>('PUT', '/api/profile/avatar', { form });
+  },
+  deleteAvatar: () => request<OkOut>('DELETE', '/api/profile/avatar'),
+  uploadBanner: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<UserProfileOut>('PUT', '/api/profile/banner', { form });
+  },
+  deleteBanner: () => request<OkOut>('DELETE', '/api/profile/banner'),
+  communityMap: (signal?: AbortSignal) =>
+    request<CommunityMapOut>('GET', '/api/community/map', { signal }),
 };

@@ -19,7 +19,49 @@ export type ISODateTime = string;
 
 export type LoginIn = Schemas['LoginIn'];
 
-export type MeOut = Schemas['MeOut'];
+export type UserRole = 'admin' | 'moderator' | 'user';
+
+export interface PermSpecOut {
+  key: string;
+  title: string;
+  description: string;
+  default_for_moderator: boolean;
+}
+
+export interface QuotaSummaryOut {
+  tracks_used: number;
+  tracks_limit: number;
+  download_gb_used: number;
+  download_gb_limit: number;
+  upload_gb_used: number;
+  upload_gb_limit: number;
+  upload_files_used: number;
+  upload_files_limit: number;
+  overrides: {
+    quota_tracks: number | null;
+    quota_download_gb: number | null;
+    quota_upload_gb: number | null;
+    quota_upload_files: number | null;
+  };
+}
+
+export interface UserAccessIn {
+  role: UserRole;
+  permissions?: string[] | null;
+  quotas?: {
+    quota_tracks?: number | null;
+    quota_download_gb?: number | null;
+    quota_upload_gb?: number | null;
+    quota_upload_files?: number | null;
+  } | null;
+}
+
+export type MeOut = Schemas['MeOut'] & {
+  role?: UserRole;
+  permissions?: string[];
+  avatar_url?: string | null;
+  banner_url?: string | null;
+};
 
 export type RegisterIn = Schemas['RegisterIn'];
 
@@ -35,11 +77,23 @@ export type InviteIn = Schemas['InviteIn'];
 
 export type InviteOut = Schemas['InviteOut'];
 
-export type AdminUserOut = Schemas['AdminUserOut'];
+export type AdminUserOut = Schemas['AdminUserOut'] & {
+  role?: UserRole;
+  permissions?: string[];
+  avatar_url?: string | null;
+};
 
-export type AdminUsersOut = Schemas['AdminUsersOut'];
+export type AdminUsersOut = Omit<Schemas['AdminUsersOut'], 'users'> & {
+  users: AdminUserOut[];
+};
 
-export type AdminUserDetailOut = Schemas['AdminUserDetailOut'];
+export type AdminUserDetailOut = Schemas['AdminUserDetailOut'] & {
+  role?: UserRole;
+  permissions?: string[];
+  avatar_url?: string | null;
+  quotas?: QuotaSummaryOut | null;
+  available_permissions?: PermSpecOut[];
+};
 
 export type OkOut = Schemas['OkOut'];
 
@@ -316,13 +370,20 @@ export type QualityOut = Schemas['QualityOut'];
 
 // --- playlists --------------------------------------------------------------------------------
 
-export type PlaylistOut = Schemas['PlaylistOut'];
+export interface PlaylistSocialFields {
+  is_public?: boolean;
+  saved?: boolean;
+  owner_id?: number | null;
+  owner_name?: string | null;
+}
 
-export type PlaylistOfSongOut = Schemas['PlaylistOfSongOut'];
+export type PlaylistOut = Schemas['PlaylistOut'] & PlaylistSocialFields;
 
-export type PlaylistOfSongsOut = Schemas['PlaylistOfSongsOut'];
+export type PlaylistOfSongOut = Schemas['PlaylistOfSongOut'] & PlaylistSocialFields;
 
-export type PlaylistPageOut = Schemas['PlaylistPageOut'];
+export type PlaylistOfSongsOut = Schemas['PlaylistOfSongsOut'] & PlaylistSocialFields;
+
+export type PlaylistPageOut = Schemas['PlaylistPageOut'] & PlaylistSocialFields;
 
 // --- the Navidrome library (the PWA in a browser: /api/nd) ------------------------------------
 
@@ -702,7 +763,10 @@ export type TidySectionOut = Schemas['TidySectionOut'];
 /** How far the look-through going on has got: its step, how much of it is done, what it did by itself so far. */
 export type TidyProgressOut = Schemas['TidyProgressOut'];
 
-export type TidyOverviewOut = Schemas['TidyOverviewOut'];
+export type TidyOverviewOut = Schemas['TidyOverviewOut'] & {
+  reports_open?: number;
+  uploads_pending?: number;
+};
 
 export type AudioIntelStatusOut = Schemas['AudioIntelStatusOut'];
 
@@ -800,3 +864,154 @@ export type TrackArtistsOut = Schemas['TrackArtistsOut'];
 export type CoverVariantOut = Schemas['CoverVariantOut'];
 
 export type CoversOut = Schemas['CoversOut'];
+
+// --- Reports & Moderation (`hub/app/api/reports.py`) -------------------------------------------------------------
+
+export type ReportReason = 'bad_file' | 'censored' | 'wrong_lyrics' | 'wrong_meta' | 'other';
+export type ReportStatus = 'open' | 'resolved' | 'dismissed';
+
+export interface ReportOut {
+  id: number;
+  track_id: number;
+  reason: ReportReason;
+  reason_label: string;
+  comment: string | null;
+  status: ReportStatus;
+  reporter_id: number;
+  reporter_name: string;
+  created_at: ISODateTime;
+  resolved_by_name: string | null;
+  resolved_at: ISODateTime | null;
+  resolution_note: string | null;
+  track: NdSongOut | null;
+  codec: string | null;
+  bitrate_kbps: number | null;
+  source: string | null;
+}
+
+export interface PendingUploadOut {
+  track_id: number;
+  uploader_id: number | null;
+  uploader_name: string | null;
+  created_at: ISODateTime;
+  track: NdSongOut;
+  codec: string | null;
+  bitrate_kbps: number | null;
+  size_bytes: number | null;
+}
+
+// --- Social Profiles, Compatibility & Community Map (`hub/app/api/social.py`) ------------------------------------
+
+export interface SocialArtistOut {
+  id: number;
+  name: string;
+  photo_url: string | null;
+}
+
+export interface UserCardOut {
+  id: number;
+  username: string;
+  role: UserRole;
+  is_admin: boolean;
+  avatar_url: string | null;
+  bio: string | null;
+  online: boolean;
+  last_seen_at: ISODateTime | null;
+  last_seen_label: string;
+  public_playlists_count: number;
+  liked_count: number;
+  plays_count: number;
+  match_pct: number | null;
+  top_genres: string[];
+}
+
+export interface UserStatsSummaryOut {
+  plays_count: number;
+  hours_listened: number;
+  liked_count: number;
+  top_artists: SocialArtistOut[];
+  top_genres: string[];
+}
+
+export interface CompatibilityOut {
+  score_pct: number | null;
+  verdict: string;
+  artist_pct: number;
+  vibe_pct: number;
+  track_pct: number;
+  my_tracks_count: number;
+  their_tracks_count: number;
+  shared_tracks_count: number;
+  shared_artists: SocialArtistOut[];
+  shared_tracks: NdSongOut[];
+  discover_tracks: NdSongOut[];
+}
+
+export interface ProfilePrivacyOut {
+  show_stats: boolean;
+  show_playlists: boolean;
+  show_online: boolean;
+}
+
+export interface UserProfileOut {
+  id: number;
+  username: string;
+  role: UserRole;
+  is_admin: boolean;
+  is_me: boolean;
+  avatar_url: string | null;
+  banner_url: string | null;
+  bio: string | null;
+  online: boolean;
+  last_seen_at: ISODateTime | null;
+  last_seen_label: string;
+  created_at: ISODateTime;
+  show_stats: boolean;
+  show_playlists: boolean;
+  privacy: ProfilePrivacyOut | null;
+  quotas: QuotaSummaryOut | null;
+  stats: UserStatsSummaryOut | null;
+  playlists: PlaylistOut[];
+  compatibility: CompatibilityOut | null;
+}
+
+export interface ProfileUpdateIn {
+  bio?: string | null;
+  show_stats?: boolean;
+  show_playlists?: boolean;
+  show_online?: boolean;
+}
+
+export interface MapNodeOut {
+  id: number;
+  username: string;
+  role: UserRole;
+  avatar_url: string | null;
+  online: boolean;
+  x: number;
+  y: number;
+  has_taste: boolean;
+  match_with_me: number | null;
+  top_genres: string[];
+  top_artists: string[];
+}
+
+export interface MapEdgeOut {
+  source: number;
+  target: number;
+  match_pct: number;
+  shared_artists: string[];
+}
+
+export interface MapAnchorOut {
+  label: string;
+  x: number;
+  y: number;
+}
+
+export interface CommunityMapOut {
+  me_id: number;
+  nodes: MapNodeOut[];
+  edges: MapEdgeOut[];
+  anchors: MapAnchorOut[];
+}

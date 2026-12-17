@@ -29,7 +29,7 @@ from app.api.schemas.library import (
     VersionOut,
     VersionsOut,
 )
-from app.auth import current_user
+from app.auth import current_user, ensure_perm, require_perm
 from app.catalog import registry, release_links
 from app.catalog.release_editions import release_spec
 from app.db import get_session
@@ -86,6 +86,8 @@ async def track_artists(track_id: int, user: User = Depends(current_user),
 async def set_track_artists(track_id: int, body: TrackArtistsIn, user: User = Depends(current_user),
                             s: AsyncSession = Depends(get_session, scope="function")):
     t = await _own_track(s, user, track_id)
+    if not (t.personal_only and t.created_by == user.id):
+        ensure_perm(user, "edit_metadata")
     try:
         main = await edits.picked(s, [x.model_dump() for x in body.artists])
         feat = await edits.picked(s, [x.model_dump() for x in body.feat]) if body.feat else []
@@ -101,7 +103,7 @@ async def set_track_artists(track_id: int, body: TrackArtistsIn, user: User = De
 
 
 @router.post("/api/library/tracks/move", response_model=LibAlbumOut)
-async def move(body: TracksMoveIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def move(body: TracksMoveIn, user: User = Depends(require_perm("edit_metadata")), s: AsyncSession = Depends(get_session, scope="function")):
     tracks = await album_assignment.check_tracks(s, user, body.track_ids)
     target = await access.need_album(s, user, body.album_id)
     await album_assignment.assign(s, user, tracks, target)
@@ -131,7 +133,7 @@ async def track_album_suggestions(track_id: int, q: str | None = Query(None, max
 
 
 @router.put("/api/library/tracks/{track_id}/album", response_model=TrackAlbumOut)
-async def set_track_album(track_id: int, body: TrackAlbumIn, user: User = Depends(current_user),
+async def set_track_album(track_id: int, body: TrackAlbumIn, user: User = Depends(require_perm("edit_metadata")),
                           s: AsyncSession = Depends(get_session, scope="function")):
     (track,) = await album_assignment.check_tracks(s, user, [track_id])
     target = None
@@ -162,6 +164,8 @@ async def set_track_album(track_id: int, body: TrackAlbumIn, user: User = Depend
 async def patch_track(track_id: int, body: TrackPatchIn, user: User = Depends(current_user),
                       s: AsyncSession = Depends(get_session, scope="function")):
     t = await _track(s, track_id)
+    if not (t.personal_only and t.created_by == user.id):
+        ensure_perm(user, "edit_metadata")
     before = (t.artist, t.title)
     if body.artist is not None and edits.from_catalog(t) and artists.key(body.artist) not in {
             artists.key(t.artist), artists.key(edits.catalog_artist(t) or "")}:
@@ -232,7 +236,7 @@ async def delete_track(track_id: int, user: User = Depends(current_user), s: Asy
 
 
 @router.post("/api/library/tracks/{track_id}/names", response_model=TrackEditOut)
-async def add_track_name(track_id: int, body: AlternateNameIn, user: User = Depends(current_user),
+async def add_track_name(track_id: int, body: AlternateNameIn, user: User = Depends(require_perm("edit_metadata")),
                          s: AsyncSession = Depends(get_session, scope="function")):
     """One more name the track is known by («Марафоны» for «Спорт»): the search finds it by that too."""
     t = await s.get(Track, track_id)
@@ -245,7 +249,7 @@ async def add_track_name(track_id: int, body: AlternateNameIn, user: User = Depe
 
 
 @router.delete("/api/library/tracks/{track_id}/names/{name_id}", response_model=TrackEditOut)
-async def drop_track_name(track_id: int, name_id: int, user: User = Depends(current_user),
+async def drop_track_name(track_id: int, name_id: int, user: User = Depends(require_perm("edit_metadata")),
                           s: AsyncSession = Depends(get_session, scope="function")):
     t = await s.get(Track, track_id)
     if t is None:
@@ -313,7 +317,7 @@ async def find_versions(track_id: int, q: str = Query(min_length=1), user: User 
 
 
 @router.post("/api/library/tracks/{track_id}/versions", response_model=VersionsOut)
-async def add_version(track_id: int, body: VersionIn, user: User = Depends(current_user),
+async def add_version(track_id: int, body: VersionIn, user: User = Depends(require_perm("edit_metadata")),
                       s: AsyncSession = Depends(get_session, scope="function")):
     """Another track is a recording of the same song."""
 
@@ -331,7 +335,7 @@ async def add_version(track_id: int, body: VersionIn, user: User = Depends(curre
 
 
 @router.patch("/api/library/tracks/{track_id}/version", response_model=VersionsOut)
-async def patch_version(track_id: int, body: VersionPatchIn, user: User = Depends(current_user),
+async def patch_version(track_id: int, body: VersionPatchIn, user: User = Depends(require_perm("edit_metadata")),
                         s: AsyncSession = Depends(get_session, scope="function")):
     t = await _version_track(s, track_id)
     try:
@@ -346,7 +350,7 @@ async def patch_version(track_id: int, body: VersionPatchIn, user: User = Depend
 
 
 @router.delete("/api/library/tracks/{track_id}/version", response_model=VersionsOut)
-async def drop_version(track_id: int, of: int | None = None, user: User = Depends(current_user),
+async def drop_version(track_id: int, of: int | None = None, user: User = Depends(require_perm("edit_metadata")),
                        s: AsyncSession = Depends(get_session, scope="function")):
     """The track is not a version of that song after all. `of`: the track whose window it was dropped in — the
     answer is that track's song."""

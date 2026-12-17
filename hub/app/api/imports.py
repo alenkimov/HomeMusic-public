@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import integrations, playlists
+from app import integrations, playlists, quotas
 from app.api.schemas.common import OkOut
 from app.api.schemas.imports import ImportAuthIn, ImportIn, ImportPickOut, ImportStartIn
 from app.auth import current_user
@@ -119,6 +119,9 @@ async def items(import_id: int, collection_id: int | None = None, status: str | 
 async def start(import_id: int, body: ImportStartIn, user: User = Depends(current_user),
                 s: AsyncSession = Depends(get_session, scope="function")):
     imp = await _own(s, user, import_id)
+    await quotas.check_collection_quota(s, user)
+    if body.mode == "full" or body.download_albums:
+        await quotas.check_download_quota(s, user)
     try:
         await core.start(s, imp, collection_ids=body.collection_ids, mode=body.mode,
                          download_albums=body.download_albums, keep_token=body.keep_token, copy_likes=body.copy_likes,
@@ -141,6 +144,7 @@ async def download_all(import_id: int, user: User = Depends(current_user),
     imp = await _own(s, user, import_id, lock=True)
     if imp.status not in ("running", "done"):
         raise HTTPException(409, "Импорт ещё не запущен")
+    await quotas.check_download_quota(s, user)
     await core.download_all(s, imp)
     await s.flush()
     out = await import_state.import_out(s, imp)

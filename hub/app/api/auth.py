@@ -11,6 +11,7 @@ from app.db import get_session
 from app.mixes.sources import lastfm_configured
 from app.models.accounts import User
 from app.models.system import AppSetting
+from app.permissions import effective_permissions, effective_role
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -18,9 +19,20 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 async def me_out(user: User) -> MeOut:
     settings = get_settings()
-    return MeOut(id=user.id, username=user.nd_username, is_admin=user.is_admin,
-                 public_music_url=settings.public_music_url, public_hub_url=links.public_origin() or "",
-                 email=user.email, artist_map=await lastfm_configured())
+    role = effective_role(user)
+    return MeOut(
+        id=user.id,
+        username=user.nd_username,
+        is_admin=role == "admin",
+        role=role,
+        permissions=effective_permissions(user),
+        avatar_url=f"/api/users/{user.id}/avatar?v={user.avatar_key}" if user.avatar_key else None,
+        banner_url=f"/api/users/{user.id}/banner?v={user.banner_key}" if user.banner_key else None,
+        public_music_url=settings.public_music_url,
+        public_hub_url=links.public_origin() or "",
+        email=user.email,
+        artist_map=await lastfm_configured(),
+    )
 
 
 @router.get("/options", response_model=AuthOptionsOut)

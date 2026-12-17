@@ -7,6 +7,7 @@ import { setDisliked, useDisliked } from '../lib/dislikes';
 import { albumPath, artistPath, enc, navigate } from '../lib/router';
 import { artistTo } from '../lib/listenTrack';
 import { imageUrl } from '../lib/img';
+import { hasPerm } from '../lib/permissions';
 import { useSession } from '../lib/session';
 import { copyImage, copyText } from '../lib/share';
 import { toggleLike, useLiked } from '../lib/stars';
@@ -99,7 +100,9 @@ export function ArtistMenu({ artist, at, onClose, search }: {
   search?: { hidden: boolean; onChange: (hidden: boolean) => void };
 }) {
   const to = artistPath(artist);
-  const canMap = !!useSession().me.artist_map;
+  const { me } = useSession();
+  const canMap = !!me.artist_map;
+  const canEditMeta = hasPerm(me, 'edit_metadata');
   const follow = { targetType: 'artist' as const, ref: artist.ref, data: { name: artist.name } };
   const followed = useLiked(follow);
   const off = { artist_ref: artist.ref, artist: artist.name };
@@ -121,7 +124,7 @@ export function ArtistMenu({ artist, at, onClose, search }: {
         { icon: 'link', label: 'Скопировать ссылку', shortcut: 'C', onSelect: () => void copyLink(to, 'исполнителя') },
         'sep',
         { icon: 'ban', label: 'Не включать исполнителя', active: hidden, done: hidden, onSelect: () => void setDisliked(off, !hidden) },
-        search && {
+        canEditMeta && search && {
           icon: search.hidden ? 'search' : 'clear',
           label: search.hidden ? 'Вернуть в поиск' : 'Скрыть из поиска',
           onSelect: () => void attempt(() => (search.hidden ? api.showArtist(artist.ref) : api.hideArtist({ ref: artist.ref, name: artist.name, picture_url: artist.picture_url ?? artist.picture_small_url ?? null })).then(() => true),

@@ -125,6 +125,9 @@ const UploadPage = lazyNamed(() => import('./pages/Upload'), 'UploadPage');
 const WaveDetailPage = lazyNamed(() => import('./pages/insights/Recs'), 'WaveDetailPage');
 const AboutPage = lazyNamed(() => import('./pages/WhatsNew'), 'AboutPage');
 const WhatsNewPage = lazyNamed(() => import('./pages/WhatsNew'), 'WhatsNewPage');
+const UsersPage = lazyNamed(() => import('./pages/Users'), 'UsersPage');
+const UserProfilePage = lazyNamed(() => import('./pages/UserProfile'), 'UserProfilePage');
+const CommunityMapPage = lazyNamed(() => import('./pages/CommunityMap'), 'CommunityMapPage');
 
 /** How wide a page is on a computer. Nothing: the whole panel — a list of tracks, an artist, an album, a grid,
  * the home: they are made to fill what they are given. 'text': a column in the middle (`--app-w`) — settings, forms,
@@ -197,6 +200,10 @@ const ROUTES: RouteDef[] = [
   ['/import', 'more', (_, r) => <ImportsPage key={r.query.get('from') ?? ''} from={(['yandex', 'spotify', 'vk'] as const).find((x) => x === r.query.get('from')) ?? null} token={r.query.get('token') === '1'} />, 'text'],
   ['/import/:id', 'more', (p) => <ImportPage key={p.id} id={Number(p.id)} />, 'text'],
   ['/more', 'more', () => <MorePage />, 'text'],
+  ['/users', 'more', () => <UsersPage />],
+  ['/user/me', 'more', () => <UserProfilePage key="me" id="me" />],
+  ['/user/:id', 'more', (p) => <UserProfilePage key={p.id} id={Number(p.id)} />],
+  ['/community/map', 'more', () => <CommunityMapPage />],
   ['/admin', 'more', () => <AdminPage />, 'text'],
   ['/admin/backup', 'more', () => <BackupPage />, 'text'],
   ['/admin/outbound', 'more', () => <OutboundPage />, 'wide'],

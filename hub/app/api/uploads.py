@@ -14,7 +14,7 @@ from mutagen import MutagenError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import playlists
+from app import playlists, quotas
 from app import tags as track_tags
 from app.api.schemas.common import OkOut
 from app.api.schemas.uploads import (
@@ -62,6 +62,7 @@ from app.lyrics.service import track_for
 from app.models.accounts import User
 from app.models.downloads import Upload
 from app.models.library import Track
+from app.permissions import has_perm
 from app.play_events import FavoriteTarget
 from app.playlists_mirror import into_playlists
 from app.schema import Schema
@@ -179,12 +180,18 @@ def _abs(u: Upload) -> Path:
     return get_settings().staging_dir / Path(u.staging_path)
 
 
+_LOSSY_CODECS = frozenset({"mp3", "aac", "m4a", "ogg", "opus", "vorbis", "wma", "mp2"})
+
+
 @router.post("", response_model=list[UploadOut])
 async def upload(files: list[UploadFile] = File(...), user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
     cfg = get_settings().cfg.uploads
     limit = cfg.max_file_mb * 1024 * 1024
+    can_upload_public = has_perm(user, "upload_public")
+    await quotas.check_upload_quota(s, user, adding_files=len(files))
     out = []
+    added_bytes = 0
     for f in files:
         name = Path(f.filename or "file").name
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
@@ -198,6 +205,12 @@ async def upload(files: list[UploadFile] = File(...), user: User = Depends(curre
         except ValueError:
             dest.unlink(missing_ok=True)
             raise HTTPException(413, f"Файл больше {cfg.max_file_mb} МБ: {name}") from None
+        added_bytes += size
+        try:
+            await quotas.check_upload_quota(s, user, adding_bytes=added_bytes, adding_files=len(out) + 1)
+        except HTTPException:
+            dest.unlink(missing_ok=True)
+            raise
         try:
             tags = await asyncio.to_thread(tagger.read_tags, dest)
         except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError) as e:
@@ -215,6 +228,14 @@ async def upload(files: list[UploadFile] = File(...), user: User = Depends(curre
         tags["cover_info"] = cover_info(await asyncio.to_thread(tagger.read_cover, dest)) if tags.get("has_cover") else None
         sound = await acoustic.of_file(dest)
         duration = (info.duration_s if info else None) or (sound[1] if sound else None)
+        if not can_upload_public:
+            if not duration or duration < 15 or duration > 7200:
+                dest.unlink(missing_ok=True)
+                raise HTTPException(422, f"Длительность файла «{name}» должна быть от 15 секунд до 2 часов")
+            codec_l = (info.codec or ext or "").lower() if info else ext
+            if codec_l in _LOSSY_CODECS and info and info.bitrate_kbps and info.bitrate_kbps < 96:
+                dest.unlink(missing_ok=True)
+                raise HTTPException(422, f"Слишком низкий битрейт у «{name}» ({info.bitrate_kbps} кбит/с, нужно от 96 кбит/с)")
         tags["_match"] = await recognize.of_file(tags, name, duration)
         u = Upload(user_id=user.id, staging_path=rel.as_posix(), orig_name=name, size=size,
                    probed_tags_json=json.loads(json.dumps(tags, default=str)),
@@ -373,6 +394,10 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
 
     if not body.tracks:
         raise HTTPException(400, "Не выбраны файлы")
+    can_upload_public = has_perm(user, "upload_public")
+    can_manage_files = has_perm(user, "manage_files")
+    can_edit_meta = has_perm(user, "edit_metadata")
+    await quotas.check_collection_quota(s, user, adding=len(body.tracks))
     albums = {a.key: a for a in body.albums}
     covers: dict[str, bytes | None] = {}
     releases: dict[str, dict] = {}
@@ -395,7 +420,32 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
             continue
         tags = u.probed_tags_json or {}
         matched = tags.get("_match") or {}
-        meta = matched.get("meta") if tr.catalog else None
+        # Users without edit_metadata cannot strip canonical metadata from a confident catalog match.
+        use_catalog = bool(tr.catalog or (not can_edit_meta and matched.get("state") == "sure" and matched.get("meta")))
+        meta = matched.get("meta") if use_catalog else None
+        # Users without manage_files never replace an existing shared library file; link the existing track instead.
+        twin_meta = tags.get("_twin") or {}
+        existing_id = tr.replace_track_id or (twin_meta.get("track_id") if not can_manage_files else None)
+        if existing_id and not can_manage_files:
+            existing = await s.get(Track, existing_id)
+            if existing is not None and await main_of(s, existing.id) is not None:
+                src.unlink(missing_ok=True)
+                u.status, u.track_id = "imported", existing.id
+                imported += 1
+                track_ids.append(existing.id)
+                if existing.album_id and existing.album_id not in album_ids:
+                    album_ids.append(existing.album_id)
+                continue
+        if meta and not can_manage_files and meta.get("track_ref"):
+            existing_by_ref = await by_ref(s, str(meta["track_ref"]))
+            if existing_by_ref is not None and await main_of(s, existing_by_ref.id) is not None:
+                src.unlink(missing_ok=True)
+                u.status, u.track_id = "imported", existing_by_ref.id
+                imported += 1
+                track_ids.append(existing_by_ref.id)
+                if existing_by_ref.album_id and existing_by_ref.album_id not in album_ids:
+                    album_ids.append(existing_by_ref.album_id)
+                continue
         try:
             info = await probe.probe(src)
         except (probe.ProbeError, OSError, TimeoutError) as e:
@@ -413,7 +463,7 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
             mine = [a.casefold() for a in split_artists(recognize.names_of(tags, u.orig_name)[0])]
             if mine and all(a in [x.casefold() for x in spec.artists] for a in mine):
                 refs = [*spec.artist_refs, *([None] * len(spec.artists))][:len(spec.artists)]  # each name's own record
-                pairs = sorted(zip(spec.artists, refs), key=lambda p: mine.index(p[0].casefold()) if p[0].casefold() in mine else len(mine))
+                pairs = sorted(zip(spec.artists, refs, strict=True), key=lambda p: mine.index(p[0].casefold()) if p[0].casefold() in mine else len(mine))
                 spec.artists, spec.artist_refs = [p[0] for p in pairs], [p[1] for p in pairs]
                 spec.artist = spec.artists[0]
             # a name the catalog only writes in other letters' case is the file's name: «Утром», not «утром»
@@ -443,12 +493,18 @@ async def commit(body: UploadCommitIn, user: User = Depends(current_user),
                 spec.cover = own
         # the file of a track the library has (the upload is the better one): it becomes that track's main file,
         # the one it had kept beside it (`library.files`)
-        replaced = await s.get(Track, tr.replace_track_id) if tr.replace_track_id else None
+        replaced = await s.get(Track, tr.replace_track_id) if (tr.replace_track_id and can_manage_files) else None
         spec.track_id = replaced.id if replaced is not None else None
         spec.chroma = await uploads.chroma(s, u)
         spec.source, spec.source_url, spec.added_by, spec.why = "upload", u.orig_name, user.id, "upload"
         spec.duration_s = round(info.duration_s) if info and info.duration_s else None
         spec.bitrate_kbps, spec.codec = (info.bitrate_kbps, info.codec) if info else (None, None)
+        if not meta and not can_upload_public:
+            # Sandbox unrecognized uploads by regular users until a moderator approves them.
+            spec.personal_only = True
+            spec.album_id = None
+            spec.album_confirmed = False
+            spec.album = None
         try:
             track = await import_file(s, src, spec)
         except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError, RuntimeError, SQLAlchemyError, *EXTERNAL_ERRORS) as e:

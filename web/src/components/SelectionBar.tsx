@@ -4,6 +4,8 @@ import { tracksWord } from '../lib/format';
 import { deleteFiles } from '../lib/deleteFile';
 import { addToQueue } from '../lib/manualQueue';
 import { useRoute } from '../lib/router';
+import { hasPerm } from '../lib/permissions';
+import { useSession } from '../lib/session';
 import { clearSelection, playable, selData, selectAll, selectedTracks, useSelectionCount } from '../lib/selection';
 import { openShare } from '../lib/shareTrack';
 import { openTagsSheet } from '../lib/tags';
@@ -16,6 +18,8 @@ import { IconButton, cx, iconButtonClass } from './ui';
 /** What to do with the tracks picked in a list (`lib/selection.ts`): a bar over the player while something is
  * picked. Esc and leaving the page drop the selection. */
 export function SelectionBar() {
+  const { me } = useSession();
+  const canDelete = hasPerm(me, 'delete_files');
   const count = useSelectionCount();
   const route = useRoute();
   const [lists, setLists] = useState<PickedTrack[] | null>(null);
@@ -87,7 +91,7 @@ export function SelectionBar() {
           className={cx(btn, 'text-muted hover:text-fg')}
         />
         <IconButton icon="share" size={20} label="Поделиться" onClick={() => openShare(take())} className={cx(btn, 'text-muted hover:text-fg')} />
-        {fileIds.length > 0 && (
+        {canDelete && fileIds.length > 0 && (
           <IconButton
             icon="trash"
             size={20}

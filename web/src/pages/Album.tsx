@@ -27,6 +27,8 @@ import { useSourceRequest } from '../lib/hooks';
 import { AlbumHero, catalogLook } from '../components/Album';
 import { albumListId } from '../lib/playbackModes';
 import { albumPath, artistPath, enc, navigate, useCanonicalPath } from '../lib/router';
+import { hasPerm } from '../lib/permissions';
+import { useSession } from '../lib/session';
 import { imageUrl as menuImage } from '../lib/img';
 import { copyImage, copyText } from '../lib/share';
 import { attempt, confirmDialog, toast } from '../lib/ui';
@@ -38,6 +40,9 @@ import { attempt, confirmDialog, toast } from '../lib/ui';
  * under them, the day it came out. */
 
 export function AlbumPage({ refId }: { refId: string }) {
+  const { me } = useSession();
+  const canEditMeta = hasPerm(me, 'edit_metadata');
+  const canEditArt = hasPerm(me, 'edit_artwork');
   const menu = useContextMenu();
   const [rename, setRename] = useState(false);
   const [artistsOpen, setArtistsOpen] = useState(false);
@@ -220,10 +225,10 @@ export function AlbumPage({ refId }: { refId: string }) {
             'sep',
             menuGroup('edit', 'Редактировать альбом', [
               { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(album.title) },
-              { icon: 'edit', priority: 'title', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
-              own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },
-              { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
-              {
+              canEditMeta && { icon: 'edit', priority: 'title', label: own ? 'Переименовать' : 'Названия альбома…', shortcut: 'F2', onSelect: () => setRename(true) },
+              canEditMeta && own && album.library_album_id != null && { icon: 'user', label: 'Исполнители…', onSelect: () => setArtistsOpen(true) },
+              canEditArt && { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => openAlbumArtwork(artwork, 'edit') },
+              canEditMeta && {
                 icon: 'merge',
                 label: 'Слияние',
                 detail: editionCount > 2 ? <span className="tabular-nums text-xs text-muted">{editionCount}</span> : undefined,
@@ -242,8 +247,8 @@ export function AlbumPage({ refId }: { refId: string }) {
                 onSelect: () => void window.open(x.url, '_blank', 'noopener,noreferrer'),
               })),
             ),
-            'sep',
-            album.artist_ref?.startsWith('dz:') && { icon: 'ban', label: `Это другой ${album.artist}`, danger: true, onSelect: () => void namesake() },
+            canEditMeta && album.artist_ref?.startsWith('dz:') && 'sep',
+            canEditMeta && album.artist_ref?.startsWith('dz:') && { icon: 'ban', label: `Это другой ${album.artist}`, danger: true, onSelect: () => void namesake() },
           ]}
         />
       )}

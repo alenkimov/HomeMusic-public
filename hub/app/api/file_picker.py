@@ -22,7 +22,7 @@ from starlette.background import BackgroundTask
 from app import listen, uncensor_audio
 from app.api.quality import _cover
 from app.api.schemas.common import OkOut
-from app.auth import current_user
+from app.auth import ensure_perm, require_perm
 from app.catalog.models import CatalogNotFound
 from app.catalog.track_records import remembered_track
 from app.config import get_settings
@@ -164,7 +164,7 @@ class TrackIdOut(Schema):
 
 
 @router.post("/resolve")
-async def resolve_target(body: TargetIn, user: User = Depends(current_user),
+async def resolve_target(body: TargetIn, user: User = Depends(require_perm("manage_files")),
                          s: AsyncSession = Depends(get_session, scope="function")) -> TrackIdOut:
     if (existing := await by_ref(s, body.ref)) is not None and existing.artist:
         return TrackIdOut(track_id=existing.id)
@@ -188,7 +188,7 @@ async def resolve_target(body: TargetIn, user: User = Depends(current_user),
 
 
 @router.get("/{track_id}", response_model=FindFileTrackOut)
-async def track_file(track_id: int, user: User = Depends(current_user),
+async def track_file(track_id: int, user: User = Depends(require_perm("manage_files")),
                      s: AsyncSession = Depends(get_session, scope="function")):
     track = await _track(s, track_id)
     file = await main_of(s, track_id)
@@ -248,7 +248,7 @@ async def _audio_file(audio: copies.PreparedAudio, start: float | None, end: flo
 
 
 @router.get("/{track_id}/peaks", response_model=TrackPeaksOut)
-async def track_peaks(track_id: int, file_uid: str | None = None, user: User = Depends(current_user),
+async def track_peaks(track_id: int, file_uid: str | None = None, user: User = Depends(require_perm("manage_files")),
                       s: AsyncSession = Depends(get_session, scope="function")) -> TrackPeaksOut:
     """Loudness bars of the track's main file, so cards can draw a waveform with clickable markers."""
     track = await _track(s, track_id)
@@ -271,7 +271,7 @@ async def track_peaks(track_id: int, file_uid: str | None = None, user: User = D
 
 @router.get("/{track_id}/audio", response_class=FileResponse)
 async def track_audio(track_id: int, start: float | None = None, end: float | None = None,
-                      file_uid: str | None = None, user: User = Depends(current_user),
+                      file_uid: str | None = None, user: User = Depends(require_perm("manage_files")),
                       s: AsyncSession = Depends(get_session, scope="function")):
     file = await main_of(s, track_id)
     if file is None or (file_uid is not None and file.uid != file_uid):
@@ -283,7 +283,7 @@ async def track_audio(track_id: int, start: float | None = None, end: float | No
 
 @router.get("/{track_id}/picked/audio", response_class=FileResponse)
 async def picked_audio(track_id: int, ref: str, start: float | None = None, end: float | None = None,
-                       user: User = Depends(current_user)):
+                       user: User = Depends(require_perm("manage_files"))):
     return await _audio_file(_prepared_file(user.id, track_id, ref), start, end)
 
 
@@ -311,7 +311,7 @@ def _file_out(ref: str, cand: Candidate, info: probe.ProbeInfo) -> PickOut:
 
 
 @router.post("/{track_id}/prepare", response_model=PickOut)
-async def prepare(track_id: int, body: PickIn, user: User = Depends(current_user),
+async def prepare(track_id: int, body: PickIn, user: User = Depends(require_perm("manage_files")),
                   s: AsyncSession = Depends(get_session, scope="function")):
     track = await _track(s, track_id)
     query = TrackQuery(artist=track.artist, title=track.title)
@@ -330,8 +330,9 @@ async def prepare(track_id: int, body: PickIn, user: User = Depends(current_user
 
 
 @router.post("/{track_id}/upload", response_model=PickOut)
-async def upload_pick(track_id: int, file: UploadFile = File(...), user: User = Depends(current_user),
+async def upload_pick(track_id: int, file: UploadFile = File(...), user: User = Depends(require_perm("manage_files")),
                       s: AsyncSession = Depends(get_session, scope="function")):
+    ensure_perm(user, "upload_public")
     track = await _track(s, track_id)
     artist = track.artist
     await s.commit()
@@ -386,7 +387,7 @@ async def _attachment_cover(path: Path, *urls: str | None) -> bytes | None:
 
 
 @router.post("/{track_id}/compare", response_model=ComparisonOut)
-async def compare(track_id: int, body: CompareIn, user: User = Depends(current_user),
+async def compare(track_id: int, body: CompareIn, user: User = Depends(require_perm("manage_files")),
                   s: AsyncSession = Depends(get_session, scope="function")):
     await _track(s, track_id)
     other = _prepared_file(user.id, track_id, body.ref).path
@@ -411,7 +412,7 @@ async def compare(track_id: int, body: CompareIn, user: User = Depends(current_u
 
 
 @router.post("/{track_id}/analyze", response_model=AnalyzeOut)
-async def analyze_candidates_endpoint(track_id: int, body: AnalyzeIn, user: User = Depends(current_user),
+async def analyze_candidates_endpoint(track_id: int, body: AnalyzeIn, user: User = Depends(require_perm("manage_files")),
                                       s: AsyncSession = Depends(get_session, scope="function")):
     """Prepare up to 6 candidates, compare them against the catalog 30s preview and each other, cluster identical
     recordings, detect censor-cut loudness gaps inside clusters, and pick the Hub's recommended candidate."""
@@ -495,7 +496,7 @@ async def analyze_candidates_endpoint(track_id: int, body: AnalyzeIn, user: User
 
 
 @router.post("/{track_id}/take")
-async def take(track_id: int, body: TakeIn, user: User = Depends(current_user),
+async def take(track_id: int, body: TakeIn, user: User = Depends(require_perm("manage_files")),
                s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     track = await _track(s, track_id)
     user_id = user.id

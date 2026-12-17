@@ -1,10 +1,13 @@
 import { TrackTitle } from '../components/TrackTitle';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { api } from '../api/client';
-import type { AdminUserDetailOut } from '../api/types';
-import { ErrorState, Loading, PageHeader, SectionTitle, Segmented } from '../components/ui';
+import type { AdminUserDetailOut, UserRole } from '../api/types';
+import { Button, ErrorState, Loading, PageHeader, ProgressBar, SectionTitle, Segmented, cx } from '../components/ui';
 import { setQuery } from '../lib/insights';
-import { useRoute } from '../lib/router';
+import { effectiveRole, ROLE_FULL_LABELS } from '../lib/permissions';
+import { Link, useRoute } from '../lib/router';
+import { useSession } from '../lib/session';
+import { attempt } from '../lib/ui';
 import { ListeningTab } from './insights/Listening';
 import { MapTab } from './insights/MapTab';
 import { MixesTab, WavesTab } from './insights/Recs';
@@ -62,17 +65,81 @@ export function AdminUserPage({ id }: { id: number }) {
       ) : res.error || !u ? (
         <ErrorState text={res.error ?? 'Не найдено'} onRetry={() => res.reload()} />
       ) : (
-        <OverviewTab u={u} />
+        <OverviewTab u={u} onUpdated={(next) => res.setData(next)} />
       )}
     </div>
   );
 }
 
-function OverviewTab({ u }: { u: AdminUserDetailOut }) {
+function OverviewTab({ u, onUpdated }: { u: AdminUserDetailOut; onUpdated: (next: AdminUserDetailOut) => void }) {
+  const { me } = useSession();
+  const isSelf = u.id === me.id;
+  const [role, setRole] = useState<UserRole>(effectiveRole(u));
+  const [perms, setPerms] = useState<string[]>(() => [...(u.permissions ?? [])]);
+  const [editQuotas, setEditQuotas] = useState(false);
+  const [qTracks, setQTracks] = useState(() => (u.quotas?.overrides.quota_tracks != null ? String(u.quotas.overrides.quota_tracks) : ''));
+  const [qDlGb, setQDlGb] = useState(() => (u.quotas?.overrides.quota_download_gb != null ? String(u.quotas.overrides.quota_download_gb) : ''));
+  const [qUpGb, setQUpGb] = useState(() => (u.quotas?.overrides.quota_upload_gb != null ? String(u.quotas.overrides.quota_upload_gb) : ''));
+  const [qUpFiles, setQUpFiles] = useState(() => (u.quotas?.overrides.quota_upload_files != null ? String(u.quotas.overrides.quota_upload_files) : ''));
+  const [saving, setSaving] = useState(false);
+
+  const specs = u.available_permissions ?? [];
+
+  const handleRoleChange = (nextRole: UserRole) => {
+    setRole(nextRole);
+    if (nextRole === 'moderator' && perms.length === 0 && specs.length > 0) {
+      setPerms(specs.filter((sp) => sp.default_for_moderator).map((sp) => sp.key));
+    }
+  };
+
+  const togglePerm = (key: string) => {
+    setPerms((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+
+  const parseQuota = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+  };
+
+  const saveAccess = async () => {
+    if (u.id == null) return;
+    setSaving(true);
+    const updated = await attempt(
+      () => api.adminSetUserAccess(u.id!, {
+        role,
+        permissions: role === 'moderator' ? perms : null,
+        quotas: editQuotas
+          ? {
+              quota_tracks: parseQuota(qTracks),
+              quota_download_gb: parseQuota(qDlGb),
+              quota_upload_gb: parseQuota(qUpGb),
+              quota_upload_files: parseQuota(qUpFiles),
+            }
+          : null,
+      }),
+      'Права и квоты сохранены',
+    );
+    setSaving(false);
+    if (updated) {
+      setRole(effectiveRole(updated));
+      setPerms([...(updated.permissions ?? [])]);
+      onUpdated(updated);
+    }
+  };
+
+  const q = u.quotas;
+
   return (
     <>
-      <div className="flex flex-wrap gap-1.5 px-4 pb-3">
+      <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
         <UserBadges u={u} />
+        {u.id != null && (
+          <Link to={`/user/${u.id}`} className="ml-auto text-xs font-semibold text-accent hover:underline">
+            Открыть профиль →
+          </Link>
+        )}
       </div>
 
       <div className="grid grid-cols-3 gap-2 px-4">
@@ -89,9 +156,114 @@ function OverviewTab({ u }: { u: AdminUserDetailOut }) {
           : <Stat value={String(u.downloads_failed)} label="не скачалось" />}
       </div>
 
+      {u.id != null && (
+        <>
+          <SectionTitle>Роль и права доступа</SectionTitle>
+          <div className="mx-4 space-y-4 rounded-2xl bg-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium">Роль в сервисе</span>
+              {isSelf ? (
+                <span className="text-xs text-muted">Администратор (вы)</span>
+              ) : (
+                <Segmented<UserRole>
+                  label="Роль пользователя"
+                  value={role}
+                  onChange={handleRoleChange}
+                  options={[
+                    { value: 'user', label: 'Пользователь' },
+                    { value: 'moderator', label: 'Модератор' },
+                    { value: 'admin', label: 'Админ' },
+                  ]}
+                />
+              )}
+            </div>
+
+            {role === 'moderator' && !isSelf && specs.length > 0 && (
+              <div className="space-y-1 border-t border-line/60 pt-3">
+                <div className="pb-1.5 text-xs font-semibold uppercase tracking-wider text-accent">
+                  Что может делать этот модератор?
+                </div>
+                <ul className="divide-y divide-line/50">
+                  {specs.map((sp) => {
+                    const on = perms.includes(sp.key);
+                    return (
+                      <li key={sp.key}>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={on}
+                          onClick={() => togglePerm(sp.key)}
+                          className="flex w-full items-center gap-3 py-2.5 text-left transition hover:opacity-90"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-medium">{sp.title}</span>
+                            <span className="block text-xs text-muted">{sp.description}</span>
+                          </span>
+                          <span className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', on ? 'bg-accent' : 'bg-fg/20')}>
+                            <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-bg transition-[left]', on ? 'left-[18px]' : 'left-0.5')} />
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {q && (
+              <div className="space-y-3 border-t border-line/60 pt-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted">Квоты и место на диске</span>
+                  <button
+                    type="button"
+                    onClick={() => setEditQuotas((v) => !v)}
+                    className="text-xs font-semibold text-accent hover:underline"
+                  >
+                    {editQuotas ? 'Скрыть лимиты' : 'Настроить лимиты'}
+                  </button>
+                </div>
+                <div className="space-y-2.5 text-xs">
+                  <QuotaRow label="Треков в коллекции" used={q.tracks_used} limit={q.tracks_limit} unit="треков" />
+                  <QuotaRow label="Скачано новых файлов" used={q.download_gb_used} limit={q.download_gb_limit} unit="ГБ" />
+                  <QuotaRow label="Свои загрузки" used={q.upload_gb_used} limit={q.upload_gb_limit} unit="ГБ" extra={`${q.upload_files_used}${q.upload_files_limit ? ` / ${q.upload_files_limit}` : ''} шт.`} />
+                </div>
+                {editQuotas && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
+                    <label className="space-y-1">
+                      <span className="block text-muted">Лимит треков (0 = безлимит)</span>
+                      <input type="number" min={0} className="input h-9 text-sm" placeholder="по умолчанию" value={qTracks} onChange={(e) => setQTracks(e.target.value)} />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="block text-muted">Лимит скачиваний (ГБ)</span>
+                      <input type="number" min={0} className="input h-9 text-sm" placeholder="по умолчанию" value={qDlGb} onChange={(e) => setQDlGb(e.target.value)} />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="block text-muted">Лимит загрузок (ГБ)</span>
+                      <input type="number" min={0} className="input h-9 text-sm" placeholder="по умолчанию" value={qUpGb} onChange={(e) => setQUpGb(e.target.value)} />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="block text-muted">Лимит загрузок (файлов)</span>
+                      <input type="number" min={0} className="input h-9 text-sm" placeholder="по умолчанию" value={qUpFiles} onChange={(e) => setQUpFiles(e.target.value)} />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(!isSelf || editQuotas) && (
+              <div className="flex justify-end pt-1">
+                <Button variant="primary" small busy={saving} onClick={() => void saveAccess()}>
+                  Сохранить изменения
+                </Button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
       <SectionTitle>Аккаунт</SectionTitle>
       <dl className="mx-4 overflow-hidden rounded-2xl bg-surface text-sm">
-        <Row k="Роль" v={u.is_admin ? 'Администратор' : 'Пользователь'} />
+        <Row k="Роль" v={ROLE_FULL_LABELS[effectiveRole(u)]} />
         <Row k="Приглашение" v={u.invite_note ?? (u.email ? 'нет, по почте' : '—')} />
         {u.email && <Row k="Почта" v={u.email} />}
         <Row k="Аккаунт в Хабе с" v={fmtDate(u.created_at)} />
@@ -149,6 +321,22 @@ function OverviewTab({ u }: { u: AdminUserDetailOut }) {
         </>
       )}
     </>
+  );
+}
+
+function QuotaRow({ label, used, limit, unit, extra }: { label: string; used: number; limit: number; unit: string; extra?: string }) {
+  const ratio = limit > 0 ? Math.min(1, used / limit) : 0;
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted">{label}</span>
+        <span className="tabular-nums font-medium">
+          {used} {limit > 0 ? `/ ${limit} ${unit}` : `${unit} (безлимит)`}
+          {extra ? ` · ${extra}` : ''}
+        </span>
+      </div>
+      {limit > 0 && <ProgressBar value={ratio} className="mt-1" label={label} />}
+    </div>
   );
 }
 

@@ -67,6 +67,14 @@ export function PlaylistMenu() {
             location.hash !== '#' + page && { icon: 'external', label: 'Открыть плейлист', onSelect: () => navigate(page) },
             { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(p.name) },
             { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', onSelect: () => setRenaming(p) },
+            p.editable !== false && {
+              icon: p.is_public === false ? 'user' : 'ban',
+              label: p.is_public === false ? 'Сделать публичным' : 'Скрыть из профиля',
+              onSelect: () => void attempt(
+                () => api.playlistSetVisibility(p.id, p.is_public === false),
+                p.is_public === false ? 'Плейлист виден в вашем профиле' : 'Плейлист скрыт из профиля',
+              ),
+            },
             'sep',
             p.cover_url && { icon: 'image', priority: 'cover', label: 'Скопировать обложку', onSelect: () => void copyImage(imageUrl(p.cover_url)!) },
             { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => {

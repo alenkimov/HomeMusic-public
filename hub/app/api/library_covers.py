@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import covers
 from app.api.library import _after_edit, _album, _cover_bytes, _track, album_out
 from app.api.schemas.library import LibAlbumOut, TrackEditOut
-from app.auth import current_user
+from app.auth import current_user, require_perm
 from app.db import get_session
 from app.library import albums, covers_kept, edits, tagger
 from app.library.artwork import album_cover_url
@@ -28,7 +28,7 @@ router = APIRouter(tags=["library"])
 
 @router.put("/api/library/albums/{album_id}/cover", response_model=LibAlbumOut)
 async def put_cover(album_id: int, file: UploadFile = File(...), source: str = Form("upload"),
-                    user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+                    user: User = Depends(require_perm("edit_artwork")), s: AsyncSession = Depends(get_session, scope="function")):
     """The album's cover: uploaded (`source` «upload») or found by the search («search»)."""
     a = await _album(s, album_id)
     return await save_album_cover(s, user, a, await read_cover_upload(file), _how(source))
@@ -89,7 +89,7 @@ _FOR_GOOD = "private, max-age=31536000, immutable"
 
 @router.put("/api/library/tracks/{track_id}/cover", response_model=TrackEditOut)
 async def put_track_cover(track_id: int, file: UploadFile = File(...), source: str = Form("upload"),
-                          user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+                          user: User = Depends(require_perm("edit_artwork")), s: AsyncSession = Depends(get_session, scope="function")):
     """The track's own cover, for everyone: where the album's picture is not its."""
     t = await _track(s, track_id)
     data = await read_cover_upload(file)
@@ -102,7 +102,7 @@ async def put_track_cover(track_id: int, file: UploadFile = File(...), source: s
 
 
 @router.delete("/api/library/tracks/{track_id}/cover", response_model=TrackEditOut)
-async def delete_track_cover(track_id: int, user: User = Depends(current_user),
+async def delete_track_cover(track_id: int, user: User = Depends(require_perm("edit_artwork")),
                              s: AsyncSession = Depends(get_session, scope="function")):
     """No cover of its own any more: the album's again."""
     t = await _track(s, track_id)
@@ -181,7 +181,7 @@ async def _variant(s: AsyncSession, variant_id: int) -> Any:
 
 
 @router.post("/api/library/covers/{variant_id}/main", response_model=CoversOut)
-async def cover_main(variant_id: int, user: User = Depends(current_user),
+async def cover_main(variant_id: int, user: User = Depends(require_perm("edit_artwork")),
                      s: AsyncSession = Depends(get_session, scope="function")):
     """★: this picture is the album's cover (in its files too), or the track's own."""
 
@@ -201,7 +201,7 @@ async def cover_main(variant_id: int, user: User = Depends(current_user),
 
 
 @router.post("/api/library/covers/follow", response_model=CoversOut)
-async def cover_follows_album(track_id: int, user: User = Depends(current_user),
+async def cover_follows_album(track_id: int, user: User = Depends(require_perm("edit_artwork")),
                               s: AsyncSession = Depends(get_session, scope="function")):
     """«Как у альбома»: the track shows its album's picture again; its own ones stay to choose from."""
     t = await _track(s, track_id)
@@ -211,7 +211,7 @@ async def cover_follows_album(track_id: int, user: User = Depends(current_user),
 
 
 @router.delete("/api/library/covers/{variant_id}", response_model=CoversOut)
-async def cover_drop(variant_id: int, user: User = Depends(current_user),
+async def cover_drop(variant_id: int, user: User = Depends(require_perm("edit_artwork")),
                      s: AsyncSession = Depends(get_session, scope="function")):
     v = await _variant(s, variant_id)
     kind, subject_id = v.subject_type, v.subject_id

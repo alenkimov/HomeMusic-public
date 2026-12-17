@@ -153,11 +153,11 @@ async def _artist_tracks(s: AsyncSession, name: str) -> list[Track]:
     if not want:
         return []
     if local := await artist_names.holder(s, name):
-        by_credit = await registry.filed_of_artist(s, local.id)
+        by_credit = [t for t in await registry.filed_of_artist(s, local.id) if not t.personal_only]
         if by_credit:
             return by_credit
     rows = await filed_with_artist_words(s, name.strip())
-    return [t for t in rows if want in _credited(t)]
+    return [t for t in rows if not t.personal_only and want in _credited(t)]
 
 
 def _catalog_refs_of(tracks: list[Track], name: str) -> set[str]:

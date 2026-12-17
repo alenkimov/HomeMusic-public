@@ -6,7 +6,7 @@ from typing import Annotated
 
 from pydantic import Field, StringConstraints, model_validator
 
-from app.models.accounts import RecentKind
+from app.models.accounts import RecentKind, UserRole
 from app.schema import Schema
 
 
@@ -54,6 +54,10 @@ class MeOut(Schema):
     id: int
     username: str
     is_admin: bool
+    role: UserRole = "user"
+    permissions: list[str] = []
+    avatar_url: str | None = None
+    banner_url: str | None = None
     public_music_url: str = ""
     public_hub_url: str = ""  # for links that leave the Hub (an invite: where to open it)
     email: str | None = None  # the email the account registered with (sign-in by it, too)

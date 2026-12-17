@@ -407,6 +407,7 @@ export function PlaylistPage({ id }: { id: string }) {
   const [filter, setFilter] = useSavedTagFilter(`playlist:${id}`);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingPublic, setSavingPublic] = useState(false);
   const shown = useShown(all, search.found, filter);
   const counts = usePlayCounts();
   const sortCounts = sort === 'most' || sort === 'least' ? counts : undefined;
@@ -437,16 +438,42 @@ export function PlaylistPage({ id }: { id: string }) {
   const effectiveListId = shown ? filteredListId(listId) : listId;
   const plTagsCfg = !editing && all.length ? { songIds, filter, onChange: setFilter, onSave: () => setSaving(true), count: shown ? shown.length : all.length } : undefined;
   const showInlineTags = desktop && tagsOpen && !!plTagsCfg;
+  const isForeignPublic = p.editable === false && p.kind === 'user';
+  const toggleSaveForeign = async () => {
+    setSavingPublic(true);
+    const wasSaved = Boolean(p.saved);
+    const ok = await attempt(
+      () => (wasSaved ? api.playlistUnsave(id) : api.playlistSave(id)),
+      wasSaved ? 'Убрано из вашей медиатеки' : 'Плейлист сохранён в медиатеку',
+    );
+    setSavingPublic(false);
+    if (ok) {
+      res.setData((prev) => (prev ? { ...prev, saved: !wasSaved } : prev));
+    }
+  };
   return (
     <div>
       <ListBar
         title={p.name}
-        kind="Плейлист"
+        kind={isForeignPublic && p.owner_name ? `Плейлист · ${p.owner_name}` : 'Плейлист'}
         back={parent}
         tracks={playing}
         context="playlist"
         listId={effectiveListId}
-        menu={p.editable !== false ? <IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={(e) => openPlaylistMenu({ id, name: p.name, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} /> : undefined}
+        menu={
+          p.editable !== false ? (
+            <IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={(e) => openPlaylistMenu({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} />
+          ) : isForeignPublic ? (
+            <IconButton
+              icon="heart"
+              filled={Boolean(p.saved)}
+              busy={savingPublic}
+              label={p.saved ? 'Убрать из медиатеки' : 'Сохранить плейлист в медиатеку'}
+              className={p.saved ? '!text-accent' : 'text-muted hover:text-fg'}
+              onClick={() => void toggleSaveForeign()}
+            />
+          ) : undefined
+        }
         pin={<PinButton target={{ kind: 'playlist', path: `/playlist/${enc(id)}`, title: p.name, cover: p.cover_url }} />}
         offline={{ key: `playlist:${id}`, to: `/playlist/${id}`, tracks: plays(all) }}
         search={!editing && all.length ? search : undefined}
@@ -454,16 +481,39 @@ export function PlaylistPage({ id }: { id: string }) {
         tagsOpen={tagsOpen}
         onTagsToggle={() => setTagsOpen((v) => !v)}
       />
-      {viewing && <CoverView src={cover} title={p.name} playlistId={id} own={ownCover(p.cover_url)} onClose={closeCover} />}
-      {!search.alone && <div {...(p.editable !== false ? playlistMenuProps({ id, name: p.name, cover_url: p.cover_url }) : {})}><PlaylistHero
+      {viewing && <CoverView src={cover} title={p.name} playlistId={p.editable !== false ? id : undefined} own={ownCover(p.cover_url)} onClose={closeCover} />}
+      {!search.alone && <div {...(p.editable !== false ? playlistMenuProps({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url }) : {})}><PlaylistHero
         playlist={{ ...playlistLook(p), cover }}
         onCover={() => setViewing(true)}
-        facts={[tracksWord(all.length), p.duration_s ? fmtLength(p.duration_s) : null]}
+        facts={[
+          isForeignPublic && p.owner_name ? `от ${p.owner_name}` : null,
+          p.editable !== false && p.is_public === false ? 'скрытый' : null,
+          tracksWord(all.length),
+          p.duration_s ? fmtLength(p.duration_s) : null,
+        ]}
         tracks={playing}
         context="playlist"
         listId={effectiveListId}
         tagsPanel={showInlineTags ? <InlineTagsPanel tags={plTagsCfg!} onClose={() => setTagsOpen(false)} /> : undefined}
       /></div>}
+      {isForeignPublic && p.owner_id != null && !search.alone && (
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-3 lg:px-6">
+          <Button
+            small
+            variant={p.saved ? 'outline' : 'primary'}
+            icon={p.saved ? 'check' : 'heart'}
+            busy={savingPublic}
+            onClick={() => void toggleSaveForeign()}
+          >
+            {p.saved ? 'В моей медиатеке' : 'Сохранить в медиатеку'}
+          </Button>
+          {p.owner_name && (
+            <Button small variant="ghost" icon="user" onClick={() => navigate(`/user/${p.owner_id}`)}>
+              Профиль {p.owner_name}
+            </Button>
+          )}
+        </div>
+      )}
       {!editing && all.length > 1 && !search.alone && (
         <PlaylistOrder tracks={all} editable={p.editable !== false && !shown} pending={pending.length > 0} sort={sort} setSort={setSort}
           edit={edit} />

@@ -22,7 +22,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import audit, tags
 from app.catalog import registry, release_links, release_matches
 from app.config import get_settings
-from app.library import acoustic, album_names, artists, covers_kept, files, importer, loudness, tagger, titles, track_names
+from app.library import (
+    acoustic,
+    album_names,
+    artists,
+    covers_kept,
+    files,
+    importer,
+    loudness,
+    tagger,
+    titles,
+    track_names,
+)
 from app.library.album_names import catalog_uid
 from app.library.artists import key
 from app.library.files import kept, main_of, trash
@@ -89,6 +100,7 @@ class ImportSpec(BaseModel):
     # upgrade; and the download it came by
     why: str = "download"
     download_item_id: int | None = None
+    personal_only: bool = False
 
 
 def album_reldir(album: Album) -> PurePosixPath:
@@ -339,6 +351,7 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         producer=spec.producer,
         fingerprint=fingerprint(spec.artist, spec.title),
         created_by=spec.added_by,
+        personal_only=spec.personal_only,
     )
     if known is not None:  # the file is filed under this album: the track follows its main file, this one
         if album:
@@ -425,6 +438,10 @@ async def import_file(s: AsyncSession, src: Path, spec: ImportSpec, *, require_m
         album.cover_path = await asyncio.to_thread(canonical_relpath, album_dir_rel / "cover.jpg")  # the folder has its picture: so has the album
 
     file.path = await asyncio.to_thread(canonical_relpath, PurePosixPath(album_dir_rel, dest.name))
+    try:
+        file.size_bytes = dest.stat().st_size
+    except OSError:
+        file.size_bytes = None
     if file.chroma is None:  # the picture of its sound: the next file that is this recording is known by it
 
         got = await acoustic.of_file(dest)

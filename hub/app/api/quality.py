@@ -12,7 +12,7 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.common import OkOut, QueuedOut
-from app.auth import current_user
+from app.auth import require_perm
 from app.catalog.asking import SourceState
 from app.catalog.models import CATALOGS
 from app.db import get_session
@@ -91,7 +91,7 @@ async def _weak_ids(s: AsyncSession, user: User) -> list[int]:
 
 
 @router.get("", response_model=QualityOut)
-async def listed(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def listed(user: User = Depends(require_perm("manage_files")), s: AsyncSession = Depends(get_session, scope="function")):
     rows = await upgrade.of_user(s, user.id)
 
     files = await mains(s, [t.id for row, t, *_ in rows if row.state == "found"])
@@ -122,7 +122,7 @@ async def listed(user: User = Depends(current_user), s: AsyncSession = Depends(g
 
 
 @router.post("/start")
-async def start(body: QualityIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> QueuedOut:
+async def start(body: QualityIn, user: User = Depends(require_perm("manage_files")), s: AsyncSession = Depends(get_session, scope="function")) -> QueuedOut:
     """Look for a better file of these tracks (none: of every weak file the asker looks after)."""
     ids = body.track_ids if body.track_ids is not None else await _weak_ids(s, user)
     n = await upgrade.start(s, user.id, ids)
@@ -139,7 +139,7 @@ async def _row(s: AsyncSession, user: User, row_id: int) -> Upgrade:
 
 
 @router.post("/{row_id}/accept")
-async def accept(row_id: int, file: bool | None = None, user: User = Depends(current_user),
+async def accept(row_id: int, file: bool | None = None, user: User = Depends(require_perm("manage_files")),
                  s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Yes. `file`: the file found takes the place of the track's own — said apart for «is it that record?», where
     yes by itself is of the record only and the track keeps its file; a better file found for a weak one is taken."""
@@ -156,7 +156,7 @@ async def accept(row_id: int, file: bool | None = None, user: User = Depends(cur
 
 
 @router.post("/{row_id}/revert")
-async def revert(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+async def revert(row_id: int, user: User = Depends(require_perm("manage_files")), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """Take back the file the track had before a better one was put in its place."""
     row = await _row(s, user, row_id)
     try:
@@ -171,7 +171,7 @@ async def revert(row_id: int, user: User = Depends(current_user), s: AsyncSessio
 
 
 @router.post("/{row_id}/decline")
-async def decline(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+async def decline(row_id: int, user: User = Depends(require_perm("manage_files")), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     row = await _row(s, user, row_id)
     try:
         await upgrade.decline(s, row)
@@ -181,7 +181,7 @@ async def decline(row_id: int, user: User = Depends(current_user), s: AsyncSessi
 
 
 @router.post("/{row_id}/version")
-async def version(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
+async def version(row_id: int, user: User = Depends(require_perm("manage_files")), s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """The third answer to «is it that record?»: another version of the same song — the track stays as it is, and
     the two are tied as versions."""
     row = await _row(s, user, row_id)
@@ -208,7 +208,7 @@ async def _file(s: AsyncSession, row: Upgrade, which: str):
 
 
 @router.get("/{row_id}/audio/{which}", response_class=FileResponse)
-async def audio(row_id: int, which: str, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def audio(row_id: int, which: str, user: User = Depends(require_perm("manage_files")), s: AsyncSession = Depends(get_session, scope="function")):
     """The file the track has («current»), the one found for it («found») or the one it had («was»), to listen to."""
     return FileResponse(await _file(s, await _row(s, user, row_id), which), headers={"Cache-Control": "no-store"})
 
@@ -225,7 +225,7 @@ class PeaksOut(Schema):
 
 
 @router.get("/{row_id}/peaks")
-async def peaks(row_id: int, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> PeaksOut:
+async def peaks(row_id: int, user: User = Depends(require_perm("manage_files")), s: AsyncSession = Depends(get_session, scope="function")) -> PeaksOut:
     """The loudness of the two files along their length: what the listener moves through them by."""
     row = await _row(s, user, row_id)
     out: dict[str, list[int]] = {}

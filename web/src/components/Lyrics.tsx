@@ -8,6 +8,9 @@ import { KIND_LABEL, activeLine, breakAt, setLyricsLook, setTranslatePrefs, useL
 import { attempt, toast } from '../lib/ui';
 import { copyText } from '../lib/share';
 import { navigate } from '../lib/router';
+import { hasPerm } from '../lib/permissions';
+import { openReportTrack } from '../lib/reportTrack';
+import { useSession } from '../lib/session';
 import { useTrackTags } from '../lib/tags';
 import { dropMark, tidyPath, useTidyMarks } from '../lib/tidyMarks';
 import { fixesOf, type Fix } from '../lib/lyricsFixes';
@@ -52,6 +55,9 @@ function ActiveWords({ line, ms, playing, clock, offset }: {
 }
 
 export function Lyrics({ refId, songId }: { refId: string; songId?: string | null }) {
+  const { me } = useSession();
+  const canEditLyrics = hasPerm(me, 'edit_lyrics');
+  const playingTrack = useListen((s) => s.track);
   const [shown, setShown] = useState<LyricsOut | null>(() => knownLyrics(refId, songId) ?? null);
   const [lyricsKey, setLyricsKey] = useState(`${refId}|${songId ?? ''}`);
   const currentLyricsKey = `${refId}|${songId ?? ''}`;
@@ -325,13 +331,19 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
 
   const footer = (
     <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-1 gap-y-1 pt-2 text-xs text-muted lg:justify-start lg:pl-3">
-      {/* where the text is from: a click looks for another variant */}
+      {/* where the text is from: a click looks for another variant (staff with edit_lyrics only) */}
       {data.kind !== 'none' && (
-        <button type="button" onClick={() => setPicking('list')} title="Другой вариант текста" className="rounded-full px-3 py-1.5 hover:bg-fg/10 hover:text-fg">
-          <ServiceBadge service={data.source} label={data.source_title} /> · {KIND_LABEL[data.kind]}
-        </button>
+        canEditLyrics ? (
+          <button type="button" onClick={() => setPicking('list')} title="Другой вариант текста" className="rounded-full px-3 py-1.5 hover:bg-fg/10 hover:text-fg">
+            <ServiceBadge service={data.source} label={data.source_title} /> · {KIND_LABEL[data.kind]}
+          </button>
+        ) : (
+          <span className="rounded-full px-3 py-1.5 text-muted">
+            <ServiceBadge service={data.source} label={data.source_title} /> · {KIND_LABEL[data.kind]}
+          </span>
+        )
       )}
-      {timed && (
+      {canEditLyrics && timed && (
         <span className="flex items-center" title="Если текст спешит или отстаёт">
           <IconButton icon="minus" size={16} label="Текст раньше на четверть секунды" onClick={() => shift(-STEP_MS)} className="!h-8 !w-8 text-muted" />
           <button type="button" onClick={() => shift(0)} className="min-w-14 text-center tabular-nums hover:text-fg" title="Сбросить сдвиг">
@@ -339,6 +351,20 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
           </button>
           <IconButton icon="plus" size={16} label="Текст позже на четверть секунды" onClick={() => shift(STEP_MS)} className="!h-8 !w-8 text-muted" />
         </span>
+      )}
+      {!canEditLyrics && data.track_id !== null && (
+        <button
+          type="button"
+          onClick={() => openReportTrack({
+            track_id: data.track_id!,
+            title: playingTrack?.title ?? 'Трек',
+            artist: playingTrack?.artist,
+            defaultReason: 'wrong_lyrics',
+          })}
+          className="rounded-full px-3 py-1.5 hover:bg-fg/10 hover:text-fg"
+        >
+          Сообщить об ошибке
+        </button>
       )}
       {data.kind !== 'none' && (
         <button
@@ -379,35 +405,50 @@ export function Lyrics({ refId, songId }: { refId: string; songId?: string | nul
           title={data.pinned ? 'Текст скрыт' : isInstrumental ? 'Похоже, в этой композиции нет слов' : 'Текста пока нет'}
           text={data.pinned ? 'Вы отметили, что у этого трека нет текста' : isInstrumental ? undefined : 'Не нашёлся ни в одном источнике'}
         >
-          <div className="flex flex-col items-center gap-2 pt-1">
-            {data.pinned ? (
+          {canEditLyrics ? (
+            <div className="flex flex-col items-center gap-2 pt-1">
+              {data.pinned ? (
+                <button
+                  type="button"
+                  disabled={restoring}
+                  onClick={() => void restore()}
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-fg/12 px-5 text-sm font-semibold text-fg/95 backdrop-blur-md transition hover:bg-fg/18 active:scale-[0.98] disabled:opacity-50"
+                >
+                  {restoring && <Spinner size={14} />}
+                  Вернуть текст
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPicking('manual')}
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-fg/12 px-5 text-sm font-semibold text-fg/95 backdrop-blur-md transition hover:bg-fg/18 active:scale-[0.98]"
+                >
+                  <Icon name="edit" size={15} />
+                  Добавить текст
+                </button>
+              )}
               <button
                 type="button"
-                disabled={restoring}
-                onClick={() => void restore()}
-                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-fg/12 px-5 text-sm font-semibold text-fg/95 backdrop-blur-md transition hover:bg-fg/18 active:scale-[0.98] disabled:opacity-50"
+                onClick={() => setPicking(data.pinned ? 'manual' : 'list')}
+                className="px-2 py-1 text-xs font-medium text-fg/55 transition hover:text-fg/90"
               >
-                {restoring && <Spinner size={14} />}
-                Вернуть текст
+                {data.pinned ? 'или вставить свой текст' : 'Поискать в источниках'}
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setPicking('manual')}
-                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-fg/12 px-5 text-sm font-semibold text-fg/95 backdrop-blur-md transition hover:bg-fg/18 active:scale-[0.98]"
-              >
-                <Icon name="edit" size={15} />
-                Добавить текст
-              </button>
-            )}
+            </div>
+          ) : data.track_id !== null ? (
             <button
               type="button"
-              onClick={() => setPicking(data.pinned ? 'manual' : 'list')}
-              className="px-2 py-1 text-xs font-medium text-fg/55 transition hover:text-fg/90"
+              onClick={() => openReportTrack({
+                track_id: data.track_id!,
+                title: playingTrack?.title ?? 'Трек',
+                artist: playingTrack?.artist,
+                defaultReason: 'wrong_lyrics',
+              })}
+              className="mt-1 rounded-full bg-fg/10 px-4 py-2 text-xs font-medium text-fg/75 transition hover:bg-fg/15 hover:text-fg"
             >
-              {data.pinned ? 'или вставить свой текст' : 'Поискать в источниках'}
+              Сообщить, что текст есть
             </button>
-          </div>
+          ) : null}
         </Blank>
       ) : (
         <div

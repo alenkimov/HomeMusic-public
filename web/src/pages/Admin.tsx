@@ -7,6 +7,8 @@ import { fmtDate, fmtUsd, fmtWhen, parseTime, plural } from '../lib/format';
 import { useHubQuery } from '../lib/query';
 import { qk } from '../lib/queryKeys';
 import { Link } from '../lib/router';
+import { imageUrl } from '../lib/img';
+import { effectiveRole } from '../lib/permissions';
 import { useSession } from '../lib/session';
 import { copyText } from '../lib/share';
 import { attempt, confirmDialog, toast } from '../lib/ui';
@@ -18,7 +20,8 @@ const DAYS = [
 ];
 
 export function AdminPage() {
-  const users = useHubQuery({ queryKey: qk.system.adminUsers(), queryFn: (s) => api.adminUsers(s) });
+  const { me } = useSession();
+  const users = useHubQuery({ queryKey: qk.system.adminUsers(), queryFn: (s) => api.adminUsers(s), enabled: me.is_admin });
   const invites = useHubQuery({ queryKey: qk.system.adminInvites(), queryFn: (s) => api.invites(s) });
   const [creating, setCreating] = useState(false);
   const [shown, setShown] = useState<InviteOut>();
@@ -42,12 +45,14 @@ export function AdminPage() {
 
   return (
     <div className="pb-6">
-      <PageHeader title="Пользователи" back="/more?section=admin" right={<IconButton icon="refresh" label="Обновить" onClick={() => (users.reload(true), invites.reload(true))} />} />
+      <PageHeader title={me.is_admin ? 'Пользователи' : 'Приглашения'} back={me.is_admin ? '/more?section=admin' : '/more'} right={<IconButton icon="refresh" label="Обновить" onClick={() => { if (me.is_admin) users.reload(true); invites.reload(true); }} />} />
 
-      <ul className="mx-4 mb-3 overflow-hidden rounded-2xl bg-surface">
-        <InsightLink to="/admin/insights" icon="history" title="Аналитика пользователей" sub="прослушивания, миксы, волна по пользователям" />
-        <InsightLink to="/admin/taste" icon="heart" title="Веса песен у всех" sub="песни × пользователи по профилю вкуса" />
-      </ul>
+      {me.is_admin && (
+        <ul className="mx-4 mb-3 overflow-hidden rounded-2xl bg-surface">
+          <InsightLink to="/admin/insights" icon="history" title="Аналитика пользователей" sub="прослушивания, миксы, волна по пользователям" />
+          <InsightLink to="/admin/taste" icon="heart" title="Веса песен у всех" sub="песни × пользователи по профилю вкуса" />
+        </ul>
+      )}
 
       {d && (
         <div className="grid grid-cols-3 gap-2 px-4 pb-2">
@@ -103,21 +108,25 @@ export function AdminPage() {
         </ul>
       )}
 
-      <SectionTitle>Пользователи</SectionTitle>
-      {users.loading ? (
-        <SkeletonRows n={3} />
-      ) : users.error ? (
-        <ErrorState text={users.error} onRetry={() => users.reload()} />
-      ) : !d?.users.length ? (
-        <Empty icon="user" title="Пользователей нет" />
-      ) : (
-        <ul className="space-y-2 px-4">
-          {d.users.map((u) => (
-            <li key={u.username}>
-              <UserCard u={u} />
-            </li>
-          ))}
-        </ul>
+      {me.is_admin && (
+        <>
+          <SectionTitle>Пользователи</SectionTitle>
+          {users.loading ? (
+            <SkeletonRows n={3} />
+          ) : users.error ? (
+            <ErrorState text={users.error} onRetry={() => users.reload()} />
+          ) : !d?.users.length ? (
+            <Empty icon="user" title="Пользователей нет" />
+          ) : (
+            <ul className="space-y-2 px-4">
+              {d.users.map((u) => (
+                <li key={u.username}>
+                  <UserCard u={u} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
 
       <CreateInviteSheet
@@ -166,15 +175,26 @@ function lastActivity(u: AdminUserOut): string | null {
 }
 
 export function UserBadges({ u }: { u: AdminUserOut }) {
+  const role = effectiveRole(u);
   const badges: ReactNode[] = [];
-  if (u.is_admin) badges.push(<Badge key="a">Админ</Badge>);
+  if (role === 'admin') badges.push(<Badge key="a" tone="accent">Админ</Badge>);
+  else if (role === 'moderator') badges.push(<Badge key="m" tone="ai">Модер</Badge>);
   if (u.email) badges.push(<Badge key="e">почта</Badge>);
   if (!u.in_hub) badges.push(<Badge key="p">только плеер</Badge>);
   return <>{badges}</>;
 }
 
-function Badge({ children }: { children: ReactNode }) {
-  return <span className="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[11px] font-semibold text-muted">{children}</span>;
+function Badge({ children, tone }: { children: ReactNode; tone?: 'accent' | 'ai' }) {
+  return (
+    <span
+      className={cx(
+        'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold',
+        tone === 'accent' ? 'bg-accent/15 text-accent' : tone === 'ai' ? 'bg-ai/15 text-ai' : 'bg-raised text-muted',
+      )}
+    >
+      {children}
+    </span>
+  );
 }
 
 function UserCard({ u }: { u: AdminUserOut }) {
@@ -182,7 +202,11 @@ function UserCard({ u }: { u: AdminUserOut }) {
   const body = (
     <>
       <div className="flex items-center gap-3">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent font-bold uppercase text-on-accent">{u.username.slice(0, 1)}</span>
+        {u.avatar_url ? (
+          <img src={imageUrl(u.avatar_url)} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+        ) : (
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent font-bold uppercase text-on-accent">{u.username.slice(0, 1)}</span>
+        )}
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <span className="truncate font-semibold">{u.username}</span>

@@ -15,6 +15,8 @@ import { next, stopListening, useListen } from '../lib/listen';
 import { type ListenTrack } from '../lib/listenTrack';
 import { addToQueue } from '../lib/manualQueue';
 import { albumPath, artistPath, enc, navigate } from '../lib/router';
+import { hasPerm } from '../lib/permissions';
+import { openReportTrack } from '../lib/reportTrack';
 import { useSession } from '../lib/session';
 import { imageUrl } from '../lib/img';
 import { copyImage, copyText } from '../lib/share';
@@ -125,7 +127,13 @@ export function TrackMenuHost() {
  * it (tags, the name, the cover, the record, the file); the file; what the mixes take; share. A line not possible
  * for this track is not drawn, except «Скачано» — it says the state. */
 function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMenuState & { onPlaylists: () => void; onAlbum: (id: number) => void }) {
-  const canMap = !!useSession().me.artist_map; // «Карта похожих» is there
+  const { me } = useSession();
+  const canMap = !!me.artist_map; // «Карта похожих» is there
+  const canEditMeta = hasPerm(me, 'edit_metadata');
+  const canEditArt = hasPerm(me, 'edit_artwork');
+  const canManageFiles = hasPerm(me, 'manage_files');
+  const canDeleteFiles = hasPerm(me, 'delete_files');
+  const canTidy = hasPerm(me, 'manage_tidy');
   const eq = useEqualizer();
   const trackWave = trackSeed(track);
   const artistWave = artistSeed(track);
@@ -226,14 +234,14 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
     },
     'sep',
     menuGroup('edit', 'Редактировать трек', [
-      tidy && { icon: 'sparkle', label: `Исправить: ${KIND_TITLE[tidy.kind].toLowerCase()}`, onSelect: () => navigate(tidyPath(tidy)) },
+      canTidy && tidy && { icon: 'sparkle', label: `Исправить: ${KIND_TITLE[tidy.kind].toLowerCase()}`, onSelect: () => navigate(tidyPath(tidy)) },
       { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(track.title).then((ok) => ok && toast('Название скопировано', 'success')) },
-      known && { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
+      canEditMeta && known && { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
       // who a track of the library is by: one's own — the person's to say; a catalog's — the catalog's, others added
-      track.library_track_id && { icon: 'user', label: 'Исполнители…', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id, artists: true }) },
-      (track.library_track_id || track.nd_song_id || /^(dz|ym):/.test(track.ref ?? '')) && { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => editTrackArtwork({ ...track, src: track.listen?.cover_url ?? track.cover }) },
-      trackId != null && albumMembership?.can_change && { icon: 'disc', label: 'Привязать к альбому', onSelect: () => onAlbum(trackId) },
-      trackId != null && albumMembership?.can_change && albumMembership.album_id != null && {
+      canEditMeta && track.library_track_id && { icon: 'user', label: 'Исполнители…', onSelect: () => openTrackEdit({ title: track.title, artist: track.artist, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id, artists: true }) },
+      canEditArt && (track.library_track_id || track.nd_song_id || /^(dz|ym):/.test(track.ref ?? '')) && { icon: 'image', priority: 'cover', label: 'Сменить обложку', onSelect: () => editTrackArtwork({ ...track, src: track.listen?.cover_url ?? track.cover }) },
+      canEditMeta && trackId != null && albumMembership?.can_change && { icon: 'disc', label: 'Привязать к альбому', onSelect: () => onAlbum(trackId) },
+      canEditMeta && trackId != null && albumMembership?.can_change && albumMembership.album_id != null && {
         icon: 'unlink', label: 'Убрать из альбома', onSelect: () => void detachTrackAlbum(trackId, albumMembership.title ?? ''),
       },
       fullCover && {
@@ -243,21 +251,26 @@ function TrackMenu({ track, extra, at, inPlayer, onPlaylists, onAlbum }: TrackMe
       },
     ]),
     menuGroup('folder', 'Версии и файлы', [
-      known && { icon: 'disc', label: 'Версии песни', shortcut: 'V', onSelect: () => openVersions({ title: track.title, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
-      track.onFindFile && { icon: 'search', label: 'Выбрать файл', onSelect: () => track.onFindFile?.() },
-      fileId != null && {
+      canEditMeta && known && { icon: 'disc', label: 'Версии песни', shortcut: 'V', onSelect: () => openVersions({ title: track.title, library_track_id: track.library_track_id, ref: track.ref, nd_song_id: track.nd_song_id }) },
+      canManageFiles && track.onFindFile && { icon: 'search', label: 'Выбрать файл', onSelect: () => track.onFindFile?.() },
+      canManageFiles && fileId != null && {
         icon: 'search', label: 'Найти другой файл', onSelect: () => openFindFile({ library_track_id: fileId, title: track.title, artist: track.artist, has_file: true }),
         detail: track.file ? <FileInfo info={track.file} className="whitespace-nowrap text-xs text-muted" /> : undefined,
       },
       trackId != null && { icon: 'history', label: 'История трека', onSelect: () => navigate(`/file/${trackId}`) },
-      'sep',
-      fileId != null && { icon: 'trash', label: 'Удалить файл', danger: true, onSelect: () => void deleteFile({ library_track_id: fileId, title: track.title, artist: track.artist }) },
+      canDeleteFiles && fileId != null && 'sep',
+      canDeleteFiles && fileId != null && { icon: 'trash', label: 'Удалить файл', danger: true, onSelect: () => void deleteFile({ library_track_id: fileId, title: track.title, artist: track.artist }) },
     ]),
     'sep',
     track.has_file ? { icon: 'download', label: 'Скачано', active: true, done: true, disabled: true, onSelect: () => {} }
       : track.downloading ? { icon: 'download', label: 'Скачивается', disabled: true, onSelect: () => {} }
       : track.onDownload && { icon: 'download', label: 'Скачать', shortcut: 'D', onSelect: track.onDownload },
     !track.unknown && keepable && { icon: 'share', label: 'Поделиться', shortcut: 'S', onSelect: () => openShare(track) },
+    trackId != null && {
+      icon: 'alert',
+      label: 'Сообщить о проблеме',
+      onSelect: () => openReportTrack({ track_id: trackId, title: track.title, artist: track.artist }),
+    },
     inPlayer && {
       icon: 'sliders',
       label: 'Эквалайзер',

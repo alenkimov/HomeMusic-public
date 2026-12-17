@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 
 from fastapi import Depends, HTTPException, Request, Response
-from sqlalchemy import delete
+from sqlalchemy import case, delete
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,11 +15,12 @@ from app.db import get_session
 from app.library.navidrome import AuthError, NavidromeClient
 from app.models.accounts import ND_USERNAME_KEY, Session, User
 from app.models.base import utcnow
+from app.permissions import PermKey, effective_role, has_any_perm, has_perm
 from app.security import decrypt, encrypt, hash_token, new_token
 
 COOKIE = "hm_session"
 ACCOUNT_HEADER = "X-HomeMusic-Account"
-SEEN_EVERY = timedelta(minutes=5)  # how often a request refreshes User.last_seen_at (admin's user list)
+SEEN_EVERY = timedelta(minutes=2)  # how often a request refreshes User.last_seen_at (online status & admin list)
 
 
 async def login(s: AsyncSession, username: str, password: str) -> tuple[User, str]:
@@ -35,12 +37,23 @@ async def login(s: AsyncSession, username: str, password: str) -> tuple[User, st
     canonical = info.get("username")
     password_enc = encrypt(password)
     is_admin, now = bool(info.get("adminRole")), utcnow()
-    statement = insert(User).values(nd_username=canonical or username, nd_password_enc=password_enc,
-                                    is_admin=is_admin, last_seen_at=now)
+    statement = insert(User).values(
+        nd_username=canonical or username,
+        nd_password_enc=password_enc,
+        is_admin=is_admin,
+        role="admin" if is_admin else "user",
+        last_seen_at=now,
+    )
+    # Preserve Hub-assigned admin/moderator roles on login; promote if Navidrome grants adminRole.
     user = (await s.scalars(statement.on_conflict_do_update(
         index_elements=[ND_USERNAME_KEY],
-        set_={"nd_username": canonical or User.nd_username, "nd_password_enc": password_enc,
-              "is_admin": is_admin, "last_seen_at": now},
+        set_={
+            "nd_username": canonical or User.nd_username,
+            "nd_password_enc": password_enc,
+            "is_admin": case((User.role == "admin", True), else_=is_admin),
+            "role": case((User.role == "admin", "admin"), else_="admin" if is_admin else User.role),
+            "last_seen_at": now,
+        },
     ).returning(User), execution_options={"populate_existing": True})).one()
 
     token, token_hash = new_token()
@@ -96,9 +109,49 @@ async def current_user(request: Request, s: AsyncSession = Depends(get_session, 
 
 
 async def admin_user(user: User = Depends(current_user)) -> User:
-    if not user.is_admin:
+    if effective_role(user) != "admin":
         raise HTTPException(403, "Только для администратора")
     return user
+
+
+def require_perm(*perms: PermKey) -> Callable[..., object]:
+    """Require the user to be an admin or a moderator with ANY of the listed permissions."""
+
+    async def _dep(user: User = Depends(current_user)) -> User:
+        if has_any_perm(user, *perms):
+            return user
+        raise HTTPException(403, "Недостаточно прав для этого действия")
+
+    return _dep
+
+
+def ensure_perm(user: User, *perms: PermKey, detail: str = "Недостаточно прав для этого действия") -> None:
+    if not has_any_perm(user, *perms):
+        raise HTTPException(403, detail)
+
+
+def require_staff(user: User = Depends(current_user)) -> User:
+    """Require admin or moderator with at least one permission."""
+    role = effective_role(user)
+    if role == "admin" or (role == "moderator" and bool(user.permissions)):
+        return user
+    raise HTTPException(403, "Доступно только модераторам и администратору")
+
+
+__all__ = [
+    "ACCOUNT_HEADER",
+    "COOKIE",
+    "admin_user",
+    "current_user",
+    "ensure_perm",
+    "has_perm",
+    "login",
+    "logout",
+    "require_perm",
+    "require_staff",
+    "set_session_cookie",
+    "user_navidrome",
+]
 
 
 def user_navidrome(user: User) -> NavidromeClient:

@@ -18,6 +18,7 @@ from app.library import files as library_files
 from app.library.owned import file_out
 from app.models.accounts import User
 from app.models.library import EntityType, LibraryEvent
+from app.permissions import has_perm
 from app.schema import Schema
 
 router = APIRouter(prefix="/api/library/history", tags=["history"])
@@ -158,8 +159,8 @@ async def entity_history(
             merged_from_id=e.merged_from_id,
             file_id=e.file_id,
             download_id=e.download_item_id if e.download_item_id in told_downloads else None,
-            can_restore=library_files.kept(e) is not None,
-            can_revert_proposal=e.ref_type == "tidy_proposal" and e.ref_id in revertible,
+            can_restore=has_perm(user, "manage_files") and library_files.kept(e) is not None,
+            can_revert_proposal=has_perm(user, "manage_tidy") and e.ref_type == "tidy_proposal" and e.ref_id in revertible,
         ))
 
     return EntityHistoryOut(

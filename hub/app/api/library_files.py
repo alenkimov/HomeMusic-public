@@ -7,12 +7,12 @@ from pathlib import PurePosixPath
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, playlists
+from app import accounts, playlists, quotas
 from app.api.library import _after_edit, _track
 from app.api.schemas.catalog import DownloadStepsOut, FileEventOut, TrackFileOut, TrackFilesOut
 from app.api.schemas.library import TrackSourceOut
 from app.api.schemas.medialib import FileRowOut
-from app.auth import current_user
+from app.auth import current_user, require_perm
 from app.catalog.schemas import FileOut
 from app.config import get_settings
 from app.db import get_session
@@ -29,6 +29,7 @@ from app.library.tracks import has_file
 from app.listen import forget
 from app.models.accounts import User
 from app.models.library import LibraryEvent, Track, TrackFile, TrashedTrack
+from app.permissions import has_any_perm
 from app.schema import Schema
 
 router = APIRouter(tags=["library"])
@@ -55,7 +56,7 @@ async def file_doubles(user: User = Depends(current_user), s: AsyncSession = Dep
     """The tracks that are one recording twice (told by the sound): groups of track ids, of the asker's files."""
 
     groups = await acoustic.doubles(s)
-    if user.is_admin:
+    if has_any_perm(user, "manage_files", "delete_files"):
         return groups
     own = await access.own_track_ids(s, user)
     return [g for g in groups if any(t in own for t in g)]
@@ -71,7 +72,7 @@ async def track_source(nd_song_id: str, user: User = Depends(current_user),
 
 
 @router.get("/api/library/trash")
-async def trash_list(user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")) -> list[trash.TrashedOut]:
+async def trash_list(user: User = Depends(require_perm("delete_files")), s: AsyncSession = Depends(get_session, scope="function")) -> list[trash.TrashedOut]:
     """«Корзина»: the tracks deleted lately, whose files are still kept — anybody may bring one back."""
     return await trash.listed(s)
 
@@ -82,7 +83,7 @@ class TrashRestoredOut(Schema):
 
 
 @router.post("/api/library/trash/{trashed_id}/restore")
-async def trash_restore(trashed_id: int, user: User = Depends(current_user),
+async def trash_restore(trashed_id: int, user: User = Depends(require_perm("delete_files")),
                         s: AsyncSession = Depends(get_session, scope="function")) -> TrashRestoredOut:
     row = await s.get(TrashedTrack, trashed_id)
     if row is None:
@@ -110,6 +111,7 @@ async def find_file(track_id: int, user: User = Depends(current_user),
         raise HTTPException(404, "Хаб не знает этот трек")
     if await has_file(s, track.id):
         raise HTTPException(400, "У трека уже есть файл")
+    await quotas.check_download_quota(s, user)
     dl = await download_requests.find_file(s, user, track)
     await s.commit()
     notify()
@@ -202,7 +204,7 @@ async def _after_files(s: AsyncSession, user: User, t: Track) -> TrackFilesOut:
 
 
 @router.post("/api/library/tracks/{track_id}/files/{file_id}/main", response_model=TrackFilesOut)
-async def make_file_main(track_id: int, file_id: int, user: User = Depends(current_user),
+async def make_file_main(track_id: int, file_id: int, user: User = Depends(require_perm("manage_files")),
                          s: AsyncSession = Depends(get_session, scope="function")):
     """This file of the track plays from now on; the one that did stays beside it."""
 
@@ -215,7 +217,7 @@ async def make_file_main(track_id: int, file_id: int, user: User = Depends(curre
 
 
 @router.post("/api/library/tracks/{track_id}/files/{file_id}/trash", response_model=TrackFilesOut)
-async def trash_file(track_id: int, file_id: int, user: User = Depends(current_user),
+async def trash_file(track_id: int, file_id: int, user: User = Depends(require_perm("manage_files")),
                      s: AsyncSession = Depends(get_session, scope="function")):
     """A file kept beside the main one goes to the trash folder (it is brought back from the journal while it is
     kept there). The main one is not: another is made the main one first, or the track is deleted."""
@@ -231,7 +233,7 @@ async def trash_file(track_id: int, file_id: int, user: User = Depends(current_u
 
 
 @router.post("/api/library/tracks/{track_id}/files/restore/{event_id}", response_model=TrackFilesOut)
-async def restore_file(track_id: int, event_id: int, user: User = Depends(current_user),
+async def restore_file(track_id: int, event_id: int, user: User = Depends(require_perm("manage_files")),
                        s: AsyncSession = Depends(get_session, scope="function")):
     """A file of the track that went to the trash folder comes back as its main file."""
 

@@ -8,7 +8,7 @@ from tempfile import mkdtemp
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import listen
+from app import listen, quotas
 from app.api.schemas.common import QueuedOut, RemovedOut
 from app.api.schemas.downloads import DownloadGroupIn, DownloadIdsIn, DownloadLinkIn, RetryIn
 from app.auth import current_user
@@ -39,6 +39,7 @@ router = APIRouter(prefix="/api/downloads", tags=["downloads"])
 async def create(body: DownloadIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
     if not (body.items or body.track_refs or body.album_ref or body.artist_ref):
         raise HTTPException(400, "Нечего скачивать")
+    await quotas.check_download_quota(s, user)
     origin = "search" if body.items and all(i.candidate for i in body.items) else "catalog"
     out = await download_requests.create_batch(s, user, body, origin=origin)
     await s.commit()

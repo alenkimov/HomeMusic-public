@@ -42,8 +42,10 @@ from app.api import (
     plays,
     quality,
     releases,
+    reports,
     search,
     smart_shuffle,
+    social,
     stars,
     stats,
     subsonic,
@@ -67,4 +69,5 @@ CORE_ROUTERS: tuple[APIRouter, ...] = (
     stats.router, releases.router, quality.router, discoveries.router, listenbrainz.router, for_you.router,
     subsonic.router, integrations.router, tidy.router, backup.router, outbound.router, version.router, checks.router,
     diag.router, android.router, android.well_known_router, integrations.callback_router, now_playing.router, cast.router,
+    reports.router, social.router,
 )

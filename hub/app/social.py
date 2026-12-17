@@ -1,0 +1,555 @@
+"""Social profiles, online presence, taste compatibility (Euler/Venn), and 2D Community Taste Map."""
+
+from __future__ import annotations
+
+import io
+import math
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from PIL import Image, ImageOps
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.playback_devices import online_user_ids
+from app.models.accounts import User
+from app.models.artists import Artist, TrackArtist
+from app.models.base import utcnow
+from app.models.library import Track
+from app.models.playlists import Playlist, PlaylistItem
+from app.models.plays import PlayEvent
+from app.models.tags import Tag, TrackTag
+
+AVATAR_PX = 256
+BANNER_W = 1280
+BANNER_H = 400
+IMAGE_MAX_BYTES = 10 * 1024 * 1024
+ONLINE_WINDOW_S = 180
+TASTE_CACHE_TTL_S = 120.0
+
+_MONTHS_RU = (
+    "янв", "фев", "мар", "апр", "май", "июн",
+    "июл", "авг", "сен", "окт", "ноя", "дек",
+)
+
+
+def avatar_url(user: User) -> str | None:
+    return f"/api/users/{user.id}/avatar?v={user.avatar_key}" if user.avatar_key else None
+
+
+def banner_url(user: User) -> str | None:
+    return f"/api/users/{user.id}/banner?v={user.banner_key}" if user.banner_key else None
+
+
+def prepare_avatar(data: bytes) -> bytes:
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    im = ImageOps.fit(im, (AVATAR_PX, AVATAR_PX), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=88)
+    return buf.getvalue()
+
+
+def prepare_banner(data: bytes) -> bytes:
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    im = ImageOps.fit(im, (BANNER_W, BANNER_H), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=86)
+    return buf.getvalue()
+
+
+def online_status(
+    target: User,
+    viewer: User,
+    *,
+    active_ids: set[int] | None = None,
+    now: datetime | None = None,
+) -> tuple[bool, datetime | None, str]:
+    """Return `(is_online, visible_last_seen, telegram_style_label)` respecting `target.show_online`."""
+    can_see_exact = target.show_online or target.id == viewer.id or viewer.is_admin
+    if not can_see_exact:
+        return False, None, "был(а) недавно"
+
+    now = now or utcnow()
+    active = active_ids if active_ids is not None else online_user_ids()
+    seen = target.last_seen_at
+    if target.id in active or (seen is not None and (now - seen).total_seconds() <= ONLINE_WINDOW_S):
+        return True, seen or now, "в сети"
+    if seen is None:
+        return False, None, "давно не заходил(а)"
+
+    delta_s = max(0.0, (now - seen).total_seconds())
+    if delta_s < 60:
+        return False, seen, "был(а) только что"
+    if delta_s < 3600:
+        mins = max(1, int(delta_s // 60))
+        return False, seen, f"был(а) {mins} мин назад"
+    if delta_s < 86400:
+        hrs = max(1, int(delta_s // 3600))
+        return False, seen, f"был(а) {hrs} ч назад"
+    if delta_s < 172800:
+        return False, seen, "был(а) вчера"
+    return False, seen, f"был(а) {seen.day} {_MONTHS_RU[seen.month - 1]}"
+
+
+@dataclass
+class UserTaste:
+    user_id: int
+    track_weights: dict[int, float] = field(default_factory=dict)
+    liked_tracks: set[int] = field(default_factory=set)
+    artist_weights: dict[int, float] = field(default_factory=dict)
+    vibe_weights: dict[str, float] = field(default_factory=dict)
+    genre_weights: dict[str, float] = field(default_factory=dict)
+    plays_count: int = 0
+    listened_ms: int = 0
+
+
+@dataclass
+class TasteSnapshot:
+    loaded_at: float
+    users: dict[int, UserTaste]
+    artist_names: dict[int, str]
+    track_primary_artist: dict[int, int]
+
+
+_taste_cache: TasteSnapshot | None = None
+
+
+def invalidate_taste_cache() -> None:
+    global _taste_cache
+    _taste_cache = None
+
+
+async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
+    """Batch-load lightweight taste vectors for all users in 4 fast SQL queries (cached 2 min)."""
+    global _taste_cache
+    now_mono = time.monotonic()
+    if _taste_cache is not None and (now_mono - _taste_cache.loaded_at) < TASTE_CACHE_TTL_S:
+        return _taste_cache
+
+    tastes: dict[int, UserTaste] = {}
+
+    def get_u(uid: int) -> UserTaste:
+        u = tastes.get(uid)
+        if u is None:
+            u = UserTaste(user_id=uid)
+            tastes[uid] = u
+        return u
+
+    all_track_ids: set[int] = set()
+
+    # 1. Liked tracks per user
+    liked_rows = (await s.execute(
+        select(Playlist.user_id, PlaylistItem.track_id)
+        .join(PlaylistItem, PlaylistItem.playlist_id == Playlist.id)
+        .where(Playlist.kind == "liked")
+    )).all()
+    for uid, tid in liked_rows:
+        u = get_u(uid)
+        u.liked_tracks.add(tid)
+        u.track_weights[tid] = u.track_weights.get(tid, 0.0) + 2.0
+        all_track_ids.add(tid)
+
+    # 2. Heard plays in the last 365 days
+    since = utcnow() - timedelta(days=365)
+    play_rows = (await s.execute(
+        select(
+            PlayEvent.user_id,
+            PlayEvent.track_id,
+            func.count(PlayEvent.id),
+            func.coalesce(func.sum(PlayEvent.listened_ms), 0),
+        )
+        .where(
+            PlayEvent.track_id.is_not(None),
+            PlayEvent.ts >= since,
+            or_(PlayEvent.kind == "finish", PlayEvent.listened_ms >= 30_000),
+        )
+        .group_by(PlayEvent.user_id, PlayEvent.track_id)
+    )).all()
+    for uid, tid, cnt, ms in play_rows:
+        if tid is None:
+            continue
+        u = get_u(uid)
+        u.plays_count += int(cnt or 0)
+        u.listened_ms += int(ms or 0)
+        u.track_weights[tid] = u.track_weights.get(tid, 0.0) + min(5.0, 0.5 * int(cnt or 0))
+        all_track_ids.add(tid)
+
+    artist_names: dict[int, str] = {}
+    track_artists: dict[int, list[int]] = defaultdict(list)
+    track_primary_artist: dict[int, int] = {}
+    track_vibes: dict[int, list[tuple[str, str]]] = defaultdict(list)  # tid -> [(group, name)]
+
+    if all_track_ids:
+        tids_list = list(all_track_ids)
+        chunk = 4000
+        for i in range(0, len(tids_list), chunk):
+            part = tids_list[i:i + chunk]
+            ta_rows = (await s.execute(
+                select(TrackArtist.track_id, Artist.id, Artist.name, TrackArtist.position)
+                .join(Artist, Artist.id == TrackArtist.artist_id)
+                .where(TrackArtist.track_id.in_(part), Artist.merged_into_id.is_(None))
+                .order_by(TrackArtist.track_id, TrackArtist.position)
+            )).all()
+            for tid, aid, aname, _pos in ta_rows:
+                artist_names[aid] = aname
+                track_artists[tid].append(aid)
+                track_primary_artist.setdefault(tid, aid)
+
+            tt_rows = (await s.execute(
+                select(TrackTag.track_id, Tag.group, Tag.name)
+                .join(Tag, Tag.id == TrackTag.tag_id)
+                .where(TrackTag.track_id.in_(part), Tag.group.in_(("genre", "mood", "context")))
+            )).all()
+            for tid, grp, tname in tt_rows:
+                track_vibes[tid].append((grp, tname))
+
+            # Fallback genre from Track.genre if no TrackTag genres exist
+            tr_genres = (await s.execute(
+                select(Track.id, Track.genre)
+                .where(Track.id.in_(part), Track.genre.is_not(None))
+            )).all()
+            for tid, g in tr_genres:
+                if g and not any(grp == "genre" for grp, _ in track_vibes.get(tid, ())):
+                    clean_g = g.strip()
+                    if clean_g:
+                        track_vibes[tid].append(("genre", clean_g))
+
+    for u in tastes.values():
+        for tid, w in u.track_weights.items():
+            aids = track_artists.get(tid)
+            if aids:
+                share = w / math.sqrt(len(aids))
+                for aid in aids:
+                    u.artist_weights[aid] = u.artist_weights.get(aid, 0.0) + share
+            for grp, tname in track_vibes.get(tid, ()):
+                vkey = f"{grp}:{tname.casefold()}"
+                u.vibe_weights[vkey] = u.vibe_weights.get(vkey, 0.0) + w
+                if grp == "genre":
+                    u.genre_weights[tname] = u.genre_weights.get(tname, 0.0) + w
+
+    snap = TasteSnapshot(
+        loaded_at=now_mono,
+        users=tastes,
+        artist_names=artist_names,
+        track_primary_artist=track_primary_artist,
+    )
+    _taste_cache = snap
+    return snap
+
+
+def cosine_sparse(a: dict, b: dict) -> float:
+    if not a or not b:
+        return 0.0
+    if len(a) > len(b):
+        a, b = b, a
+    dot = 0.0
+    for k, va in a.items():
+        vb = b.get(k)
+        if vb:
+            dot += va * vb
+    if dot <= 0.0:
+        return 0.0
+    na = math.sqrt(sum(v * v for v in a.values()))
+    nb = math.sqrt(sum(v * v for v in b.values()))
+    if na <= 0.0 or nb <= 0.0:
+        return 0.0
+    return min(1.0, max(0.0, dot / (na * nb)))
+
+
+def raw_similarity(a: UserTaste | None, b: UserTaste | None) -> tuple[float | None, float, float, float]:
+    """Return `(combined_raw_0_1, artist_sim, vibe_sim, track_sim)` or `(None, 0, 0, 0)` if insufficient data."""
+    if a is None or b is None or len(a.track_weights) < 3 or len(b.track_weights) < 3:
+        return None, 0.0, 0.0, 0.0
+    a_sim = cosine_sparse(a.artist_weights, b.artist_weights)
+    v_sim = cosine_sparse(a.vibe_weights, b.vibe_weights)
+    t_sim = cosine_sparse(a.track_weights, b.track_weights)
+    if a.vibe_weights and b.vibe_weights:
+        raw = 0.45 * a_sim + 0.30 * v_sim + 0.25 * t_sim
+    else:
+        raw = 0.65 * a_sim + 0.35 * t_sim
+    return min(1.0, max(0.0, raw)), a_sim, v_sim, t_sim
+
+
+def score_pct_from_raw(raw: float | None) -> int | None:
+    if raw is None:
+        return None
+    if raw >= 0.995:
+        return 100
+    if raw <= 0.001:
+        return 0
+    return min(99, max(1, round(100.0 * (raw ** 0.72))))
+
+
+def verdict_for(pct: int | None) -> str:
+    if pct is None:
+        return "Мало данных"
+    if pct >= 80:
+        return "Идеальное совпадение"
+    if pct >= 60:
+        return "На одной волне"
+    if pct >= 35:
+        return "Есть общие вайбы"
+    return "Разные миры"
+
+
+@dataclass
+class CompatibilityResult:
+    score_pct: int | None
+    verdict: str
+    artist_pct: int
+    vibe_pct: int
+    track_pct: int
+    shared_artist_ids: list[int]
+    shared_track_ids: list[int]
+    discover_track_ids: list[int]
+    my_tracks_count: int
+    their_tracks_count: int
+    shared_tracks_count: int
+
+
+def compute_compatibility(
+    me: UserTaste | None,
+    other: UserTaste | None,
+    track_primary_artist: dict[int, int],
+) -> CompatibilityResult:
+    raw, a_sim, v_sim, t_sim = raw_similarity(me, other)
+    pct = score_pct_from_raw(raw)
+    if me is None or other is None:
+        return CompatibilityResult(
+            score_pct=None,
+            verdict=verdict_for(None),
+            artist_pct=0,
+            vibe_pct=0,
+            track_pct=0,
+            shared_artist_ids=[],
+            shared_track_ids=[],
+            discover_track_ids=[],
+            my_tracks_count=len(me.track_weights) if me else 0,
+            their_tracks_count=len(other.track_weights) if other else 0,
+            shared_tracks_count=0,
+        )
+
+    shared_artists = [
+        (aid, math.sqrt(me.artist_weights[aid] * other.artist_weights[aid]))
+        for aid in me.artist_weights.keys() & other.artist_weights.keys()
+    ]
+    shared_artists.sort(key=lambda x: (-x[1], x[0]))
+
+    shared_tracks_all = [
+        (tid, math.sqrt(me.track_weights[tid] * other.track_weights[tid]))
+        for tid in me.track_weights.keys() & other.track_weights.keys()
+    ]
+    shared_tracks_all.sort(key=lambda x: (-x[1], x[0]))
+
+    # Recommendations from `other` that `me` hasn't heard/liked yet (max 2 per artist)
+    unheard = [
+        (tid, w + (1.5 if tid in other.liked_tracks else 0.0))
+        for tid, w in other.track_weights.items()
+        if tid not in me.track_weights
+    ]
+    unheard.sort(key=lambda x: (-x[1], x[0]))
+    discover: list[int] = []
+    per_artist: dict[int, int] = {}
+    for tid, _score in unheard:
+        aid = track_primary_artist.get(tid)
+        if aid is not None:
+            if per_artist.get(aid, 0) >= 2:
+                continue
+            per_artist[aid] = per_artist.get(aid, 0) + 1
+        discover.append(tid)
+        if len(discover) >= 10:
+            break
+
+    return CompatibilityResult(
+        score_pct=pct,
+        verdict=verdict_for(pct),
+        artist_pct=round(a_sim * 100),
+        vibe_pct=round(v_sim * 100),
+        track_pct=round(t_sim * 100),
+        shared_artist_ids=[aid for aid, _ in shared_artists[:10]],
+        shared_track_ids=[tid for tid, _ in shared_tracks_all[:8]],
+        discover_track_ids=discover,
+        my_tracks_count=len(me.track_weights),
+        their_tracks_count=len(other.track_weights),
+        shared_tracks_count=len(shared_tracks_all),
+    )
+
+
+def _jacobi_eigen_top2(mat: list[list[float]]) -> list[tuple[float, list[float]]]:
+    """Deterministic Jacobi symmetric eigensolver returning top 2 `(eigenvalue, eigenvector)` pairs."""
+    n = len(mat)
+    a = [row[:] for row in mat]
+    v = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
+    max_sweeps = min(40, max(12, n * 3))
+    for _ in range(max_sweeps):
+        max_val = 0.0
+        p, q = 0, 1
+        for i in range(n):
+            for j in range(i + 1, n):
+                val = abs(a[i][j])
+                if val > max_val:
+                    max_val = val
+                    p, q = i, j
+        if max_val < 1e-9:
+            break
+        app, aqq, apq = a[p][p], a[q][q], a[p][q]
+        tau = (aqq - app) / (2.0 * apq)
+        t = (1.0 if tau >= 0 else -1.0) / (abs(tau) + math.sqrt(1.0 + tau * tau))
+        c = 1.0 / math.sqrt(1.0 + t * t)
+        s = t * c
+        a[p][p] = app - t * apq
+        a[q][q] = aqq + t * apq
+        a[p][q] = a[q][p] = 0.0
+        for r in range(n):
+            if r != p and r != q:
+                arp, arq = a[r][p], a[r][q]
+                a[r][p] = a[p][r] = c * arp - s * arq
+                a[r][q] = a[q][r] = s * arp + c * arq
+        for r in range(n):
+            vrp, vrq = v[r][p], v[r][q]
+            v[r][p] = c * vrp - s * vrq
+            v[r][q] = s * vrp + c * vrq
+
+    pairs = [(a[i][i], [v[r][i] for r in range(n)]) for i in range(n)]
+    pairs.sort(key=lambda item: -item[0])
+    # Fix sign deterministically so layout doesn't flip between refreshes
+    out: list[tuple[float, list[float]]] = []
+    for eig, vec in pairs[:2]:
+        for x in vec:
+            if abs(x) > 1e-6:
+                if x < 0:
+                    vec = [-u for u in vec]
+                break
+        out.append((eig, vec))
+    return out
+
+
+def mds_2d(sim_matrix: list[list[float]]) -> list[tuple[float, float]]:
+    """Project an N×N similarity matrix into deterministic 2D coordinates in `[-0.75, 0.75]^2`."""
+    n = len(sim_matrix)
+    if n == 0:
+        return []
+    if n == 1:
+        return [(0.0, 0.0)]
+    if n == 2:
+        dist = max(0.22, min(0.72, 0.72 * (1.0 - sim_matrix[0][1])))
+        return [(-dist / 2.0, 0.0), (dist / 2.0, 0.0)]
+
+    # D^2_ij = 2 * (1 - S_ij)
+    d2 = [[0.0 if i == j else max(0.0, 2.0 * (1.0 - sim_matrix[i][j])) for j in range(n)] for i in range(n)]
+    row_mean = [sum(row) / n for row in d2]
+    total_mean = sum(row_mean) / n
+    b = [
+        [-0.5 * (d2[i][j] - row_mean[i] - row_mean[j] + total_mean) for j in range(n)]
+        for i in range(n)
+    ]
+
+    top2 = _jacobi_eigen_top2(b)
+    l0 = max(top2[0][0], 0.0)
+    l1 = max(top2[1][0], 0.0) if len(top2) > 1 else 0.0
+    v0 = top2[0][1]
+    v1 = top2[1][1] if len(top2) > 1 else [0.0] * n
+
+    pts: list[list[float]] = []
+    for i in range(n):
+        x = v0[i] * math.sqrt(l0)
+        y = v1[i] * math.sqrt(l1)
+        pts.append([x, y])
+
+    # Normalize into [-0.70, 0.70]
+    max_r = max((math.hypot(x, y) for x, y in pts), default=0.0)
+    if max_r > 1e-6:
+        scale = 0.70 / max_r
+        for p in pts:
+            p[0] *= scale
+            p[1] *= scale
+    else:
+        for i, p in enumerate(pts):
+            ang = 2.0 * math.pi * i / n
+            p[0] = 0.45 * math.cos(ang)
+            p[1] = 0.45 * math.sin(ang)
+
+    # Gentle deterministic anti-overlap repulsion so avatars never stack on top of each other
+    min_dist = 0.17
+    for _ in range(18):
+        moved = False
+        for i in range(n):
+            for j in range(i + 1, n):
+                dx = pts[j][0] - pts[i][0]
+                dy = pts[j][1] - pts[i][1]
+                d = math.hypot(dx, dy)
+                if d < min_dist:
+                    if d < 1e-6:
+                        ang = (i * 2.39996 + j * 1.1) % (2.0 * math.pi)
+                        dx, dy, d = math.cos(ang), math.sin(ang), 1.0
+                    push = (min_dist - d) * 0.52
+                    ux, uy = dx / d, dy / d
+                    pts[i][0] -= ux * push
+                    pts[i][1] -= uy * push
+                    pts[j][0] += ux * push
+                    pts[j][1] += uy * push
+                    moved = True
+        if not moved:
+            break
+
+    # Clamp smoothly inside radius 0.76
+    max_r = max((math.hypot(x, y) for x, y in pts), default=0.0)
+    if max_r > 0.76:
+        s_cl = 0.76 / max_r
+        for p in pts:
+            p[0] *= s_cl
+            p[1] *= s_cl
+
+    return [(round(p[0], 4), round(p[1], 4)) for p in pts]
+
+
+def genre_anchors_for_map(
+    coords: dict[int, tuple[float, float]],
+    tastes: dict[int, UserTaste],
+    *,
+    limit: int = 8,
+) -> list[tuple[str, float, float]]:
+    """Place top community genre labels around the perimeter circle at the weighted mean angle of their listeners."""
+    genre_totals: dict[str, float] = defaultdict(float)
+    genre_vec: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
+
+    for uid, (x, y) in coords.items():
+        u = tastes.get(uid)
+        if not u or not u.genre_weights:
+            continue
+        r = math.hypot(x, y)
+        ux, uy = (x / r, y / r) if r > 1e-4 else (1.0, 0.0)
+        total_g = sum(u.genre_weights.values()) or 1.0
+        for gname, w in u.genre_weights.items():
+            share = w / total_g
+            genre_totals[gname] += share
+            genre_vec[gname][0] += ux * share
+            genre_vec[gname][1] += uy * share
+
+    top_genres = sorted(genre_totals.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
+    placed: list[tuple[str, float]] = []
+    for gname, _tot in top_genres:
+        vx, vy = genre_vec[gname]
+        ang = math.atan2(vy, vx) if math.hypot(vx, vy) > 1e-5 else 0.0
+        placed.append((gname, ang))
+
+    # Spread angles slightly so labels don't collide around the circle
+    placed.sort(key=lambda item: item[1])
+    if len(placed) >= 2:
+        min_gap = (2.0 * math.pi) / max(len(placed) + 2, 8)
+        angles = [a for _, a in placed]
+        for _ in range(8):
+            for i in range(len(angles)):
+                nxt = (i + 1) % len(angles)
+                diff = angles[nxt] - angles[i]
+                if nxt == 0:
+                    diff += 2.0 * math.pi
+                if diff < min_gap:
+                    shift = (min_gap - diff) * 0.5
+                    angles[i] -= shift
+                    angles[nxt] += shift
+        placed = [(placed[i][0], angles[i]) for i in range(len(placed))]
+
+    return [(name, round(0.92 * math.cos(ang), 4), round(0.92 * math.sin(ang), 4)) for name, ang in placed]

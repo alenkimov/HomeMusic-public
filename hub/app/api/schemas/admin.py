@@ -7,7 +7,40 @@ from typing import Literal
 
 from pydantic import Field
 
+from app.models.accounts import UserRole
 from app.schema import Schema
+
+
+class PermSpecOut(Schema):
+    key: str
+    title: str
+    description: str
+    default_for_moderator: bool
+
+
+class QuotaOverridesIn(Schema):
+    quota_tracks: int | None = Field(None, ge=0, le=500_000)
+    quota_download_gb: float | None = Field(None, ge=0, le=5000)
+    quota_upload_gb: float | None = Field(None, ge=0, le=1000)
+    quota_upload_files: int | None = Field(None, ge=0, le=100_000)
+
+
+class QuotaSummaryOut(Schema):
+    tracks_used: int = 0
+    tracks_limit: int = 0
+    download_gb_used: float = 0
+    download_gb_limit: float = 0
+    upload_gb_used: float = 0
+    upload_gb_limit: float = 0
+    upload_files_used: int = 0
+    upload_files_limit: int = 0
+    overrides: QuotaOverridesIn = QuotaOverridesIn()
+
+
+class UserAccessIn(Schema):
+    role: UserRole
+    permissions: list[str] | None = None
+    quotas: QuotaOverridesIn | None = None
 
 
 class InviteIn(Schema):
@@ -33,6 +66,9 @@ class AdminUserOut(Schema):
     username: str
     name: str = ""
     is_admin: bool = False
+    role: UserRole = "user"
+    permissions: list[str] = []
+    avatar_url: str | None = None
     in_hub: bool = True
     created_at: datetime | None = None
     last_seen_at: datetime | None = None  # last request to the Hub
@@ -86,3 +122,5 @@ class AdminUserDetailOut(AdminUserOut):
     ai_months: list[AiMonthOut] = []
     ai_recent: list[AiUsageOut] = []
     recent_downloads: list[AdminDownloadOut] = []
+    quotas: QuotaSummaryOut | None = None
+    available_permissions: list[PermSpecOut] = []

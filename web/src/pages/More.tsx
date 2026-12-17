@@ -4,6 +4,8 @@ import { NowPlayingCard } from '../components/NowPlayingCard';
 import { openTelegramSetup } from '../lib/telegram';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useSession } from '../lib/session';
+import { effectiveRole, hasAnyPerm, hasPerm, isStaff, ROLE_FULL_LABELS } from '../lib/permissions';
+import { imageUrl } from '../lib/img';
 import { api } from '../api/client';
 import { useDislikes } from '../lib/dislikes';
 import { tracksWord } from '../lib/format';
@@ -54,10 +56,16 @@ export function MorePage() {
   const overview = !adminOpen && !settings && !importing;
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
   const downloads = useActiveDownloads();
+  const canQuality = hasPerm(me, 'manage_files');
+  const canTidy = hasPerm(me, 'manage_tidy');
+  const canFiles = hasAnyPerm(me, 'manage_files', 'delete_files');
+  const canInvite = hasPerm(me, 'invite_users');
+  const staff = isStaff(me);
+  const roleLabel = ROLE_FULL_LABELS[effectiveRole(me)];
   // what stands now behind the lines: asked once the menu opens, kept between visits — a line waits for none of it
-  const quality = useHubQuery({ queryKey: qk.system.quality(), queryFn: (s) => api.quality(s), enabled: overview, keep: 'menu:quality' });
+  const quality = useHubQuery({ queryKey: qk.system.quality(), queryFn: (s) => api.quality(s), enabled: overview && canQuality, keep: 'menu:quality' });
   // what «Наведение порядка» found and waits for an answer: a count draws the eye to it
-  const tidy = useHubQuery({ queryKey: qk.tidy.overview(), queryFn: (s) => api.tidy(s), enabled: overview, keep: 'menu:tidy' });
+  const tidy = useHubQuery({ queryKey: qk.tidy.overview(), queryFn: (s) => api.tidy(s), enabled: overview && canTidy, keep: 'menu:tidy' });
   const tidyWaiting = tidy.data?.total ?? 0;
   // the backups, for an admin: a red word when they are not going off the server
   const version = useVersion(); // the number at the bottom, and a dot while a release is not opened yet
@@ -299,18 +307,35 @@ export function MorePage() {
       <div className="grid items-start gap-(--section-gap) @[46rem]:grid-cols-2 @[46rem]:gap-x-10">
         <div className="min-w-0 space-y-5">
           <Group>
-            <li className="flex min-h-[4.25rem] items-center gap-3.5 pl-3.5 pr-2">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent/15 text-lg font-bold uppercase text-accent">{me.username.slice(0, 1)}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-semibold">{me.username}</span>
-                <span className="block truncate text-[13px] text-muted">{[me.is_admin ? 'Администратор' : 'Пользователь', me.email].filter(Boolean).join(' · ')}</span>
-              </span>
+            <li className="flex min-h-[4.25rem] items-center gap-2 rounded-xl pr-2 transition-colors hover:bg-fg/[0.05]">
+              <Link to="/user/me" className="flex min-w-0 flex-1 items-center gap-3.5 py-2 pl-3.5">
+                {me.avatar_url ? (
+                  <img src={imageUrl(me.avatar_url)} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
+                ) : (
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent/15 text-lg font-bold uppercase text-accent">
+                    {me.username.slice(0, 1)}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate font-semibold">{me.username}</span>
+                    {effectiveRole(me) !== 'user' && (
+                      <Badge solid={me.is_admin} tone="accent">{effectiveRole(me) === 'admin' ? 'Админ' : 'Модер'}</Badge>
+                    )}
+                  </span>
+                  <span className="block truncate text-[13px] text-muted">
+                    {[roleLabel, me.email].filter(Boolean).join(' · ')} · профиль
+                  </span>
+                </span>
+              </Link>
               <IconButton icon="logout" size={20} label="Выйти из аккаунта" onClick={doLogout} className="text-muted hover:text-danger" />
             </li>
           </Group>
           <Group title="Моя музыка">
             <Item icon="chart" to="/stats" title="Статистика" />
             <Item icon="history" to="/history" title="История" />
+            <Item icon="download" to="/downloads" title="Загрузки" value={downloads > 0 ? `качается ${downloads > 99 ? '99+' : downloads}` : undefined} badge={review ? (review > 999 ? '999+' : String(review)) : undefined} badgeTone="warn" />
+            <Item icon="upload" to="/upload" title="Загрузить файлы" />
             <Item icon="user" to="/taste" title="Мои исполнители" />
             {me.artist_map && <Item icon="wave" to="/map" title="Карта похожих" />}
             <Item icon="download" to="/offline" title="Офлайн" value={kept ? tracksWord(kept) : undefined} />
@@ -318,14 +343,23 @@ export function MorePage() {
           </Group>
         </div>
         <div className="min-w-0 space-y-5">
-          <Group title="Вся библиотека">
+          <Group title="Сообщество">
+            <Item icon="user" to="/users" title="Люди" />
+            <Item icon="nodes" to="/community/map" title="Карта вкусов" />
+          </Group>
+          <Group title="Каталог библиотеки">
             <Item icon="disc" to="/lib/albums" title="Все альбомы" />
             <Item icon="user" to="/artists" title="Все исполнители" />
-            <Item icon="folder" to="/files" title="Все файлы" />
-            <Item icon="download" to="/downloads" title="Загрузки" value={downloads > 0 ? `качается ${downloads > 99 ? '99+' : downloads}` : undefined} badge={review ? (review > 999 ? '999+' : String(review)) : undefined} badgeTone="warn" />
-            <Item icon="sparkle" to="/tidy" title="Наведение порядка" badge={tidyWaiting ? (tidyWaiting > 99 ? '99+' : String(tidyWaiting)) : undefined} />
-            <Item icon="sliders" to="/quality" title="Качество звука" value={waiting ? `ждут решения: ${waiting}` : weak ? `слабых: ${weak}` : undefined} />
+            {!canFiles && <Item icon="folder" to="/files" title="Мои файлы" />}
           </Group>
+          {staff && (
+            <Group title="Модерация">
+              {canTidy && <Item icon="sparkle" to="/tidy" title="Наведение порядка и жалобы" badge={tidyWaiting ? (tidyWaiting > 99 ? '99+' : String(tidyWaiting)) : undefined} />}
+              {canQuality && <Item icon="sliders" to="/quality" title="Качество звука" value={waiting ? `ждут решения: ${waiting}` : weak ? `слабых: ${weak}` : undefined} />}
+              {canFiles && <Item icon="folder" to="/files" title="Все файлы и корзина" />}
+              {canInvite && !me.is_admin && <Item icon="link" to="/admin" title="Приглашения" />}
+            </Group>
+          )}
           <Group title="Управление">
             <Item icon="sliders" to="/more?section=settings" title="Настройки" value={androidHasUpdate ? 'Есть обновление' : undefined} />
             <Item icon="transfer" to="/more?section=import" title="Перенести музыку" />

@@ -26,7 +26,7 @@ from app.api.schemas.library import (
     ArtistShownOut,
     LibAlbumOut,
 )
-from app.auth import current_user
+from app.auth import current_user, require_perm
 from app.catalog import registry
 from app.catalog.models import CatalogAlbum
 from app.catalog.release_editions import editable_release, release_spec
@@ -114,7 +114,7 @@ class SplitIn(Schema):
 
 
 @router.post("/api/library/albums/split/dismiss")
-async def dismiss_split(body: SplitIn, user: User = Depends(current_user),
+async def dismiss_split(body: SplitIn, user: User = Depends(require_perm("edit_metadata")),
                         s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """«Это разные альбомы»: this group is not offered for joining again (until it gains or loses an album)."""
     for album_id in body.album_ids:
@@ -125,7 +125,7 @@ async def dismiss_split(body: SplitIn, user: User = Depends(current_user),
 
 
 @router.post("/api/library/albums/split/restore")
-async def restore_split(body: SplitIn, user: User = Depends(current_user),
+async def restore_split(body: SplitIn, user: User = Depends(require_perm("edit_metadata")),
                         s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     """The group called separate releases is offered for joining again."""
     for album_id in body.album_ids:
@@ -136,7 +136,7 @@ async def restore_split(body: SplitIn, user: User = Depends(current_user),
 
 
 @router.post("/api/library/albums", response_model=LibAlbumOut)
-async def create_album(body: AlbumCreateIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def create_album(body: AlbumCreateIn, user: User = Depends(require_perm("edit_metadata")), s: AsyncSession = Depends(get_session, scope="function")):
     a = Album(uid=str(uuid.uuid4()), title=body.title.strip(), album_artist=body.album_artist.strip(), year=body.year,
               genre=body.genre, release_type=body.release_type, created_by=user.id)
     s.add(a)
@@ -150,7 +150,7 @@ async def get_album(album_id: int, user: User = Depends(current_user), s: AsyncS
 
 
 @router.patch("/api/library/albums/{album_id}", response_model=LibAlbumOut)
-async def patch_album(album_id: int, body: AlbumPatchIn, user: User = Depends(current_user),
+async def patch_album(album_id: int, body: AlbumPatchIn, user: User = Depends(require_perm("edit_metadata")),
                       s: AsyncSession = Depends(get_session, scope="function")):
     a = await _album(s, album_id)
     await edits.update_album(s, user, a, **body.model_dump(exclude_unset=True))
@@ -233,7 +233,7 @@ async def get_album_edit(album_id: int | None = None, ref: str | None = None, us
 
 @router.patch("/api/library/album-edit", response_model=AlbumEditOut)
 async def rename_album(body: AlbumRenameIn, album_id: int | None = None, ref: str | None = None,
-                       user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+                       user: User = Depends(require_perm("edit_metadata")), s: AsyncSession = Depends(get_session, scope="function")):
     local, release = await _album_edit_target(s, album_id, ref)
     if await _of_catalog(s, local, release):
         # a catalog's release: its artist is the catalog's, and its name one of those it is known by
@@ -253,7 +253,7 @@ async def rename_album(body: AlbumRenameIn, album_id: int | None = None, ref: st
 
 @router.post("/api/library/album-edit/names", response_model=AlbumEditOut)
 async def add_album_name(body: AlternateNameIn, album_id: int | None = None, ref: str | None = None,
-                         user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+                         user: User = Depends(require_perm("edit_metadata")), s: AsyncSession = Depends(get_session, scope="function")):
     local, release = await _album_edit_target(s, album_id, ref)
     local = await _ensure_album_edit(s, user, local, release)
     await _keep_catalog_album_names(s, local, release)
@@ -263,7 +263,7 @@ async def add_album_name(body: AlternateNameIn, album_id: int | None = None, ref
 
 @router.patch("/api/library/album-edit/names/{name_id}", response_model=AlbumEditOut)
 async def edit_album_name(name_id: int, body: AlbumNameIn, album_id: int | None = None, ref: str | None = None,
-                          user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+                          user: User = Depends(require_perm("edit_metadata")), s: AsyncSession = Depends(get_session, scope="function")):
     """Put one of the names of an album of one's own right (the catalog's names of a catalog's release stay theirs)."""
     local, release = await _album_edit_target(s, album_id, ref)
     if local is None or await _of_catalog(s, local, release):
@@ -306,7 +306,7 @@ async def album_artists(album_id: int, user: User = Depends(current_user),
 
 
 @router.put("/api/library/albums/{album_id}/artists", response_model=AlbumArtistsOut)
-async def set_album_artists(album_id: int, body: AlbumArtistsIn, user: User = Depends(current_user),
+async def set_album_artists(album_id: int, body: AlbumArtistsIn, user: User = Depends(require_perm("edit_metadata")),
                             s: AsyncSession = Depends(get_session, scope="function")):
     a = await _own_album(s, user, album_id)
     try:
@@ -320,7 +320,7 @@ async def set_album_artists(album_id: int, body: AlbumArtistsIn, user: User = De
 
 @router.delete("/api/library/album-edit/names/{name_id}", response_model=AlbumEditOut)
 async def drop_album_name(name_id: int, album_id: int | None = None, ref: str | None = None,
-                          user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+                          user: User = Depends(require_perm("edit_metadata")), s: AsyncSession = Depends(get_session, scope="function")):
     local, release = await _album_edit_target(s, album_id, ref)
     if local is None:
         raise HTTPException(404, "Название не найдено")
@@ -342,7 +342,7 @@ async def _cover_bytes(s: AsyncSession, a: Album | None) -> bytes | None:
 
 
 @router.post("/api/library/albums/merge", response_model=LibAlbumOut)
-async def merge(body: AlbumMergeIn, user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
+async def merge(body: AlbumMergeIn, user: User = Depends(require_perm("edit_metadata")), s: AsyncSession = Depends(get_session, scope="function")):
     target = await access.need_own_album(s, user, body.target_id)
     for source_id in body.source_ids:
         await access.need_own_album(s, user, source_id)

@@ -17,14 +17,15 @@ import { AlbumMergeSection } from './AlbumMerge';
 import { AudioIntelPanel } from '../components/AudioIntelPanel';
 import { AlbumEvidencePanel, WaitingForEvidence } from './TidyEvidence';
 import { CardsFailed, ProposalCard, useTrackCards } from './TidyProposalCard';
+import { TidyReportsTab, TidyUploadsTab } from './TidyReports';
 
 const TABS: TidyTab[] = ['artists', 'albums', 'tracks', 'lyrics'];
 /** the tabs of before, in links kept somewhere: what each is about now */
 const WAS: Record<string, TidyTab> = { names: 'tracks', twins: 'artists', versions: 'tracks', imports: 'tracks' };
-const tabOf = (x: string | null): TidyTab | null =>
-  x && (TABS as string[]).includes(x) ? x as TidyTab : x && WAS[x] ? WAS[x] : null;
+const tabOf = (x: string | null): Tab | null =>
+  x === 'reports' || x === 'uploads' ? x : x && (TABS as string[]).includes(x) ? x as TidyTab : x && WAS[x] ? WAS[x] : null;
 /** a tab of the page: what the questions are about, or every question at once */
-type Tab = TidyTab | 'all';
+type Tab = TidyTab | 'all' | 'reports' | 'uploads';
 type View = 'decide' | 'waiting' | 'fixed';
 
 /** What a tab's questions are, in a line under its chips; what a chip's are, when one is picked. */
@@ -137,7 +138,7 @@ export function TidyPage() {
   const tab: Tab = tabOf(asked) ?? 'all';
   const pick = (id: Tab, what: string | null = null) =>
     navigate(`/tidy?tab=${id}${what ? `&fix=${what}` : ''}${focus ? `&p=${focus}` : ''}`, { replace: true });
-  const shownTab = tab === 'all' ? null : o?.sections.find((x) => x.id === tab) ?? null;
+  const shownTab = tab === 'all' || tab === 'reports' || tab === 'uploads' ? null : o?.sections.find((x) => x.id === tab) ?? null;
   const shownFix = shownTab?.fixes.find((f) => f.id === fix) ?? null;
   const [scanning, setScanning] = useState(false);
 
@@ -202,8 +203,12 @@ export function TidyPage() {
               label="О чём вопросы"
               value={tab}
               onChange={(id) => pick(id)}
-              options={[{ value: 'all' as Tab, label: 'Все', count: o.total || null },
-                        ...o.sections.map((x) => ({ value: x.id as Tab, label: x.title, count: x.count || null }))]}
+              options={[
+                { value: 'all' as Tab, label: 'Все', count: o.total || null },
+                ...o.sections.map((x) => ({ value: x.id as Tab, label: x.title, count: x.count || null })),
+                { value: 'reports' as Tab, label: 'Жалобы', count: o.reports_open || null },
+                { value: 'uploads' as Tab, label: 'Загрузки', count: o.uploads_pending || null },
+              ]}
             />
             {shownTab && shownTab.fixes.length > 1 && (
               <div role="group" aria-label="Что сделать" className="mt-2 flex flex-wrap gap-1.5">
@@ -224,16 +229,24 @@ export function TidyPage() {
               Вернуться
             </button>
           )}
-          <Proposals
-              key={`${tab}:${shownFix?.id ?? ''}`}
-              tab={tab === 'all' ? null : tab}
-              fix={shownFix?.id ?? null}
-              sure={shownFix ? shownFix.sure : shownTab?.sure ?? 0}
-              focus={focus}
-              checked={o.checked_at}
-              onChange={() => overview.reload(true)}
-          />
-          {tab === 'albums' && !shownFix && <AlbumMergeSection onChange={() => overview.reload(true)} />}
+          {tab === 'reports' ? (
+            <TidyReportsTab onChange={() => overview.reload(true)} />
+          ) : tab === 'uploads' ? (
+            <TidyUploadsTab onChange={() => overview.reload(true)} />
+          ) : (
+            <>
+              <Proposals
+                  key={`${tab}:${shownFix?.id ?? ''}`}
+                  tab={tab === 'all' ? null : tab}
+                  fix={shownFix?.id ?? null}
+                  sure={shownFix ? shownFix.sure : shownTab?.sure ?? 0}
+                  focus={focus}
+                  checked={o.checked_at}
+                  onChange={() => overview.reload(true)}
+              />
+              {tab === 'albums' && !shownFix && <AlbumMergeSection onChange={() => overview.reload(true)} />}
+            </>
+          )}
           </>}
         </>
       )}

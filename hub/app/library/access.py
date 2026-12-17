@@ -21,23 +21,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.accounts import User
 from app.models.library import Album, Track, TrackFile
 from app.models.playlists import Playlist, PlaylistItem
+from app.permissions import has_any_perm, has_perm
+
+
+def _sees_all_library(user: User) -> bool:
+    return has_any_perm(user, "manage_files", "delete_files", "edit_metadata")
 
 
 def owns_track(user: User, t: Track) -> bool:
-    return user.is_admin or t.created_by == user.id
+    return _sees_all_library(user) or t.created_by == user.id
 
 
 def albums_of(user: User):
     """The albums `user` sees among their files: made by them, or holding a track of theirs (a clause for a select
-    of `Album`; an admin sees all of them)."""
-    if user.is_admin:
+    of `Album`; staff with library perms see all of them)."""
+    if _sees_all_library(user):
         return True
     return or_(Album.created_by == user.id, Album.id.in_(select(Track.album_id).where(Track.created_by == user.id)))
 
 
 def tracks_of(user: User):
     """The tracks `user` sees among their files (a clause for a select of `Track`)."""
-    return True if user.is_admin else Track.created_by == user.id
+    return True if _sees_all_library(user) else Track.created_by == user.id
 
 
 async def _others(s: AsyncSession, user: User, album_id: int) -> int:
@@ -52,12 +57,12 @@ async def _own(s: AsyncSession, user: User, album_id: int) -> int:
 
 
 async def sees_album(s: AsyncSession, user: User, a: Album) -> bool:
-    return user.is_admin or a.created_by == user.id or await _own(s, user, a.id) > 0
+    return _sees_all_library(user) or a.created_by == user.id or await _own(s, user, a.id) > 0
 
 
 async def owns_album(s: AsyncSession, user: User, a: Album) -> bool:
-    """The album itself can be changed by `user`: every track of it is theirs (an empty one: they made it)."""
-    if user.is_admin:
+    """The album itself can be changed by `user`: staff with `edit_metadata`, or every track is theirs."""
+    if has_perm(user, "edit_metadata"):
         return True
     if await _others(s, user, a.id):
         return False
@@ -68,7 +73,7 @@ async def owned_album_ids(s: AsyncSession, user: User, rows: list[Album]) -> set
     """Batch version of `owns_album` for listing albums without N+1 queries."""
     if not rows:
         return set()
-    if user.is_admin:
+    if has_perm(user, "edit_metadata"):
         return {a.id for a in rows}
     ids = [a.id for a in rows]
     has_others = set((await s.scalars(
@@ -113,7 +118,11 @@ async def keeping(s: AsyncSession, user: User, track_id: int) -> tuple[bool, int
     """(may `user` delete the track's file, how many other listeners keep it, `user`'s own playlists it is in)."""
     who = await holders(s, track_id)
     others = len([u for u in who if u != user.id])
-    return user.is_admin or not others, others, who.get(user.id, [])
+    if has_perm(user, "delete_files"):
+        return True, others, who.get(user.id, [])
+    t = await s.get(Track, track_id)
+    own_sandbox = bool(t is not None and t.personal_only and t.created_by == user.id and not others)
+    return own_sandbox, others, who.get(user.id, [])
 
 
 async def need_deletable_track(s: AsyncSession, user: User, track_id: int) -> Track:
@@ -122,6 +131,8 @@ async def need_deletable_track(s: AsyncSession, user: User, track_id: int) -> Tr
         raise HTTPException(404, "Трек не найден")
     may, others, _ = await keeping(s, user, track_id)
     if not may:
+        if not has_perm(user, "delete_files") and not (t.personal_only and t.created_by == user.id):
+            raise HTTPException(403, "Удалять файлы из общей библиотеки могут только администратор и модераторы с правом удаления")
         raise HTTPException(409, f"Трек есть ещё у {others} — удалить файл нельзя: он пропал бы из их плейлистов")
     return t
 

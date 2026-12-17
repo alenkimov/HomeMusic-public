@@ -113,3 +113,26 @@ class TidyAiQueue(Base):
     question_json: Mapped[dict[str, object]] = mapped_column(JSONB)
     meta_json: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+ReportReason = Literal["wrong_audio", "bad_quality", "bad_lyrics", "bad_meta"]
+ReportStatus = Literal["open", "resolved", "dismissed"]
+
+
+class TrackReport(Base):
+    """A listener's report of a broken file, bad lyrics, or wrong metadata, triaged in «Наведение порядка»."""
+
+    __tablename__ = "track_reports"
+    __table_args__ = (
+        Index("ix_track_reports_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_id: Mapped[int] = mapped_column(ForeignKey("tracks.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    reason: Mapped[ReportReason] = mapped_column(String(32))
+    comment: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    status: Mapped[ReportStatus] = mapped_column(String(16), default="open", server_default="open", index=True)
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

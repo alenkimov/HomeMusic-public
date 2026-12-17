@@ -88,6 +88,8 @@ class TidyOverviewOut(Schema):
     done_areas: list[TidyAreaDoneOut]  # of them, by area
     progress: TidyProgressOut | None = None  # while a look-through goes
     reading_texts: int = 0  # texts waiting to be laid against their other sources, in the background
+    reports_open: int = 0  # open listener reports («Жалобы»)
+    uploads_pending: int = 0  # sandboxed personal uploads awaiting review («Загрузки»)
 
 
 class TidyAreaOut(Schema):

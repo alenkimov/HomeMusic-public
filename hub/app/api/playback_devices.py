@@ -120,6 +120,12 @@ def _prune(now: float) -> None:
             del _transfers[key]
 
 
+def online_user_ids() -> set[int]:
+    """Users with an active playback device heartbeat right now."""
+    _prune(monotonic())
+    return {uid for (uid, _dev_id) in _devices}
+
+
 def _notice(user_id: int) -> None:
     bus.publish(user_id, "playback_devices", {})
 

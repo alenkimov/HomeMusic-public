@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -56,6 +57,17 @@ class Playlist(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     # «Любимое»: what it was last made from (`favorites_liked.project_liked`): the same inputs make the same list
     projected_from: Mapped[str | None] = mapped_column(String(64))
+    is_public: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+
+
+class SavedPlaylist(Base):
+    """Another user's public playlist saved/liked into a listener's own library (read-only mirror link)."""
+
+    __tablename__ = "saved_playlists"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    playlist_id: Mapped[int] = mapped_column(ForeignKey("playlists.id", ondelete="CASCADE"), primary_key=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class PlaylistItem(Base):

@@ -118,6 +118,8 @@ async def change_access(connection_id: int, body: IntegrationConnectIn, user: Us
     row = await _editable(s, user, connection_id)
     if row.provider not in integrations.SHAREABLE or row.owner_user_id != user.id:
         raise HTTPException(409, "Доступ к этому подключению изменить нельзя")
+    if body.shared and not user.is_admin:
+        raise HTTPException(403, "Сделать подключение общим для всего сервера может только администратор")
     row.shared = body.shared
     if row.provider == "spotify" and row.shared:
         await isrc_requests.request(s)

@@ -1,6 +1,7 @@
 import { TrackTitle } from '../components/TrackTitle';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSession } from '../lib/session';
+import { hasAnyPerm, hasPerm } from '../lib/permissions';
 import { api } from '../api/client';
 import type { FileRowOut, TrashedOut } from '../api/types';
 import { TrackRow, TrackTableHeader } from '../components/catalog';
@@ -105,10 +106,12 @@ const menuItem = (icon: IconName | null, label: string, run: () => void, on = fa
  * the page opens on it (the «Корзина» of the note that follows a deletion). */
 export function FilesPage({ trash = false }: { trash?: boolean }) {
   const { me } = useSession();
+  const canSeeAll = hasAnyPerm(me, 'manage_files', 'delete_files');
+  const canTrash = hasPerm(me, 'delete_files');
   const desktop = useWideTable();
   const res = useHubQuery({ queryKey: qk.library.files(), queryFn: (s) => api.libFiles(s), keep: 'files' });
   const twice = useHubQuery({ queryKey: qk.library.fileDoubles(), queryFn: (s) => api.fileDoubles(s) });
-  const gone = useHubQuery({ queryKey: qk.library.trash(), queryFn: (s) => api.trash(s) });
+  const gone = useHubQuery({ queryKey: qk.library.trash(), queryFn: (s) => api.trash(s), enabled: canTrash });
   // the banner shows until the first import
   const imports = useHubQuery({ queryKey: qk.imports.list(), queryFn: (s) => api.imports(s) });
   const [sort, setSortState] = useState<Sort>(() => {
@@ -123,7 +126,7 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
     setSortState(v);
     try { localStorage.setItem(SORT_KEY, v); } catch { /* it lasts for this page then */ }
   };
-  const [only, setOnly] = useState<Only>(trash ? 'trash' : 'all');
+  const [only, setOnly] = useState<Only>(trash && canTrash ? 'trash' : 'all');
 
   const later = useCoalesced(() => {
     res.reload(true);
@@ -189,14 +192,14 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
 
   const chips: [Only, string, number | null][] = [
     ['all', 'Все', null],
-    ...(me.is_admin && counts.mine < all.length ? [['mine', 'Добавил я', counts.mine] as [Only, string, number]] : []),
+    ...(canSeeAll && counts.mine < all.length ? [['mine', 'Добавил я', counts.mine] as [Only, string, number]] : []),
     ['loose', 'Не в плейлистах', counts.loose],
     ['noAlbum', 'Без альбома', counts.noAlbum],
     ['low', 'Низкое качество', counts.low],
     ['doubles', 'Дубли', counts.doubles],
   ];
   const offerImport = imports.data?.length === 0 && only === 'all' && !search.found;
-  const title = me.is_admin ? 'Все файлы' : 'Мои файлы';
+  const title = canSeeAll ? 'Все файлы' : 'Мои файлы';
   const filters = (all.length > 0 || deleted.length > 0) && (
     <div className="flex items-center gap-2 pb-2 pl-4 lg:pl-6">
       <div className="min-w-0 flex-1 pr-4">
@@ -206,7 +209,7 @@ export function FilesPage({ trash = false }: { trash?: boolean }) {
           onChange={(id) => setOnly(only === id ? 'all' : id)}
           options={chips.filter(([id, , n]) => id === 'all' || id === only || (n ?? 0) > 0).map(([id, label, n]) => ({ value: id, label, count: n }))}
           after={<>
-        {(deleted.length > 0 || inTrash) && (
+        {canTrash && (deleted.length > 0 || inTrash) && (
           <>
             <span className="mx-1 my-1.5 w-px shrink-0 self-stretch bg-line" aria-hidden="true" />
             <button type="button" aria-pressed={inTrash} onClick={() => setOnly(inTrash ? 'all' : 'trash')} title="Удалённые файлы: 30 дней их можно вернуть" className={cx('flex min-h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm transition', inTrash ? 'bg-danger font-semibold text-white' : 'bg-raised text-fg hover:bg-hover')}>

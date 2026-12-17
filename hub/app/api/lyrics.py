@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit, vocal
 from app.ai import llm
-from app.auth import admin_user, current_user
+from app.auth import admin_user, current_user, require_perm
 from app.config import get_settings
 from app.db import get_session, session_scope
 from app.jobs.queue import notify
@@ -251,7 +251,7 @@ async def probe(track_id: int, source: str, refresh: bool = False, user: User = 
 
 
 @router.post("/choose", response_model=LyricsOut)
-async def choose(body: ChooseIn, user: User = Depends(current_user),
+async def choose(body: ChooseIn, user: User = Depends(require_perm("edit_lyrics")),
                  s: AsyncSession = Depends(get_session, scope="function")):
     if body.source is not None and body.source not in TITLES:
         raise HTTPException(400, "Неизвестный источник")
@@ -267,7 +267,7 @@ async def choose(body: ChooseIn, user: User = Depends(current_user),
 
 
 @router.post("/manual", response_model=LyricsOut)
-async def save_manual(body: ManualLyricsIn, user: User = Depends(current_user),
+async def save_manual(body: ManualLyricsIn, user: User = Depends(require_perm("edit_lyrics")),
                       s: AsyncSession = Depends(get_session, scope="function")):
     """Save user-supplied lyrics (plain text or LRC) and wake background GPU karaoke alignment & translation."""
     track = await _own(s, body.track_id)
@@ -287,7 +287,7 @@ class ResetIn(Schema):
 
 
 @router.post("/reset", response_model=LyricsOut)
-async def reset(body: ResetIn, user: User = Depends(current_user),
+async def reset(body: ResetIn, user: User = Depends(require_perm("edit_lyrics")),
                 s: AsyncSession = Depends(get_session, scope="function")):
     """Forget the choice made by hand («no lyrics for this track», another source's text) and look for the text
     again, as for a new track."""
@@ -299,7 +299,7 @@ async def reset(body: ResetIn, user: User = Depends(current_user),
 
 
 @router.post("/offset", response_model=LyricsOut)
-async def offset(body: OffsetIn, user: User = Depends(current_user),
+async def offset(body: OffsetIn, user: User = Depends(require_perm("edit_lyrics")),
                  s: AsyncSession = Depends(get_session, scope="function")):
     """The text runs early or late against this file: shift it (kept with the text, for everyone)."""
     row = await s.get(Lyrics, body.track_id)
@@ -410,7 +410,7 @@ async def translation(track_id: int, lang: str, skip: str = "", force: bool = Fa
 
 
 @router.post("/translation/redo", response_model=TranslationOut)
-async def retranslate(body: RetranslateIn, user: User = Depends(current_user),
+async def retranslate(body: RetranslateIn, user: User = Depends(require_perm("edit_lyrics")),
                       s: AsyncSession = Depends(get_session, scope="function")):
     """Translate again with the Hub's LLM: the lines corrected by hand stay."""
     if body.provider is not None and body.provider not in translate.PROVIDERS:
@@ -427,7 +427,7 @@ async def retranslate(body: RetranslateIn, user: User = Depends(current_user),
 
 
 @router.put("/translation/line", response_model=TranslationOut)
-async def edit_translation(body: TranslationLineIn, user: User = Depends(current_user),
+async def edit_translation(body: TranslationLineIn, user: User = Depends(require_perm("edit_lyrics")),
                            s: AsyncSession = Depends(get_session, scope="function")):
     """A line of the translation corrected by hand (kept for everyone, and through a new translation)."""
     try:
@@ -581,7 +581,7 @@ async def fuzzy_lyrics_search(q: str, limit: int = 20, user: User = Depends(curr
 
 
 @router.post("/analyze-vocal", response_model=VocalAnalysisOut)
-async def analyze_vocal_now(track_id: int, user: User = Depends(current_user)):
+async def analyze_vocal_now(track_id: int, user: User = Depends(require_perm("edit_lyrics"))):
     """Run GPU vocal analysis (Demucs + Whisper + alignment + audio censor detection) on one track right now."""
     if not embedder.configured():
         raise HTTPException(503, "Аудио-сервис (embedder) не настроен")

@@ -21,7 +21,8 @@ from app.models.base import utcnow
 from app.models.catalog import ArtistCatalogRelease, CatalogRelease, CatalogReleaseRef
 from app.models.library import Track, TrackFile
 from app.models.system import Job
-from app.models.tidy import TidyProposal, TidyRun
+from app.models.tidy import TidyAsked, TidyProposal, TidyRun, TrackReport
+from app.permissions import has_perm
 from app.tidy import (
     ai,
     areas,
@@ -81,14 +82,29 @@ async def overview(s: AsyncSession, user: User) -> TidyOverviewOut:
     spent = await ai.spent(s)
     limit = get_settings().tidy_ai_usd_month
     state = "off" if not ai.available() else "ok" if spent < limit else "limit"
+    reports_open = 0
+    uploads_pending = 0
+    if has_perm(user, "manage_tidy"):
+        reports_open = int((await s.scalar(
+            select(func.count(TrackReport.id)).where(TrackReport.status == "open")
+        )) or 0)
+        reviewed_keys = select(TidyAsked.key).where(TidyAsked.key.like("upload_review:%"))
+        uploads_pending = int((await s.scalar(
+            select(func.count(Track.id)).where(
+                Track.personal_only.is_(True),
+                func.concat("upload_review:", Track.id).not_in(reviewed_keys),
+            )
+        )) or 0)
     return TidyOverviewOut(
         checked_at=datetime.fromisoformat(status["checked_at"]) if status.get("checked_at") else None,
-        running=is_running, can_scan=user.is_admin,
+        running=is_running, can_scan=has_perm(user, "manage_tidy"),
         progress=TidyProgressOut.model_validate({**now, "step_started_at": now.get("step_started_at") or None})
         if now and now.get("step") else None,
         reading_texts=len(await lyric_requests.waiting(s)),
+        reports_open=reports_open,
+        uploads_pending=uploads_pending,
         ai=TidyAiOut(state=state, spent_usd=round(spent, 4), limit_usd=limit),
-        sections=sections, total=sum(x.count for x in sections),
+        sections=sections, total=sum(x.count for x in sections) + reports_open + uploads_pending,
         done_week=sum(x.count for x in done_areas), done_areas=done_areas)
 
 
