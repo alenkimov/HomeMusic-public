@@ -42,7 +42,8 @@ def album_sources(group: list[CatalogAlbum]) -> list[str]:
 
 
 ALBUM_URLS = {"dz": "https://www.deezer.com/album/{}", "ym": "https://music.yandex.ru/album/{}",
-              "sp": "https://open.spotify.com/album/{}", "am": "https://music.apple.com/us/album/{}"}
+              "sp": "https://open.spotify.com/album/{}", "am": "https://music.apple.com/us/album/{}",
+              "mb": "https://musicbrainz.org/release-group/{}"}
 
 
 TWIN_WAIT_S = 4.0  # a release's page does not wait longer for the other catalog
@@ -90,8 +91,6 @@ async def album_links(a: CatalogAlbum, progress: SourceProgress | None = None) -
         asks = {}
         if a.source != "ym" and svc.yandex is not None:
             asks["ym"] = svc.yandex.search(q)
-        if a.source != "dz" and svc.deezer is not None:
-            asks["dz"] = svc.deezer.search(q, kinds=("album",), limit=8)
         if a.source != "sp" and svc.spotify is not None:
             asks["sp"] = svc.spotify.search(q, kinds=("album",), limit=8)
         if a.source != "am" and svc.apple is not None:

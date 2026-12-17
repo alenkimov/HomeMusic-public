@@ -11,9 +11,9 @@ import { Sheet, cx } from './ui';
 const num = (n: number) => n.toLocaleString('ru-RU');
 const NAMES: Record<string, string> = {
   deezer: 'Deezer', yandex: 'Яндекс Музыка', spotify: 'Spotify', applemusic: 'Apple Music',
-  ytm: 'YouTube Music', soundcloud: 'SoundCloud', catalog: 'Каталог',
+  musicbrainz: 'MusicBrainz', ytm: 'YouTube Music', soundcloud: 'SoundCloud', catalog: 'Каталог',
 };
-const SERVICE_ORDER: readonly string[] = ['spotify', 'yandex', 'applemusic', 'deezer'];
+const SERVICE_ORDER: readonly string[] = ['spotify', 'yandex', 'applemusic', 'musicbrainz', 'deezer'];
 
 export function artistServiceRank(service: string): number {
   const index = SERVICE_ORDER.indexOf(service);

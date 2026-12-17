@@ -327,7 +327,7 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
         spotify_next = TRACK_PAGE if spotify and len(spotify.tracks) >= TRACK_PAGE else None
         out = SearchOut(library=library.library, tracks=library.tracks, errors=errors,
                         tracks_next=(deezer_next or spotify_next) if complete else None)
-        catalogs = [found[name] for name in ("spotify", "applemusic", "deezer", "yandex", "hitmoz") if name in found]
+        catalogs = [found[name] for name in ("spotify", "applemusic", "yandex", "musicbrainz", "deezer", "hitmoz") if name in found]
         if catalogs or complete:
             out.artists, out.albums, tracks = await catalog_matches(s, catalogs, user.id, q, complete=complete)
             out.tracks = _with_library(library.tracks, await versions.once(s, tracks))
@@ -354,8 +354,6 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
         return result
 
     calls: dict[str, Callable[[], Awaitable]] = {"library": lambda: _library_results(q, user)}
-    if svc.deezer is not None:
-        calls["deezer"] = deezer_search
     if svc.yandex is not None:
         yandex = svc.yandex
         calls["yandex"] = lambda: yandex.search(q)
@@ -365,6 +363,9 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
     if svc.apple is not None:
         apple = svc.apple
         calls["applemusic"] = lambda: apple.search(q, limit=ROW_LIMIT)
+    # Deezer is demoted from primary catalog search (keeps preview/radio/related, avoids namesake album clutter).
+    if len(calls) == 1 and svc.deezer is not None:
+        calls["deezer"] = deezer_search
     allow_hitmoz = svc.hitmoz_catalog is not None and has_cyrillic(q)
     if allow_hitmoz and "deezer" not in calls:
         calls["hitmoz"] = hitmoz_search
@@ -400,6 +401,22 @@ async def catalog_search(q: str, user: User, s: AsyncSession, emit: EmitProgress
                 out = await snapshot(complete=False)
                 if out.library or out.artists or out.albums or out.tracks or out.playlists:
                     emit("partial", out)
+
+    # MusicBrainz fallback: if streaming catalogs found no albums (e.g. deleted/censored releases), query MB.
+    if svc.musicbrainz is not None:
+        streaming_albums = [a for name in ("spotify", "applemusic", "yandex") if name in found for a in found[name].albums]
+        q_norm = normalize_title(q).text
+        has_strong_album = any(
+            q_norm and (title_sim(q_norm, normalize_title(a.title).text) >= 0.85)
+            for a in streaming_albums
+        )
+        if not streaming_albums or not has_strong_album:
+            if emit:
+                emit("source", {"service": "musicbrainz", "state": "searching"})
+            mb_res = await ask("musicbrainz", lambda: svc.musicbrainz.search(q, kinds=("album", "artist"), limit=ROW_LIMIT))  # type: ignore[union-attr]
+            if isinstance(mb_res, SearchResults):
+                found["musicbrainz"] = mb_res
+
     return await snapshot(complete=True)
 
 

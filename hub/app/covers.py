@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 # not a way out for whatever address a page names
 ALLOWED = ("scdn.co", "spotifycdn.com", "dzcdn.net", "avatars.yandex.net", "avatars.mds.yandex.net",
            "music-avatars.music.yandex.net", "userapi.com", "ytimg.com", "sndcdn.com", "lastfm.freetls.fastly.net",
-           "mzstatic.com")
+           "mzstatic.com", "coverartarchive.org", "archive.org")
 
 
 def allowed(url: str | None) -> bool:

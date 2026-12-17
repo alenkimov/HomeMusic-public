@@ -41,7 +41,7 @@ from app.models.library import Album
 log = logging.getLogger(__name__)
 COVER_TTL_S, pixels = release_covers.COVER_TTL_S, release_covers.pixels
 same_picture, cover_of, kept_cover = release_covers.same_picture, release_covers.cover_of, release_covers.kept_cover
-_ORDER = {"sp": 0, "am": 1, "dz": 2, "ym": 3}
+_ORDER = {"sp": 0, "am": 1, "ym": 2, "mb": 3, "dz": 4}
 def _order(a: CatalogAlbum) -> tuple[int, str]:
     return _ORDER.get(a.source, len(_ORDER)), a.ref
 

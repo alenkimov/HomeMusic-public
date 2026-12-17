@@ -119,7 +119,8 @@ async def refresh_discography(
     gate = asyncio.Semaphore(DISCOGRAPHY_PARALLEL)
 
     async def whole(a: CatalogAlbum) -> CatalogAlbum:
-        if a.tracks is not None:
+        # MusicBrainz is rate-limited to 1 req/s: keep release-group summary cards here and fetch full tracklists lazily on open.
+        if a.tracks is not None or a.source == "mb":
             return a
         async def fetch() -> CatalogAlbum:
             async with gate:
@@ -145,8 +146,18 @@ async def refresh_discography(
     detailed = list(await asyncio.gather(*(whole(a) for a in by_ref.values())))
     await save(s, detailed, by_profile, complete)
     if wait:
-        failed = (partial or any(lookup.source_available(r) and r not in observed and r not in complete for r in records)
-                  or any(a.tracks is None for a in detailed))
+        has_clean = any(r.startswith(("sp:", "am:", "ym:", "mb:")) for r in records)
+        failed = (
+            partial
+            or any(
+                lookup.source_available(r)
+                and not (has_clean and r.startswith("dz:"))
+                and r not in observed
+                and r not in complete
+                for r in records
+            )
+            or any(a.tracks is None and a.source != "mb" for a in detailed)
+        )
         artist.discography_refresh_after = utcnow() + (RETRY if failed else REFRESH)
     await s.commit()
     notify()

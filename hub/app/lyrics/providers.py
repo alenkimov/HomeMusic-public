@@ -263,11 +263,11 @@ async def from_netease(q: Query) -> Found | None:
 
 
 async def from_fkcensor(q: Query) -> Found | None:
-    if not q.yandex_id:
+    if not q.yandex_id and not (q.artist and q.title):
         return None
     from app.providers.fkcensor import fetch_fkcensor_lyrics
 
-    raw = await fetch_fkcensor_lyrics(q.yandex_id)
+    raw = await fetch_fkcensor_lyrics(q.yandex_id, artist=q.artist, title=q.title)
     if not raw:
         return None
     lines = parse.parse_lrc(raw)

@@ -49,8 +49,11 @@ async def stored(s: AsyncSession, artist: Artist, *, with_tracks: bool = True) -
     profiles = list(await s.scalars(select(ArtistRef).where(ArtistRef.artist_id == artist.id)
                                     .order_by(ArtistRef.tied_at, ArtistRef.ref)))
     fallback = CatalogArtist(ref=f"artist:{artist.id}", id=str(artist.id), source="nd", name=artist.name)
-    priority = {"sp": 0, "am": 1, "dz": 2, "ym": 3}
-    for row in sorted(profiles, key=lambda r: priority.get(r.ref.partition(":")[0], 3)):
+    priority = {"sp": 0, "am": 1, "ym": 2, "mb": 3, "dz": 4}
+    has_clean_catalog = any(r.ref.startswith(("sp:", "am:", "ym:", "mb:")) for r in profiles)
+    for row in sorted(profiles, key=lambda r: priority.get(r.ref.partition(":")[0], 4)):
+        if has_clean_catalog and row.ref.startswith("dz:"):
+            continue
         if row.page_json:
             try:
                 fallback = ArtistPage.model_validate(row.page_json).artist
@@ -76,6 +79,9 @@ async def stored(s: AsyncSession, artist: Artist, *, with_tracks: bool = True) -
         .order_by(ArtistRef.tied_at, ArtistRef.ref, CatalogReleaseRef.ref)
     )
     for profile_ref, ref, snap, has_tracks, parent_snap in rows:
+        # Deezer is demoted from discographies once the artist has at least one clean catalog profile
+        if has_clean_catalog and profile_ref.startswith("dz:"):
+            continue
         if ref not in albums and ref not in namesakes.of(profile_ref):
             parsed = CatalogAlbum.model_validate(snap)
             if (

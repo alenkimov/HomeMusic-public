@@ -102,6 +102,8 @@ class Services:
             return await self.spotify.artist_page(id_)
         if src == "am" and self.apple is not None:
             return await self.apple.get_artist(id_)
+        if src == "mb" and self.musicbrainz is not None:
+            return await self.musicbrainz.get_artist_page(id_)
         raise CatalogNotFound(ref)
 
     async def album(self, ref: str, *, credited: bool = False) -> CatalogAlbum:
@@ -118,6 +120,8 @@ class Services:
             return await self.spotify.album(id_)
         if src == "am" and self.apple is not None:
             return await self.apple.get_album(id_)
+        if src == "mb" and self.musicbrainz is not None:
+            return await self.musicbrainz.get_album(id_)
         raise CatalogNotFound(ref)
 
     async def track(self, ref: str) -> CatalogTrack:
@@ -130,6 +134,8 @@ class Services:
             return await self.spotify.track(id_)
         if src == "am" and self.apple is not None:
             return await self.apple.get_track(id_)
+        if src == "mb" and self.musicbrainz is not None:
+            return await self.musicbrainz.get_track(id_)
         if src == "hm" and self.hitmoz_catalog is not None:
             if track := await self.hitmoz_catalog.get_track(id_):
                 return track
@@ -140,9 +146,9 @@ class Services:
         names = sources.ru if is_russian_query(q) else sources.default
         if sources.yandex_first and "yandex" not in names:
             names = ["yandex", *names]
-        # FkCensorData is an O(1) in-memory map keyed by Yandex track ID of known-censored tracks:
+        # FkCensorData is an O(1) in-memory map keyed by Yandex track ID and (artist, title) for removed tracks:
         # check it first so both streaming and downloads get the uncensored original with zero extra HTTP cost.
-        if sources.fkcensor_enabled and q.yandex_id and "fkcensor" not in names:
+        if sources.fkcensor_enabled and (q.yandex_id or is_russian_query(q)) and "fkcensor" not in names:
             names = ["fkcensor", *names]
         if for_download:
             names = [*names, *sources.download_fallback]

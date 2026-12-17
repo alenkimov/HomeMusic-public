@@ -26,15 +26,26 @@ from app.services import Services
 SAMPLE_LIST_V2 = {
     "sources": [
         {
+            "albums": {
+                "2000000001": {
+                    "title": "Смирись и расслабься!",
+                    "artists": [{"name": "Валентин Стрыкало"}],
+                    "volumes": [[{"id": "600000001000001"}]],
+                }
+            },
             "tracks": {
                 "1001": {"__fckCensor": {"lyrics": "raw.githubusercontent.com/fcensor-data/FkCensorData/main/lyrics/1001.lrc"}},
                 "1002": {"__fckCensor": {"lyrics": "https://example.org/1002.lrc"}},
                 "1003": {"title": "No lyrics"},
+                "600000001000001": {
+                    "title": "Отель Кооператор",
+                    "__fckCensor": {"lyrics": "https://example.org/600000001000001.lrc"},
+                },
             },
             "tracksStorages": [
                 {
                     "urlTemplate": "raw.githubusercontent.com/fcensor-data/FkCensorData_01/refs/heads/main/tracks/%%",
-                    "trackIds": [1001, {"id": "1002", "durationMs": 215000, "v": 2}],
+                    "trackIds": [1001, {"id": "1002", "durationMs": 215000, "v": 2}, {"id": "600000001000001", "durationMs": 235000}],
                     "tracks": {
                         "1003": {"url": "1003_alt", "durationMs": 180400, "v": 3},
                     },
@@ -56,7 +67,7 @@ SAMPLE_LIST_V2 = {
 
 def test_parse_list_v2_precedence_and_templates():
     parsed = parse_list_v2(SAMPLE_LIST_V2)
-    assert set(parsed.audio.keys()) == {"1001", "1002", "1003"}
+    assert set(parsed.audio.keys()) == {"1001", "1002", "1003", "600000001000001"}
     # Source 2 overrides 1001
     assert parsed.audio["1001"].url == "https://raw.githubusercontent.com/fcensor-data/FkCensorData_02/refs/heads/main/tracks/1001"
     assert parsed.audio["1002"].url == "https://raw.githubusercontent.com/fcensor-data/FkCensorData_01/refs/heads/main/tracks/1002?v=2"
@@ -67,7 +78,11 @@ def test_parse_list_v2_precedence_and_templates():
     assert parsed.lyrics == {
         "1001": "https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/lyrics/1001.lrc",
         "1002": "https://example.org/1002.lrc",
+        "600000001000001": "https://example.org/600000001000001.lrc",
     }
+    # Secondary (artist, title) index picks up album-derived artists for removed synthetic tracks
+    assert len(parsed.audio_by_name) == 1
+    assert len(parsed.lyrics_by_name) == 1
 
 
 def test_sniff_audio_ext():
@@ -94,8 +109,8 @@ async def test_index_disk_cache_and_etag_304(tmp_path: Path):
         entry = await idx.get_audio("1002")
         assert entry is not None
         assert entry.duration_ms == 215000
-        assert idx.status()["audio_count"] == 3
-        assert idx.status()["lyrics_count"] == 2
+        assert idx.status()["audio_count"] == 4
+        assert idx.status()["lyrics_count"] == 3
 
         # Force ETag 304 revalidation
         mock_resp = MagicMock(status_code=304)
@@ -130,6 +145,13 @@ async def test_provider_search_trusted_original(tmp_path: Path):
     assert c.extra.get("uncensored") is True
     assert trusted_original(c, MatchingCfg()) is True
 
+    # Without yandex_id: matches removed album track via secondary (artist, title) index!
+    by_name = await provider.search(TrackQuery(artist="Валентин Стрыкало", title="Отель Кооператор", duration_s=235))
+    assert len(by_name) == 1
+    assert by_name[0].provider_id == "600000001000001"
+    # Duration mismatch (>12s) rejects false positive
+    assert await provider.search(TrackQuery(artist="Валентин Стрыкало", title="Отель Кооператор", duration_s=100)) == []
+
 
 @pytest.mark.asyncio
 async def test_lyrics_provider_parses_lrc():
@@ -143,14 +165,15 @@ async def test_lyrics_provider_parses_lrc():
     assert found.lines[0]["text"] == "Первая строка"
 
 
-def test_services_provider_order_prepends_fkcensor_only_with_yandex_id():
+def test_services_provider_order_prepends_fkcensor_for_yandex_id_or_russian():
     s = Services()
     s.providers = {name: MagicMock(name=name) for name in ("fkcensor", "yandex", "hitmoz", "ytdlp")}
     for k, v in s.providers.items():
         v.name = k
 
-    with_ym = [p.name for p in s.provider_order(TrackQuery(artist="Кишлак", title="Тест", yandex_id="1001"))]
-    without_ym = [p.name for p in s.provider_order(TrackQuery(artist="Кишлак", title="Тест"))]
+    with_ym = [p.name for p in s.provider_order(TrackQuery(artist="Radiohead", title="Creep", yandex_id="1001"))]
+    ru_without_ym = [p.name for p in s.provider_order(TrackQuery(artist="Кишлак", title="Тест"))]
+    en_without_ym = [p.name for p in s.provider_order(TrackQuery(artist="Radiohead", title="Creep"))]
     assert with_ym[0] == "fkcensor"
-    assert with_ym[1] == "yandex"
-    assert "fkcensor" not in without_ym
+    assert ru_without_ym[0] == "fkcensor"
+    assert "fkcensor" not in en_without_ym
