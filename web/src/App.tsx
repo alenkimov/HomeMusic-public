@@ -204,7 +204,7 @@ const ROUTES: RouteDef[] = [
   ['/user/me', 'more', () => <UserProfilePage key="me" id="me" />],
   ['/user/:id', 'more', (p) => <UserProfilePage key={p.id} id={Number(p.id)} />],
   ['/community/map', 'more', () => <CommunityMapPage />],
-  ['/admin', 'more', () => <AdminPage />, 'text'],
+  ['/admin', 'more', () => <AdminPage />],
   ['/admin/backup', 'more', () => <BackupPage />, 'text'],
   ['/admin/outbound', 'more', () => <OutboundPage />, 'wide'],
   ['/admin/about', 'more', () => <AboutPage />, 'text'],

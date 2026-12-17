@@ -95,7 +95,7 @@ export function MixDetailPage({ id }: { id: number }) {
   const m = res.data;
   return (
     <div className="pb-6">
-      <PageHeader title={m?.title ?? 'Микс'} back="/admin" sub={m ? `${fmtStamp(m.created_at)} · ${m.mode_title}` : undefined} />
+      <PageHeader title={m?.title ?? 'Микс'} back="/users" sub={m ? `${fmtStamp(m.created_at)} · ${m.mode_title}` : undefined} />
       {res.loading ? <Loading /> : res.error || !m ? <ErrorState text={res.error ?? 'Не найдено'} onRetry={() => res.reload()} /> : <MixBody m={m} />}
     </div>
   );
@@ -340,7 +340,7 @@ export function WaveDetailPage({ sid }: { sid: string }) {
   const w = res.data;
   return (
     <div className="pb-6">
-      <PageHeader title="Сессия волны" back="/admin" sub={w ? <>{fmtStamp(w.created_at)} · {seedText(w)}</> : undefined} />
+      <PageHeader title="Сессия волны" back="/users" sub={w ? <>{fmtStamp(w.created_at)} · {seedText(w)}</> : undefined} />
       {res.loading ? <Loading /> : res.error || !w ? <ErrorState text={res.error ?? 'Не найдено'} onRetry={() => res.reload()} /> : <WaveBody w={w} />}
     </div>
   );

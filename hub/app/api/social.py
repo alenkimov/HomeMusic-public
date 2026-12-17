@@ -74,6 +74,11 @@ class CompatibilityOut(Schema):
     their_tracks_count: int = 0
     shared_tracks_count: int = 0
     shared_artists: list[SocialArtistOut] = []
+    my_only_artists: list[SocialArtistOut] = []
+    their_only_artists: list[SocialArtistOut] = []
+    my_only_genres: list[str] = []
+    shared_genres: list[str] = []
+    their_only_genres: list[str] = []
     shared_tracks: list[NdSongOut] = []
     discover_tracks: list[NdSongOut] = []
 
@@ -272,6 +277,11 @@ async def _build_profile(s: AsyncSession, target: User, viewer: User) -> UserPro
             their_tracks_count=comp.their_tracks_count,
             shared_tracks_count=comp.shared_tracks_count,
             shared_artists=[artist_card(aid) for aid in comp.shared_artist_ids],
+            my_only_artists=[artist_card(aid) for aid in comp.my_only_artist_ids],
+            their_only_artists=[artist_card(aid) for aid in comp.their_only_artist_ids],
+            my_only_genres=comp.my_only_genres,
+            shared_genres=comp.shared_genres,
+            their_only_genres=comp.their_only_genres,
             shared_tracks=[cards_map[tid] for tid in comp.shared_track_ids if tid in cards_map],
             discover_tracks=[cards_map[tid] for tid in comp.discover_track_ids if tid in cards_map],
         )

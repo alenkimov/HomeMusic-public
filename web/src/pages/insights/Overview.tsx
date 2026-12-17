@@ -39,7 +39,7 @@ export function InsightsOverviewPage() {
 
   return (
     <div className="pb-6">
-      <PageHeader title="Аналитика пользователей" back="/admin" toolbar={<PeriodPicker />} right={<IconButton icon="refresh" label="Обновить" onClick={() => res.reload()} />} />
+      <PageHeader title="Аналитика пользователей" back="/users" toolbar={<PeriodPicker />} right={<IconButton icon="refresh" label="Обновить" onClick={() => res.reload()} />} />
       {res.loading ? (
         <Loading />
       ) : res.error || !d ? (
@@ -63,7 +63,7 @@ export function InsightsOverviewPage() {
             <ScrollTable<OverviewRow>
               rows={users}
               rowKey={(r) => r.user.id}
-              onRow={(r) => navigate(`/admin/user/${r.user.id}?tab=listening${p !== '30' ? `&p=${p}` : ''}`)}
+              onRow={(r) => navigate(`/user/${r.user.id}?tab=manage&sub=listening${p !== '30' ? `&p=${p}` : ''}`)}
               cols={[
                 { label: 'Имя', cell: (r) => (r.user.excluded ? `${r.user.username} (вне итогов)` : r.user.username) },
                 { label: 'Прослуш.', cell: (r) => fmtNum(r.counted_listens), align: 'right' },

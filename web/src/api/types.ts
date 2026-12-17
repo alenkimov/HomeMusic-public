@@ -943,6 +943,11 @@ export interface CompatibilityOut {
   their_tracks_count: number;
   shared_tracks_count: number;
   shared_artists: SocialArtistOut[];
+  my_only_artists?: SocialArtistOut[];
+  their_only_artists?: SocialArtistOut[];
+  my_only_genres?: string[];
+  shared_genres?: string[];
+  their_only_genres?: string[];
   shared_tracks: NdSongOut[];
   discover_tracks: NdSongOut[];
 }

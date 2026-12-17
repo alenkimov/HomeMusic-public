@@ -307,6 +307,11 @@ class CompatibilityResult:
     my_tracks_count: int
     their_tracks_count: int
     shared_tracks_count: int
+    my_only_artist_ids: list[int] = field(default_factory=list)
+    their_only_artist_ids: list[int] = field(default_factory=list)
+    my_only_genres: list[str] = field(default_factory=list)
+    shared_genres: list[str] = field(default_factory=list)
+    their_only_genres: list[str] = field(default_factory=list)
 
 
 def compute_compatibility(
@@ -329,13 +334,58 @@ def compute_compatibility(
             my_tracks_count=len(me.track_weights) if me else 0,
             their_tracks_count=len(other.track_weights) if other else 0,
             shared_tracks_count=0,
+            my_only_artist_ids=[
+                aid for aid, _ in sorted((me.artist_weights if me else {}).items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+            ],
+            their_only_artist_ids=[
+                aid for aid, _ in sorted((other.artist_weights if other else {}).items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+            ],
+            my_only_genres=[
+                g for g, _ in sorted((me.genre_weights if me else {}).items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+            ],
+            shared_genres=[],
+            their_only_genres=[
+                g for g, _ in sorted((other.genre_weights if other else {}).items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+            ],
         )
 
+    shared_artist_keys = me.artist_weights.keys() & other.artist_weights.keys()
     shared_artists = [
         (aid, math.sqrt(me.artist_weights[aid] * other.artist_weights[aid]))
-        for aid in me.artist_weights.keys() & other.artist_weights.keys()
+        for aid in shared_artist_keys
     ]
     shared_artists.sort(key=lambda x: (-x[1], x[0]))
+
+    my_only_artists = [
+        (aid, w) for aid, w in me.artist_weights.items() if aid not in shared_artist_keys
+    ]
+    my_only_artists.sort(key=lambda x: (-x[1], x[0]))
+
+    their_only_artists = [
+        (aid, w) for aid, w in other.artist_weights.items() if aid not in shared_artist_keys
+    ]
+    their_only_artists.sort(key=lambda x: (-x[1], x[0]))
+
+    # Case-insensitive genre grouping preserving display names
+    me_g_by_key = {g.casefold(): (g, w) for g, w in me.genre_weights.items()}
+    other_g_by_key = {g.casefold(): (g, w) for g, w in other.genre_weights.items()}
+    shared_g_keys = me_g_by_key.keys() & other_g_by_key.keys()
+
+    shared_genres_ranked = [
+        (me_g_by_key[k][0], math.sqrt(me_g_by_key[k][1] * other_g_by_key[k][1]))
+        for k in shared_g_keys
+    ]
+    shared_genres_ranked.sort(key=lambda x: (-x[1], x[0]))
+
+    my_only_genres_ranked = [
+        (name, w) for k, (name, w) in me_g_by_key.items() if k not in shared_g_keys
+    ]
+    my_only_genres_ranked.sort(key=lambda x: (-x[1], x[0]))
+
+    their_only_genres_ranked = [
+        (name, w) for k, (name, w) in other_g_by_key.items() if k not in shared_g_keys
+    ]
+    their_only_genres_ranked.sort(key=lambda x: (-x[1], x[0]))
 
     shared_tracks_all = [
         (tid, math.sqrt(me.track_weights[tid] * other.track_weights[tid]))
@@ -374,6 +424,11 @@ def compute_compatibility(
         my_tracks_count=len(me.track_weights),
         their_tracks_count=len(other.track_weights),
         shared_tracks_count=len(shared_tracks_all),
+        my_only_artist_ids=[aid for aid, _ in my_only_artists[:6]],
+        their_only_artist_ids=[aid for aid, _ in their_only_artists[:6]],
+        my_only_genres=[g for g, _ in my_only_genres_ranked[:6]],
+        shared_genres=[g for g, _ in shared_genres_ranked[:6]],
+        their_only_genres=[g for g, _ in their_only_genres_ranked[:6]],
     )
 
 

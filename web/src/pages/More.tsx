@@ -59,7 +59,6 @@ export function MorePage() {
   const canQuality = hasPerm(me, 'manage_files');
   const canTidy = hasPerm(me, 'manage_tidy');
   const canFiles = hasAnyPerm(me, 'manage_files', 'delete_files');
-  const canInvite = hasPerm(me, 'invite_users');
   const staff = isStaff(me);
   const roleLabel = ROLE_FULL_LABELS[effectiveRole(me)];
   // what stands now behind the lines: asked once the menu opens, kept between visits — a line waits for none of it
@@ -129,7 +128,6 @@ export function MorePage() {
       <div className="space-y-6 px-3 sm:px-5">
         {adminOpen ? (
           <Group>
-            <Item icon="user" to="/admin" title="Пользователи и приглашения" />
             <Item icon="install" to="/admin/backup" title="Резервные копии" badge={backupWord} badgeTone="warn" />
             <Item icon="chart" to="/admin/outbound" title="Прокси и запросы" />
             <Item icon="check" to="/admin/checks" title="Проверка сервисов" badge={checksWrong ? String(checksWrong) : undefined} badgeTone="warn" />
@@ -352,12 +350,11 @@ export function MorePage() {
             <Item icon="user" to="/artists" title="Все исполнители" />
             {!canFiles && <Item icon="folder" to="/files" title="Мои файлы" />}
           </Group>
-          {staff && (
+          {staff && (canTidy || canQuality || canFiles) && (
             <Group title="Модерация">
               {canTidy && <Item icon="sparkle" to="/tidy" title="Наведение порядка и жалобы" badge={tidyWaiting ? (tidyWaiting > 99 ? '99+' : String(tidyWaiting)) : undefined} />}
               {canQuality && <Item icon="sliders" to="/quality" title="Качество звука" value={waiting ? `ждут решения: ${waiting}` : weak ? `слабых: ${weak}` : undefined} />}
               {canFiles && <Item icon="folder" to="/files" title="Все файлы и корзина" />}
-              {canInvite && !me.is_admin && <Item icon="link" to="/admin" title="Приглашения" />}
             </Group>
           )}
           <Group title="Управление">

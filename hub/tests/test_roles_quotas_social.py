@@ -146,6 +146,7 @@ def test_taste_compatibility_and_discover():
         liked_tracks={1, 2, 3},
         artist_weights={10: 4.0, 20: 3.5},
         vibe_weights={"genre:rock": 5.0, "mood:dark": 3.0},
+        genre_weights={"Rock": 5.0, "Indie": 2.0},
     )
     b = UserTaste(
         user_id=2,
@@ -153,12 +154,18 @@ def test_taste_compatibility_and_discover():
         liked_tracks={1, 5, 6, 7},
         artist_weights={10: 4.0, 30: 5.0},
         vibe_weights={"genre:rock": 4.0, "mood:dark": 2.0, "genre:electronic": 3.0},
+        genre_weights={"rock": 4.0, "Electronic": 3.0},
     )
     primary_artist = {1: 10, 2: 10, 3: 20, 4: 20, 5: 30, 6: 30, 7: 30, 8: 40}
     comp = compute_compatibility(a, b, primary_artist)
     assert comp.score_pct is not None
     assert 35 <= comp.score_pct <= 95
     assert comp.shared_artist_ids == [10]
+    assert comp.my_only_artist_ids == [20]
+    assert comp.their_only_artist_ids == [30]
+    assert comp.shared_genres == ["Rock"]
+    assert comp.my_only_genres == ["Indie"]
+    assert comp.their_only_genres == ["Electronic"]
     assert set(comp.shared_track_ids) == {1, 2}
     # Discover excludes already heard tracks (1,2) and caps max 2 tracks from artist 30
     assert all(tid not in a.track_weights for tid in comp.discover_track_ids)
@@ -167,6 +174,14 @@ def test_taste_compatibility_and_discover():
     assert 8 in comp.discover_track_ids
     assert verdict_for(85) == "Идеальное совпадение"
     assert verdict_for(None) == "Мало данных"
+
+    # Missing/empty taste edge case still returns unique lists cleanly
+    empty_comp = compute_compatibility(a, None, primary_artist)
+    assert empty_comp.score_pct is None
+    assert empty_comp.my_only_artist_ids == [10, 20]
+    assert empty_comp.their_only_artist_ids == []
+    assert empty_comp.shared_genres == []
+    assert empty_comp.my_only_genres == ["Rock", "Indie"]
 
 
 def test_mds_2d_and_genre_anchors():

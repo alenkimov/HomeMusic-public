@@ -58,7 +58,7 @@ export function TasteMatrixPage() {
 
   return (
     <div className="pb-6">
-      <PageHeader title="Веса песен у всех" back="/admin" sub={d ? `модель ${d.model} · ${fmtNum(d.total)} строк` : undefined} />
+      <PageHeader title="Веса песен у всех" back="/users" sub={d ? `модель ${d.model} · ${fmtNum(d.total)} строк` : undefined} />
       <div className="space-y-2 px-4 pb-2">
         <Segmented
           label="Строки"
