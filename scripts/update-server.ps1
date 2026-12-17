@@ -103,7 +103,8 @@ try {
     & wsl -d Ubuntu -- docker info *> $null
     if ($LASTEXITCODE -eq 0) {
         $script:UseWslDocker = $true
-        $script:WslRoot = (& wsl -d Ubuntu -- wslpath -a $Root).Trim()
+        $rootSlash = $Root -replace '\\', '/'
+        $script:WslRoot = (& wsl -d Ubuntu -- wslpath -a $rootSlash).Trim()
     } else {
         & docker info *> $null
         if ($LASTEXITCODE -ne 0) { Write-Log 'Docker не отвечает (ни WSL2 Docker Engine, ни Docker Desktop) — пропуск.'; exit 1 }
