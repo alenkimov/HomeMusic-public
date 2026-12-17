@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import Field, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import integrations, security
+from app import integrations, outbound, security
 from app.api.schemas.common import OkOut
 from app.auth import admin_user, current_user
 from app.catalog import spotify_session
@@ -131,6 +131,7 @@ async def disconnect(connection_id: int, user: User = Depends(current_user),
                      s: AsyncSession = Depends(get_session, scope="function")) -> OkOut:
     row = await _editable(s, user, connection_id)
     await integrations.remove(s, row)
+    await outbound.delete_account_slot(connection_id)
     return OkOut()
 
 

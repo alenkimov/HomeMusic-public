@@ -249,6 +249,18 @@ class Settings(BaseSettings):
     # local time of the users (the hour a mix is built at); the container itself runs in UTC
     timezone: str = "Europe/Moscow"
 
+    # External `proxy-manager` service (dual-mode: disabled by default; when enabled with an API URL, routes
+    # configured services/accounts through sticky slots with automatic pre-flight failover and L7 telemetry)
+    proxy_manager_enabled: bool = False
+    proxy_manager_api_url: str = ""
+    proxy_manager_proxy_addr: str = ""
+    proxy_manager_project: str = "homemusic"
+    proxy_manager_api_key: str = ""
+    # Optional comma-separated proxy tags (`required_tags`) and service names (`ai,apple,spotify,...`).
+    # When `proxy_manager_services` is empty, services bound in the DB (`service_proxies`) are routed via proxy-manager.
+    proxy_manager_tags: str = ""
+    proxy_manager_services: str = ""
+
     # set by tests to skip background workers / scheduled tasks
     disable_background: bool = False
     # how often an import polls Navidrome for the end of its scan (tests set 0)

@@ -51,6 +51,7 @@ from app.providers.ytdlp_results import (
     ytm_items,
     ytsearch_query,
 )
+from app.proxy_manager import redact_proxy_url
 
 log = logging.getLogger(__name__)
 
@@ -185,10 +186,10 @@ class _YdlLogger:
     def warning(self, msg: str) -> None:
         if self.youtube and (message := _refusal_message(msg)):
             raise _YoutubeRefusal(message)
-        log.warning("yt-dlp: %s", msg)
+        log.warning("yt-dlp: %s", redact_proxy_url(msg))
 
     def error(self, msg: str) -> None:
-        log.error("yt-dlp: %s", msg)
+        log.error("yt-dlp: %s", redact_proxy_url(msg))
 
 
 async def _sleep(seconds: float) -> None:  # replaced in tests

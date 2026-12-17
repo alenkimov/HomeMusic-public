@@ -20,6 +20,7 @@ from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.integrations import IntegrationConnection
 from app.models.outbound import Proxy, ServiceProxy
+from app.proxy_manager import ProxyManagerError, redact_proxy_url
 from app.schema import Schema
 from app.security import decrypt, encrypt
 
@@ -59,10 +60,34 @@ class AccountOut(Schema):
     proxy_id: int | None
 
 
+class ProxyManagerSlotOut(Schema):
+    kind: Literal["service", "account"]
+    key: str
+    slot_id: str
+    external_identity_id: str
+    primary_proxy_id: str | None = None
+    primary_exit_ip: str | None = None
+
+
+class ProxyManagerStatusOut(Schema):
+    enabled: bool
+    ready: bool
+    project: str
+    api_url: str
+    proxy_addr: str
+    slots: list[ProxyManagerSlotOut]
+
+
 class ProxiesOut(Schema):
     proxies: list[ProxyOut]
     services: list[OutboundServiceOut]
     accounts: list[AccountOut]
+    proxy_manager: ProxyManagerStatusOut | None = None
+
+
+class SlotSwapIn(Schema):
+    target_proxy_id: str | None = None
+    reason: str = Field(default="admin_swap", max_length=100)
 
 
 class ProxyIn(Schema):
@@ -104,12 +129,26 @@ async def proxies(_: User = Depends(admin_user), s: AsyncSession = Depends(get_s
     rows = await outbound_journal.proxies(s)
     bound = await outbound_journal.bound(s)
     accounts = await outbound_journal.accounts(s)
+    pm = outbound.proxy_manager_status()
     return ProxiesOut(
         proxies=[_out(p) for p in rows],
         services=[OutboundServiceOut(service=k, name=n, proxy_id=bound.get(k)) for k, n in outbound.SERVICE_NAMES.items()],
         accounts=[AccountOut(id=c.id, provider=c.provider, account=c.account, owner=owner, plan=c.plan,
                              proxy_id=c.proxy_id) for c, owner in accounts],
+        proxy_manager=ProxyManagerStatusOut.model_validate(pm) if pm else None,
     )
+
+
+@router.post("/proxies/slots/{slot_id}/swap")
+async def swap_pm_slot(slot_id: str, body: SlotSwapIn | None = None, _: User = Depends(admin_user)):
+    try:
+        return await outbound.swap_slot(
+            slot_id,
+            target_proxy_id=body.target_proxy_id if body else None,
+            reason=body.reason if body else "admin_swap",
+        )
+    except (ProxyManagerError, httpx.HTTPError, OSError) as e:
+        raise HTTPException(502, redact_proxy_url(f"proxy-manager: {e}")[:300]) from None
 
 
 @router.post("/proxies", response_model=ProxyOut)
@@ -170,7 +209,7 @@ async def check_proxy(proxy_id: int, _: User = Depends(admin_user), s: AsyncSess
         data = r.json()
         p.ip, p.country_code, p.check_ok, p.check_error = data.get("ip"), (data.get("country") or None), True, None
     except (httpx.HTTPError, ValueError, RuntimeError, OSError) as e:
-        error = f"{type(e).__name__}: {e}"[:300]
+        error = redact_proxy_url(f"{type(e).__name__}: {e}")[:300]
         p.check_ok, p.check_error = False, error
     p.checked_at = utcnow()
     outbound.record(service="ipinfo", method="GET", host="ipinfo.io", path="/json", elapsed_s=time.monotonic() - t0,

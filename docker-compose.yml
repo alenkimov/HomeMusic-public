@@ -100,6 +100,8 @@ services:
     ports:
       - "8080:8080"
       - "127.0.0.1:4381:8080"
+    extra_hosts: &hub-extra-hosts
+      - "host.docker.internal:host-gateway"
     env_file: .env
     environment: &hub-env
       # the api answers the apps; the jobs and the scheduled loops are hub-worker's (hub/app/relay.py)
@@ -146,6 +148,7 @@ services:
       hub:
         condition: service_started
     env_file: .env
+    extra_hosts: *hub-extra-hosts
     environment:
       <<: *hub-env
       HUB_ROLE: worker
@@ -302,6 +305,21 @@ services:
       - hub-data:/srv/_files/data:ro
       - caddy-data:/data
       - caddy-config:/config
+    logging: *logging
+
+  # Local-only TCP bridge for WSL2 mirrored networking: forwards Docker's internal `docker0` gateway to Windows
+  # loopback (`127.0.0.1:8090` / `127.0.0.1:1080`) where `proxy-manager` listens, without exposing ports on LAN.
+  # Enable by adding `proxy-bridge` to COMPOSE_PROFILES in .env.
+  proxy-bridge:
+    profiles: ["proxy-bridge"]
+    image: homemusic-hub:local
+    container_name: homemusic_proxy_bridge
+    restart: unless-stopped
+    network_mode: host
+    command: ["python", "-m", "app.proxy_bridge"]
+    environment:
+      PROXY_BRIDGE_BIND_HOST: ${PROXY_BRIDGE_BIND_HOST:-}
+      PROXY_BRIDGE_FORWARDS: ${PROXY_BRIDGE_FORWARDS:-18090=127.0.0.1:8090,11080=127.0.0.1:1080}
     logging: *logging
 
 volumes:

@@ -46,6 +46,13 @@ from app.db import session_scope
 from app.models.base import utcnow
 from app.models.integrations import IntegrationConnection
 from app.models.outbound import OutboundRequest, Proxy, ServiceProxy
+from app.proxy_manager import (
+    NoAvailableProxyError,
+    ProxyManagerClient,
+    ProxyManagerError,
+    ProxySlot,
+    redact_proxy_url,
+)
 from app.relay import role
 from app.security import decrypt
 
@@ -90,15 +97,79 @@ SERVICE_NAMES = {
 }
 _SECRET_NAMES = ("token", "key", "secret", "password", "sign", "signature", "auth", "session", "sig", "code")
 
+# Concrete primary domains per service — reported to `proxy-manager` as project `declared_domains` and slot `target_domains`.
+_SERVICE_DOMAINS: dict[str, tuple[str, ...]] = {
+    "yandex": ("api.music.yandex.net", "music.yandex.ru"),
+    "spotify": ("api.spotify.com", "api-partner.spotify.com", "open.spotify.com",
+                "spclient.wg.spotify.com", "apresolve.spotify.com", "accounts.spotify.com"),
+    "apple": ("amp-api.music.apple.com", "api.music.apple.com", "itunes.apple.com"),
+    "deezer": ("api.deezer.com",),
+    "lastfm": ("ws.audioscrobbler.com",),
+    "musicbrainz": ("musicbrainz.org", "coverartarchive.org"),
+    "listenbrainz": ("api.listenbrainz.org",),
+    "vk": ("api.vk.com", "vk.com"),
+    "youtube": ("www.youtube.com", "music.youtube.com"),
+    "soundcloud": ("soundcloud.com", "api-v2.soundcloud.com", "api.soundcloud.com"),
+    "hitmos_fm": ("rus.hitmos.fm",),
+    "hitmoz": ("ru.hitmoz.org", "rus.hitmotop.com", "hitmos.me", "eu.hitmoz.com"),
+    "ai": ("openrouter.ai", "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com"),
+    "google": ("www.googleapis.com", "oauth2.googleapis.com", "accounts.google.com"),
+    "telegram": ("api.telegram.org",),
+    "lyrics": ("lrclib.net", "lrc.red", "music.163.com"),
+    "ipinfo": ("ipinfo.io",),
+}
+EXCLUSIVE_DOMAINS: tuple[str, ...] = ("spclient.wg.spotify.com", "accounts.spotify.com")
+_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD"})
+
 
 def _ai_host() -> str:
     return (urlsplit(get_settings().llm_base_url).hostname or "").lower()
 
 
+def _pm_hosts() -> set[str]:
+    s = get_settings()
+    hosts: set[str] = set()
+    if s.proxy_manager_api_url:
+        h = (urlsplit(s.proxy_manager_api_url).hostname or "").lower().rstrip(".")
+        if h:
+            hosts.add(h)
+    if s.proxy_manager_proxy_addr:
+        raw = s.proxy_manager_proxy_addr.strip()
+        h = (urlsplit(raw if "://" in raw else f"http://{raw}").hostname or "").lower().rstrip(".")
+        if h:
+            hosts.add(h)
+    return hosts
+
+
+def _service_domains(service: str) -> list[str]:
+    domains = list(_SERVICE_DOMAINS.get(service, ()))
+    if service == "ai":
+        ai_h = _ai_host()
+        if ai_h and "." in ai_h and ai_h not in domains:
+            with suppress(ValueError):
+                if ipaddress.ip_address(ai_h).is_global:
+                    domains.append(ai_h)
+            if ai_h not in domains and ai_h != "host.docker.internal":
+                try:
+                    ipaddress.ip_address(ai_h)
+                except ValueError:
+                    domains.append(ai_h)
+    return domains
+
+
+def _declared_domains() -> list[str]:
+    seen: list[str] = []
+    for svc in SERVICE_NAMES:
+        for d in _service_domains(svc):
+            if d not in seen:
+                seen.append(d)
+    return seen
+
+
 def service_of(host: str | None) -> str | None:
     """The service of a host; None: the Hub's own (a name without a dot, a private address) — not journaled."""
     h = (host or "").lower().rstrip(".")
-    if not h or "." not in h or h in ("host.docker.internal",):
+    if not h or "." not in h or h in ("host.docker.internal",) or h in _pm_hosts():
         return None
     with suppress(ValueError):
         if not ipaddress.ip_address(h).is_global:
@@ -181,26 +252,217 @@ class _Set:
     urls: dict[int, str] = field(default_factory=dict)  # proxy -> its address with the login
     services: dict[str, int] = field(default_factory=dict)
     accounts: dict[int, int] = field(default_factory=dict)
+    pm_services: dict[str, ProxySlot] = field(default_factory=dict)
+    pm_accounts: dict[int, ProxySlot] = field(default_factory=dict)
+    pm_url_to_slot: dict[str, str] = field(default_factory=dict)
 
 
 _set = _Set()
 _refreshed_at = 0.0
+_pm_client: ProxyManagerClient | None = None
+_pm_ready = False
+_pm_config_key: tuple[str, str, str, str] | None = None
+
+
+def proxy_manager_enabled() -> bool:
+    s = get_settings()
+    return bool(s.proxy_manager_enabled and s.proxy_manager_api_url.strip())
+
+
+def proxy_route(service: str | None, connection_id: int | None = None) -> tuple[int | None, str | None, str | None]:
+    """`(db_proxy_id, proxy_url, pm_slot_id)` for a request to `service`, made with `connection_id` (or current account)."""
+    cid = connection_id if connection_id is not None else _account.get()
+    if cid is not None:
+        if (slot := _set.pm_accounts.get(cid)) is not None:
+            return (None, slot.http_url, slot.slot_id)
+        if (pid := _set.accounts.get(cid)) is not None and (url := _set.urls.get(pid)):
+            return (pid, url, None)
+    if service is not None:
+        if (slot := _set.pm_services.get(service)) is not None:
+            return (None, slot.http_url, slot.slot_id)
+        if (pid := _set.services.get(service)) is not None and (url := _set.urls.get(pid)):
+            return (pid, url, None)
+    return (None, None, None)
 
 
 def proxy_url(service: str | None, connection_id: int | None = None) -> tuple[int | None, str | None]:
     """(the proxy's id, its address) for a request to `service`, made with the account `connection_id` (by default
     the current one); (None, None): direct."""
-    cid = connection_id if connection_id is not None else _account.get()
-    pid = _set.accounts.get(cid) if cid is not None else None
-    if pid is None and service is not None:
-        pid = _set.services.get(service)
-    url = _set.urls.get(pid) if pid is not None else None
-    return (pid, url) if url else (None, None)
+    pid, url, _ = proxy_route(service, connection_id)
+    return (pid, url)
 
 
 def address(protocol: str, host: str, port: int, login: str | None, password: str | None) -> str:
     auth = f"{quote(login, safe='')}:{quote(password or '', safe='')}@" if login else ""
     return f"{protocol}://{auth}{host}:{port}"
+
+
+def _parse_csv(raw: str) -> list[str]:
+    return [part.strip() for part in (raw or "").split(",") if part.strip()]
+
+
+async def _ensure_pm_client() -> ProxyManagerClient | None:
+    global _pm_client, _pm_ready, _pm_config_key
+    s = get_settings()
+    if not (s.proxy_manager_enabled and s.proxy_manager_api_url.strip()):
+        if _pm_client is not None:
+            old, _pm_client, _pm_ready, _pm_config_key = _pm_client, None, False, None
+            with suppress(Exception):
+                await old.aclose()
+        return None
+
+    key = (
+        s.proxy_manager_api_url.strip().rstrip("/"),
+        s.proxy_manager_proxy_addr.strip(),
+        (s.proxy_manager_project or "homemusic").strip(),
+        s.proxy_manager_api_key.strip(),
+    )
+    if _pm_client is None or _pm_config_key != key:
+        if _pm_client is not None:
+            with suppress(Exception):
+                await _pm_client.aclose()
+        _pm_client = ProxyManagerClient(
+            api_url=key[0],
+            proxy_addr=key[1],
+            project_slug=key[2],
+            api_key=key[3],
+        )
+        _pm_client.start_telemetry()
+        _pm_ready = False
+        _pm_config_key = key
+    return _pm_client
+
+
+async def _refresh_proxy_manager(
+    db_services: dict[str, int],
+    db_accounts: list[tuple[int, str, str | None]],
+) -> tuple[dict[str, ProxySlot], dict[int, ProxySlot]]:
+    global _pm_ready
+    client = await _ensure_pm_client()
+    if client is None:
+        return {}, {}
+
+    s = get_settings()
+    pm_services = dict(_set.pm_services)
+    pm_accounts = dict(_set.pm_accounts)
+    try:
+        if not _pm_ready:
+            await client.healthz()
+            await client.ensure_project(
+                name="HomeMusic",
+                declared_domains=_declared_domains(),
+                exclusive_domains=list(EXCLUSIVE_DOMAINS),
+                default_max_accounts_per_proxy=1,
+                allow_direct_credentials=False,
+            )
+            _pm_ready = True
+    except (httpx.HTTPError, ProxyManagerError, OSError, TimeoutError) as e:
+        log.warning("proxy-manager unavailable (%s): %s", client.api_url, redact_proxy_url(f"{type(e).__name__}: {e}"))
+        return pm_services, pm_accounts
+
+    tags = _parse_csv(s.proxy_manager_tags)
+    configured_svcs = [svc.lower() for svc in _parse_csv(s.proxy_manager_services) if svc.lower() in SERVICE_NAMES]
+    target_svcs = configured_svcs if configured_svcs else list(db_services.keys())
+
+    next_services: dict[str, ProxySlot] = {}
+    for svc in target_svcs:
+        try:
+            slot = await client.ensure_slot(
+                f"svc:{svc}",
+                label=f"{SERVICE_NAMES.get(svc, svc)} ({svc})",
+                required_tags=tags,
+                target_domains=_service_domains(svc),
+                isolation_mode="shared_by_domain",
+                failover_mode="per_domain",
+            )
+            next_services[svc] = slot
+        except NoAvailableProxyError as e:
+            log.warning("%s", redact_proxy_url(str(e)))
+            if svc in pm_services:
+                next_services[svc] = pm_services[svc]
+        except (httpx.HTTPError, ProxyManagerError, OSError, TimeoutError) as e:
+            log.warning("proxy-manager: ensure_slot(svc:%s) failed: %s", svc, redact_proxy_url(f"{type(e).__name__}: {e}"))
+            if svc in pm_services:
+                next_services[svc] = pm_services[svc]
+
+    next_accounts: dict[int, ProxySlot] = {}
+    for conn_id, provider, acct in db_accounts:
+        try:
+            slot = await client.ensure_slot(
+                f"acc:{conn_id}",
+                label=f"{provider}:{acct or conn_id}",
+                required_tags=tags,
+                target_domains=_service_domains(provider),
+                isolation_mode="shared_by_domain",
+                failover_mode="per_domain",
+            )
+            next_accounts[conn_id] = slot
+        except NoAvailableProxyError as e:
+            log.warning("%s", redact_proxy_url(str(e)))
+            if conn_id in pm_accounts:
+                next_accounts[conn_id] = pm_accounts[conn_id]
+        except (httpx.HTTPError, ProxyManagerError, OSError, TimeoutError) as e:
+            log.warning("proxy-manager: ensure_slot(acc:%s) failed: %s", conn_id, redact_proxy_url(f"{type(e).__name__}: {e}"))
+            if conn_id in pm_accounts:
+                next_accounts[conn_id] = pm_accounts[conn_id]
+
+    return next_services, next_accounts
+
+
+async def delete_account_slot(connection_id: int) -> None:
+    """Remove the sticky proxy-manager slot when a proxied integration account is disconnected."""
+    slot = _set.pm_accounts.get(connection_id)
+    if slot is None or _pm_client is None:
+        return
+    try:
+        await _pm_client.delete_slot(slot.slot_id)
+        log.info("proxy-manager: deleted slot %s for acc:%s", slot.slot_id, connection_id)
+    except (httpx.HTTPError, ProxyManagerError, OSError, TimeoutError) as e:
+        log.warning("proxy-manager: delete_slot(%s) failed: %s", slot.slot_id, redact_proxy_url(f"{type(e).__name__}: {e}"))
+    changed()
+
+
+async def swap_slot(slot_id: str, *, target_proxy_id: str | None = None, reason: str = "admin_swap") -> dict[str, Any]:
+    """Trigger a proxy-manager hot-swap for `slot_id` and refresh cached slot metadata."""
+    if _pm_client is None:
+        raise ProxyManagerError("proxy-manager is not enabled")
+    res = await _pm_client.swap_slot(slot_id, target_proxy_id=target_proxy_id, reason=reason, cancel_active_tunnels=True)
+    await refresh()
+    return res
+
+
+def proxy_manager_status() -> dict[str, Any] | None:
+    """Non-secret snapshot of proxy-manager state and active slots for the admin UI."""
+    if not proxy_manager_enabled():
+        return None
+    s = get_settings()
+    slots: list[dict[str, Any]] = []
+    for svc, slot in sorted(_set.pm_services.items()):
+        slots.append({
+            "kind": "service",
+            "key": svc,
+            "slot_id": slot.slot_id,
+            "external_identity_id": slot.external_identity_id,
+            "primary_proxy_id": slot.primary_proxy_id,
+            "primary_exit_ip": slot.primary_exit_ip,
+        })
+    for cid, slot in sorted(_set.pm_accounts.items()):
+        slots.append({
+            "kind": "account",
+            "key": str(cid),
+            "slot_id": slot.slot_id,
+            "external_identity_id": slot.external_identity_id,
+            "primary_proxy_id": slot.primary_proxy_id,
+            "primary_exit_ip": slot.primary_exit_ip,
+        })
+    return {
+        "enabled": True,
+        "ready": _pm_ready,
+        "project": (s.proxy_manager_project or "homemusic").strip(),
+        "api_url": s.proxy_manager_api_url.strip().rstrip("/"),
+        "proxy_addr": s.proxy_manager_proxy_addr.strip(),
+        "slots": slots,
+    }
 
 
 async def refresh() -> None:
@@ -210,8 +472,11 @@ async def refresh() -> None:
     async with session_scope() as s:
         proxies = list(await s.scalars(select(Proxy)))
         services = (await s.execute(select(ServiceProxy.service, ServiceProxy.proxy_id))).all()
-        accounts = (await s.execute(select(IntegrationConnection.id, IntegrationConnection.proxy_id)
-                                    .where(IntegrationConnection.proxy_id.is_not(None)))).all()
+        accounts_full = (await s.execute(
+            select(IntegrationConnection.id, IntegrationConnection.proxy_id,
+                   IntegrationConnection.provider, IntegrationConnection.account)
+            .where(IntegrationConnection.proxy_id.is_not(None))
+        )).all()
     urls = {}
     for p in proxies:
         try:
@@ -220,7 +485,24 @@ async def refresh() -> None:
             log.warning("proxy %s: its password is not read", p.id)
             continue
         urls[p.id] = address(p.protocol, p.host, p.port, p.login, password)
-    _set = _Set(urls=urls, services=dict(services), accounts=dict(accounts))
+    svc_map = dict(services)
+    acct_map = {row[0]: row[1] for row in accounts_full}
+    pm_services, pm_accounts = await _refresh_proxy_manager(
+        svc_map, [(row[0], row[2], row[3]) for row in accounts_full]
+    )
+    pm_url_to_slot: dict[str, str] = {}
+    for slot in (*pm_services.values(), *pm_accounts.values()):
+        pm_url_to_slot[slot.http_url] = slot.slot_id
+        pm_url_to_slot[slot.socks5_url] = slot.slot_id
+
+    _set = _Set(
+        urls=urls,
+        services=svc_map,
+        accounts=acct_map,
+        pm_services=pm_services,
+        pm_accounts=pm_accounts,
+        pm_url_to_slot=pm_url_to_slot,
+    )
     _refreshed_at = time.monotonic()
 
 
@@ -251,11 +533,12 @@ def record(*, service: str, method: str, host: str, path: str, elapsed_s: float,
 
     cid = connection_id if connection_id is not None else _account.get()
     now = utcnow()
+    safe_error = redact_proxy_url(error)[:300] if error else None
     _buffer.append({
         "started_at": now - timedelta(seconds=elapsed_s),
         "service": service[:32], "method": method[:10], "host": host[:255], "path": path[:500],
         "purpose": _purpose.get(), "auth": "account" if cid is not None else auth, "connection_id": cid,
-        "proxy_id": proxy_id, "status": status, "error": error[:300] if error else None,
+        "proxy_id": proxy_id, "status": status, "error": safe_error,
         "elapsed_ms": max(0, int(elapsed_s * 1000)), "bytes": size, "process": role(),
     })
 
@@ -285,17 +568,31 @@ class RoutingTransport(httpx.AsyncBaseTransport):
         service = service_of(request.url.host)
         if service is None:
             return await self._transport(None).handle_async_request(request)
-        pid, url = proxy_url(service)
+        pid, url, slot_id = proxy_route(service)
         t0 = time.monotonic()
         common = {"service": service, "method": request.method, "host": request.url.host,
                   "path": clean_path(str(request.url)), "proxy_id": pid, "auth": _keyed(request.headers, str(request.url))}
+        # Hot-Swap keep-alive recovery: allow at most 1 automatic retry strictly for idempotent GET/HEAD requests
+        # when proxy-manager cuts an active tunnel during a swap; mutating methods are never retried blindly.
+        can_retry = slot_id is not None and request.method.upper() in _IDEMPOTENT_METHODS
         try:
-            response = await self._transport(url).handle_async_request(request)
+            try:
+                response = await self._transport(url).handle_async_request(request)
+            except (httpx.ProxyError, httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError,
+                    httpx.ConnectError, ConnectionResetError):
+                if not can_retry:
+                    raise
+                response = await self._transport(url).handle_async_request(request)
         except (httpx.HTTPError, OSError, TimeoutError) as e:
-            record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}"[:300])
+            record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}")
             raise
+        elapsed_s = time.monotonic() - t0
+        if slot_id is not None and _pm_client is not None:
+            _pm_client.enqueue_telemetry(
+                slot_id=slot_id, domain=request.url.host, status_code=response.status_code, latency_ms=elapsed_s * 1000.0
+            )
         size = response.headers.get("content-length")
-        record(**common, elapsed_s=time.monotonic() - t0, status=response.status_code,
+        record(**common, elapsed_s=elapsed_s, status=response.status_code,
                size=int(size) if size and size.isdigit() else None)
         return response
 
@@ -323,17 +620,30 @@ def install_requests_hook() -> None:
             return send(session, req, **kwargs)
         proxies = kwargs.get("proxies") or session.proxies or {}
         used = proxies.get(u.scheme) or proxies.get("all")
-        pid = next((i for i, a in _set.urls.items() if a == used), None) if used else None
+        slot_id = _set.pm_url_to_slot.get(used) if used else None
+        pid = next((i for i, a in _set.urls.items() if a == used), None) if (used and slot_id is None) else None
+        method = (req.method or "GET").upper()
+        can_retry = slot_id is not None and method in _IDEMPOTENT_METHODS
         t0 = time.monotonic()
-        common = {"service": service, "method": req.method or "GET", "host": u.hostname or "",
+        common = {"service": service, "method": method, "host": u.hostname or "",
                   "path": clean_path(req.url), "proxy_id": pid, "auth": _keyed({k.lower() for k in req.headers}, req.url)}
         try:
-            response = send(session, req, **kwargs)
+            try:
+                response = send(session, req, **kwargs)
+            except (requests.exceptions.ProxyError, requests.exceptions.ConnectionError, ConnectionResetError):
+                if not can_retry:
+                    raise
+                response = send(session, req, **kwargs)
         except (requests.RequestException, OSError, TimeoutError) as e:
-            record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}"[:300])
+            record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}")
             raise
+        elapsed_s = time.monotonic() - t0
+        if slot_id is not None and _pm_client is not None:
+            _pm_client.enqueue_telemetry(
+                slot_id=slot_id, domain=u.hostname or "", status_code=response.status_code, latency_ms=elapsed_s * 1000.0
+            )
         size = response.headers.get("content-length")
-        record(**common, elapsed_s=time.monotonic() - t0, status=response.status_code,
+        record(**common, elapsed_s=elapsed_s, status=response.status_code,
                size=int(size) if size and size.isdigit() else None)
         return response
 
@@ -357,20 +667,25 @@ def install_spotapi_hook() -> None:
         service = service_of(u.hostname)
         if service is None:
             return await request(self, method, url, *args, **kwargs)
-        pid, _ = proxy_url(service, None)
+        pid, _, slot_id = proxy_route(service, None)
         t0 = time.monotonic()
         common = {"service": service, "method": str(method), "host": u.hostname or "", "path": clean_path(url),
                   "proxy_id": pid, "auth": None}
         try:
             response = await request(self, method, url, *args, **kwargs)
         except (SpotAPIError, OSError, TimeoutError) as e:
-            record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}"[:300])
+            record(**common, elapsed_s=time.monotonic() - t0, error=f"{type(e).__name__}: {e}")
             raise
+        elapsed_s = time.monotonic() - t0
         try:
             status = response.status_code.as_int()
         except (AttributeError, TypeError, ValueError):
             status = None
-        record(**common, elapsed_s=time.monotonic() - t0, status=status, size=len(getattr(response, "body", b"") or b"") or None)
+        if slot_id is not None and status is not None and _pm_client is not None:
+            _pm_client.enqueue_telemetry(
+                slot_id=slot_id, domain=u.hostname or "", status_code=status, latency_ms=elapsed_s * 1000.0
+            )
+        record(**common, elapsed_s=elapsed_s, status=status, size=len(getattr(response, "body", b"") or b"") or None)
         return response
 
     HTTPClient.request = journaled
@@ -444,10 +759,15 @@ async def start(*, sweeping: bool) -> None:
 
 
 async def stop() -> None:
+    global _pm_client, _pm_ready, _pm_config_key
     for t in _running:
         t.cancel()
     await asyncio.gather(*_running, return_exceptions=True)
     _running.clear()
+    if _pm_client is not None:
+        old, _pm_client, _pm_ready, _pm_config_key = _pm_client, None, False, None
+        with suppress(Exception):
+            await old.aclose()
     await flush()
 
 
