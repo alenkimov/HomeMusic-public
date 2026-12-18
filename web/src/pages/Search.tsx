@@ -129,7 +129,7 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
               maxLength={512}
               enterKeyHint="search"
               className="h-12 w-0 min-w-0 flex-1 appearance-none bg-transparent pl-1.5 text-base outline-none [&::-webkit-search-cancel-button]:appearance-none"
-              placeholder="Трек, артист, альбом или просьба"
+              placeholder="Трек, артист или альбом"
               aria-label="Поиск"
               value={q}
               onChange={(e) => setQ(e.target.value)}
