@@ -23,7 +23,7 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
     TelegramUnauthorizedError,
 )
-from aiogram.types import BufferedInputFile, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import BufferedInputFile, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaAudio
 from aiogram.utils.token import TokenValidationError, validate_token
 from PIL import Image
 
@@ -240,3 +240,115 @@ async def send_audio(token: str, chat_id: str, path: Path, *, filename: str, tit
         for text in after:
             await bot.send_message(chat_id=chat, text=text, parse_mode="HTML",
                                    reply_to_message_id=getattr(sent, "message_id", None))
+
+
+@dataclass(frozen=True)
+class PlaylistAudioItem:
+    path: Path
+    filename: str
+    title: str
+    performer: str
+    duration_s: int | None = None
+    cover: bytes | None = None
+
+
+def _tracks_word(n: int) -> str:
+    m10, m100 = n % 10, n % 100
+    if m10 == 1 and m100 != 11:
+        return f"{n} трек"
+    if 2 <= m10 <= 4 and not (12 <= m100 <= 14):
+        return f"{n} трека"
+    return f"{n} треков"
+
+
+async def send_playlist(
+    token: str,
+    chat_id: str,
+    *,
+    name: str,
+    total_tracks: int,
+    items: list[PlaylistAudioItem],
+    favorite_data: str,
+    queue_data: str,
+    cover: bytes | None = None,
+    playlist_url: str | None = None,
+    sender_id: int | None = None,
+) -> None:
+    """Send a playlist as strictly one Telegram message:
+    - 0 tracks: playlist cover photo (or text) with link and inline buttons (`В очередь` + `❤️`).
+    - 1 track: single audio with playlist header, link and inline buttons.
+    - 2..5 tracks: audio media group with a unified caption on the last track (Telegram disallows reply_markup on media groups).
+    """
+    markup = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="В очередь", callback_data=queue_data),
+        InlineKeyboardButton(text="❤️", callback_data=favorite_data),
+    ]])
+    chat = int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id
+    async with bot_of(token, SEND_WAIT_S) as bot:
+        signature_plain = ""
+        if sender_id is not None:
+            sender = await bot.get_chat(chat_id=sender_id, request_timeout=10)
+            if sender.username:
+                signature_plain = f"От @{sender.username}"
+
+        title_line = f"<b>{html.escape(name[:200], quote=False)}</b>"
+        if total_tracks > 0:
+            title_line += f" · {_tracks_word(total_tracks)}"
+        parts = [title_line]
+        if signature_plain:
+            parts.append(html.escape(signature_plain, quote=False))
+        if playlist_url:
+            parts.append(f'<a href="{html.escape(playlist_url, quote=True)}">Открыть в HomeMusic</a>')
+        caption = "\n".join(parts)
+
+        if not items:
+            if cover:
+                await bot.send_photo(
+                    chat_id=chat,
+                    photo=BufferedInputFile(cover, filename="playlist.jpg"),
+                    caption=caption,
+                    parse_mode="HTML",
+                    reply_markup=markup,
+                    request_timeout=SEND_WAIT_S,
+                )
+            else:
+                await bot.send_message(
+                    chat_id=chat,
+                    text=caption,
+                    parse_mode="HTML",
+                    reply_markup=markup,
+                    disable_web_page_preview=True,
+                )
+            return
+
+        if len(items) == 1:
+            item = items[0]
+            thumb = thumbnail(item.cover)
+            await bot.send_audio(
+                chat_id=chat,
+                audio=FSInputFile(item.path, filename=item.filename),
+                title=item.title[:256],
+                performer=item.performer[:256],
+                duration=int(item.duration_s) if item.duration_s else None,
+                thumbnail=BufferedInputFile(thumb, filename="cover.jpg") if thumb else None,
+                caption=caption,
+                parse_mode="HTML",
+                reply_markup=markup,
+                request_timeout=SEND_WAIT_S,
+            )
+            return
+
+        media: list[InputMediaAudio] = []
+        last_idx = len(items) - 1
+        for idx, item in enumerate(items):
+            thumb = thumbnail(item.cover)
+            media.append(InputMediaAudio(
+                media=FSInputFile(item.path, filename=item.filename),
+                title=item.title[:256],
+                performer=item.performer[:256],
+                duration=int(item.duration_s) if item.duration_s else None,
+                thumbnail=BufferedInputFile(thumb, filename="cover.jpg") if thumb else None,
+                caption=caption if idx == last_idx else None,
+                parse_mode="HTML" if idx == last_idx else None,
+            ))
+        await bot.send_media_group(chat_id=chat, media=media, request_timeout=SEND_WAIT_S)

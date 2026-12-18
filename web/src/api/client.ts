@@ -702,6 +702,8 @@ export const api = {
   telegramChatsRefresh: () => request<TelegramChat[]>('POST', '/api/telegram/chats/refresh'),
   telegramSend: (body: { nd_song_id?: string | null; ref?: string | null; with_lyrics?: boolean | null; chat?: number | null; anonymous?: boolean }) =>
     request<Answer<'/api/telegram/send', 'post'>>('POST', '/api/telegram/send', { json: body }),
+  telegramSendPlaylist: (body: { playlist_id: string; track_ids: number[]; chat?: number | null; anonymous?: boolean }) =>
+    request<{ ok: boolean; name: string; tracks_sent: number; light: boolean }>('POST', '/api/telegram/send-playlist', { json: body }),
   // tags of tracks (lib/tags.ts)
   tags: () => request<TagsData>('GET', '/api/tags'),
   tagGenreSources: () => request<GenreSourcesData>('GET', '/api/tags/genre-sources'),

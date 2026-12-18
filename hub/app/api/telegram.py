@@ -5,15 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from mutagen import MutagenError
+from pydantic import Field
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import light, links, telegram, telegram_chats
+from app import light, links, playlists, telegram, telegram_chats
+from app.api.playlists import _collage_jpeg
 from app.auth import current_user
 from app.config import get_settings
 from app.db import get_session
@@ -23,12 +25,19 @@ from app.library.versions import label_of
 from app.lyrics import service as lyrics_service
 from app.models.accounts import User
 from app.models.integrations import TelegramGroup
+from app.models.library import Track
+from app.models.playlists import Playlist, PlaylistCover, PlaylistItem
+from app.net import make_client
 from app.schema import Schema
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/telegram", tags=["telegram"])
 
 LIGHT_WAIT_S = 120  # a file over Telegram's limit or needing transcoding; making one takes a while
+MAX_PLAYLIST_SEND_TRACKS = 5
+MEDIA_GROUP_MAX_BYTES = 46 * 1024 * 1024  # keep total multipart upload safely under Telegram Bot API's 50 MB limit
+PLAYLIST_COVER_PX = 600
+PLAYLIST_COVER_MAX_BYTES = 20 * 1024 * 1024
 # Telegram Bot API `sendAudio` only guarantees the music player widget for `.mp3` and AAC `.m4a`;
 # `.opus`/`.ogg` (including `light.OPUS`) are turned into voice messages and `.flac`/`.webm` can degrade to documents.
 TELEGRAM_AUDIO_SUFFIXES = frozenset({".mp3", ".m4a"})
@@ -102,6 +111,20 @@ class TelegramSentOut(Schema):
     version_label: str | None = None
     light: bool = False  # the light copy was sent (the file is over Telegram's limit)
     lyrics: bool = False  # the track's text went with it
+
+
+class TelegramSendPlaylistIn(Schema):
+    playlist_id: str = Field(min_length=1, max_length=64)
+    track_ids: list[int] = Field(default_factory=list, max_length=MAX_PLAYLIST_SEND_TRACKS)
+    chat: int | None = None
+    anonymous: bool = False
+
+
+class TelegramSentPlaylistOut(Schema):
+    ok: bool = True
+    name: str
+    tracks_sent: int = 0
+    light: bool = False
 
 
 async def _bot() -> telegram.SharedBot | None:
@@ -279,3 +302,168 @@ async def send(body: TelegramSendIn, user: User = Depends(current_user),
     except telegram.TelegramError as e:
         raise HTTPException(502, str(e)) from e
     return TelegramSentOut(title=track.title, version_label=version_label, light=is_light, lyrics=bool(text))
+
+
+async def _playlist_cover_bytes(s: AsyncSession, playlist_id: int) -> bytes | None:
+    """Resolve a playlist cover for Telegram: user's own JPEG first, else a 2x2 collage of its tracks' covers."""
+    own = await s.get(PlaylistCover, playlist_id)
+    if own is not None and own.image:
+        return own.image
+
+    raws: list[bytes] = []
+    lib_dir = get_settings().library_dir
+    rows = list((await s.scalars(
+        select(Track.path).join(PlaylistItem, PlaylistItem.track_id == Track.id)
+        .where(PlaylistItem.playlist_id == playlist_id, Track.path.is_not(None))
+        .order_by(PlaylistItem.position, PlaylistItem.id)
+        .limit(16)
+    )).all())
+    seen_hashes: set[int] = set()
+    for rel in rows:
+        if len(raws) >= 4:
+            break
+        src = lib_dir / rel
+        if not src.is_file():
+            continue
+        try:
+            cov = await asyncio.to_thread(tagger.read_cover, src)
+        except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError):
+            continue
+        if cov and (h := hash(cov)) not in seen_hashes:
+            seen_hashes.add(h)
+            raws.append(cov)
+
+    if len(raws) < 4:
+        urls = await playlists.collage_cover_urls(s, playlist_id, limit=4)
+        if urls:
+            async def fetch_one(client, url: str) -> bytes | None:
+                try:
+                    r = await client.get(url)
+                    r.raise_for_status()
+                    return r.content if len(r.content) <= PLAYLIST_COVER_MAX_BYTES else None
+                except (*EXTERNAL_ERRORS, ValueError):
+                    return None
+
+            async with make_client(timeout=10) as client:
+                got = await asyncio.gather(*(fetch_one(client, u) for u in urls))
+            for b in got:
+                if b and len(raws) < 4 and (h := hash(b)) not in seen_hashes:
+                    seen_hashes.add(h)
+                    raws.append(b)
+
+    if not raws:
+        return None
+    try:
+        return await asyncio.to_thread(_collage_jpeg, raws[:4], PLAYLIST_COVER_PX)
+    except (ValueError, OSError) as e:
+        log.info("telegram: playlist %s collage failed: %r", playlist_id, e)
+        return None
+
+
+async def _force_aac(src: Path, track_id: int) -> Path | None:
+    stat = await asyncio.to_thread(src.stat)
+    ident = f"lib:{track_id}:{stat.st_size}:{stat.st_mtime_ns}"
+    try:
+        return await asyncio.wait_for(light.convert(src, ident, light.AAC), timeout=LIGHT_WAIT_S)
+    except (RuntimeError, OSError, TimeoutError) as e:
+        log.warning("telegram: AAC compression of %s failed: %r", src.name, e)
+        return None
+
+
+@router.post("/send-playlist", response_model=TelegramSentPlaylistOut)
+async def send_playlist(body: TelegramSendPlaylistIn, user: User = Depends(current_user),
+                        s: AsyncSession = Depends(get_session, scope="function")):
+    bot = await _required_bot()
+    await _linked_id(s, user, bot)
+    if not body.playlist_id.isdigit():
+        raise HTTPException(404, "Плейлист не найден")
+    p = await s.get(Playlist, int(body.playlist_id))
+    if p is None or p.kind != "user" or (p.user_id != user.id and not p.is_public):
+        raise HTTPException(404, "Плейлист не найден")
+
+    total_tracks = int(await s.scalar(select(func.count(PlaylistItem.id)).where(PlaylistItem.playlist_id == p.id)) or 0)
+    unique_ids = list(dict.fromkeys(body.track_ids))
+    if len(unique_ids) > MAX_PLAYLIST_SEND_TRACKS:
+        raise HTTPException(400, f"Можно прикрепить не больше {MAX_PLAYLIST_SEND_TRACKS} треков")
+
+    prepared: list[tuple[Track, Path, Path, int, bool]] = []
+    any_light = False
+    if unique_ids:
+        rows = list((await s.scalars(
+            select(Track).join(PlaylistItem, PlaylistItem.track_id == Track.id)
+            .where(PlaylistItem.playlist_id == p.id, PlaylistItem.track_id.in_(unique_ids))
+        )).all())
+        by_id = {t.id: t for t in rows}
+        lib_dir = get_settings().library_dir
+        for tid in unique_ids:
+            track = by_id.get(tid)
+            if track is None:
+                raise HTTPException(404, "Один из выбранных треков не найден в этом плейлисте")
+            if not track.path:
+                raise HTTPException(400, f"Трек «{track.title}» ещё не скачан на сервер")
+            src = lib_dir / track.path
+            if not src.is_file():
+                raise HTTPException(404, f"Файл трека «{track.title}» не найден в библиотеке")
+            path, is_light = await _prepare_audio(src, track.id)
+            size = (await asyncio.to_thread(path.stat)).st_size
+            prepared.append((track, src, path, size, is_light))
+            any_light = any_light or is_light
+
+        # Telegram Bot API enforces a 50 MB limit on the entire multipart upload of `sendMediaGroup`.
+        if len(prepared) >= 2 and sum(x[3] for x in prepared) > MEDIA_GROUP_MAX_BYTES:
+            order = sorted(range(len(prepared)), key=lambda i: prepared[i][3], reverse=True)
+            for idx in order:
+                if sum(x[3] for x in prepared) <= MEDIA_GROUP_MAX_BYTES:
+                    break
+                track, src, path, size, is_light = prepared[idx]
+                aac = await _force_aac(src, track.id)
+                if aac is not None:
+                    new_size = (await asyncio.to_thread(aac.stat)).st_size
+                    if new_size < size:
+                        prepared[idx] = (track, src, aac, new_size, True)
+                        any_light = True
+            if sum(x[3] for x in prepared) > telegram.MAX_FILE_BYTES:
+                raise HTTPException(413, "Выбранные треки вместе больше 50 МБ — выберите меньше треков")
+
+    audio_items: list[telegram.PlaylistAudioItem] = []
+    for track, src, path, _, _ in prepared:
+        try:
+            cov = await asyncio.to_thread(tagger.read_cover, src)
+        except (tagger.UnsupportedFormat, MutagenError, OSError, ValueError):
+            cov = None
+        version_label = await label_of(s, track.id)
+        display_title = f"{track.title} ({version_label})" if version_label else track.title
+        fname = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", f"{track.artist} - {track.title}").strip()[:120] or "track"
+        audio_items.append(telegram.PlaylistAudioItem(
+            path=path,
+            filename=f"{fname}{path.suffix.lower()}",
+            title=display_title,
+            performer=track.artist,
+            duration_s=track.duration_s,
+            cover=cov,
+        ))
+
+    cover_bytes = await _playlist_cover_bytes(s, p.id) if not audio_items else None
+    playlist_url = links.playlist_open_url(p.id)
+    favorite_data = telegram_chats.playlist_button_data(p, "like")
+    queue_data = telegram_chats.playlist_button_data(p, "queue")
+
+    await s.commit()
+    sender_id = await _linked_id(s, user, bot)
+    target = sender_id if body.chat is None else (await _allowed_group(s, bot, body.chat, sender_id)).chat_id
+    try:
+        await telegram.send_playlist(
+            bot.token,
+            target,
+            name=p.name,
+            total_tracks=total_tracks,
+            items=audio_items,
+            favorite_data=favorite_data,
+            queue_data=queue_data,
+            cover=cover_bytes,
+            playlist_url=playlist_url,
+            sender_id=None if body.anonymous else int(sender_id),
+        )
+    except telegram.TelegramError as e:
+        raise HTTPException(502, str(e)) from e
+    return TelegramSentPlaylistOut(name=p.name, tracks_sent=len(audio_items), light=any_light)

@@ -93,6 +93,14 @@ def open_url(*, deezer: str | None = None, isrc: str | None = None, spotify: str
     return f"{base}/open?{urlencode(fields)}"
 
 
+def playlist_open_url(playlist_id: int) -> str | None:
+    """Direct «HomeMusic» link of a Hub playlist (`/open?pl=<id>` — triggers Android App Links and web routing)."""
+    base = public_origin()
+    if not base or playlist_id <= 0:
+        return None
+    return f"{base}/open?{urlencode({'pl': str(playlist_id)})}"
+
+
 def of_ids(ids: dict[str, str], urls: dict[str, str] | None = None, homemusic: str | None = None) -> dict[str, Any]:
     """`ids`: service -> the track's id there; `urls`: service -> a ready link."""
     urls = {**{k: URLS[k].format(v) for k, v in ids.items() if k in URLS}, **(urls or {})}

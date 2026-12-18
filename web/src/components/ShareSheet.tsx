@@ -202,7 +202,7 @@ function Body({ tracks }: { tracks: readonly ShareTrack[] }) {
   );
 }
 
-function ServiceLinkTile({
+export function ServiceLinkTile({
   service,
   label,
   full,
@@ -293,7 +293,7 @@ function ServiceLinkTile({
 }
 
 /** A chat of the bot: its picture (or its letters on a colour of its own), its name, what it is. */
-function ChatTile({ chat, onClick }: { chat: TelegramChat; onClick: () => void }) {
+export function ChatTile({ chat, onClick }: { chat: TelegramChat; onClick: () => void }) {
   const mine = chat.kind === 'private';
   const letters = chat.title.replace(/@\S+/g, '').trim().split(/\s+/).slice(0, 2).map((w) => Array.from(w)[0] ?? '').join('').toLocaleUpperCase('ru') || '?';
   return (

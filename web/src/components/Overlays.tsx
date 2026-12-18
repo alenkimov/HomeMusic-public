@@ -16,6 +16,7 @@ import { closePlaylistMenu, usePlaylistMenu } from '../lib/playlistMenu';
 import { closeReportTrack, useReportTrack } from '../lib/reportTrack';
 import { closeTrackMenu } from '../lib/trackMenu';
 import { closeShare, useShare } from '../lib/shareTrack';
+import { closePlaylistShare, usePlaylistShare } from '../lib/sharePlaylist';
 import { closeTagsSheet, useTagsSheet } from '../lib/tags';
 import { closeTelegramSetup, useTelegramSetup } from '../lib/telegram';
 import { closeTrackEdit, useTrackEdit } from '../lib/trackEdit';
@@ -27,6 +28,7 @@ const LazyCoverPicker = lazy(() => import('./CoverPicker').then((m) => ({ defaul
 const LazyFindFile = lazy(() => import('./FindFile').then((m) => ({ default: m.FindFile })));
 const LazyVersions = lazy(() => import('./Versions').then((m) => ({ default: m.Versions })));
 const LazyShareSheet = lazy(() => import('./ShareSheet').then((m) => ({ default: m.ShareSheet })));
+const LazySharePlaylistSheet = lazy(() => import('./SharePlaylistSheet').then((m) => ({ default: m.SharePlaylistSheet })));
 const LazyTagsSheet = lazy(() => import('./Tags').then((m) => ({ default: m.TagsSheet })));
 const LazyTelegramSetup = lazy(() => import('./TelegramSetup').then((m) => ({ default: m.TelegramSetup })));
 const LazyBulkPlaylists = lazy(() => import('./PlaylistsButton').then((m) => ({ default: m.BulkPlaylists })));
@@ -44,6 +46,7 @@ export function closeAccountOverlays() {
   closeTrackMenu();
   closePlaylistsSheet();
   closeShare();
+  closePlaylistShare();
   closeTagsSheet();
   closeTelegramSetup();
   closeTrackEdit();
@@ -82,6 +85,10 @@ function ShareSheetHost() {
   return useShare().length > 0 ? <Suspense fallback={null}><LazyShareSheet /></Suspense> : null;
 }
 
+function SharePlaylistSheetHost() {
+  return usePlaylistShare() ? <Suspense fallback={null}><LazySharePlaylistSheet /></Suspense> : null;
+}
+
 function EqualizerSheetHost() {
   return useEqualizerOpen() ? <Suspense fallback={null}><LazyEqualizerSheet /></Suspense> : null;
 }
@@ -107,6 +114,7 @@ export function Overlays() {
       <VersionsHost />
       <TelegramSetupHost />
       <ShareSheetHost />
+      <SharePlaylistSheetHost />
       <EqualizerSheetHost />
       <ReportModalHost />
       <PlaylistsSheet />

@@ -30,7 +30,7 @@ from app.models.accounts import User
 from app.models.base import utcnow
 from app.models.integrations import TelegramAccount, TelegramGroup
 from app.models.library import Track
-from app.models.playlists import Playlist, PlaylistItem
+from app.models.playlists import Playlist, PlaylistItem, SavedPlaylist
 from app.play_events import FavoriteTarget
 
 log = logging.getLogger(__name__)
@@ -39,6 +39,7 @@ POLL_S = 25
 _LINK_TTL = timedelta(minutes=15)
 _LINK = re.compile(r"hm_[A-Za-z0-9_-]{32}")
 _TRACK_BUTTON = re.compile(r"(like|queue):([1-9][0-9]{0,18}):[a-f0-9]{32}")
+_PLAYLIST_BUTTON = re.compile(r"(pl_like|pl_queue):([1-9][0-9]{0,18}):[a-f0-9]{32}")
 _TG_ERRORS = (TelegramAPIError, TimeoutError, OSError)
 _offsets: dict[str, int] = {}
 _poll_lock = asyncio.Lock()
@@ -231,6 +232,54 @@ def track_button_data(track: Track, action: str) -> str:
     return f"{key}:{signature[:16].hex()}"
 
 
+def playlist_button_data(playlist: Playlist, action: str) -> str:
+    key = f"pl_{action}:{playlist.id}"
+    message = f"telegram:{key}:{playlist.created_at.isoformat()}"
+    signature = hmac.digest(get_settings().hub_secret_key.encode("ascii"), message.encode("ascii"), "sha256")
+    return f"{key}:{signature[:16].hex()}"
+
+
+async def _playlist_action(s: AsyncSession, shared: telegram.SharedBot, query: CallbackQuery) -> tuple[int | None, str]:
+    data = query.data or ""
+    match = _PLAYLIST_BUTTON.fullmatch(data)
+    if not match or query.from_user.is_bot or int(match[2]) > 2**63 - 1:
+        return None, "Кнопка недоступна"
+    user = await s.scalar(select(User).join(TelegramAccount, TelegramAccount.user_id == User.id).where(
+        TelegramAccount.bot_id == shared.id, TelegramAccount.telegram_id == str(query.from_user.id)))
+    if user is None:
+        return None, "Подключите Telegram в HomeMusic → Меню → Telegram бот"
+    action, ident = match.groups()
+    playlist = await s.get(Playlist, int(ident))
+    raw_action = action.removeprefix("pl_")
+    if playlist is None or not hmac.compare_digest(data, playlist_button_data(playlist, raw_action)):
+        return None, "Этот плейлист недоступен"
+    if playlist.kind != "user" or (playlist.user_id != user.id and not playlist.is_public):
+        return None, "Плейлист скрыт владельцем"
+
+    if raw_action == "queue":
+        rows = list((await s.scalars(
+            select(Track).join(PlaylistItem, PlaylistItem.track_id == Track.id)
+            .where(PlaylistItem.playlist_id == playlist.id, Track.path.is_not(None))
+            .order_by(PlaylistItem.position, PlaylistItem.id)
+        )).all())
+        if not rows:
+            return None, "В плейлисте нет скачанных треков"
+        count = await playback_queue.append(
+            s, user.id, [playback_queue.from_track(t) for t in rows],
+            source_key=f"tg:{_digest(query.id)[:48]}",
+        )
+        return (user.id if count else None), (f"Добавлено в очередь: {count}" if count else "Уже добавлено в очередь")
+
+    if playlist.user_id == user.id:
+        return None, "Это ваш плейлист"
+    exists = await s.scalar(select(SavedPlaylist.playlist_id).where(
+        SavedPlaylist.user_id == user.id, SavedPlaylist.playlist_id == playlist.id))
+    if exists is not None:
+        return None, "Плейлист уже в вашей медиатеке"
+    await s.execute(insert(SavedPlaylist).values(user_id=user.id, playlist_id=playlist.id).on_conflict_do_nothing())
+    return user.id, "Плейлист сохранён в медиатеку"
+
+
 async def _track_action(s: AsyncSession, shared: telegram.SharedBot, query: CallbackQuery) -> tuple[int | None, str]:
     data = query.data or ""
     match = _TRACK_BUTTON.fullmatch(data)
@@ -261,24 +310,28 @@ async def _track_action(s: AsyncSession, shared: telegram.SharedBot, query: Call
 
 
 async def _answer_track_button(shared: telegram.SharedBot, bot: Bot, query: CallbackQuery) -> None:
-    enqueue_track = (query.data or "").startswith("queue:")
+    data = query.data or ""
+    is_playlist = data.startswith(("pl_like:", "pl_queue:"))
+    enqueue_item = data.startswith(("queue:", "pl_queue:"))
     try:
         async with session_scope() as s:
-            user_id, text = await _track_action(s, shared, query)
+            user_id, text = await (_playlist_action(s, shared, query) if is_playlist else _track_action(s, shared, query))
     except (*EXTERNAL_ERRORS, SQLAlchemyError, ValueError) as exc:
-        log.warning("telegram: track button failed: %s", type(exc).__name__)
-        target = "очередь" if enqueue_track else "Любимое"
+        log.warning("telegram: button failed: %s", type(exc).__name__)
+        target = "очередь" if enqueue_item else ("медиатеку" if is_playlist else "Любимое")
         text = f"Не удалось добавить в {target}. Попробуйте ещё раз"
     else:
         if user_id is not None:
-            if enqueue_track:
+            if enqueue_item:
                 playback_queue.publish(user_id)
+            elif is_playlist:
+                bus.publish(user_id, "library", {"kind": "playlist"})
             else:
                 bus.publish(user_id, "library", {"kind": "starred"})
     try:
         await bot.answer_callback_query(callback_query_id=query.id, text=text, request_timeout=5)
     except _TG_ERRORS:
-        log.info("telegram: could not answer track button")
+        log.info("telegram: could not answer button")
 
 
 async def _read(shared: telegram.SharedBot, bot: Bot, wait: int) -> None:

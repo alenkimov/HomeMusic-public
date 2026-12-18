@@ -97,3 +97,35 @@ export async function deliverToTelegram(tracks: readonly ShareTrack[], { withLyr
   }
 }
 
+/** Sends a Hub playlist as one Telegram message: cover + buttons (0 tracks), single audio + buttons (1 track),
+ * or an audio media group (2..5 tracks). */
+export async function deliverPlaylistToTelegram(
+  playlistId: string,
+  name: string,
+  trackIds: readonly number[],
+  { anonymous = false, chat = null }: Omit<DeliveryOptions, 'withLyrics'> = {},
+): Promise<void> {
+  const session = apiSessionSignal();
+  const to = chat && chat.kind !== 'private' ? `в «${chat.title}»` : 'в Telegram';
+  const chatId = chat?.kind === 'private' ? null : chat?.id ?? null;
+  if (sending) return void toast('Предыдущая отправка в Telegram ещё идёт', 'info', undefined, true);
+  sending = true;
+  try {
+    const suffix = trackIds.length ? ` (${tracksWord(trackIds.length)})` : '';
+    toast(`Отправляю ${to}: плейлист «${name}»${suffix}…`, 'info', undefined, true);
+    const r = await attempt(() => api.telegramSendPlaylist({
+      playlist_id: playlistId,
+      track_ids: [...trackIds],
+      chat: chatId,
+      anonymous,
+    }));
+    if (r && !session.aborted) {
+      const sentNote = r.tracks_sent > 0 ? ` · ${tracksWord(r.tracks_sent)}` : '';
+      const lightNote = r.light ? ' (часть сжата до лимита 50 МБ)' : '';
+      toast(`Отправлено ${to}: «${r.name}»${sentNote}${lightNote}`, 'success', undefined, true);
+    }
+  } finally {
+    sending = false;
+  }
+}
+

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useBackDismiss } from '../lib/backDismiss';
 import { api } from '../api/client';
 import { closePlaylistMenu, usePlaylistMenu, type MenuPlaylist } from '../lib/playlistMenu';
+import { openPlaylistShare } from '../lib/sharePlaylist';
 import { goBack, navigate } from '../lib/router';
 import { attempt, confirmDialog } from '../lib/ui';
 import type { ComponentProps } from 'react';
@@ -65,6 +66,17 @@ export function PlaylistMenu() {
           onClose={closePlaylistMenu}
           entries={[
             location.hash !== '#' + page && { icon: 'external', label: 'Открыть плейлист', onSelect: () => navigate(page) },
+            {
+              icon: 'share',
+              label: 'Поделиться',
+              onSelect: () => openPlaylistShare({
+                id: p.id,
+                name: p.name,
+                is_public: p.is_public,
+                editable: p.editable,
+                cover_url: p.cover_url,
+              }),
+            },
             { icon: 'copy', priority: 'title', label: 'Скопировать название', onSelect: () => void copyText(p.name) },
             { icon: 'edit', priority: 'title', label: 'Переименовать', shortcut: 'F2', onSelect: () => setRenaming(p) },
             p.editable !== false && {

@@ -83,9 +83,9 @@ export const clientExtras = {
     request<Answer<'/api/links', 'get'>>(
       'GET', withQuery('/api/links', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), { signal }),
   /** a «HomeMusic» link opened here: the library's track, the catalog's, or the words to search by */
-  openLink: (q: { dz?: string | null; isrc?: string | null; sp?: string | null; a?: string | null; t?: string | null; url?: string | null }, signal?: AbortSignal) =>
-    request<Answer<'/api/links/open', 'get'>>(
-      'GET', withQuery('/api/links/open', { dz: q.dz ?? undefined, isrc: q.isrc ?? undefined, sp: q.sp ?? undefined, a: q.a ?? undefined, t: q.t ?? undefined, url: q.url ?? undefined }), { signal }),
+  openLink: (q: { dz?: string | null; isrc?: string | null; sp?: string | null; a?: string | null; t?: string | null; url?: string | null; pl?: string | null }, signal?: AbortSignal) =>
+    request<Answer<'/api/links/open', 'get'> & { hub_playlist_id?: string | null }>(
+      'GET', withQuery('/api/links/open', { dz: q.dz ?? undefined, isrc: q.isrc ?? undefined, sp: q.sp ?? undefined, a: q.a ?? undefined, t: q.t ?? undefined, url: q.url ?? undefined, pl: q.pl ?? undefined }), { signal }),
   spotifyTrack: (q: { nd_song_id?: string | null; ref?: string | null }, signal?: AbortSignal) =>
     cachedGet<{ spotify_plays?: number | null; spotify_id?: string | null }>(
       withQuery('/api/links/spotify-track', { nd_song_id: q.nd_song_id ?? undefined, ref: q.ref ?? undefined }), signal),

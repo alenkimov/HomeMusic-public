@@ -48,6 +48,7 @@ import { useSavedListSearch } from '../lib/listSearchStore';
 import { useSavedTagFilter } from '../lib/tagFilterStore';
 import { attempt, confirmDialog, toast, toastError } from '../lib/ui';
 import { openPlaylistMenu, playlistMenuProps } from '../lib/playlistMenu';
+import { openPlaylistShare } from '../lib/sharePlaylist';
 import { useSmartPage } from '../lib/smartShuffle';
 import { filteredListId, likedListId, ndAlbumListId, ndArtistListId, playlistListId, selectionListId } from '../lib/playbackModes';
 import { titleWithVersion } from '../lib/versionLabels';
@@ -462,16 +463,34 @@ export function PlaylistPage({ id }: { id: string }) {
         listId={effectiveListId}
         menu={
           p.editable !== false ? (
-            <IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={(e) => openPlaylistMenu({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} />
+            <div className="flex items-center">
+              {p.kind === 'user' && (
+                <IconButton
+                  icon="share"
+                  label="Поделиться плейлистом"
+                  className="text-muted hover:text-fg"
+                  onClick={() => openPlaylistShare({ id, name: p.name, is_public: p.is_public, editable: p.editable, cover_url: p.cover_url, tracks: all })}
+                />
+              )}
+              <IconButton icon="more" label="Ещё" className="text-muted hover:text-fg" onClick={(e) => openPlaylistMenu({ id, name: p.name, is_public: p.is_public, cover_url: p.cover_url }, menuAtButton(e.currentTarget))} />
+            </div>
           ) : isForeignPublic ? (
-            <IconButton
-              icon="heart"
-              filled={Boolean(p.saved)}
-              busy={savingPublic}
-              label={p.saved ? 'Убрать из медиатеки' : 'Сохранить плейлист в медиатеку'}
-              className={p.saved ? '!text-accent' : 'text-muted hover:text-fg'}
-              onClick={() => void toggleSaveForeign()}
-            />
+            <div className="flex items-center">
+              <IconButton
+                icon="share"
+                label="Поделиться плейлистом"
+                className="text-muted hover:text-fg"
+                onClick={() => openPlaylistShare({ id, name: p.name, is_public: p.is_public, editable: false, cover_url: p.cover_url, tracks: all })}
+              />
+              <IconButton
+                icon="heart"
+                filled={Boolean(p.saved)}
+                busy={savingPublic}
+                label={p.saved ? 'Убрать из медиатеки' : 'Сохранить плейлист в медиатеку'}
+                className={p.saved ? '!text-accent' : 'text-muted hover:text-fg'}
+                onClick={() => void toggleSaveForeign()}
+              />
+            </div>
           ) : undefined
         }
         pin={<PinButton target={{ kind: 'playlist', path: `/playlist/${enc(id)}`, title: p.name, cover: p.cover_url }} />}

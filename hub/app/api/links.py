@@ -19,6 +19,7 @@ from app.errors import EXTERNAL_ERRORS
 from app.lyrics.service import track_of
 from app.models.accounts import User
 from app.models.library import Track
+from app.models.playlists import Playlist
 from app.schema import Schema
 from app.services import svc
 
@@ -48,6 +49,7 @@ class OpenOut(Schema):
     query: str | None = None  # all there is to go by: search for it
     artist_ref: str | None = None
     playlist_id: str | None = None
+    hub_playlist_id: str | None = None
 
 
 class AudienceTrackIn(Schema):
@@ -135,10 +137,17 @@ async def track_audience(body: AudienceIn, user: User = Depends(current_user)):
 async def open_link(dz: str | None = Query(None, pattern=r"^\d{1,20}$"), isrc: str | None = Query(None, max_length=20),
                     sp: str | None = Query(None, max_length=40), a: str | None = Query(None, max_length=300),
                     t: str | None = Query(None, max_length=300), url: str | None = Query(None, max_length=2048),
+                    pl: str | None = Query(None, pattern=r"^\d{1,18}$"),
                     user: User = Depends(current_user),
                     s: AsyncSession = Depends(get_session, scope="function")):
-    """A «HomeMusic» link someone shared, opened here: the track in this library, else in the catalog, else the
-    words to search by."""
+    """A «HomeMusic» link someone shared, opened here: a Hub playlist, a track in this library, else in the catalog,
+    else the words to search by."""
+
+    if pl:
+        p = await s.get(Playlist, int(pl))
+        if p is not None and p.kind == "user" and (p.user_id == user.id or p.is_public):
+            return OpenOut(hub_playlist_id=str(p.id), title=p.name)
+        return OpenOut()
 
     if url:
         try:
