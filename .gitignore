@@ -25,6 +25,8 @@ hub/app/static/
 # local data
 .agent-work/
 data/
+data/feedback/
+scratch/
 
 # android build artifacts and signing keys
 android/.gradle/
@@ -41,13 +43,10 @@ design-review/shots/
 *.log
 
 
-# Agent instructions and journals are kept out of the public repository
+# Legacy local agent scratchpads kept out of the public repository (AGENTS.md and .agents/skills/ ARE tracked)
 CLAUDE.md
-AGENTS.md
 **/CLAUDE.md
-**/AGENTS.md
 .claude/
-.agents/
 .codex/
 .codex-attachments/
 PROGRESS.md
