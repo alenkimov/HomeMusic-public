@@ -127,7 +127,7 @@ def _make_service(tmp_path: Path, *, allowed_chats: frozenset[int] = frozenset()
         proxy_url=None,
         debounce_s=debounce_s,
         ring_ttl_s=90.0,
-        daily_triage_limit=25,
+        daily_triage_limit=50,
         data_dir=data_dir,
         backlog_path=backlog,
         agentapi_bin=agentapi_bin,
@@ -148,6 +148,7 @@ def test_config_loads_dotenv_and_env_precedence(tmp_path: Path) -> None:
     assert "111:AAA" not in repr(cfg)
     assert cfg.allowed_chat_ids == frozenset({-10, -20})
     assert cfg.debounce_s == 15.0
+    assert cfg.daily_triage_limit == 50
     assert cfg.proxy_url == "socks5://127.0.0.1:1080"
 
 

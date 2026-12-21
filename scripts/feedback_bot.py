@@ -126,7 +126,7 @@ def load_config(repo_root: Path | None = None, environ: Mapping[str, str] | None
         allowed_chat_ids=frozenset(int(p.strip()) for p in val("FEEDBACK_CHAT_IDS").split(",") if p.strip()),
         proxy_url=val("FEEDBACK_PROXY_URL").strip() or None,
         debounce_s=float(val("FEEDBACK_DEBOUNCE_S", "120.0") or "120.0"), ring_ttl_s=float(val("FEEDBACK_RING_TTL_S", "90.0") or "90.0"),
-        daily_triage_limit=int(val("FEEDBACK_DAILY_TRIAGE_LIMIT", "25") or "25"), data_dir=data_dir, backlog_path=root / "docs" / "BACKLOG.md", agentapi_bin=agentapi,
+        daily_triage_limit=int(val("FEEDBACK_DAILY_TRIAGE_LIMIT", "50") or "50"), data_dir=data_dir, backlog_path=root / "docs" / "BACKLOG.md", agentapi_bin=agentapi,
     )
 
 @dataclass(frozen=True)
