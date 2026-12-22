@@ -12,6 +12,7 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, isAbort, setApiAccount } from './api/client';
 import { clearAccountMessages, toastError } from './lib/ui';
 import type { MeOut } from './api/types';
+import { reloadOnStaleChunk } from './components/ErrorBoundary';
 import { DesktopPlayer } from './components/DesktopPlayer';
 import { PlaybackTransferOffer } from './components/PlaybackDevices';
 import { ScrobblerBridge } from './components/ScrobblerBridge';
@@ -61,9 +62,18 @@ const searchTab = (v: string | null): 'catalog' | 'files' | 'reuploads' =>
 
 // Route screens and platform-only overlays are code-split so cold start only parses the shell + active route.
 const lazyNamed = <M, K extends keyof M>(load: () => Promise<M>, key: K) =>
-  lazy(async () => ({
-    default: (await load())[key] as M[K] extends ComponentType<infer P> ? ComponentType<P> : never,
-  }));
+  lazy(async () => {
+    try {
+      return {
+        default: (await load())[key] as M[K] extends ComponentType<infer P> ? ComponentType<P> : never,
+      };
+    } catch (err) {
+      if (reloadOnStaleChunk(err)) {
+        return new Promise<never>(() => {});
+      }
+      throw err;
+    }
+  });
 
 const AndroidUpdateSheet = lazyNamed(() => import('./components/AndroidUpdateSheet'), 'AndroidUpdateSheet');
 const HomePage = lazyNamed(() => import('./pages/Home'), 'HomePage');

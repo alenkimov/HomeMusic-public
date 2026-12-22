@@ -3,10 +3,30 @@ import { report } from '../lib/ui';
 
 const CHUNK_ERR = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError/i;
 const RELOAD_KEY = 'hm:chunk-reload';
+const UPDATE_RELOADED_FOR = 'hm-reloaded-for';
+
+function currentRoutePath(): string {
+  return (window.location.hash.replace(/^#/, '') || '/').split('?')[0];
+}
+
+function reloadGuardKey(): string {
+  return `${__HM_BUILD__}:${currentRoutePath()}`;
+}
 
 /** Update the controlling service worker first (otherwise `sw.js` serves the old hardcoded SHELL_HTML with the same
- * stale chunk hashes again), then reload the page. */
+ * stale chunk hashes again), record the server build so `lib/update.ts` avoids a double reload, then reload once. */
 async function reloadWithFreshWorker(): Promise<void> {
+  try {
+    const res = await fetch('/healthz', { cache: 'no-store' });
+    if (res.ok) {
+      const build = ((await res.json()) as { web_build?: string | null }).web_build;
+      if (build && build !== __HM_BUILD__) {
+        sessionStorage.setItem(UPDATE_RELOADED_FOR, build);
+      }
+    }
+  } catch (e) {
+    console.debug('healthz build check before chunk reload failed', e);
+  }
   const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
   if (sw) {
     try {
@@ -24,23 +44,23 @@ async function reloadWithFreshWorker(): Promise<void> {
           new Promise<void>((r) => setTimeout(r, 6000)),
         ]);
       }
-    } catch {
-      /* offline or SW blocked — still reload below */
+    } catch (e) {
+      console.debug('service worker update before chunk reload failed', e);
     }
   }
   window.location.reload();
 }
 
-/** Reload once on a stale lazy-loaded chunk after a server deploy; returns true if a reload was triggered. */
+/** Reload once per build and route on a stale lazy-loaded chunk after a deploy; returns true if a reload started. */
 export function reloadOnStaleChunk(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
   if (!CHUNK_ERR.test(msg)) return false;
+  const guard = reloadGuardKey();
   try {
-    const prev = Number(sessionStorage.getItem(RELOAD_KEY) || '0');
-    if (Date.now() - prev < 15_000) return false;
-    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
-  } catch {
-    // private mode or disabled storage — still reload once
+    if (sessionStorage.getItem(RELOAD_KEY) === guard) return false;
+    sessionStorage.setItem(RELOAD_KEY, guard);
+  } catch (e) {
+    console.debug('chunk reload guard storage unavailable', e);
   }
   void reloadWithFreshWorker();
   return true;
