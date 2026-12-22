@@ -609,6 +609,15 @@ async def add_name(s: AsyncSession, user_id: int | None, artist: Artist, name: s
     row = (await s.execute(select(ArtistName).where(ArtistName.key == key(name)))).scalar_one_or_none()
     if row is not None:
         if row.artist_id == artist.id:
+            if row.name != name:
+                old_name = row.name
+                row.name = name
+                _journal(s, user_id, artist.id, {"name": [old_name, name]})
+                if row.key == key(artist.name) and artist.name != name:
+                    _journal(s, user_id, artist.id, {"main": [artist.name, name]})
+                    artist.name = name
+                    await drop_artist_pages(s, artist.id)
+                await s.flush()
             return row
         other = await s.get(Artist, row.artist_id)
         raise Taken(row.artist_id, other.name if other else name)

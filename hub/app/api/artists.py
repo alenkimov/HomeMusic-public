@@ -144,13 +144,14 @@ async def add_name(artist_id: int, body: NameIn, user: User = Depends(require_pe
                    s: AsyncSession = Depends(get_session, scope="function")):
     """One more spelling. 409 with the artist who has it already: the two may be joined (`/merge`)."""
     a = await _artist(s, artist_id)
+    prev_main = a.name
     try:
         await artists.add_name(s, user.id, a, body.name)
     except artists.Taken as e:
         raise HTTPException(409, {"artist_id": e.artist_id, "name": e.name}) from e
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    return await _done(s, user, a)
+    return await _done(s, user, a, rewrite=a.name != prev_main)
 
 
 @router.delete("/{artist_id}/names/{name_id}", response_model=ArtistCardOut)

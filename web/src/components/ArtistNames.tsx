@@ -275,7 +275,9 @@ function Window({ card, onChange, onClose, onProfileDetached }: {
   const addName = async (name: string) => {
     // a name that is somebody's: the two are joined, by the listener's word
     const theirs = (await api.artistFind(name).catch(() => [])).find((x) => x.id !== card.id && x.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
-    return theirs ? merge({ other_id: theirs.id }, theirs.name) : run(() => api.artistAddName(card.id, name));
+    if (theirs) return merge({ other_id: theirs.id }, theirs.name);
+    const sameMain = card.names.some((n) => n.main && n.name.toLocaleLowerCase() === name.toLocaleLowerCase() && n.name !== name);
+    return run(() => api.artistAddName(card.id, name), sameMain ? REWRITE : undefined);
   };
 
   return (
@@ -396,7 +398,8 @@ function AddField({ card, onMerge, onProject, onName, onNavigate }: {
   });
   const taken = new Set([card.id, ...card.projects.map((p) => p.id)]);
   const found = asked === typed && !picks.loading ? (picks.data ?? []).filter((x) => !taken.has(x.id)) : [];
-  const known = card.names.some((n) => n.name.toLocaleLowerCase() === typed.toLocaleLowerCase());
+  const known = card.names.some((n) => n.name === typed);
+  const caseChange = !known && card.names.some((n) => n.name.toLocaleLowerCase() === typed.toLocaleLowerCase());
   const done = (ok: boolean) => ok && setText('');
   return (
     <section>
@@ -432,7 +435,7 @@ function AddField({ card, onMerge, onProject, onName, onNavigate }: {
           {!known && (
             <button type="button" className="flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left text-sm hover:bg-fg/5" onClick={() => void onName(typed).then(done)}>
               <Icon name="plus" size={16} className="shrink-0 text-muted" />
-              <span className="min-w-0 truncate">Добавить «{typed}» как имя</span>
+              <span className="min-w-0 truncate">{caseChange ? `Изменить регистр на «${typed}»` : `Добавить «${typed}» как имя`}</span>
             </button>
           )}
         </div>
