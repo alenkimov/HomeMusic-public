@@ -17,7 +17,12 @@ from app.catalog.spotify import ID
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.events import bus
-from app.mixes.sources import lastfm_artist_tags, lastfm_configured, lastfm_track_tags
+from app.mixes.sources import (
+    lastfm_artist_tags,
+    lastfm_configured,
+    lastfm_track_tags,
+    musicbrainz_artist_tags,
+)
 from app.models.artists import Artist, TrackArtist
 from app.models.base import utcnow
 from app.models.library import Album, Track, TrackLink
@@ -68,6 +73,15 @@ async def enrich_batch() -> int:
         )).all()
         refs = {ref for track, _, dz in rows if (ref := _album_ref(track, dz))}
         groups = await release_matches.groups_for(s, refs)
+        row_ids = [track.id for track, _, _ in rows]
+        artist_cache: dict[int, tuple[object | None, dict[str, list[str]] | None]] = {}
+        if row_ids:
+            for tid, checked_at, a_gs in (await s.execute(
+                select(TrackArtist.track_id, Artist.genres_checked_at, Artist.genre_sources)
+                .join(Artist, Artist.id == TrackArtist.artist_id)
+                .where(TrackArtist.track_id.in_(row_ids), TrackArtist.position == 0)
+            )).all():
+                artist_cache[tid] = (checked_at, a_gs if isinstance(a_gs, dict) else None)
     if not rows:
         return 0
 
@@ -140,6 +154,35 @@ async def enrich_batch() -> int:
         for name, values in zip(need_artist_names, fetched, strict=True):
             if values is not None:
                 artist_tag_map[name] = values
+
+    mb_artist_map: dict[str, list[str]] = {}
+    cached_mb_by_track: dict[int, list[str]] = {}
+    need_mb_names: dict[str, list[int]] = {}
+    for (track, _, _), listener in zip(rows, listener_rows, strict=True):
+        if not track.artist:
+            continue
+        lfm_known = sum(1 for name in (listener or ()) if tag_taxonomy.is_known_tag(name))
+        lfm_artist_known = sum(
+            1 for name in (artist_tag_map.get(track.artist) or ()) if tag_taxonomy.is_known_tag(name)
+        )
+        if lfm_known >= 2 or lfm_artist_known > 0:
+            continue
+        cached_entry = artist_cache.get(track.id)
+        if cached_entry is not None:
+            checked_at, a_gs = cached_entry
+            if checked_at is not None and checked_at > now - REFRESH:
+                cached_mb_by_track[track.id] = list((a_gs or {}).get("musicbrainz") or ())
+                continue
+        need_mb_names.setdefault(track.artist, []).append(track.id)
+    if need_mb_names and svc.musicbrainz is not None:
+        # Run sequentially so multiple artists do not time out waiting behind MusicBrainz's 1 req/s limiter.
+        for name, track_ids in need_mb_names.items():
+            try:
+                async with asyncio.timeout(20):
+                    mb_artist_map[name] = await musicbrainz_artist_tags(name, limit=10)
+            except EXTERNAL_ERRORS:
+                failures.update(track_ids)
+
     releases = dict(zip(refs, release_rows, strict=True))
     spotify: dict[str, list[str]] = {}
     if svc.spotify is not None and any(keys):
@@ -180,7 +223,23 @@ async def enrich_batch() -> int:
                 elif "lastfm" not in a_sources:
                     a_sources.pop("lastfm", None)
                 artist_row.genre_sources = a_sources or None
-                artist_row.genres_checked_at = now
+                if clean_artist or snapshot.artist not in need_mb_names or snapshot.artist in mb_artist_map:
+                    artist_row.genres_checked_at = now
+            artist_mb = mb_artist_map.get(snapshot.artist)
+            if artist_mb is not None:
+                clean_mb = tags.genre_names([name for name in artist_mb if tag_taxonomy.is_known_tag(name)])
+                if (artist_row := artist_by_track.get(track.id)) is not None:
+                    a_sources = dict(artist_row.genre_sources or {})
+                    if clean_mb:
+                        a_sources["musicbrainz"] = clean_mb
+                    artist_row.genre_sources = a_sources or None
+                    artist_row.genres_checked_at = now
+                if clean_mb:
+                    updates["musicbrainz"] = clean_mb
+            elif cached_mb := cached_mb_by_track.get(track.id):
+                updates["musicbrainz"] = tags.genre_names(
+                    [name for name in cached_mb if tag_taxonomy.is_known_tag(name)]
+                )
             merged_listener: list[str] | None = None
             if listener is not None:
                 merged_listener = list(listener)

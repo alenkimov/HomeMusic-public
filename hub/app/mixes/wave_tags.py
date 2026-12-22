@@ -296,17 +296,30 @@ async def load_candidate_tags(s: AsyncSession, cands: Sequence[Cand]) -> dict[st
 
 
 async def load_artist_match(seed_artists: Sequence[str], *, limit: int = 30) -> dict[str, float] | None:
-    """Build `{artist_key: max_match}` from Last.fm `artist.getSimilar`; returns `None` when unavailable."""
+    """Build `{artist_key: max_match}` from Last.fm `artist.getSimilar` or free ListenBrainz Labs fallback.
+
+    Returns `None` when no source yields matches (so obscure artists are not falsely penalized).
+    """
     unique = list(dict.fromkeys(a.strip() for a in seed_artists if a and a.strip()))[:4]
-    if not unique or not await sources.lastfm_configured():
+    if not unique:
         return None
+    lfm_on = await sources.lastfm_configured()
     out: dict[str, float] = {}
     ok = 0
     for name in unique:
-        try:
-            near = await sources.lastfm_near_artists(name, limit=limit)
-        except sources.SourceDown as e:
-            log.debug("wave_tags: lastfm_near_artists(%s) failed: %r", name, e)
+        near: list[tuple[str, float]] | None = None
+        if lfm_on:
+            try:
+                near = await sources.lastfm_near_artists(name, limit=limit)
+            except sources.SourceDown as e:
+                log.debug("wave_tags: lastfm_near_artists(%s) failed: %r", name, e)
+        if near is None:
+            try:
+                near = await sources.listenbrainz_near_artists(name, limit=limit)
+            except sources.SourceDown as e:
+                log.debug("wave_tags: listenbrainz_near_artists(%s) failed: %r", name, e)
+                continue
+        if not near:
             continue
         ok += 1
         sk = artist_key(name)

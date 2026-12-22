@@ -475,6 +475,64 @@ class MusicBrainzClient:
         raw = await cached(cache_key, MATCH_TTL_S, produce)
         return CatalogArtist.model_validate(raw) if raw else None
 
+    async def find_artist_mbid(self, name: str) -> str | None:
+        """Resolve an artist's MBID by exact normalized name, preferring the highest MusicBrainz search score."""
+        want_key = artist_key(name)
+        if not want_key:
+            return None
+
+        async def produce() -> str:
+            data = await self._search("artist", f'artist:"{_esc(name)}"', 5)
+            exact = [
+                a for a in (data.get("artists") or [])
+                if a.get("id") and artist_key(str(a.get("name") or "")) == want_key
+            ]
+            if not exact:
+                return ""
+            best = max(exact, key=lambda a: int(a.get("score") or 0))
+            return str(best["id"])
+
+        found = await cached(_key("mb:artist-mbid", want_key), MATCH_TTL_S, produce)
+        return str(found) if found else None
+
+    async def artist_tags(self, mbid: str, *, limit: int = 12) -> list[str]:
+        """Curated MusicBrainz `genres` and folksonomy `tags` for an artist MBID (genres first, by vote count)."""
+        ident = mbid.strip()
+        if not ident or limit <= 0:
+            return []
+
+        async def produce() -> list[str]:
+            data = await self._get(f"artist/{ident}", {"inc": "tags+genres"})
+            ranked: list[tuple[int, int, str]] = []
+            for is_genre, field in ((1, "genres"), (0, "tags")):
+                for raw in data.get(field) or ():
+                    if not isinstance(raw, dict):
+                        continue
+                    label = " ".join(str(raw.get("name") or "").split())
+                    if not label:
+                        continue
+                    try:
+                        count = int(raw.get("count") or 0)
+                    except (TypeError, ValueError):
+                        count = 0
+                    if count < 0:
+                        continue
+                    ranked.append((is_genre, count, label))
+            ranked.sort(key=lambda item: (-item[0], -item[1], item[2].casefold()))
+            seen: set[str] = set()
+            out: list[str] = []
+            for _, _, label in ranked:
+                low = label.casefold()
+                if low not in seen:
+                    seen.add(low)
+                    out.append(label)
+                    if len(out) >= 30:
+                        break
+            return out
+
+        rows = await cached(f"mb:artist-tags:{ident}", ARTIST_TTL_S, produce)
+        return list(rows or ())[:limit]
+
     async def get_artist_page(self, mbid: str) -> ArtistPage:
         """Fetch an artist's MusicBrainz discography (albums, EPs, and singles; tracklists loaded lazily)."""
 

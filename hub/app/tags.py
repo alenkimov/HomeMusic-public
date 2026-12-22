@@ -29,7 +29,7 @@ GROUPS = {"lang": "Язык", "genre": "Жанр", "context": "Контекст"
 AUTO_GROUPS = ("lang", "genre", "context", "mood")
 TAXONOMY_GROUPS = ("genre", "context", "mood")
 TRUSTED_GENRE_SOURCES = frozenset({
-    "spotify", "deezer", "applemusic", "yandex", "hitmoz", "lastfm", "embedder",
+    "spotify", "deezer", "applemusic", "yandex", "hitmoz", "lastfm", "musicbrainz", "embedder",
 })
 LANG_NAMES = {"ja": "Японский", "en": "Английский", "ru": "Русский", "uk": "Украинский", "ko": "Корейский",
               "zh": "Китайский"}

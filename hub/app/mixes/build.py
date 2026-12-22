@@ -222,21 +222,28 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
             related.append(svc.yandex.similar(ident))
     shelves = await asyncio.gather(*related, return_exceptions=True)
     names = [a.name for a in interleave([shelf for shelf in shelves if isinstance(shelf, list)])]
+    top = [p.artist_names.get(k, k) for k in p.top_artists(3)]
+    near_lists: list[list[tuple[str, float]]] = []
     if await sources.lastfm_configured():
-        top = [p.artist_names.get(k, k) for k in p.top_artists(3)]
         try:
-            near_lists = await asyncio.gather(*(sources.lastfm_near_artists(a) for a in top))
-            best_lfm: dict[str, tuple[str, float]] = {}
-            for rows in near_lists:
-                for n, m in rows:
-                    k = artist_key(n)
-                    if k and (k not in best_lfm or m > best_lfm[k][1]):
-                        best_lfm[k] = (n, m)
-            strong = [n for n, m in sorted(best_lfm.values(), key=lambda x: -x[1]) if m >= 0.1]
-            lfm_names = strong if len(strong) >= 5 else [n for n, _ in sorted(best_lfm.values(), key=lambda x: -x[1])]
-            names = interleave([names, lfm_names])
+            near_lists = list(await asyncio.gather(*(sources.lastfm_near_artists(a) for a in top)))
         except sources.SourceDown as e:
             log.info("mix: last.fm similar artists: %s", e)
+    if not any(near_lists) and top:
+        try:
+            near_lists = list(await asyncio.gather(*(sources.listenbrainz_near_artists(a) for a in top)))
+        except sources.SourceDown as e:
+            log.info("mix: listenbrainz similar artists: %s", e)
+    if near_lists:
+        best_near: dict[str, tuple[str, float]] = {}
+        for rows in near_lists:
+            for n, m in rows:
+                k = artist_key(n)
+                if k and (k not in best_near or m > best_near[k][1]):
+                    best_near[k] = (n, m)
+        strong = [n for n, m in sorted(best_near.values(), key=lambda x: -x[1]) if m >= 0.1]
+        near_names = strong if len(strong) >= 5 else [n for n, _ in sorted(best_near.values(), key=lambda x: -x[1])]
+        names = interleave([names, near_names])
     picked: list[str] = []
     seen: set[str] = set()
     for name in names:

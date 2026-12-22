@@ -17,6 +17,7 @@ import httpx
 from app import integrations, tag_taxonomy
 from app.catalog import yandex
 from app.catalog.cache import cache_get, cache_set, cached
+from app.catalog.models import CatalogNotFound
 from app.catalog.yandex import yandex_track_row
 from app.config import get_settings
 from app.db import session_scope
@@ -32,6 +33,11 @@ TTL_S = 7 * 86400
 YTM_NEXT_URL = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false"
 LASTFM_URL = "https://ws.audioscrobbler.com/2.0/"
 LASTFM_RATE = 5.0  # requests per second (Last.fm's terms)
+LISTENBRAINZ_LABS_URL = "https://labs.api.listenbrainz.org/similar-artists/json"
+LISTENBRAINZ_SIMILAR_ALGO = (
+    "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30"
+)
+LISTENBRAINZ_LABS_RATE = 2.0
 
 
 class SourceDown(ExternalError):
@@ -259,6 +265,109 @@ async def lastfm_track_tags(artist: str, title: str) -> list[str]:
         ):
             out.append(name)
     return out
+
+
+# --- MusicBrainz / ListenBrainz Labs (free fallback when Last.fm is off or Pro-gated) ---------------------------
+
+_lb_labs_limiter: RateLimiter | None = None
+
+
+async def musicbrainz_artist_tags(artist: str, limit: int = 12) -> list[str]:
+    """Free artist genres/tags from MusicBrainz (`inc=tags+genres`), cached for a week."""
+    from app.services import svc
+
+    clean = artist.strip()
+    if not clean or svc.musicbrainz is None or limit <= 0:
+        return []
+
+    async def produce() -> list[str]:
+        mb = svc.musicbrainz
+        if mb is None:
+            return []
+        try:
+            mbid = await mb.find_artist_mbid(clean)
+            if not mbid:
+                return []
+            return await mb.artist_tags(mbid, limit=limit)
+        except CatalogNotFound:
+            return []
+        except (*EXTERNAL_ERRORS, ValueError) as e:
+            raise SourceDown(f"MusicBrainz: {e!r}") from e
+
+    return list(await cached(f"mix:mb_artist_tags:{limit}:{_key(clean)}", TTL_S, produce) or [])
+
+
+async def listenbrainz_near_artists(artist: str, limit: int = 30) -> list[tuple[str, float]]:
+    """Artists similar to `artist` from ListenBrainz Labs (`similar-artists`), scores normalized to 0…1."""
+    global _lb_labs_limiter
+    from app.services import svc
+
+    clean = artist.strip()
+    if not clean or svc.musicbrainz is None or limit <= 0:
+        return []
+    count = max(1, min(int(limit), 100))
+
+    async def produce() -> list[list]:
+        global _lb_labs_limiter
+        mb = svc.musicbrainz
+        if mb is None:
+            return []
+        try:
+            mbid = await mb.find_artist_mbid(clean)
+        except CatalogNotFound:
+            return []
+        except (*EXTERNAL_ERRORS, ValueError) as e:
+            raise SourceDown(f"MusicBrainz: {e!r}") from e
+        if not mbid:
+            return []
+        if _lb_labs_limiter is None:
+            _lb_labs_limiter = RateLimiter(LISTENBRAINZ_LABS_RATE)
+        try:
+            async with make_client(timeout=15) as c:
+                r = await request_with_backoff(
+                    c,
+                    "GET",
+                    LISTENBRAINZ_LABS_URL,
+                    limiter=_lb_labs_limiter,
+                    params={
+                        "artist_mbids": mbid,
+                        "algorithm": LISTENBRAINZ_SIMILAR_ALGO,
+                        "count": count,
+                    },
+                    retries=2,
+                )
+                r.raise_for_status()
+                body = r.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise SourceDown(f"ListenBrainz Labs: {e!r}") from e
+        if not isinstance(body, list):
+            return []
+        best: dict[str, tuple[str, float]] = {}
+        for row in body:
+            if not isinstance(row, dict):
+                continue
+            item_mbid = str(row.get("artist_mbid") or "").strip()
+            name = " ".join(str(row.get("name") or "").split())
+            if not name or (item_mbid and item_mbid == mbid):
+                continue
+            try:
+                raw_score = float(row.get("score") or 0)
+            except (TypeError, ValueError):
+                continue
+            if raw_score <= 0:
+                continue
+            k = name.casefold()
+            prev = best.get(k)
+            if prev is None or raw_score > prev[1]:
+                best[k] = (name, raw_score)
+        if not best:
+            return []
+        ranked = sorted(best.values(), key=lambda x: -x[1])[:count]
+        top_score = ranked[0][1]
+        return [[name, max(0.0, min(1.0, raw_score / top_score))] for name, raw_score in ranked]
+
+    rows = await cached(f"mix:lb_artist_near:{count}:{_key(clean)}", TTL_S, produce) or []
+    return [(n, float(m)) for n, m in rows]
 
 
 # --- Yandex Music ------------------------------------------------------------------------------------------------
