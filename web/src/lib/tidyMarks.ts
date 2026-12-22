@@ -25,16 +25,36 @@ function subscribe(listener: () => void) {
 
 const keyOf = (type: string, id: number) => `${type}:${id}`;
 
+export type MarkProposal = Pick<TidyProposalOut, 'id' | 'kind' | 'subject_type' | 'subject_id'> & {
+  show: Pick<TidyProposalOut['show'], 'keep_id' | 'of_id' | 'into_id'>;
+};
+
+function peerSubjectOf(p: MarkProposal): { type: string; id: number } | null {
+  if (p.subject_type === 'track' && (p.kind === 'double' || p.kind === 'listen' || p.kind === 'version')) {
+    const peer = p.show.keep_id ?? p.show.of_id;
+    return typeof peer === 'number' && peer > 0 && peer !== p.subject_id ? { type: 'track', id: peer } : null;
+  }
+  if (p.subject_type === 'artist' && (p.kind === 'artist' || p.kind === 'twin')) {
+    const peer = p.show.into_id;
+    return typeof peer === 'number' && peer > 0 && peer !== p.subject_id ? { type: 'artist', id: peer } : null;
+  }
+  return null;
+}
+
+export function indexTidyMarks<T extends MarkProposal>(open: T[]): Map<string, T[]> {
+  const next = new Map<string, T[]>();
+  const put = (key: string, p: T) => next.set(key, [...(next.get(key) ?? []), p]);
+  for (const p of open) {
+    put(keyOf(p.subject_type, p.subject_id), p);
+    const peer = peerSubjectOf(p);
+    if (peer) put(keyOf(peer.type, peer.id), p);
+  }
+  return next;
+}
+
 function setMarks(open: TidyProposalOut[]) {
   rows = open;
-  const next = new Map<string, TidyProposalOut[]>();
-  const put = (key: string, p: TidyProposalOut) => next.set(key, [...(next.get(key) ?? []), p]);
-  for (const p of rows) {
-    put(keyOf(p.subject_type, p.subject_id), p);
-    // two artists to be one: both pages say so
-    if (p.kind === 'artist' && p.show.into_id) put(keyOf('artist', p.show.into_id), p);
-  }
-  index = next;
+  index = indexTidyMarks(rows);
   for (const listener of listeners) listener();
 }
 
