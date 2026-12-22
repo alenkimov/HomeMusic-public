@@ -36,6 +36,9 @@ const index = new Map<string, HeardTrack>();
 const byAlias = new Map<string, string>();
 const queue: { ref: string; alias: string; like: LikeTarget; songId: string | null; uid: string | null }[] = [];
 let running = false;
+let activeFetch: AbortController | null = null;
+let pausedUntil = 0;
+let resumeTimer: number | undefined;
 let version = 0;
 let ready: Promise<void> | null = null;
 const subs = new Set<() => void>();
@@ -169,21 +172,58 @@ export function noteHeard(ref: string, alias: string, like: LikeTarget, songId: 
   });
 }
 
+function scheduleResume() {
+  if (resumeTimer !== undefined || !queue.length) return;
+  const delay = Math.max(0, pausedUntil - Date.now());
+  resumeTimer = window.setTimeout(() => {
+    resumeTimer = undefined;
+    void pump();
+  }, delay);
+}
+
+/** Abort any active background heard-cache download and hold off briefly so live playback/shuffle gets the link. */
+export function pauseHeard(ms = 15_000) {
+  pausedUntil = Math.max(pausedUntil, Date.now() + ms);
+  activeFetch?.abort();
+  if (resumeTimer !== undefined) {
+    window.clearTimeout(resumeTimer);
+    resumeTimer = undefined;
+  }
+  if (queue.length) scheduleResume();
+}
+
 async function pump() {
   if (running) return;
+  if (Date.now() < pausedUntil) {
+    scheduleResume();
+    return;
+  }
   running = true;
   try {
     while (queue.length && hubReachable()) {
+      if (Date.now() < pausedUntil) {
+        scheduleResume();
+        break;
+      }
       const q = queue.shift();
       if (!q) break;
+      const ctl = new AbortController();
+      activeFetch = ctl;
       try {
-        await fetchOne(q.ref, q.alias, q.like, q.songId);
+        await fetchOne(q.ref, q.alias, q.like, q.songId, ctl.signal);
       } catch (e) {
+        if (ctl.signal.aborted && Date.now() < pausedUntil) {
+          if (!queue.some((item) => item.ref === q.ref)) queue.unshift(q);
+          scheduleResume();
+          break;
+        }
         if (roomRanOut(e)) {
           queue.length = 0;
           break;
         }
         console.info('heard: not kept', q.ref, e);
+      } finally {
+        if (activeFetch === ctl) activeFetch = null;
       }
     }
   } finally {
@@ -191,10 +231,10 @@ async function pump() {
   }
 }
 
-async function fetchOne(ref: string, alias: string, like: LikeTarget, songId: string | null) {
-  const info = await api.listen(ref);
+async function fetchOne(ref: string, alias: string, like: LikeTarget, songId: string | null, signal: AbortSignal) {
+  const info = await api.listen(ref, signal, undefined, true);
   // `X-HomeMusic-Prefetch`: no listen of its own (the Hub counts a stream as one)
-  const res = await fetch(listenStreamUrl(ref), { credentials: 'include', headers: { 'X-HomeMusic-Prefetch': '1' } });
+  const res = await fetch(listenStreamUrl(ref), { signal, credentials: 'include', headers: { 'X-HomeMusic-Prefetch': '1' } });
   if (!res.ok) throw new Error(`сервер ответил ${res.status}`);
   const blob = await res.blob();
   if (!blob.size) throw new Error('пустой файл');
@@ -259,6 +299,13 @@ export function fileReplaced(track: { ref?: string | null; library_track_id?: nu
 }
 
 export async function clearHeard() {
+  pausedUntil = 0;
+  if (resumeTimer !== undefined) {
+    window.clearTimeout(resumeTimer);
+    resumeTimer = undefined;
+  }
+  activeFetch?.abort();
+  activeFetch = null;
   index.clear();
   byAlias.clear();
   queue.length = 0;

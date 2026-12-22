@@ -237,8 +237,8 @@ export function notePersonalWave(session: string) {
 
 async function download(active: Scope, track: WaveTrackOut, signal: AbortSignal, limit: number) {
   const ref = track.library_track_id ? `lib:${track.library_track_id}` : track.ref;
-  const info = await api.listen(ref, signal);
-  const response = await hubFetch(listenStreamUrl(ref), { signal, cache: 'no-store', credentials: 'include', headers: {
+  const info = await api.listen(ref, signal, undefined, true);
+  const response = await hubFetch(listenStreamUrl(ref), { signal, background: true, cache: 'no-store', credentials: 'include', headers: {
     'X-HomeMusic-Account': String(active.account), 'X-HomeMusic-Prefetch': '1',
   } });
   if (response.status !== 200 || !response.body) throw new Error('Не удалось скачать аудио целиком');

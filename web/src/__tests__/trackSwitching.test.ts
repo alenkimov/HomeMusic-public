@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
   confirmManual: vi.fn(() => Promise.resolve({ ok: true })),
   listenApi: vi.fn(),
   warmArtists: vi.fn(() => Promise.resolve()),
+  pauseHeard: vi.fn(),
+  reachable: true,
+  recheckHub: vi.fn(() => Promise.resolve(true)),
+  toast: vi.fn(),
 }));
 
 vi.mock('../api/client', () => ({
@@ -34,10 +38,10 @@ vi.mock('../lib/events', () => ({
 
 vi.mock('../lib/reach', () => ({
   hubFetch: vi.fn(() => Promise.resolve(new Response('{}', { status: 200 }))),
-  hubReachable: () => true,
+  hubReachable: () => mocks.reachable,
   onHubBack: () => () => {},
   onHubReach: () => () => {},
-  recheckHub: () => Promise.resolve(true),
+  recheckHub: mocks.recheckHub,
 }));
 
 vi.mock('../lib/manualQueue', () => ({
@@ -73,6 +77,7 @@ vi.mock('../lib/heard', () => ({
   initHeard: () => Promise.resolve(),
   noteHeard: () => {},
   openHeard: () => Promise.resolve(null),
+  pauseHeard: mocks.pauseHeard,
 }));
 
 vi.mock('../lib/offlineWave', () => ({
@@ -92,7 +97,7 @@ vi.mock('../lib/dislikes', () => ({
 }));
 
 vi.mock('../lib/ui', () => ({
-  toast: vi.fn(),
+  toast: mocks.toast,
 }));
 
 class FakeAudio extends EventTarget {
@@ -169,6 +174,11 @@ describe('track switching races, manual queue and pause during transition', () =
     mocks.releaseManual.mockReset();
     mocks.releaseManual.mockResolvedValue({ ok: true });
     mocks.listenApi.mockReset();
+    mocks.pauseHeard.mockReset();
+    mocks.reachable = true;
+    mocks.recheckHub.mockReset();
+    mocks.recheckHub.mockResolvedValue(true);
+    mocks.toast.mockReset();
     mocks.listenApi.mockImplementation((ref: string) =>
       Promise.resolve({ kind: 'full', stream_url: `/api/listen/stream?ref=${ref}`, file_uid: `uid-${ref}` }),
     );
@@ -352,5 +362,55 @@ function asFakeAudio(el: HTMLAudioElement | null): FakeAudio {
     listenMod.pause();
     expect(stateMod.getListenState().phase).toBe('paused');
     expect(deckA.paused).toBe(true);
+  });
+
+  it('switches immediately without standby on mobile (Android WebView) and pauses background heard downloads', async () => {
+    vi.stubGlobal('window', {
+      location: { href: 'http://localhost/#/', origin: 'http://localhost', hash: '#/' },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      setInterval,
+      clearInterval,
+      setTimeout,
+      clearTimeout,
+      matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+    });
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; 2109119DG) AppleWebKit/537.36 HomeMusicAndroid/2026.12.41-r2',
+      maxTouchPoints: 5,
+      mediaSession: {
+        playbackState: 'none',
+        metadata: null,
+        setActionHandler: vi.fn(),
+        setPositionState: vi.fn(),
+      },
+    });
+    vi.resetModules();
+    stateMod = await import('../lib/listenState');
+    listenMod = await import('../lib/listen');
+    stateMod.rt.sessionAccount = 1;
+
+    const queue = [makeTrack(1), makeTrack(2)];
+    listenMod.listen(queue[0], queue, 'liked', 'liked');
+    asFakeAudio(stateMod.rt.audio).emitReadyAndPlay();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:1');
+
+    mocks.pauseHeard.mockClear();
+    listenMod.listenAll([makeTrack(10), makeTrack(11)], { context: 'artist', listId: 'artist:177', shuffleMode: 'off' });
+    expect(stateMod.getListenState().pending).toBeNull();
+    expect(stateMod.getListenState().track?.ref).toBe('dz:10');
+    expect(mocks.pauseHeard).toHaveBeenCalled();
+  });
+
+  it('rechecks Hub in listenAll when offline flag is stale before refusing playback', async () => {
+    mocks.reachable = false;
+    mocks.recheckHub.mockImplementation(async () => {
+      mocks.reachable = true;
+      return true;
+    });
+    listenMod.listenAll([makeTrack(20), makeTrack(21)], { context: 'artist', listId: 'artist:177', shuffleMode: 'off' });
+    expect(mocks.recheckHub).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(stateMod.getListenState().track?.ref).toBe('dz:20'));
+    expect(mocks.toast).not.toHaveBeenCalled();
   });
 });

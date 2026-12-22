@@ -14,7 +14,8 @@ import {
   stopListening,
   toggle,
 } from './listenControls';
-import { heardInfo } from './heard';
+import { isDesktop } from './desktop';
+import { heardInfo, pauseHeard } from './heard';
 import {
   applyLeadingSilenceSkip,
   cancelCrossfade,
@@ -379,13 +380,15 @@ function start(queue: readonly ListenTrack[], index: number, options: StartOptio
   resetTransitionTrackState();
   cancelManualOpening();
   cancelPendingPlayback();
+  if (!options.auto) pauseHeard(15_000);
   const context = options.list?.context ?? rt.listContext;
   const source = sourceOf(track, context);
   const s = getListenState();
-  // iOS keeps one audio element playing at a time: a second one opened beside it (to switch only once it sounds)
-  // came out «ended» a moment after it began — the next track then took its place. There a track starts at once.
-  const canKeepPlaying = !IOS && !source.localFile && rt.audio && !rt.audio.paused && !rt.audio.ended &&
-    (s.phase === 'playing' || (s.phase === 'loading' && getPlayed()?.started));
+  // Dual-deck standby preloading is desktop-only: mobile browsers/WebViews (iOS & Android) switch immediately on tap
+  // instead of buffering a hidden muted deck while the UI appears stuck on the previous track, and never hold a track
+  // that is already stalled in `loading`.
+  const canKeepPlaying = !IOS && isDesktop() && !source.localFile && rt.audio && !rt.audio.paused && !rt.audio.ended &&
+    s.phase === 'playing';
   const useStandby = !(options.immediate || options.autoplay === false || !canKeepPlaying);
   const keepManualTiming = Boolean(options.claim && rt.transition?.mode === 'manual' && rt.transition.ref === track.ref);
   if (!keepManualTiming) {
@@ -674,20 +677,32 @@ export function listenAll(
   list = list.filter((t) => !t.unavailable);
   if (!list.length) return toast('Нет доступных треков');
   const context = opts.context ?? routeContext();
+  const run = (playable: readonly ListenTrack[]) => {
+    const page = opts.page ?? location.hash.replace(/^#/, '').split('?')[0];
+    const listId = opts.listId !== undefined ? opts.listId : routeListId(page);
+    const policy = listPolicy(listId, context);
+    const explicit: ShuffleMode | undefined = opts.shuffleMode ?? (opts.shuffle === undefined ? undefined : opts.shuffle ? 'on' : 'off');
+    const mode = clampShuffleMode(explicit ?? getListShuffle(listId, context), policy);
+    const first = mode !== 'off' ? playable[Math.floor(Math.random() * playable.length)] : playable[0];
+    startList(first, playable, {
+      context, listId, origin: opts.origin, page, shuffleMode: mode,
+      unshuffledOrder: opts.unshuffledOrder, skipArtistExpand: opts.skipArtistExpand,
+    });
+  };
   if (!hubReachable()) {
-    list = list.filter((t) => playableNow(t, context));
-    if (!list.length) return notOnDevice();
+    const local = list.filter((t) => playableNow(t, context));
+    if (local.length) return run(local);
+    cancelManualOpening();
+    cancelPendingPlayback();
+    const rev = ++rt.listRevision;
+    const intent = rt.manualTransition;
+    return void recheckHub().then((back) => {
+      if (intent !== rt.manualTransition || rev !== rt.listRevision) return;
+      if (back) run(list);
+      else notOnDevice();
+    });
   }
-  const page = opts.page ?? location.hash.replace(/^#/, '').split('?')[0];
-  const listId = opts.listId !== undefined ? opts.listId : routeListId(page);
-  const policy = listPolicy(listId, context);
-  const explicit: ShuffleMode | undefined = opts.shuffleMode ?? (opts.shuffle === undefined ? undefined : opts.shuffle ? 'on' : 'off');
-  const mode = clampShuffleMode(explicit ?? getListShuffle(listId, context), policy);
-  const first = mode !== 'off' ? list[Math.floor(Math.random() * list.length)] : list[0];
-  startList(first, list, {
-    context, listId, origin: opts.origin, page, shuffleMode: mode,
-    unshuffledOrder: opts.unshuffledOrder, skipArtistExpand: opts.skipArtistExpand,
-  });
+  run(list);
 }
 
 /** A tap on a track of the queue: it plays now, the queue stays as it is. */

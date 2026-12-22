@@ -141,3 +141,13 @@ async def test_gpu_guard_waits_for_embedder_and_yields_to_games(monkeypatch):
         state, note = await bg_translate.check_gpu_ready("http://ollama:11434/v1", "gemma4:12b")
         assert (state, note) == (None, None)
         assert unload.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_bg_translate_pick_next_compiles_with_aliased_exists(hub_env):
+    """Regression: _pick_next must not raise SQLAlchemy auto-correlation InvalidRequestError."""
+    from app.db import session_scope
+
+    async with session_scope() as s:
+        picked = await bg_translate._pick_next(s, "ru", "gemma4-12b-uncensored:latest")
+    assert picked is None
