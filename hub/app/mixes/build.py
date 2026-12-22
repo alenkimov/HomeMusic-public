@@ -230,8 +230,20 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
         except sources.SourceDown as e:
             log.info("mix: last.fm similar artists: %s", e)
     if not any(near_lists) and top:
+        best_title: dict[str, tuple[float, str]] = {}
+        for t in p.tracks.values():
+            if t.artist and t.title:
+                ak = artist_key(t.artist)
+                prev = best_title.get(ak)
+                if prev is None or t.score > prev[0]:
+                    best_title[ak] = (t.score, t.title)
         try:
-            near_lists = list(await asyncio.gather(*(sources.listenbrainz_near_artists(a) for a in top)))
+            near_lists = list(await asyncio.gather(*(
+                sources.listenbrainz_near_artists(a, title=best_title[ak][1])
+                if (ak := artist_key(a)) in best_title
+                else sources.listenbrainz_near_artists(a)
+                for a in top
+            )))
         except sources.SourceDown as e:
             log.info("mix: listenbrainz similar artists: %s", e)
     if near_lists:

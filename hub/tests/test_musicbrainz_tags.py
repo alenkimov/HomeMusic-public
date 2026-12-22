@@ -170,7 +170,11 @@ async def test_genres_enrich_falls_back_to_musicbrainz_and_reuses_artist_cache(
         calls.append(artist)
         return ["russian indie", "shoegaze", "not-a-known-genre-xyz"]
 
+    async def fake_lb_empty(pairs: dict[str, str], *, limit: int = 12):
+        return {}
+
     monkeypatch.setattr(genres, "lastfm_configured", lfm_off)
+    monkeypatch.setattr(genres, "listenbrainz_artist_tags_batch", fake_lb_empty)
     monkeypatch.setattr(genres, "musicbrainz_artist_tags", fake_mb_tags)
     monkeypatch.setattr(svc, "musicbrainz", object())
 
@@ -317,3 +321,100 @@ async def test_musicbrainz_transport_error_triggers_fail_fast_cooldown(monkeypat
         assert calls == 1
     finally:
         await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_listenbrainz_acr_and_metadata_artist_tags_batch(
+    hub_env, monkeypatch: pytest.MonkeyPatch, respx_mock: respx.MockRouter
+) -> None:
+    db.init_engine()
+    try:
+        monkeypatch.setattr(sources, "LISTENBRAINZ_LABS_RATE", 0)
+        acr = respx_mock.post(sources.LISTENBRAINZ_ACR_URL).respond(
+            json=[
+                {"index": 0, "artist_mbids": ["mb-kino"]},
+                {"index": 1, "artist_mbids": []},
+            ]
+        )
+        meta = respx_mock.get(sources.LISTENBRAINZ_META_ARTIST_URL).respond(
+            json=[
+                {
+                    "artist_mbid": "mb-kino",
+                    "name": "Кино",
+                    "tag": {
+                        "artist": [
+                            {"tag": "_private tag 1", "count": 99},
+                            {"tag": "russian rock", "count": 9},
+                            {"tag": "post-punk", "count": 7, "genre_mbid": "g-1"},
+                            {"tag": "Post-Punk", "count": 12},
+                            {"tag": "new wave", "count": 3, "genre_mbid": "g-2"},
+                        ]
+                    },
+                }
+            ]
+        )
+        got = await sources.listenbrainz_artist_tags_batch(
+            {"Кино": "Группа крови", "Неизвестный": "Трек"}, limit=5
+        )
+        assert got == {"Кино": ["post-punk", "new wave", "russian rock"]}
+        assert acr.call_count == 1 and meta.call_count == 1
+        assert meta.calls.last.request.url.params["artist_mbids"] == "mb-kino"
+        assert meta.calls.last.request.url.params["inc"] == "tag"
+
+        # With title provided, similar-artists works even when svc.musicbrainz is None.
+        monkeypatch.setattr(svc, "musicbrainz", None)
+        sim = respx_mock.get(sources.LISTENBRAINZ_LABS_URL).respond(
+            json=[
+                {"artist_mbid": "mb-kino", "name": "Кино", "score": 1000},
+                {"artist_mbid": "mb-ddt", "name": "ДДТ", "score": 500},
+            ]
+        )
+        near = await sources.listenbrainz_near_artists("Кино", limit=5, title="Группа крови")
+        assert near == [("ДДТ", 1.0)]
+        assert sim.call_count == 1
+    finally:
+        await db.dispose()
+
+
+@pytest.mark.asyncio
+async def test_genres_enrich_prefers_listenbrainz_batch_over_musicbrainz(
+    hub_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mb_called = False
+
+    async def lfm_off():
+        return False
+
+    async def fake_lb(pairs: dict[str, str], *, limit: int = 12):
+        assert pairs == {"Кино": "Группа крови"}
+        return {"Кино": ["post-punk", "russian rock"]}
+
+    async def fail_mb(artist: str, limit: int = 10):
+        nonlocal mb_called
+        mb_called = True
+        return []
+
+    monkeypatch.setattr(genres, "lastfm_configured", lfm_off)
+    monkeypatch.setattr(genres, "listenbrainz_artist_tags_batch", fake_lb)
+    monkeypatch.setattr(genres, "musicbrainz_artist_tags", fail_mb)
+    monkeypatch.setattr(svc, "musicbrainz", object())
+
+    db.init_engine()
+    try:
+        async with db.session_scope() as s:
+            art = Artist(name="Кино")
+            tr_row = Track(artist="Кино", title="Группа крови", fingerprint="kino|gruppa krovi")
+            s.add_all([art, tr_row])
+            await s.flush()
+            s.add(TrackArtist(track_id=tr_row.id, position=0, artist_id=art.id))
+            art_id, tr_id = art.id, tr_row.id
+
+        assert await genres.enrich_batch() == 1
+        assert mb_called is False
+        async with db.session_scope() as s:
+            art = await s.get(Artist, art_id)
+            tr_row = await s.get(Track, tr_id)
+            assert art is not None and (art.genre_sources or {}).get("musicbrainz") == ["post-punk", "russian rock"]
+            assert tr_row is not None and (tr_row.genre_sources or {}).get("musicbrainz") == ["post-punk", "russian rock"]
+    finally:
+        await db.dispose()

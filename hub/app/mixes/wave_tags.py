@@ -295,7 +295,9 @@ async def load_candidate_tags(s: AsyncSession, cands: Sequence[Cand]) -> dict[st
     return out
 
 
-async def load_artist_match(seed_artists: Sequence[str], *, limit: int = 30) -> dict[str, float] | None:
+async def load_artist_match(
+    seed_artists: Sequence[str], *, limit: int = 30, seed_titles: dict[str, str] | None = None
+) -> dict[str, float] | None:
     """Build `{artist_key: max_match}` from Last.fm `artist.getSimilar` or free ListenBrainz Labs fallback.
 
     Returns `None` when no source yields matches (so obscure artists are not falsely penalized).
@@ -314,8 +316,13 @@ async def load_artist_match(seed_artists: Sequence[str], *, limit: int = 30) -> 
             except sources.SourceDown as e:
                 log.debug("wave_tags: lastfm_near_artists(%s) failed: %r", name, e)
         if near is None:
+            sample_title = (seed_titles or {}).get(name)
             try:
-                near = await sources.listenbrainz_near_artists(name, limit=limit)
+                near = (
+                    await sources.listenbrainz_near_artists(name, limit=limit, title=sample_title)
+                    if sample_title
+                    else await sources.listenbrainz_near_artists(name, limit=limit)
+                )
             except sources.SourceDown as e:
                 log.debug("wave_tags: listenbrainz_near_artists(%s) failed: %r", name, e)
                 continue

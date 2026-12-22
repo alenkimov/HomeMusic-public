@@ -19,7 +19,7 @@ from app.jobs.download_meta import meta_from_catalog, query_from_track
 from app.jobs.queue import enqueue, notify
 from app.library.owned import ACTIVE_STATUSES, find_owned
 from app.mixes import build, candidates, context_seed, embedder, wave_pool, wave_sources, wave_tags
-from app.mixes.taste import EARLY_SKIP_S, Profile, artist_keys_of, heard_seconds, skip_weight
+from app.mixes.taste import EARLY_SKIP_S, Profile, artist_key, artist_keys_of, heard_seconds, skip_weight
 from app.mixes.taste_build import build_profile
 from app.mixes.taste_math import V2Profile, saturation
 from app.mixes.taste_select import geometry_scores
@@ -496,8 +496,27 @@ async def attach_signals(rt: Runtime) -> None:
             seed_names.append(p.artist_names.get(rt.state.seed_artist) or rt.state.seed_artist)
         else:
             seed_names.extend(p.artist_names.get(k) or k for k in p.top_artists(4))
+        seed_titles: dict[str, str] = {}
+        best_title: dict[str, tuple[float, str]] = {}
+        for t in p.tracks.values():
+            if t.artist and t.title:
+                ak = artist_key(t.artist)
+                prev = best_title.get(ak)
+                if prev is None or t.score > prev[0]:
+                    best_title[ak] = (t.score, t.title)
+        for name in seed_names:
+            ak = artist_key(name)
+            if ak in best_title:
+                seed_titles[name] = best_title[ak][1]
+        if rt.state.seed_artist:
+            want_name = p.artist_names.get(rt.state.seed_artist) or rt.state.seed_artist
+            if want_name not in seed_titles:
+                for cand in rt.state.out.values():
+                    if artist_key(cand.track.artist) == rt.state.seed_artist and cand.track.title:
+                        seed_titles[want_name] = cand.track.title
+                        break
         try:
-            rt.artist_match = await wave_tags.load_artist_match(seed_names)
+            rt.artist_match = await wave_tags.load_artist_match(seed_names, seed_titles=seed_titles or None)
         except Exception as e:
             log.debug("wave_picking: artist match unavailable: %r", e)
 

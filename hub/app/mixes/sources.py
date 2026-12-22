@@ -34,6 +34,8 @@ YTM_NEXT_URL = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false"
 LASTFM_URL = "https://ws.audioscrobbler.com/2.0/"
 LASTFM_RATE = 5.0  # requests per second (Last.fm's terms)
 LISTENBRAINZ_LABS_URL = "https://labs.api.listenbrainz.org/similar-artists/json"
+LISTENBRAINZ_ACR_URL = "https://labs.api.listenbrainz.org/acr-lookup/json"
+LISTENBRAINZ_META_ARTIST_URL = "https://api.listenbrainz.org/1/metadata/artist/"
 LISTENBRAINZ_SIMILAR_ALGO = (
     "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30"
 )
@@ -272,6 +274,119 @@ async def lastfm_track_tags(artist: str, title: str) -> list[str]:
 _lb_labs_limiter: RateLimiter | None = None
 
 
+def _parse_lb_artist_tags(row: dict[str, Any], limit: int) -> list[str]:
+    raw_tags = ((row.get("tag") or {}).get("artist") or ()) if isinstance(row.get("tag"), dict) else ()
+    ranked: list[tuple[int, int, str]] = []
+    for entry in raw_tags:
+        if not isinstance(entry, dict):
+            continue
+        label = " ".join(str(entry.get("tag") or "").split())
+        if not label or label.startswith("_"):
+            continue
+        try:
+            count = int(entry.get("count") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        if count < 0:
+            continue
+        is_genre = 1 if entry.get("genre_mbid") else 0
+        ranked.append((is_genre, count, label))
+    ranked.sort(key=lambda item: (-item[0], -item[1], item[2].casefold()))
+    seen: set[str] = set()
+    out: list[str] = []
+    for _, _, label in ranked:
+        low = label.casefold()
+        if low not in seen:
+            seen.add(low)
+            out.append(label)
+            if len(out) >= limit:
+                break
+    return out
+
+
+async def listenbrainz_lookup_artist_mbids(pairs: list[tuple[str, str]]) -> list[str | None]:
+    """Batch-resolve `(artist, title)` pairs to primary artist MBIDs via tokenless ListenBrainz `acr-lookup`."""
+    global _lb_labs_limiter
+    if not pairs:
+        return []
+    if _lb_labs_limiter is None:
+        _lb_labs_limiter = RateLimiter(LISTENBRAINZ_LABS_RATE)
+    out: list[str | None] = [None] * len(pairs)
+    try:
+        async with make_client(timeout=15) as c:
+            for start in range(0, len(pairs), 25):
+                chunk = pairs[start:start + 25]
+                payload = [{"artist_credit_name": a.strip(), "recording_name": t.strip()} for a, t in chunk]
+                r = await request_with_backoff(
+                    c,
+                    "POST",
+                    LISTENBRAINZ_ACR_URL,
+                    limiter=_lb_labs_limiter,
+                    json=payload,
+                    retries=1,
+                    base_delay=1.0,
+                )
+                r.raise_for_status()
+                body = r.json()
+                if not isinstance(body, list):
+                    continue
+                for row in body:
+                    if not isinstance(row, dict):
+                        continue
+                    idx = row.get("index")
+                    mbids = row.get("artist_mbids") or ()
+                    if isinstance(idx, int) and 0 <= idx < len(chunk) and isinstance(mbids, list) and mbids:
+                        first = str(mbids[0] or "").strip()
+                        if first:
+                            out[start + idx] = first
+    except (httpx.HTTPError, ValueError) as e:
+        raise SourceDown(f"ListenBrainz acr-lookup: {e!r}") from e
+    return out
+
+
+async def listenbrainz_artist_tags_batch(pairs: dict[str, str], *, limit: int = 12) -> dict[str, list[str]]:
+    """Fetch mirrored MusicBrainz genres/tags in two tokenless batch calls via ListenBrainz (`acr-lookup` +
+    `/1/metadata/artist/`). Keys missing from the result were not matched by `acr-lookup`."""
+    global _lb_labs_limiter
+    clean_pairs = [(a, t) for a, t in pairs.items() if a.strip() and t.strip()]
+    if not clean_pairs or limit <= 0:
+        return {}
+    mbids = await listenbrainz_lookup_artist_mbids(clean_pairs)
+    artist_to_mbid = {a: m for (a, _), m in zip(clean_pairs, mbids, strict=True) if m}
+    unique_mbids = sorted(set(artist_to_mbid.values()))
+    if not unique_mbids:
+        return {}
+    if _lb_labs_limiter is None:
+        _lb_labs_limiter = RateLimiter(LISTENBRAINZ_LABS_RATE)
+    tags_by_mbid: dict[str, list[str]] = {}
+    try:
+        async with make_client(timeout=15) as c:
+            for start in range(0, len(unique_mbids), 25):
+                chunk = unique_mbids[start:start + 25]
+                r = await request_with_backoff(
+                    c,
+                    "GET",
+                    LISTENBRAINZ_META_ARTIST_URL,
+                    limiter=_lb_labs_limiter,
+                    params={"artist_mbids": ",".join(chunk), "inc": "tag"},
+                    retries=1,
+                    base_delay=1.0,
+                )
+                r.raise_for_status()
+                body = r.json()
+                if not isinstance(body, list):
+                    continue
+                for row in body:
+                    if not isinstance(row, dict):
+                        continue
+                    mbid = str(row.get("artist_mbid") or row.get("mbid") or "").strip()
+                    if mbid:
+                        tags_by_mbid[mbid] = _parse_lb_artist_tags(row, limit)
+    except (httpx.HTTPError, ValueError) as e:
+        raise SourceDown(f"ListenBrainz metadata: {e!r}") from e
+    return {a: list(tags_by_mbid.get(m) or ()) for a, m in artist_to_mbid.items()}
+
+
 async def musicbrainz_artist_tags(artist: str, limit: int = 12) -> list[str]:
     """Free artist genres/tags from MusicBrainz (`inc=tags+genres`), cached for a week."""
     from app.services import svc
@@ -297,28 +412,43 @@ async def musicbrainz_artist_tags(artist: str, limit: int = 12) -> list[str]:
     return list(await cached(f"mix:mb_artist_tags:{limit}:{_key(clean)}", TTL_S, produce) or [])
 
 
-async def listenbrainz_near_artists(artist: str, limit: int = 30) -> list[tuple[str, float]]:
-    """Artists similar to `artist` from ListenBrainz Labs (`similar-artists`), scores normalized to 0…1."""
+async def listenbrainz_near_artists(
+    artist: str, limit: int = 30, *, title: str | None = None
+) -> list[tuple[str, float]]:
+    """Artists similar to `artist` from ListenBrainz Labs (`similar-artists`), scores normalized to 0…1.
+
+    When `title` is provided, resolves the MBID via tokenless ListenBrainz `acr-lookup` first (avoiding
+    `musicbrainz.org` completely), falling back to `svc.musicbrainz.find_artist_mbid()`.
+    """
     global _lb_labs_limiter
     from app.services import svc
 
     clean = artist.strip()
-    if not clean or svc.musicbrainz is None or limit <= 0:
+    clean_title = (title or "").strip()
+    if not clean or limit <= 0 or (not clean_title and svc.musicbrainz is None):
         return []
     count = max(1, min(int(limit), 100))
 
     async def produce() -> list[list]:
         global _lb_labs_limiter
-        mb = svc.musicbrainz
-        if mb is None:
-            return []
-        try:
-            mbid = await mb.find_artist_mbid(clean)
-        except CatalogNotFound:
-            return []
-        except (*EXTERNAL_ERRORS, ValueError) as e:
-            raise SourceDown(f"MusicBrainz: {e!r}") from e
+        mbid: str | None = None
+        lookup_err: Exception | None = None
+        if clean_title:
+            try:
+                found = await listenbrainz_lookup_artist_mbids([(clean, clean_title)])
+                mbid = found[0] if found else None
+            except SourceDown as e:
+                lookup_err = e
+        if not mbid and svc.musicbrainz is not None:
+            try:
+                mbid = await svc.musicbrainz.find_artist_mbid(clean)
+            except CatalogNotFound:
+                mbid = None
+            except (*EXTERNAL_ERRORS, ValueError) as e:
+                lookup_err = SourceDown(f"MusicBrainz: {e!r}")
         if not mbid:
+            if lookup_err is not None:
+                raise lookup_err
             return []
         if _lb_labs_limiter is None:
             _lb_labs_limiter = RateLimiter(LISTENBRAINZ_LABS_RATE)
@@ -333,7 +463,8 @@ async def listenbrainz_near_artists(artist: str, limit: int = 30) -> list[tuple[
                         "artist_mbids": mbid,
                         "algorithm": LISTENBRAINZ_SIMILAR_ALGO,
                     },
-                    retries=2,
+                    retries=1,
+                    base_delay=1.0,
                 )
                 r.raise_for_status()
                 body = r.json()

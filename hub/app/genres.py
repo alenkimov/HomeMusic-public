@@ -21,6 +21,7 @@ from app.mixes.sources import (
     lastfm_artist_tags,
     lastfm_configured,
     lastfm_track_tags,
+    listenbrainz_artist_tags_batch,
     musicbrainz_artist_tags,
 )
 from app.models.artists import Artist, TrackArtist
@@ -158,6 +159,7 @@ async def enrich_batch() -> int:
     mb_artist_map: dict[str, list[str]] = {}
     cached_mb_by_track: dict[int, list[str]] = {}
     need_mb_names: dict[str, list[int]] = {}
+    sample_titles: dict[str, str] = {}
     for (track, _, _), listener in zip(rows, listener_rows, strict=True):
         if not track.artist:
             continue
@@ -174,13 +176,31 @@ async def enrich_batch() -> int:
                 cached_mb_by_track[track.id] = list((a_gs or {}).get("musicbrainz") or ())
                 continue
         need_mb_names.setdefault(track.artist, []).append(track.id)
-    if need_mb_names and svc.musicbrainz is not None:
-        # Run sequentially so multiple artists do not time out waiting behind MusicBrainz's 1 req/s limiter.
-        for name, track_ids in need_mb_names.items():
+        if track.title and track.artist not in sample_titles:
+            sample_titles[track.artist] = track.title
+    if need_mb_names:
+        # Prefer ListenBrainz's mirrored MusicBrainz tags (batch, tokenless, no 1 req/s limit).
+        lb_failed = False
+        if sample_titles:
             try:
-                async with asyncio.timeout(20):
-                    mb_artist_map[name] = await musicbrainz_artist_tags(name, limit=10)
+                async with asyncio.timeout(25):
+                    lb_tags = await listenbrainz_artist_tags_batch(sample_titles, limit=10)
+                for name, vals in lb_tags.items():
+                    if vals:
+                        mb_artist_map[name] = vals
             except EXTERNAL_ERRORS:
+                lb_failed = True
+        remaining = {n: tids for n, tids in need_mb_names.items() if n not in mb_artist_map}
+        if remaining and svc.musicbrainz is not None:
+            # Run sequentially so multiple artists do not time out waiting behind MusicBrainz's 1 req/s limiter.
+            for name, track_ids in remaining.items():
+                try:
+                    async with asyncio.timeout(20):
+                        mb_artist_map[name] = await musicbrainz_artist_tags(name, limit=10)
+                except EXTERNAL_ERRORS:
+                    failures.update(track_ids)
+        elif lb_failed and remaining:
+            for track_ids in remaining.values():
                 failures.update(track_ids)
 
     releases = dict(zip(refs, release_rows, strict=True))
