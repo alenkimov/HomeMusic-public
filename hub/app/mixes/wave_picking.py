@@ -243,7 +243,8 @@ def value(c: candidates.Cand, st: State, vectors: dict[str, list[float]], pos: l
         neutral = _context_neutral(st) if context_neutral is None else context_neutral
         v += CONTEXT_SOUND_WEIGHT * st.context_psim.get(c.key, neutral)
     if mode == "popular":
-        v += POPULAR_BOOST * build.popularity(c.track.rank)
+        if not (st.taste_model == "v2" and st.space is not None and c.sim is None):
+            v += POPULAR_BOOST * build.popularity(c.track.rank)
     elif mode == "discover" and c.track.rank:
         v += DISCOVER_LONG_TAIL * (1.0 - build.popularity(c.track.rank))
     if liked and mode in ("normal", "popular"):
@@ -363,9 +364,9 @@ async def reserve(s: AsyncSession, user: User, limit: int, exclude: set[str],
 
 
 async def _enqueue_previews(todo: list[candidates.Cand]) -> None:
-    """Fetch Deezer preview URLs and hand them to the embedder in the background without stalling Wave responses."""
+    """Fetch preview URLs (Deezer with Apple/catalog fallback) and hand them to the embedder without stalling Wave."""
     try:
-        urls = await asyncio.gather(*(build._preview(c.track) for c in todo), return_exceptions=True)
+        urls = await asyncio.gather(*(build.preview_for_embed(c.track) for c in todo), return_exceptions=True)
         items = [{"key": c.key, "url": url} for c, url in zip(todo, urls, strict=True) if isinstance(url, str) and url]
         if items:
             async with embedder.EmbedderClient() as client:
@@ -406,7 +407,8 @@ async def _vectors(rt: Runtime, queued: set[str] | None = None) -> dict[str, lis
         if p.geometry:
             now = time.monotonic()
             todo = sorted(
-                (c for c in candidates if c.sim is None and c.track.source == "dz"
+                (c for c in candidates if c.sim is None and not c.nd_song_id
+                 and c.track.source in build.PREVIEW_SOURCES
                  and rt.asked.get(c.key, 0) < now - ASK_AGAIN_S),
                 key=lambda c: -c.score,
             )[:EMBED_NEW]

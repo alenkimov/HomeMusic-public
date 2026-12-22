@@ -70,6 +70,8 @@ RECENT_DAYS = 3
 FAVORITE_REST_DAYS = 7
 STASH_REST_DAYS = 60
 SIM_WEIGHT, POP_WEIGHT, ARTIST_PENALTY = 1.5, 0.2, 0.3
+UNSCORED_SIM_PENALTY = -0.08  # conservative v2 sound score when a candidate has no vector yet
+PREVIEW_SOURCES = ("dz", "am", "sp", "ym")
 ORDER_LOOKAHEAD = 4
 EMBED_CANDIDATES = 300  # candidates sent to the embedder (best by score without sound)
 
@@ -402,7 +404,13 @@ def score_parts(c: Cand, weights: dict[str, float], profile: Profile | None = No
         track_penalty = .5 * max(t.score, -4) if t and t.score < 0 else 0
         artist_score = profile.artists.get(c.artist, 0)
         artist_penalty = .3 * max(artist_score, -3) if artist_score < 0 else 0
-        sound = SIM_WEIGHT * profile.maturity * (c.sim or 0)
+        if c.sim is not None:
+            sound = SIM_WEIGHT * profile.maturity * c.sim
+        elif profile.geometry is not None:
+            sound = SIM_WEIGHT * profile.maturity * UNSCORED_SIM_PENALTY
+            pop = 0.0
+        else:
+            sound = 0.0
         total = gens + sound + pop + track_penalty + artist_penalty
         maturity: float | None = profile.maturity
     else:
@@ -449,6 +457,44 @@ async def _preview(c: CatalogTrack) -> str | None:
         return await svc.deezer.preview_url(c.id)
     except (CatalogNotFound, *EXTERNAL_ERRORS):
         return None
+
+
+async def _preview_fallback(c: CatalogTrack) -> str | None:
+    """Resolve a 30s preview URL for non-Deezer tracks or after Deezer fails to return one."""
+    if c.preview_url and c.preview_url.startswith(("http://", "https://")) and "dzcdn.net" not in c.preview_url:
+        return c.preview_url
+    if c.source == "am" and svc.apple is not None:
+        try:
+            t = await svc.apple.get_track(c.id)
+            if t and t.preview_url:
+                return t.preview_url
+        except (CatalogNotFound, *EXTERNAL_ERRORS):
+            pass
+    if c.isrc and svc.deezer is not None and c.source != "dz":
+        try:
+            t = await svc.deezer.get_track_by_isrc(c.isrc)
+            if t and t.preview_url:
+                return t.preview_url
+        except (CatalogNotFound, *EXTERNAL_ERRORS):
+            pass
+    if svc.apple is not None and c.artist and c.title:
+        try:
+            target_fp = fingerprint(c.artist, c.title)
+            for t in await svc.apple.search_tracks(c.artist, c.title, limit=5):
+                if t.preview_url and fingerprint(t.artist, t.title) == target_fp:
+                    return t.preview_url
+        except (CatalogNotFound, *EXTERNAL_ERRORS):
+            pass
+    return None
+
+
+async def preview_for_embed(c: CatalogTrack) -> str | None:
+    """Primary Deezer preview lookup, falling back to Apple Music / catalog preview URL when missing."""
+    if c.source == "dz":
+        url = await _preview(c)
+        if url:
+            return url
+    return await _preview_fallback(c)
 
 
 async def sound(p: Profile, cands: list[Cand], stats: dict[str, Any]) -> dict[str, list[float]]:
@@ -502,8 +548,8 @@ async def _sound_v2(p: V2Profile, cands: list[Cand], stats: dict[str, Any]) -> d
         except embedder.EmbedderDown as e:
             log.debug("mixes: embedder unavailable during library embed: %r", e)
     vectors = await geometry_scores(p, cands)
-    todo = [c for c in cands if c.sim is None and c.track.source == "dz"]
-    urls = await asyncio.gather(*(_preview(c.track) for c in todo)) if p.geometry else []
+    todo = [c for c in cands if c.sim is None and not c.nd_song_id and c.track.source in PREVIEW_SOURCES]
+    urls = await asyncio.gather(*(preview_for_embed(c.track) for c in todo)) if p.geometry else []
     items = [{"key": c.key, "url": url} for c, url in zip(todo, urls, strict=False) if url]
     if items:
         try:
@@ -556,9 +602,13 @@ def _take(pool: list[Cand], n: int, per_artist: dict[str, int], cap: int,
     return out
 
 
-def select_songs(cands: list[Cand], mode: str, size: int, reserve: int, cap: int) -> tuple[list[Cand], list[Cand]]:
+def select_songs(cands: list[Cand], mode: str, size: int, reserve: int, cap: int,
+                 *, geometry_active: bool = False) -> tuple[list[Cand], list[Cand]]:
     """The mix's songs by the mode's shares (a pool that runs short is made up by the other) and the reserve."""
-    score_fn = (lambda c: c.score + 0.6 * popularity(c.track.rank)) if mode == "popular" else (lambda c: c.score)
+    def _pop(c: Cand) -> float:
+        return 0.0 if (geometry_active and c.sim is None) else 0.6 * popularity(c.track.rank)
+
+    score_fn = (lambda c: c.score + _pop(c)) if mode == "popular" else (lambda c: c.score)
     fam = sorted((c for c in cands if c.familiar), key=lambda c: -score_fn(c))
     new = sorted((c for c in cands if not c.familiar), key=lambda c: -score_fn(c))
     n_fam = round(size * MODES.get(mode, MODES["normal"]))
@@ -652,7 +702,10 @@ async def build(p: Profile, mode: str, gens: dict[str, Gen] | None = None,
     vectors = await sound(p, kept[:EMBED_CANDIDATES], stats)
     for c in kept:
         c.score = score(c, cfg.weights, p)
-    active, reserve = select_songs(kept, mode, cfg.size, cfg.reserve, cfg.max_per_artist)
+    active, reserve = select_songs(
+        kept, mode, cfg.size, cfg.reserve, cfg.max_per_artist,
+        geometry_active=isinstance(p, V2Profile) and p.geometry is not None,
+    )
     active = order(active, vectors)
     for c in active + reserve:
         c.parts, c.known = score_parts(c, cfg.weights, p), known_of(c, p)

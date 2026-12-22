@@ -968,3 +968,47 @@ async def test_v2_vectors_enqueues_deezer_previews_in_background(monkeypatch: py
     assert not rt.tasks and len(rt.bg_tasks) == 1  # tracked separately so `pending` stays False
     for t in list(rt.bg_tasks):
         t.cancel()
+
+
+async def test_v2_popular_suppresses_boost_for_unscored_and_enqueues_ym_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.mixes.taste_math import V2Profile
+
+    st = wave_state.State(taste_model="v2", space={"model": "m", "space_id": "s", "dim": 4})
+    unscored_hit = cand(1, "Попса")
+    unscored_hit.track = unscored_hit.track.model_copy(update={"rank": 1_000_000})
+    unscored_hit.score = 0.8
+    unscored_hit.sim = None
+    scored_ok = cand(2, "Свой вайб")
+    scored_ok.track = scored_ok.track.model_copy(update={"rank": 100})
+    scored_ok.score = 1.0
+    scored_ok.sim = 0.1
+    st.pool = {unscored_hit.track.ref: unscored_hit, scored_ok.track.ref: scored_ok}
+    assert [c.track.ref for c in wave_picking.pick(st, profile(), "popular", {}, n=2)] == ["dz:2", "dz:1"]
+
+    seen_refs: list[str] = []
+
+    async def fake_preview(track):
+        seen_refs.append(track.ref)
+        return None
+
+    async def fake_geometry(p, cands, extra):
+        return {}
+
+    monkeypatch.setattr("app.mixes.build.preview_for_embed", fake_preview)
+    monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", fake_geometry)
+    p = V2Profile(user_id=1, now=NOW)
+    p.geometry = SimpleNamespace(model="m", space_id="s", dim=4)  # type: ignore[assignment]
+    ym_cand = candidates.Cand(
+        track=CatalogTrack(ref="ym:42", source="ym", id="42", title="Track", artist="Artist", duration_s=200),
+        gens={"yandex_similar": 0}, score=1.0,
+    )
+    st2 = state(ym_cand)
+    st2.taste_model = "v2"
+    rt = wave_state.Runtime(user_id=1, mode="normal", state=st2, profile=p)
+    await wave_picking._vectors(rt)
+    assert len(rt.bg_tasks) == 1
+    await asyncio.gather(*list(rt.bg_tasks), return_exceptions=True)
+    assert seen_refs == ["ym:42"]

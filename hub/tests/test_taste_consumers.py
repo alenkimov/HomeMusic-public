@@ -339,3 +339,69 @@ def test_the_known_track_snapshot_names_what_the_profile_knew():
     assert build.known_of(c, p) == {"key": "dz:1", "s": -3, "positive": 1.5, "negative": 4.5, "artist_score": -5,
                                     "familiar": False}
     assert build.known_of(cand(2, "A2"), p) is None
+
+
+def test_v2_unscored_high_rank_loses_to_scored_candidate_when_geometry_is_active():
+    p = vp(seed_track(1), maturity=1.0)
+    unscored_hit = cand(10, "Хит")
+    unscored_hit.track = unscored_hit.track.model_copy(update={"rank": 1_000_000})
+    unscored_hit.sim = None
+    scored_match = cand(11, "Нишевый")
+    scored_match.track = scored_match.track.model_copy(update={"rank": 0})
+    scored_match.sim = 0.05
+    weights = get_settings().cfg.mixes.weights
+
+    # With geometry off/down, unscored remains neutral (sound == 0, popularity still applies).
+    parts_off = build.score_parts(unscored_hit, weights, p)
+    assert parts_off["sound"] == 0.0 and parts_off["popularity"] == pytest.approx(build.POP_WEIGHT)
+
+    # With geometry active, unscored candidate receives conservative penalty and no popularity boost.
+    p.geometry = embedder.GeometryProfile(**profile_body())
+    parts_hit = build.score_parts(unscored_hit, weights, p)
+    parts_match = build.score_parts(scored_match, weights, p)
+    assert parts_hit["sound"] == pytest.approx(build.SIM_WEIGHT * build.UNSCORED_SIM_PENALTY)
+    assert parts_hit["popularity"] == 0.0
+    assert parts_match["total"] > parts_hit["total"]
+
+    unscored_hit.score = parts_hit["total"]
+    scored_match.score = parts_match["total"]
+    active, _ = build.select_songs([unscored_hit, scored_match], "popular", 2, 0, 2, geometry_active=True)
+    assert [c.track.ref for c in active] == ["dz:11", "dz:10"]
+
+
+async def test_preview_for_embed_falls_back_to_apple_and_non_deezer_sources(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.catalog.models import CatalogTrack
+    from app.services import svc
+
+    async def no_dz_preview(_track):
+        return None
+
+    class FakeApple:
+        async def get_track(self, ident):
+            return CatalogTrack(ref=f"am:{ident}", source="am", id=ident, title="Song", artist="Artist",
+                                preview_url="https://audio-ssl.itunes.apple.com/am.m4a")
+
+        async def search_tracks(self, artist, title, limit=5):
+            return [CatalogTrack(ref="am:99", source="am", id="99", title=title, artist=artist,
+                                 preview_url="https://audio-ssl.itunes.apple.com/fb.m4a")]
+
+    monkeypatch.setattr(build, "_preview", no_dz_preview)
+    monkeypatch.setattr(svc, "deezer", None)
+    monkeypatch.setattr(svc, "apple", FakeApple())
+
+    dz_track = CatalogTrack(ref="dz:1", source="dz", id="1", title="Song", artist="Artist",
+                            preview_url="https://cdns-preview.dzcdn.net/stale.mp3")
+    ym_track = CatalogTrack(ref="ym:2", source="ym", id="2", title="Song", artist="Artist")
+    am_track = CatalogTrack(ref="am:3", source="am", id="3", title="Song", artist="Artist")
+
+    assert await build.preview_for_embed(dz_track) == "https://audio-ssl.itunes.apple.com/fb.m4a"
+    assert await build.preview_for_embed(ym_track) == "https://audio-ssl.itunes.apple.com/fb.m4a"
+    assert await build.preview_for_embed(am_track) == "https://audio-ssl.itunes.apple.com/am.m4a"
+
+    # Existing non-dzcdn preview_url is reused immediately without extra calls.
+    monkeypatch.setattr(svc, "apple", SimpleNamespace())
+    direct = CatalogTrack(ref="sp:4", source="sp", id="4", title="Song", artist="Artist",
+                          preview_url="https://p.scdn.co/mp3-preview/abc")
+    assert await build.preview_for_embed(direct) == "https://p.scdn.co/mp3-preview/abc"
