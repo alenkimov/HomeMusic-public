@@ -48,6 +48,16 @@ def test_needs_retranslate_catches_missed_english_lines_only():
     assert translate._needs_retranslate("Louis Vuitton", "Louis Vuitton", "ru") is False
     # Non-Cyrillic target doesn't run the Cyrillic check
     assert translate._needs_retranslate("Just promise me that it won't be slow", "Just promise me that it won't be slow", "en") is False
+    # CJK lines without spaces must also be detected when echoed verbatim
+    assert translate._needs_retranslate("溺れそうな夜も一人じゃないから", "溺れそうな夜も一人じゃないから", "ru") is True
+    assert translate._needs_retranslate("溺れそうな夜も一人じゃないから", "Даже в ночь, когда тонешь, ты не один", "ru") is False
+
+
+def test_strip_untranslated_blanks_echoed_foreign_lines_but_keeps_edits():
+    src = ["溺れそうな夜も一人じゃないから", "Just be by your side", "Ooh, yeah"]
+    dst = ["溺れそうな夜も一人じゃないから", "Just be by your side", "Ooh, yeah"]
+    assert translate.strip_untranslated(src, dst, "ru") == ["", "", "Ooh, yeah"]
+    assert translate.strip_untranslated(src, dst, "ru", edited=frozenset({1})) == ["", "Just be by your side", "Ooh, yeah"]
 
 
 @pytest.mark.asyncio

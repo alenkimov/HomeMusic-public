@@ -73,10 +73,13 @@ async def save_settings(s: AsyncSession, value: dict[str, Any]) -> dict[str, Any
     return clean
 
 
-def _result(row: LyricsTranslation, detected: str | None) -> Result:
+def _result(row: LyricsTranslation, detected: str | None, src_lines: list[str] | None = None) -> Result:
+    lines = list(row.lines_json or [])
+    edited = list(row.edited_json or [])
+    if src_lines is not None and len(src_lines) == len(lines):
+        lines = translate.strip_untranslated(src_lines, lines, row.lang, edited=frozenset(edited))
     return Result(
-        "ready", row.lang, detected, row.provider, row.model,
-        list(row.lines_json or []), list(row.edited_json or []),
+        "ready", row.lang, detected, row.provider, row.model, lines, edited,
     )
 
 
@@ -153,7 +156,7 @@ async def get(s: AsyncSession, track: Track, lang: str, *, skip: frozenset[str] 
     key = track_id, lang, sig
     kept = await s.get(LyricsTranslation, key)
     if kept is not None and provider is None:
-        return _result(kept, detected)
+        return _result(kept, detected, lines)
     if not force and provider is None:
         if detected == lang:
             return Result("same", lang, detected)
@@ -167,7 +170,7 @@ async def get(s: AsyncSession, track: Track, lang: str, *, skip: frozenset[str] 
     async with lock:
         kept = await s.get(LyricsTranslation, key, populate_existing=True)
         if kept is not None and provider is None:
-            return _result(kept, detected)
+            return _result(kept, detected, lines)
         await s.commit()
         artist = artist.split(",")[0].strip()
         edited = []
@@ -199,7 +202,7 @@ async def get(s: AsyncSession, track: Track, lang: str, *, skip: frozenset[str] 
             kept.provider, kept.model, kept.prompt_ver = by, used_model, pver
             kept.lines_json, kept.updated_at = got, utcnow()
         await s.commit()
-        return _result(kept, detected)
+        return _result(kept, detected, lines)
 
 
 async def edit(s: AsyncSession, track_id: int, lang: str, index: int, text: str, *, variant_id: int | None = None) -> Result:

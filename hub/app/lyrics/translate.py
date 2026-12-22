@@ -44,6 +44,7 @@ _VOCALIZATIONS = frozenset(
 _CYR_TARGETS = frozenset(("ru", "uk", "be", "kk"))
 _CYR_RE = re.compile(r"[\u0400-\u04FF]")
 _FOREIGN_SCRIPT_RE = re.compile(r"[A-Za-z\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]")
+_CJK_RE = re.compile(r"[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]")
 
 
 class TranslateError(ExternalError):
@@ -158,6 +159,10 @@ def _norm_words(line: str) -> list[str]:
     return [w.lower() for w in _WORD.findall(line)]
 
 
+def _norm_compare(line: str) -> str:
+    return "".join(ch.lower() for ch in line if unicodedata.category(ch)[0] not in ("P", "Z", "S"))
+
+
 def _needs_retranslate(src: str, dst: str, target: str) -> bool:
     """True when `dst` looks like a foreign sentence accidentally left untranslated."""
     if target not in _CYR_TARGETS:
@@ -166,6 +171,13 @@ def _needs_retranslate(src: str, dst: str, target: str) -> bool:
         return False
     if not _FOREIGN_SCRIPT_RE.search(src):
         return False
+    src_norm = _norm_compare(src)
+    dst_norm = _norm_compare(dst)
+    if not dst_norm:
+        return True
+    # CJK scripts have no spaces between words, so `_WORD.findall` collapses whole lines into 1 token.
+    if _CJK_RE.search(src) and len(src_norm) >= 2 and src_norm == dst_norm:
+        return True
     src_words = [w for w in _norm_words(src) if w not in _VOCALIZATIONS]
     if len(src_words) < 3:
         return False
@@ -176,6 +188,14 @@ def _needs_retranslate(src: str, dst: str, target: str) -> bool:
         return True
     overlap = sum(1 for w in src_words if w in set(dst_words))
     return overlap >= 0.75 * len(src_words)
+
+
+def strip_untranslated(src_lines: list[str], dst_lines: list[str], target: str, *, edited: set[int] | frozenset[int] = frozenset()) -> list[str]:
+    """Blank out untranslated copies of foreign lines returned by the LLM, preserving manual edits."""
+    return [
+        "" if i not in edited and _needs_retranslate(src, dst, target) else dst
+        for i, (src, dst) in enumerate(zip(src_lines, dst_lines, strict=True))
+    ]
 
 
 SYSTEM = """You are a skilled literary translator adapting song lyrics into natural, idiomatic {language}.
@@ -300,5 +320,6 @@ async def translate(lines: list[str], target: str, providers: list[str] | None =
     got = await llm(unique, target, artist=artist, title=title)
     if _same_shape(got, len(unique)):
         done = dict(zip(unique, got, strict=True))
-        return [done.get(x.strip(), "") for x in lines], "llm"
+        raw = [done.get(x.strip(), "") for x in lines]
+        return strip_untranslated(lines, raw, target), "llm"
     raise TranslateError("Переводчик вернул не столько строк, сколько в тексте")
