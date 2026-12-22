@@ -247,6 +247,11 @@ function makeAudio(): HTMLAudioElement {
     suspendClock();
     if (getListenState().phase === 'playing') setState({ phase: 'loading' });
   });
+  a.addEventListener('stalled', () => {
+    if (a !== rt.audio || a.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+    suspendClock();
+    if (getListenState().phase === 'playing') setState({ phase: 'loading' });
+  });
   // Pauses from outside (audio focus, lock screen); switching tracks also fires one, during 'resolving'.
   a.addEventListener('pause', () => {
     if (a !== rt.audio || !a.paused) return;

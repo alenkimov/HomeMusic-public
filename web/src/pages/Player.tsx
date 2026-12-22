@@ -13,7 +13,7 @@ import { LikeButton } from '../components/LikeButton';
 import { PlaybackDevicesButton } from '../components/PlaybackDevices';
 import { Lyrics } from '../components/Lyrics';
 import { InterludeDots, KaraokeWords } from '../components/LyricsKaraoke';
-import { activeLine, breakAt, type LyricsLine } from '../lib/lyrics';
+import { activeLine, breakAt, extrapolatedMs, isAfterLastLine, meaningfulTranslation, type LyricsLine } from '../lib/lyrics';
 import { useTrackLyrics, useTrackTranslation } from '../lib/trackLyrics';
 import { SaveButton } from '../components/PlaylistsButton';
 import { ContextMenu, menuPressProps, useContextMenu } from '../components/ContextMenu';
@@ -156,7 +156,8 @@ export function PlayerPage() {
   const { translation: focusTranslation, prefs: focusTranslatePrefs } = useTrackTranslation(hasFocusLyric ? focusLyrics : null);
   const focusTranslatedLines = focusTranslation?.status === 'ready' ? focusTranslation.lines : null;
   const focusReplace = focusTranslatePrefs.mode === 'replace';
-  const hasFocusSub = hasFocusLyric && !focusReplace && !!focusTranslatedLines?.some((x) => x.trim());
+  const focusRawLines = focusLyrics?.lines ?? [];
+  const hasFocusSub = hasFocusLyric && !focusReplace && !!focusTranslatedLines?.some((x, i) => meaningfulTranslation(focusRawLines[i]?.text, x));
 
   const runArtTransition = useCallback((mutate: () => void, refocusArt = false) => {
     const el = artRef.current;
@@ -721,7 +722,6 @@ function MobileCoverLyricsStage({
           {cover}
         </div>
         <div
-          data-pull-ignore
           className="relative w-full shrink-0"
           aria-hidden={!lyricsOpen && !dragging}
           inert={!lyricsOpen && !dragging}
@@ -770,7 +770,7 @@ function MobileCoverLyric({
 
   useEffect(() => {
     clock.current = { pos: position, at: performance.now() };
-  }, [position]);
+  }, [position, playing]);
 
   const wordy = text?.kind === 'word';
   useEffect(() => {
@@ -781,7 +781,7 @@ function MobileCoverLyric({
       if (now - last >= (wordy ? 33 : 100)) {
         last = now;
         const { pos, at } = clock.current;
-        setMs(pos * 1000 + (at ? Math.max(0, now - at) : 0));
+        setMs(extrapolatedMs(pos, at, now));
       }
       raf = requestAnimationFrame(tick);
     };
@@ -795,15 +795,16 @@ function MobileCoverLyric({
   const atMs = (aiming ? aim * 1000 : ms) - offsetMs;
   const at = activeLine(lines, atMs);
   const pause = breakAt(lines, at, atMs);
+  const outro = isAfterLastLine(lines, at, atMs);
   const line = at >= 0 ? lines[at] : null;
   const tl = translation?.status === 'ready' ? translation.lines : null;
-  const trans = at >= 0 ? (tl?.[at]?.trim() || null) : null;
+  const trans = at >= 0 ? meaningfulTranslation(line?.text, tl?.[at]) : null;
   const replace = prefs.mode === 'replace';
-  const showTrans = Boolean(!replace && trans && line && trans !== line.text.trim());
+  const showTrans = Boolean(!replace && trans && line);
   const wait = pause ? pause.left : at < 0 ? lines[0].t - atMs : 0;
 
-  // During normal playback, let the artwork breathe cleanly during intros and instrumental breaks.
-  const visible = aiming || Boolean(line && !pause);
+  // During normal playback, let the artwork breathe cleanly during intros, breaks, and long outros.
+  const visible = aiming || Boolean(line && !pause && !outro);
 
   return (
     <div
@@ -982,14 +983,14 @@ function FocusKaraokeLine({
 
   useEffect(() => {
     clock.current = { pos: position, at: performance.now() };
-  }, [position]);
+  }, [position, playing]);
 
   useEffect(() => {
     if (!playing) return;
     let raf = 0;
     const tick = (now: number) => {
       const { pos, at } = clock.current;
-      setMs(pos * 1000 + (at ? Math.max(0, now - at) : 0));
+      setMs(extrapolatedMs(pos, at, now));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -1000,8 +1001,9 @@ function FocusKaraokeLine({
   const atMs = (aiming ? seekAim * 1000 : ms) - offsetMs;
   const at = activeLine(lines, atMs);
   const pause = breakAt(lines, at, atMs);
+  const outro = isAfterLastLine(lines, at, atMs);
   const line = at >= 0 ? lines[at] : null;
-  const trans = at >= 0 ? (translations?.[at]?.trim() || null) : null;
+  const trans = at >= 0 ? meaningfulTranslation(line?.text, translations?.[at]) : null;
   const introLeft = at < 0 && lines[0].t > atMs ? lines[0].t - atMs : 0;
   const wait = pause ? pause.left : introLeft;
 
@@ -1021,6 +1023,8 @@ function FocusKaraokeLine({
     )
   ) : pause ? (
     <InterludeDots left={pause.left} total={pause.total} />
+  ) : outro ? (
+    <span className="truncate text-fg/35">&nbsp;</span>
   ) : !line ? (
     introLeft >= 1000 ? (
       <InterludeDots left={introLeft} total={Math.max(introLeft, lines[0].t)} />
@@ -1037,7 +1041,7 @@ function FocusKaraokeLine({
     <span className="block max-w-full truncate px-4 text-fg/95">{line.text || '\u00a0'}</span>
   );
 
-  const showSub = Boolean(hasSub && !replace && !pause && line);
+  const showSub = Boolean(hasSub && !replace && !pause && !outro && line);
 
   return (
     <button

@@ -38,13 +38,42 @@ export function activeLine(lines: readonly LyricsLine[], ms: number): number {
 /** Where the singing stops for a while (an intro, a solo): shown as a countdown instead of a line that hangs lit.
  * A line with no end of its own is taken to last as long as its words would take to sing. */
 const BREAK_MS = 6000;
+const OUTRO_FADE_MS = 2500;
+const MAX_EXTRAPOLATE_MS = 600;
+
+/** Estimated end time of a lyric line in ms (explicit `end` or a reading-length estimate). */
+export function lineEndMs(line: LyricsLine): number {
+  return line.end ?? line.t + Math.min(6000, 1500 + line.text.length * 120);
+}
+
+/** True when playback has moved past the last sung line plus its fade grace period. */
+export function isAfterLastLine(lines: readonly LyricsLine[], at: number, ms: number): boolean {
+  return lines.length > 0 && at === lines.length - 1 && ms >= lineEndMs(lines[at]) + OUTRO_FADE_MS;
+}
+
+/** Cap RAF extrapolation between real audio `timeupdate` ticks so captions freeze when audio stalls. */
+export function extrapolatedMs(posS: number, reportedAt: number, now: number): number {
+  return posS * 1000 + (reportedAt ? Math.min(MAX_EXTRAPOLATE_MS, Math.max(0, now - reportedAt)) : 0);
+}
+
+const COMPARE_STRIP = /[\p{P}\p{S}\s]+/gu;
+
+/** Returns trimmed translation when it actually differs from the source line, else null. */
+export function meaningfulTranslation(orig: string | null | undefined, trans: string | null | undefined): string | null {
+  const clean = trans?.trim() ?? '';
+  if (!clean) return null;
+  const norm = (s: string) => s.toLocaleLowerCase().replace(COMPARE_STRIP, '');
+  const o = norm(orig ?? '');
+  const t = norm(clean);
+  if (!t || (o && t === o)) return null;
+  return clean;
+}
 
 export function breakAt(lines: readonly LyricsLine[], at: number, ms: number): { left: number; total: number } | null {
   const next = lines[at + 1];
   if (!next) return null;
   if (at < 0) return next.t >= BREAK_MS && ms < next.t ? { left: next.t - ms, total: next.t } : null;
-  const line = lines[at];
-  const sung = line.end ?? line.t + Math.min(6000, 1500 + line.text.length * 120);
+  const sung = lineEndMs(lines[at]);
   const gap = next.t - sung;
   return gap >= BREAK_MS && ms >= sung ? { left: next.t - ms, total: gap } : null;
 }
