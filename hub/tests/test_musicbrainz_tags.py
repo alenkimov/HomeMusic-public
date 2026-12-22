@@ -129,7 +129,7 @@ async def test_listenbrainz_near_artists_normalizes_caches_and_handles_errors(
         params = route.calls.last.request.url.params
         assert params["artist_mbids"] == "seed-mbid"
         assert params["algorithm"] == sources.LISTENBRAINZ_SIMILAR_ALGO
-        assert params["count"] == "10"
+        assert "count" not in params
 
         # Cached on repeat call.
         assert await sources.listenbrainz_near_artists("Автоспорт", limit=10) == near
@@ -294,3 +294,26 @@ async def test_build_similar_artists_falls_back_to_listenbrainz(monkeypatch: pyt
     p = Profile(user_id=1, now=NOW, artist_names={"автоспорт": "Автоспорт"}, artists={"автоспорт": 5.0})
     await build.similar_artists(p)
     assert picked[:2] == ["Близкий 1", "Близкий 2"]
+
+
+@pytest.mark.asyncio
+async def test_musicbrainz_transport_error_triggers_fail_fast_cooldown(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    calls = 0
+
+    async def fail_request(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        raise httpx.ConnectError("tls eof")
+
+    monkeypatch.setattr("app.catalog.musicbrainz.request_with_backoff", fail_request)
+    client = MusicBrainzClient(CatalogCfg())
+    try:
+        with pytest.raises(MusicBrainzError, match="ConnectError"):
+            await client._get("artist", {"query": "kino"})
+        with pytest.raises(MusicBrainzError, match="cooldown"):
+            await client._get("artist", {"query": "kino"})
+        assert calls == 1
+    finally:
+        await client.aclose()

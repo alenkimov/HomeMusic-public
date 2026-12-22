@@ -332,7 +332,6 @@ async def listenbrainz_near_artists(artist: str, limit: int = 30) -> list[tuple[
                     params={
                         "artist_mbids": mbid,
                         "algorithm": LISTENBRAINZ_SIMILAR_ALGO,
-                        "count": count,
                     },
                     retries=2,
                 )
