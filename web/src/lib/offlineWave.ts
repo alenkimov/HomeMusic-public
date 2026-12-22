@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { api, apiSessionSignal, errorMessage, listenStreamUrl } from '../api/client';
 import type { ListenOut, WaveTrackOut } from '../api/types';
-import { cachedAudioBlob, clearAudioBlobs, openAudioBlob, releaseAudioBlob } from './audioBlobs';
+import { cachedAudioBlob, clearAudioBlobs, isAudioBlobPinned, openAudioBlob, releaseAudioBlob } from './audioBlobs';
 import { readFile, removeFile, writeFile } from './deviceFiles';
 import { cantPlayType } from './formats';
 import { offlineSupported } from './offline';
@@ -81,9 +81,11 @@ async function fit(active: Scope, count: number, bytes: number, resize: boolean)
   const kept = [...saved.entries];
   const removed: Entry[] = [];
   while (kept.length > count || total > bytes) {
-    // Keep the most recent track available if it is still playing or is restored after a reload.
-    let at = kept.findIndex((entry) => !isUnplayed(entry) && entry.track.ref !== saved.recent[0]);
-    if (at === -1 && resize) at = 0;
+    // Keep the most recent and actively pinned track available so reconnect refreshes never drop live playback.
+    let at = kept.findIndex((entry) => !isUnplayed(entry)
+      && entry.track.ref !== saved.recent[0]
+      && !isAudioBlobPinned('wave', fileKey(active.account, entry.track.ref)));
+    if (at === -1 && resize) at = kept.findIndex((entry) => !isAudioBlobPinned('wave', fileKey(active.account, entry.track.ref)));
     if (at === -1) return false;
     const [entry] = kept.splice(at, 1);
     removed.push(entry);
@@ -296,7 +298,9 @@ export async function refreshWaveReserve(force = false) {
         signal.throwIfAborted();
         saved = read(active.account);
         if (saved.size !== size || saved.entries.filter(isUnplayed).length >= size) break;
-        const occupied = saved.entries.filter((entry) => isUnplayed(entry) || entry.track.ref === saved.recent[0])
+        const occupied = saved.entries.filter((entry) => isUnplayed(entry)
+          || entry.track.ref === saved.recent[0]
+          || isAudioBlobPinned('wave', fileKey(active.account, entry.track.ref)))
           .reduce((sum, entry) => sum + entry.bytes, 0);
         const max = waveBudget(size) - occupied;
         if (max <= 0) break;
@@ -351,7 +355,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     saved = data;
     emit();
   });
-  onHubBack(() => void refreshWaveReserve());
+  let backTimer: number | undefined;
+  onHubBack(() => {
+    // Brief settle delay prevents flaky reconnect bursts from hammering OPFS/network mid-track.
+    if (backTimer !== undefined) window.clearTimeout(backTimer);
+    backTimer = window.setTimeout(() => {
+      backTimer = undefined;
+      if (hubReachable()) void refreshWaveReserve();
+    }, 2_000);
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshWaveReserve(); });
   navigator.serviceWorker?.addEventListener('controllerchange', () => {
     if (scope && saved.size && hubReachable()) warmOfflineIdentity(scope);

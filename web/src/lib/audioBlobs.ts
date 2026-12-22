@@ -41,6 +41,11 @@ export function cachedAudioBlob(folder: AudioFolder, key: string): string | unde
   return openUrls.get(audioBlobId(folder, key));
 }
 
+/** True while the given OPFS audio blob is pinned by the active player. */
+export function isAudioBlobPinned(folder: AudioFolder, key: string): boolean {
+  return pinnedId === audioBlobId(folder, key);
+}
+
 /** Pin the currently playing blob ID so LRU eviction or invalidation cannot revoke it mid-playback. */
 export function pinAudioBlob(id: string | null) {
   if (pinnedId === id) return;
