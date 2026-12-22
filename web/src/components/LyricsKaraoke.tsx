@@ -78,13 +78,14 @@ function SyllableSpan({ w, text, end, ms, subtle, glow = true }: { w: LyricsWord
   if (p >= 1) {
     const after = Math.max(0, ms - end);
     const tail = withGlow && after < GLOW_TAIL_MS ? Math.pow(1 - after / GLOW_TAIL_MS, 2) : 0;
-    const tailGlow = tail > 0.01 ? `drop-shadow(0 0 ${glowRadius}px rgba(255,255,255,${(peakAlpha * tail).toFixed(3)}))` : undefined;
-    const restAlpha = REST_GLOW_ALPHA * (1 - tail);
-    const restShadow = withGlow && restAlpha > 0.005 ? `0 0 10px rgba(255, 255, 255, ${restAlpha.toFixed(3)})` : undefined;
+    const glowAlpha = Math.max(REST_GLOW_ALPHA * (1 - tail), peakAlpha * tail);
+    const wordShadow = withGlow && glowAlpha > 0.005
+      ? `0 0 ${tail > 0.01 ? glowRadius : 10}px rgba(255, 255, 255, ${glowAlpha.toFixed(3)})`
+      : undefined;
     return (
       <span
         className={cx('inline-block', subtle ? 'text-fg/75' : glow ? 'text-fg' : 'text-white')}
-        style={withGlow ? { textShadow: restShadow, filter: tailGlow } : undefined}
+        style={wordShadow ? { textShadow: wordShadow } : undefined}
       >
         {text}
       </span>
@@ -96,8 +97,6 @@ function SyllableSpan({ w, text, end, ms, subtle, glow = true }: { w: LyricsWord
   const edge = Math.max(0, Math.min(100, lead)).toFixed(1);
   const lift = withGlow ? (held ? -2 * Math.sin(p * Math.PI) : -1.2 * Math.sin(p * Math.PI)) : 0;
   const scale = held ? 1 + 0.03 * Math.sin(p * Math.PI) : 1;
-  const rampIn = Math.min(1, p / 0.25);
-  const wordGlow = withGlow ? `drop-shadow(0 0 ${glowRadius}px rgba(255,255,255,${(peakAlpha * rampIn).toFixed(3)}))` : undefined;
   const dimStop = subtle
     ? 'color-mix(in srgb, var(--color-fg) 30%, transparent)'
     : glow
@@ -105,13 +104,14 @@ function SyllableSpan({ w, text, end, ms, subtle, glow = true }: { w: LyricsWord
       : 'rgba(255, 255, 255, 0.45)';
   const litStop = subtle ? 'color-mix(in srgb, var(--color-fg) 80%, transparent)' : glow ? 'var(--color-fg)' : '#ffffff';
 
+  // Avoid per-syllable `filter: drop-shadow()` and dynamic `will-change: transform`: on Android WebView/Chromium
+  // churning GPU filter layers inside a `mask-image` scroll container drops the list layer and flickers to one word.
   return (
     <span
-      className={cx('inline-block bg-clip-text text-transparent', withGlow && 'will-change-transform')}
+      className="inline-block bg-clip-text text-transparent"
       style={{
         backgroundImage: `linear-gradient(90deg, ${litStop} ${pct}%, ${dimStop} ${edge}%)`,
         transform: withGlow ? `translateY(${lift.toFixed(2)}px) scale(${scale.toFixed(3)})` : undefined,
-        filter: wordGlow,
       }}
     >
       {text}

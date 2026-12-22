@@ -456,7 +456,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
           onWheel={hold}
           onTouchMove={hold}
           className={cx(
-            'no-scrollbar min-h-0 flex-1 overflow-y-auto px-1 [mask-image:linear-gradient(transparent,black_16%,black_84%,transparent)]',
+            'no-scrollbar min-h-0 flex-1 overflow-y-auto px-1 [mask-image:linear-gradient(transparent,black_16%,black_84%,transparent)] [transform:translateZ(0)]',
             showControls ? 'py-[24%]' : 'py-[20%]',
           )}
         >
