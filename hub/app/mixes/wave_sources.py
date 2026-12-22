@@ -7,8 +7,9 @@ from typing import Any
 
 from app.catalog.models import CatalogTrack, split_ref
 from app.config import get_settings
-from app.mixes import build, sources
+from app.mixes import build, context_seed, embedder, sources
 from app.mixes.taste import Profile, TasteTrack
+from app.mixes.taste_math import V2Profile
 from app.mixes.wave_state import ARTIST_SONGS, REFILL_SEEDS, State
 from app.services import svc
 
@@ -59,7 +60,21 @@ def generators(p: Profile, seed: CatalogTrack | None, seed_artist: dict[str, Any
         if songs:
             out[ARTIST_SONGS] = own
         return {**out, "ytm_radio": radios}
-    return build.generators(p, seeds)
+    out = build.generators(p, seeds)
+    if seeds and embedder.configured():
+        seed_keys = [t.key for t in seeds if t.key]
+        if seed_keys:
+            neg_keys = sorted(p.negative_keys())[:50] if isinstance(p, V2Profile) else []
+            excl = set(seed_keys)
+
+            async def lib_nn() -> list[CatalogTrack]:
+                tracks, _ = await context_seed.library_audio_nn(
+                    seed_keys, negative_keys=neg_keys, exclude_keys=excl,
+                )
+                return tracks
+
+            out["library_audio_nn"] = lib_nn
+    return out
 
 
 def refill_generators(p: Profile, st: State) -> dict[str, build.Gen]:

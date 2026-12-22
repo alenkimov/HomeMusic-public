@@ -57,7 +57,7 @@ from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
 from app.mixes.taste_select import seeds as select_seeds
 from app.mixes.wave_events import learn, record
-from app.mixes.wave_picking import _disliked, _session_weights, _vectors, pick, warm_initial_vectors
+from app.mixes.wave_picking import _disliked, _session_weights, _vectors, attach_signals, pick, warm_initial_vectors
 from app.mixes.wave_pool import _refill, weights
 from app.mixes.wave_state import (
     ARTIST_ALBUMS_MAX,
@@ -458,6 +458,13 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
     )
     rt.state.seeds_used = [t.key for t in seeds]
     rt.state.seed_artist = artist_key(seed_artist["name"]) if seed_artist else None
+    rt.state.seed_year = seed_track.release_date.year if (seed_track and seed_track.release_date) else None
+    if seed_track is not None:
+        rt.seed_vector_keys = [seed_track.ref]
+    elif ctx_seed is not None:
+        rt.seed_vector_keys = list(ctx_seed.context_keys[:8])
+    elif seeds:
+        rt.seed_vector_keys = [t.key for t in seeds[:8] if t.key]
     if ctx_seed is not None:
         rt.state.heard.update(ctx_seed.exclude_fps)
         rt.state.offered.update(f"name:{fp}" for fp in ctx_seed.exclude_fps)
@@ -571,9 +578,15 @@ async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: candidates.C
             for ref, c in list(pool.items()):
                 if not build.keep(c, rt.profile, cfg):
                     del pool[ref]
-        _session_weights(st, rt.profile)
+        _session_weights(st, rt.profile, rt.cand_tags)
+        await attach_signals(rt)
     values: dict[str, float] = {}
-    tracks = pick(st, rt.profile, rt.mode, await _vectors(rt, queued), queued=queued, first=first, values=values)
+    tracks = pick(
+        st, rt.profile, rt.mode, await _vectors(rt, queued), queued=queued, first=first, values=values,
+        cand_tags=rt.cand_tags if isinstance(rt.profile, V2Profile) else None,
+        artist_match=rt.artist_match if isinstance(rt.profile, V2Profile) else None,
+        seed_keys=rt.seed_vector_keys if isinstance(rt.profile, V2Profile) else (),
+    )
     for c in tracks:
         st.offered.update(_recording_keys(c))
         st.out.pop(c.track.ref, None)

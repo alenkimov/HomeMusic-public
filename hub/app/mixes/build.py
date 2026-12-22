@@ -225,8 +225,16 @@ async def similar_artists(p: Profile) -> list[CatalogTrack]:
     if await sources.lastfm_configured():
         top = [p.artist_names.get(k, k) for k in p.top_artists(3)]
         try:
-            more = await asyncio.gather(*(sources.lastfm_similar_artists(a) for a in top))
-            names = interleave([names, interleave(list(more))])
+            near_lists = await asyncio.gather(*(sources.lastfm_near_artists(a) for a in top))
+            best_lfm: dict[str, tuple[str, float]] = {}
+            for rows in near_lists:
+                for n, m in rows:
+                    k = artist_key(n)
+                    if k and (k not in best_lfm or m > best_lfm[k][1]):
+                        best_lfm[k] = (n, m)
+            strong = [n for n, m in sorted(best_lfm.values(), key=lambda x: -x[1]) if m >= 0.1]
+            lfm_names = strong if len(strong) >= 5 else [n for n, _ in sorted(best_lfm.values(), key=lambda x: -x[1])]
+            names = interleave([names, lfm_names])
         except sources.SourceDown as e:
             log.info("mix: last.fm similar artists: %s", e)
     picked: list[str] = []

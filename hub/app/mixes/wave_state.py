@@ -200,6 +200,12 @@ class State:
     downloads: list[str] = field(default_factory=list)  # refs downloaded for the session
     gens: dict[str, Any] = field(default_factory=dict)  # generator -> {tracks, seconds, error?, off?}
     seed_artist: str | None = None  # artist key of a wave by an artist: it plays more often (`SEED_ARTIST_GAP`)
+    seed_year: int | None = None  # release year of a seed track (disables modern era penalty for old seeds)
+    pos_tags: dict[str, float] = field(default_factory=dict)
+    neg_tags: dict[str, float] = field(default_factory=dict)
+    pos_pairs: dict[str, float] = field(default_factory=dict)
+    neg_pairs: dict[str, float] = field(default_factory=dict)
+    pos_moods_by_genre: dict[str, list[str]] = field(default_factory=dict)
     download_finished: bool = True  # False for continuous autoplay: stream only, never auto-download to disk
     event_prefix: str = "wave"  # "wave" or "continuous"
     context_keys: list[str] = field(default_factory=list)  # embedder keys of the finished list (autoplay)
@@ -213,7 +219,10 @@ class State:
                 "heard": sorted(self.heard), "skips": self.skips,
                 "pos": self.pos, "neg": self.neg, "radios": self.radios, "seeds_used": self.seeds_used,
                 "started": self.started, "started_familiar": self.started_familiar, "downloads": self.downloads,
-                "gens": self.gens, "seed_artist": self.seed_artist,
+                "gens": self.gens, "seed_artist": self.seed_artist, "seed_year": self.seed_year,
+                "pos_tags": self.pos_tags, "neg_tags": self.neg_tags,
+                "pos_pairs": self.pos_pairs, "neg_pairs": self.neg_pairs,
+                "pos_moods_by_genre": self.pos_moods_by_genre,
                 "download_finished": self.download_finished, "event_prefix": self.event_prefix,
                 "context_keys": self.context_keys, "context_psim": self.context_psim}
 
@@ -228,6 +237,12 @@ class State:
                  started=int(d.get("started") or 0), started_familiar=int(d.get("started_familiar") or 0),
                  downloads=list(d.get("downloads") or []), gens=dict(d.get("gens") or {}),
                  heard=set(d.get("heard") or []), seed_artist=d.get("seed_artist"),
+                 seed_year=int(d["seed_year"]) if d.get("seed_year") is not None else None,
+                 pos_tags={str(k): float(v) for k, v in (d.get("pos_tags") or {}).items()},
+                 neg_tags={str(k): float(v) for k, v in (d.get("neg_tags") or {}).items()},
+                 pos_pairs={str(k): float(v) for k, v in (d.get("pos_pairs") or {}).items()},
+                 neg_pairs={str(k): float(v) for k, v in (d.get("neg_pairs") or {}).items()},
+                 pos_moods_by_genre={str(k): list(v) for k, v in (d.get("pos_moods_by_genre") or {}).items()},
                  download_finished=bool(d.get("download_finished", True)),
                  event_prefix=str(d.get("event_prefix") or "wave"),
                  context_keys=list(d.get("context_keys") or []),
@@ -254,6 +269,10 @@ class Runtime:
     profile: Profile | None = None
     vectors: dict[str, list[float]] = field(default_factory=dict)
     asked: dict[str, float] = field(default_factory=dict)  # key -> when it was asked (monotonic)
+    cand_tags: dict[str, tuple[str, ...]] = field(default_factory=dict)  # ref -> canonical (genre:..., mood:...)
+    artist_match: dict[str, float] | None = None
+    artist_match_loaded: bool = False
+    seed_vector_keys: list[str] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     tasks: set[asyncio.Task] = field(default_factory=set)
     bg_tasks: set[asyncio.Task] = field(default_factory=set)  # non-blocking fire-and-forget work (preview embeds)
