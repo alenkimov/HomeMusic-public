@@ -35,7 +35,7 @@ class EventListen:
     album: str | None
 
 
-def _meta_duration_expr():
+def meta_duration_expr():
     meta_dur_text = PlayEvent.track_metadata["duration_s"].as_string()
     return case(
         (meta_dur_text.op("~")(r"^[0-9]+(\.[0-9]+)?$"), PlayEvent.track_metadata["duration_s"].as_float()),
@@ -43,7 +43,7 @@ def _meta_duration_expr():
     )
 
 
-def _first_non_null(col):
+def first_non_null(col):
     return func.array_agg(
         aggregate_order_by(col, PlayEvent.ts, PlayEvent.id),
         type_=ARRAY(col.type),
@@ -61,7 +61,7 @@ async def play_event_listens(
     by_ref: dict[str, int] | None = None,
 ) -> list[EventListen]:
     """Grouped Hub playbacks and Navidrome scrobbles as compact `EventListen` rows."""
-    meta_dur = _meta_duration_expr()
+    meta_dur = meta_duration_expr()
     title_col = PlayEvent.track_metadata["title"].as_string()
     artist_col = PlayEvent.track_metadata["artist_credit"].as_string()
     album_col = PlayEvent.track_metadata["album"].as_string()
@@ -71,12 +71,12 @@ async def play_event_listens(
             func.min(PlayEvent.ts),
             func.max(PlayEvent.listened_ms),
             func.coalesce(func.max(PlayEvent.duration_s).filter(PlayEvent.duration_s > 0), func.max(meta_dur)),
-            _first_non_null(PlayEvent.track_id),
-            _first_non_null(PlayEvent.nd_song_id),
-            _first_non_null(PlayEvent.ref),
-            _first_non_null(title_col),
-            _first_non_null(artist_col),
-            _first_non_null(album_col),
+            first_non_null(PlayEvent.track_id),
+            first_non_null(PlayEvent.nd_song_id),
+            first_non_null(PlayEvent.ref),
+            first_non_null(title_col),
+            first_non_null(artist_col),
+            first_non_null(album_col),
         )
         .where(
             PlayEvent.user_id == user_id,
@@ -202,13 +202,13 @@ async def auto_song_counts(
         if prev is None or ts > prev:
             last[nd] = ts
 
-    meta_dur = _meta_duration_expr()
+    meta_dur = meta_duration_expr()
     pb_q = (
         select(
             func.min(PlayEvent.ts),
-            _first_non_null(PlayEvent.track_id),
-            _first_non_null(PlayEvent.nd_song_id),
-            _first_non_null(PlayEvent.ref),
+            first_non_null(PlayEvent.track_id),
+            first_non_null(PlayEvent.nd_song_id),
+            first_non_null(PlayEvent.ref),
             func.max(PlayEvent.listened_ms),
             func.coalesce(func.max(PlayEvent.duration_s).filter(PlayEvent.duration_s > 0), func.max(meta_dur)),
         )
@@ -331,7 +331,7 @@ async def track_listens(
     pe_filter = or_(*pe_match)
 
     # First find matching (device_id, playback_id) keys so multi-event playbacks aggregate cleanly.
-    meta_dur = _meta_duration_expr()
+    meta_dur = meta_duration_expr()
     pb_keys = (await s.execute(
         select(PlayEvent.device_id, PlayEvent.playback_id)
         .where(
@@ -358,9 +358,9 @@ async def track_listens(
                 func.min(PlayEvent.ts),
                 func.max(PlayEvent.listened_ms),
                 func.coalesce(func.max(PlayEvent.duration_s).filter(PlayEvent.duration_s > 0), func.max(meta_dur)),
-                _first_non_null(PlayEvent.track_id),
-                _first_non_null(PlayEvent.nd_song_id),
-                _first_non_null(PlayEvent.ref),
+                first_non_null(PlayEvent.track_id),
+                first_non_null(PlayEvent.nd_song_id),
+                first_non_null(PlayEvent.ref),
             )
             .where(
                 PlayEvent.user_id == user_id,

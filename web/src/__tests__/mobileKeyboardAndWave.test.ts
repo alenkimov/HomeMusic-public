@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { audioBlobId, isAudioBlobPinned, pinAudioBlob } from '../lib/audioBlobs';
-import { isTextEntryElement } from '../lib/mobileSearch';
+import { isTextEntryElement, nextKeyboardState } from '../lib/mobileSearch';
 
 describe('audioBlob pinning', () => {
   it('reports whether the given OPFS audio blob is pinned', () => {
@@ -51,5 +51,13 @@ describe('mobile keyboard text-entry detection', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('closes the dock-hide state when visualViewport restores after keyboard shrinks even without blur', () => {
+    expect(nextKeyboardState(false, false, false)).toEqual({ open: false, shrunk: false });
+    expect(nextKeyboardState(true, false, false)).toEqual({ open: true, shrunk: false });
+    expect(nextKeyboardState(true, true, false)).toEqual({ open: true, shrunk: true });
+    expect(nextKeyboardState(true, false, true)).toEqual({ open: false, shrunk: false });
+    expect(nextKeyboardState(false, true, true)).toEqual({ open: false, shrunk: false });
   });
 });

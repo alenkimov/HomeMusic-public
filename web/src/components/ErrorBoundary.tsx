@@ -4,6 +4,8 @@ import { report } from '../lib/ui';
 const CHUNK_ERR = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|ChunkLoadError/i;
 const RELOAD_KEY = 'hm:chunk-reload';
 const UPDATE_RELOADED_FOR = 'hm-reloaded-for';
+const failedGuards = new Set<string>();
+let reloadInFlight = false;
 
 function currentRoutePath(): string {
   return (window.location.hash.replace(/^#/, '') || '/').split('?')[0];
@@ -51,17 +53,22 @@ async function reloadWithFreshWorker(): Promise<void> {
   window.location.reload();
 }
 
-/** Reload once per build and route on a stale lazy-loaded chunk after a deploy; returns true if a reload started. */
+/** Reload once per build and route on a stale lazy-loaded chunk after a deploy; returns true if a reload is running. */
 export function reloadOnStaleChunk(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
   if (!CHUNK_ERR.test(msg)) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (reloadInFlight) return true;
   const guard = reloadGuardKey();
+  if (failedGuards.has(guard)) return false;
   try {
     if (sessionStorage.getItem(RELOAD_KEY) === guard) return false;
     sessionStorage.setItem(RELOAD_KEY, guard);
   } catch (e) {
     console.debug('chunk reload guard storage unavailable', e);
   }
+  failedGuards.add(guard);
+  reloadInFlight = true;
   void reloadWithFreshWorker();
   return true;
 }

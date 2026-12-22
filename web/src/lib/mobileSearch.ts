@@ -48,9 +48,18 @@ export function isTextEntryElement(el: EventTarget | null): boolean {
 }
 
 let kbOpen = false;
+let kbViewportShrunk = false;
 let kbBlurTimer: number | undefined;
 let kbBound = false;
 const kbListeners = new Set<() => void>();
+
+export function nextKeyboardState(focused: boolean, shrunk: boolean, wasShrunk: boolean): { open: boolean; shrunk: boolean } {
+  if (!focused) return { open: false, shrunk: false };
+  // If the software keyboard shrank visualViewport and later restored it without blurring (iOS Done / Android Back),
+  // reopen the fixed bottom dock right away instead of keeping it hidden.
+  if (wasShrunk && !shrunk) return { open: false, shrunk: false };
+  return { open: true, shrunk };
+}
 
 function setKbOpen(next: boolean) {
   if (kbOpen === next) return;
@@ -58,12 +67,18 @@ function setKbOpen(next: boolean) {
   for (const fn of kbListeners) fn();
 }
 
-function updateKeyboard() {
-  const focused = isTextEntryElement(typeof document !== 'undefined' ? document.activeElement : null);
+function isViewportShrunk(): boolean {
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-  const shrunk = vv ? vv.height < window.innerHeight * 0.85 : false;
+  return vv ? vv.height < window.innerHeight * 0.85 : false;
+}
+
+function updateKeyboard() {
+  const active = typeof document !== 'undefined' ? document.activeElement : null;
+  const focused = Boolean(active?.isConnected) && isTextEntryElement(active);
+  const next = nextKeyboardState(focused, isViewportShrunk(), kbViewportShrunk);
+  kbViewportShrunk = next.shrunk;
   // On iOS Safari `position: fixed; bottom: 0` floats over scrolled results whenever a text input holds focus.
-  setKbOpen(focused || (shrunk && isTextEntryElement(document.activeElement)));
+  setKbOpen(next.open);
 }
 
 function bindKeyboard() {
@@ -74,7 +89,10 @@ function bindKeyboard() {
       window.clearTimeout(kbBlurTimer);
       kbBlurTimer = undefined;
     }
-    if (isTextEntryElement(e.target)) setKbOpen(true);
+    if (isTextEntryElement(e.target)) {
+      kbViewportShrunk = isViewportShrunk();
+      setKbOpen(true);
+    }
   }, true);
   document.addEventListener('focusout', () => {
     if (kbBlurTimer !== undefined) window.clearTimeout(kbBlurTimer);
@@ -83,6 +101,10 @@ function bindKeyboard() {
       updateKeyboard();
     }, 100);
   }, true);
+  window.addEventListener('hashchange', () => {
+    kbViewportShrunk = false;
+    updateKeyboard();
+  });
   window.visualViewport?.addEventListener('resize', updateKeyboard);
 }
 

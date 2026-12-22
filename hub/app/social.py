@@ -156,15 +156,13 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
     # 2. Deduplicated plays in the last 365 days (matches `stats_sql.play_event_listens` 1-for-1).
     now = utcnow()
     since = now - timedelta(days=365)
-    meta_dur = stats_sql._meta_duration_expr()
-    title_col = PlayEvent.track_metadata["title"].as_string()
+    meta_dur = stats_sql.meta_duration_expr()
     pb_rows = (await s.execute(
         select(
             PlayEvent.user_id,
             func.max(PlayEvent.listened_ms),
             func.coalesce(func.max(PlayEvent.duration_s).filter(PlayEvent.duration_s > 0), func.max(meta_dur)),
-            stats_sql._first_non_null(PlayEvent.track_id),
-            stats_sql._first_non_null(title_col),
+            stats_sql.first_non_null(PlayEvent.track_id),
         )
         .where(
             PlayEvent.ts <= now,
@@ -177,8 +175,8 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
         .having(func.max(PlayEvent.listened_ms) >= stats_sql.TOUCHED_MS, func.min(PlayEvent.ts) >= since)
     )).all()
     user_track_counts: dict[tuple[int, int], int] = defaultdict(int)
-    for uid, max_ms, dur, tid, title in pb_rows:
-        if max_ms is None or (tid is None and not title):
+    for uid, max_ms, dur, tid in pb_rows:
+        if max_ms is None:
             continue
         ms_i = int(max_ms)
         u = get_u(uid)
@@ -192,8 +190,7 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
         select(
             PlayEvent.user_id,
             PlayEvent.track_id,
-            func.coalesce(PlayEvent.duration_s, Track.duration_s, 0),
-            title_col,
+            func.coalesce(func.nullif(PlayEvent.duration_s, 0), Track.duration_s, 0),
         )
         .outerjoin(Track, Track.id == PlayEvent.track_id)
         .where(
@@ -205,9 +202,7 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
             or_(PlayEvent.playback_id.is_(None), PlayEvent.device_id.is_(None)),
         )
     )).all()
-    for uid, tid, dur_s, title in sc_rows:
-        if tid is None and not title:
-            continue
+    for uid, tid, dur_s in sc_rows:
         u = get_u(uid)
         u.plays_count += 1
         u.listened_ms += int(float(dur_s or 0) * 1000)

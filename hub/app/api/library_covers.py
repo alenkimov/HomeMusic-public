@@ -55,6 +55,12 @@ async def save_album_cover(s: AsyncSession, user: User, a: Album, data: bytes,
     return await album_out(s, a, user, with_tracks=True)
 
 
+def _file_key(path) -> str | None:
+    if not path.is_file():
+        return None
+    return f"{path}:{path.stat().st_mtime_ns}"
+
+
 @router.get("/api/library/albums/{album_id}/cover", response_class=Response)
 async def get_cover(album_id: int, size: int | None = Query(None, ge=32, le=1000), v: str | None = None,
                     user: User = Depends(current_user), s: AsyncSession = Depends(get_session, scope="function")):
@@ -64,8 +70,7 @@ async def get_cover(album_id: int, size: int | None = Query(None, ge=32, le=1000
     if a is None:
         raise HTTPException(404, "Альбом не найден")
     p = library_abs(album_reldir(a)) / "cover.jpg"
-    if p.is_file():
-        key = f"{p}:{p.stat().st_mtime_ns}"
+    if key := await asyncio.to_thread(_file_key, p):
 
         async def load() -> bytes | None:
             return await asyncio.to_thread(p.read_bytes)
@@ -77,9 +82,9 @@ async def get_cover(album_id: int, size: int | None = Query(None, ge=32, le=1000
         if not t.path:
             continue
         f = library_abs(t.path)
-        if not f.is_file():
+        key = await asyncio.to_thread(_file_key, f)
+        if key is None:
             continue
-        key = f"{f}:{f.stat().st_mtime_ns}"
 
         async def load_embedded(path=f) -> bytes | None:
             return await asyncio.to_thread(tagger.read_cover, path)

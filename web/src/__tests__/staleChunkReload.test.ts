@@ -24,16 +24,34 @@ describe('ErrorBoundary.reloadOnStaleChunk', () => {
     vi.unstubAllGlobals();
   });
 
-  it('reloads once per build and route, avoids loops on repeat failure, and ignores non-chunk errors', async () => {
+  it('reloads once per build and route, stays in-flight for duplicate callers, and avoids loops on repeat failure', async () => {
     const { reloadOnStaleChunk } = await import('../components/ErrorBoundary');
     const err = new TypeError('Failed to fetch dynamically imported module: https://host/assets/ForYou-abc.js');
 
     expect(reloadOnStaleChunk(new Error('ordinary render bug'))).toBe(false);
     expect(reloadOnStaleChunk(err)).toBe(true);
+    // Duplicate caller while reload is already running (`vite:preloadError` + `lazyNamed`) must see `true`.
+    expect(reloadOnStaleChunk(err)).toBe(true);
     await vi.waitFor(() => expect(reloadMock).toHaveBeenCalledTimes(1));
     expect(sessionStorage.getItem('hm-reloaded-for')).toBe('build-2');
+  });
 
-    expect(reloadOnStaleChunk(err)).toBe(false);
-    expect(reloadMock).toHaveBeenCalledTimes(1);
+  it('skips automatic reload while offline or after storage-less retry guard trips', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    const offlineMod = await import('../components/ErrorBoundary');
+    const err = new TypeError('Failed to fetch dynamically imported module: https://host/assets/ForYou-abc.js');
+    expect(offlineMod.reloadOnStaleChunk(err)).toBe(false);
+    expect(reloadMock).toHaveBeenCalledTimes(0);
+
+    vi.resetModules();
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.stubGlobal('sessionStorage', {
+      getItem: () => { throw new Error('blocked'); },
+      setItem: () => { throw new Error('blocked'); },
+      removeItem: () => { throw new Error('blocked'); },
+    });
+    const privMod = await import('../components/ErrorBoundary');
+    expect(privMod.reloadOnStaleChunk(err)).toBe(true);
+    await vi.waitFor(() => expect(reloadMock).toHaveBeenCalledTimes(1));
   });
 });

@@ -244,7 +244,7 @@ async function ask() {
     s.personal = !w.seed;
     remember(s, w);
     if (s.personal) notePersonalWave(s.id);
-    if (wasReserve && !s.usingReserve) return;
+    if (s.usingReserve && (!wasReserve || !hubReachable())) return;
     if (s.usingReserve) {
       s.usingReserve = false;
       emit();

@@ -1,25 +1,12 @@
-"""Who an artist is — whatever the name is written as, whichever page of a catalog it is.
+"""Who an artist is — whatever the name is written as, whichever catalog page it is.
 
-An artist (`Artist`) is somebody the Hub knows, with one name everyone sees. Who a track or an album is by is said
-by links to artists (`TrackArtist`, `AlbumArtist`), in the order of the credits; the lines written in the rows and
-in the files' tags («ЛСП, Pharaoh») are those artists' names, so a new name, or two artists found to be one,
-rewrites the lines of exactly their music (`editor.rewrite`, a job) — nobody else's, whatever they are called.
+An `Artist` has one visible name; tracks/albums link via `TrackArtist`/`AlbumArtist`, so renaming or merging
+rewrites only their music (`editor.rewrite`). Identities stay split between:
+* catalog records (`ArtistRef`, e.g. "dz:8874422") — exact; only the first attaches automatically, a second
+  spelling match stays separate as a `suggestions` candidate until merged or marked apart;
+* bare spellings (`ArtistName`, case-insensitive) — for uploads and manual text; namesakes stay separate.
 
-An artist is told in two ways, and they are kept apart:
-
-* by a catalog's own record of them (`ArtistRef`: "dz:8874422") — exact. A catalog may keep several records of
-  one artist (the old releases under «LSP», the new under «ЛСП»): each is tied to the artist here, and their page
-  is drawn of all of them. A record is tied by itself only when it is the first the artist has; a second record
-  under a name the artist is spelt by may as well be a namesake's, so it becomes an artist of its own, and the Hub
-  only says the two look alike (`suggestions`) — a listener joins them (`merge`) or says «это другой».
-* by a bare spelling (`ArtistName`: a dictionary, one artist per spelling, the letters' case aside) — for music
-  that says only a name: an uploaded file, a line typed by hand. A namesake of whoever holds a spelling is still
-  an artist, with that very name: only bare text of that spelling is not taken for them.
-
-A side project is not a spelling: «M00NCHILD» has releases of its own and stays an artist of its own — the two are
-only linked (`ArtistLink`), and the projects of one person are one group.
-
-What else a track is called (`TrackName`) is `app/library/track_names.py`.
+Side projects keep their own `Artist` rows linked via `ArtistLink`. Track aliases live in `track_names.py`.
 """
 
 from __future__ import annotations

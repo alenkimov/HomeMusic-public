@@ -132,7 +132,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
   // the player reports the position a few times a second: between the reports the clock runs on its own
   useEffect(() => {
     clock.current = { pos: position, at: performance.now() };
-  }, [position]);
+  }, [position, playing]);
   const timed = !!data?.lines?.length;
   const wordy = data?.kind === 'word';
   useEffect(() => {
