@@ -24,7 +24,7 @@ import { TabBar, type Tab } from './components/TabBar';
 import { ErrorState, Spinner, cx } from './components/ui';
 import { useDesktop } from './lib/desktop';
 import { installHorizontalWheel } from './lib/horizontalWheel';
-import { useMobileSearchActive } from './lib/mobileSearch';
+import { useMobileKeyboardOpen, useMobileSearchActive } from './lib/mobileSearch';
 import { hubEvents } from './lib/events';
 import { isDismissEntry } from './lib/backDismiss';
 import { getListenState } from './lib/listenState';
@@ -469,8 +469,10 @@ export function App() {
   const fullPlayer = route.path === '/player';
   const mobilePlayer = !desktop && fullPlayer;
   const mobileSearch = useMobileSearchActive();
+  const mobileKeyboard = useMobileKeyboardOpen();
+  const hideMobileDock = mobileSearch || mobileKeyboard;
   const page = useRef<HTMLElement>(null);
-  usePagePull(page, me != null && !desktop && !fullPlayer && !mobileSearch, route.full);
+  usePagePull(page, me != null && !desktop && !fullPlayer && !hideMobileDock, route.full);
   const background = mobilePlayer ? backgroundRoute() ?? parseHash(START) : null;
   // Keep the previous screen mounted so it shows through as the mobile player slides away.
   const resolved = background ? resolve(background) ?? resolve(parseHash(START)) : resolve(route);
@@ -598,7 +600,7 @@ export function App() {
               {panel && <Sidebar active={resolved?.tab ?? null} last={lastByTab} />}
               <DesktopPlayer />
             </>
-          ) : !mobileSearch ? (
+          ) : !hideMobileDock ? (
             <>
               <MiniPlayer />
               <TabBar active={resolved?.tab ?? null} last={lastByTab} />
