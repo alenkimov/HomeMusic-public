@@ -13,7 +13,9 @@ from PIL import Image, ImageOps
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import stats_sql
 from app.api.playback_devices import online_user_ids
+from app.listening_summary import listened_threshold_ms
 from app.models.accounts import User
 from app.models.artists import Artist, TrackArtist
 from app.models.base import utcnow
@@ -151,29 +153,70 @@ async def load_all_tastes(s: AsyncSession) -> TasteSnapshot:
         u.track_weights[tid] = u.track_weights.get(tid, 0.0) + 2.0
         all_track_ids.add(tid)
 
-    # 2. Heard plays in the last 365 days
-    since = utcnow() - timedelta(days=365)
-    play_rows = (await s.execute(
+    # 2. Deduplicated plays in the last 365 days (matches `stats_sql.play_event_listens` 1-for-1).
+    now = utcnow()
+    since = now - timedelta(days=365)
+    meta_dur = stats_sql._meta_duration_expr()
+    title_col = PlayEvent.track_metadata["title"].as_string()
+    pb_rows = (await s.execute(
+        select(
+            PlayEvent.user_id,
+            func.max(PlayEvent.listened_ms),
+            func.coalesce(func.max(PlayEvent.duration_s).filter(PlayEvent.duration_s > 0), func.max(meta_dur)),
+            stats_sql._first_non_null(PlayEvent.track_id),
+            stats_sql._first_non_null(title_col),
+        )
+        .where(
+            PlayEvent.ts <= now,
+            PlayEvent.kind.in_(stats_sql.LISTEN_KINDS),
+            PlayEvent.superseded_scrobble.is_(False),
+            PlayEvent.playback_id.is_not(None),
+            PlayEvent.device_id.is_not(None),
+        )
+        .group_by(PlayEvent.user_id, PlayEvent.device_id, PlayEvent.playback_id)
+        .having(func.max(PlayEvent.listened_ms) >= stats_sql.TOUCHED_MS, func.min(PlayEvent.ts) >= since)
+    )).all()
+    user_track_counts: dict[tuple[int, int], int] = defaultdict(int)
+    for uid, max_ms, dur, tid, title in pb_rows:
+        if max_ms is None or (tid is None and not title):
+            continue
+        ms_i = int(max_ms)
+        u = get_u(uid)
+        u.listened_ms += ms_i
+        if ms_i >= listened_threshold_ms(dur):
+            u.plays_count += 1
+            if tid is not None:
+                user_track_counts[uid, tid] += 1
+
+    sc_rows = (await s.execute(
         select(
             PlayEvent.user_id,
             PlayEvent.track_id,
-            func.count(PlayEvent.id),
-            func.coalesce(func.sum(PlayEvent.listened_ms), 0),
+            func.coalesce(PlayEvent.duration_s, Track.duration_s, 0),
+            title_col,
         )
+        .outerjoin(Track, Track.id == PlayEvent.track_id)
         .where(
-            PlayEvent.track_id.is_not(None),
             PlayEvent.ts >= since,
-            or_(PlayEvent.kind == "finish", PlayEvent.listened_ms >= 30_000),
+            PlayEvent.ts <= now,
+            PlayEvent.kind == "finish",
+            PlayEvent.client == "navidrome",
+            PlayEvent.superseded_scrobble.is_(False),
+            or_(PlayEvent.playback_id.is_(None), PlayEvent.device_id.is_(None)),
         )
-        .group_by(PlayEvent.user_id, PlayEvent.track_id)
     )).all()
-    for uid, tid, cnt, ms in play_rows:
-        if tid is None:
+    for uid, tid, dur_s, title in sc_rows:
+        if tid is None and not title:
             continue
         u = get_u(uid)
-        u.plays_count += int(cnt or 0)
-        u.listened_ms += int(ms or 0)
-        u.track_weights[tid] = u.track_weights.get(tid, 0.0) + min(5.0, 0.5 * int(cnt or 0))
+        u.plays_count += 1
+        u.listened_ms += int(float(dur_s or 0) * 1000)
+        if tid is not None:
+            user_track_counts[uid, tid] += 1
+
+    for (uid, tid), cnt in user_track_counts.items():
+        u = get_u(uid)
+        u.track_weights[tid] = u.track_weights.get(tid, 0.0) + min(5.0, 0.5 * cnt)
         all_track_ids.add(tid)
 
     artist_names: dict[int, str] = {}
