@@ -63,7 +63,6 @@ def scrub_sensitive(text: str) -> str:
 
 def _iso_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
-
 def _normalize_ticket_id(raw: str) -> str:
     cleaned = raw.strip().lstrip("#").upper()
     return f"F-{int(cleaned):03d}" if cleaned.isdigit() else cleaned
@@ -78,7 +77,6 @@ def _resolve_agentapi_cmd(agentapi_bin: str) -> tuple[str, ...]:
     return (agentapi_bin,)
 def _script_mtime_ns() -> int:
     return os.stat(__file__).st_mtime_ns
-
 def _parse_iso(value: str) -> datetime:
     dt = datetime.fromisoformat(value)
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
@@ -311,7 +309,7 @@ def write_queue_markdown(store: FeedbackStore, queue_path: Path) -> None:
         lines.extend([f"## {STATUS_LABELS[status].capitalize()} ({len(group)})", ""])
         for t in group:
             title = t.ai_title or (t.raw_text.splitlines()[0][:70] if t.raw_text else "Без текста")
-            lines.append(f"- **{t.id}** · `{KIND_LABELS.get(t.kind, t.kind)}` · {AREA_LABELS.get(t.ai_area or 'other', t.ai_area or '—')} · {title}")
+            lines.append(f"- **{t.id}** · `{KIND_LABELS.get(t.kind, t.kind)}` · {AREA_LABELS.get(t.ai_area or 'other', t.ai_area or '—')} · Автор: {t.author_label} · {title}")
             for label, val in (("Сводка", t.ai_summary_ru), ("Медиа-заметки", t.ai_media_notes_ru), ("Возможный дубль", t.ai_duplicate_of)):
                 if val:
                     lines.append(f"  - *{label}:* {val}")
@@ -485,8 +483,10 @@ class FeedbackService:
     async def _create_ticket_from_trigger(self, msg: Message, kind: TicketKind, cleaned_text: str, own_media: tuple[MediaRef, ...]) -> None:
         if msg.from_user is None:
             return
-        author_hash = hashlib.sha256(str(msg.from_user.id).encode("utf-8")).hexdigest()[:12]
-        author_label = (msg.from_user.first_name or "Участник").strip() or "Участник"
+        src_user = parent.from_user if (parent := msg.reply_to_message) is not None and parent.from_user is not None and not parent.from_user.is_bot and self.store.find_ticket_by_message(msg.chat.id, parent.message_id) is None else msg.from_user
+        author_hash = hashlib.sha256(str(src_user.id).encode("utf-8")).hexdigest()[:12]
+        full_name = " ".join(p for p in (src_user.first_name, src_user.last_name) if p).strip() or "Участник"
+        author_label = f"{full_name} (@{src_user.username}, id: {src_user.id})" if src_user.username else f"{full_name} (id: {src_user.id})"
         parts, collected, parent_entry = list[str](), list[MediaRef](), None
         if (parent := msg.reply_to_message) is not None and self.store.find_ticket_by_message(msg.chat.id, parent.message_id) is None:
             if ptext := (parent.text or parent.caption or "").strip():
