@@ -108,6 +108,7 @@ class Batch:
     tracks: list[candidates.Cand]
     pending: bool  # sources still answering in the background
     recorded: Any = None
+    tag_filter: dict[str, str] | None = None
 
 
 async def _artist_songs(nd, artist_id: str, name: str) -> list[CatalogTrack]:
@@ -418,7 +419,8 @@ async def _context_seed(seed: dict[str, object], user: User | None) -> _ContextS
 
 async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, autoplay: bool = False,
                 origin: str | None = None, client: str | None = None, restart_of: str | None = None,
-                request: dict[str, Any] | None = None) -> Batch:
+                request: dict[str, Any] | None = None,
+                tag_filter: dict[str, str] | None = None) -> Batch:
     """A new session. `origin`, `client`, `restart_of` and `request` (the start's body as it came) are kept for the
     analytics only."""
 
@@ -451,6 +453,7 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
         download_finished=not autoplay,
         event_prefix="continuous" if autoplay else "wave",
         context_keys=ctx_seed.context_keys if ctx_seed else [],
+        tag_filter=dict(tag_filter or {}),
     )
     rt = Runtime(
         user_id=user.id, mode=mode, state=state, profile=profile,
@@ -533,11 +536,11 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
         await warm_initial_vectors(rt)
         tracks = await _hand_out(sid, rt, set(), first)
         pending = bool(rt.tasks)
-    return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending)
+    return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending, tag_filter=dict(rt.state.tag_filter))
 
 
 async def next_batch(user: User, sid: str, played: list[Any], queued: list[str],
-                     *, mode: str | None = None) -> Batch:
+                     *, mode: str | None = None, tag_filter: dict[str, str] | None = None) -> Batch:
     rt = await _runtime(sid, user)
     if not rt.state.pool and rt.tasks:  # nothing to pick from yet: the sources still answer (outside the lock)
         await asyncio.wait(set(rt.tasks), timeout=get_settings().wave_wait_s)
@@ -555,6 +558,8 @@ async def next_batch(user: User, sid: str, played: list[Any], queued: list[str],
                 rt.mode = mode
                 if row is not None:
                     row.mode = mode
+            if tag_filter is not None:
+                rt.state.tag_filter = dict(tag_filter)
             if row is not None:
                 row.next_calls = (row.next_calls or 0) + 1
         await _profile(rt, user)  # Must follow the event transaction, including external state changes.
@@ -564,7 +569,8 @@ async def next_batch(user: User, sid: str, played: list[Any], queued: list[str],
             _refill(sid, rt)
         tracks = await _hand_out(sid, rt, {q for q in queued if q in st.out})
         pending = bool(rt.tasks)
-    return Batch(sid, title_of(seed_json), rt.mode, seed_json, tracks, pending, recorded)
+    return Batch(sid, title_of(seed_json), rt.mode, seed_json, tracks, pending, recorded,
+                 tag_filter=dict(rt.state.tag_filter))
 
 
 async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: candidates.Cand | None = None) -> list[candidates.Cand]:

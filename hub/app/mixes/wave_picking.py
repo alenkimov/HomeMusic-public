@@ -303,6 +303,8 @@ def value(c: candidates.Cand, st: State, vectors: dict[str, list[float]], pos: l
         v += DISCOVER_LONG_TAIL * (1.0 - build.popularity(c.track.rank))
     if liked and mode in ("normal", "popular"):
         v -= LIKED_DAMPING
+    if st.tag_filter and cand_tags:
+        v += wave_tags.filter_adjustment(cand_tags, st.tag_filter)
     if st.taste_model == "v2":
         v2 = profile if isinstance(profile, V2Profile) else None
         if cand_tags:

@@ -223,3 +223,53 @@ async def test_load_candidate_tags_uses_track_tags_and_artist_cache(hub_env) -> 
             assert loaded["dz:2"] == ("genre:Абстрактный хип-хоп",)
     finally:
         await db.dispose()
+
+
+def test_tag_filter_validation_and_scoring() -> None:
+    clean = wave_tags.validate_tag_filter({"genre:инди": "yes", "mood:Грустное": "yes", "genre:Панк": "no"})
+    assert clean == {"genre:Инди": "yes", "mood:Грустное": "yes", "genre:Панк": "no"}
+    with pytest.raises(ValueError):
+        wave_tags.validate_tag_filter({"genre:НесуществующийЖанр": "yes"})
+    with pytest.raises(ValueError):
+        wave_tags.validate_tag_filter({"context:Аниме": "yes"})
+
+    assert wave_tags.filter_adjustment(("genre:Инди", "mood:Грустное"), clean) == pytest.approx(
+        2 * wave_tags.FILTER_YES_BONUS
+    )
+    assert wave_tags.filter_adjustment(("genre:Панк",), clean) == pytest.approx(
+        -wave_tags.FILTER_NO_PENALTY - wave_tags.FILTER_MISS_PENALTY
+    )
+
+
+async def test_wave_api_tag_filter_roundtrip_and_validation(hub_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    import respx
+
+    from app import listen
+    from app.main import create_app
+    from app.services import svc
+    from tests.support import FakeDeezer, app_client
+    from tests.test_mixes import ND, history, user_id
+    from tests.test_wave import fake_sources, tr
+
+    monkeypatch.setattr("app.listen.ahead.prefetch", lambda uid, refs: len(refs))
+    monkeypatch.setattr(listen, "warm_light", lambda refs: None)
+    nd = ND()
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        svc.deezer = FakeDeezer()
+        with respx.mock(assert_all_called=False) as mock:
+            mock.route(host="navidrome.test").mock(side_effect=nd.handler)
+            async with app_client(app) as client:
+                await history(await user_id("admin"))
+                fake_sources(monkeypatch, [tr(5000 + i) for i in range(30)])
+                bad = await client.post("/api/wave/start", json={"tag_filter": {"genre:InvalidTag": "yes"}})
+                assert bad.status_code == 422
+
+                started = await client.post("/api/wave/start", json={"tag_filter": {"genre:Инди": "yes", "genre:Панк": "no"}})
+                assert started.status_code == 200, started.text
+                data = started.json()
+                assert data["tag_filter"] == {"genre:Инди": "yes", "genre:Панк": "no"}
+
+                sid = data["session_id"]
+                cleared = await client.post(f"/api/wave/{sid}/next", json={"tag_filter": {}})
+                assert cleared.status_code == 200 and cleared.json()["tag_filter"] == {}

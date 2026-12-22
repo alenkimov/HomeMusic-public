@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import tags
+from app import tag_taxonomy, tags
 from app.matching.search_keys import fold_text
 from app.mixes import sources
 from app.mixes.taste import artist_key
@@ -50,6 +50,52 @@ ERA_MODERN_YEAR = 2018
 ERA_OLD_YEAR = 2012
 ERA_MIN_RANK = 200_000
 ERA_MAX_PENALTY = 0.40
+
+FILTER_YES_BONUS = 0.65
+FILTER_NO_PENALTY = 1.5
+FILTER_MISS_PENALTY = 0.35
+TAG_FILTER_MAX = 20
+
+
+def validate_tag_filter(raw: dict[str, str] | None) -> dict[str, str]:
+    """Validate canonical `genre:<name>` / `mood:<name>` keys mapped to `yes`/`no` (`TagMark`)."""
+    if not raw:
+        return {}
+    if len(raw) > TAG_FILTER_MAX:
+        raise ValueError(f"Максимум {TAG_FILTER_MAX} фильтров тегов")
+    out: dict[str, str] = {}
+    for key, mark in raw.items():
+        if mark not in ("yes", "no"):
+            raise ValueError(f"Недопустимое значение фильтра: {mark}")
+        group, sep, name = key.partition(":")
+        if sep != ":" or group not in SCORING_TAG_GROUPS:
+            raise ValueError(f"Допустимы только теги genre: и mood:: {key}")
+        canon = tag_taxonomy.canonical_name(group, name)
+        if canon is None:
+            raise ValueError(f"Неизвестный канонический тег: {key}")
+        out[encode_tag(*canon)] = mark
+    return out
+
+
+def filter_adjustment(cand_tags: Sequence[str] | Iterable[str], tag_filter: dict[str, str] | None) -> float:
+    """Apply explicit user `TagMark` (`yes` / `no`) chips from the Wave header."""
+    if not tag_filter:
+        return 0.0
+    tag_set = set(cand_tags)
+    genres, moods = split_tags(tag_set)
+    delta = 0.0
+    for key, mark in tag_filter.items():
+        if mark == "no" and key in tag_set:
+            delta -= FILTER_NO_PENALTY
+    for group, present in (("genre", genres), ("mood", moods)):
+        wanted = {k.split(":", 1)[1] for k, m in tag_filter.items() if m == "yes" and k.startswith(f"{group}:")}
+        if not wanted or not present:
+            continue
+        if present & wanted:
+            delta += FILTER_YES_BONUS
+        else:
+            delta -= FILTER_MISS_PENALTY
+    return delta
 
 
 def encode_tag(group: str, name: str) -> str:
@@ -280,6 +326,9 @@ __all__ = [
     "ERA_MIN_RANK",
     "ERA_MODERN_YEAR",
     "ERA_OLD_YEAR",
+    "FILTER_MISS_PENALTY",
+    "FILTER_NO_PENALTY",
+    "FILTER_YES_BONUS",
     "MACRO_ANTI_GENRES",
     "MATCH_BONUS",
     "MOOD_CONFLICTS",
@@ -292,6 +341,7 @@ __all__ = [
     "audience_adjustment",
     "encode_tag",
     "era_penalty",
+    "filter_adjustment",
     "load_artist_match",
     "load_candidate_tags",
     "moods_conflict",
@@ -299,4 +349,5 @@ __all__ = [
     "skip_tags",
     "split_tags",
     "tag_adjustment",
+    "validate_tag_filter",
 ]

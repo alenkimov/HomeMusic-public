@@ -206,6 +206,7 @@ class State:
     pos_pairs: dict[str, float] = field(default_factory=dict)
     neg_pairs: dict[str, float] = field(default_factory=dict)
     pos_moods_by_genre: dict[str, list[str]] = field(default_factory=dict)
+    tag_filter: dict[str, str] = field(default_factory=dict)
     download_finished: bool = True  # False for continuous autoplay: stream only, never auto-download to disk
     event_prefix: str = "wave"  # "wave" or "continuous"
     context_keys: list[str] = field(default_factory=list)  # embedder keys of the finished list (autoplay)
@@ -222,7 +223,7 @@ class State:
                 "gens": self.gens, "seed_artist": self.seed_artist, "seed_year": self.seed_year,
                 "pos_tags": self.pos_tags, "neg_tags": self.neg_tags,
                 "pos_pairs": self.pos_pairs, "neg_pairs": self.neg_pairs,
-                "pos_moods_by_genre": self.pos_moods_by_genre,
+                "pos_moods_by_genre": self.pos_moods_by_genre, "tag_filter": self.tag_filter,
                 "download_finished": self.download_finished, "event_prefix": self.event_prefix,
                 "context_keys": self.context_keys, "context_psim": self.context_psim}
 
@@ -243,6 +244,7 @@ class State:
                  pos_pairs={str(k): float(v) for k, v in (d.get("pos_pairs") or {}).items()},
                  neg_pairs={str(k): float(v) for k, v in (d.get("neg_pairs") or {}).items()},
                  pos_moods_by_genre={str(k): list(v) for k, v in (d.get("pos_moods_by_genre") or {}).items()},
+                 tag_filter={str(k): str(v) for k, v in (d.get("tag_filter") or {}).items() if v in ("yes", "no")},
                  download_finished=bool(d.get("download_finished", True)),
                  event_prefix=str(d.get("event_prefix") or "wave"),
                  context_keys=list(d.get("context_keys") or []),
