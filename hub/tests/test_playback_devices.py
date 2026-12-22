@@ -69,3 +69,27 @@ async def test_transfer_is_private_and_cancel_cannot_stop_source(client):
                               headers={"X-Test-User": "2"})).status_code == 404
     assert (await client.post(reply, json={"device": SOURCE, "status": "cancelled"})).status_code == 204
     assert (await client.post(reply, json={"device": TARGET, "status": "completed"})).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "ref",
+    ["dz:1", "ym:2", "sp:abc", "am:123456", "hm:99", "mb:uuid", "nd:song1", "file:yt:abc",
+     "up:abc123", "upload:0123456789abcdef0123456789abcdef.mp3", "sc:track", "yt:vid", "ytm:vid", "lib:42"],
+)
+async def test_transfer_accepts_all_canonical_track_refs(client, ref):
+    await presence(client, SOURCE)
+    await presence(client, TARGET)
+    payload = offer()
+    payload["snapshot"]["queue"] = [{"ref": ref, "title": "A track", "artist": "Artist"}]
+    payload["snapshot"]["index"] = 0
+    assert (await client.post("transfers", json=payload)).status_code == 204
+
+
+@pytest.mark.parametrize("ref", ["foo:123", "lib:0", "am:", "yt:"])
+async def test_transfer_rejects_invalid_track_refs(client, ref):
+    await presence(client, SOURCE)
+    await presence(client, TARGET)
+    payload = offer()
+    payload["snapshot"]["queue"] = [{"ref": ref, "title": "A track", "artist": "Artist"}]
+    payload["snapshot"]["index"] = 0
+    assert (await client.post("transfers", json=payload)).status_code == 422

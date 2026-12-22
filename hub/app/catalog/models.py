@@ -17,6 +17,8 @@ from app.schema import Schema
 # "file": an exact provider file used as the first track of a wave, including songs absent from catalogs.
 Source = Literal["dz", "ym", "sp", "am", "hm", "mb", "nd", "file"]
 CATALOGS = ("dz", "ym", "sp", "am", "hm", "mb")  # the sources that are catalogs: a record of one names a song for good
+TRACK_REF_PREFIXES = (*CATALOGS, "nd", "file", "up", "upload", "sc", "yt", "ytm")
+TRACK_REF_PATTERN = rf"^(?:(?:{'|'.join(TRACK_REF_PREFIXES)}):.+|lib:[1-9][0-9]{{0,15}})$"
 STREAMING_CATALOGS = ("sp", "am", "ym", "mb", "dz")  # catalog providers with artist pages, albums, and tracklists
 CATALOG_SERVICES = {"dz": "deezer", "ym": "yandex", "sp": "spotify", "am": "applemusic", "hm": "hitmoz", "mb": "musicbrainz"}
 RecordType = Literal["album", "single", "ep", "compile"]
