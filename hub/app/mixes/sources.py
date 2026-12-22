@@ -274,6 +274,14 @@ async def lastfm_track_tags(artist: str, title: str) -> list[str]:
 _lb_labs_limiter: RateLimiter | None = None
 
 
+def _metabrainz_headers() -> dict[str, str]:
+    """Identify honestly as an API client (MetaBrainz requires an app User-Agent and gates browser UAs)."""
+    return {
+        "User-Agent": get_settings().cfg.catalog.musicbrainz_user_agent,
+        "Accept": "application/json",
+    }
+
+
 def _parse_lb_artist_tags(row: dict[str, Any], limit: int) -> list[str]:
     raw_tags = ((row.get("tag") or {}).get("artist") or ()) if isinstance(row.get("tag"), dict) else ()
     ranked: list[tuple[int, int, str]] = []
@@ -313,7 +321,7 @@ async def listenbrainz_lookup_artist_mbids(pairs: list[tuple[str, str]]) -> list
         _lb_labs_limiter = RateLimiter(LISTENBRAINZ_LABS_RATE)
     out: list[str | None] = [None] * len(pairs)
     try:
-        async with make_client(timeout=15) as c:
+        async with make_client(headers=_metabrainz_headers(), timeout=15) as c:
             for start in range(0, len(pairs), 25):
                 chunk = pairs[start:start + 25]
                 payload = [{"artist_credit_name": a.strip(), "recording_name": t.strip()} for a, t in chunk]
@@ -360,7 +368,7 @@ async def listenbrainz_artist_tags_batch(pairs: dict[str, str], *, limit: int = 
         _lb_labs_limiter = RateLimiter(LISTENBRAINZ_LABS_RATE)
     tags_by_mbid: dict[str, list[str]] = {}
     try:
-        async with make_client(timeout=15) as c:
+        async with make_client(headers=_metabrainz_headers(), timeout=15) as c:
             for start in range(0, len(unique_mbids), 25):
                 chunk = unique_mbids[start:start + 25]
                 r = await request_with_backoff(
@@ -453,7 +461,7 @@ async def listenbrainz_near_artists(
         if _lb_labs_limiter is None:
             _lb_labs_limiter = RateLimiter(LISTENBRAINZ_LABS_RATE)
         try:
-            async with make_client(timeout=15) as c:
+            async with make_client(headers=_metabrainz_headers(), timeout=15) as c:
                 r = await request_with_backoff(
                     c,
                     "GET",

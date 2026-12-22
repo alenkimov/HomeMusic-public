@@ -358,6 +358,7 @@ async def test_listenbrainz_acr_and_metadata_artist_tags_batch(
         )
         assert got == {"Кино": ["post-punk", "new wave", "russian rock"]}
         assert acr.call_count == 1 and meta.call_count == 1
+        assert "HomeMusic/" in meta.calls.last.request.headers["user-agent"]
         assert meta.calls.last.request.url.params["artist_mbids"] == "mb-kino"
         assert meta.calls.last.request.url.params["inc"] == "tag"
 
