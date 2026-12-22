@@ -29,6 +29,12 @@ CANONICAL_GENRES: tuple[str, ...] = (
     "Инди",
     "Электроника",
     "Хип-хоп",
+    "Эмо-рэп",
+    "Абстрактный хип-хоп",
+    "Клауд-рэп",
+    "Дрилл",
+    "Гангста-рэп",
+    "Бум-бэп",
     "Трэп",
     "Фонк",
     "R&B",
@@ -288,20 +294,26 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Альтернатива"),),
         "alternative", "alt", "alternative rock", "alt rock", "alt-rock", "alternative music",
         "альтернативная музыка", "альтернативный рок", "alternativní hudba", "alternativni hudba",
-        "britpop", "бритпоп", "post-britpop", "college rock")
+        "britpop", "бритпоп", "post-britpop", "college rock",
+        "russian alternative", "русская альтернатива", "русский альтернативный рок")
     put((_g("Инди"),),
         "indie", "local-indie", "local indie", "indie rock", "indie-rock", "garage rock", "garage",
-        "lo-fi indie", "bedroom pop", "инди-рок", "инди рок", "гаражный рок", "indie music")
+        "lo-fi indie", "bedroom pop", "инди-рок", "инди рок", "гаражный рок", "indie music",
+        "russian indie", "ru indie", "русское инди", "русский инди")
     put((_g("Инди"), _g("Фолк")),
         "indie folk", "indie-folk", "инди-фолк")
     put((_g("Инди"), _m("Романтичное")),
         "dream pop", "dreampop", "dream-pop", "дрим-поп")
     put((_g("Пост-панк"),),
         "post-punk", "postpunk", "post punk", "gothic rock", "goth rock", "goth", "post-rock", "postrock",
-        "post rock", "постпанк", "пост-рок", "готик-рок", "готический рок")
+        "post rock", "постпанк", "пост-рок", "готик-рок", "готический рок",
+        "russian post-punk", "russian post punk", "russian postpunk", "русский пост-панк", "русский постпанк")
     put((_g("Панк"),),
         "punk", "punk rock", "punk-rock", "pop punk", "pop-punk", "skate punk", "art-punk", "art punk",
-        "garage punk", "folk punk", "anarcho-punk", "horror punk", "street punk", "панк-рок", "панк рок", "поп-панк")
+        "garage punk", "folk punk", "anarcho-punk", "street punk", "панк-рок", "панк рок", "поп-панк",
+        "russian punk", "ruspunk", "русский панк", "русский панк-рок")
+    put((_g("Панк"), _m("Мрачное")),
+        "horror punk", "russian horror punk", "хоррор-панк", "хоррор панк")
     put((_g("Хардкор"),),
         "hardcore", "hardcore punk", "post-hardcore", "posthardcore", "post hardcore", "screamo",
         "melodic hardcore", "beatdown", "хардкор-панк", "пост-хардкор", "скримо")
@@ -315,9 +327,11 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Гранж"),),
         "grunge", "post-grunge", "пост-гранж")
     put((_g("Шугейз"),),
-        "shoegaze", "nu-gaze", "blackgaze")
+        "shoegaze", "nu-gaze", "blackgaze", "russian shoegaze", "русский шугейз")
     put((_g("Эмо"), _m("Грустное")),
-        "emo", "emo rock", "emo rap", "midwest emo", "эмо-рок", "эмо-рэп")
+        "emo", "emo rock", "midwest emo", "эмо-рок", "russian emo", "русское эмо", "русский эмо")
+    put((_g("Эмо-рэп"), _m("Грустное")),
+        "emo rap", "emo-rap", "russian emo rap", "эмо-рэп", "эмо рэп", "русский эмо-рэп", "sad rap")
     put((_g("Рок-н-ролл"),),
         "rock and roll", "rock & roll", "rock'n'roll", "rock n roll", "rnr", "rockabilly", "psychobilly",
         "рокабилли", "рокнролл")
@@ -328,12 +342,26 @@ def _build_static_map() -> dict[str, tuple[TagTarget, ...]]:
     put((_g("Хип-хоп"),),
         "hip hop", "hip-hop", "hiphop", "rap", "rap/hip hop", "hip-hop & rap", "hip hop & rap", "hip-hop/rap",
         "rusrap", "russian rap", "foreignrap", "foreign rap", "alternative hip hop", "alt hip hop",
-        "gangster rap", "gangsta rap", "southern hip hop", "east coast hip hop", "west coast hip hop",
-        "conscious hip hop", "underground hip hop", "boom bap", "old school hip hop", "cloud rap",
-        "jazz rap", "hardcore hip hop", "grime", "uk drill", "drill", "crunk", "dirty south", "horrorcore",
-        "abstract hip hop", "instrumental hip hop", "рэп", "русский рэп", "хип хоп", "хип-хоп и рэп")
+        "southern hip hop", "instrumental hip hop", "рэп", "русский рэп", "хип хоп", "хип-хоп и рэп")
+    put((_g("Абстрактный хип-хоп"),),
+        "abstract hip hop", "abstract hip-hop", "abstract rap", "experimental hip hop",
+        "underground hip hop", "underground hip-hop", "underground rap",
+        "russian underground", "ru underground", "russian underground rap",
+        "conscious hip hop", "jazz rap", "абстрактный хип-хоп", "абстрактный рэп",
+        "андеграунд рэп", "андеграунд хип-хоп")
+    put((_g("Клауд-рэп"),),
+        "cloud rap", "cloud-rap", "russian cloud rap", "клауд-рэп", "клауд рэп")
+    put((_g("Дрилл"),),
+        "drill", "uk drill", "ny drill", "russian drill", "grime", "дрилл", "грайм")
+    put((_g("Гангста-рэп"),),
+        "gangsta rap", "gangster rap", "g-rap", "street rap", "hardcore hip hop", "horrorcore",
+        "crunk", "dirty south", "гангста-рэп", "гангста рэп", "уличный рэп", "пацанский рэп")
+    put((_g("Бум-бэп"),),
+        "boom bap", "boom-bap", "old school hip hop", "old school rap",
+        "east coast hip hop", "west coast hip hop", "golden age hip hop",
+        "бум-бэп", "бум бэп", "олдскул рэп")
     put((_g("Трэп"),),
-        "trap", "trap music", "latin trap", "trap latino", "melodic trap", "edm trap", "трэп-музыка")
+        "trap", "trap music", "latin trap", "trap latino", "melodic trap", "edm trap", "russian trap", "трэп-музыка")
     put((_g("Фонк"),),
         "phonk", "phonkgenre", "drift phonk", "brazilian phonk")
     put((_g("R&B"),),

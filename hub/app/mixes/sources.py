@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from app import integrations
+from app import integrations, tag_taxonomy
 from app.catalog import yandex
 from app.catalog.cache import cache_get, cache_set, cached
 from app.catalog.yandex import yandex_track_row
@@ -242,10 +242,23 @@ async def lastfm_artist_tags(artist: str, limit: int = 5) -> list[str]:
     return await cached(f"mix:lfm_artist_tags:{_key(artist)}", TTL_S, produce) or []
 
 
+LASTFM_TRACK_TAG_MIN_COUNT = 20
+LASTFM_KNOWN_TAG_MIN_COUNT = 1
+
+
 async def lastfm_track_tags(artist: str, title: str) -> list[str]:
     body = await _lastfm("track.getTopTags", artist=artist, track=title, autocorrect=0)
-    return [t["name"] for t in _as_list((body.get("toptags") or {}).get("tag"))
-            if t.get("name") and int(t.get("count") or 0) >= 20]
+    out: list[str] = []
+    for t in _as_list((body.get("toptags") or {}).get("tag")):
+        name = t.get("name")
+        if not name:
+            continue
+        count = int(t.get("count") or 0)
+        if count >= LASTFM_TRACK_TAG_MIN_COUNT or (
+            count >= LASTFM_KNOWN_TAG_MIN_COUNT and tag_taxonomy.is_known_tag(name)
+        ):
+            out.append(name)
+    return out
 
 
 # --- Yandex Music ------------------------------------------------------------------------------------------------

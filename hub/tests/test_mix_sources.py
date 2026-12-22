@@ -152,6 +152,17 @@ async def test_lastfm_similar_artists_and_tags(lastfm, respx_mock: respx.MockRou
     assert await sources.lastfm_artist_tags("Кино") == ["russian rock", "post-punk", "rock", "russian", "80s"]
 
 
+async def test_lastfm_track_tags_keeps_low_count_known_tags(lastfm, respx_mock: respx.MockRouter) -> None:
+    respx_mock.get(LASTFM).respond(json={"toptags": {"tag": [
+        {"name": "shoegaze", "count": 2},
+        {"name": "my favorite song ever", "count": 5},
+        {"name": "rare custom label", "count": 25},
+        {"name": "indie rock", "count": 0},
+    ]}})
+
+    assert await sources.lastfm_track_tags("Автоспорт", "Трек") == ["shoegaze", "rare custom label"]
+
+
 # --- Deezer -------------------------------------------------------------------------------------------------------
 
 

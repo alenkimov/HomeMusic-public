@@ -45,6 +45,38 @@ _UNSET = object()
 _EMOJI_MODS = frozenset(("\ufe0e", "\ufe0f"))
 CHUNK = 400
 RELEASE_GENRE_SOURCES = {"am": "applemusic", "dz": "deezer", "ym": "yandex", "hm": "hitmoz"}
+RELEASE_SOURCE_NAMES = frozenset(RELEASE_GENRE_SOURCES.values())
+NARROW_ROCK_GENRES = frozenset({"Инди", "Шугейз", "Эмо", "Пост-панк", "Панк", "Хардкор", "Метал", "Гранж"})
+
+
+def resolve_track_targets(
+    genres: dict[str, list[str]] | None,
+    db_aliases: dict[str, tuple[tag_taxonomy.TagTarget, ...]] | None = None,
+) -> tuple[set[tag_taxonomy.TagTarget], dict[str, str]]:
+    """Project `genre_sources` onto canonical targets, suppressing release-only umbrella `Рок` when a narrow guitar
+    subgenre is present."""
+    target_sources: dict[tag_taxonomy.TagTarget, set[str]] = {}
+    unknowns: dict[str, str] = {}
+    for src, values in (genres or {}).items():
+        if src not in TRUSTED_GENRE_SOURCES or not isinstance(values, list):
+            continue
+        for raw in values:
+            if not isinstance(raw, str):
+                continue
+            res = tag_taxonomy.resolve(raw, db_aliases)
+            for target in res.targets:
+                target_sources.setdefault(target, set()).add(src)
+            for ukey, sample in res.unknowns:
+                unknowns.setdefault(ukey, sample)
+    targets = set(target_sources)
+    rock = ("genre", "Рок")
+    if (
+        rock in targets
+        and target_sources[rock] <= RELEASE_SOURCE_NAMES
+        and any(group == "genre" and name in NARROW_ROCK_GENRES for group, name in targets)
+    ):
+        targets.discard(rock)
+    return targets, unknowns
 
 
 async def load_aliases(s: AsyncSession) -> dict[str, tuple[tag_taxonomy.TagTarget, ...]]:
@@ -251,24 +283,12 @@ async def sync(s: AsyncSession, track_ids: list[int] | None = None) -> None:
         if idx and idx % 50 == 0:
             await asyncio.sleep(0)
         want_ids: set[int] = set()
-        raw_values = [
-            name
-            for src, values in (genres or {}).items()
-            if src in TRUSTED_GENRE_SOURCES and isinstance(values, list)
-            for name in values
-        ]
-        track_unknown_keys: set[str] = set()
-        for raw in raw_values:
-            if not isinstance(raw, str):
-                continue
-            res = tag_taxonomy.resolve(raw, db_aliases)
-            for group, cname in res.targets:
-                want_ids.add(await tag_id(group, cname))
-            for ukey, sample in res.unknowns:
-                if ukey not in track_unknown_keys:
-                    track_unknown_keys.add(ukey)
-                    prev = unknowns.get(ukey)
-                    unknowns[ukey] = (prev[0], prev[1] + 1) if prev else (sample, 1)
+        targets, track_unknowns = resolve_track_targets(genres, db_aliases)
+        for group, cname in targets:
+            want_ids.add(await tag_id(group, cname))
+        for ukey, sample in track_unknowns.items():
+            prev = unknowns.get(ukey)
+            unknowns[ukey] = (prev[0], prev[1] + 1) if prev else (sample, 1)
         if kind == "none" and (pinned or source == NO_WORDS[0]):  # said by the listener, or by a lyrics/vocal source
             want_ids.add(await tag_id("lang", NO_WORDS[1], NO_WORDS[0]))
         elif kind is not None and kind != "none" and text:

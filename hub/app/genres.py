@@ -17,7 +17,8 @@ from app.catalog.spotify import ID
 from app.db import session_scope
 from app.errors import EXTERNAL_ERRORS
 from app.events import bus
-from app.mixes.sources import lastfm_configured, lastfm_track_tags
+from app.mixes.sources import lastfm_artist_tags, lastfm_configured, lastfm_track_tags
+from app.models.artists import Artist, TrackArtist
 from app.models.base import utcnow
 from app.models.library import Album, Track, TrackLink
 from app.services import svc
@@ -111,12 +112,34 @@ async def enrich_batch() -> int:
             failures.add(track.id)
             return None
 
+    async def artist_tags(name: str) -> list[str] | None:
+        if not await lastfm_configured():
+            return None
+        try:
+            async with gate, asyncio.timeout(10):
+                return await lastfm_artist_tags(name, limit=8)
+        except EXTERNAL_ERRORS:
+            return None
+
     refs = sorted(refs)
     keys, release_rows, listener_rows = await asyncio.gather(
         asyncio.gather(*(spotify_key(track, linked) for track, linked, _ in rows)),
         asyncio.gather(*(release_genres(ref) for ref in refs)),
         asyncio.gather(*(listener_tags(track) for track, _, _ in rows)),
     )
+    need_artist_names = sorted({
+        track.artist
+        for (track, _, _), listener in zip(rows, listener_rows, strict=True)
+        if track.artist and (
+            listener is None or sum(1 for name in listener if tag_taxonomy.is_known_tag(name)) < 2
+        )
+    })
+    artist_tag_map: dict[str, list[str]] = {}
+    if need_artist_names:
+        fetched = await asyncio.gather(*(artist_tags(name) for name in need_artist_names))
+        for name, values in zip(need_artist_names, fetched, strict=True):
+            if values is not None:
+                artist_tag_map[name] = values
     releases = dict(zip(refs, release_rows, strict=True))
     spotify: dict[str, list[str]] = {}
     if svc.spotify is not None and any(keys):
@@ -129,6 +152,14 @@ async def enrich_batch() -> int:
     async with session_scope() as s:
         ids = [track.id for track, _, _ in rows]
         current = {track.id: track for track in await s.scalars(select(Track).where(Track.id.in_(ids)))}
+        artist_by_track: dict[int, Artist] = {}
+        if ids:
+            for tid, artist_row in (await s.execute(
+                select(TrackArtist.track_id, Artist)
+                .join(Artist, Artist.id == TrackArtist.artist_id)
+                .where(TrackArtist.track_id.in_(ids), TrackArtist.position == 0)
+            )).all():
+                artist_by_track[tid] = artist_row
         for (snapshot, linked, dz), key, listener in zip(rows, keys, listener_rows, strict=True):
             track = current.get(snapshot.id)
             if track is None or (track.artist, track.title, track.album_id, track.ref, track.catalog) != (
@@ -140,10 +171,25 @@ async def enrich_batch() -> int:
             updates = dict(release or {})
             if key in spotify:
                 updates["spotify"] = tags.genre_names(spotify[key])
+            artist_lfm = artist_tag_map.get(snapshot.artist)
+            if artist_lfm is not None and (artist_row := artist_by_track.get(track.id)) is not None:
+                clean_artist = tags.genre_names([name for name in artist_lfm if tag_taxonomy.is_known_tag(name)])
+                a_sources = dict(artist_row.genre_sources or {})
+                if clean_artist:
+                    a_sources["lastfm"] = clean_artist
+                elif "lastfm" not in a_sources:
+                    a_sources.pop("lastfm", None)
+                artist_row.genre_sources = a_sources or None
+                artist_row.genres_checked_at = now
+            merged_listener: list[str] | None = None
             if listener is not None:
+                merged_listener = list(listener)
+            if artist_lfm and sum(1 for name in (listener or ()) if tag_taxonomy.is_known_tag(name)) < 2:
+                merged_listener = [*(merged_listener or ()), *artist_lfm]
+            if merged_listener is not None:
                 known = tags.genre_evidence({**source_values, **updates})
                 updates["lastfm"] = tags.genre_names(
-                    [name for name in listener if tag_taxonomy.is_known_tag(name) or name.casefold() in known]
+                    [name for name in merged_listener if tag_taxonomy.is_known_tag(name) or name.casefold() in known]
                 )
             source_values = {source: names for source, names in {**source_values, **updates}.items() if names}
             if source_values != (track.genre_sources or {}):
