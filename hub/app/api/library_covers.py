@@ -6,7 +6,7 @@ import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,19 +69,27 @@ async def get_cover(album_id: int, size: int | None = Query(None, ge=32, le=1000
 
         async def load() -> bytes | None:
             return await asyncio.to_thread(p.read_bytes)
-    else:
-        t = await albums.first_with_file(s, a)
-        f = library_abs(t.path) if t is not None else None
-        if f is None or not f.is_file():
-            raise HTTPException(404, "Нет обложки")
+
+        data = await (covers.sized(key, size, load) if size else load())
+        if data is not None:
+            return Response(data, media_type="image/jpeg", headers={"Cache-Control": _FOR_GOOD if v else "private, max-age=3600"})
+    for t in await albums.tracks_with_file(s, a):
+        if not t.path:
+            continue
+        f = library_abs(t.path)
+        if not f.is_file():
+            continue
         key = f"{f}:{f.stat().st_mtime_ns}"
 
-        async def load() -> bytes | None:
-            return await asyncio.to_thread(tagger.read_cover, f)
-    data = await (covers.sized(key, size, load) if size else load())
-    if data is None:
-        raise HTTPException(404, "Нет обложки")
-    return Response(data, media_type="image/jpeg", headers={"Cache-Control": _FOR_GOOD if v else "private, max-age=3600"})
+        async def load_embedded(path=f) -> bytes | None:
+            return await asyncio.to_thread(tagger.read_cover, path)
+
+        data = await (covers.sized(key, size, load_embedded) if size else load_embedded())
+        if data is not None:
+            return Response(data, media_type="image/jpeg", headers={"Cache-Control": _FOR_GOOD if v else "private, max-age=3600"})
+    if fallback := await albums.catalog_cover_url(s, a.id):
+        return RedirectResponse(fallback, status_code=302, headers={"Cache-Control": "private, max-age=3600"})
+    raise HTTPException(404, "Нет обложки")
 
 
 _FOR_GOOD = "private, max-age=31536000, immutable"

@@ -51,6 +51,32 @@ async def first_with_file(s: AsyncSession, a: Album) -> Track | None:
     return (await s.execute(select(Track).where(Track.album_id == a.id, Track.path.is_not(None)).limit(1))).scalar_one_or_none()
 
 
+async def tracks_with_file(s: AsyncSession, a: Album) -> list[Track]:
+    return list((await s.execute(
+        select(Track).where(Track.album_id == a.id, Track.path.is_not(None))
+        .order_by(Track.disc_no, Track.track_no, Track.id)
+    )).scalars())
+
+
+async def catalog_cover_url(s: AsyncSession, album_id: int) -> str | None:
+    """Fallback catalog artwork URL linked to a library album when local files have no cover."""
+    snapshots = list(await s.scalars(
+        select(CatalogRelease.album_json)
+        .where(CatalogRelease.album_id == album_id, CatalogRelease.album_json.is_not(None))
+        .order_by(CatalogRelease.id.desc())
+    ))
+    snapshots.extend(await s.scalars(
+        select(CatalogReleaseRef.album_json)
+        .join(CatalogRelease, CatalogRelease.id == CatalogReleaseRef.release_id)
+        .where(CatalogRelease.album_id == album_id, CatalogReleaseRef.album_json.is_not(None))
+        .order_by(CatalogReleaseRef.id.desc())
+    ))
+    for snap in snapshots:
+        if isinstance(snap, dict) and (url := snap.get("cover_url") or snap.get("cover_small_url")):
+            return str(url)
+    return None
+
+
 async def named_by_catalog(s: AsyncSession, a: Album) -> bool:
     """A catalog's record of the release the registry ties to the album (it keeps one of an album of one's own too,
     with no record), or a name a catalog gave it."""

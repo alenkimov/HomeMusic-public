@@ -330,15 +330,19 @@ async def drop_album_name(name_id: int, album_id: int | None = None, ref: str | 
 
 
 async def _cover_bytes(s: AsyncSession, a: Album | None) -> bytes | None:
-    """An album's picture: its cover.jpg, else the one in its first file."""
+    """An album's picture: its cover.jpg, else the first embedded cover among its files."""
     if a is None:
         return None
     p = library_abs(album_reldir(a)) / "cover.jpg"
     if p.is_file():
         return await asyncio.to_thread(p.read_bytes)
-    t = await albums.first_with_file(s, a)
-    f = library_abs(t.path) if t is not None else None
-    return await asyncio.to_thread(tagger.read_cover, f) if f is not None and f.is_file() else None
+    for t in await albums.tracks_with_file(s, a):
+        if not t.path:
+            continue
+        f = library_abs(t.path)
+        if f.is_file() and (image := await asyncio.to_thread(tagger.read_cover, f)):
+            return image
+    return None
 
 
 @router.post("/api/library/albums/merge", response_model=LibAlbumOut)
