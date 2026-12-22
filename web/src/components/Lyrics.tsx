@@ -479,7 +479,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                         seek(Math.max(0, (ln.t + offset) / 1000));
                       }}
                       className={cx(
-                        'block min-w-0 select-none rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform,background-color] duration-300 hover:bg-fg/5 [-webkit-touch-callout:none] lg:py-2 lg:text-[clamp(1.625rem,2.1vw,2.125rem)] lg:leading-[1.32]',
+                        'hm-lyric-line block min-w-0 select-none rounded-lg px-3 py-1.5 text-2xl font-bold leading-snug transition-[color,text-shadow,opacity,transform,background-color] duration-300 hover:bg-fg/5 [-webkit-touch-callout:none] lg:py-2 lg:text-[clamp(1.625rem,2.1vw,2.125rem)] lg:leading-[1.32]',
                         opp ? 'ml-auto w-[92%] origin-right text-right' : 'w-full origin-left text-left',
                         isActive ? (aiming ? 'scale-100 text-accent' : 'scale-100 text-fg') : 'scale-[0.97] text-fg/40 hover:text-fg/70',
                         isPressing && '!scale-[0.985] bg-fg/[0.09] !text-fg',
@@ -534,7 +534,7 @@ export function Lyrics({ refId, songId, showControls = true }: { refId: string; 
                     key={i}
                     {...pressProps(i)}
                     className={cx(
-                      'min-h-[1.2em] select-none rounded-lg px-2 py-0.5 transition-[opacity,transform,background-color] duration-200 hover:bg-fg/5 [-webkit-touch-callout:none]',
+                      'hm-lyric-line min-h-[1.2em] select-none rounded-lg px-2 py-0.5 transition-[opacity,transform,background-color] duration-200 hover:bg-fg/5 [-webkit-touch-callout:none]',
                       hasFix && 'flex items-center gap-2',
                       isPressing && 'scale-[0.985] bg-fg/[0.09]',
                       isFocused && 'opacity-0',

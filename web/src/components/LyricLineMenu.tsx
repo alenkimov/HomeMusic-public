@@ -39,6 +39,14 @@ function readRect(el: Element): LyricLineRect {
  * Provides early tactile press feedback, cancels cleanly on scroll/swipe, fires haptic feedback,
  * and suppresses the trailing synthetic click so releasing a long-press never seeks the track.
  */
+function clearSelection() {
+  try {
+    window.getSelection()?.removeAllRanges();
+  } catch (e) {
+    console.debug('selection clear failed', e);
+  }
+}
+
 export function useLyricLinePress(onOpen: (state: LyricFocusState) => void) {
   const [pressing, setPressing] = useState<number | null>(null);
   const previewTimer = useRef<number | undefined>(undefined);
@@ -76,6 +84,7 @@ export function useLyricLinePress(onOpen: (state: LyricFocusState) => void) {
       suppressClick.current = false;
       isTouch.current = e.pointerType !== 'mouse';
       if (!isTouch.current || !e.isPrimary || e.button !== 0) return;
+      clearSelection();
       const el = e.currentTarget;
       start.current = { x: e.clientX, y: e.clientY };
       previewTimer.current = window.setTimeout(() => {
@@ -87,6 +96,7 @@ export function useLyricLinePress(onOpen: (state: LyricFocusState) => void) {
         suppressClick.current = true;
         start.current = null;
         setPressing(null);
+        clearSelection();
         navigator.vibrate?.(18);
         onOpenRef.current({ index, rect: readRect(el) });
       }, HOLD_TRIGGER_MS);
