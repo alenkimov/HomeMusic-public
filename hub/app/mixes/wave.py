@@ -57,7 +57,7 @@ from app.mixes.taste_math import V2Profile
 from app.mixes.taste_select import prepare
 from app.mixes.taste_select import seeds as select_seeds
 from app.mixes.wave_events import learn, record
-from app.mixes.wave_picking import _disliked, _session_weights, _vectors, pick
+from app.mixes.wave_picking import _disliked, _session_weights, _vectors, pick, warm_initial_vectors
 from app.mixes.wave_pool import _refill, weights
 from app.mixes.wave_state import (
     ARTIST_ALBUMS_MAX,
@@ -508,14 +508,22 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, au
         else:
             gens = wave_sources.generators(profile, seed_track, seed_artist, seeds)
 
+        accurate = [k for k in ("ytm_radio", "yandex_similar") if k in gens]
+
         def _ready() -> bool:
             if len(rt.state.pool) < 4 * BATCH:
+                return False
+            if accurate and not (
+                any(rt.state.gens.get(k, {}).get("tracks", 0) > 0 for k in accurate)
+                or all(k in rt.state.gens for k in accurate)
+            ):
                 return False
             if seed_track is not None or seed_artist is not None or ctx_seed is not None:
                 return True
             return sum(not c.familiar for c in rt.state.pool.values()) >= 2 * BATCH
 
         await wave_pool.gather(sid, rt, list(gens.items()), _ready)
+        await warm_initial_vectors(rt)
         tracks = await _hand_out(sid, rt, set(), first)
         pending = bool(rt.tasks)
     return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending)

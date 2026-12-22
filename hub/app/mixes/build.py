@@ -264,6 +264,9 @@ async def yandex_token(user_id: int) -> str | None:
 
 
 async def yandex_wave(p: Profile) -> list[CatalogTrack]:
+    cfg = get_settings().cfg.mixes
+    if not cfg.yandex_wave_enabled or cfg.weights.get("yandex_wave", 0.35) <= 0:
+        raise Off("Моя волна Яндекса выключена")
     token = await yandex_token(p.user_id)
     if not token:
         raise Off("нет токена Яндекса")
@@ -271,11 +274,52 @@ async def yandex_wave(p: Profile) -> list[CatalogTrack]:
     return [t for t in await resolve_hits("yandex", hits) if t is not None]
 
 
+def _is_lastfm_pro_refusal(exc: sources.SourceDown) -> bool:
+    msg = str(exc).lower()
+    return "pro required" in msg or "(33)" in msg or "403" in msg
+
+
+async def _lastfm_similar_fallback(p: Profile, seeds: list[TasteTrack]) -> list[CatalogTrack]:
+    """Free Last.fm fallback when `track.getSimilar` returns 403 Pro Required: top tracks of nearest artists."""
+    seed_artists = list(dict.fromkeys(t.artist for t in seeds if t.artist))[:4]
+    if not seed_artists:
+        return []
+    seed_keys = {artist_key(a) for a in seed_artists}
+    results = await asyncio.gather(
+        *(sources.lastfm_near_artists(a, limit=8) for a in seed_artists),
+        return_exceptions=True,
+    )
+    errors = [x for x in results if isinstance(x, BaseException)]
+    ok = [x for x in results if isinstance(x, list)]
+    if errors and not ok:
+        raise errors[0]
+    best_match: dict[str, tuple[str, float]] = {}
+    for rows in ok:
+        for name, match in rows:
+            k = artist_key(name)
+            if not k or k in seed_keys or k in p.disliked_artists:
+                continue
+            prev = best_match.get(k)
+            if prev is None or match > prev[1]:
+                best_match[k] = (name, match)
+    picked = [name for name, _ in sorted(best_match.values(), key=lambda x: -x[1])[:10]]
+    found = await asyncio.gather(*(artist_by_name(n) for n in picked), return_exceptions=True)
+    pages = await asyncio.gather(*(lookup.artist_page([ref]) for ref in found if isinstance(ref, str)),
+                                 return_exceptions=True)
+    return interleave([page.top_tracks[:3] for page in pages if page is not None and not isinstance(page, BaseException)])
+
+
 def generators(p: Profile, seeds: list[TasteTrack]) -> dict[str, Gen]:
     async def lastfm() -> list[CatalogTrack]:
         if not await sources.lastfm_configured():
             raise Off("Last.fm не подключён")
-        return await _by_seeds(seeds, lambda t: sources.lastfm_similar_tracks(t.artist, t.title, limit=30), "lastfm")
+        try:
+            return await _by_seeds(seeds, lambda t: sources.lastfm_similar_tracks(t.artist, t.title, limit=30), "lastfm")
+        except sources.SourceDown as e:
+            if not _is_lastfm_pro_refusal(e):
+                raise
+            log.info("mix: last.fm track.getSimilar unavailable (%s); falling back to artist.getSimilar", e)
+            return await _lastfm_similar_fallback(p, seeds)
 
     async def const(x: list[CatalogTrack]) -> list[CatalogTrack]:
         return x

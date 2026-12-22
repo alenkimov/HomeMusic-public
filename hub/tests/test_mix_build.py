@@ -332,3 +332,45 @@ async def test_build_counts_why_candidates_were_dropped_and_keeps_score_parts(db
             f["profile"] is None
     own = next(c for c in built.active if c.track.ref == "dz:0").features()["profile"]
     assert own == {"key": "dz:0", "s": 2.0, "positive": None, "negative": None, "artist_score": 2.0, "familiar": True}
+
+
+async def test_yandex_wave_default_weight_is_lowered_and_can_be_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import MixesCfg, get_settings
+
+    assert MixesCfg().weights["yandex_wave"] == pytest.approx(0.35)
+    cfg = get_settings().cfg.mixes
+    monkeypatch.setattr(cfg, "yandex_wave_enabled", False)
+    with pytest.raises(b.Off):
+        await b.yandex_wave(profile())
+
+
+async def test_lastfm_similar_falls_back_to_near_artists_on_pro_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from app.mixes import sources
+
+    async def configured():
+        return True
+
+    async def refused(_artist, _title, limit=30):
+        raise sources.SourceDown("Last.fm track.getSimilar: Pro Required (33)")
+
+    async def near(artist, limit=8):
+        return [("Кино", 1.0), ("Похожий Артист", 0.9), ("Другой Артист", 0.4)]
+
+    async def by_name(name):
+        return f"dz:a-{name}"
+
+    async def page(refs):
+        name = refs[0].removeprefix("dz:a-")
+        return SimpleNamespace(top_tracks=[tr(f"{name}-1", name)])
+
+    monkeypatch.setattr(sources, "lastfm_configured", configured)
+    monkeypatch.setattr(sources, "lastfm_similar_tracks", refused)
+    monkeypatch.setattr(sources, "lastfm_near_artists", near)
+    monkeypatch.setattr(b, "artist_by_name", by_name)
+    monkeypatch.setattr(b.lookup, "artist_page", page)
+
+    seed = known(1, "Кино")
+    got = await b.generators(profile(seed), [seed])["lastfm_similar"]()
+    assert [t.artist for t in got] == ["Похожий Артист", "Другой Артист"]

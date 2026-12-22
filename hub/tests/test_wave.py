@@ -1012,3 +1012,80 @@ async def test_v2_popular_suppresses_boost_for_unscored_and_enqueues_ym_fallback
     assert len(rt.bg_tasks) == 1
     await asyncio.gather(*list(rt.bg_tasks), return_exceptions=True)
     assert seen_refs == ["ym:42"]
+
+
+async def test_personal_wave_waits_for_accurate_source_past_fast_deezer_radio(env, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    c = env["client"]
+    await history(env["admin"])
+
+    def gens(p, seed, seed_artist, seeds):
+        async def fast_deezer():
+            return [tr(8100 + i, f"Дизер {i}") for i in range(25)]
+
+        async def slow_ytm():
+            await asyncio.sleep(0.08)
+            return [tr(9100 + i, f"ЮТМ {i}") for i in range(10)]
+
+        return {"deezer_radio": fast_deezer, "ytm_radio": slow_ytm}
+
+    monkeypatch.setattr("app.mixes.wave_sources.generators", gens)
+    r = await c.post("/api/wave/start", json={"mode": "discover"})
+
+    assert r.status_code == 200, r.text
+    sid = r.json()["session_id"]
+    pool_refs = set(wave_state._rt[sid].state.pool) | {t["ref"] for t in r.json()["tracks"]}
+    assert any(ref.startswith("dz:91") for ref in pool_refs)
+
+
+async def test_warm_initial_vectors_scores_top_candidates_and_survives_embedder_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from app.mixes import embedder
+    from app.mixes.taste_math import V2Profile
+
+    embedded: list[str] = []
+    calls = {"geo": 0}
+
+    async def fake_preview(track):
+        return f"https://preview.test/{track.id}.mp3"
+
+    async def fake_geo(p, cands, extra):
+        calls["geo"] += 1
+        p.geometry = SimpleNamespace(model="m", space_id="s", dim=4)  # type: ignore[assignment]
+        for c in cands:
+            c.sim = 0.7 if (calls["geo"] >= 2 and c.track.ref == "dz:2") else None
+        return {}
+
+    class FakeEmbedder:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def embed(self, items):
+            embedded.extend(x["key"] for x in items)
+            return len(items)
+
+    monkeypatch.setattr(embedder, "configured", lambda: True)
+    monkeypatch.setattr(embedder, "EmbedderClient", FakeEmbedder)
+    monkeypatch.setattr("app.mixes.build.preview_for_embed", fake_preview)
+    monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", fake_geo)
+    monkeypatch.setattr("app.mixes.wave_picking.INITIAL_EMBED_POLL_S", 0.0)
+
+    p = V2Profile(user_id=1, now=NOW)
+    st = state(cand(1, "A", score=1.0), cand(2, "B", score=2.0))
+    st.taste_model = "v2"
+    rt = wave_state.Runtime(user_id=1, mode="normal", state=st, profile=p)
+    scored = await wave_picking.warm_initial_vectors(rt, top_n=2, timeout_s=0.5)
+    assert scored == 1 and set(embedded) == {"dz:1", "dz:2"} and st.pool["dz:2"].sim == 0.7
+
+    async def down_geo(p, cands, extra):
+        raise embedder.EmbedderDown("down")
+
+    monkeypatch.setattr("app.mixes.wave_picking.geometry_scores", down_geo)
+    assert await wave_picking.warm_initial_vectors(rt, top_n=2, timeout_s=0.2) == 0

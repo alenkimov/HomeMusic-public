@@ -64,6 +64,10 @@ from app.models.plays import PlayEvent
 
 log = logging.getLogger(__name__)
 
+INITIAL_EMBED_TOP = 15
+INITIAL_EMBED_WAIT_S = 2.0
+INITIAL_EMBED_POLL_S = 0.25
+
 
 def _center(keys: list[str], vectors: dict[str, list[float]]) -> list[float] | None:
     vs = [vectors[k] for k in keys if vectors.get(k)]
@@ -377,6 +381,56 @@ async def _enqueue_previews(todo: list[candidates.Cand]) -> None:
         raise
     except Exception as e:
         log.debug("wave_picking: background preview embed failed: %r", e)
+
+
+async def warm_initial_vectors(rt: Runtime, *, top_n: int = INITIAL_EMBED_TOP,
+                               timeout_s: float = INITIAL_EMBED_WAIT_S) -> int:
+    """Briefly embed top unscored v2 candidates before the very first Wave hand-out."""
+    st = rt.state
+    p = rt.profile
+    if st.taste_model != "v2" or not isinstance(p, V2Profile) or not embedder.configured() or timeout_s <= 0:
+        return 0
+    pool = list(st.pool.values())
+    if not pool:
+        return 0
+    deadline = time.monotonic() + timeout_s
+    try:
+        async with asyncio.timeout(timeout_s):
+            rt.vectors = await geometry_scores(p, pool, [*st.pos, *st.neg])
+            st.space = {"model": p.geometry.model, "space_id": p.geometry.space_id,
+                        "dim": p.geometry.dim} if p.geometry else None
+            if not p.geometry:
+                return 0
+            for c in pool:
+                c.score = build.score(c, weights(), p)
+            todo = sorted(
+                (c for c in pool if c.sim is None and not c.nd_song_id and c.track.source in build.PREVIEW_SOURCES),
+                key=lambda c: -c.score,
+            )[:top_n]
+            if not todo:
+                return sum(c.sim is not None for c in pool)
+            now = time.monotonic()
+            for c in todo:
+                rt.asked[c.key] = now
+            urls = await asyncio.gather(*(build.preview_for_embed(c.track) for c in todo), return_exceptions=True)
+            items = [{"key": c.key, "url": url} for c, url in zip(todo, urls, strict=True)
+                     if isinstance(url, str) and url]
+            if not items:
+                return sum(c.sim is not None for c in pool)
+            async with embedder.EmbedderClient() as client:
+                await client.embed(items)
+            queued = {item["key"] for item in items}
+            while time.monotonic() < deadline:
+                sleep_s = min(INITIAL_EMBED_POLL_S, max(0.0, deadline - time.monotonic()))
+                if sleep_s > 0:
+                    await asyncio.sleep(sleep_s)
+                rt.vectors = await geometry_scores(p, pool, [*st.pos, *st.neg])
+                if all(c.sim is not None for c in todo if c.key in queued):
+                    break
+            return sum(c.sim is not None for c in pool)
+    except (TimeoutError, embedder.EmbedderDown, OSError, ValueError) as e:
+        log.debug("wave_picking: initial vector warmup skipped: %r", e)
+        return 0
 
 
 async def _vectors(rt: Runtime, queued: set[str] | None = None) -> dict[str, list[float]]:
