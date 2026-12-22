@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { ApiError, api } from '../api/client';
-import type { MixMode, PlayEventIn, WaveOrigin, WaveOut, WaveSeedIn, WaveTrackOut } from '../api/types';
+import type { MixMode, PlayEventIn, WaveOrigin, WaveOut, WaveSeedIn, WaveTagFilter, WaveTrackOut } from '../api/types';
 import { ofHiddenArtist } from './dislikes';
 import { hubEvents } from './events';
 import { getListenState, listStamp, listenAll, next, onListeningRestored, replaceUpcoming, subscribeListening } from './listen';
@@ -31,6 +31,8 @@ interface Session {
   personal: boolean;
   mode?: MixMode;
   pendingMode?: MixMode;
+  tagFilter?: WaveTagFilter;
+  pendingTagFilter?: WaveTagFilter;
   usingReserve?: boolean;
   refs: Set<string>;
   songs: Set<string>;
@@ -45,16 +47,18 @@ interface Session {
 let session: Session | null = null;
 let pendingSession: Session | null = null;
 let sessionAccount: number | null = null;
+let draftTagFilter: WaveTagFilter = {};
 const SESSION_KEY = 'hm-wave-session:';
 let starting: string | null = null; // the seed being started ('' — the user's own wave)
 const subscribers = new Set<() => void>();
-let snapshot: { title: string | null; personal: boolean; starting: string | null; usingReserve: boolean; mode: MixMode | null } = {
-  title: null, personal: false, starting: null, usingReserve: false, mode: null,
+let snapshot: { title: string | null; personal: boolean; starting: string | null; usingReserve: boolean; mode: MixMode | null; tagFilter: WaveTagFilter } = {
+  title: null, personal: false, starting: null, usingReserve: false, mode: null, tagFilter: {},
 };
 
 function emit() {
   persistWave();
-  snapshot = { title: session?.title ?? null, personal: !!session?.personal, starting, usingReserve: !!session?.usingReserve, mode: session?.mode ?? null };
+  snapshot = { title: session?.title ?? null, personal: !!session?.personal, starting, usingReserve: !!session?.usingReserve,
+    mode: session?.mode ?? null, tagFilter: session?.tagFilter ?? draftTagFilter };
   for (const fn of subscribers) fn();
 }
 
@@ -64,7 +68,7 @@ function persistWave() {
     const key = SESSION_KEY + sessionAccount;
     if (!session) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify({ id: session.id, title: session.title, personal: session.personal,
-      mode: session.mode,
+      mode: session.mode, tagFilter: session.tagFilter,
       refs: [...session.refs], songs: [...session.songs], pending: [...session.inFlight, ...session.pending] }));
   } catch { /* The current wave can still play without storage. */ }
 }
@@ -83,11 +87,12 @@ export function restorePlayerWave() {
   const st = getListenState();
   if (account !== null && st.track && st.context.startsWith('wave:') && st.context !== OFFLINE_WAVE) {
     const id = st.context.slice('wave:'.length);
-    let saved: { id?: string; title?: string; personal?: boolean; mode?: MixMode; refs?: string[]; songs?: string[]; pending?: PlayEventIn[] } | null = null;
+    let saved: { id?: string; title?: string; personal?: boolean; mode?: MixMode; tagFilter?: WaveTagFilter; refs?: string[]; songs?: string[]; pending?: PlayEventIn[] } | null = null;
     try { saved = JSON.parse(localStorage.getItem(SESSION_KEY + account) ?? 'null'); } catch { /* rebuild from the queue */ }
     if (saved?.id !== id) saved = null;
     session = { id, title: typeof saved?.title === 'string' ? saved.title : 'Моя волна', context: st.context,
       personal: saved?.personal === true, mode: saved?.mode,
+      tagFilter: saved?.tagFilter && typeof saved.tagFilter === 'object' ? saved.tagFilter : {},
       refs: new Set([...(Array.isArray(saved?.refs) ? saved.refs.filter((r) => typeof r === 'string') : []), ...st.queue.map((t) => t.ref)]),
       songs: new Set(Array.isArray(saved?.songs) ? saved.songs.filter((r) => typeof r === 'string') : []),
       pending: Array.isArray(saved?.pending) ? saved.pending.filter((e) => e && typeof e.event_id === 'string') : [],
@@ -199,7 +204,8 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
   emit();
   const stamp = listStamp();
   try {
-    const w = await api.waveStart({ seed: seed ?? null, origin, client: 'pwa' });
+    const tagFilter = !seed && Object.keys(draftTagFilter).length ? draftTagFilter : undefined;
+    const w = await api.waveStart({ seed: seed ?? null, origin, client: 'pwa', ...(tagFilter ? { tag_filter: tagFilter } : {}) });
     // something else was started while the wave was being picked: that is what the listener wants now
     if (listStamp() !== stamp) return false;
     if (!w.tracks.length) {
@@ -207,6 +213,7 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
       return false;
     }
     const s: Session = { id: w.session_id, title: w.title, context: `wave:${w.session_id}`, personal: !w.seed, mode: w.mode,
+      tagFilter: w.tag_filter ?? tagFilter ?? {},
       refs: new Set(), songs: new Set(), pending: [], inFlight: [], busy: false, again: false };
     remember(s, w);
     const tracks = w.tracks.map(listenTrack);
@@ -240,6 +247,21 @@ export function setWaveMode(mode: MixMode): boolean {
   return true;
 }
 
+/** Updates `yes`/`no` tag chips for the active personal wave (or saves them for the next wave start). */
+export function setWaveTagFilter(nextFilter: WaveTagFilter): boolean {
+  draftTagFilter = { ...nextFilter };
+  const s = session;
+  if (!s || !s.personal || s.usingReserve || !hubReachable() || getListenState().context !== s.context) {
+    emit();
+    return false;
+  }
+  s.tagFilter = { ...nextFilter };
+  s.pendingTagFilter = { ...nextFilter };
+  emit();
+  void ask();
+  return true;
+}
+
 /** The events since the last call and the refs still ahead go to the Hub; its picks replace them. */
 async function ask() {
   const s = session;
@@ -252,15 +274,23 @@ async function ask() {
   const played = s.pending.splice(0);
   const mode = s.pendingMode;
   s.pendingMode = undefined;
+  const tagFilter = s.pendingTagFilter;
+  s.pendingTagFilter = undefined;
   s.inFlight = played;
   persistWave();
   const st = getListenState();
   const queued = st.queue.slice(st.index + 1).map((t) => t.ref);
   try {
-    const w = await api.waveNext(s.id, { played, queued, ...(mode ? { mode } : {}) });
+    const w = await api.waveNext(s.id, {
+      played,
+      queued,
+      ...(mode ? { mode } : {}),
+      ...(tagFilter !== undefined ? { tag_filter: tagFilter } : {}),
+    });
     if (session !== s || getListenState().context !== s.context) return;
     s.personal = !w.seed;
     s.mode = w.mode;
+    if (w.tag_filter) s.tagFilter = w.tag_filter;
     remember(s, w);
     emit();
     if (s.personal) notePersonalWave(s.id);
@@ -280,6 +310,7 @@ async function ask() {
     } else {
       s.pending.unshift(...played); // offline: with the next call
       if (mode && !s.pendingMode) s.pendingMode = mode;
+      if (tagFilter !== undefined && s.pendingTagFilter === undefined) s.pendingTagFilter = tagFilter;
       if (session === s && e instanceof ApiError && e.status === 0 && !s.usingReserve) playFromReserve(s);
     }
   } finally {

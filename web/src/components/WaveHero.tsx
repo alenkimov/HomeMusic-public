@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client';
-import type { MixMode } from '../api/types';
+import type { MixMode, WaveTagFilter } from '../api/types';
 import { toggle, useListen } from '../lib/listen';
 import { useHubReachable } from '../lib/reach';
 import { OFFLINE_WAVE, useWaveReserve } from '../lib/offlineWave';
@@ -10,7 +10,7 @@ import { qk } from '../lib/queryKeys';
 import { Link, navigate } from '../lib/router';
 import { tastePath, useNewcomer } from '../lib/taste';
 import { attempt, toast } from '../lib/ui';
-import { setWaveMode, startWave, useWave } from '../lib/wave';
+import { setWaveMode, setWaveTagFilter, startWave, useWave } from '../lib/wave';
 import { Icon } from './Icon';
 import { Button, Sheet, Spinner, cx, iconButtonClass } from './ui';
 
@@ -21,8 +21,27 @@ const WAVE_MODES: Array<{ value: MixMode; label: string; sub: string }> = [
   { value: 'popular', label: 'Популярное', sub: 'Известные хиты под ваш вкус' },
 ];
 
+const QUICK_TAG_CHIPS: Array<{ key: string; label: string }> = [
+  { key: 'genre:Инди', label: 'Инди' },
+  { key: 'genre:Пост-панк', label: 'Пост-панк' },
+  { key: 'genre:Шугейз', label: 'Шугейз' },
+  { key: 'genre:Эмо', label: 'Эмо' },
+  { key: 'genre:Панк', label: 'Панк' },
+  { key: 'genre:Эмо-рэп', label: 'Эмо-рэп' },
+  { key: 'genre:Абстрактный хип-хоп', label: 'Абстрактный рэп' },
+  { key: 'genre:Гангста-рэп', label: 'Гангста-рэп' },
+  { key: 'genre:Клауд-рэп', label: 'Клауд-рэп' },
+  { key: 'genre:Дрилл', label: 'Дрилл' },
+  { key: 'mood:Грустное', label: 'Грустное' },
+  { key: 'mood:Мрачное', label: 'Мрачное' },
+  { key: 'mood:Спокойное', label: 'Спокойное' },
+  { key: 'mood:Энергичное', label: 'Энергичное' },
+  { key: 'mood:Танцевальное', label: 'Танцевальное' },
+  { key: 'genre:Поп', label: 'Поп' },
+];
+
 export function WaveHero() {
-  const { personal, starting, usingReserve, mode: sessionMode } = useWave();
+  const { personal, starting, usingReserve, mode: sessionMode, tagFilter } = useWave();
   const wave = useListen((s) => !!s.track && s.context.startsWith('wave:'));
   const localWave = useListen((s) => s.context === OFFLINE_WAVE && !!s.track);
   const phase = useListen((s) => s.phase);
@@ -70,6 +89,16 @@ export function WaveHero() {
     toast(live ? `Режим «${WAVE_MODES.find((m) => m.value === next)?.label}»: очередь обновлена` : `Режим «${WAVE_MODES.find((m) => m.value === next)?.label}» сохранён`, 'info');
   };
 
+  const toggleTagChip = (key: string) => {
+    const cur = tagFilter[key];
+    const next: WaveTagFilter = { ...tagFilter };
+    if (!cur) next[key] = 'yes';
+    else if (cur === 'yes') next[key] = 'no';
+    else delete next[key];
+    setWaveTagFilter(next);
+  };
+  const tagCount = Object.keys(tagFilter).length;
+
   return (
     <section aria-label="Моя волна" className="flex items-center justify-center gap-2 pt-4 @[44rem]:pt-6">
       <button
@@ -93,7 +122,7 @@ export function WaveHero() {
           aria-label="Настройки волны"
           aria-expanded={open}
           onClick={() => setOpen(true)}
-          className={iconButtonClass(cx(mode !== 'normal' ? 'text-accent' : 'text-muted hover:text-fg'))}
+          className={iconButtonClass(cx(mode !== 'normal' || tagCount > 0 ? 'text-accent' : 'text-muted hover:text-fg'))}
         >
           <Icon name="sliders" size={20} />
         </button>
@@ -135,6 +164,45 @@ export function WaveHero() {
             <p className="mt-2.5 text-[13px] text-muted">
               {activeMode.sub}. Настройка общая для «Моей волны» и «Микса дня».
             </p>
+          </div>
+          <div className="border-t border-line pt-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted">Теги и настроение</span>
+              {tagCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setWaveTagFilter({})}
+                  className="text-xs text-muted hover:text-fg"
+                >
+                  Сбросить ({tagCount})
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Быстрые фильтры тегов волны">
+              {QUICK_TAG_CHIPS.map((chip) => {
+                const mark = tagFilter[chip.key];
+                const prefix = mark === 'yes' ? '+ ' : mark === 'no' ? '− ' : '';
+                return (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    aria-pressed={!!mark}
+                    title={mark === 'yes' ? 'Усилить (нажмите, чтобы исключить)' : mark === 'no' ? 'Исключить (нажмите, чтобы сбросить)' : 'Нажмите, чтобы усилить'}
+                    onClick={() => toggleTagChip(chip.key)}
+                    className={cx(
+                      'rounded-full px-2.5 py-1 text-xs transition-colors',
+                      mark === 'yes'
+                        ? 'bg-accent text-on-accent font-medium'
+                        : mark === 'no'
+                          ? 'bg-danger/20 text-danger line-through'
+                          : 'bg-raised text-fg hover:bg-[#2d2d31]',
+                    )}
+                  >
+                    {prefix}{chip.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div className="flex flex-col gap-2 border-t border-line pt-3">
             <Button
